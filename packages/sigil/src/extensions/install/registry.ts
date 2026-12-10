@@ -5,6 +5,7 @@
 import { defaultRegistryURL } from '../../updates/registry.js';
 import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
+import type { Npmrc } from './npmrc.js';
 
 /** The registry an install asks when nothing says otherwise. */
 export const DEFAULT_REGISTRY: string = defaultRegistryURL;
@@ -24,7 +25,7 @@ function settingName(text: string): string {
 }
 
 /** What `name` is read as in the environment, or `undefined` when it holds nothing. */
-function fromEnv(
+export function fromEnv(
   env: NodeJS.ProcessEnv,
   setting: string
 ): { name: string; value: string } | undefined {
@@ -53,15 +54,19 @@ function fromEnv(
  *
  * In this order: the `registry` an install was given, which is the caller
  * saying exactly where; the registry of the package's **scope**, from
- * `npm_config_@scope:registry`; the `npm_config_registry` variable (or
- * `NPM_CONFIG_REGISTRY`); and `https://registry.npmjs.org`. `.npmrc` files are
- * not read, and neither is anything that authenticates (SIG-1005). Only the
- * environment is: `npm run` exports the general `registry` setting to what it
- * runs (measured, npm 11), but not a scoped one, and `pnpm run` exports neither.
+ * `npm_config_@scope:registry`; the `@scope:registry` of a `.npmrc`; the
+ * `npm_config_registry` variable (or `NPM_CONFIG_REGISTRY`); the `registry` of a
+ * `.npmrc`; and `https://registry.npmjs.org`. That is npm's own order: a scoped
+ * setting from **any** layer outranks the general one, and within each the
+ * environment outranks the files (SIG-1019; `readNpmrc()` for which). Nothing
+ * that authenticates is read here. `npm run` exports the general `registry`
+ * setting to what it runs (measured, npm 11), but not a scoped one, and
+ * `pnpm run` exports neither.
  *
  * @param name - The package name, scope included.
  * @param registry - An explicit registry, which applies to every package.
  * @param env - The environment to read.
+ * @param npmrc - What the `.npmrc` files said, which is what `readNpmrc()` returns.
  * @returns The registry's URL, absolute, https, with no trailing slash.
  * @throws A `CLIError` for a registry that is not an https URL, which says where
  *   it came from and never what it was.
@@ -69,23 +74,37 @@ function fromEnv(
 export function registryFor(
   name: string,
   registry?: string,
-  env: NodeJS.ProcessEnv = process.env
+  env: NodeJS.ProcessEnv = process.env,
+  npmrc?: Npmrc
 ): string {
   if (registry !== undefined) {
     return check(registry, 'the registry option (--registry)');
   }
 
   if (name.startsWith('@')) {
-    const scoped = fromEnv(env, `${name.slice(0, name.indexOf('/'))}:registry`);
+    const scope = name.slice(0, name.indexOf('/'));
+    const scoped = fromEnv(env, `${scope}:registry`);
 
     if (scoped) {
       return check(scoped.value, scoped.name);
+    }
+
+    const filed = npmrc?.settings.get(`${scope}:registry`);
+
+    if (filed) {
+      return check(filed.value, `the "${scope}:registry" setting in ${filed.source}`);
     }
   }
 
   const general = fromEnv(env, 'registry');
 
-  return general ? check(general.value, general.name) : DEFAULT_REGISTRY;
+  if (general) {
+    return check(general.value, general.name);
+  }
+
+  const filed = npmrc?.settings.get('registry');
+
+  return filed ? check(filed.value, `the "registry" setting in ${filed.source}`) : DEFAULT_REGISTRY;
 }
 
 /** The host npm's own packuments name their tarballs on. */

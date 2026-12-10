@@ -10525,7 +10525,7 @@ begin `npm:`. A bare `foo` is an npm name and never a relative directory --
 directory of that shape is written `./owner/repo`. Plain `http://` and an alias
 (`name@npm:other`) are refused. An npm name is looked up in `registry` when
 given, else `npm_config_@scope:registry`, else `npm_config_registry`, else
-`https://registry.npmjs.org`; `.npmrc` files and auth tokens are not read.
+`https://registry.npmjs.org`. The project's, the user's and (when `NPM_CONFIG_GLOBALCONFIG` names one) the global `.npmrc` are read too, for `registry`, `@scope:registry` and `//host/path/:_authToken`, with the environment above them; a token is sent as a bearer header to the address its key covers and never recorded, printed or forwarded across a redirect. See [installing extensions](./docs/installing-extensions.md#private-registries).
 
 **From git.** `github:` is GitHub's tarball and needs no `git`; every other address is fetched with `git`, never allowed to ask a question. The record's `version` is the full commit. A repository is installed **as committed** (nothing is built or run; its `dependencies` are installed as for any package), credentials in an address and `integrity` are refused, and a private repository goes over `git+https://` or `git+ssh://`. See [installing extensions](./docs/installing-extensions.md).
 

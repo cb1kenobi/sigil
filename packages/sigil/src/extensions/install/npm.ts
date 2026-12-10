@@ -6,6 +6,7 @@ import { packumentURL } from '../../updates/registry.js';
 import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import { parseIntegrity, readBody, redactUrl, timedFetch, type Integrity } from './download.js';
+import { bearerFor, credentialFor, tokenKey, type Npmrc } from './npmrc.js';
 import { isExactVersion, isRange, maxSatisfying } from './range.js';
 import { DEFAULT_REGISTRY, mirrorTarball } from './registry.js';
 
@@ -42,6 +43,9 @@ interface Packument {
  * @param name - The package name, scope included.
  * @param spec - What followed the `@`, or `''`.
  * @param registry - The registry to ask, as `registryFor()` settled it.
+ * @param npmrc - What the `.npmrc` files said, which is where a token for the
+ *   registry comes from (SIG-1019). The packument is asked with the token for its
+ *   own address, and nothing here ever shows one.
  * @returns The version to fetch and what to check it against.
  * @throws A `CLIError` for a package that does not exist, a spec that matches
  *   nothing, or a registry that answers with nothing usable.
@@ -49,13 +53,15 @@ interface Packument {
 export async function resolvePackage(
   name: string,
   spec: string,
-  registry: string = DEFAULT_REGISTRY
+  registry: string = DEFAULT_REGISTRY,
+  npmrc?: Npmrc
 ): Promise<Resolved> {
   const url = packumentURL(name, registry);
   const shown = escapeControls(name);
   // the default's words are the ones a person has seen; any other registry is
   // named, since "the npm registry" would say something false about it. The
   // address is one `registryFor()` has already refused credentials in
+  const bearer = bearerFor(npmrc);
   const the =
     registry === DEFAULT_REGISTRY ? 'The npm registry' : `The registry ${escapeControls(registry)}`;
 
@@ -66,6 +72,7 @@ export async function resolvePackage(
       headers: { accept: 'application/vnd.npm.install-v1+json; q=1.0, application/json; q=0.8' },
       redirect: 'follow',
       timeout: PACKUMENT_TIMEOUT,
+      ...(bearer ? { bearer } : {}),
     });
   } catch (error) {
     throw unreachable(url, error);
@@ -76,10 +83,8 @@ export async function resolvePackage(
   }
 
   if (response.status === 401 || response.status === 403) {
-    // credentials are not read from anywhere (SIG-1005), so a registry that wants
-    // them cannot be installed from by name, and saying so is the useful part
     throw new CLIError(
-      `${the} answered ${response.status} for ${shown}. It wants credentials, and an install does not read them: not from .npmrc and not from the environment. Download the package and install the file instead.`
+      `${the} answered ${response.status} for ${shown}. ${wantsToken(registry, url, npmrc)}`
     );
   }
 
@@ -129,6 +134,32 @@ export async function resolvePackage(
   }
 
   return { integrity, tarball: mirrorTarball(tarball, registry), version: chosen };
+}
+
+/**
+ * What to say about a registry that answered `401` or `403`: which `.npmrc` key
+ * would supply a token when none was sent, or that the one that was sent was not
+ * enough. The key is named and the token never is.
+ *
+ * @param registry - The registry, as `registryFor()` settled it.
+ * @param url - What was asked, which decides which token was sent.
+ * @param npmrc - What the files said.
+ * @returns A sentence.
+ */
+export function wantsToken(registry: string, url: string, npmrc: Npmrc | undefined): string {
+  let sent: ReturnType<typeof credentialFor>;
+
+  try {
+    sent = credentialFor(npmrc, url);
+  } catch {
+    sent = undefined;
+  }
+
+  if (sent) {
+    return `It was sent the token under ${escapeControls(sent.key)}:_authToken and did not accept it, so the token may be wrong, expired or not allowed to read this package.`;
+  }
+
+  return `It wants a token, and none is configured for it. Set ${escapeControls(tokenKey(registry))}=<token> in this project's .npmrc, in ~/.npmrc, or in the file NPM_CONFIG_USERCONFIG names (the value may be written \${NPM_TOKEN} to read an environment variable). Or download the package and install the file instead.`;
 }
 
 /** The version a spec names, or `undefined`. */

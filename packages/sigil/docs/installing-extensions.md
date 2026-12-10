@@ -109,11 +109,12 @@ address and the ref you typed.
 
 `https://registry.npmjs.org`, unless something says otherwise. In this order:
 
-| Where                                                        | What it says                                                     |
-| ------------------------------------------------------------ | ---------------------------------------------------------------- |
-| `--registry <url>`, or `installExtension(..., { registry })` | The registry for the package being installed                     |
-| `npm_config_@acme:registry`                                  | The registry for packages in the `@acme` scope                   |
-| `npm_config_registry`                                        | The registry for every other package (`NPM_CONFIG_REGISTRY` too) |
+| Where                                                                | What it says                                                                  |
+| -------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `--registry <url>`, or `installExtension(..., { registry })`         | The registry for the package being installed                                  |
+| `npm_config_@acme:registry`                                          | The registry for packages in the `@acme` scope                                |
+| `npm_config_registry`                                                | The registry for every other package (`NPM_CONFIG_REGISTRY` too)              |
+| `@acme:registry` and `registry` in a [`.npmrc`](#private-registries) | The same two settings, from the project's file, then yours, then a global one |
 
 So a company's private extensions can be installed by name by saying where they are:
 
@@ -131,7 +132,8 @@ bash or zsh that one is set with `env`:
 `env 'npm_config_@acme:registry=https://npm.acme.example' mycli extensions install @acme/deploy`
 
 `npm run` passes on the general `registry` of a `.npmrc` but never a scoped one, and
-`pnpm run` passes neither, so do not count on a `.npmrc` reaching an app this way.
+`pnpm run` passes neither; the install reads the `.npmrc` files itself, so it does not
+need them to.
 From code, the `registry` option needs no shell, and neither does the flag. An empty variable is the same as none.
 Whatever registry is in use is named in the errors about it, path included, so keep a
 token out of it.
@@ -149,9 +151,28 @@ instead, as npm's own `replace-registry-host` does by default; a tarball on any 
 host is fetched from there, as given. What a tarball must hash to is the registry's
 `dist.integrity` either way.
 
-`.npmrc` files are **not** read, and neither is anything that authenticates: no auth
-token is sent, so a registry that wants one answers `401` and the install says so.
-Download the package and install the file instead.
+### Private registries
+
+An npm install reads `.npmrc` files itself, since a package manager may not be installed
+to ask. In npm's order, highest first: this project's (the nearest directory at or above
+the working directory that has a `package.json`), your user file (`NPM_CONFIG_USERCONFIG`,
+else `~/.npmrc`), and a global file only when `NPM_CONFIG_GLOBALCONFIG` names one. The
+`npm_config_` variables outrank every file, and the `registry` option outranks both. Three
+settings are read: `registry`, `@scope:registry` and a token, written
+`//host/path/:_authToken=<token>`. `${NPM_TOKEN}` in a file is the variable's value, as in npm,
+so the token itself need not be in the file.
+
+A token is sent as `Authorization: Bearer` to a request whose address falls under its key
+(npm's rule: `//acme.example/npm/` covers what is under `/npm/`, and `//acme.example/` covers
+the host), and to nothing else. A mirror's tarball is asked with the mirror's token, a
+tarball on another host with that host's own, and a redirect to another host never carries
+the first host's token: the new host is asked for its own. It is never written to the
+record, printed, or put in an error. A registry that answers `401` or `403` is told by name
+which key would supply a token, or that the one that was sent was not accepted.
+
+Not read yet: `_auth`, `username` with `_password`, and client certificates. Download the package
+and install the file for a registry that needs one of those. A source that is a URL is never
+sent a credential.
 
 ## What is checked
 
@@ -190,7 +211,8 @@ what it printed, and nothing is installed.
 Your `.npmrc` is the manager's to read, so a private registry or a token you
 already use for `npm install` works for an extension's dependencies. (The
 extension **itself**, installed by name, is fetched by sigil directly, which reads
-no `.npmrc`.)
+the registry and the token from your `.npmrc` files too: see
+[private registries](#private-registries).)
 
 **Install scripts are never run.** A dependency that needs one -- a native
 addon, say -- is installed unbuilt, and the command prints a warning on stderr

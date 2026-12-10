@@ -35,6 +35,12 @@ export interface InstallOptions {
    * installed with nothing verified; an npm install is verified against the registry's.
    */
   readonly integrity?: string;
+  /**
+   * Where the project's `.npmrc` is looked for from: the nearest directory at or above
+   * it with a `package.json`. Defaults to the working directory. Only an npm install
+   * reads a `.npmrc`.
+   */
+  readonly cwd?: string;
   /** The mount name, when it is not the package's name with its scope removed. */
   readonly name?: string;
   /**

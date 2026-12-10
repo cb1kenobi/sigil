@@ -204,6 +204,94 @@ describe('timedFetch()', () => {
   });
 });
 
+describe('timedFetch() with a bearer', () => {
+  const redirectTo = (location: string, status = 302): Response =>
+    answer('', { headers: { location }, status });
+
+  it('should ask for the token of every address, and send it as the one header of that request', async () => {
+    const seen: [string, unknown, unknown][] = [];
+
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      seen.push([url, init.redirect, new Headers(init.headers).get('authorization')]);
+
+      return url === 'https://a.test/x' ? redirectTo('https://b.test/y') : answer('ok');
+    });
+
+    const asked: string[] = [];
+
+    await timedFetch('https://a.test/x', {
+      bearer: (url) => {
+        asked.push(url);
+
+        return new URL(url).host === 'a.test' ? 'token-a' : undefined;
+      },
+      headers: { accept: 'x' },
+      redirect: 'follow',
+      timeout: 1000,
+    });
+
+    expect(asked).toEqual(['https://a.test/x', 'https://b.test/y']);
+    // followed here, a hop at a time, so no hop can carry what the one before it had
+    expect(seen).toEqual([
+      ['https://a.test/x', 'manual', 'Bearer token-a'],
+      ['https://b.test/y', 'manual', null],
+    ]);
+  });
+
+  it('should send the token to the first address only when the policy is error', async () => {
+    const fetch = vi.fn(async () => answer('ok'));
+
+    vi.stubGlobal('fetch', fetch);
+    await timedFetch('https://a.test/x', {
+      bearer: () => 'token-a',
+      redirect: 'error',
+      timeout: 1000,
+    });
+
+    const init = (fetch.mock.calls[0] as unknown as [string, RequestInit])[1];
+
+    expect(init.redirect).toBe('error');
+    expect(new Headers(init.headers).get('authorization')).toBe('Bearer token-a');
+  });
+
+  it('should refuse a redirect to http, to credentials and to a loop, and print none of the query', async () => {
+    for (const [location, why] of [
+      ['http://b.test/y?sig=hunter2', /redirected to http:\/\/b\.test\/y\?…, which is not https/],
+      ['https://u:hunter2@b.test/y', /an address with credentials in it/],
+    ] as const) {
+      vi.stubGlobal('fetch', async () => redirectTo(location));
+
+      const failure = await timedFetch('https://a.test/x', {
+        bearer: () => 'token-a',
+        redirect: 'follow',
+        timeout: 1000,
+      }).catch((error: Error) => error);
+
+      expect((failure as Error).message).toMatch(why);
+      expect((failure as Error).message).not.toMatch(/hunter2|token-a/);
+    }
+
+    let hops = 0;
+
+    vi.stubGlobal('fetch', async () => redirectTo(`https://a.test/${hops++}`));
+    await expect(
+      timedFetch('https://a.test/x', { bearer: () => 'token-a', redirect: 'follow', timeout: 1000 })
+    ).rejects.toThrow(/redirected more than 20 times/);
+  });
+
+  it('should return a redirect that names no address as it is', async () => {
+    vi.stubGlobal('fetch', async () => answer('', { status: 302 }));
+
+    const response = await timedFetch('https://a.test/x', {
+      bearer: () => 'token-a',
+      redirect: 'follow',
+      timeout: 1000,
+    });
+
+    expect(response.status).toBe(302);
+  });
+});
+
 describe('readBody()', () => {
   it('should read a body in full', async () => {
     expect((await readBody(answer('hello'), 100, 'x')).toString()).toBe('hello');

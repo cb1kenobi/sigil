@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { vi } from 'vitest';
@@ -174,6 +175,11 @@ export function withoutNpmConfig(): void {
       vi.stubEnv(key, undefined);
     }
   }
+
+  // the user's own `.npmrc` is read too (SIG-1019), and a test never reads the
+  // developer's: this names a file that is not there. A test that wants one
+  // stubs `NPM_CONFIG_USERCONFIG` over it
+  vi.stubEnv('NPM_CONFIG_USERCONFIG', join(tmpdir(), 'sigil-test-no-npmrc', '.npmrc'));
 }
 
 /**
