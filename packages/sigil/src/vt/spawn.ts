@@ -288,12 +288,14 @@ export function spawnInEmulator(
     // at the most, and then reported
     let grace: ReturnType<typeof setTimeout> | undefined;
     let exitedAt = 0;
+    let finished = false;
     const finish = (code: number | null, signal: NodeJS.Signals | null): void => {
       clearTimeout(grace);
       // nothing is waiting on the grace any more, which is also what tells a yield that is
       // still on its way that `close` got there first
       grace = undefined;
       reading = undefined;
+      finished = true;
       stopReplying();
       resolve(ended ?? { code, signal });
     };
@@ -305,6 +307,12 @@ export function spawnInEmulator(
       }
       finish(ended?.code ?? null, ended?.signal ?? null);
     };
+    // Node reads in the poll phase, which is between the timers and the first immediate;
+    // Bun was measured to run the first immediate before it reads and the second after, so
+    // there are two, which costs Node one more turn of a loop that has nothing waiting
+    const yieldToPipes = (then: () => void): void => {
+      setImmediate(() => setImmediate(then));
+    };
     const settle = (): void => {
       clearTimeout(grace);
       const left = Math.min(DRAIN_MS, exitedAt + DRAIN_CAP_MS - Date.now());
@@ -313,22 +321,26 @@ export function spawnInEmulator(
           // a loop that was held past the grace wakes to its timers before it polls its
           // pipes, so what was written meanwhile may be waiting unread. Yielding lets
           // the loop reach its pipes, and a read there starts the grace again, which is
-          // what `grace === timer` asks about. The cap is not waited past, so a pipe
-          // that never goes quiet is still given up on time. Node reads in the poll
-          // phase, which is between the timers and the first immediate; Bun was measured
-          // to run the first immediate before it reads and the second after, so there
-          // are two, which costs Node one more turn of a loop that has nothing waiting
+          // what `grace === timer` asks about
           if (exitedAt + DRAIN_CAP_MS - Date.now() <= 0) {
-            giveUp();
-            return;
-          }
-          setImmediate(() =>
-            setImmediate(() => {
-              if (grace === timer) {
+            // the cap is the bound, and a pipe that never goes quiet would find something
+            // to read at every yield, so there is one last yield here -- a host stalled
+            // past the cap woke to its timers first as well -- and then it is given up
+            // whatever the yield found. What was read meanwhile is on the screen, and a
+            // read no longer starts the grace again
+            reading = undefined;
+            yieldToPipes(() => {
+              if (!finished) {
                 giveUp();
               }
-            })
-          );
+            });
+            return;
+          }
+          yieldToPipes(() => {
+            if (grace === timer) {
+              giveUp();
+            }
+          });
         },
         Math.max(0, left)
       );

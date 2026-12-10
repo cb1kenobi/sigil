@@ -363,6 +363,13 @@ describe('the shared form of an extension', () => {
 
       expect(linked.built.code, linked.built.stderr).toBe(0);
       expect(copies(join(linked.app, 'dist'))).toBe(1);
+
+      // one copy is also what a host holds when the extension was not bundled at all, so it
+      // is run with its directory gone
+      const out = await ran(linked.app, linked.dirs, 'ext');
+      expect(out.stderr).toBe('');
+      expect(out.stdout).toContain('hello');
+      expect(out.stdout).toMatch(/a\s+b/u);
     }, 120_000);
   });
 });

@@ -378,6 +378,12 @@ describe('the generated modules', () => {
     // called with what the host knows, so that this copy of the runtime can load a catalog
     expect(source).toContain('export default async (context) => {');
     expect(source).toContain('await loadMountedCatalog(context, schema.locales);');
+    // and what it was called with reaches the app's own schema function (SIG-1060), where
+    // the executable, which nothing mounted, calls it with nothing
+    expect(source).toContain("typeof declared === 'function' ? declared(context) : declared");
+    expect(generateBin(options)).toContain(
+      "typeof declared === 'function' ? declared() : declared"
+    );
   });
 
   it('should leave the executable no way to load a catalog but its own main()', () => {

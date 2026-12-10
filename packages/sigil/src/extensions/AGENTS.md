@@ -414,7 +414,19 @@ whatever `SIGIL_LOCALE` said, and the `locales` on its schema were dropped by
   two are one module object. The same files under an unsatisfied range say `Hallo` and the
   namespaces differ. What it costs is stated rather than hidden: an extension that shares
   its host's runtime ships a catalog nothing loads, and says in English every sentence
-  the host's catalog does not hold.
+  the host's catalog does not hold. **The build says so (SIG-1060), and nothing loads it.**
+  Loading the extension's catalog under its own keys would be a second way into the one
+  runtime copy the two share -- a namespace per extension in a module that has one state,
+  the mechanism this section refuses for two unbuilt extensions of one copy -- so
+  `sigil build` and `sigil check` warn instead, from `catalogNeverLoaded()`, which `checkShared()` calls, in
+  `packages/cli/src/build/extension.ts`: a schema that declares `locales` beside a
+  `sigil.shared` key is told that a host which shares its runtime never loads this catalog,
+  and to put the translations in the host's or drop `sigil.shared`. It is said whether or
+  not a host would share (the range is the host's to satisfy, and which host mounts the
+  extension is not known at build time), and not said beside "no host would ever use
+  it", where the peer range is missing. A schema that spells `locales` at all warns, a
+  computed one or an empty `{}` included, since `readAppCatalogs()` reports only that it
+  was declared: a build cannot tell an empty catalog from one it cannot read.
 - **A call with no context loads nothing, and an extension with no `locales` loads English.**
   The first is the extension run as the program it also is, whose own `main()` loads its
   catalog. The second puts English in effect in its own copy, which is **not** the host's
@@ -438,9 +450,13 @@ whatever `SIGIL_LOCALE` said, and the `locales` on its schema were dropped by
     `defaultLocale`. That is the host's locale only where the host got it from the same
     environment: not where it came from `main({ locale })`, `setLocale()` or the host's own
     `defaultLocale`. A **hand-written** extension that exports a function could keep the
-    `context.locale` it was called with and pass it to its `main()` as `locale`. A **built**
-    one cannot: `sigil build` calls the app's schema function with no argument, so the
-    context never reaches the app's code, and that stays a limit.
+    `context.locale` it was called with and pass it to its `main()` as `locale`. So can a
+    **built** one whose schema is a function (SIG-1060): the module `sigil build` generates
+    calls it as `declared(context)`, as `loadSchema()` calls a module from source, so the
+    app's own code reads the host's locale from its argument. A schema that is an object
+    has no code to read it, and the app's own bin still calls the function with no argument,
+    since nothing has mounted it there. What it cannot do is reach a `main()` call it did
+    not write, and that stays a limit.
   - A nested `main()` of the **host**: `saveLocale()` puts the host's copy back and cannot
     reach the extension's, which stays on what the nested call loaded until the next load.
     Putting it back means the host holding a handle on every mounted copy and calling into
@@ -1061,6 +1077,10 @@ of it left as an import, and a host that can supply a compatible runtime bundles
   (SIG-1033 met this entry in `planExtensions()` and `bundle()`; SIG-1076 pinned it). Taking the
   command sites out of `scopes` fails the one-runtime cases for a command and an inline command,
   the mixed case and the link case, and leaves every schema case passing.
+  Both link cases, the schema's and the command's, run the built app with the extension's
+  directory gone, because one copy is also what a host holds when nothing was bundled
+  (SIG-1081): a build that bundles nothing for a linked extension passes the count and fails
+  on the run, with the extension reported as not found.
 - **One runtime, measured.** A string only the runtime holds (`FORCE_COLOR`) is counted in the
   host's output: two with the self-contained form, one with the shared form, two again with a
   range that is not satisfied, and two with one extension that shares and one that cannot.
