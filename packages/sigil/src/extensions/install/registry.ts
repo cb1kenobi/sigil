@@ -187,6 +187,18 @@ export function mirrorTarball(tarball: string, registry: string): string {
   }
 }
 
+/** What a registry's path may hold: RFC 3986's unreserved and sub-delims, `:`, `@` and `/`. */
+const PATH_CHARS = /^[\w\-.~!$&'()*+,;=:@/]*$/;
+
+/** Why a path is refused for what the URL parser would do to it. */
+const PERCENT_ENCODED =
+  'has a character in its path that would be percent-encoded, and is spelled differently by different versions of node, which a registry address does not need';
+
+/** What follows the authority in a URL's text, up to a query or a fragment; empty when there is no `scheme://`. */
+function pathOf(text: string): string {
+  return /^[a-z][a-z0-9+.-]*:\/\/[^/\\?#]*([^?#]*)/i.exec(text)?.[1] ?? '';
+}
+
 /**
  * A registry URL, or a refusal that names where it came from.
  *
@@ -231,6 +243,15 @@ function check(text: string, source: string): string {
     return refuse('has a percent sign in it, which a registry address does not need');
   }
 
+  // a path of RFC 3986 `pchar`s and `/`, asked of the **text**: how the parser spells
+  // anything else depends on the node that runs it -- 22 leaves `^` alone and 24 writes
+  // `%5E` -- and a record is read by whichever node runs next, which may not be the one
+  // that wrote it, so a registry recorded as `a^b` would pass here and fail the upgrade on
+  // the other (SIG-1021). Refused for every version, whatever this one would have done
+  if (!PATH_CHARS.test(pathOf(text))) {
+    return refuse(PERCENT_ENCODED);
+  }
+
   if (url.username || url.password) {
     return refuse(
       'has a user name or a password in it. Credentials do not belong in a URL, and are not read from one'
@@ -266,9 +287,7 @@ function check(text: string, source: string): string {
   // written without one is refused now, rather than recorded and then failing the
   // upgrade it was recorded for (SIG-1021)
   if (result.includes('%')) {
-    return refuse(
-      'has a character in its path that a URL has to percent-encode, which a registry address does not need'
-    );
+    return refuse(PERCENT_ENCODED);
   }
 
   return result;

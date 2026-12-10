@@ -725,10 +725,18 @@ and `resolvePackage()` is handed the answer rather than reading anything itself.
   needs answered the same way. Origin and path only: `registryFor()`'s result has no
   trailing slash, no userinfo, no query and no fragment, because it refuses a
   registry that has any, so there is nothing further to take out. It is also a
-  value `check()` accepts again, which `href` alone is not: the parser
-  percent-encodes `ü`, `^` or `{` in a path and `check()` refuses a `%`, so a
-  record of that spelling would have failed the upgrade it was made for. An
-  install of such a registry is refused instead (a review found it). The default is
+  value `check()` accepts again on **every** node, which `href` alone is not, and
+  that is the point: a record is read by whichever node runs next, which may not
+  be the one that wrote it (`engines` is >=22.19, and an app is upgraded under a
+  newer one). The parser percent-encodes `ü` or `{` in a path, and `^` on node 24
+  but not on 22, while `check()` refuses a `%`; a registry recorded as `a^b` by 22
+  would then have failed the upgrade it was made for on 24. So the **text's** path
+  must be RFC 3986 `pchar`s and `/` -- unreserved, sub-delims, `:` and `@` -- or the
+  registry is refused with one message on every version (`PATH_CHARS`), and the
+  refusal of a `%` in the result stays as the backstop. A list of the characters
+  some node encodes was refused: it is the runtime's to change. An ordinary space
+  keeps its own earlier refusal, which is the same on every node. A review found
+  it, and then found it again for the cross-version case. The default is
   recorded rather than left absent so that a record says what it did and an
   upgrade does not depend on the configuration of the day to find npm. A record an
   older installer wrote has none, and `recordedRegistry()` answers `undefined` for
