@@ -2,6 +2,7 @@ import {
   digestOf,
   formatIntegrity,
   hasCredentials,
+  isAddress,
   redactGitUrl,
   matches,
   parseIntegrity,
@@ -143,13 +144,81 @@ describe('redactUrl()', () => {
     expect(redactGitUrl('https:user:pw@example.com/r')).toBe('https:…@example.com/r');
   });
 
-  it('should take no time over a long run of schemes with nothing to hide', () => {
+  // the first five of these were quadratic: a pattern that may start at any offset of a word
+  // scans to the end of it from every one, and a head with no `@` after it scans to the next
+  // slash. The sizes are ones the old pattern took seconds to ten over (`'a'.repeat(100_000)`
+  // was four, and the million characters SIG-1067 first asked for is minutes, too long to
+  // fail a suite by). The bound is a second for what a linear pass does in milliseconds, so
+  // a loaded runner cannot fail it and a quadratic one cannot pass it
+  it.each([
+    ['a long word with no colon', () => 'a'.repeat(250_000)],
+    ['a long word of dots and letters', () => 'a.'.repeat(60_000)],
+    ['a run of schemes', () => 'ws:'.repeat(60_000) + 'https:'.repeat(30_000)],
+    ['a run of slashless special schemes in words', () => 'https:a '.repeat(40_000)],
+    ['the same with the only @ behind a slash', () => `${'https:a '.repeat(40_000)}/@`],
+    ['a run of schemes with a slash and nothing to hide', () => 'ab:/ '.repeat(100_000)],
+    ['a run of non-special schemes with no @', () => 'ssh://a\\'.repeat(100_000)],
+    ['a run of words led by digits', () => 'a1'.repeat(60_000)],
+  ])('should take no time over %s', (_, input) => {
+    const text = input();
     const started = performance.now();
 
-    redactUrl('ws:'.repeat(60_000));
-    redactUrl('https:'.repeat(30_000));
+    redactUrl(text);
+    hasCredentials(text);
+    isAddress(text);
 
     expect(performance.now() - started).toBeLessThan(1000);
+  });
+
+  // every spelling of an authority the parser reads, put together from the parts rather than
+  // listed, so that a combination nobody wrote down is checked as well
+  it('should print no secret the URL parser reads as userinfo, for any spelling of it', () => {
+    const schemes = [
+      'https:',
+      'HTTP:',
+      'ws:',
+      'wss:',
+      'ftp:',
+      'ssh:',
+      'git+https:',
+      'a1+b.c-d:',
+      'file:',
+    ];
+    const slashes = ['', '/', '\\', '//', '/\\', '\\\\', '///'];
+    const infos = ['SECRET', 'SECRET:pw', 'u:SECRET', 'SECRET%40x', 'a@SECRET'];
+    const after = ['@example.com/a', '@example.com', '@example.com/a?k=v#f'];
+    let parsed = 0;
+
+    for (const scheme of schemes) {
+      for (const slash of slashes) {
+        for (const info of infos) {
+          for (const rest of after) {
+            const url = `${scheme}${slash}${info}${rest}`;
+            let user: URL;
+            try {
+              user = new URL(url);
+            } catch {
+              continue;
+            }
+            if (!user.username && !user.password) {
+              continue;
+            }
+            parsed++;
+            expect(redactUrl(url), url).not.toContain('SECRET');
+            expect(hasCredentials(url), url).toBe(true);
+            expect(isAddress(url), url).toBe(true);
+          }
+        }
+      }
+    }
+    // a vacuous loop is one the parser refused every spelling of
+    expect(parsed).toBeGreaterThan(200);
+  });
+
+  it('should still hide what is at the end of a very long line', () => {
+    const line = `${'x '.repeat(200_000)}https:user:pw@example.com/a`;
+
+    expect(redactUrl(line)).toBe(`${'x '.repeat(200_000)}https:…@example.com/a`);
   });
 
   it('should take the userinfo to its last @, as the URL parser does', () => {
@@ -165,6 +234,50 @@ describe('redactUrl()', () => {
     expect(redactUrl('https://example.com?mail=a@b')).toBe('https://…@b');
     expect(redactUrl('https://example.com/p?mail=a@b')).toBe('https://example.com/p?…');
     expect(redactUrl('https:example.com/p?mail=a@b')).toBe('https:example.com/p?…');
+  });
+});
+
+describe('isAddress()', () => {
+  it.each([
+    'https://example.com',
+    'https:user:pw@example.com',
+    'https:',
+    'HTTP:example.com',
+    'ws:a',
+    'ssh://git@example.com/r',
+    'git+https://example.com/r',
+    'a://x',
+    'C://x',
+    'see https:user@example.com',
+    '-ftp:/ x',
+  ])('should read %j as an address', (text) => {
+    expect(isAddress(text)).toBe(true);
+  });
+
+  it.each([
+    '',
+    'C:\\Users\\x',
+    'C:/x',
+    'C:foo@bar',
+    '/srv/ext?x#y',
+    './ws:thing',
+    'npm:foo@1',
+    'mailto:a@example.com',
+    'git:a@example.com',
+    'follows: a@b',
+    'cli-auth',
+    '@acme/cli-auth',
+  ])('should not read %j as one, so a path is shown whole', (text) => {
+    expect(isAddress(text)).toBe(false);
+  });
+
+  // whatever redactUrl() hides the userinfo of is an address, which is what lets a caller
+  // ask first and redact only what is one
+  it('should find an address wherever redactUrl() would hide the userinfo of one', () => {
+    for (const scheme of ['https:', 'ws:', 'ftp:', 'ssh://', 'git+https://', 'a://', 'C://']) {
+      expect(redactUrl(`${scheme}user:pw@example.com/a`)).toContain('…@');
+      expect(isAddress(`${scheme}user:pw@example.com/a`)).toBe(true);
+    }
   });
 });
 

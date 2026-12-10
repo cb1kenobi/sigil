@@ -120,6 +120,12 @@ describe('a package name in extensions', () => {
     'https://user:hunter2@example.com/ext.tgz',
     'https://example.com/ext.tgz?sig=hunter2',
     'ext@https://user:hunter2@example.com/ext.tgz',
+    // the WHATWG parser reads each of these as an authority (SIG-1067)
+    'https:user:hunter2@example.com/ext.tgz',
+    'https:/user:hunter2@example.com/ext.tgz',
+    'https:\\\\user:hunter2@example.com/ext.tgz',
+    'wss:user:hunter2@example.com/ext.tgz',
+    'ftp:user:hunter2@example.com/ext.tgz?sig=hunter2',
   ])('should not echo a secret in a URL it refuses: %s', (value) => {
     const err = refusal(value);
 

@@ -10,7 +10,7 @@ import { CLIError } from '../util/cli-error.js';
 import { diagnostic } from '../util/diagnostic.js';
 import { errorMessage } from '../util/error-message.js';
 import { escapeControls } from '../util/escape-controls.js';
-import { redactUrl } from './install/download.js';
+import { isAddress, redactUrl } from './install/download.js';
 import { parseSource } from './install/source.js';
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, extname, join, resolve } from 'node:path';
@@ -297,12 +297,13 @@ export function readExtension(
 /**
  * A declared value as a message shows it: inert, and with a URL's credentials and query hidden.
  *
- * Only text with a scheme in it (`https://`, or one a path was resolved around) is read as an
- * address. `redactUrl()` also drops whatever follows a `?` or a `#`, and a file path may hold
- * either, so a path is shown whole. Two letters at least, so that `C:\` is a drive.
+ * Only text `isAddress()` finds an address in is passed through `redactUrl()`, which is the one rule
+ * for what an address is -- `https://`, a slashless `https:user:pw@host`, and not a drive such as
+ * `C:\` -- so a declaration and an error message agree on it. `redactUrl()` also drops whatever
+ * follows a `?` or a `#`, and a file path may hold either, so a path is shown whole.
  */
 function shownValue(value: string): string {
-  return escapeControls(/[a-z][a-z0-9+.-]+:[/\\]/iu.test(value) ? redactUrl(value) : value);
+  return escapeControls(isAddress(value) ? redactUrl(value) : value);
 }
 
 /**
