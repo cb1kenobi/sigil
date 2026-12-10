@@ -46,7 +46,8 @@ export interface InstallOptions {
   /**
    * The npm registry to resolve a package against, an https URL. It applies to every npm
    * package and outranks the environment; without it, `npm_config_@scope:registry`
-   * and then `npm_config_registry` are read, and then `https://registry.npmjs.org`.
+   * and then `npm_config_registry` are read, then the same two settings in the `.npmrc`
+   * files, and then `https://registry.npmjs.org`.
    */
   readonly registry?: string;
 }

@@ -91,7 +91,7 @@ export function registryFor(
 
     const filed = npmrc?.settings.get(`${scope}:registry`);
 
-    if (filed) {
+    if (filed?.value) {
       return check(filed.value, `the "${scope}:registry" setting in ${filed.source}`);
     }
   }
@@ -104,7 +104,9 @@ export function registryFor(
 
   const filed = npmrc?.settings.get('registry');
 
-  return filed ? check(filed.value, `the "registry" setting in ${filed.source}`) : DEFAULT_REGISTRY;
+  return filed?.value
+    ? check(filed.value, `the "registry" setting in ${filed.source}`)
+    : DEFAULT_REGISTRY;
 }
 
 /** The host npm's own packuments name their tarballs on. */

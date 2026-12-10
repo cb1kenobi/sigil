@@ -154,6 +154,7 @@ export async function timedFetch(url: string, options: TimedFetchOptions): Promi
   const manual = options.bearer !== undefined && options.redirect === 'follow';
   let target = url;
   let response: Response;
+  const sent = new Set<string>();
 
   for (let hops = 0; ; hops++) {
     const token = options.bearer?.(target);
@@ -161,11 +162,19 @@ export async function timedFetch(url: string, options: TimedFetchOptions): Promi
       ? { ...options.headers, authorization: `Bearer ${token}` }
       : options.headers;
 
-    response = await fetch(target, {
-      ...(headers ? { headers } : {}),
-      redirect: manual ? 'manual' : options.redirect,
-      signal,
-    });
+    if (token) {
+      sent.add(token);
+    }
+
+    try {
+      response = await fetch(target, {
+        ...(headers ? { headers } : {}),
+        redirect: manual ? 'manual' : options.redirect,
+        signal,
+      });
+    } catch (error) {
+      throw sent.size ? withoutTokens(error, sent) : error;
+    }
 
     const location =
       manual && isRedirect(response.status) ? response.headers.get('location') : null;
@@ -212,6 +221,39 @@ export async function timedFetch(url: string, options: TimedFetchOptions): Promi
   }
 
   return response;
+}
+
+/**
+ * An error from `fetch` with every token taken out of its message and its cause's.
+ *
+ * An engine's error is free to quote what it was asked with, a header among it, and
+ * the message is printed and the cause is kept: so when a token was sent, a failure is
+ * rebuilt from its words with the token replaced, and the original -- which still holds
+ * them -- is not attached.
+ */
+function withoutTokens(error: unknown, tokens: ReadonlySet<string>): unknown {
+  if (error instanceof CLIError) {
+    return error;
+  }
+
+  const clean = (value: unknown): string => {
+    let text = String((value as { message?: unknown })?.message ?? value);
+
+    for (const token of tokens) {
+      text = text.split(token).join('…');
+    }
+
+    return text;
+  };
+  const cause = (error as { cause?: unknown } | undefined)?.cause;
+  const code = (cause as { code?: unknown } | undefined)?.code;
+  const rebuilt = new Error(clean(error), {
+    cause: cause === undefined ? undefined : Object.assign(new Error(clean(cause)), { code }),
+  });
+
+  rebuilt.name = (error as Error | undefined)?.name ?? 'Error';
+
+  return rebuilt;
 }
 
 /** A status that names another address to ask. */

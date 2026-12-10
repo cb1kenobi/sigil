@@ -12,10 +12,11 @@
  * `AGENTS.md`'s question to answer: the header of one request, and nowhere else.
  */
 
+import { expand } from '../../paths.js';
 import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import { fromEnv } from './registry.js';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
@@ -58,7 +59,8 @@ export interface Credential {
  * Reads the `.npmrc` files an install is subject to, in npm's order.
  *
  * Highest first: the **project's** (the nearest directory at or above `cwd` that
- * has a `package.json`, and `cwd` itself when none does, as npm's prefix is), the
+ * has a `package.json`, and `cwd` itself when none does -- which is not npm's local
+ * prefix, that also stopping at a `node_modules` and using a workspace root), the
  * **user's** (`NPM_CONFIG_USERCONFIG`, else `~/.npmrc`), and the **global** file
  * **only** when `NPM_CONFIG_GLOBALCONFIG` names one -- where npm's own default
  * lives depends on how npm was installed, which is not something to guess at.
@@ -77,10 +79,9 @@ export function readNpmrc(options: NpmrcOptions = {}): Npmrc {
     fileAt(fromEnv(env, 'userconfig')?.value, cwd) ?? join(options.home ?? homedir(), '.npmrc');
   const global = fileAt(fromEnv(env, 'globalconfig')?.value, cwd);
   const project = join(projectDir(cwd), '.npmrc');
-  // lowest first, so that a later file overwrites an earlier one. npm reads the
-  // project file only when it is not also the user's, which is what a directory
-  // that is somebody's home with a `package.json` in it would otherwise do twice
-  const files = [global, user, project !== user ? project : undefined];
+  // lowest first, so that a later file overwrites an earlier one. A project that is
+  // somebody's home directory reads one file twice, which is the same answer twice
+  const files = [global, user, project];
   const settings = new Map<string, NpmrcSetting>();
 
   for (const file of files) {
@@ -104,10 +105,7 @@ function fileAt(value: string | undefined, cwd: string): string | undefined {
     return undefined;
   }
 
-  const home = homedir();
-  const expanded = home && /^~(?:[\\/]|$)/.test(value) ? join(home, value.slice(1)) : value;
-
-  return resolve(cwd, expanded);
+  return resolve(cwd, expand(value));
 }
 
 /** The nearest directory at or above `from` with a `package.json`, else `from`. */
@@ -126,15 +124,13 @@ function projectDir(from: string): string {
 /** A file's text, `undefined` for one that is not there, a refusal for one that cannot be read. */
 function read(file: string): string | undefined {
   try {
-    const bytes = readFileSync(file);
-
-    if (bytes.length > NPMRC_MAX) {
+    if (statSync(file).size > NPMRC_MAX) {
       throw new CLIError(
         `${escapeControls(file)} is larger than ${NPMRC_MAX / (1024 * 1024)} MiB, which is more than a .npmrc is.`
       );
     }
 
-    return bytes.toString('utf-8');
+    return readFileSync(file, 'utf-8');
   } catch (error) {
     const code = (error as { code?: unknown }).code;
 
@@ -153,7 +149,7 @@ function read(file: string): string | undefined {
 }
 
 /** npm's own pattern: `${NAME}`, with a backslash escaping it. */
-const ENV_EXPRESSION = /(?<!\\)(\\*)\$\{([^${}]+)\}/g;
+const ENV_EXPRESSION = /(?<!\\)(\\*)\$\{([^${}?]+)(\?)?\}/g;
 
 /**
  * Replaces `${NAME}` with the variable, the way npm's `env-replace` does.
@@ -163,8 +159,9 @@ const ENV_EXPRESSION = /(?<!\\)(\\*)\$\{([^${}]+)\}/g;
  * {@link credentialFor}), where npm would send the text.
  */
 function expandEnv(text: string, env: NodeJS.ProcessEnv): string {
-  return text.replace(ENV_EXPRESSION, (whole, escapes: string, name: string) => {
-    const value = env[name] ?? `\${${name}}`;
+  return text.replace(ENV_EXPRESSION, (whole, escapes: string, name: string, optional?: string) => {
+    // `${NAME?}` is npm's spelling of "empty when it is not set"
+    const value = env[name] ?? (optional ? '' : `\${${name}${optional ?? ''}}`);
 
     // an odd run of backslashes escapes the expression, and the escaping ones are consumed
     return escapes.length % 2 === 1
@@ -218,7 +215,8 @@ function unsafe(text: string): string {
  *
  * Environment expansion is applied to the key **and** the value, as npm does, which is
  * what makes `//registry.npmjs.org/:_authToken=${NPM_TOKEN}` work. An empty value is
- * an unset one, as it is for an environment variable. Only a setting with a name an
+ * an unset one for whatever reads it, as it is for an environment variable, and
+ * still replaces what a lower file said. Only a setting with a name an
  * install reads is kept.
  */
 function parseNpmrc(text: string, env: NodeJS.ProcessEnv): Map<string, string> {
@@ -244,7 +242,9 @@ function parseNpmrc(text: string, env: NodeJS.ProcessEnv): Map<string, string> {
     const key = expandEnv(unsafe(line.slice(0, equals)), env);
     const value = expandEnv(unsafe(line.slice(equals + 1)), env);
 
-    if (value && (key === 'registry' || /^@[^/:]+:registry$/.test(key) || isCredentialKey(key))) {
+    if (key === 'registry' || /^@[^/:]+:registry$/.test(key) || isCredentialKey(key)) {
+      // an empty value is kept: a file that blanks a setting blanks what a lower one
+      // said, as in npm. What reads it takes an empty value as unset
       found.set(key, value);
     }
   }
@@ -277,6 +277,9 @@ function keysFor(url: URL): string[] {
 
   return keys;
 }
+
+/** A value that is still an expression: the variable it names was not set. */
+const ENV_PLACEHOLDER = /\$\{[^${}]+\}/;
 
 /** What a header value may be: visible ASCII, which is what a bearer token is. */
 const TOKEN = /^[\x21-\x7e]+$/;
@@ -320,7 +323,7 @@ export function credentialFor(npmrc: Npmrc | undefined, url: string): Credential
       continue;
     }
 
-    if (/\$\{[^${}]+\}/.test(setting.value)) {
+    if (setting.value === '' || ENV_PLACEHOLDER.test(setting.value)) {
       // the variable it names is not set. npm would send the text; a credential
       // that is a placeholder is not one, and sending it tells the registry nothing
       return undefined;
@@ -328,7 +331,7 @@ export function credentialFor(npmrc: Npmrc | undefined, url: string): Credential
 
     if (!TOKEN.test(setting.value)) {
       throw new CLIError(
-        `The _authToken for ${escapeControls(key)} in ${escapeControls(setting.source)} is not a token: it is empty, or it has a space or a control character in it.`
+        `The _authToken for ${escapeControls(key)} in ${escapeControls(setting.source)} is not a token: it has a space or a control character in it.`
       );
     }
 
@@ -367,4 +370,41 @@ export function bearerFor(
   }
 
   return (url) => credentialFor(npmrc, url)?.token;
+}
+
+/**
+ * The token setting a request is under, when it exists and sends nothing: its value
+ * is still `${VAR}` because the variable is not set, or it is empty.
+ *
+ * @param npmrc - What the files said.
+ * @param url - The address of the request.
+ * @returns Where it is, or `undefined`.
+ */
+export function unsetCredentialFor(
+  npmrc: Npmrc | undefined,
+  url: string
+): { readonly key: string; readonly source: string; readonly variable?: string } | undefined {
+  let parsed: URL;
+
+  try {
+    parsed = new URL(url);
+  } catch {
+    return undefined;
+  }
+
+  for (const key of keysFor(parsed)) {
+    const setting = npmrc?.settings.get(`${key}:_authToken`);
+
+    if (setting === undefined) {
+      continue;
+    }
+
+    const variable = /\$\{([^${}]+)\}/.exec(setting.value)?.[1];
+
+    return setting.value === '' || variable !== undefined
+      ? { key, source: setting.source, ...(variable === undefined ? {} : { variable }) }
+      : undefined;
+  }
+
+  return undefined;
 }

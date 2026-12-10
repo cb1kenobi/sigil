@@ -6,7 +6,7 @@ import { packumentURL } from '../../updates/registry.js';
 import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import { parseIntegrity, readBody, redactUrl, timedFetch, type Integrity } from './download.js';
-import { bearerFor, credentialFor, tokenKey, type Npmrc } from './npmrc.js';
+import { bearerFor, credentialFor, tokenKey, unsetCredentialFor, type Npmrc } from './npmrc.js';
 import { isExactVersion, isRange, maxSatisfying } from './range.js';
 import { DEFAULT_REGISTRY, mirrorTarball } from './registry.js';
 
@@ -159,7 +159,19 @@ export function wantsToken(registry: string, url: string, npmrc: Npmrc | undefin
     return `It was sent the token under ${escapeControls(sent.key)}:_authToken and did not accept it, so the token may be wrong, expired or not allowed to read this package.`;
   }
 
-  return `It wants a token, and none is configured for it. Set ${escapeControls(tokenKey(registry))}=<token> in this project's .npmrc, in ~/.npmrc, or in the file NPM_CONFIG_USERCONFIG names (the value may be written \${NPM_TOKEN} to read an environment variable). Or download the package and install the file instead.`;
+  const unset = unsetCredentialFor(npmrc, url);
+
+  if (unset) {
+    return `${escapeControls(unset.key)}:_authToken in ${escapeControls(unset.source)} is set, but ${unset.variable === undefined ? 'it is empty' : `it names the environment variable ${escapeControls(unset.variable)}, which is not set`}, so no token was sent.`;
+  }
+
+  // the key for the host that refused, which is the registry's unless a tarball is elsewhere
+  const key =
+    new URL(url).host === new URL(registry).host
+      ? tokenKey(registry)
+      : tokenKey(new URL('/', url).href);
+
+  return `It wants a token, and none is configured for it. Set ${escapeControls(key)}=<token> in this project's .npmrc, in ~/.npmrc, or in the file NPM_CONFIG_USERCONFIG names (the value may be written \${NPM_TOKEN} to read an environment variable). Or download the package and install the file instead.`;
 }
 
 /** The version a spec names, or `undefined`. */

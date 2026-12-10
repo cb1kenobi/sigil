@@ -170,6 +170,11 @@ the first host's token: the new host is asked for its own. It is never written t
 record, printed, or put in an error. A registry that answers `401` or `403` is told by name
 which key would supply a token, or that the one that was sent was not accepted.
 
+The project's `.npmrc` is trusted as npm trusts it: one in a directory you do not control can
+name a registry and read any environment variable into a token, so an app that installs for
+somebody else's checkout should pass `cwd` for a directory it does. A `.npmrc` that blanks a
+token (`//host/:_authToken=`) blanks the user file's, as in npm.
+
 Not read yet: `_auth`, `username` with `_password`, and client certificates. Download the package
 and install the file for a registry that needs one of those. A source that is a URL is never
 sent a credential.

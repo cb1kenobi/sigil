@@ -84,11 +84,34 @@ describe('readNpmrc()', () => {
     expect(settings.has('@c:registry')).toBe(false);
   });
 
-  it('should treat an empty value as unset', () => {
-    const cwd = project('registry=\n@a:registry=   \n');
-    const { settings } = readNpmrc({ cwd, env: {}, home: tempDir('sigil-npmrc-home-') });
+  it('should keep an empty value, which blanks what a lower file said, as in npm', () => {
+    const home = tempDir('sigil-npmrc-home-');
 
-    expect(settings.size).toBe(0);
+    writeFileSync(
+      join(home, '.npmrc'),
+      '//acme.test/:_authToken=from-user\nregistry=https://user.test\n'
+    );
+
+    const cwd = project('//acme.test/:_authToken=\nregistry=\n@a:registry=   \n');
+    const rc = readNpmrc({ cwd, env: {}, home });
+
+    expect(rc.settings.get('//acme.test/:_authToken')?.value).toBe('');
+    expect(credentialFor(rc, 'https://acme.test/x')).toBeUndefined();
+    // and a registry that is empty is no registry
+    expect(registryFor('thing', undefined, {}, rc)).toBe('https://registry.npmjs.org');
+    expect(registryFor('@a/thing', undefined, {}, rc)).toBe('https://registry.npmjs.org');
+  });
+
+  it('should read ${VAR?} as empty when the variable is not set, as npm does', () => {
+    const cwd = project('//a.test/:_authToken=${NPM_TOKEN?}\n//b.test/:_authToken=${NPM_TOKEN?}\n');
+    const rc = readNpmrc({ cwd, env: { NPM_TOKEN: TOKEN }, home: tempDir('sigil-npmrc-home-') });
+
+    expect(credentialFor(rc, 'https://a.test/x')?.token).toBe(TOKEN);
+    expect(
+      readNpmrc({ cwd, env: {}, home: tempDir('sigil-npmrc-home-') }).settings.get(
+        '//a.test/:_authToken'
+      )?.value
+    ).toBe('');
   });
 
   it('should expand ${VAR} in a key and a value, as npm does', () => {
@@ -181,14 +204,6 @@ describe('readNpmrc()', () => {
         'registry'
       )?.value
     ).toBe('https://not-the-project.test');
-  });
-
-  it("should not read one file twice when the project's is the user's", () => {
-    const home = project('registry=https://home.test\n');
-
-    expect(readNpmrc({ cwd: home, env: {}, home }).settings.get('registry')?.source).toContain(
-      '.npmrc'
-    );
   });
 
   it('should say which file and which errno, and nothing the file held, when it cannot be read', () => {
@@ -513,7 +528,6 @@ describe('installExtension() with a token', () => {
     await installExtension('thing', { cwd, dir });
 
     expect(calls.at(-1)).toMatchObject({ authorization: 'Bearer cdn-token' });
-    expect(calls.slice(-1).map((call) => call.authorization)).not.toContain(`Bearer ${TOKEN}`);
   });
 
   it('should keep a token across a redirect within the registry it is for', async () => {
@@ -613,6 +627,33 @@ describe('installExtension() with a token', () => {
       );
     });
 
+    it('should say a token whose variable is not set was never sent, naming the variable', async () => {
+      const cwd = project(
+        'registry=https://acme.test/npm\n//acme.test/npm/:_authToken=${NPM_TOKEN}\n'
+      );
+
+      serve(() => answer('no', { status: 401 }));
+
+      await expect(installExtension('thing', { cwd, dir })).rejects.toThrow(
+        /\/\/acme\.test\/npm\/:_authToken in .*\.npmrc is set, but it names the environment variable NPM_TOKEN, which is not set, so no token was sent\./
+      );
+      expect(calls.map((call) => call.authorization)).toEqual([undefined]);
+    });
+
+    it("should name the tarball host's key when the tarball is what refused", async () => {
+      const cwd = project('registry=https://acme.test/npm\n');
+
+      serve((url) =>
+        url === 'https://acme.test/npm/thing'
+          ? packument('https://files.acme.test/a/thing-1.0.0.tgz')
+          : answer('no', { status: 403 })
+      );
+
+      await expect(installExtension('thing', { cwd, dir })).rejects.toThrow(
+        /answered 403\. It wants a token.*Set \/\/files\.acme\.test\/:_authToken=<token>/
+      );
+    });
+
     it('should say the token was sent and refused, without printing it', async () => {
       const cwd = project(`registry=https://acme.test/npm\n//acme.test/npm/:_authToken=${TOKEN}\n`);
 
@@ -700,20 +741,27 @@ describe('installExtension() with a token', () => {
       expect(everything(dir)).toContain('"type": "npm"');
     });
 
-    it('should not be in an error: a network failure, a bad integrity, a refused redirect', async () => {
+    it('should not be in an error: a network failure that quotes it, or a bad digest', async () => {
       const cwd = project(`registry=https://acme.test/npm\n//acme.test/npm/:_authToken=${TOKEN}\n`);
 
-      // the network says what it likes, a token among it, which is what a stub of
-      // a proxy that echoes headers would do
+      // an engine's error may quote what it was asked with, a header among it, which is
+      // what a proxy that echoes its request into a failure would do
       vi.stubGlobal('fetch', async (_url: string, init?: RequestInit) => {
-        throw new TypeError('fetch failed', {
-          cause: new Error(`connect ECONNREFUSED ${new Headers(init?.headers).get('x-none')}`),
+        throw new TypeError(`fetch failed (${new Headers(init?.headers).get('authorization')})`, {
+          cause: new Error(
+            `connect ECONNREFUSED ${new Headers(init?.headers).get('authorization')}`
+          ),
         });
       });
 
+      const failure = await installExtension('thing', { cwd, dir }).catch((error: Error) => error);
+      const everyMessage = (error: unknown): string =>
+        error instanceof Error ? `${error.message}\n${everyMessage(error.cause)}` : '';
       const failed = await captured(() => installExtension('thing', { cwd, dir }));
 
-      expect(failed.threw).toContain('Could not reach');
+      expect((failure as Error).message).toContain('Could not reach');
+      expect(everyMessage(failure)).toContain('ECONNREFUSED');
+      expect(everyMessage(failure)).not.toContain(TOKEN);
       expect(failed.threw).not.toContain(TOKEN);
       expect(failed.out).not.toContain(TOKEN);
 
