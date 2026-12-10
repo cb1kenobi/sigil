@@ -298,6 +298,29 @@ function running(pid: number): boolean {
   }
 }
 
+/** Where `ps` is, found before a test puts a `PATH` of its own in place of the real one. */
+const PS = whichSync('ps');
+
+/** A process's state as `ps` reads it: `T` is stopped, and undefined is not there. */
+function stateOf(pid: number): string | undefined {
+  const said = spawnSync(PS ?? 'ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf-8' });
+
+  return said.stdout.trim() === '' ? undefined : said.stdout.trim();
+}
+
+/** Waits for a process to be stopped, or not, which is later than a signal's being sent. */
+async function untilStopped(pid: number, stopped: boolean): Promise<boolean> {
+  for (let i = 0; i < 200; i++) {
+    if (stateOf(pid)?.startsWith('T') === stopped) {
+      return true;
+    }
+
+    await new Promise((done) => setTimeout(done, 25));
+  }
+
+  return false;
+}
+
 /** Waits for a process to be gone, which is later than a signal's being sent. */
 async function expectGone(pid: number, what: string): Promise<void> {
   expect(Number.isInteger(pid) && pid > 1, `${what} has a pid (${pid})`).toBe(true);
@@ -799,6 +822,78 @@ describe('a package whose dependencies are not inside it', () => {
   );
 
   it.skipIf(process.platform === 'win32')(
+    'should stop the package manager and what it started when the installer is stopped with Ctrl-Z, and continue them with it',
+    async () => {
+      // the manager is in a group of its own, which a terminal's Ctrl-Z does not reach: the
+      // installer stopped and the manager ran on, and `fg` resumed an installer whose manager
+      // had never paused (SIG-1070)
+      const { host, pids } = await hostInstalling('');
+      const [manager, grandchild] = pids as [number, number];
+
+      try {
+        expect(stateOf(manager), 'the manager is running').not.toMatch(/^T/u);
+
+        host.kill('SIGTSTP');
+
+        // all three, each read from the process table rather than assumed from a signal
+        expect(await untilStopped(host.pid!, true), 'the installer is stopped').toBe(true);
+        expect(await untilStopped(manager, true), 'the manager is stopped').toBe(true);
+        expect(await untilStopped(grandchild, true), 'what it started is stopped').toBe(true);
+
+        // what `fg` sends: it reaches the installer's group, and the installer passes it on
+        process.kill(host.pid!, 'SIGCONT');
+
+        expect(await untilStopped(host.pid!, false), 'the installer is running').toBe(true);
+        expect(await untilStopped(manager, false), 'the manager is running again').toBe(true);
+        expect(await untilStopped(grandchild, false), 'what it started is running').toBe(true);
+      } finally {
+        host.kill('SIGCONT');
+        host.kill('SIGKILL');
+
+        for (const pid of pids) {
+          if (running(pid)) {
+            process.kill(pid, 'SIGCONT');
+            process.kill(pid, 'SIGKILL');
+          }
+        }
+      }
+    },
+    60_000
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'should leave Ctrl-Z to a host that handles it itself, and not stop a manager it may carry on without',
+    async () => {
+      // a host that listens has its own idea of what Ctrl-Z does, and a stopped manager under
+      // a host that carried on would never be continued (SIG-1070)
+      const { host, pids } = await hostInstalling(
+        `import { appendFileSync } from 'node:fs';\nprocess.on('SIGTSTP', () => appendFileSync(${JSON.stringify(join(box, 'handled'))}, 'x'));`
+      );
+
+      try {
+        host.kill('SIGTSTP');
+
+        for (let i = 0; i < 200 && !existsSync(join(box, 'handled')); i++) {
+          await new Promise((done) => setTimeout(done, 25));
+        }
+
+        expect(readFileSync(join(box, 'handled'), 'utf-8')).toBe('x');
+        expect(stateOf(host.pid!)).not.toMatch(/^T/u);
+        expect(stateOf(pids[0]!)).not.toMatch(/^T/u);
+      } finally {
+        host.kill('SIGKILL');
+
+        for (const pid of pids) {
+          if (running(pid)) {
+            process.kill(pid, 'SIGKILL');
+          }
+        }
+      }
+    },
+    60_000
+  );
+
+  it.skipIf(process.platform === 'win32')(
     'should leave a process that handles the signal itself to stop, and still end the manager when it does',
     async () => {
       // a host with its own listener is not killed by the install's: it cleans up and exits
@@ -1141,7 +1236,7 @@ describe('what --allow-scripts cannot name, which is said rather than run', () =
         onScripts: (packages) => named.push([...packages]),
       })
     ).rejects.toThrow(
-      /--allow-scripts cannot be used here: right from github:acme\/right#…, listed by left@1\.0\.0\..*prepare.*Nothing was installed/su
+      /--allow-scripts cannot be used here: right from github:acme\/right#v1, listed by left@1\.0\.0\..*prepare.*Nothing was installed/su
     );
     // the first install ran, with the scripts off; nothing was announced and nothing ran
     expect(runs()).toHaveLength(1);
@@ -1166,6 +1261,50 @@ describe('what --allow-scripts cannot name, which is said rather than run', () =
     expect(failure).not.toContain('hunter2');
     expect(failure).not.toContain('user:');
   });
+
+  it.each([
+    // the branch, tag or commit is what says which, and is kept; a secret is nowhere in it
+    ['github:acme/right#v1', 'github:acme/right#v1'],
+    [
+      'git+https://example.test/acme/right.git#0123abc',
+      'git+https://example.test/acme/right.git#0123abc',
+    ],
+    [
+      'git+ssh://git@example.test/acme/right.git#main',
+      'git+ssh://git@example.test/acme/right.git#main',
+    ],
+    // a `#` in the password is not where the fragment starts
+    [
+      'git+https://user:pa#ss@example.test/acme/right.git#v2',
+      'git+https://…@example.test/acme/right.git#v2',
+    ],
+    // the query is still not shown
+    [
+      'git+https://example.test/acme/right.git?token=s3cr3t#v2',
+      'git+https://example.test/acme/right.git?…#v2',
+    ],
+    // a ref is text a person did not write for a terminal
+    ['github:acme/right#a\u001b[31mb', 'github:acme/right#a\\x1B[31mb'],
+    // no `//`: there is no telling which `#` is the fragment's, so nothing past the scheme
+    ['github:user:to#ken@acme/right#v1', 'github:…'],
+  ])(
+    'should show the ref of a refused git dependency, and no credential: %s',
+    async (spec, shown) => {
+      onPath(manager('npm', NESTED(spec)));
+
+      const failure = await installExtension(pack(), { allowScripts: true, dir }).then(
+        () => '',
+        (error: unknown) => (error as Error).message
+      );
+
+      expect(failure).toContain(`right from ${shown}, listed by left@1.0.0.`);
+      expect(failure).not.toContain('hunter2');
+      expect(failure).not.toContain('pa#ss');
+      expect(failure).not.toContain('s3cr3t');
+      expect(failure).not.toContain('to#ken');
+      expect(failure).not.toContain('\u001b');
+    }
+  );
 
   it('should refuse an override that swaps a published package for a repository', async () => {
     onPath(manager('npm', SCRIPT));
