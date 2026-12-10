@@ -10576,8 +10576,9 @@ zlib. The functions load the installer when they are first called.
 
 The download helpers the installer and `sigil package` share are exported with it:
 `timedFetch()` (https only, with a deadline and a redirect policy),
-`parseIntegrity()`, `digestOf()`, `matches()`, `formatIntegrity()` and
-`readBody()`.
+`parseIntegrity()`, `digestOf()`, `matches()`, `formatIntegrity()`,
+`readBody()` and `redactUrl()`, which takes the userinfo, query and fragment out of
+an address so that it can be printed.
 
 ### `sigil/coerce`
 
