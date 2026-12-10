@@ -34,6 +34,8 @@ describe('Ctrl-C on a real terminal', () => {
         { encoding: 'utf-8', timeout: 60_000 }
       );
 
+      // a run that was killed has said nothing: name that, and not the JSON that is not there
+      expect(ran.error).toBeUndefined();
       expect(ran.stderr).toBe('');
       expect(JSON.parse(ran.stdout)).toEqual({ aliveWhileWaiting: true, code: 0 });
     },

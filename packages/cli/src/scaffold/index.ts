@@ -319,10 +319,11 @@ export interface ScaffoldFile {
  * npm's own rule, minus the parts that do not apply to something being created:
  * no uppercase, no leading dot or underscore, and nothing that needs escaping
  * in a path. A scope is refused rather than handled -- the name is also the
- * directory and the bin, and `@acme/thing` is neither. So is `extension`: every
- * app is scaffolded mountable, its build writes the module a host mounts as
- * `extension.mjs`, and the executable is named after the app, so one called that
- * could never be built (SIG-994). Asked of a typed name by the prompt as well as
+ * directory and the bin, and `@acme/thing` is neither. So are `extension` and
+ * `extension.shared`: every app is scaffolded mountable, its build writes the
+ * modules a host mounts as `extension.mjs` and `extension.shared.mjs`, and the
+ * executable is named after the app, so one called either could never be built
+ * (SIG-994, SIG-1013). Asked of a typed name by the prompt as well as
  * of an argument, which is why it lives here and not in the command.
  *
  * @param name - The proposed name.
@@ -347,7 +348,7 @@ export function nameProblem(name: string): string | undefined {
   if (!/^[a-z0-9][a-z0-9._-]*$/.test(name)) {
     return 'A name may only hold lowercase letters, digits, dots, hyphens and underscores';
   }
-  if (name === 'extension') {
+  if (name === 'extension' || name === 'extension.shared') {
     return 'The name is reserved for the module a host mounts, which the executable would be written over';
   }
   return undefined;
@@ -436,13 +437,18 @@ function manifest(opts: ScaffoldOptions): string {
       engines: { node: '>=22.19.0' },
       name,
       ...(exactPnpm === undefined ? {} : { packageManager: `pnpm@${exactPnpm}` }),
+      // the runtime a host may share with this app's shared form, which the key below
+      // names: a range, because it is what a host's own version is asked against, and
+      // `^` of the version scaffolded with, so the next minor of a 0.x is a mismatch
+      peerDependencies: { '@ttylabs/sigil': `^${version}` },
       private: true,
       scripts: sorted(scripts),
       // the key a host reads to recognise a mountable app without importing it,
       // naming the file `sigil build` writes beside the bundle. Every app has it
       // and deleting it is the opt-out; written here and only checked by the
       // build afterwards, which never rewrites a manifest
-      sigil: { extension: './dist/extension.mjs' },
+      // and a second form of it that leaves the runtime to the host (SIG-1013)
+      sigil: { extension: './dist/extension.mjs', shared: './dist/extension.shared.mjs' },
       type: 'module',
       version: '0.0.0',
     },
@@ -1088,7 +1094,10 @@ Another sigil app can mount this one as a command. \`package.json\` says so with
 \`"sigil": { "extension": "./dist/extension.mjs" }\`, and \`${run('build')}\` writes that
 file beside the bundle: importing it runs nothing, and what it exports is a function
 returning this app's schema. Delete the key to opt out, and keep it pointing at that
-file otherwise, since \`sigil check\` warns when it does not. Do not build with
+file otherwise, since \`sigil check\` warns when it does not. \`"shared"\` names a second
+form, \`dist/extension.shared.mjs\`, that leaves \`@ttylabs/sigil\` to the host: an app that
+bundles this one uses it when its runtime satisfies \`peerDependencies\`, and holds one
+runtime instead of two. Do not build with
 \`--bin\`: an executable of your own calls \`main()\` itself and cannot be mounted.
 \`sigil package\` ignores the key, since extensions stay outside packaged binaries.
 
