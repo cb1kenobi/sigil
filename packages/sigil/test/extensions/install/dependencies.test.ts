@@ -16,6 +16,8 @@ import { tempDir } from '../../temp.js';
 import { readRecords, sigilPkg, tgz, type Member } from './helpers.js';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import {
+  constants,
+  copyFileSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -58,6 +60,7 @@ const { join } = require('node:path');
 const env = process.env;
 appendFileSync(env.STUB_LOG, JSON.stringify({
   argv: process.argv.slice(2),
+  exec: process.execPath,
   cwd: process.cwd(),
   config: ['.npmrc', '.pnpmfile.cjs', '.pnpmfile.mjs', '.yarnrc', '.yarnrc.yml', 'bunfig.toml', 'pnpm-workspace.yaml'].filter((file) => existsSync(join(process.cwd(), file))),
   nodeDefault: env.NoDefaultCurrentDirectoryInExePath,
@@ -156,14 +159,42 @@ function terminalStream(isTTY = true): {
  * directory and nothing else. A `.cmd` on Windows, where that is what a manager
  * is and what `which()` finds.
  */
-function manager(name: string, env: Record<string, string> = {}): string {
+function manager(name: string, env: Record<string, string> = {}, native = false): string {
   const bin = join(box, `bin-${name}`);
   const body = join(bin, 'stub.cjs');
 
   mkdirSync(bin, { recursive: true });
   writeFileSync(body, STUB);
 
-  if (process.platform === 'win32') {
+  if (native) {
+    // a program of its own, which is not what any other manager here is: `.cmd` goes
+    // through a shell and a script through `sh`, and a native `pnpm.exe` or `bun.exe` is
+    // started by node directly, with no shell and, on POSIX, a group of its own. No manager
+    // like that can be had without installing one, so this is `node` itself under the
+    // manager's name, told by a preload to be the stub when it was started the way a manager
+    // is (with a word where a script would be) and to be node when it was started with a
+    // script, which is what the child it starts is
+    const exe = join(bin, process.platform === 'win32' ? `${name}.exe` : name);
+    const preload = join(bin, 'preload.cjs');
+
+    copyFileSync(process.execPath, exe, constants.COPYFILE_FICLONE);
+    writeFileSync(
+      preload,
+      `const { existsSync } = require('node:fs');
+const { relative } = require('node:path');
+const script = process.argv[1];
+if (script !== undefined && !existsSync(script)) {
+  process.argv.splice(1, 1, ${JSON.stringify(body)}, relative(process.cwd(), script));
+  require(${JSON.stringify(body)});
+  process.exit(0);
+}
+`
+    );
+    vi.stubEnv(
+      'NODE_OPTIONS',
+      `${process.env.NODE_OPTIONS ?? ''} --require ${JSON.stringify(preload)}`.trim()
+    );
+  } else if (process.platform === 'win32') {
     writeFileSync(join(bin, `${name}.cmd`), `@"${process.execPath}" "${body}" %*\r\n`);
   } else {
     writeExecutable(join(bin, name), `#!/bin/sh\nexec "${process.execPath}" "${body}" "$@"\n`);
@@ -185,6 +216,8 @@ function onPath(...bins: string[]): void {
 
 interface Run {
   argv: string[];
+  /** The program that was run: `node` itself, copied, for a manager that is an executable. */
+  exec: string;
   bunfig: string | null;
   config: string[];
   cwd: string;
@@ -563,46 +596,72 @@ describe('a package whose dependencies are not inside it', () => {
     expect(runs()[0]?.nodeDefault).toBe('1');
   });
 
-  it('should stop a package manager that takes too long, and everything it started, and say so, with what it printed', async () => {
-    // the stub starts a child that holds its pipes and waits 30 s for a file that never
-    // comes. Windows ends the tree with `taskkill` and everywhere else it is the process
-    // group, and both are asked the same thing: that nothing is left running when the
-    // install says it was stopped (SIG-1046). Long enough for two node startups on a slow
-    // runner to have written their pid files
-    const timeout = process.platform === 'win32' ? 6000 : 3000;
-    const pids = join(box, 'pids');
-    const child = join(box, 'child.cjs');
+  it('should run a package manager that is a program of its own, with no shell and no script', async () => {
+    // what a native `pnpm.exe` or `bun.exe` is to the installer, where every other
+    // manager in this file is a `.cmd` or a script (SIG-1063)
+    onPath(manager('npm', {}, true));
 
-    mkdirSync(pids);
-    writeFileSync(child, CHILD);
-    onPath(
-      manager('npm', {
-        STUB_CHILD: child,
-        STUB_PIDS: pids,
-        STUB_SAY: 'npm warn still going',
-        STUB_WAIT: join(box, 'never'),
-      })
+    const installed = await installExtension(pack(), { dir });
+    const [ran] = runs();
+
+    expect(runs()).toHaveLength(1);
+    expect(basename(ran?.exec ?? '').toLowerCase()).toBe(
+      process.platform === 'win32' ? 'npm.exe' : 'npm'
     );
-    mkdirSync(join(box, 'slow'));
-    writeFileSync(join(box, 'slow', 'package.json'), '{}');
-
-    const started = Date.now();
-
-    await expect(
-      installDependencies(join(box, 'slow'), { dependencies: { left: '1' } }, { timeout })
-    ).rejects.toThrow(
-      new RegExp(
-        `npm took longer than ${timeout / 1000} seconds to install the package's dependencies and was stopped\\.\\n[\\s\\S]*npm warn still going[\\s\\S]*Nothing was installed`
-      )
-    );
-    // the exit was waited for, and the child that held the pipes was ended with it: a
-    // kill of the manager alone gives it up only after ten seconds more
-    expect(Date.now() - started).toBeLessThan(timeout + 5000);
-
-    for (const name of ['manager', 'grandchild']) {
-      await expectGone(await pidOf(pids, name, () => undefined), name);
-    }
+    expect(ran?.argv).toEqual(expect.arrayContaining(['install', '--omit=dev']));
+    expect(existsSync(join(installed.dir, 'node_modules', 'left', 'package.json'))).toBe(true);
   });
+
+  it.each([
+    ['a script or a shim', false],
+    ['a program of its own', true],
+  ])(
+    'should stop a package manager that is %s and takes too long, and everything it started, and say so, with what it printed',
+    async (_kind, native) => {
+      // the stub starts a child that holds its pipes and waits 30 s for a file that never
+      // comes. Windows ends the tree with `taskkill` and everywhere else it is the process
+      // group, and both are asked the same thing: that nothing is left running when the
+      // install says it was stopped (SIG-1046). Long enough for two node startups on a slow
+      // runner to have written their pid files
+      const timeout = process.platform === 'win32' ? 6000 : 3000;
+      const pids = join(box, 'pids');
+      const child = join(box, 'child.cjs');
+
+      mkdirSync(pids);
+      writeFileSync(child, CHILD);
+      onPath(
+        manager(
+          'npm',
+          {
+            STUB_CHILD: child,
+            STUB_PIDS: pids,
+            STUB_SAY: 'npm warn still going',
+            STUB_WAIT: join(box, 'never'),
+          },
+          native
+        )
+      );
+      mkdirSync(join(box, 'slow'));
+      writeFileSync(join(box, 'slow', 'package.json'), '{}');
+
+      const started = Date.now();
+
+      await expect(
+        installDependencies(join(box, 'slow'), { dependencies: { left: '1' } }, { timeout })
+      ).rejects.toThrow(
+        new RegExp(
+          `npm took longer than ${timeout / 1000} seconds to install the package's dependencies and was stopped\\.\\n[\\s\\S]*npm warn still going[\\s\\S]*Nothing was installed`
+        )
+      );
+      // the exit was waited for, and the child that held the pipes was ended with it: a
+      // kill of the manager alone gives it up only after ten seconds more
+      expect(Date.now() - started).toBeLessThan(timeout + 5000);
+
+      for (const name of ['manager', 'grandchild']) {
+        await expectGone(await pidOf(pids, name, () => undefined), name);
+      }
+    }
+  );
 
   /**
    * A process of its own that installs, from what was built, because the signal has to
@@ -641,6 +700,8 @@ describe('a package whose dependencies are not inside it', () => {
     );
 
     const host = spawn(process.execPath, [script], {
+      // the default for `SIGQUIT` is a core dump, which is written where the process is
+      cwd: box,
       env: process.env,
       stdio: ['ignore', 'ignore', 'pipe'],
     });
@@ -688,6 +749,34 @@ describe('a package whose dependencies are not inside it', () => {
 
         // the default for the signal, put back after it was passed on
         expect((await ended).signal).toBe('SIGTERM');
+
+        await expectGone(pids[0]!, 'manager');
+        await expectGone(pids[1]!, 'grandchild');
+      } finally {
+        host.kill('SIGKILL');
+
+        for (const pid of pids) {
+          if (running(pid)) {
+            process.kill(pid, 'SIGKILL');
+          }
+        }
+      }
+    },
+    60_000
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'should end the package manager and what it started when the terminal sends Ctrl-backslash',
+    async () => {
+      // SIGQUIT is a terminal's `^\\`, and was the one of the four that a group of its own
+      // took away without anything passing it on: the installer quit and the manager ran
+      // on, in a group nothing was left to signal (SIG-1063)
+      const { ended, host, pids } = await hostInstalling('');
+
+      try {
+        host.kill('SIGQUIT');
+
+        expect((await ended).signal).toBe('SIGQUIT');
 
         await expectGone(pids[0]!, 'manager');
         await expectGone(pids[1]!, 'grandchild');

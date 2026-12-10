@@ -446,7 +446,8 @@ scripts it will not run are something a caller has to be told; they arrive as
   pipes are gone, by pid; it is the only proof, since the `taskkill` was never seen to
   work before. A group of its own costs a terminal's `^C` and a hangup, which no longer
   reach the manager by themselves, so while it runs the process listens for `SIGINT`,
-  `SIGTERM` and `SIGHUP` and signals the group with the same one. If another listener
+  `SIGTERM`, `SIGHUP` and, off Windows, `SIGQUIT` (`^\\`, SIG-1063: it was the one of the
+  four the group took away that nothing passed on) and signals the group with the same one. If another listener
   exists the host handles the signal: every listener stays, so a later signal is passed on
   too (a host that reloads on `SIGHUP` is still forwarded the `SIGTERM` after it), and
   the host is not sent the signal again. If none does, the listeners come off and the
@@ -464,12 +465,12 @@ scripts it will not run are something a caller has to be told; they arrive as
   a host's listener registered with `once()` **before** the install has already removed
   itself when the check is made, so it reads as "nothing else listens" and the signal is
   re-raised; a listener in a Node worker thread is not run for a signal at all, so a worker
-  that installs has no `^C` forwarding; `SIGQUIT` (`^\\`) and `SIGTSTP` are not forwarded; and
-  `detached` is `setsid()`, so the manager has **no controlling terminal** -- a
-  `git+ssh` dependency that wants a passphrase on `/dev/tty` fails, as it does in
-  `vt/spawn.ts`'s children. Windows, where there is no group, runs `taskkill /T /F` on the
-  child of whatever manager it is (a program as well as a `.cmd`; only the `.cmd` is
-  exercised by a test); if `taskkill` fails the message says something it started may not
+  that installs has no `^C` forwarding; `SIGTSTP` is not forwarded (a stopped installer leaves
+  the manager running in a group the terminal no longer stops); and a `SIGQUIT` that is
+  forwarded is also the default's, so a host with no listener of its own ends by it, with
+  the core dump that signal asks for. Windows has no `SIGQUIT`, and the list there is the
+  other three. Windows, where there is no group, runs `taskkill /T /F` on the
+  child of whatever manager it is (a program as well as a `.cmd`); if `taskkill` fails the message says something it started may not
   have ended, and the helper has no deadline of its own. A grandchild that left the group (its own `setsid`) is not
   reached: the install is given up on 10 s after the stop if one holds the pipes, that
   message says "was stopped, but something it started did not end" rather than only "was
@@ -479,6 +480,47 @@ scripts it will not run are something a caller has to be told; they arrive as
   a name held by another extension is refused before the minutes, and again under the lock.
   On Windows a `.cmd` is started through a shell, with the path quoted and the
   arguments the fixed ones above, because node will not start one without.
+- **A manager that is a program, and a manager with no terminal (SIG-1063).** Three things
+  the step above had no answer for, and what each one turned out to be.
+  - **`SIGQUIT` is forwarded** like the other three, off Windows. `should end the package
+    manager and what it started when the terminal sends Ctrl-backslash` is the `SIGTERM`
+    test with a real `SIGQUIT`: the host dies of it and both pids are gone. Sabotaged by
+    leaving it out of the list, which leaves the manager running. The host in those tests
+    runs in the scratch directory, since the default for the signal is a core dump and it
+    is written where the process is.
+  - **A real `.exe` manager is not reachable, so a copy of `node` stands in for one.** The
+    Windows jobs have npm (a `.cmd`) and node, and `.github/workflows/test.yml` installs bun
+    only off Windows (`runner.os != 'Windows'`), so no manager there is a native executable; `taskkill` against one would need
+    that installed, which the workflow does not do and which this ticket was told not to add.
+    What a native manager is **to the installer** is a program started by node directly, with
+    no shell and no script, so `manager(name, env, true)` copies `process.execPath` to
+    `<bin>/npm.exe` (`npm` off Windows) and preloads a file through `NODE_OPTIONS` that makes
+    it the stub when it was started the way a manager is -- a word where a script would be --
+    and plain `node` when it was started with a script, which is what the child the stub
+    starts is. Two tests use it, on every platform and not only Windows: one that the install
+    runs and the stub's `process.execPath` is that executable, and the timeout test over both
+    kinds of manager, asserting the manager **and** the child holding its pipes are gone by pid.
+    On Windows that is the first time `taskkill /T /F` is run against a process node started
+    without a shell. What it cannot show is how a particular real manager behaves under
+    `taskkill` (a launcher that starts the real one, say): that is the stand-in's limit.
+    Sabotaged on POSIX by dropping
+    `detached`, which fails the native timeout test.
+  - **A manager has no controlling terminal, and a git dependency's ssh passphrase cannot
+    be typed.** Measured on macOS (Darwin 27, node 24) under a pty from `Bun.spawn({
+    terminal })`: a child in the host's session opens `/dev/tty`; a child spawned
+    `detached` (which is `setsid()`) gets `ENXIO`, and so does a child of a host with no
+    terminal at all. That is what `ssh` reads a passphrase through, so a `git+ssh` dependency
+    of an extension whose key has a passphrase fails to authenticate where it would have
+    asked, and the manager reports the git failure. Not measured: Linux (POSIX gives the
+    same `ENXIO` for a process with no session terminal, but nothing here ran it) and a real
+    `ssh` against a server. What a user does is what they already do for a non-interactive
+    git: put the key in `ssh-agent` (`SSH_AUTH_SOCK` is passed on, since the manager's
+    environment is the user's) or use an unencrypted deploy key. `SSH_ASKPASS` is passed on
+    too and is a way to a prompt, but only with `SSH_ASKPASS_REQUIRE=force` or a `DISPLAY`
+    set, which is ssh's rule and not measured here. Not fixed, because giving the manager
+    the terminal means not putting it in a group of its own, which is what the timeout's
+    "stopped means the whole tree" depends on; the two cannot both hold for a manager
+    that wants `/dev/tty`.
 - **Yarn 2 and later is refused, not supported (SIG-1046).** The flags are the classic
   CLI's -- `--production` and `--non-interactive` mean nothing to Berry, which also
   links packages by default with Plug'n'Play rather than writing `node_modules`, which
