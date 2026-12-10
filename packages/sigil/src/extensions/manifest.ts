@@ -312,7 +312,8 @@ function shownValue(value: string): string {
  * `parseSource()`, so `extensions install` and a hand-written `extensions` read one value
  * one way: a drive letter, a UNC path, anything starting with `.`, `/`, `\`, `~`, a `file:`
  * URL or a name ending in `.tgz` is a path, and what is left that is an npm package name is
- * one. A path is resolved against `baseDir` (the working directory when there is none)
+ * one. It is asked as a declaration, which words its refusals without the installing and keeps
+ * a space at the end of a path. A path is resolved against `baseDir` (the working directory when there is none)
  * and a name is looked for in the `node_modules` of `baseDir` and of every directory above
  * it, as `require()` would -- by `stat`, and not by `require.resolve()`, which refuses a
  * package whose `exports` leaves out `./package.json`, and an extension need not export
@@ -325,7 +326,7 @@ function locate(declared: string, baseDir?: string): string {
 
   let source;
   try {
-    source = parseSource(declared);
+    source = parseSource(declared, { context: 'declaration' });
   } catch (cause) {
     throw new ExtensionError(
       `The extension "${shown}" is neither a path nor a package name (${escapeControls(errorMessage(cause))}). A path is written ./name or an absolute path, and a package is written as it is in node_modules`,

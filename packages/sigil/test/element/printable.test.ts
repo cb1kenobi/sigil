@@ -14,16 +14,64 @@ import { describe, expect, it } from 'vitest';
  * source's own pattern so that an edit to one is a visible edit to the other.
  */
 const INVISIBLE = [
-  0x00ad, 0x061c, 0x200b, 0x200e, 0x200f, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2060, 0x2061,
-  0x2062, 0x2063, 0x2064, 0x2065, 0x2066, 0x2067, 0x2068, 0x2069, 0x206a, 0x206b, 0x206c, 0x206d,
-  0x206e, 0x206f, 0x3164, 0xfeff, 0xffa0, 0xfff9, 0xfffa, 0xfffb,
+  0x00ad,
+  0x061c,
+  0x200b,
+  0x200e,
+  0x200f,
+  0x202a,
+  0x202b,
+  0x202c,
+  0x202d,
+  0x202e,
+  0x2060,
+  0x2061,
+  0x2062,
+  0x2063,
+  0x2064,
+  0x2065,
+  0x2066,
+  0x2067,
+  0x2068,
+  0x2069,
+  0x206a,
+  0x206b,
+  0x206c,
+  0x206d,
+  0x206e,
+  0x206f,
+  0x3164,
+  0xfeff,
+  0xffa0,
+  ...range(0xfff0, 0xfffb),
+  0x17b4,
+  0x17b5,
 ];
 
 /**
- * What SIG-901 added to the list above that is marked wherever it stands, other
- * than the BMP ones in it: U+E0001, the language tag, and the tag characters.
+ * The code points from `first` to `last`, both included.
+ *
+ * @param first - The first code point.
+ * @param last - The last code point.
+ * @returns Every code point in between, in order.
  */
-const ASTRAL = [0xe0001, ...Array.from({ length: 0x60 }, (_, index) => 0xe0020 + index)];
+function range(first: number, last: number): number[] {
+  return Array.from({ length: last - first + 1 }, (_, index) => first + index);
+}
+
+/**
+ * What is marked wherever it stands, other than the BMP ones in the list above,
+ * and takes two code units: the tag block U+E0000 to U+E007F (SIG-901 had the
+ * language tag and the tags, SIG-1050 the code points between), the unassigned
+ * default-ignorable code points either side of the variation selectors supplement
+ * (SIG-1050), and the musical format controls.
+ */
+const ASTRAL = [
+  ...range(0xe0000, 0xe007f),
+  ...range(0xe0080, 0xe00ff),
+  ...range(0xe01f0, 0xe0fff),
+  ...range(0x1d173, 0x1d17a),
+];
 
 /** The characters marked only when nothing that draws shares their cluster. */
 const CLUSTERED = [0x034f, 0x115f, 0x1160];
@@ -207,6 +255,77 @@ describe('the rarer invisible characters (SIG-901)', () => {
     const tag = of(0xe0067);
     expect(printable(of(0x61) + tag, tag)).toBe(of(0x61) + tag);
     expect(printable(of(0x61) + tag + of(0xe0068), tag)).toBe(of(0x61) + tag + MARK.repeat(2));
+  });
+
+  it('should mark a flag that has the shape of a subdivision but is not one of the three (SIG-1050)', () => {
+    // the body used to be checked by shape, three to six letters or digits, so a
+    // made-up subdivision passed and so did six hidden letters
+    const tagged = (body: string) =>
+      of(0x1f3f4, ...[...body].map((c) => 0xe0000 + c.charCodeAt(0)), 0xe007f);
+    // gbent has each letter some flag has in that place and is no flag
+    for (const body of ['gbxyz', 'usca', 'gbeng1', 'gben', 'gbengg', 'hello', 'gbwlz', 'gbent']) {
+      const flag = tagged(body);
+      expect(printable(flag), body).toBe(of(0x1f3f4) + MARK.repeat(2 * (body.length + 1)));
+      expect(printable(flag), body).toHaveLength(flag.length);
+    }
+    // and the three are exactly as they were, whole or with something after
+    for (const body of ['gbeng', 'gbsct', 'gbwls']) {
+      expect(printable(tagged(body)), body).toBe(tagged(body));
+    }
+    expect(printable(`${ENGLAND}${tagged('gbxyz')}`)).toBe(ENGLAND + of(0x1f3f4) + MARK.repeat(12));
+  });
+
+  it('should mark the default-ignorable code points nothing assigns, and the musical and Khmer ones (SIG-1050)', () => {
+    const codes = [
+      ...range(0xfff0, 0xfff8),
+      0x17b4,
+      0x17b5,
+      0xe0000,
+      ...range(0xe0002, 0xe001f),
+      0xe0080,
+      0xe00ff,
+      0xe01f0,
+      0xe0fff,
+      ...range(0x1d173, 0x1d17a),
+    ];
+    for (const code of codes) {
+      const char = of(code);
+      const width = char.length;
+      expect(printable(char), code.toString(16)).toBe(MARK.repeat(width));
+      expect(printable(`a${char}b`), code.toString(16)).toBe(`a${MARK.repeat(width)}b`);
+    }
+    // a Khmer inherent vowel is a mark, and it is shown on a consonant too
+    expect(printable(of(0x1780, 0x17b4))).toBe(of(0x1780) + MARK);
+    // and the cluster pass runs on the original text: a marked character's
+    // replacement is a symbol, which would read as a base for a joiner after it
+    expect(printable(of(0x17b4, 0x034f))).toBe(MARK + MARK);
+    expect(printable(of(0xe0080, 0x034f))).toBe(MARK.repeat(2) + MARK);
+  });
+
+  it('should leave what a script needs: braille blanks, the shorthand controls, the variation selectors supplement (SIG-1050)', () => {
+    // a blank cell of braille art is a cell, and the charts here draw it
+    const art = of(0x2800, 0x2801, 0x2800, 0x28ff, 0x2800);
+    expect(printable(art)).toBe(art);
+    expect(printable(of(0x2800))).toBe(of(0x2800));
+    // Duployan is spelled with these, so they are a joiner and not a lookalike
+    for (const code of range(0x1bca0, 0x1bca3)) {
+      expect(printable(of(0x1bc20, code, 0x1bc21)), code.toString(16)).toBe(
+        of(0x1bc20, code, 0x1bc21)
+      );
+    }
+    // the variation selectors supplement sits between two marked ranges
+    expect(printable(of(0x6c, 0xe0100, 0xe01ef))).toBe(of(0x6c, 0xe0100, 0xe01ef));
+  });
+
+  it('should leave U+034F inside a cluster with a base, which is the limit and not an oversight (SIG-1050)', () => {
+    // a combining grapheme joiner is also how a collation contraction is broken
+    // between two letters, so fi<U+034F>le cannot be told from a legitimate use
+    // without the language: it draws like file, and is left. This pins the limit
+    // so that widening it is a decision made against this test
+    const joiner = of(0x034f);
+    expect(printable(`fi${joiner}le`)).toBe(`fi${joiner}le`);
+    expect(stringWidth(printable(`fi${joiner}le`))).toBe(stringWidth('file'));
+    expect(printable(`c${joiner}h`)).toBe(`c${joiner}h`);
   });
 
   it('should mark U+034F alone or at the start, and leave it on a letter', () => {

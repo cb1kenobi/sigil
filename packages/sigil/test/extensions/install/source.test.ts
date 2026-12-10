@@ -579,12 +579,69 @@ describe('parseSource()', () => {
       });
     });
 
-    it.each(['npm:~user', 'npm:~user@1'])(
-      'should refuse %j, the prefix being no way round the ~ rule',
+    it("should read npm:~name as the registry's package of that name, which is how one is installed", () => {
+      expect(parseSource('npm:~name')).toEqual({
+        kind: 'npm',
+        name: '~name',
+        spec: '',
+        text: '~name',
+      });
+      expect(parseSource('npm:~name@^1.2')).toEqual({
+        kind: 'npm',
+        name: '~name',
+        spec: '^1.2',
+        text: '~name@^1.2',
+      });
+      expect(parseSource('npm:@acme/~name@1')).toMatchObject({ name: '@acme/~name', spec: '1' });
+    });
+
+    it('should name npm:~name in the refusal of ~user, which is the way to the package', () => {
+      expect(() => parseSource('~name')).toThrow(/npm:~name --name word for a package called that/);
+    });
+
+    it.each(['npm:foo.tgz', 'NPM:foo.TGZ', 'npm:foo.tgz@1', 'foo.tgz@1', 'foo.tgz@^1.2'])(
+      'should refuse %j, since an unscoped name ending in .tgz is a file and npm says so',
       (text) => {
-        expect(() => parseSource(text)).toThrow(/does not start with a ~/);
+        expect(() => parseSource(text)).toThrow(
+          /foo\.tgz is a file, and a file takes no npm: prefix/i
+        );
       }
     );
+
+    it('should still read a scoped name ending in .tgz as a package, which npm does', () => {
+      expect(parseSource('npm:@acme/foo.tgz')).toMatchObject({
+        kind: 'npm',
+        name: '@acme/foo.tgz',
+      });
+      expect(parseSource('@acme/foo.tgz@1')).toMatchObject({ kind: 'npm', name: '@acme/foo.tgz' });
+    });
+
+    it.each(['npm:a@b.tgz', 'npm:@acme/a@b.tgz'])(
+      'should refuse %j, a file spelled after a name, as npm does',
+      (text) => {
+        expect(() => parseSource(text)).toThrow(/is not a version, a tag or a range/);
+      }
+    );
+
+    it('should read a bare scoped name ending in .tgz as the package npm reads it as', () => {
+      expect(parseSource('@acme/foo.tgz')).toEqual({
+        kind: 'npm',
+        name: '@acme/foo.tgz',
+        spec: '',
+        text: '@acme/foo.tgz',
+      });
+    });
+
+    it.each(['@archive.tgz', '@local/sub/art.tgz', '@acme\\release.tgz'])(
+      'should still read %j, which is no scoped package name, as a file',
+      (text) => {
+        expect(parseSource(text)).toEqual({ kind: 'path', path: text });
+      }
+    );
+
+    it('should still read a bare name ending in .tgz as a file', () => {
+      expect(parseSource('foo.tgz')).toEqual({ kind: 'path', path: 'foo.tgz' });
+    });
 
     it.each(['npm:', 'npm:a/b', 'npm:@acme'])('should refuse %j with a name message', (text) => {
       expect(() => parseSource(text)).toThrow(/is not an npm package name/);
@@ -617,5 +674,106 @@ describe('parseSource()', () => {
         );
       }
     );
+  });
+
+  // SIG-1024: a schema's `extensions` asks the same question, in words that do not read as
+  // though the user had run an install
+  describe('read as a declaration', () => {
+    const declaration = { context: 'declaration' } as const;
+    const nbsp = String.fromCharCode(0xa0);
+    const bell = String.fromCharCode(7);
+
+    it.each([
+      './local',
+      '/abs/dir',
+      'C:\\work\\ext',
+      '\\\\server\\share\\ext',
+      'thing.tgz',
+      'https://example.com/x.tgz',
+      'github:owner/repo#main',
+      'git+https://example.com/owner/repo.git',
+      '@acme/cli-auth',
+      'cli-auth@1.0.0',
+      'npm:~name',
+    ])('should read %j as an install does, which is one rule', (text) => {
+      expect(parseSource(text, declaration)).toEqual(parseSource(text));
+    });
+
+    it.each([
+      '~user',
+      'ftp://example.com/x',
+      'http://example.com/x.tgz',
+      'https://user:secret@example.com/x.tgz',
+      'github:owner',
+      'git+http://example.com/owner/repo.git',
+      'git+https://user:secret@example.com/owner/repo.git',
+      'git+ssh://user:secret@example.com/owner/repo.git',
+      'git+ssh://git@example.com:owner/repo.git',
+      'git+file://example.com/owner/repo.git',
+      'git+ftp://example.com/owner/repo.git',
+      'github:owner/repo#bad..ref',
+      'name@github:owner/repo',
+      'foo.tgz@1',
+      'a/b/c',
+      '',
+      'git+ssh://-x/owner/repo.git',
+      'github:owner/..',
+      'file:./x',
+      'https://example.com/a b',
+      'git+https://example.com/a b',
+      'git+https://example.com\\x/repo',
+    ])('should refuse %j either way, and in a declaration without saying install', (text) => {
+      expect(() => parseSource(text), 'an install').toThrow(CLIError);
+
+      let message = '';
+      try {
+        parseSource(text, declaration);
+      } catch (error) {
+        message = (error as Error).message;
+      }
+
+      expect(message, 'a declaration').not.toBe('');
+      expect(message).not.toMatch(/install/i);
+      // the caller names the value, so the message does not, and a secret is not in it either
+      expect(message).not.toContain('secret');
+    });
+
+    it('should keep whitespace at the end of a path, which a file name may have', () => {
+      for (const text of ['./x ', '/abs/x  ', 'C:\\work\\x ', `../x${nbsp}`]) {
+        expect(parseSource(text, declaration), text).toEqual({ kind: 'path', path: text });
+      }
+
+      expect(parseSource('~/x ', declaration)).toEqual({ kind: 'path', path: expand('~/x ') });
+    });
+
+    it('should refuse the same space in an install, where it is a paste', () => {
+      for (const text of ['./x ', '/abs/x  ', '~/x ']) {
+        expect(() => parseSource(text), text).toThrow(/is not something to install/);
+      }
+    });
+
+    it('should refuse a control character at either end of a path', () => {
+      for (const text of ['./x\n', './x\t', `/abs/x${bell}`, '\n./x']) {
+        expect(() => parseSource(text, declaration), JSON.stringify(text)).toThrow(
+          /whitespace or a control character at one end/
+        );
+      }
+    });
+
+    it('should refuse whitespace at either end of what is not a path', () => {
+      for (const text of [' pkg', 'pkg ', ' ./x', 'https://example.com/x.tgz ', `@acme/x${nbsp}`]) {
+        expect(() => parseSource(text, declaration), JSON.stringify(text)).toThrow(
+          /whitespace or a control character at one end/
+        );
+      }
+    });
+
+    it('should give the reason alone, without the value or the action', () => {
+      expect(() => parseSource('a/b/c', declaration)).toThrow(/^it is not an npm package name$/);
+      expect(() => parseSource('~user', declaration)).toThrow(
+        /^`~user` is a shell's way to another user's home directory.*npm:~name for a package called that$/
+      );
+      expect(() => parseSource('', declaration)).toThrow(/^it is empty$/);
+    });
   });
 });

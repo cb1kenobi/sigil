@@ -4,9 +4,9 @@
  * npm's rules, in the subset a person types at an install: `1.2.3`, `^1.2`,
  * `~1.2.3`, `1.x`, `*`, the comparators `>= > <= < =`, a space between them for
  * "and", `||` for "or", and a hyphen range `1.2 - 1.4`. A leading `v` is read
- * (`v1.2.3` is `1.2.3`), as npm reads one. What is **not** read -- a loose
- * version, a build tag as a range -- is refused as a range rather than guessed
- * at, and says so.
+ * (`v1.2.3` is `1.2.3`), as npm reads one, and so is the looser run an install reads in
+ * front of any version (`vv1`, `=v=1.2.3`). What is **not** read -- a build tag as a
+ * range -- is refused as a range rather than guessed at, and says so.
  *
  * Ordering is `isNewer()`'s, the update check's: one definition of what semver
  * puts first.
@@ -24,7 +24,7 @@ interface Version {
 }
 
 const VERSION =
-  /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z.-]+)?$/;
+  /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
 /**
  * Reads a complete version.
@@ -66,20 +66,38 @@ interface Partial {
 }
 
 const PARTIAL =
-  /^v?(\d+|[xX*])(?:\.(\d+|[xX*]))?(?:\.(\d+|[xX*]))?(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z.-]+)?$/;
+  /^(\d+|[xX*])(?:\.(\d+|[xX*]))?(?:\.(\d+|[xX*]))?(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
+/**
+ * Reads the version a term applies to.
+ *
+ * Any run of `v` and `=` in front is read, as npm reads it: `npm install` parses
+ * a range **loosely**, so `vv1`, `=v=1`, `vv1.2.3` and `>=v=1.2.3` are all what
+ * they would be without the run -- which strict `semver` refuses for a complete
+ * version, and is not what an install asks. A pre-release after an incomplete
+ * version (`1.2-beta`) is no range in either mode, and npm then reads the whole
+ * spec as a tag; it is not a range here.
+ *
+ * @param text - A term with its operator taken off.
+ * @returns What it says, or `undefined` when it is not a version.
+ */
 function readPartial(text: string): Partial | undefined {
-  const match = PARTIAL.exec(text);
+  const match = PARTIAL.exec(text.replace(/^[v=]*/, ''));
 
   if (!match) {
+    return undefined;
+  }
+
+  // a patch that was written -- `1.2.x-beta` -- takes a pre-release, and one left out does not
+  if (match[3] === undefined && match[4] !== undefined) {
     return undefined;
   }
 
   const part = (value: string | undefined): number | undefined =>
     value === undefined || /^[xX*]$/.test(value) ? undefined : Number(value);
 
-  const major = part(match[1]);
   // a wildcard hides everything after it: `1.x.3` is `1.x`
+  const major = part(match[1]);
   const minor = major === undefined ? undefined : part(match[2]);
   const patch = minor === undefined ? undefined : part(match[3]);
 
