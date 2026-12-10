@@ -1,3 +1,4 @@
+import { writeExecutable } from '../../sigil/test/executable.ts';
 import {
   compileWithBun,
   hostTarget,
@@ -6,7 +7,6 @@ import {
   parseTarget,
   type Target,
 } from '../src/build/compile.ts';
-import { writeExecutable } from './executable.ts';
 import { tempDir } from './temp.ts';
 import { whichSync } from '@ttylabs/sigil/which';
 import { spawnSync } from 'node:child_process';
@@ -307,7 +307,7 @@ describe('compiling for a platform that is not this one', () => {
       // valid executable of the right format is the one runtime this machine
       // can supply for the host target. Written in this process, which is safe
       // only because `bun` reads it and nothing executes it: the binary that
-      // runs is `out`, which `bun` writes (see `test/executable.ts`)
+      // runs is `out`, which `bun` writes (see `packages/sigil/test/executable.ts`)
       copyFileSync(bun, embed);
       const bytes = readFileSync(embed);
       marker.copy(bytes, Math.min(40_000_000, bytes.length - marker.length - 1));

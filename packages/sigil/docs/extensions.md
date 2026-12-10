@@ -134,6 +134,14 @@ and `sigil build` says so; declare `extensions` in the command's module. A modul
 `load: () => import(...)` imports has no directory: a relative path there is resolved against
 the `baseDir` it sets, and bundled when that is `import.meta.dirname` or absolute.
 
+A command can declare `extensions` of its own, in its module or in a command written inline in
+that module, and the build reads those too. A relative path there means the directory the
+module is in, which is what it means from source, so it is bundled with no `baseDir` to say so.
+A command written inline in the schema's `commands` has its `extensions` left out of a built app,
+and `sigil build` says so; declare `extensions` in the command's module. A module that
+`load: () => import(...)` imports has no directory: a relative path there is resolved against
+the `baseDir` it sets, and bundled when that is `import.meta.dirname` or absolute.
+
 ### A package name
 
 A value that is not a path is a **package name**, and is looked for in `node_modules`:
@@ -437,6 +445,16 @@ keep it pointing at `./dist/extension.mjs` otherwise.
 itself and there is then no schema for a host to mount. Nor can an extension be
 CommonJS, since a mountable extension is an ES module. `sigil package` ignores the key.
 
+### Installing it from a git repository
+
+`extensions install github:you/my-cli` and `git+https://` install the repository **as
+committed**: nothing is built or run, so `dist/extension.mjs` and the `dist/chunks/`
+beside it have to be in it. A repository without the entry is refused with a sentence
+that says so; a chunk left out is not looked for, and fails when it is first imported. If the extension is meant to be installed from git, commit `dist/` --
+the `.gitignore` that `sigil new` writes lists it, so take that line out and rebuild
+before each tag -- or publish it to npm and install it from there. See
+[installing extensions](./installing-extensions.md#installing-from-git).
+
 ## What a mounted schema keeps, and what it drops
 
 A schema mounted as a command is a root program's declaration being used as somebody
@@ -570,9 +588,11 @@ same process tries again -- every process starts afresh anyway -- and the app's 
 installed.
 
 The shell completion script does not import one either: it lists each mounted sigil app by
-name and description, which the declaration and the manifest already say, and offers nothing
-under it, so a broken one cannot break the script. Its name and description are still written
-into the script, so print it again after installing or removing one.
+name and description, which the declaration and the manifest already say, so a broken one cannot
+break the script. Below the name a tab runs your app, which loads the extension and answers for it
+-- its commands, options and values, at every level -- and one that cannot be loaded completes
+nothing. A node program or an executable offers nothing below its name. The name and description
+are still written into the script, so print it again after installing or removing one.
 
 ## Asking from code
 

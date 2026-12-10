@@ -1794,13 +1794,17 @@ alternative is a script that runs your app on every keypress, which measured at
 completed. What a script cannot do on its own is complete a
 value your app would have to **compute**: a git branch, a running container, a
 row in a database. That is what [`complete`](#values-from-live-data) is for, and
-it is the one place a tab runs your app.
+it and a mounted sigil extension are the places a tab runs your app.
 
 Regenerate it when the commands, options or `choices` change. The command
 imports every command module to read them, so generating a script runs whatever
 your modules do at import time — once, when you install completion, rather than
 on every tab. A mounted sigil extension is the exception: it is listed by name and
-description and never imported.
+description and never imported, and below its name a tab runs your app to ask it, at every
+level, the way a [`complete` source](#values-from-live-data) is asked. An extension that
+cannot be loaded completes nothing, and a node program or an executable offers nothing below
+its name. Print the script again after installing or removing an extension, since its name is
+in the script; what is inside one never is.
 
 ### Values from live data
 
@@ -1851,15 +1855,17 @@ on `signal`. Both `commandRepl()`'s completer and a generated script ask it.
 A script is static, so for a slot with a source it runs
 `mycli completion --live=<the line typed so far>`, a hidden query that answers one
 value per line. That is the one place a tab costs a process, and only at a command where a
-positional or an option has a source; every other slot is the baked-in script it was.
+positional or an option has a source, and inside a mounted sigil extension; every other slot is
+the baked-in script it was.
 What the app prints before its answer is ignored. If the app cannot
 be run, or has not answered in three seconds -- its startup is slow, or a source
-blocks the thread -- the script ends it and offers what it carries. An answer with
+blocks the thread -- the script ends it and offers what it carries, which inside a mounted
+extension is files. An answer with
 nothing in it, or nothing that matches what was typed, is files, as it is for a
 list of `choices` that matches nothing. A source that returns a very large list
 should narrow it by `typed`: bash 3.2 takes about four seconds to filter 200,000
 values. A script for an
-app with no source never runs the app and is unchanged. An app with its own
+app with no source and no mounted sigil extension never runs the app and is unchanged. An app with its own
 `completion` command, or `completion: false`, gives no answer the script can read,
 so its scripts fall back every time -- and it has no way to print one either: the
 scripts come only from the built-in `completion` command, and `completionScript()`
@@ -10542,7 +10548,7 @@ given, else `npm_config_@scope:registry`, else `npm_config_registry`, else
 `isRange(range)` and `satisfies(version, range)` are the semver subset a spec is read
 with, exported for asking a version against a range.
 
-**From git.** `github:` is GitHub's tarball and needs no `git`; every other address is fetched with `git`, never allowed to ask a question. The record's `version` is the full commit. A repository is installed **as committed** (nothing is built or run; its `dependencies` are installed as for any package), credentials in an address and `integrity` are refused, and a private repository goes over `git+https://` or `git+ssh://`. See [installing extensions](./docs/installing-extensions.md).
+**From git.** `github:` is GitHub's tarball and needs no `git`; every other address is fetched with `git`, never allowed to ask a question. The record's `version` is the full commit. A repository is installed **as committed** (nothing is built or run; its `dependencies` are installed as for any package), credentials in an address and `integrity` are refused, and a private repository is read with `GITHUB_TOKEN` (or `GH_TOKEN`) for `github:`, sent to `api.github.com` only and never recorded or shown, or goes over `git+https://` or `git+ssh://`. See [installing extensions](./docs/installing-extensions.md).
 
 **Verified.** An npm install is checked against the registry's `dist.integrity`
 every time. An https URL is checked when `integrity` is given, and otherwise is
@@ -10557,7 +10563,7 @@ to disk. Install scripts are never run.
 
 **Dependencies.** A package whose `dependencies` are not already inside it has
 them installed by a package manager found on `PATH` -- npm, then pnpm, bun,
-yarn -- run in the extension's own directory, for production dependencies only
+Yarn 1 (Yarn 2 and later is refused) -- run in the extension's own directory, for production dependencies only
 and with install scripts off, so each extension keeps a `node_modules` of its
 own. None on `PATH` is an error that names npm. Your `.npmrc` and registry
 settings are the manager's to read. A dependency it installed that declares an install script
