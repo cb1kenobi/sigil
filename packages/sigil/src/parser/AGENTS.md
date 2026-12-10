@@ -2027,6 +2027,26 @@ resolution.
   resolves `set` either way and only the intermediate command's own module is
   lost. The assertion is on the intermediate command for that reason.
 
+- **A load records the command and never what its module says about being the
+  default** (SIG-1053). `replace()` read the loaded command's `default` into the
+  registry, and the walk above calls it for a path it then refuses -- so
+  `mycli d:bogus`, over a `d` whose module declares `default: true`, left the
+  registry holding a default nobody had registered, and the same parse then
+  dispatched `d` for the token and refused it as `Unexpected argument`. The rule
+  everywhere else is that a module's `default` never decides which command is the default -- nothing loads a
+  module to find out, which is why `should ignore a default declared inside a
+  module that is only a path` holds -- so `replace()` now settles no claim at all:
+  whether a command is the default was decided when its placeholder was
+  registered, and the placeholder's claim follows it across a rename. Two
+  consequences are the same rule rather than extra ones. A module's `default:
+  true` can no longer raise `SIGIL_DEFAULT_COMMAND_CONFLICT` against a sibling
+  mid-parse, and a placeholder declared `default: true` stays the default when its
+  module says `false`, where the load used to quietly end the claim. The
+  entry's declaration is the one that is read. A command a `subcommandLoaded` hook
+  returns in the module's place goes through the same `replace()`, so its `default`
+  is not read either. Pinned under `a load never changes
+  who the default is` in `test/parser/default-command.test.ts`.
+
 - **A matched command joins the chain before its module loads, and a refused
   path comes back off it.** That is the contract the space form keeps in as
   many words at both of its own call sites -- a module that will not load is an
@@ -3825,7 +3845,10 @@ tests fail) and by honouring it outside its call (the singleton test fails).
   given after the name, so `helpView()` leaves out `Global options:` and `[options]` for
   such a command. See "Help" in `packages/sigil/src/help/AGENTS.md`. The build carries a
   placeholder's `passthrough` for the same reason (`packages/cli/AGENTS.md`, the entry
-  that begins "A placeholder's `passthrough` is baked").
+  that begins "A placeholder's `passthrough` is baked"), and the markdown reference and the surface
+  snapshot follow it too, while `inputSchemas()` keeps the host's options because an MCP call
+  delivers them as `input` (SIG-1031, "The page says an ancestor's option cannot be given after a
+  passthrough command's name" in `packages/cli/AGENTS.md`).
 
 Covered by `test/parser/passthrough.test.ts`; each rule sabotaged and restored: the
 entry typed `Extra` (the defaults throw, nearly every test fails), `flatMap(whole)`

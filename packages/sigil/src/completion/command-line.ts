@@ -8,8 +8,9 @@
  *
  * ## One level at a time, and only the levels the line names
  *
- * `completionSpec()` imports every command module because it runs once, at
- * install time. Doing that per keystroke is wrong twice over: it is slow, and a
+ * `completionSpec()` imports every command module, except a mounted sigil
+ * extension's, because it runs once, at install time. Doing that per keystroke is
+ * wrong twice over: it is slow, and a
  * module may do things at top level. So the walk here is the rule argv parsing
  * already follows. A word that names a command is looked up in its parent's
  * registry -- whose names come from placeholders, a routed directory's listing

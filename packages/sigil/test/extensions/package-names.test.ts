@@ -146,6 +146,16 @@ describe('a package name in extensions', () => {
     expect(err.message).toContain('./name');
   });
 
+  it.each(['~user', 'ftp://example.com/x', 'git+http://example.com/o/r.git', 'x@github:o/r'])(
+    'should say why %j is refused without talking about installing (SIG-1024)',
+    (declared) => {
+      const err = refusal(declared);
+
+      expect(err.message).toContain('neither a path nor a package name (');
+      expect(err.message).not.toMatch(/install/i);
+    }
+  );
+
   it('should leave a path a path, which never looks in node_modules', () => {
     const dir = sigilPackage('paths', { name: 'by-path' });
     // beside it, a package of the same name as the directory: a path must not reach it
