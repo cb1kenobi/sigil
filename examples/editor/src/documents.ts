@@ -13,8 +13,9 @@ import {
   type TextAreaCaret,
   type TextAreaSelection,
 } from '@ttylabs/sigil/components';
+import { isInside } from '@ttylabs/sigil/paths';
 import { Computed, State } from '@ttylabs/sigil/signals';
-import { basename, extname, isAbsolute, relative, sep } from 'node:path';
+import { basename, extname, relative, sep } from 'node:path';
 
 /** One open file. */
 export interface Doc {
@@ -176,8 +177,5 @@ export function tabLabels(docs: readonly Doc[], root: string, mark: string): str
  * @returns What to show.
  */
 export function shownPath(path: string, root: string): string {
-  const under = relative(root, path);
-  const outside =
-    under === '' || isAbsolute(under) || under === '..' || under.startsWith(`..${sep}`);
-  return outside ? path : under.split(sep).join('/');
+  return isInside(root, path) ? relative(root, path).split(sep).join('/') : path;
 }

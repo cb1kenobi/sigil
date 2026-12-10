@@ -2027,6 +2027,26 @@ resolution.
   resolves `set` either way and only the intermediate command's own module is
   lost. The assertion is on the intermediate command for that reason.
 
+- **A load records the command and never what its module says about being the
+  default** (SIG-1053). `replace()` read the loaded command's `default` into the
+  registry, and the walk above calls it for a path it then refuses -- so
+  `mycli d:bogus`, over a `d` whose module declares `default: true`, left the
+  registry holding a default nobody had registered, and the same parse then
+  dispatched `d` for the token and refused it as `Unexpected argument`. The rule
+  everywhere else is that a module's `default` never decides which command is the default -- nothing loads a
+  module to find out, which is why `should ignore a default declared inside a
+  module that is only a path` holds -- so `replace()` now settles no claim at all:
+  whether a command is the default was decided when its placeholder was
+  registered, and the placeholder's claim follows it across a rename. Two
+  consequences are the same rule rather than extra ones. A module's `default:
+  true` can no longer raise `SIGIL_DEFAULT_COMMAND_CONFLICT` against a sibling
+  mid-parse, and a placeholder declared `default: true` stays the default when its
+  module says `false`, where the load used to quietly end the claim. The
+  entry's declaration is the one that is read. A command a `subcommandLoaded` hook
+  returns in the module's place goes through the same `replace()`, so its `default`
+  is not read either. Pinned under `a load never changes
+  who the default is` in `test/parser/default-command.test.ts`.
+
 - **A matched command joins the chain before its module loads, and a refused
   path comes back off it.** That is the contract the space form keeps in as
   many words at both of its own call sites -- a module that will not load is an
@@ -3228,14 +3248,36 @@ written in a vitest file is vite's import. What it took on this side:
   is left there rather than in the text) -- it is the **module's** limit and not a crash of
   the framework's. An extension's `loadSchema()` wraps it as
   `The "x" extension could not be loaded`, which is how it reaches a person. A routed
-  module's `loadCommand()` wraps it like any failed import
-  (`Failed to load command module`), a crash, so in a built app **a routed module with a
-  top-level `await` prints the generic crash line** and the message is under
-  `DEBUG=sigil:error`. That is left: `loadCommand()` wraps every import failure the same way,
-  an app's own routes are bundled by `sigil build` where this branch is never reached, and
-  letting a `CLIError` through there would also let a module that throws one while it
-  evaluates change from a crash to a report. A **routed module of an extension** found when
-  the app ran is the case that reaches it. Covered by "importModule in a single
+  module's `loadCommand()` lets **that one error** through unwrapped (SIG-1037), so a routed
+  module with a top-level `await` prints the report -- the file and the reason, one line,
+  no stack -- and not the generic crash line. It was wrapped like any failed import
+  (`Failed to load command module`), a crash, with the reason only under
+  `DEBUG=sigil:error`. **Only that error, and identified by a brand rather than by what
+  it says or its `code`:** `requireModule()` adds the error it raises to a `WeakSet` in
+  `import-module.ts` (`markAsyncModuleError()`), and `loadCommand()` asks
+  `isAsyncModuleError()`. Not every `CLIError`: a module that throws one while it evaluates
+  is a crash in that module and is still wrapped, which is the thing the ticket said must
+  not change. A message is prose and a `code` is a string a module can write, so neither
+  could tell a module's own `CLIError` from this one; a set only `requireModule()` reaches
+  can. What decides to add to it is Node's own `ERR_REQUIRE_ASYNC_MODULE` on what `require()`
+  threw, a string a module could also write onto a plain `Error` of its own, which would then read
+  as this report with its own error as the `cause`: deliberate forgery of a Node code, and
+  not what the brand is for. A `CLIError` carrying the code is **not** taken for Node's (the
+  chunk refuses it), so the module's own report stays a crash; and membership in the set is
+  asked before `isCLIError()`, which reads a property of an app's object. It lives in
+  `import-module.ts` and not in the chunk because the loader asks on every app's path, which
+  cost the root entry 281 B (31,000 to 31,281 B as of this change, measured after SIG-1009 had
+  raised the ceiling in `test/dist.test.ts` to 32 KiB, which it stays under).
+  The `path` branch of `fetchModule()` is the only one that asks: a `load` loader's
+  failure is an extension's own business (above) or a bundled chunk's. An app's own routes
+  are bundled by `sigil build`, where this branch is never reached, so it is a routed
+  module of an extension found when the app ran, or an unbundled app packaged into a
+  binary, that reaches it. Covered by `should tell a routed module with a top-level await as a
+  report, not as a crash (SIG-1037)` and `should still wrap a CLIError a routed module threw
+  while it evaluated, whatever it says` in
+  `test/parser/import-module.test.ts`; sabotaged both ways -- answering `isCLIError()` alone
+  fails the second, answering `false` fails the first. The SIG-998 branch is covered by
+  "importModule in a single
   executable" in `test/parser/import-module.test.ts`, which stands in for `isSea()`
   only (the loading is node's own), and in a **built** single executable by
   `packages/cli/test/extension-bundled.test.ts`; sabotaged by making the default
@@ -3789,7 +3831,9 @@ tests fail) and by honouring it outside its call (the singleton test fails).
   the host's as usual, and the command gets an empty array so that its `run()`
   can read `state.passthrough` without asking how it was reached. This is a
   limit and is written down as one; an app that wants the leftovers names the
-  command.
+  command. Help and the markdown reference say the other half of it (SIG-1052): the host's
+  options were read, because argv never named the command, so they tell a reader that they
+  still apply rather than only that none can follow the name.
 - **The refusal is `initCommand()`'s, beside `path` and `run`.** `passthrough` with
   `args`, `options`, `commands` or `format` is `SIGIL_CONTRADICTORY_DECLARATION`
   (no new code: it is the same kind of mistake), and it is asked of what a lazily
@@ -3825,7 +3869,10 @@ tests fail) and by honouring it outside its call (the singleton test fails).
   given after the name, so `helpView()` leaves out `Global options:` and `[options]` for
   such a command. See "Help" in `packages/sigil/src/help/AGENTS.md`. The build carries a
   placeholder's `passthrough` for the same reason (`packages/cli/AGENTS.md`, the entry
-  that begins "A placeholder's `passthrough` is baked").
+  that begins "A placeholder's `passthrough` is baked"), and the markdown reference and the surface
+  snapshot follow it too, while `inputSchemas()` keeps the host's options because an MCP call
+  delivers them as `input` (SIG-1031, "The page says an ancestor's option cannot be given after a
+  passthrough command's name" in `packages/cli/AGENTS.md`).
 
 Covered by `test/parser/passthrough.test.ts`; each rule sabotaged and restored: the
 entry typed `Extra` (the defaults throw, nearly every test fails), `flatMap(whole)`

@@ -386,6 +386,7 @@ async function fromTarball(
       ...(options.allowScripts && { allowScripts: true }),
       ...(options.onScripts && { onScripts: options.onScripts }),
       ...(options.progress && { progress: process.stderr }),
+      registry: options.registry,
     }).catch((error: unknown) => {
       throw hideStaging(error, staging);
     });

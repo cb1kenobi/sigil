@@ -497,11 +497,27 @@ the entry it belongs to.
   line, which are exactly what the parser would not read. `helpView()` drops the
   inherited block for such a command, which also takes `[options]` off the usage
   line, since that is asked of what is listed. `completionSpec()` and the live
-  completion walk already made the same call. **Not done, and a limit rather than a
-  decision:** `SurfaceCommand` records no `passthrough`, so the markdown reference
-  (`mycli tool [options]` and "every option `mycli` declares resolves here too") and
-  `inputSchemas()` still offer the host's options under such a command, and the surface
-  snapshot does not see the flag flip. That predates this entry and is a follow-up. The command's own sections and any a
+  completion walk already made the same call. The markdown reference follows it, and the surface snapshot records the
+  flag (SIG-1031); `inputSchemas()` deliberately does not -- see "A markdown command
+  reference, and a surface snapshot" in `packages/cli/AGENTS.md`. The command's own sections and any a
   `help` hook contributes are still printed: a passthrough command declares no
   option of its own (that is refused), and a hook is the command's own words about
   itself. Covered by `helping` in `test/parser/passthrough.test.ts`.
+
+  **A `default` one says the host's options still apply, in one sentence (SIG-1052).** A default
+  command is dispatched when argv never named it, so `mycli ns --url u` reaches the host's `--url`
+  and a screen that says only "none can be given" is false for it. It still lists none -- nothing
+  after the name is read -- and `helpView()` adds `defaultPassthroughNote()`, a plain `text` block
+  where `Global options:` would have been, when the command is `default`, whether or not the app declared an option
+  (the root's `--help` is read there either way, and the markdown page cannot see built-ins). The function is exported from this module because the markdown reference
+  prints the same sentence, and two spellings of one sentence is how a page and a screen disagree; the
+  page calls it through `inEnglish()`. A named-only command is unchanged.
+
+  **The limit: the two sides ask `default` at different moments (found by review).** Help reads the
+  flag on the loaded command and the page reads what the registry said before the load. They agree
+  for a command written `default: true` where it is declared, which is the case this is for. They can
+  differ for a lazily loaded module whose own `default` is not its placeholder's -- a module's
+  `default` does not route (SIG-1032), so help may print the sentence for a command that is not the
+  default, or omit it for one that is. Left as a limit rather than reading the registry in
+  `helpView()`, which cannot answer it either: `resolveCommandPath()` has re-registered the loaded
+  command before help renders. The words are one definition regardless.

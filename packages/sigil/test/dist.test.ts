@@ -562,6 +562,12 @@ describe('what importing the package costs', () => {
     // `loadCatalog()` and `setLocale()` keep, the context the mount builds, and the
     // call an extension's own function makes -- all of it in `i18n.mjs`, which the
     // entry already reaches, so no module was added.
+    //
+    // 31,281 B over twenty-three modules as of SIG-1037, from 31,000, under the ceiling
+    // SIG-1009 set. The 281 B is the brand `loadCommand()` asks of a failed import -- a
+    // `WeakSet`, `markAsyncModuleError()` and `isAsyncModuleError()` in
+    // `import-module.ts` -- which cannot sit in the chunk a single executable loads,
+    // because it is asked on every app's path.
     expect(bytes, `${[...graph].join(', ')}`).toBeLessThan(32 * 1024);
   });
 
@@ -1345,8 +1351,11 @@ const CEILINGS: Record<string, [kib: number, measured: number]> = {
   // chunk of its own that nothing here imports statically
   extensions: [52, 26_146],
   // SIG-993: the commands, the kernel and what they print with, and none of the installer: 8,299 B over
-  // seven modules. The installer is behind an `import()`, which `extensions/install` in `test/extensions/install/dist.test.ts` holds
-  'extensions/install': [17, 8_299],
+  // seven modules. The installer is behind an `import()`, which `extensions/install` in `test/extensions/install/dist.test.ts` holds.
+  // SIG-1013: 17,416 B over nine, from 9,377 over seven, which raised the ceiling to 24 KiB: `isRange()`
+  // and `satisfies()` are exported here for the build, and bring the range reader and the update
+  // checker's version compare with them. The installer, behind its `import()`, is 79,913 B
+  'extensions/install': [24, 17_416],
   help: [344, 175_816],
   i18n: [10, 5_094],
   // 9,446 B at 305 keys when SIG-328 set a ceiling of 18 KiB, 18,518 B at 480

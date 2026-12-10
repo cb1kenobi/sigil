@@ -13,6 +13,7 @@ import { escapeControls } from '../../util/escape-controls.js';
 import { which } from '../../which.js';
 import { redactGitUrl } from './download.js';
 import type { Manifest } from './package.js';
+import { registryFor } from './registry.js';
 import type { ChildProcess } from 'node:child_process';
 import type { Dirent } from 'node:fs';
 import {
@@ -179,7 +180,8 @@ const DEPENDENCY_NAME = /^(?:@[^/\\]+\/)?[^/\\.][^/\\]*$/;
  * `allowScripts` is the opt-in, and it is two steps rather than one so that the packages
  * are **named before any of their code runs**: the install above is made first, with the
  * scripts off, the packages that declare one are read out of `node_modules` and handed to
- * `onScripts`, and then `node_modules` is removed and the install is made again with the
+ * `onScripts`, and then what that install added to `node_modules` is removed -- what the
+ * package shipped there is kept -- and the install is made again with the
  * scripts on. A package that declares none costs nothing: the second step is skipped.
  * The second install runs against a manifest with its own `scripts` taken out, because
  * what is opted into is the *dependencies'* scripts and a manager running the root
@@ -187,16 +189,20 @@ const DEPENDENCY_NAME = /^(?:@[^/\\]+\/)?[^/\\.][^/\\]*$/;
  *
  * `.npmrc`, a private registry and a proxy are the package manager's own to read,
  * which is a reason to use one: what comes out of this function is whatever
- * `npm install` would have done in that directory.
+ * `npm install` would have done in that directory -- with the one exception of
+ * `options.registry`, which is passed to it.
  *
  * While it runs, `options.progress` -- a stream, when it is a terminal -- shows a spinner,
  * which is stopped on every way out: the end, a failure, a timeout, and a signal.
  *
  * @param dir - The extracted package.
  * @param manifest - Its manifest.
- * @param options - `timeout` for each package manager run; `allowScripts` to run the
- *   dependencies' install scripts, after `onScripts` has been told which; `progress`, a
- *   stream a spinner may be drawn on, which draws nothing unless it is a terminal.
+ * @param options - `registry` is a registry the caller named, which the manager is told of
+ *   for both installs and is read as `registryFor()` reads the option; without one the
+ *   manager's own configuration decides. `timeout` for each package manager run;
+ *   `allowScripts` to run the dependencies' install scripts, after `onScripts` has been
+ *   told which; `progress`, a stream a spinner may be drawn on, which draws nothing unless
+ *   it is a terminal.
  * @returns Warnings for the caller to show, which is empty when there is nothing to say.
  * @throws A `CLIError` for a dependency whose name is not one, when no package
  *   manager is on `PATH`, when the only one is Yarn 2 or later, when one fails (with
@@ -213,9 +219,14 @@ export async function installDependencies(
     return [];
   }
 
+  // read here and not earlier: a registry that nothing is going to use is not one to refuse
+  const registry = options.registry === undefined ? undefined : registryFor('', options.registry);
   const manager = await findManager();
   const timeout = options.timeout ?? TIMEOUT;
 
+  // what the package shipped in its own node_modules -- `bundleDependencies` -- which is
+  // the publisher's and is kept when the second install starts again from nothing
+  const shipped = options.allowScripts === true ? moduleEntries(dir) : new Set<string>();
   const progress = await startProgress(options.progress);
 
   try {
@@ -225,7 +236,9 @@ export async function installDependencies(
       await assertClassicYarn(manager, dir, timeout, progress);
     }
 
-    await run(manager, manager.args, dir, timeout, "install the package's dependencies", progress);
+    await run(manager, manager.args, dir, timeout, "install the package's dependencies", progress, {
+      registry,
+    });
     verify(dir, names, manager.name);
 
     const { found, incomplete, remote } = scan(dir, options.scanLimits);
@@ -268,7 +281,7 @@ export async function installDependencies(
     // and a spinner that went on drawing would write over it
     progress?.pause();
     options.onScripts?.(named, incomplete);
-    rmSync(join(dir, 'node_modules'), { force: true, recursive: true });
+    removeAddedModules(dir, shipped);
     progress?.begin("Running the dependencies' install scripts");
 
     const trusted = [...found.values()].filter((name): name is string => name !== undefined);
@@ -285,7 +298,7 @@ export async function installDependencies(
           timeout,
           "run the dependencies' install scripts",
           progress,
-          { env: manager.allowEnv, files: manager.allowFiles }
+          { env: manager.allowEnv, files: manager.allowFiles, registry }
         )
     );
     // a script can leave anything behind, links included
@@ -297,8 +310,66 @@ export async function installDependencies(
   }
 }
 
+/**
+ * The entries of a package's `node_modules`, a scope's packages named `@scope/name`.
+ *
+ * @param dir - The package.
+ * @returns Each entry's path under `node_modules`, `/`-separated; none when there is none.
+ */
+function moduleEntries(dir: string): Set<string> {
+  const entries = new Set<string>();
+  const modules = join(dir, 'node_modules');
+
+  for (const name of safeList(modules)) {
+    if (name.startsWith('@') && isRealDirectory(join(modules, name))) {
+      for (const scoped of safeList(join(modules, name))) {
+        entries.add(`${name}/${scoped}`);
+      }
+    } else {
+      entries.add(name);
+    }
+  }
+
+  return entries;
+}
+
+/**
+ * Removes what the first install put in `node_modules` and keeps what the package shipped.
+ *
+ * A package that bundles some of its dependencies and not others still goes through the
+ * install, and removing the whole directory had the second install fetch the bundled ones
+ * from the registry: one that was never published fails, and one the publisher patched is
+ * replaced by the registry's. The entries are compared at the top level and one level into
+ * a scope, which is where a package manager puts a package.
+ *
+ * @param dir - The package.
+ * @param shipped - `moduleEntries()` before the first install.
+ */
+function removeAddedModules(dir: string, shipped: ReadonlySet<string>): void {
+  const modules = join(dir, 'node_modules');
+
+  if (shipped.size === 0) {
+    rmSync(modules, { force: true, recursive: true });
+    return;
+  }
+
+  for (const entry of moduleEntries(dir)) {
+    if (!shipped.has(entry)) {
+      rmSync(join(modules, ...entry.split('/')), { force: true, recursive: true });
+    }
+  }
+
+  for (const name of safeList(modules)) {
+    if (name.startsWith('@') && safeList(join(modules, name)).length === 0) {
+      rmSync(join(modules, name), { force: true, recursive: true });
+    }
+  }
+}
+
 /** What `installDependencies()` may be told. */
 export interface DependencyOptions {
+  /** A registry the caller named, which the package manager is told of. */
+  readonly registry?: string | undefined;
   /** Run the dependencies' install scripts, which are otherwise never run. */
   readonly allowScripts?: boolean;
   /**
@@ -407,6 +478,9 @@ async function withDependenciesOnly(
   const edited: Record<string, unknown> = { ...(parsed as Record<string, unknown>) };
 
   delete edited.scripts;
+  // npm runs `node-gyp rebuild` as the default `install` of any package with a
+  // `binding.gyp` and no install script, the root included, and the scan never names it
+  edited.gypfile = false;
   // a workspace is a package of the extension's own that the manager links into `node_modules`
   // and runs the scripts of, and the scan never follows a link to name it
   delete edited.workspaces;
@@ -471,6 +545,51 @@ async function findManager(): Promise<Manager & { readonly path: string }> {
 }
 
 /**
+ * The environment a package manager runs in: this process's, and a registry in the
+ * two spellings that are read between them by npm, pnpm and bun.
+ *
+ * A registry **in the environment** and not on the command line, because the
+ * arguments are joined into one command line through `cmd.exe` for a `.cmd` and a
+ * registry is a user's string -- an `&` is legal in a URL path and is a second command
+ * there. Both spellings because pnpm 12 reads `pnpm_config_registry` and ignores
+ * `npm_config_registry` (measured), while npm and bun read the latter. The variables the
+ * caller's own environment already has for a registry -- those two, bun's and yarn's -- are removed first, in whatever case, since
+ * which of `npm_config_registry` and `NPM_CONFIG_REGISTRY` wins is npm's to say and the
+ * caller said where to look.
+ */
+function childEnv(
+  registry: string | undefined,
+  set: Readonly<Record<string, string>> = {}
+): NodeJS.ProcessEnv {
+  // a name in `set` is matched without regard to case, on every platform: Windows has
+  // none, and a manager that reads `NPM_CONFIG_IGNORE_SCRIPTS` as well as the lower-case
+  // spelling would otherwise be left the user's value beside ours
+  const wanted = new Set(Object.keys(set).map((key) => key.toLowerCase()));
+  const env: NodeJS.ProcessEnv = {};
+
+  for (const [key, value] of Object.entries(process.env)) {
+    const replaced =
+      wanted.has(key.toLowerCase()) ||
+      (registry !== undefined &&
+        /^(?:(?:npm|pnpm|bun)_config_registry|yarn_registry|yarn_npm_registry_server)$/i.test(key));
+
+    if (!replaced) {
+      env[key] = value;
+    }
+  }
+
+  if (registry !== undefined) {
+    // npm writes its own with a trailing slash, and a path is a prefix
+    env.npm_config_registry = `${registry}/`;
+    env.pnpm_config_registry = `${registry}/`;
+  }
+
+  // cmd.exe's: without it a bare `node` in a shim is looked for in the package's directory
+  // before `PATH`
+  return { ...env, ...set, NoDefaultCurrentDirectoryInExePath: '1' };
+}
+
+/**
  * Refuses Yarn 2 and later, which is not the `yarn` this step's flags are for.
  *
  * It is asked its version rather than guessed from the name, in the package's
@@ -513,7 +632,8 @@ async function assertClassicYarn(
  *   package's dependencies".
  * @param progress - The spinner, which is ended if a signal or `exit` ends the run.
  * @param given - What it is given besides: environment variables that replace the user's,
- *   and files written beside the package after the publisher's configuration is removed.
+ *   files written beside the package after the publisher's configuration is removed, and
+ *   a registry the caller named, put in the environment by `childEnv()`.
  * @returns Everything it printed that is still kept: the end of stdout and stderr.
  */
 async function run(
@@ -523,7 +643,11 @@ async function run(
   timeout: number,
   doing: string,
   progress?: Progress,
-  given: { env?: Readonly<Record<string, string>>; files?: Readonly<Record<string, string>> } = {}
+  given: {
+    env?: Readonly<Record<string, string>>;
+    files?: Readonly<Record<string, string>>;
+    registry?: string | undefined;
+  } = {}
 ): Promise<string> {
   const { spawn } = await import('node:child_process');
 
@@ -565,7 +689,7 @@ async function run(
           {
             cwd: dir,
             detached: grouped,
-            env: childEnv(given.env),
+            env: childEnv(given.registry, given.env),
             shell: shell ? comspec() : false,
             stdio: ['ignore', 'pipe', 'pipe'],
             windowsHide: true,
@@ -753,28 +877,6 @@ async function run(
     `${manager.name} could not ${doing} (${ended.signal ? `stopped by ${ended.signal}` : `exit ${ended.code}`}).`,
     printed
   );
-}
-
-/**
- * The environment a manager is run in: the user's, with `set` over it.
- *
- * A name is matched without regard to case, on every platform: Windows has none, and a
- * manager that reads `NPM_CONFIG_IGNORE_SCRIPTS` as well as the lower-case spelling would
- * otherwise be left the user's value beside ours.
- */
-function childEnv(set: Readonly<Record<string, string>> = {}): NodeJS.ProcessEnv {
-  const wanted = new Set(Object.keys(set).map((key) => key.toLowerCase()));
-  const env: NodeJS.ProcessEnv = {};
-
-  for (const [key, value] of Object.entries(process.env)) {
-    if (!wanted.has(key.toLowerCase())) {
-      env[key] = value;
-    }
-  }
-
-  // cmd.exe's: without it a bare `node` in a shim is looked for in the package's directory
-  // before `PATH`
-  return { ...env, ...set, NoDefaultCurrentDirectoryInExePath: '1' };
 }
 
 /**
