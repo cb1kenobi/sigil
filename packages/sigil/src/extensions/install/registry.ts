@@ -72,7 +72,7 @@ export function registryFor(
   env: NodeJS.ProcessEnv = process.env
 ): string {
   if (registry !== undefined) {
-    return check(registry, 'the registry option');
+    return check(registry, 'the registry option (--registry)');
   }
 
   if (name.startsWith('@')) {

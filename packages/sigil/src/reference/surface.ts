@@ -29,7 +29,7 @@
  * spelled as" have one right answer each and two walks that each worked one
  * out would be two answers.
  *
- * ## It loads every module, and that is the one place that is right
+ * ## It loads every module, except a mounted extension, and that is the one place that is right
  *
  * A command's description and `hidden` live inside its module, and its options
  * and arguments live *only* there -- `sigil build` lifts the first two and
@@ -37,7 +37,8 @@
  * app's source. So this is `completionSpec()`'s cost taken for the same reason
  * and with the same honesty: a command module is allowed to do things at top
  * level -- read a config file, open a connection, exit -- and this imports all
- * of them. A module that throws takes the reference with it rather than leaving
+ * of them, bar a mounted extension, which is left out unless asked for (see
+ * `commandSurface()`). A module that throws takes the reference with it rather than leaving
  * a gap nobody is told about, because a committed reference is read long after
  * it was generated and a silently incomplete one is the failure that lasts.
  *
@@ -309,6 +310,16 @@ export interface SurfaceCommand {
    */
   readonly path: readonly string[];
   /**
+   * Whether it claims the rest of argv (SIG-991, SIG-1031).
+   *
+   * Part of the surface because it changes what argv accepts under it: every token
+   * after its name goes to the command untouched, so no option of a command above it
+   * can be given there -- only before the name, or through `main()`'s `input`, which is
+   * how an MCP tool reaches one. The surface still records each option where it was
+   * declared, and a printer decides what to say of that.
+   */
+  readonly passthrough: boolean;
+  /**
    * Whether it changes nothing, as the declaration said. See
    * {@link SurfaceCommand.destructive}.
    */
@@ -514,6 +525,7 @@ function commandOf(
     idempotent: annotationOf(cmd.idempotent),
     listed,
     options: [...internal.options.values()].map((opt) => optionOf(opt, internal.options)),
+    passthrough: cmd.passthrough === true,
     path,
     readOnly: annotationOf(cmd.readOnly),
     runnable: typeof cmd.run === 'function',
