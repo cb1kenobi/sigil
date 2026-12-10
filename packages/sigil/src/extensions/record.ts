@@ -9,9 +9,17 @@ export type ExtensionSource =
   /**
    * An npm package. `spec` is what was typed, `integrity` is the registry's
    * `dist.integrity` the download matched, and is always present: an npm
-   * install is never unverified.
+   * install is never unverified. `registry` is the registry it was resolved from,
+   * as an https address with no trailing slash, no userinfo, no query and no
+   * fragment -- origin and path and nothing else -- and is absent from a record an
+   * older installer wrote (SIG-1021).
    */
-  | { readonly integrity: string; readonly spec: string; readonly type: 'npm' }
+  | {
+      readonly integrity: string;
+      readonly registry?: string;
+      readonly spec: string;
+      readonly type: 'npm';
+    }
   /**
    * A git repository: `github:owner/repo`, or a git address as it is printed (no
    * credentials, and a query is `?…`). `ref` is the branch, tag or commit that was

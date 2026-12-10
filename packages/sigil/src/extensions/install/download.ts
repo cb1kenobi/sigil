@@ -26,8 +26,12 @@ import { createHash } from 'node:crypto';
  * - `follow` follows it, and refuses an answer that ended somewhere that is not
  *   https. For an origin that redirects as a matter of course -- a GitHub
  *   release URL always does.
+ * - `manual` hands the redirect back, status and `Location` and all, for a
+ *   caller that has to decide what to send to the next address: a credential
+ *   must not follow a redirect to another origin, and what `follow` does with
+ *   one is the runtime's rule and not this module's.
  */
-export type RedirectPolicy = 'error' | 'follow';
+export type RedirectPolicy = 'error' | 'follow' | 'manual';
 
 /** What {@link timedFetch} is told. */
 export interface TimedFetchOptions {
@@ -37,6 +41,72 @@ export interface TimedFetchOptions {
   readonly redirect: RedirectPolicy;
   /** How long the whole exchange may take, body included, in milliseconds. */
   readonly timeout: number;
+  /**
+   * The bearer token for a URL, or `undefined` for one that has none (SIG-1019).
+   *
+   * Asked **for every request** the exchange makes -- the first, and each address a
+   * redirect names -- and never carried from one to the next, so a token meant for
+   * one host cannot reach another by being redirected there: the other host is
+   * asked for its own. A redirect is followed here and not by `fetch` for that
+   * reason, since `fetch` decides for itself what to do with a header at a hop.
+   * The token goes in the `Authorization` header of that one request, and this
+   * function never prints, records or logs it.
+   */
+  readonly bearer?: (url: string) => string | undefined;
+}
+
+/** The most redirects an exchange with a bearer token follows. `fetch`'s own limit is 20. */
+const MAX_REDIRECTS = 20;
+
+/**
+ * Where an address starts, and what follows it before its userinfo, by kind of scheme.
+ *
+ * What stands between the scheme's colon and the userinfo depends on the scheme, and it is
+ * the WHATWG parser's rule rather than a guess (SIG-1061). For the special ones, which the
+ * parser reads `https:user:pw@host` and `https:\user@host` as an authority for, it is any
+ * run of slashes and backslashes, none included -- a backslash or whitespace ends the
+ * userinfo, and the scheme is not the tail of a word, so `follows: a@b` is prose.
+ * Whitespace because with no slash to anchor it the userinfo could otherwise run across a
+ * sentence (the parser percent-encodes a space in userinfo, so `https:user:p w@host` is
+ * the one spelling given up, and `hasCredentials()` still answers `true` for it). Any
+ * other scheme, one letter included, has one after exactly `//` as a whole word, and a
+ * backslash is part of the userinfo there, as it is to {@link hasCredentials}. The last is a run of slashes after a scheme of two letters
+ * or more (`C:\` is a drive, so a single letter needs two), which is what hides the
+ * userinfo of a scheme that has a run of slashes of any length, as it always did.
+ *
+ * Each starts at the head of a word, a maximal run of scheme characters -- that is what
+ * keeps a search for one linear. A pattern that may start at any offset of a long word with
+ * no colon in it scans to the end of the word from every one of them, which is quadratic
+ * (SIG-1067): `'a'.repeat(100_000)` took seconds. `stop` is what ends the userinfo.
+ */
+const SPECIAL = '(?:https?|wss?|ftp)';
+const HEADS: readonly { readonly head: RegExp; readonly stop: 'any' | 'slash' | 'space' }[] = [
+  { head: new RegExp(`(?<![a-z0-9+/\\\\:-])${SPECIAL}:[/\\\\]*`, 'iy'), stop: 'space' },
+  {
+    head: new RegExp(`(?<![a-z0-9+.-])(?!${SPECIAL}:)[a-z][a-z0-9+.-]*://`, 'iy'),
+    stop: 'slash',
+  },
+  {
+    head: /(?<![a-z0-9+.-])[0-9+.-]*(?:[a-z][a-z0-9+.-]+:[/\\]+|[a-z]:[/\\]{2,})/iy,
+    stop: 'any',
+  },
+];
+
+/** The same, as one pattern, for finding the next place an address could start. */
+const HEAD_SOURCE = HEADS.map(({ head }) => `(?:${head.source})`).join('|');
+
+/**
+ * Whether text holds an address: a scheme, and what comes before an authority.
+ *
+ * The one rule for "is this an address", asked by {@link redactUrl} to find userinfo and by
+ * a caller deciding whether a value is worth passing through it. A bare `https:user@host`
+ * is one, a Windows drive (`C:\x`) is not, and nothing needs an `@` to be.
+ *
+ * @param text - A declared value, a URL, or text that may hold one.
+ * @returns `true` when an address starts somewhere in it.
+ */
+export function isAddress(text: string): boolean {
+  return new RegExp(HEAD_SOURCE, 'i').test(strip(text));
 }
 
 /**
@@ -85,7 +155,70 @@ function withoutUserinfo(url: string): string {
   // bracketed or pasted behind a word. And generous about what userinfo is --
   // a `?` or `#` in it included -- because over-redacting a line of text costs
   // nothing and a parser's idea of the authority is `hasCredentials()`'s job
-  return strip(url).replace(/([a-z][a-z0-9+.-]*:[/\\]+)[^/\\]*@/gi, '$1…@');
+  const source = strip(url);
+
+  return source.includes('@') ? hideUserinfo(source) : source;
+}
+
+/**
+ * Replaces the userinfo of every address in the text with `…`, in time linear in its length.
+ *
+ * What a pattern would say is `head[^/\\]*@`, and it is quadratic: each head in a run of
+ * words with no `@` after them scans to the next slash and gives up, so `'https:a '.repeat(n)`
+ * did n scans of up to n. So the heads are found by a pattern and the userinfo by this: the
+ * last `@` before the next slash (or backslash or whitespace, where that ends it), found once for each
+ * stretch of text between slashes and shared by every head that reaches it.
+ */
+function hideUserinfo(text: string): string {
+  const last = text.lastIndexOf('@');
+  // one per kind of stop: where the stretch of text ends, where it was looked at from,
+  // and where its last `@` is (-1 for none)
+  const stretches = {
+    any: { stop: /[/\\]/g, from: -1, end: -1, at: -1 },
+    slash: { stop: /\//g, from: -1, end: -1, at: -1 },
+    space: { stop: /[/\\\s]/g, from: -1, end: -1, at: -1 },
+  };
+  const find = new RegExp(HEAD_SOURCE, 'gi');
+  let out = '';
+  let done = 0;
+
+  for (let found = find.exec(text); found && found.index <= last; found = find.exec(text)) {
+    const start = found.index;
+    // a head that hides nothing is tried again one character on, as a pattern would
+    find.lastIndex = start + 1;
+
+    for (const { head, stop } of HEADS) {
+      head.lastIndex = start;
+      const matched = head.exec(text);
+      if (!matched) {
+        continue;
+      }
+      const from = start + matched[0].length;
+      const stretch = stretches[stop];
+
+      if (from < stretch.from || from > stretch.end) {
+        stretch.stop.lastIndex = from;
+        stretch.from = from;
+        stretch.end = stretch.stop.exec(text)?.index ?? text.length;
+        // not `lastIndexOf()`, which keeps looking back past `from` when there is none
+        stretch.at = -1;
+        for (let i = stretch.end - 1; i >= from; i--) {
+          if (text.charCodeAt(i) === 64) {
+            stretch.at = i;
+            break;
+          }
+        }
+      }
+      if (stretch.at >= from) {
+        out += `${text.slice(done, start)}${matched[0]}…@`;
+        done = stretch.at + 1;
+        find.lastIndex = done;
+        break;
+      }
+    }
+  }
+
+  return out + text.slice(done);
 }
 
 /** The most of an archive that is accepted, as it comes over the wire or out of `git archive`. */
@@ -110,7 +243,21 @@ export function redactGitUrl(url: string): string {
 
 /** What the WHATWG parser removes before it reads anything: tab, LF and CR anywhere, and controls and spaces at either end. */
 function strip(url: string): string {
-  return url.replace(/^[\p{Cc}\s]+|[\p{Cc}\s]+$/gu, '').replace(/[\t\n\r]/g, '');
+  // the two ends by a loop and not a pattern: an alternative anchored at the end is tried
+  // from every start inside a long run of spaces or controls and scans to the end of the
+  // run from each, which is quadratic (SIG-1067)
+  const trimmed = /[\p{Cc}\s]/u;
+  let start = 0;
+  let end = url.length;
+
+  while (start < end && trimmed.test(url[start]!)) {
+    start++;
+  }
+  while (end > start && trimmed.test(url[end - 1]!)) {
+    end--;
+  }
+
+  return url.slice(start, end).replace(/[\t\n\r]/g, '');
 }
 
 /**
@@ -124,10 +271,13 @@ function strip(url: string): string {
  * @returns `true` when the authority has userinfo.
  */
 export function hasCredentials(url: string): boolean {
-  // after `strip()`, which is what the parser does first; then the authority
-  // follows any run of slashes or backslashes after the scheme and ends at the
-  // next one or a `?` or `#`
-  return /^[a-z][a-z0-9+.-]*:[/\\]*[^/\\?#]*@/i.test(strip(url));
+  // after `strip()`, which is what the parser does first. For the special
+  // schemes the authority follows any run of slashes or backslashes, none
+  // included, and ends at the next one or a `?` or `#`. Any other scheme has one
+  // only after exactly `//`, and a backslash does not end it
+  return /^(?:(?:https?|wss?|ftp):[/\\]*[^/\\?#]*|(?!(?:https?|wss?|ftp):)[a-z][a-z0-9+.-]*:\/\/[^/?#]*)@/i.test(
+    strip(url)
+  );
 }
 
 /**
@@ -156,11 +306,67 @@ export async function timedFetch(url: string, options: TimedFetchOptions): Promi
     );
   }
 
-  const response = await fetch(url, {
-    ...(options.headers ? { headers: options.headers } : {}),
-    redirect: options.redirect,
-    signal: AbortSignal.timeout(options.timeout),
-  });
+  const signal = AbortSignal.timeout(options.timeout);
+  // a token is why the redirects are followed here: each hop is a request of its
+  // own, which asks for its own credential
+  const manual = options.bearer !== undefined && options.redirect === 'follow';
+  let target = url;
+  let response: Response;
+  const sent = new Set<string>();
+
+  for (let hops = 0; ; hops++) {
+    const token = options.bearer?.(target);
+    const headers = token
+      ? { ...options.headers, authorization: `Bearer ${token}` }
+      : options.headers;
+
+    if (token) {
+      sent.add(token);
+    }
+
+    try {
+      response = await fetch(target, {
+        ...(headers ? { headers } : {}),
+        redirect: manual ? 'manual' : options.redirect,
+        signal,
+      });
+    } catch (error) {
+      throw sent.size ? withoutTokens(error, sent) : error;
+    }
+
+    const location =
+      manual && isRedirect(response.status) ? response.headers.get('location') : null;
+
+    if (location === null) {
+      break;
+    }
+
+    void response.body?.cancel().catch(() => undefined);
+
+    if (hops >= MAX_REDIRECTS) {
+      throw new CLIError(
+        `Refusing ${escapeControls(redactUrl(url))}: it redirected more than ${MAX_REDIRECTS} times.`
+      );
+    }
+
+    let next: URL;
+
+    try {
+      next = new URL(location, target);
+    } catch {
+      throw new CLIError(
+        `Refusing ${escapeControls(redactUrl(url))}: it redirected to an address that is not a URL.`
+      );
+    }
+
+    if (next.protocol !== 'https:' || next.username || next.password) {
+      throw new CLIError(
+        `Refusing ${escapeControls(redactUrl(url))}: it redirected to ${escapeControls(redactUrl(next.href))}, which is ${next.protocol === 'https:' ? 'an address with credentials in it' : 'not https'}.`
+      );
+    }
+
+    target = next.href;
+  }
 
   // the final address, which `fetch` reports after following. A stub that has
   // none is not asked: nothing was followed
@@ -173,6 +379,44 @@ export async function timedFetch(url: string, options: TimedFetchOptions): Promi
   }
 
   return response;
+}
+
+/**
+ * An error from `fetch` with every token taken out of its message and its cause's.
+ *
+ * An engine's error is free to quote what it was asked with, a header among it, and
+ * the message is printed and the cause is kept: so when a token was sent, a failure is
+ * rebuilt from its words with the token replaced, and the original -- which still holds
+ * them -- is not attached.
+ */
+function withoutTokens(error: unknown, tokens: ReadonlySet<string>): unknown {
+  if (error instanceof CLIError) {
+    return error;
+  }
+
+  const clean = (value: unknown): string => {
+    let text = String((value as { message?: unknown })?.message ?? value);
+
+    for (const token of tokens) {
+      text = text.split(token).join('…');
+    }
+
+    return text;
+  };
+  const cause = (error as { cause?: unknown } | undefined)?.cause;
+  const code = (cause as { code?: unknown } | undefined)?.code;
+  const rebuilt = new Error(clean(error), {
+    cause: cause === undefined ? undefined : Object.assign(new Error(clean(cause)), { code }),
+  });
+
+  rebuilt.name = (error as Error | undefined)?.name ?? 'Error';
+
+  return rebuilt;
+}
+
+/** A status that names another address to ask. */
+function isRedirect(status: number): boolean {
+  return status === 301 || status === 302 || status === 303 || status === 307 || status === 308;
 }
 
 /**

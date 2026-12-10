@@ -49,6 +49,7 @@ import {
   templateDiagnostics,
   typeCheck,
   walkTree,
+  wantsExtension,
   type AppCatalogs,
   type Diagnostic,
   type DiscoveredApp,
@@ -178,12 +179,12 @@ export function inspect(options: InspectOptions): Inspection {
   // app, which copies nothing into dist/
   // (`--bin` writes no entry to bundle into, so it plans nothing and says nothing of bundling)
   if (options.ownBin) {
-    diagnostics.push(...checkRelativeExtensions(app, new Set(), true));
+    diagnostics.push(...checkRelativeExtensions(app, found.commands, new Set(), true));
   } else {
-    const extensions = planExtensions(app);
+    const extensions = planExtensions(app, found.commands);
     diagnostics.push(
       ...extensions.diagnostics,
-      ...checkRelativeExtensions(app, extensions.settled)
+      ...checkRelativeExtensions(app, found.commands, extensions.settled)
     );
   }
 
@@ -292,6 +293,48 @@ function checkTranslations(
     framework: SIGIL_KEYS,
     keys: appKeys(app.root),
   });
+}
+
+/**
+ * Refuses the combinations that would produce an executable that cannot work.
+ *
+ * `sigil build --bin` and `sigil check --bin` both ask it, so that a check says what the
+ * build will do with the same flag (SIG-1043).
+ *
+ * A `--bin` of the app's own is bundled as it stands, so whatever `commands` it
+ * declares is what it gets -- and a filesystem router bundled that way reads
+ * directories that are not there beside the executable. That is a run-time
+ * failure the build can see coming, which makes it a build error: the generated
+ * entry exists precisely so the tree can be baked, and an app using both is
+ * asking for two answers.
+ *
+ * @param found - What reading the app turned up.
+ * @param bin - The executable the caller named, if any.
+ * @throws If the pair cannot produce a working app.
+ */
+export function assertBuildable(found: Inspection, bin: string | undefined): void {
+  if (!bin) {
+    return;
+  }
+
+  // an executable of the app's own calls `main()` itself, so there is no schema
+  // for a host to mount: the manifest asks for something this cannot make
+  if (wantsExtension(found.app)) {
+    throw new CLIError(
+      'Cannot combine --bin with the "sigil.extension" key in package.json: an executable of your own calls main() itself, so there is no schema for a host to mount. Drop --bin and let the build generate the executable, or drop the key.'
+    );
+  }
+
+  // `kind` is `inline` for a command the schema wrote out and one of the route
+  // kinds for one a directory walk found -- so a walked tree beside a `--bin`
+  // is the router, which cannot survive bundling
+  const walked = found.commands.find((cmd) => cmd.kind !== 'inline');
+  if (walked) {
+    // a walked name is a file's name, and `main()` prints this as it stands
+    throw new CLIError(
+      `Cannot combine --bin with a filesystem command directory: "${escapeControls(walked.name)}" was found by walking, and a built executable has no directories to walk. Write the commands out in the schema, or drop --bin and let the build generate the executable.`
+    );
+  }
 }
 
 /**

@@ -116,11 +116,37 @@ describe('installExtension() from npm', () => {
       path: '1.4.0',
       source: {
         integrity: sri(tarballs['1.4.0']!),
+        registry: 'https://registry.npmjs.org',
         spec: '@acme/deploy',
         type: 'npm',
       },
       version: '1.4.0',
     });
+  });
+
+  it('should install npm:~name with a --name, and refuse a mount that starts with a ~ without one', async () => {
+    publish('~tilde', { '1.0.0': sigilPkg('~tilde', '1.0.0') });
+
+    await expect(installExtension('npm:~tilde', { dir })).rejects.toThrow(
+      /cannot be the name of an extension.*--name/
+    );
+
+    const installed = await installExtension('npm:~tilde', { dir, name: 'tilde' });
+
+    expect(installed.mount).toBe('tilde');
+    expect(record('tilde')).toMatchObject({ name: '~tilde', source: { spec: '~tilde' } });
+  });
+
+  it('should install the newest 1.x for a spec npm reads loosely, vv1', async () => {
+    publish('thing', {
+      '1.0.0': sigilPkg('thing', '1.0.0'),
+      '1.9.0': sigilPkg('thing', '1.9.0'),
+      '2.0.0': sigilPkg('thing', '2.0.0'),
+    });
+
+    await installExtension('thing@vv1', { dir });
+
+    expect(record('thing')).toMatchObject({ version: '1.9.0' });
   });
 
   it('should install an exact version, a range, and a tag', async () => {

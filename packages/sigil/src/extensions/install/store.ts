@@ -23,6 +23,7 @@ import { renameWithRetrySync, writeAtomic } from '../../config/atomic.js';
 import type { ExtensionKind } from '../../types.js';
 import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
+import { isRootRelative } from '../installed.js';
 import type { ExtensionRecord } from '../record.js';
 import { RESERVED } from './names.js';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
@@ -105,6 +106,12 @@ export function readRecordValue(value: unknown): ExtensionRecord | string {
     }
   }
 
+  // `recordDir()` and the mount's reader (`installedExtensions()`) would put `C:pkg` and `\pkg`
+  // in two places, which is what makes them a record nobody wrote
+  if (isRootRelative(record.path as string)) {
+    return '"path" is relative to a drive or to a root, which a record never is';
+  }
+
   if (!KINDS.includes(record.kind as ExtensionKind)) {
     return `"kind" is ${escapeControls(JSON.stringify(record.kind))}, which is none of ${KINDS.join(', ')}`;
   }
@@ -113,7 +120,7 @@ export function readRecordValue(value: unknown): ExtensionRecord | string {
     return '"linked" is not true or false';
   }
 
-  const source = record.source as { type?: unknown } | null;
+  const source = record.source as { registry?: unknown; type?: unknown } | null;
 
   if (
     source === null ||
@@ -121,6 +128,13 @@ export function readRecordValue(value: unknown): ExtensionRecord | string {
     !['file', 'git', 'link', 'npm', 'url'].includes(source.type as string)
   ) {
     return '"source" is missing or of a kind this does not know';
+  }
+
+  // what a later resolution is asked of is read from here, so a value that is not
+  // text is a record this does not read; whether it is a registry is
+  // `recordedRegistry()`'s to say, when it is used, and `list` prints it redacted
+  if (source.registry !== undefined && typeof source.registry !== 'string') {
+    return '"source.registry" is not a string';
   }
 
   if (record.desc !== undefined && typeof record.desc !== 'string') {
