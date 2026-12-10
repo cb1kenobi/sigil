@@ -12,6 +12,7 @@ import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import { which } from '../../which.js';
 import { redactGitUrl, urlFragment } from './download.js';
+import { track } from './live.js';
 import type { Manifest } from './package.js';
 import type { ChildProcess } from 'node:child_process';
 import type { Dirent } from 'node:fs';
@@ -315,11 +316,16 @@ export interface DependencyOptions {
   readonly timeout?: number;
 }
 
-/** A spinner that can be paused and is ended for good, which is what every way out does. */
+/**
+ * A spinner that can be paused, drawn again, and is ended for good, which is what every way
+ * out does.
+ */
 interface Progress {
   begin(text: string): void;
   end(): void;
   pause(): void;
+  /** Draws what was paused again: the line a stop with Ctrl-Z put away (SIG-1078). */
+  resume(): void;
 }
 
 /**
@@ -349,10 +355,16 @@ async function startProgress(stream: OutputStream | undefined): Promise<Progress
   });
   const spinner = createSpinner({ terminal });
   let ended = false;
+  // what is on the line, and whether it was put away and is owed: a spinner that was never
+  // drawn, or was ended, is not drawn by a `SIGCONT`
+  let shown: string | undefined;
+  let paused = false;
 
   return {
     begin: (text) => {
       if (!ended) {
+        shown = text;
+        paused = false;
         spinner.start(text);
       }
     },
@@ -362,7 +374,16 @@ async function startProgress(stream: OutputStream | undefined): Promise<Progress
       // takes off the `error` guard the terminal put on the stream, which nothing else will
       terminal.restore();
     },
-    pause: () => spinner.stop(),
+    pause: () => {
+      paused = shown !== undefined;
+      spinner.stop();
+    },
+    resume: () => {
+      if (paused && !ended && shown !== undefined) {
+        paused = false;
+        spinner.start(shown);
+      }
+    },
   };
 }
 
@@ -601,100 +622,17 @@ async function run(
         child.kill(signal);
       };
 
-      // a process group of its own is also a terminal's `^C` that does not reach it, and a
-      // closed terminal's hangup: so what would have gone to it is passed on here, and the
-      // default for the signal is put back, since this was only listening to see it off.
-      // Ctrl-backslash is `SIGQUIT` (SIG-1063), and Windows has no such signal
-      const signals: NodeJS.Signals[] = ['SIGHUP', 'SIGINT', 'SIGTERM'];
-
-      if (process.platform !== 'win32') {
-        signals.push('SIGQUIT');
-      }
-
+      // the signals are the process's, and are handled for every install running at once
+      // (see `live.ts`); what this one owns is its `exit`, and the registration
       const exiting = (): void => {
         progress?.end();
         end('SIGKILL');
       };
-      const handlers = signals.map((signal) => {
-        const handler = (): void => {
-          // before anything else, since what follows may be the process ending: the cursor
-          // and the line are the terminal's, and a spinner is not a reason to leave them
-          progress?.end();
-          end(signal);
-
-          // a group stopped with Ctrl-Z holds the signal until it is continued, and a shell's
-          // `kill %1` sends one and then `SIGCONT`: the process re-raising it below would be
-          // gone before `resume` ran, and the group would stay stopped for good (found in review)
-          if (grouped) {
-            end('SIGCONT');
-          }
-
-          // somebody else listens: the host handles this signal, and carries on or stops as
-          // it chooses. Every listener stays, so the next signal is passed on as well, and
-          // `exiting` ends the group if the host then calls `process.exit()`
-          if (process.listenerCount(signal) > 1) {
-            return;
-          }
-
-          // nobody does: this listener was only there to see it off, so the default is put back
-          releaseSignals();
-          process.kill(process.pid, signal);
-        };
-
-        return [signal, handler] as const;
-      });
-      const releaseSignals = (): void => {
-        for (const [signal, handler] of handlers) {
-          process.off(signal, handler);
-        }
-      };
-      // Ctrl-Z (SIG-1070). The terminal stops its foreground group, and the manager is not in it,
-      // so the installer stopped and the manager ran on until a `fg` resumed an installer that
-      // had never waited. It is `SIGSTOP` the manager's group is sent and not `SIGTSTP`: a group
-      // of its own is an orphaned one -- the installer is in another session -- and the kernel
-      // discards a `SIGTSTP` whose default action is to stop an orphaned group (measured on
-      // macOS: `Ss` after `SIGTSTP`, `Ts` after `SIGSTOP`). The installer then stops itself with
-      // the one that cannot be caught, because listening for `SIGTSTP` took the default away
-      const suspend = (): void => {
-        // a host that listens for it has its own idea of Ctrl-Z, and what that does to a
-        // manager it did not start is its to say: it may carry on, which a stop must not prevent
-        if (process.listenerCount('SIGTSTP') > 1) {
-          return;
-        }
-
-        // the line is the terminal's, and the shell prints its prompt over it
-        progress?.pause();
-        end('SIGSTOP');
-        process.kill(process.pid, 'SIGSTOP');
-      };
-      // `fg`, or anything else that continues the installer: the group follows. A group that was
-      // not stopped is not harmed by it
-      const resume = (): void => end('SIGCONT');
+      let untrack: (() => void) | undefined;
       const release = (): void => {
-        releaseSignals();
+        untrack?.();
         process.off('exit', exiting);
-
-        if (grouped) {
-          process.off('SIGTSTP', suspend);
-          process.off('SIGCONT', resume);
-        }
       };
-
-      // a manager with no group of its own still has a spinner to put away, and Windows ends a
-      // process on `^C` without asking anything else to restore the cursor
-      if (grouped || progress !== undefined) {
-        for (const [signal, handler] of handlers) {
-          process.on(signal, handler);
-        }
-
-        process.once('exit', exiting);
-      }
-
-      // `grouped` is never so on Windows, which has neither signal
-      if (grouped) {
-        process.on('SIGTSTP', suspend);
-        process.on('SIGCONT', resume);
-      }
 
       const timedOut = (leftRunning: boolean): CLIError =>
         failure(
@@ -709,7 +647,7 @@ async function run(
       let gaveUp = false;
       let escalate: NodeJS.Timeout | undefined;
       let giveUp: NodeJS.Timeout | undefined;
-      const timer = setTimeout(() => {
+      const expire = (): void => {
         stopped = true;
         // on Windows the tree is ended with `taskkill`, since there is no group: through a
         // shell the child is `cmd.exe` and the manager is its child, which a kill of the
@@ -753,7 +691,42 @@ async function run(
           reject(timedOut(true));
         }, 10_000);
         giveUp.unref();
-      }, timeout);
+      };
+      // the manager is given `timeout` of **running** time (SIG-1078): while the installer is
+      // stopped with Ctrl-Z neither it nor its manager is running, and a stop longer than the
+      // timeout is not an install that took too long. Monotonic, since a clock that is set
+      // back while stopped must not give or take time
+      let timer: NodeJS.Timeout | undefined = setTimeout(expire, timeout);
+      let left = timeout;
+      let since = performance.now();
+      let held = false;
+      const hold = (): void => {
+        // a timer that has gone off is the stop, and what it is waiting on is not paused
+        if (!held && !stopped) {
+          held = true;
+          left = Math.max(0, left - (performance.now() - since));
+          clearTimeout(timer);
+          timer = undefined;
+        }
+
+        progress?.pause();
+      };
+      const unhold = (): void => {
+        if (held) {
+          held = false;
+          since = performance.now();
+          timer = setTimeout(expire, left);
+        }
+
+        progress?.resume();
+      };
+
+      // a manager with no group of its own still has a spinner to put away, and Windows ends a
+      // process on `^C` without asking anything else to restore the cursor
+      if (grouped || progress !== undefined) {
+        untrack = track({ end, finish: () => progress?.end(), grouped, hold, unhold });
+        process.once('exit', exiting);
+      }
 
       child.stdout?.setEncoding('utf-8');
       child.stderr?.setEncoding('utf-8');
