@@ -146,6 +146,28 @@ export function propertyKey(property: Property): string | undefined {
 }
 
 /**
+ * The key a property spells, a number written as a key included.
+ *
+ * `propertyKey()` and a numeric key: `{ 1: x }` and `{ 1.0: x }` and `{ 0x1: x }` all set the
+ * key `'1'`, which `propertyKey()` does not say because only a string literal is a name to the
+ * readers of a command's `desc`. A reader asking what an object **carries** has to ask the
+ * language's question, or a spread that sets `'1'` is one that cannot (SIG-1034). `String()` is
+ * what the key is: `1e21` is `'1e+21'`, a bigint `1n` is `'1'`.
+ *
+ * @param property - The property.
+ * @returns The key, or `undefined` for a computed one and for one that is not a name or a number.
+ */
+export function spelledKey(property: Property): string | undefined {
+  const named = propertyKey(property);
+  if (named !== undefined || property.computed || property.key.type !== 'Literal') {
+    return named;
+  }
+
+  const { value } = property.key;
+  return typeof value === 'number' || typeof value === 'bigint' ? String(value) : undefined;
+}
+
+/**
  * The value a named property holds, when the object declares it plainly.
  *
  * `undefined` for an accessor, a method, a computed key, or a property that is
@@ -260,7 +282,7 @@ function carries(node: Expression, key: string, lacks?: Lacks): boolean {
       return spread.properties.some((inner) =>
         inner.type === 'SpreadElement' || inner.computed
           ? mayCarry(inner, key)
-          : propertyKey(inner) === key
+          : spelledKey(inner) === key
       );
     case 'ArrayExpression':
       // an array copies its indices and nothing else -- unless an element

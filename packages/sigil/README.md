@@ -781,7 +781,9 @@ the app's, and its required options are still checked. A command that is the
 Help lists none of the app's options under such a command, and neither do the
 generated reference pages: they cannot be given after the command name. They
 can still be set before it, through the environment or a `default`, or through
-the `input` of an MCP call.
+the `input` of an MCP call. Under a `default` command, which is dispatched
+without being named, help and the page add one sentence saying the app's options
+still apply when it runs that way.
 
 `passthrough` beside `args`, `options`, `commands` or `format` throws, as
 `path` beside `run` does. Completion offers nothing after the name.
@@ -816,11 +818,11 @@ run from source does not run its own entry while mounting:
 
 A `.cmd` or `.bat` is refused: Windows cannot start one without a shell, and a
 shell reads the arguments again. A bare word is a **package name**, looked for in
-`node_modules` and never on `PATH`: `extensions: { auth: '@acme/cli-auth' }` mounts an
+`node_modules` (or `NODE_PATH`, or Yarn Plug'n'Play) and never on `PATH`: `extensions: { auth: '@acme/cli-auth' }` mounts an
 installed dependency (set `baseDir: import.meta.dirname`, or it is looked for from the working
-directory), and a program is given as a path, as `process.execPath` is.
+directory; with one, `sigil build` bundles a sigil extension named this way), and a program is given as a path, as `process.execPath` is.
 A value is a path when it starts with `.`, `/`, `\` or `~`, is a drive letter, a UNC
-path, a `file:` URL or a name ending in `.tgz`, which is the rule `extensions install` reads a source by --
+path, a `file:` URL or a name ending in `.tgz` (but not a scoped package name, `@acme/x.tgz`), which is the rule `extensions install` reads a source by --
 `./tools/greeter` is a path and `tools/greeter` is refused.
 
 A `sigil` extension's module default-exports a schema (or a function or promise
@@ -1794,13 +1796,17 @@ alternative is a script that runs your app on every keypress, which measured at
 completed. What a script cannot do on its own is complete a
 value your app would have to **compute**: a git branch, a running container, a
 row in a database. That is what [`complete`](#values-from-live-data) is for, and
-it is the one place a tab runs your app.
+it and a mounted sigil extension are the places a tab runs your app.
 
 Regenerate it when the commands, options or `choices` change. The command
 imports every command module to read them, so generating a script runs whatever
 your modules do at import time — once, when you install completion, rather than
 on every tab. A mounted sigil extension is the exception: it is listed by name and
-description and never imported.
+description and never imported, and below its name a tab runs your app to ask it, at every
+level, the way a [`complete` source](#values-from-live-data) is asked. An extension that
+cannot be loaded completes nothing, and a node program or an executable offers nothing below
+its name. Print the script again after installing or removing an extension, since its name is
+in the script; what is inside one never is.
 
 ### Values from live data
 
@@ -1851,15 +1857,17 @@ on `signal`. Both `commandRepl()`'s completer and a generated script ask it.
 A script is static, so for a slot with a source it runs
 `mycli completion --live=<the line typed so far>`, a hidden query that answers one
 value per line. That is the one place a tab costs a process, and only at a command where a
-positional or an option has a source; every other slot is the baked-in script it was.
+positional or an option has a source, and inside a mounted sigil extension; every other slot is
+the baked-in script it was.
 What the app prints before its answer is ignored. If the app cannot
 be run, or has not answered in three seconds -- its startup is slow, or a source
-blocks the thread -- the script ends it and offers what it carries. An answer with
+blocks the thread -- the script ends it and offers what it carries, which inside a mounted
+extension is files. An answer with
 nothing in it, or nothing that matches what was typed, is files, as it is for a
 list of `choices` that matches nothing. A source that returns a very large list
 should narrow it by `typed`: bash 3.2 takes about four seconds to filter 200,000
 values. A script for an
-app with no source never runs the app and is unchanged. An app with its own
+app with no source and no mounted sigil extension never runs the app and is unchanged. An app with its own
 `completion` command, or `completion: false`, gives no answer the script can read,
 so its scripts fall back every time -- and it has no way to print one either: the
 scripts come only from the built-in `completion` command, and `completionScript()`
@@ -2017,6 +2025,10 @@ and the "did you mean" included, and a hidden command is printed when it is
 named. What the mapping says and leaves out is under
 [`sigil/reference`](#sigilreference), and `sigil reference --json-schema` prints
 the same document from the toolchain.
+
+Under a `passthrough` command the schema keeps the options of the commands above it,
+on purpose: "cannot be given after the name" is about where a token may stand in argv,
+and an MCP call delivers `input` rather than tokens, so the call still sets them.
 
 `schema.schema: false` adds nothing, and an app that declares its own `schema`
 command, or an alias of that name, keeps it. A command resolves before a
@@ -3270,12 +3282,15 @@ that differ only by one would look identical: the bidi controls (U+061C, U+200E,
 U+200F, U+202A to U+202E, U+2066 to U+2069), the zero-width space and the no-break
 marks (U+200B, U+2060, U+FEFF), the invisible operators (U+2061 to U+2064), the deprecated
 format controls (U+206A to U+206F) and the unassigned U+2065, the soft hyphen (U+00AD), the Hangul
-fillers U+3164 and U+FFA0, the interlinear annotation characters (U+FFF9 to U+FFFB), U+E0001 and the
-tag characters (U+E0020 to U+E007F). The tag characters are left where they spell the England,
-Scotland or Wales flag (a black flag, three to six tag letters or digits and the cancel tag),
-so those draw as they always did. U+034F, U+115F and U+1160 are marked only
+fillers U+3164 and U+FFA0, the interlinear annotation characters (U+FFF9 to U+FFFB) and the unassigned U+FFF0 to U+FFF8,
+the Khmer inherent vowels (U+17B4, U+17B5), the musical beams, ties, slurs and phrases (U+1D173 to U+1D17A),
+and the tag block (U+E0000 to U+E007F) with the unassigned code points around it (U+E0080 to
+U+E00FF, U+E01F0 to U+E0FFF). The tag characters are left where they spell the England,
+Scotland or Wales flag (a black flag, the tag letters `gbeng`, `gbsct` or `gbwls` and the cancel
+tag), so those draw as they always did, and a made-up subdivision is marked. The braille blank
+(U+2800) is left, since a file of braille art holds it for every empty cell. U+034F, U+115F and U+1160 are marked only
 when nothing that draws shares their grapheme cluster, so they stay inside a letter or a Hangul
-syllable. A tag character takes two code units, so it is marked with two `�`.
+syllable. A character above U+FFFF takes two code units, so it is marked with two `�`.
 The joiners U+200D and U+200C, which emoji sequences and Persian words need, the
 variation selectors and U+180E are left alone, so an emoji or a Persian word
 passes unchanged. `keep` names characters to leave alone, such as `'\n\t'` for a
@@ -3490,13 +3505,17 @@ renderHelp(state, { width: 100 }); // renders a context chain directly
 `HelpOptions` takes `ansi`, `gap`, `indent`, `maxLabel`, `name`, `sections`,
 and `width`.
 
-Two of help's own rules are published for anything else that lists a command:
+Four of help's own rules are published for anything else that lists a command:
 `formatValue(value)` is how a default or a choice reads in help -- a string as it
 stands unless that would show nothing or hide where it ends, anything else as
 JSON, and what JSON cannot write as itself -- and `listedSpellings(opt)` is the
 spellings a row shows, short before long, leaving off the positive spelling a
-negated flag also answers to. The toolchain's markdown reference prints with
-both, so a page and a help screen cannot come to disagree about either.
+negated flag also answers to. `defaultPassthroughNote()` is the one sentence a
+`default` command that claims argv owes its reader, that the app's options still apply
+when it runs without being named, and `usageTakesOptions({ contributed, inherited, own,
+passthrough })` is whether a usage line says `[options]`: a command that claims argv promises
+none it inherits or a hook contributes. The toolchain's markdown reference prints with all
+of them, so a page and a help screen cannot come to disagree about the words or the line.
 
 ### `sigil/error-handler`
 
@@ -10248,9 +10267,10 @@ completion spec reaches` is the differential that keeps them from drifting about
 the one they agree on.
 
 It **imports every command module**, because an option and an argument live only
-inside the module that declares them. That is the same cost generating a
-completion script pays, for the same reason, and it is why this is a subpath
-nothing in the runtime imports: an app pays for it only by asking.
+inside the module that declares them -- except a mounted extension, which is left
+out and never imported unless you pass `{ extensions: true }`. That is the same cost
+generating a completion script pays, for the same reason, and it is why this is a
+subpath nothing in the runtime imports: an app pays for it only by asking.
 
 What it records is what the app declared. `help`, `completion`, `schema`,
 `--help` and `--version` are `parse()`'s own additions, so a surface built from a schema does
@@ -10378,6 +10398,7 @@ API an app or a tool reaches for.
 
 ```js
 import {
+  extensionPackageName,
   inspectExtension,
   installedExtensions,
   programKind,
@@ -10387,11 +10408,14 @@ import {
 installedExtensions('/path/to/installed'); // { greeter: { path, desc? }, ... }, for `extensions`
 skippedExtensions(state); // what a command left out, and why
 inspectExtension('./tools/greeter'); // { kind: 'sigil', module, shared?, peer?, name, desc, path }
+extensionPackageName('@acme/cli-auth'); // '@acme/cli-auth'; undefined for a path, a URL, a version...
 programKind('./scripts/lint.mjs'); // 'node'; 'executable', or undefined for a .cmd or .bat
 ```
 
 `inspectExtension()` and `programKind()` are the rule that decides a kind, for an
 installer that records one; the `ExtensionRecord` type is the record it writes.
+`extensionPackageName()` says whether a declared value is a package name by the rule a mount
+reads it with, which is how `sigil build` knows to look one up.
 
 ### `sigil/which`
 
@@ -10492,6 +10516,7 @@ import {
   installExtension,
   linkExtension,
   uninstallExtension,
+  upgradeExtension,
 } from '@ttylabs/sigil/extensions/install';
 import { data } from '@ttylabs/sigil/paths';
 
@@ -10504,9 +10529,10 @@ await installExtension('https://example.com/deploy.tgz', { dir, integrity: 'sha5
 await installExtension('github:acme/deploy#v1.4.0', { dir }); // a git repository: GitHub's tarball, no git needed
 await installExtension('git+ssh://git@git.example.com/acme/deploy.git', { dir }); // fetched with git
 await linkExtension('./my-extension', { dir }); // a directory, used where it is
+await upgradeExtension('deploy', { dir }); // { status: 'upgraded' | 'current' | 'skipped', ... }
 await uninstallExtension('deploy', { dir });
 
-// `mycli extensions install | uninstall | list | link`, mounted explicitly, and
+// `mycli extensions install | uninstall | list | link | upgrade`, mounted explicitly, and
 // what is installed mounted beside them
 await main({
   schema: {
@@ -10519,7 +10545,7 @@ await main({
 `installExtension(source, { dir, name?, integrity?, force?, registry? })` resolves to
 `{ mount, record, dir }`: what it is mounted as, what was written, and where the
 package is. A source is tried in this order: a drive letter or UNC path, then a
-path starting `.`, `/` or `\`, or `~`, `~/` or `~\` (not `~user`, which is refused), a `file:` URL, or a name ending in
+path starting `.`, `/` or `\`, or `~`, `~/` or `~\` (not `~user`, which is refused; `npm:~user --name word` installs a package of that name), a `file:` URL, or a name ending in
 `.tgz` (a **directory** is linked in place and a **file** is extracted); an
 `https://` URL, downloaded and extracted, redirects followed; a git repository
 (`github:owner/repo`, a bare `owner/repo`, `git+https://`, `git+ssh://`, `git://`,
@@ -10530,11 +10556,15 @@ begin `npm:`. A bare `foo` is an npm name and never a relative directory --
 directory of that shape is written `./owner/repo`. Plain `http://` and an alias
 (`name@npm:other`) are refused. An npm name is looked up in `registry` when
 given, else `npm_config_@scope:registry`, else `npm_config_registry`, else
-`https://registry.npmjs.org`; `.npmrc` files and auth tokens are not read.
+`https://registry.npmjs.org`. The project's, the user's and (when `NPM_CONFIG_GLOBALCONFIG` names one) the global `.npmrc` are read too, for `registry`, `@scope:registry` and `//host/path/:_authToken`, with the environment above them; a token is sent as a bearer header to the address its key covers and never recorded, printed or forwarded across a redirect. See [installing extensions](./docs/installing-extensions.md#private-registries).
 `isRange(range)` and `satisfies(version, range)` are the semver subset a spec is read
 with, exported for asking a version against a range.
 
-**From git.** `github:` is GitHub's tarball and needs no `git`; every other address is fetched with `git`, never allowed to ask a question. The record's `version` is the full commit. A repository is installed **as committed** (nothing is built or run; its `dependencies` are installed as for any package), credentials in an address and `integrity` are refused, and a private repository goes over `git+https://` or `git+ssh://`. See [installing extensions](./docs/installing-extensions.md).
+**The flags.** `extensions install <source>` takes `--force`, `--integrity <sri>` and `--name <name>`, which are those options, and `--registry <url>`, which is `registry`: an https URL with no credentials or query, and it outranks `npm_config_registry` and a scope's `npm_config_@scope:registry`. It is also what the package manager is told to install the extension's **dependencies** from -- as `npm_config_registry` and `pnpm_config_registry` in its environment, whatever the source of the package, when it has dependencies to install -- and only when one was given: without it the manager reads its own configuration, which is how a registry from `npm_config_registry` or a `.npmrc` reaches it. A scope's own registry setting still decides that scope's dependencies where the manager reads one (npm does, from the environment).
+
+**From git.** `github:` is GitHub's tarball and needs no `git`; every other address is fetched with `git`, never allowed to ask a question. The record's `version` is the full commit. A repository is installed **as committed** (nothing is built or run; its `dependencies` are installed as for any package), credentials in an address and `integrity` are refused, and a private repository is read with `GITHUB_TOKEN` (or `GH_TOKEN`) for `github:`, sent to `api.github.com` only and never recorded or shown, or goes over `git+https://` or `git+ssh://`. See [installing extensions](./docs/installing-extensions.md).
+
+**Upgrading.** `upgradeExtension(mount, { dir })` -- `mycli extensions upgrade [names...]`, every installed extension when none is named -- installs the newest version the record's source has, in the same mount. An npm record resolves its spec again (`foo@^1` stays in 1.x), and a file, a URL and a git repository are fetched again, a branch or tag moving to the commit it names now. A record cannot be fetched again where it did not keep the address: a URL or git address whose query was redacted, a URL or file installed with an `integrity`, and a linked directory come back as `{ status: 'skipped', reason }`, and the command prints the reason. An npm record does not say which registry it came from, so an upgrade asks the registry the environment names now. An upgrade that fails leaves the installed version in place.
 
 **Verified.** An npm install is checked against the registry's `dist.integrity`
 every time. An https URL is checked when `integrity` is given, and otherwise is
@@ -10545,16 +10575,25 @@ the archive is read.
 **The archive.** It is read by a tar reader of the package's own, which refuses a
 symbolic link, a hard link, a device, an absolute path, a `..`, a backslash, a
 `:` in a name and a name Windows will not write, **before** anything is written
-to disk. Install scripts are never run.
+to disk. Install scripts are never run unless `allowScripts` is set.
 
 **Dependencies.** A package whose `dependencies` are not already inside it has
 them installed by a package manager found on `PATH` -- npm, then pnpm, bun,
-yarn -- run in the extension's own directory, for production dependencies only
+Yarn 1 (Yarn 2 and later is refused) -- run in the extension's own directory, for production dependencies only
 and with install scripts off, so each extension keeps a `node_modules` of its
 own. None on `PATH` is an error that names npm. Your `.npmrc` and registry
-settings are the manager's to read. A dependency it installed that declares an install script
+settings are the manager's to read, except a `--registry` you gave. A dependency it installed that declares an install script
 or a `binding.gyp` is named in `warnings` on what `installExtension()` returns,
-because it was not built and the extension may not load. A built extension
+because it was not built and the extension may not load. `allowScripts: true` (the
+command's `--allow-scripts`) runs them: the package manager is run twice, the first
+time with scripts off, then `onScripts(packages)` is told which packages declare one --
+that is where the line naming them is written -- and then it installs again with scripts
+on, over an `ignore-scripts` of the user's own for npm, pnpm and bun (Yarn 1 is asked, and
+the scripts are not run when it says it ignores them). `onScripts`'s second argument says,
+when the scan of the installed packages was cut short, what it did not read. A package
+whose tree holds a git or URL dependency is refused `allowScripts`: its `prepare` runs
+and cannot be named first. `progress: true` draws a spinner on stderr while it installs, when stderr is a
+terminal, and nothing otherwise. A built extension
 (`sigil build`) has no dependencies and runs nothing.
 
 **On disk**, under `dir`: `<mount>/extension.json` is the record and
@@ -10572,8 +10611,9 @@ zlib. The functions load the installer when they are first called.
 
 The download helpers the installer and `sigil package` share are exported with it:
 `timedFetch()` (https only, with a deadline and a redirect policy),
-`parseIntegrity()`, `digestOf()`, `matches()`, `formatIntegrity()` and
-`readBody()`.
+`parseIntegrity()`, `digestOf()`, `matches()`, `formatIntegrity()`,
+`readBody()` and `redactUrl()`, which takes the userinfo, query and fragment out of
+an address so that it can be printed.
 
 ### `sigil/coerce`
 

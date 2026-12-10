@@ -843,7 +843,7 @@ function readCommand(
     return { commands: [], kind: 'inline', name };
   }
 
-  const { name: named, specifier } = placeholderIdentity(object, parsed, diagnostics, name);
+  const { loaded, name: named, specifier } = placeholderIdentity(object, parsed, diagnostics, name);
   // read as the other keys are, through `flatten()`: a spread may carry the
   // subcommands, or replace the ones written, and a built app has the tree it
   // was given and nothing else (SIG-726)
@@ -906,6 +906,7 @@ function readCommand(
     ...(desc.descTranslated ? { descTranslated: true } : {}),
     hidden: own.declaresHidden ? own.hidden : facts.hidden,
     kind: 'inline',
+    ...(loaded && facts.module !== undefined ? { loaded } : {}),
     module: facts.module,
     name: named,
     ...(passthrough !== undefined ? { passthrough } : {}),
@@ -1429,9 +1430,11 @@ function placeholderRouting(
   }
 
   // a command's `default` is read when it is registered, before anything is
-  // loaded, so on a bare argv only the placeholder's can route (SIG-1032)
-  const defaultConsequence =
-    'a "default" is read from the placeholder before its module loads, so the built app will not run it when argv names no command';
+  // loaded, so on a bare argv only the placeholder's can route (SIG-1032). A command
+  // with no module has no "before its module loads" to be read in (SIG-1054)
+  const defaultConsequence = hasNoModule(object, parsed)
+    ? 'the built app will not run it when argv names no command'
+    : 'a "default" is read from the placeholder before its module loads, so the built app will not run it when argv names no command';
   const isDefault = unknown('default', defaultConsequence);
   if (isDefault) {
     const read = value(isDefault);
@@ -1455,6 +1458,26 @@ function placeholderRouting(
   }
 
   return routing;
+}
+
+/**
+ * Whether a placeholder is certainly a command with no module behind it.
+ *
+ * Nothing declares a `path` or a `load`, and no spread or computed key may carry
+ * one: a command whose module might be spelled somewhere this cannot read is
+ * still one that may have a module, and a warning that says "its own module" is
+ * the safe thing to tell it. What asks is the wording of a warning and nothing
+ * else (SIG-1054).
+ *
+ * @param object - The command literal.
+ * @param parsed - The module, for the spreads it reads.
+ * @returns Whether the command is an inline declaration for certain.
+ */
+function hasNoModule(object: ObjectExpression, parsed: ParsedModule): boolean {
+  return ['path', 'load'].every((key) => {
+    const { carrier, declared } = placeholderSpelling(object, key, parsed, true);
+    return declared === undefined && carrier === undefined;
+  });
 }
 
 /**
@@ -1490,8 +1513,11 @@ function placeholderPassthrough(
   const { name } = commandName(nameString);
   // the module is bundled and its own `passthrough` applies after the load, so
   // what is certain is only what happens where it declares none (SIG-1032)
-  const consequence =
-    "if the command's own module does not declare it, the built app will parse everything after its name as the host's own arguments";
+  // ...which is a sentence about a module, so a command that has none is not told
+  // about one (SIG-1054)
+  const consequence = hasNoModule(object, parsed)
+    ? "the built app will parse everything after its name as the host's own arguments"
+    : "if the command's own module does not declare it, the built app will parse everything after its name as the host's own arguments";
   const spelled = readSpelled(object, 'passthrough', {
     consequence,
     diagnostics,
@@ -1585,7 +1611,7 @@ function placeholderIdentity(
   parsed: ParsedModule,
   diagnostics: Diagnostic[],
   key: string
-): { name: string; specifier: string | undefined } {
+): { loaded: boolean; name: string; specifier: string | undefined } {
   const error = (at: { start: number }, message: string) =>
     diagnostics.push({ ...locate(parsed, at.start), message, severity: 'error' });
   const spell = (property: 'load' | 'name' | 'path') => ({
@@ -1690,7 +1716,7 @@ function placeholderIdentity(
     }
   }
 
-  return { name: resolved, specifier };
+  return { loaded: decider?.key === 'load' && specifier !== undefined, name: resolved, specifier };
 }
 
 /**
@@ -1881,6 +1907,9 @@ function advice(key: string): string {
 /**
  * What a command's module can declare for itself, and so what moving it helps.
  *
+ * `extensions` is here since SIG-1033: a placeholder's is not carried, and a module's is read
+ * and bundled -- or warned about -- like the schema's.
+ *
  * `destructive`, `idempotent` and `readOnly` are here rather than baked
  * (SIG-718): they are read when the command surface is walked, which loads every
  * module, so one declared in the module reaches a built app's `schema` command
@@ -1892,6 +1921,7 @@ const MODULE_OWNED: ReadonlySet<string> = new Set([
   'args',
   'destructive',
   'examples',
+  'extensions',
   'format',
   'help',
   'hooks',

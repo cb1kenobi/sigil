@@ -1,4 +1,4 @@
-import { writeExecutable } from './executable.ts';
+import { writeExecutable } from '../../sigil/test/executable.ts';
 import { tempDir } from './temp.js';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
