@@ -833,6 +833,15 @@ call that loads the catalog, and a module you write makes it with
 never translates the extension, nor the extension's the host, where the extension carries
 its own runtime.
 
+A schema that is a **function** receives that same `{ copy, locale }` as its argument, so
+`export default (context) => ({ ... })` can read the host's locale. It does when the host
+loads the module from source and when the module was built, since the built module passes
+on the context it was called with. The app's own bin has nothing mounting it and calls the
+function with no argument, so write `context?.locale`. A schema that is an object has no
+code to read it. A built extension that declares `locales` and a `sigil.shared` form is
+warned about by `sigil build` and `sigil check`: a host that shares its runtime never loads
+that catalog, so a sentence the host's own lacks stays in English.
+
 A `node` or `executable` extension is a command that
 [claims the rest of argv](#a-command-that-claims-the-rest-of-argv): it gets
 every token after its name untouched, owns the terminal (`stdio` is inherited),

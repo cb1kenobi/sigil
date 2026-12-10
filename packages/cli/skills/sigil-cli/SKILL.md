@@ -148,6 +148,14 @@ These are the runtime's routing rules (its skill explains them); this is what
   `peerDependencies["@ttylabs/sigil"]` range, or is there without `extension`.
   The build checks and never rewrites the manifest: change the key, or add the
   description.
+- **Warning:** a schema that declares `locales` in an app whose manifest has a
+  `"sigil": { "shared" }` key. A host that shares its runtime with the extension
+  translates it by the host's own catalog and never loads this one, so a sentence
+  the host's catalog lacks stays in English; which host mounts it is not known at
+  build time, so it is raised whether or not one would share. Put the translations
+  the extension needs in the host's catalog, or drop `sigil.shared` so that the
+  extension keeps its own. It is not raised beside the missing-peer-range warning
+  above, which already says no host would ever share.
 - A module whose name starts with `_` (`_util.ts`) is not a command, which is
   how to keep a helper inside `src/commands/`.
 
@@ -210,7 +218,9 @@ does not run at build time. What follows from that:
 - **A `sigil.extension` key makes the build write `extension.mjs` too.** An app
   whose `package.json` says `"sigil": { "extension": "./dist/extension.mjs" }`
   can be mounted into another sigil app as a command. `extension.mjs` exports a
-  function returning the app's schema and runs nothing when imported; the
+  function returning the app's schema, handing a schema that is itself a function the
+  `{ copy, locale }` the host called it with (the app's own executable gives it no
+  argument), and runs nothing when imported; the
   executable imports it and calls `main`, and both share one set of chunks.
   Without the key, nothing changes. `sigil package` ignores the key, since
   extensions stay outside packaged binaries. `--bin` with the key is an error:
