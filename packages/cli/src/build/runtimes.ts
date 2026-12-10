@@ -1131,6 +1131,8 @@ function failed(
  */
 async function originDigest(runtime: Runtime, version: string, url: string): Promise<Digest> {
   const file = basename(url);
+  // what the messages say, which is `file` unless the address carries a query
+  const shown = basename(redactUrl(url));
 
   if (runtime === 'node') {
     const sums = `${url.slice(0, url.lastIndexOf('/'))}/SHASUMS256.txt`;
@@ -1147,7 +1149,7 @@ async function originDigest(runtime: Runtime, version: string, url: string): Pro
 
     if (found.size !== 1) {
       throw new CLIError(
-        `Refusing ${runtime} ${version}: ${redactUrl(sums)} ${found.size ? `lists ${file} with ${found.size} different digests` : `has no line for ${file}`}, so there is nothing to check the download against.\n  Nothing was downloaded, extracted or run.`
+        `Refusing ${runtime} ${version}: ${redactUrl(sums)} ${found.size ? `lists ${shown} with ${found.size} different digests` : `has no line for ${shown}`}, so there is nothing to check the download against.\n  Nothing was downloaded, extracted or run.`
       );
     }
 
@@ -1166,7 +1168,7 @@ async function originDigest(runtime: Runtime, version: string, url: string): Pro
 
   if (!digest) {
     throw new CLIError(
-      `Refusing ${runtime} ${version}: ${redactUrl(doc)} publishes no sha512 integrity for ${file}, so there is nothing to check the download against.\n  Nothing was downloaded, extracted or run.`
+      `Refusing ${runtime} ${version}: ${redactUrl(doc)} publishes no sha512 integrity for ${shown}, so there is nothing to check the download against.\n  Nothing was downloaded, extracted or run.`
     );
   }
 

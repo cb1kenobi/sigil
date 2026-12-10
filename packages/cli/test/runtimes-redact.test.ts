@@ -83,7 +83,7 @@ describe('the addresses a runtime download prints', () => {
   it('should redact the address of a digest document that names no digest', async () => {
     vi.stubGlobal('fetch', () => Promise.resolve(new Response('nothing useful\n')));
 
-    expect(await refusal('node')).toContain(`[redacted ${SUMS}] has no line for`);
+    expect(await refusal('node')).toContain(`[redacted ${SUMS}] has no line for ${FILE}]`);
   });
 
   it('should redact the address of an answer that is not JSON', async () => {
@@ -95,7 +95,11 @@ describe('the addresses a runtime download prints', () => {
   it('should redact the address of a document that publishes no integrity', async () => {
     vi.stubGlobal('fetch', () => Promise.resolve(Response.json({ dist: {} })));
 
-    expect(await refusal('bun')).toContain(`[redacted ${DOC}] publishes no sha512 integrity`);
+    const message = await refusal('bun');
+
+    expect(message).toContain(`[redacted ${DOC}] publishes no sha512 integrity`);
+    // the file name is read off the redacted address, so it carries its marker's close
+    expect(message).toMatch(/integrity for bun-[\w-]+-9\.9\.9\.tgz\]/);
   });
 
   it('should redact the archive and the document it was checked against', async () => {
