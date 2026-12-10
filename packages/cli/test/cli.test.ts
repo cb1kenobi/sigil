@@ -1175,10 +1175,12 @@ describe('@ttylabs/cli', () => {
      * are: adding one is then an edit somebody makes on purpose.
      */
     const reads: Record<string, string[]> = {
-      // `../sigil/test/bun-pty.ts` is a file outside the package: the build's
-      // `tsc` compiles `test/`, and `hung-up-terminal.test.ts` imports it (SIG-865)
+      // `../sigil/test/bun-pty.ts` and `../sigil/test/executable.ts` are files outside the
+      // package: the build's `tsc` compiles `test/`, and `hung-up-terminal.test.ts`
+      // imports the first (SIG-865) and every test that writes a stub the second (SIG-1046)
       '@ttylabs/cli#build': [
         '../sigil/test/bun-pty.ts',
+        '../sigil/test/executable.ts',
         'package.json',
         'sigil.json',
         'tsconfig.json',

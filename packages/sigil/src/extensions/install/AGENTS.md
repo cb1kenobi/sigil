@@ -399,9 +399,9 @@ scripts it will not run are something a caller has to be told; they arrive as
   `--omit=peer` (accepted by bun 1.4.4; that it omits peers was not measured offline), because
   a `.pnpmfile.cjs` is code pnpm runs on install whatever `--ignore-scripts` says
   (found in review, by running it) and a `packageManager` field would have pnpm
-  fetch another pnpm. `yarn` is the classic CLI's spelling, which Berry rejects; its error is
-  shown as it came. The flags were each run against npm 11, pnpm 12 and bun 1.4
-  and nothing else.
+  fetch another pnpm. `yarn` is the classic CLI's spelling, which Berry rejects, so
+  Yarn 2 and later is refused before it is asked to install (below). The flags were
+  each run against npm 11, pnpm 12 and bun 1.4 and nothing else.
 - **A `.npmrc`, `.pnpmfile.cjs` and `.mjs`, `.yarnrc`, `.yarnrc.yml`, `bunfig.toml` and
   `pnpm-workspace.yaml` the package carries is deleted before it runs.** They are the publisher's
   repository's and not the user's: a `registry` that sends the dependencies
@@ -431,7 +431,12 @@ scripts it will not run are something a caller has to be told; they arrive as
   whichever one ran, and it walks nested `node_modules` and pnpm's `.pnpm` store and
   never follows a symbolic link, so a package is read once. A package with no name is
   named by its path inside the package, never the scratch directory. bun's isolated
-  linker store (`.bun`) is not walked: the default layout is. **The scan is of what the manager
+  linker store is walked like pnpm's (SIG-1046): the packages are in
+  `node_modules/.bun/<name>@<version>+<hash>/node_modules/<name>` and the top level holds
+  links to them, measured with `bun install --linker isolated` on bun 1.4.4, and
+  `should have its isolated store read...` runs that real layout through the scan. The
+  default (hoisted) layout is the one the flags above produce; the isolated one is
+  what a user's own `bunfig.toml` can ask for, since the package's is deleted. **The scan is of what the manager
   installed**: a package that already carries every dependency it names runs
   nothing, so nothing is scanned and nothing is warned about, and its configuration
   files are kept (nothing reads them). A warning names up to eight packages and
@@ -462,17 +467,69 @@ scripts it will not run are something a caller has to be told; they arrive as
   each line escaped -- it is text from a registry -- with the scratch directory's
   name taken out like every other refusal about a package, and "Nothing was
   installed". Its output is not shown when it succeeds. It has ten minutes; a
-  process that is slower is stopped (through a shell, on Windows, `taskkill /T`, since
-  the child is `cmd.exe` and the manager its child; not verified there), with what it
+  process that is slower is stopped, with what it
   had printed, **and waited for** before the install says so,
-  because the scratch directory is removed next and must not be written to (it is
-  given up on 10 s after the stop if a grandchild holds its pipes, and then that
-  grandchild is left running: a process group would end it, and is not done; the
-  message still says "was stopped"). One that cannot
+  because the scratch directory is removed next and must not be written to. **Stopped
+  means the whole tree** (SIG-1046): on POSIX the manager is spawned `detached`, which
+  makes it the leader of a process group of its own, and a timeout signals the group
+  (`kill(-pid)`: `SIGTERM`, then `SIGKILL` five seconds on, and a `SIGKILL` of whatever is
+  left once the manager has closed), so a build a package manager started goes with it
+  and the message is true. Through a shell, on Windows, it is `taskkill /T /F` of the
+  `cmd.exe`, since the child is that and the manager its child. The timeout test is not
+  skipped there any more and asserts that the manager **and** a child that holds its
+  pipes are gone, by pid; it is the only proof, since the `taskkill` was never seen to
+  work before. A group of its own costs a terminal's `^C` and a hangup, which no longer
+  reach the manager by themselves, so while it runs the process listens for `SIGINT`,
+  `SIGTERM` and `SIGHUP` and signals the group with the same one. If another listener
+  exists the host handles the signal: every listener stays, so a later signal is passed on
+  too (a host that reloads on `SIGHUP` is still forwarded the `SIGTERM` after it), and
+  the host is not sent the signal again. If none does, the listeners come off and the
+  signal is sent to the process itself so that the default happens. An `exit` listener ends
+  the group with `SIGKILL` for `process.exit()`, and a signal never takes it off (found in
+  review: a host that handled the signal and then exited left a manager that ignored it
+  running). **A host that dies of the signal by default does not run `exit` listeners**, so
+  a manager that ignores the one signal it was passed outlives it: a limit, not a bug the
+  listener can fix. A group whose number answered `ESRCH` is not signalled again, since a
+  pipe held by something that left the group keeps the install waiting after the group
+  is empty, and a free number can be somebody else's.
+  Two tests run a process of their own, from what was built, with a real `SIGTERM`: one
+  asserts both pids are gone and that it died of the signal, the other that a host with its
+  own listener exits normally and the pids are gone anyway. **Limits, not oversights:**
+  a host's listener registered with `once()` **before** the install has already removed
+  itself when the check is made, so it reads as "nothing else listens" and the signal is
+  re-raised; a listener in a Node worker thread is not run for a signal at all, so a worker
+  that installs has no `^C` forwarding; `SIGQUIT` (`^\\`) and `SIGTSTP` are not forwarded; and
+  `detached` is `setsid()`, so the manager has **no controlling terminal** -- a
+  `git+ssh` dependency that wants a passphrase on `/dev/tty` fails, as it does in
+  `vt/spawn.ts`'s children. Windows, where there is no group, runs `taskkill /T /F` on the
+  child of whatever manager it is (a program as well as a `.cmd`; only the `.cmd` is
+  exercised by a test); if `taskkill` fails the message says something it started may not
+  have ended, and the helper has no deadline of its own. A grandchild that left the group (its own `setsid`) is not
+  reached: the install is given up on 10 s after the stop if one holds the pipes, that
+  message says "was stopped, but something it started did not end" rather than only "was
+  stopped", and the group's number is not signalled again after that, since it may be
+  somebody else's by then. One that cannot
   be started says why. The mount is also asked once, unlocked, before the manager runs, so
   a name held by another extension is refused before the minutes, and again under the lock.
   On Windows a `.cmd` is started through a shell, with the path quoted and the
   arguments the fixed ones above, because node will not start one without.
+- **Yarn 2 and later is refused, not supported (SIG-1046).** The flags are the classic
+  CLI's -- `--production` and `--non-interactive` mean nothing to Berry, which also
+  links packages by default with Plug'n'Play rather than writing `node_modules`, which
+  this step and the loader both read. A Berry install would be a different set of flags
+  (`--mode=skip-build`, `nodeLinker: node-modules`, a workspaces plugin for production
+  only) that nothing here could run, because no yarn is installed in the repository's CI or
+  on this machine, so it is a `CLIError` instead. When `yarn` is the manager found --
+  which is only when npm, pnpm and bun are all absent -- it is asked `--version` first,
+  in the package's directory with the project configuration already deleted, which is
+  the state the install would run in and where a `packageManager` field makes a
+  corepack shim answer as the version it names. A major of 2 or more is refused with
+  the managers that work (npm, pnpm, bun), before anything is installed. A version that
+  output it cannot read a version from (exit 0) is let through, and the install says what
+  it says; a `yarn --version` that fails or times out is the install's refusal as it
+  stands, "yarn could not report its version". The question has its own timeout of at
+  most a minute. The version is the first line of stdout and stderr together that starts
+  with one, so a wrapper that prints another number first is read as that number.
 - **A dependency name that is a path is refused before anything is run**, as
   `assertComplete()` did: the names are keys of `dependencies` and become
   directories under `node_modules`.
@@ -481,8 +538,26 @@ scripts it will not run are something a caller has to be told; they arrive as
   are the manager's and are not checked by the no-op test, which asks about
   `dependencies` alone; pinning the manager's version; running an install script
   the user opts into (`--allow-scripts`).
+- **Known gaps found in review of SIG-1046 and left, as follow-ups:** an **absolute** link
+  that stays inside the scratch directory passes the containment check and dangles once
+  the directory is renamed (a relative one survives; Windows junctions are absolute, which
+  is why it is not simply refused); an unreadable directory under `node_modules` is read as
+  empty by the containment check; the install-script scan stops at depth 12 and 20,000
+  packages without saying so; a directory called `package.json` counts as a manifest; a
+  `yarn --version` that prints more than 16 KiB loses the version.
 - **Decisions to confirm:** the return type above; peers are not installed;
   project configuration files in the package are deleted; the order of managers.
+  SIG-1046's: Yarn 2 and later is refused rather than mapped to flags; a process told
+  to stop passes that on to the manager's group and then stops; a yarn whose version
+  cannot be read is let through.
+- **The stubs the tests run are written by `writeExecutable()`, which is one
+  definition (SIG-1046).** `writeStub()` here was a copy of it, because
+  `packages/cli/test/executable.ts` could not be imported from a package whose tsconfig
+  refuses a `.ts` specifier. It is in `packages/sigil/test/executable.ts` now, with its own
+  test, and `@ttylabs/cli`'s tests import it by relative path -- the arrangement
+  `bunPty()` already has, recorded under "Shell completion, printed from the tree the parser already holds" in
+  `packages/sigil/src/completion/AGENTS.md`, with its reasons (`rootDir`, and a build
+  input in `packages/cli/turbo.json`, which is there for this file as well).
 
 ### The download kernel, shared with `sigil package`
 

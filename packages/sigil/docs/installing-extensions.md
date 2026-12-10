@@ -174,7 +174,7 @@ A package whose `dependencies` are not already inside it has them installed.
 has none and installs nothing; an ordinary npm package with a `bin` has some.
 
 The installer finds a package manager on `PATH` -- npm first, because it ships
-with Node, then pnpm, bun and yarn -- and runs it in the extension's own
+with Node, then pnpm, bun and Yarn 1 (Yarn 2 and later is refused) -- and runs it in the extension's own
 directory, asking for production dependencies only, with install scripts off and
 no lockfile written. Every extension keeps its own `node_modules`, so two
 extensions that need different versions of one package never meet. With none on

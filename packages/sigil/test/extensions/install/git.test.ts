@@ -2,8 +2,9 @@ import { gitEnvironment } from '../../../src/extensions/install/git.js';
 import { extensionsCommand, installExtension } from '../../../src/extensions/install/index.js';
 import { runCommand } from '../../../src/testing/command.js';
 import { whichSync } from '../../../src/which.js';
+import { writeExecutable } from '../../executable.js';
 import { tempDir } from '../../temp.js';
-import { answer, readRecords, sigilPkg, tgz, writeStub, type Member } from './helpers.js';
+import { answer, readRecords, sigilPkg, tgz, type Member } from './helpers.js';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
@@ -609,7 +610,7 @@ describe.skipIf(process.platform === 'win32' || whichSync('git') === undefined)(
       const log = join(box, 'ssh-args');
 
       mkdirSync(bin);
-      writeStub(join(bin, 'ssh'), `#!/bin/sh\necho "$@" > '${log}'\nexit 255\n`);
+      writeExecutable(join(bin, 'ssh'), `#!/bin/sh\necho "$@" > '${log}'\nexit 255\n`);
 
       return { command: join(bin, 'ssh'), log };
     }
