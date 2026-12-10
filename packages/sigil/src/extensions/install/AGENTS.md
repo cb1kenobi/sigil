@@ -176,7 +176,7 @@ declares as `ExtensionRecord` and reads with `installedExtensions()`. Nothing is
 - **Dependencies are installed by a package manager, and only when they are not
   already there** (SIG-997, below). It used to refuse a package whose
   `dependencies` were not inside it; that refusal is gone and `dependencies.ts`
-  replaced it. Install scripts are still never run. Git sources (SIG-996) are
+  replaced it. Install scripts are still not run unless `--allow-scripts` is passed (SIG-1045). Git sources (SIG-996) are
   below. A **link** is not checked: it is used where it is, and a
   workspace package's dependencies legitimately live in a parent's `node_modules`.
 
@@ -496,7 +496,7 @@ scripts it will not run are something a caller has to be told; they arrive as
   a private package cannot be installed by name and its **dependencies** can; the
   two are different code reading different things, and unifying them is a follow-up
   with the credential question SIG-1004 raised.
-- **Install scripts are never run, and the extension is told.** After the install
+- **Install scripts are never run, unless `--allow-scripts` is given (SIG-1045, below), and the extension is told.** After the install
   `node_modules` is read for a `preinstall`, `install` or `postinstall` script and
   for a `binding.gyp` (which npm would build with `node-gyp` when there is no
   `install` script, unless `"gypfile": false`), and the packages are named in one
@@ -609,11 +609,103 @@ scripts it will not run are something a caller has to be told; they arrive as
 - **A dependency name that is a path is refused before anything is run**, as
   `assertComplete()` did: the names are keys of `dependencies` and become
   directories under `node_modules`.
-- **Not done, and not an oversight:** progress while the manager runs (the install
-  is silent until it ends); `optionalDependencies` and `bundledDependencies`
+- **Progress is a spinner on stderr, when stderr is a terminal, and the library does not
+  draw it unasked (SIG-1045).** `installDependencies()` takes `progress`, a stream, and
+  `InstallOptions.progress` is a boolean that means `process.stderr`; `extensions install`
+  sets it, a call to `installExtension()` does not, because a library function does not
+  write to the terminal of whoever called it. A stream that is not a terminal gets nothing at
+  all, not the line per change the spinner writes where it has no terminal: piped output
+  is for a log, and a log of "installing..." is noise next to a manager that prints
+  nothing on success. It is sigil's own `createSpinner()`, over a terminal whose stdout is
+  that stream, and both it and the terminal are `import()`ed only when there is a terminal,
+  so a piped install loads neither the renderer nor the canvas. It never interleaves with
+  the manager, because the manager's stdout and stderr are piped and tailed, not inherited:
+  what it said is in the error if it failed and nowhere if it did not. **Stopped on every way
+  out**: the `finally` of `installDependencies()` covers the end, a failure and a timeout;
+  `run()`'s signal and `exit` listeners call `end()` first, before they decide whether to
+  re-raise, and are attached whenever there is a spinner, group or not (on Windows a `^C`
+  ends the process without asking anything to restore the cursor). `end()` is for good: a
+  host that handled the signal and carried on does not get the spinner back. The terminal
+  the spinner draws on is given a process that holds nothing, so that it attaches no
+  listeners of its own: its restore ran on the same three signals, and which of two
+  listeners saw the signal first decided whether `run()`'s "does anybody else listen"
+  count included it. Measured by the test that sends a real `SIGTERM` to a host whose
+  stderr is a pipe with `isTTY` set: the last write is the cursor shown again. It was
+  sabotaged by taking `end()` out of the signal listener, and builds `dist/` first like
+  its siblings.
+- **`--allow-scripts` is the opt-in, and it is two installs, because the names have to come
+  first (SIG-1045).** The planner's rule is that before anything runs, one line names the
+  packages whose scripts will. Nothing is known about a package until it has been fetched,
+  so the first install is the one above, with the scripts off, the scan reads what declares
+  one, `onScripts` is told (the command writes `running install scripts (--allow-scripts):
+  a@1, b@2` to stderr, every package and not eight), what the first install added to
+  `node_modules` is removed, and the manager runs again without `--ignore-scripts`. The cost is a second install of everything,
+  and it is paid only when something declares a script: none declared is one install and no
+  line, since there is nothing to run. Removed rather than reused, because a manager
+  does not run the script of a package that is already there (measured with npm). The
+  alternatives were each worse: `npm rebuild` ran the extension's **own** `postinstall`
+  in the directory and `pnpm rebuild` needs a lockfile this install does not write, and
+  there is no spelling of a rebuild for Yarn 1 or one that is the same across the four.
+  What it cannot do is promise that the second resolution is the first's: with no lockfile
+  a version published between the two is the one that is installed, and a script runs that
+  was not named. The window is the length of an install and the scan is of the first, a
+  limit rather than a fix; pinning is the user's, through an `integrity`ed tarball or a
+  version in the extension's own dependencies.
+- **What the package shipped in its own `node_modules` is kept for the second install (found
+  by review).** A package that bundles some dependencies (`bundleDependencies`) and not others
+  still goes through the install, and removing the whole directory had the second install
+  fetch the bundled ones from the registry: one never published failed the install, and one
+  the publisher patched was replaced by the registry's. So the entries are listed before the
+  first install, at the top level and one level into a scope, and only the others are
+  removed. The limit that leaves: a bundled package that declares a script is named, and a
+  manager does not run the script of a package already there, so it may not run.
+- **The second manifest says `"gypfile": false` (found by review).** npm runs
+  `node-gyp rebuild` as the default `install` of any package with a `binding.gyp` and no
+  install script, the root included; taking `scripts` out does not stop it, and the scan only
+  walks `node_modules`, so the extension's own native build would run unnamed. The manifest
+  that is put back is the package's own.
+- **What the flag opts into is the dependencies' scripts and not the package's own.** A
+  manager that installs in a directory runs that directory's root lifecycle scripts as
+  well (npm's `postinstall` and `prepare`, measured), and an ordinary package's `prepare`
+  is `husky` or `tsc`, meant for its publisher's checkout and a failure in a consumer's.
+  So the second install is run against a `package.json` with `scripts` taken out, written
+  back **byte for byte** afterwards, in a `finally`; the stored package is the one that
+  was downloaded.
+- **Each manager needs its own spelling of "run them", measured.** npm and yarn: drop
+  `--ignore-scripts`. **pnpm 10 and later builds nothing it was not told to, and fails the
+  install** (`ERR_PNPM_IGNORED_BUILDS`), so `--config.dangerously-allow-all-builds=true`
+  goes with it -- run against pnpm 12.23, and unknown to a pnpm before 10.9 (which runs
+  them without it, and ignores an unknown `--config` key). **bun runs a dependency's script
+  only if the root manifest names it in `trustedDependencies`**, so the second install's
+  manifest carries the names the scan found, which is the same temporary edit as above.
+  A package the scan could only name by its path has no name to trust and is not run under
+  bun. All three were run for real, offline, against a tarball whose `postinstall` writes a
+  file (`the real package managers, with the scripts opted into`), asking and not asking;
+  Yarn 1 is the stub's and no yarn was run. What a script leaves is checked again: the
+  containment walk and the dependency check run after the second install too.
+- **What the second install can run that the line did not name, and the limits of the
+  line (found in review of SIG-1045).** Dropped from the second manifest as well as
+  `scripts`: `workspaces`, because npm links a workspace package into `node_modules` and
+  runs its `postinstall` and `prepare` where the scan, which never follows a link, did not
+  see them (measured). **Limits, not fixed:** the scan reads `preinstall`, `install`,
+  `postinstall` and `binding.gyp`, and **npm also runs `prepare` of a dependency that is
+  a git checkout** (and installs its `devDependencies` to do it, and runs theirs), so a
+  `git+` dependency's `prepare` runs unnamed once anything else declares a script -- a
+  `prepare`-only git dependency alone causes no second install at all; the scan's caps
+  (depth 12, 20,000 packages) are a silent gap that now means a package past them runs
+  unnamed; the name in the line is the `name` the installed package declares in its own
+  manifest, which a tarball or git dependency can choose; and a user's own
+  `ignore-scripts` in a pnpm, bun or yarn configuration is not overridden (npm is: its
+  second install is given `--ignore-scripts=false`), so the line is printed and nothing
+  runs. Everything after `--allow-scripts` is the user's to have read the line of.
+- **The warning says how to turn it on:** `install scripts were not run, and ... Install it
+  again with --allow-scripts to run it.` The flag's name and not the command's, since an app
+  mounts `extensionsCommand()` under any name.
+- **Not done, and not an oversight:** `optionalDependencies` and `bundledDependencies`
   are the manager's and are not checked by the no-op test, which asks about
-  `dependencies` alone; pinning the manager's version; running an install script
-  the user opts into (`--allow-scripts`).
+  `dependencies` alone; pinning the manager's version; a progress line that says how far
+  (no manager reports one in a form all four share); an interactive prompt (there is none:
+  the flag is the consent and the line is what it consented to).
 - **Known gaps found in review of SIG-1046 and left, as follow-ups:** an **absolute** link
   that stays inside the scratch directory passes the containment check and dangles once
   the directory is renamed (a relative one survives; Windows junctions are absolute, which

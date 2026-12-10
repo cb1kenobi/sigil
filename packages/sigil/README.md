@@ -10571,7 +10571,7 @@ the archive is read.
 **The archive.** It is read by a tar reader of the package's own, which refuses a
 symbolic link, a hard link, a device, an absolute path, a `..`, a backslash, a
 `:` in a name and a name Windows will not write, **before** anything is written
-to disk. Install scripts are never run.
+to disk. Install scripts are never run unless `allowScripts` is set.
 
 **Dependencies.** A package whose `dependencies` are not already inside it has
 them installed by a package manager found on `PATH` -- npm, then pnpm, bun,
@@ -10580,7 +10580,12 @@ and with install scripts off, so each extension keeps a `node_modules` of its
 own. None on `PATH` is an error that names npm. Your `.npmrc` and registry
 settings are the manager's to read, except a `--registry` you gave. A dependency it installed that declares an install script
 or a `binding.gyp` is named in `warnings` on what `installExtension()` returns,
-because it was not built and the extension may not load. A built extension
+because it was not built and the extension may not load. `allowScripts: true` (the
+command's `--allow-scripts`) runs them: the package manager is run twice, the first
+time with scripts off, then `onScripts(packages)` is told which packages declare one --
+that is where the line naming them is written -- and then it installs again with scripts
+on. `progress: true` draws a spinner on stderr while it installs, when stderr is a
+terminal, and nothing otherwise. A built extension
 (`sigil build`) has no dependencies and runs nothing.
 
 **On disk**, under `dir`: `<mount>/extension.json` is the record and

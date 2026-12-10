@@ -58,6 +58,10 @@ export function extensionsCommand(options: { dir: string }): Command {
         ],
         desc: 'Install an extension',
         options: {
+          '--allow-scripts': {
+            desc: "Run the install scripts of the extension's dependencies, which are never run otherwise",
+            type: 'bool',
+          },
           '--force': { desc: 'Replace a different extension under the same name', type: 'bool' },
           '--integrity [sri]': {
             desc: 'Check the download against this digest, as sha512-<base64>. A URL without one is installed unverified',
@@ -72,6 +76,18 @@ export function extensionsCommand(options: { dir: string }): Command {
           const { installExtension } = await installer();
           const installed = await installExtension(argv.source, {
             dir,
+            // the spinner is for a person at a terminal, and the library draws nothing unasked
+            progress: true,
+            ...(argv.allowScripts
+              ? {
+                  allowScripts: true,
+                  onScripts: (packages: readonly string[]) => {
+                    process.stderr.write(
+                      `running install scripts (--allow-scripts): ${packages.map(escapeControls).join(', ')}\n`
+                    );
+                  },
+                }
+              : {}),
             ...(argv.force ? { force: true } : {}),
             ...(argv.integrity !== undefined ? { integrity: argv.integrity } : {}),
             ...(argv.name !== undefined ? { name: argv.name } : {}),
