@@ -65,6 +65,45 @@ describe('maxSatisfying()', () => {
     expect(maxSatisfying(ALL, range), range).toBe(expected);
   });
 
+  it.each([
+    ['vv1', '1.9.9'],
+    ['v=1', '1.9.9'],
+    ['=v=1', '1.9.9'],
+    ['==1', '1.9.9'],
+    ['vvv1.2', '1.2.4'],
+    ['=vv1.2.x', '1.2.4'],
+    ['>=vv1', '2.1.0'],
+    ['>v=1.2', '2.1.0'],
+    ['<v=1.2', '1.0.0'],
+    ['^vv1.2.3', '1.9.9'],
+    ['^v=1.2.3', '1.9.9'],
+    ['~vv1.2.3', '1.2.4'],
+    ['~>vv1', '1.9.9'],
+    ['v=1.x || vv2', '2.1.0'],
+    ['vv1 - 1.2.3', '1.2.3'],
+    ['1.2.3 - vv2', '2.1.0'],
+    ['vv*', '2.1.0'],
+  ])('should read the loose %j, as npm does', (range, expected) => {
+    expect(isRange(range), range).toBe(true);
+    expect(maxSatisfying(ALL, range), range).toBe(expected);
+  });
+
+  it.each([
+    'vv1.2.3',
+    '=v=1.2.3',
+    '==1.2.3',
+    '=vv1.2.3',
+    '>=v=1.2.3',
+    '<=vv1.2.3',
+    'V1',
+    'v',
+    'v=',
+    'v 1',
+  ])('should refuse %j, which npm refuses too', (range) => {
+    expect(isRange(range), range).toBe(false);
+    expect(maxSatisfying(ALL, range), range).toBeUndefined();
+  });
+
   it.each(['>*', '> *', '<*', '>x', '<x', '>*.*.*', '>*  || <*'])(
     'should match nothing for %j, which is a bound past everything',
     (range) => {

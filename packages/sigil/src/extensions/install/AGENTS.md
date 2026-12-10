@@ -614,10 +614,9 @@ now either read as npm reads it or refused with a message that says why.
   asked the registry for a package called `~user`. The check is before the
   `file:` and `.tgz` rules, so `~user/ext.tgz` is refused too and is not a
   relative path with a tilde in it. A directory with that name is written `./~user`, and
-  the message says to write `./` before it (it names `./~name`, not the typed text). A package genuinely called `~something` cannot be installed
-  by name, `npm:` or not (the prefix is taken off first and the check is on what
-  is left); none is known and the alternative is a typo that installs the wrong
-  thing.
+  the message says to write `./` before it (it names `./~name`, not the typed text). A package genuinely called `~something` is installed as
+  `npm:~something` (SIG-1022, below): a bare one is still refused, and the message
+  names the way.
 - **`npm:foo@1` is `foo@1`; `alias@npm:foo@1` is refused.** The prefix was caught by
   the scheme rule and reported as an unsupported git source. A leading `npm:` is
   now taken off, which is what npm does for an argument with no alias, and the
@@ -627,3 +626,42 @@ now either read as npm reads it or refused with a message that says why.
   guaranteed "No version matches" after a network round trip. An alias is not
   supported because the mount is the package's own name; `--name` is the way to
   another, and the message says so.
+
+### What npm reads that this did not, and the three decided (SIG-1022)
+
+SIG-1006 left three differences from npm, each a refusal or a guess. Each was
+checked against `npm-package-arg` 13 and `semver` 7 as they ship with npm 11,
+rather than against what they are documented to do.
+
+- **`npm:~name` is a package, and a bare `~name` is still refused.** The
+  refusal exists because a bare `~user` is overwhelmingly a shell's home
+  directory typed where the shell did not expand it, and installing a package that
+  happens to share the spelling is a wrong install nobody sees. `npm:` is the
+  person saying the registry, so there the ambiguity is gone: `npm:~name` and
+  `npm:~name@^1` are the registry's `~name`, which `npm-package-arg` also reads
+  (`~foo` is a package there; only `~/` is a path). The refusal's message names
+  `npm:~name` beside `~/name` and `./~name`. A `~` has been allowed in the name
+  pattern all along; what was in the way was the second check, now removed.
+  Declined: reading a bare `~name` as a package as npm does, which gives up the
+  guard for the sake of a name nobody has shown to exist.
+- **A run of `v` and `=` in front of a version is read where npm reads it.**
+  `vv1`, `v=1`, `=v=1` and `==1` are `1`, as are `>=vv1.2` and `vvv1.x`:
+  npm strips `[v=\s]*` from a partial version. It does **not** from a complete one
+  after a comparison operator -- `vv1.2.3`, `=v=1.2.3` and `>=v=1.2.3` are errors in
+  npm, because a complete version goes through the strict pattern with a single
+  `v` -- except after `^` and `~`, whose pattern takes the whole run
+  (`^vv1.2.3` is `>=1.2.3 <2.0.0-0`). `readPartial()` says exactly that, and a
+  throwaway differential run of every operator, prefix and body in that grid
+  (729 ranges) against `semver` agreed on all of them; it is not kept as a test
+  because it needs npm's own `semver`, which is not a dependency, and the
+  table in `range.test.ts` carries the cases that matter. `V1`, `v 1` and a bare
+  `v` are refused, as in npm, and `isExactVersion()` stays strict.
+- **An unscoped name ending in `.tgz` is a file, so `npm:foo.tgz` and
+  `foo.tgz@1` are refused.** `npm:foo.tgz` was read as a package called
+  `foo.tgz`; npm refuses it ("aliases only work for registry deps") because
+  `foo.tgz` is a file spec, and the bare `foo.tgz` has always been a file here.
+  The rule is on the **name**, so `foo.tgz@1` -- which npm calls an invalid tag --
+  goes with it rather than leaving one spelling of the file as a package. A scoped
+  `@acme/foo.tgz` is a package, as in npm, which is why the test is on an
+  unscoped name. The message says a file takes no `npm:` and no version and
+  names `./foo.tgz`.

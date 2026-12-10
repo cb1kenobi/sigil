@@ -57,7 +57,10 @@ const NPM_PREFIX = /^npm:/i;
  * `./foo` is how a directory is named, which is npm's own rule. `~user` is
  * neither, and is refused: it is a shell's way to a user's home directory, which
  * nothing here looks up, and reading it as a package called `~user` would
- * install something a person did not mean. An alias, `name@npm:other@1`, is
+ * install something a person did not mean; `npm:~user` is the registry's
+ * package of that name, since the prefix says it is not a path. An unscoped name
+ * ending in `.tgz` is a file and never a package, with or without `npm:` or a
+ * version, as npm reads it. An alias, `name@npm:other@1`, is
  * refused too: the mount comes from the package's own name, and `--name` is the
  * way to another.
  *
@@ -95,7 +98,7 @@ export function parseSource(
   // rather than read as a package or a relative path called `~user`
   if (text.startsWith('~')) {
     throw new CLIError(
-      `Cannot install ${escapeControls(redactUrl(text))}: \`~user\` is a shell's way to another user's home directory, which is not looked up here. Write ~/name for your own home directory, or ./~name for a directory called that.`
+      `Cannot install ${escapeControls(redactUrl(text))}: \`~user\` is a shell's way to another user's home directory, which is not looked up here. Write ~/name for your own home directory, ./~name for a directory called that, or npm:~name for a package called that.`
     );
   }
 
@@ -152,18 +155,21 @@ export function parseSource(
   // `npm:foo@1` names the registry's `foo`, which is what a bare `foo@1` does
   const bare = text.replace(NPM_PREFIX, '');
 
-  if (bare.startsWith('~')) {
-    throw new CLIError(
-      `Cannot install ${escapeControls(redactUrl(text))}: a package name does not start with a ~ here, and \`~user\` is a shell's way to another user's home directory.`
-    );
-  }
-
   const at = bare.indexOf('@', 1);
   const match = NPM.exec(bare);
 
   if (!match) {
     throw new CLIError(
       `"${escapeControls(redactUrl(text))}" is not an npm package name. A relative directory is written ./name, and an https URL begins with https://.`
+    );
+  }
+
+  // an unscoped name ending in `.tgz` is the file it was above, as npm reads it:
+  // `npm:foo.tgz` is "aliases only work for registry deps" and `foo.tgz@1` is no
+  // tag, so neither is read as a package that happens to be called that
+  if (!match[1]!.startsWith('@') && /\.tgz$/i.test(match[1]!)) {
+    throw new CLIError(
+      `Cannot install ${escapeControls(redactUrl(text))}: ${escapeControls(redactUrl(match[1]!))} is a file, and a file takes no npm: prefix and no version. Write ./${escapeControls(redactUrl(match[1]!))} for one in this directory.`
     );
   }
 
