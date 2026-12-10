@@ -1,0 +1,8 @@
+{
+  "name": "extension-lang-host",
+  "version": "1.0.0",
+  "type": "module",
+  "dependencies": {
+    "@ttylabs/sigil": "*"
+  }
+}

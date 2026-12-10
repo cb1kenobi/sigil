@@ -1,3 +1,4 @@
+import { mountContext } from '../i18n/index.js';
 import { importModule } from '../parser/command/import-module.js';
 import type { Command, ExtensionDeclaration, MountedExtension, ParseState } from '../types.js';
 import { errorMessage } from '../util/error-message.js';
@@ -240,7 +241,9 @@ async function loadSchema(
       schema?: unknown;
     };
     schema = module.default ?? module.schema;
-    schema = typeof schema === 'function' ? await schema() : await schema;
+    // the host's locale goes with the call, which is the one way it can reach the copy of
+    // the runtime the extension carries: see `loadMountedCatalog()`
+    schema = typeof schema === 'function' ? await schema(mountContext()) : await schema;
   } catch (cause) {
     throw new ExtensionError(
       `The "${escapeControls(info.name)}" extension could not be loaded from ${from(info)}: ${escapeControls(errorMessage(cause))}`,

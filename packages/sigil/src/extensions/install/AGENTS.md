@@ -550,8 +550,8 @@ and `resolvePackage()` is handed the answer rather than reading anything itself.
   said exactly where has said where. That differs from npm, where a scoped
   setting outranks `--registry` whatever layer it came from; an app's own code
   being overruled by a variable in somebody's shell is the worse surprise of the
-  two. (A decision to confirm.) There is no `--registry` flag on the commands,
-  since the ticket asked for the API; the environment is how a person says it.
+  two. (A decision to confirm.) (`--registry` on `install` is that
+  option, see "A `--registry` flag" below.)
 - **The variable is read the way npm reads it.** The prefix is matched in either
   case, an empty value is **unset** (which is npm's rule and this file's rule for
   every environment variable), and the name after the prefix is lower-cased with
@@ -573,13 +573,13 @@ and `resolvePackage()` is handed the answer rather than reading anything itself.
   written `env 'npm_config_@acme:registry=https://...' mycli ...` there (a plain
   `VAR=x cmd` and `export` both fail), or set by the parent process that spawns
   the app; the `registry` option is the way that needs no shell. That is a real
-  limit and the reason `--registry` is the first follow-up.
+  limit and the reason `--registry` exists (SIG-1018).
 - **A value is https, with no credentials, no query and no fragment, and is
   never printed.** `http://` is refused for the reason `parseSource()` gives an
   `http://` URL: the registry says what a tarball hashes to, so one read in the
   clear verifies nothing. Userinfo is refused by SIG-1004's rule -- credentials
   do not belong in a URL -- and the message names **where the value came from**
-  (`npm_config_registry`, `the registry option`) and never what it was, because
+  (`npm_config_registry`, `the registry option (--registry)`) and never what it was, because
   what is wrong with it may be a password and an error is printed, logged and
   pasted. A path is kept (`https://host/artifactory/api/npm/npm`) and trailing
   slashes are dropped, since `pnpm` exports the default with one. A bad value is
@@ -594,7 +594,7 @@ and `resolvePackage()` is handed the answer rather than reading anything itself.
   of a URL; it wants an answer of its own rather than one made up here. So a
   registry that answers `401` or `403` is told, in the message, that credentials
   are not read and that a downloaded file can be installed instead, which is
-  the thing that works. Follow-ups: a `--registry` flag on the commands, `.npmrc` (user, project and global, and the
+  the thing that works. Follow-ups: `.npmrc` (user, project and global, and the
   `${VAR}` expansion in it), `//host/:_authToken`, and whether the record should
   remember the registry an upgrade has to go back to -- it does not today: a
   record keeps the spec and the integrity, and an install reads the environment
@@ -889,3 +889,35 @@ fetched. `git.ts` is the fetch, `source.ts` the reading.
   is written into the index with `update-index` so a platform that cannot make one
   can still test refusing one. The environment, the `GIT_DIR` strip and the ssh
   default are asserted on `gitEnvironment()` directly.
+
+### A `--registry` flag on `extensions install` is the API option, and nothing more (SIG-1018)
+
+`--registry [url]` on `install` passes straight to `installExtension({ registry })`.
+Nothing about it is the flag's own: the ranking, the validation and the refusal text
+are `registryFor()`'s, so the command has no second rule to keep in step.
+
+- **It outranks the scoped variable, as the option does.** npm lets a scoped setting
+  beat `--registry`; SIG-1005 put the option first and a flag is the option said at
+  a prompt. Somebody who typed where to look has said where, and a variable left in
+  their shell by something else is the worse surprise. (A decision to confirm.)
+- **It applies to the package being installed and to nothing else**, which is a
+  property of the installer rather than of the flag: one package per run. The package
+  manager SIG-997 runs for a package's own dependencies is not given it, and reads its
+  own `.npmrc` and environment. Whether the flag should reach that child -- as
+  `--registry` on its command line or `npm_config_registry` in its environment -- is a
+  follow-up.
+- **A path or a URL is never asked of a registry, so the flag is accepted and
+  ignored for one**, the rule a bad `npm_config_registry` already follows: it is
+  not read where nothing would use it. Refusing it there would make `--registry` a
+  flag whose validity depends on a source the user may not have classified.
+- **A value the flag was given is validated by the same function as the option**,
+  and the message names `the registry option (--registry)` -- one label for both,
+  since a code caller and a person at a prompt reach the same line, and a label per
+  caller would need the installer to be told who is asking. It never echoes the
+  value. `--registry=` is a value (`''`) and is refused as not a URL, where an
+  empty **variable** is read as unset: a flag somebody typed is not a variable left
+  blank. A bare `--registry` is `Missing value for option --registry`, as for every
+  option that takes one.
+- **Completion and help need nothing**: both are generated from the command's
+  options. The surface snapshot (`packages/cli/command-surface.json`) describes the
+  toolchain and holds no `extensions` command, so there is nothing to refresh.

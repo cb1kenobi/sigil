@@ -497,11 +497,9 @@ the entry it belongs to.
   line, which are exactly what the parser would not read. `helpView()` drops the
   inherited block for such a command, which also takes `[options]` off the usage
   line, since that is asked of what is listed. `completionSpec()` and the live
-  completion walk already made the same call. **Not done, and a limit rather than a
-  decision:** `SurfaceCommand` records no `passthrough`, so the markdown reference
-  (`mycli tool [options]` and "every option `mycli` declares resolves here too") and
-  `inputSchemas()` still offer the host's options under such a command, and the surface
-  snapshot does not see the flag flip. That predates this entry and is a follow-up. The command's own sections and any a
+  completion walk already made the same call. The markdown reference follows it, and the surface snapshot records the
+  flag (SIG-1031); `inputSchemas()` deliberately does not -- see "A markdown command
+  reference, and a surface snapshot" in `packages/cli/AGENTS.md`. The command's own sections and any a
   `help` hook contributes are still printed: a passthrough command declares no
   option of its own (that is refused), and a hook is the command's own words about
   itself. Covered by `helping` in `test/parser/passthrough.test.ts`.

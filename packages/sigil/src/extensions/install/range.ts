@@ -313,3 +313,19 @@ export function maxSatisfying(versions: readonly string[], range: string): strin
 
   return best;
 }
+
+/**
+ * Whether one version is allowed by a range.
+ *
+ * `maxSatisfying()` of one candidate, so the two cannot disagree about what a range
+ * allows -- including a pre-release, which is allowed only where the range wrote one.
+ * It is what a host asks of its own version against the range an extension declares
+ * for the runtime it shares (SIG-1013).
+ *
+ * @param version - A complete version.
+ * @param range - A range this reads, per {@link isRange}.
+ * @returns `false` for a version that is not semver and for a range this does not read.
+ */
+export function satisfies(version: string, range: string): boolean {
+  return maxSatisfying([version], range) === version;
+}

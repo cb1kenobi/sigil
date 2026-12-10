@@ -459,7 +459,8 @@ export default {
         const carried = (name: string, key: string, consequence: string) =>
           `the "${name}" command spreads another object, which may carry ${key === 'alias' ? 'an' : 'a'} "${key}" this cannot see; ${consequence}`;
         const alias = 'the built app will not answer to the alias the app runs with';
-        const isDefault = 'the built app will not run it when argv names no command';
+        const isDefault =
+          'a "default" is read from the placeholder before its module loads, so the built app will not run it when argv names no command';
         expect(
           withoutPlacement(diagnostics, ['async', 'number'])
             // a spread may carry `commands` too, which is asked in its own test (SIG-726),
@@ -556,7 +557,7 @@ export default {
           ],
           [
             'warning',
-            'the "quiet" command spreads another object, which may carry a "default" this cannot see; the built app will not run it when argv names no command',
+            'the "quiet" command spreads another object, which may carry a "default" this cannot see; a "default" is read from the placeholder before its module loads, so the built app will not run it when argv names no command',
           ],
         ]);
         expect(at(list, 'keyed').desc).toBe('Build the app');
@@ -708,7 +709,7 @@ export default {
           ],
           [
             'warning',
-            'the "spread" command spreads another object, which may carry a "default" this cannot see; the built app will not run it when argv names no command',
+            'the "spread" command spreads another object, which may carry a "default" this cannot see; a "default" is read from the placeholder before its module loads, so the built app will not run it when argv names no command',
           ],
         ]);
         expect(at(list, 'spread').desc).toBeUndefined();
@@ -906,15 +907,15 @@ export default {
           ['error', runtime.named],
           [
             'warning',
-            'the "computed" command\'s "passthrough" is computed rather than a boolean literal, so it cannot be read at build time; the built app will parse everything after its name as the host\'s own arguments',
+            'the "computed" command\'s "passthrough" is computed rather than a boolean literal, so it cannot be read at build time; if the command\'s own module does not declare it, the built app will parse everything after its name as the host\'s own arguments',
           ],
           [
             'warning',
-            'the "replaced" command\'s "passthrough" is written before a spread or a computed key, which may replace it when the app runs, so it cannot be read at build time; the built app will parse everything after its name as the host\'s own arguments',
+            'the "replaced" command\'s "passthrough" is written before a spread or a computed key, which may replace it when the app runs, so it cannot be read at build time; if the command\'s own module does not declare it, the built app will parse everything after its name as the host\'s own arguments',
           ],
           [
             'warning',
-            'the "carried" command spreads another object, which may carry a "passthrough" this cannot see; the built app will parse everything after its name as the host\'s own arguments',
+            'the "carried" command spreads another object, which may carry a "passthrough" this cannot see; if the command\'s own module does not declare it, the built app will parse everything after its name as the host\'s own arguments',
           ],
         ]);
       });
@@ -1656,7 +1657,8 @@ export default {
         const carried = (name: string, key: string, consequence: string) =>
           `the "${name}" command spreads another object, which may carry ${key === 'alias' ? 'an' : 'a'} "${key}" this cannot see; ${consequence}`;
         const alias = 'the built app will not answer to the alias the app runs with';
-        const isDefault = 'the built app will not run it when argv names no command';
+        const isDefault =
+          'a "default" is read from the placeholder before its module loads, so the built app will not run it when argv names no command';
         expect(
           withoutPlacement(diagnostics, ['purge', 'stage', 'carried'])
             // `desc` and `hidden` say what they always said about a spread, and

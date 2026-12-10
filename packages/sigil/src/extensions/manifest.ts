@@ -1,4 +1,5 @@
 import { moduleName, routeNameProblem, unscoped } from '../parser/command/routes.js';
+import { isInside } from '../paths.js';
 import {
   Internal,
   type ExtensionDeclaration,
@@ -36,6 +37,23 @@ export interface ExtensionProgram {
   path: string;
   /** What a node or executable extension runs, absolute. */
   program?: string;
+  /**
+   * The range of `@ttylabs/sigil` the extension says a host may share: its
+   * `peerDependencies["@ttylabs/sigil"]`, as written, and nothing else (SIG-1013).
+   * Absent when there is none, and not checked here: whoever shares asks `isRange()`.
+   */
+  peer?: string;
+  /**
+   * The form of a sigil extension that leaves `@ttylabs/sigil` as an import, absolute:
+   * `"sigil": { "shared": "<module>" }`. A host that can supply a compatible runtime
+   * mounts it in place of {@link module}, and every other host never reads it.
+   *
+   * Present only for a **file** that is there. One that is not is left out and not an
+   * error, because the form is an optimisation with a fallback that always exists, and a
+   * mismatch is meant to cost a second runtime and never a failure. `sigil check` is what
+   * tells the author.
+   */
+  shared?: string;
 }
 
 /** What a declaration came to: {@link ExtensionProgram}, under the name it is mounted as. */
@@ -226,6 +244,7 @@ interface Manifest {
   bin?: unknown;
   description?: unknown;
   name?: unknown;
+  peerDependencies?: unknown;
   sigil?: unknown;
 }
 
@@ -407,6 +426,8 @@ function inspect(path: string, shown: string): ExtensionProgram {
   let program: string | undefined;
   let desc: string | undefined;
   let name: string | undefined;
+  let peer: string | undefined;
+  let shared: string | undefined;
 
   if (stats.isDirectory()) {
     const manifest = readManifest(path, shown);
@@ -432,6 +453,30 @@ function inspect(path: string, shown: string): ExtensionProgram {
       module = resolve(path, entry);
       requireFile(module, shown, `its "sigil.extension" module`);
       kind = 'sigil';
+
+      // the shared form is read here and nowhere else, so that what an installer
+      // recorded and what a host builds with are one answer
+      const other = (sigil as { shared?: unknown }).shared;
+      // inside the package, because the host shares a runtime with the modules under that
+      // directory and no others: one outside it would be imported with nothing to share
+      // and **really** inside it: a `dist` that is a link to somewhere else holds modules the host
+      // reaches by their real paths, which are outside the directory it shares a runtime with
+      if (
+        typeof other === 'string' &&
+        other &&
+        isInside(path, resolve(path, other)) &&
+        isFile(resolve(path, other)) &&
+        isInside(realOf(path), realOf(resolve(path, other)))
+      ) {
+        shared = resolve(path, other);
+      }
+
+      const peers = manifest.peerDependencies;
+      const range =
+        peers && typeof peers === 'object' && !Array.isArray(peers)
+          ? (peers as Record<string, unknown>)['@ttylabs/sigil']
+          : undefined;
+      peer = typeof range === 'string' && range ? range : undefined;
     } else {
       program = resolve(path, binOf(manifest, shown));
       requireFile(program, shown, 'its "bin"');
@@ -444,7 +489,16 @@ function inspect(path: string, shown: string): ExtensionProgram {
     throw new ExtensionError(`The extension "${shown}" is neither a directory nor a file`);
   }
 
-  return { desc, kind, module, name: name ?? fileName(path), path, program };
+  return {
+    desc,
+    kind,
+    module,
+    name: name ?? fileName(path),
+    ...(peer !== undefined && { peer }),
+    path,
+    program,
+    ...(shared !== undefined && { shared }),
+  };
 }
 
 /** The kind of a program, or an error saying why it cannot be spawned. */
@@ -458,16 +512,27 @@ function programOf(file: string, shown: string): 'executable' | 'node' {
   return kind;
 }
 
+/** A path with its links followed, or as it is where that cannot be said. */
+function realOf(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
+}
+
+/** Whether a path is a file, which a path that is not there is not. */
+function isFile(file: string): boolean {
+  try {
+    return statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
+
 /** Refuses a path that is not a file, naming what pointed at it. */
 function requireFile(file: string, shown: string, what: string): void {
-  let isFile = false;
-  try {
-    isFile = statSync(file).isFile();
-  } catch {
-    // not there, and the message below says so
-  }
-
-  if (!isFile) {
+  if (!isFile(file)) {
     throw new ExtensionError(
       `The extension "${shown}" names ${what} as ${escapeControls(file)}, which is not a file`
     );

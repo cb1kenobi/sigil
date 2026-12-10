@@ -122,7 +122,8 @@ a tool that really is run beside its extensions is right to use a relative path.
 ### A sigil extension with a literal path is bundled
 
 `sigil build` bundles one whose path is absolute or relative beside `baseDir:
-import.meta.dirname`. The rest, and `--bin`, mount when the app runs.
+import.meta.dirname`. The rest, and `--bin`, mount when the app runs. A bundled extension
+shares the app's runtime when it can: see [Sharing the host's runtime](#sharing-the-hosts-runtime).
 
 ### A package name
 
@@ -363,7 +364,7 @@ needed:
 ```console
 $ npm run build
 ...
-my-cli (src/index.ts): 1 command into dist/my-cli.mjs and dist/extension.mjs
+my-cli (src/index.ts): 1 command into dist/my-cli.mjs, dist/extension.mjs and dist/extension.shared.mjs
 ```
 
 What the module exports is the same plain object the app's schema always was: a
@@ -377,6 +378,20 @@ The build bundles what the module needs, the runtime included, so an extension
 is a directory and not a single file: `dist/extension.mjs` imports the chunks beside it
 in `dist/chunks/`, so what is published is the directory, and a host mounts the package
 that holds it.
+
+### Sharing the host's runtime
+
+`extension.mjs` carries its own copy of the runtime, so an app that bundles it holds two.
+`sigil new` also writes `"shared": "./dist/extension.shared.mjs"` beside the key, and a
+`peerDependencies` range for `@ttylabs/sigil`, and `sigil build` writes that second module: the
+same schema with the runtime left as an import. A host whose own runtime satisfies the range
+bundles it in place of `extension.mjs` and resolves that import to its own copy, so it holds
+one. Otherwise it bundles `extension.mjs`: a mismatch costs a second runtime and is never an
+error, and an extension with only `extension` works as before. The host's copy needs every
+subpath the extension imports, which the range is there to promise. One runtime
+also means one catalog: an extension mounted this way is translated by the host's catalog
+alone, as one run from source that shares the host's copy is. `sigil check` warns when
+`shared` names a file the build does not write or has no peer range.
 
 ### The description
 
@@ -414,7 +429,7 @@ a working app does not become unmountable for carrying a `version`.
   annotations (`readOnly`, `destructive`, `idempotent`), the command hooks, `baseDir`,
   and `formats`, scoped to the extension.
 - **Dropped:** `settings`, `version`, `updateCheck`, `topicSeparator`, `defaultLocale`,
-  `locales`, the `quiet`, `completion` and `schema` booleans, a `help` that is a boolean,
+  `locales` (from the mounted command; the extension's own runtime reads them, below), the `quiet`, `completion` and `schema` booleans, a `help` that is a boolean,
   `beforeParse` and `afterParse` (which fire from the schema of the run, so are the
   host's), and `alias`, `hidden` and `default`, which are the host's declaration's to say.
 
@@ -427,8 +442,21 @@ host's. A process-wide registry would be one two extensions could not both have 
 and the extension have two. They share what is the process's: one terminal, one
 `--quiet`, one exit code, and a `CLIError` an extension throws is reported as one by the
 host. They do not share an `Internal`, so an extension adds an option with
-`options.add(declaration)` and never one it built itself. Its strings stay English: its
-`__` has no catalog, and the host's catalog keys the host's sentences.
+`options.add(declaration)` and never one it built itself.
+
+**An extension's strings are translated by its own catalog**, picked by the host's locale.
+Declare `locales` on the extension's schema as an app does, and `sigil build` writes the
+call that loads the one the host asked for -- `SIGIL_LOCALE=de my-cli greeter` says
+it in German when the extension ships `de`, and `de_AT` reaches a `de` catalog as it does
+for the host. The host's catalog never translates the extension's sentences, nor the
+extension's the host's -- where the extension carries its own runtime, as `extension.mjs`
+does. A hand-written extension run from source that resolves the host's own copy of the
+package shares one runtime with it, and is translated by the host's catalog alone. The
+extension's own `defaultLocale` is ignored; the host's locale decides. An extension that exports a function (the built module does) is
+called with `{ copy, locale }`; one that writes its own module passes it to
+`loadMountedCatalog(context, locales)` from `@ttylabs/sigil/i18n`, and one that exports
+an object keeps its strings in English. The catalog is chosen each time the extension loads, so a
+locale an app sets after that does not reach it until the next parse.
 
 ## Packaged binaries
 

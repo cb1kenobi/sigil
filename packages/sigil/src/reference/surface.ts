@@ -309,6 +309,16 @@ export interface SurfaceCommand {
    */
   readonly path: readonly string[];
   /**
+   * Whether it claims the rest of argv (SIG-991, SIG-1031).
+   *
+   * Part of the surface because it changes what argv accepts under it: every token
+   * after its name goes to the command untouched, so no option of a command above it
+   * can be given there -- only before the name, or through `main()`'s `input`, which is
+   * how an MCP tool reaches one. The surface still records each option where it was
+   * declared, and a printer decides what to say of that.
+   */
+  readonly passthrough: boolean;
+  /**
    * Whether it changes nothing, as the declaration said. See
    * {@link SurfaceCommand.destructive}.
    */
@@ -514,6 +524,7 @@ function commandOf(
     idempotent: annotationOf(cmd.idempotent),
     listed,
     options: [...internal.options.values()].map((opt) => optionOf(opt, internal.options)),
+    passthrough: cmd.passthrough === true,
     path,
     readOnly: annotationOf(cmd.readOnly),
     runnable: typeof cmd.run === 'function',
