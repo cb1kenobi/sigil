@@ -324,6 +324,14 @@ function locate(declared: string, baseDir?: string): string {
     );
   }
 
+  // `extensions install` reads a bare `owner/repo` as GitHub, which is also what a
+  // relative path looks like with no ./ on it, so the message says how to write both
+  if (source.kind === 'github' || source.kind === 'git') {
+    throw new ExtensionError(
+      `The extension "${shown}" is neither a path nor a package name: it reads as a git repository, and git sources are installed rather than mounted. A path is written ./name or an absolute path, and a repository is installed with an extensions command and the directory it was installed to mounted`
+    );
+  }
+
   if (source.spec !== '') {
     throw new ExtensionError(
       `The extension "${shown}" has a version in it, and a mount takes a package name only: the version in node_modules is the one mounted`
