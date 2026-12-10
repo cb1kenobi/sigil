@@ -26,6 +26,12 @@ export interface InstalledExtension {
 
 /** What {@link installExtension} may be told. */
 export interface InstallOptions {
+  /**
+   * Run the install scripts of the package's dependencies, which are otherwise never run.
+   * Each is code from a package somebody else wrote, run as the user, so `onScripts` is
+   * told which packages they are **before** any of them runs.
+   */
+  readonly allowScripts?: boolean;
   /** The extensions directory. */
   readonly dir: string;
   /** Replace what is installed under the name, if it is a different package. */
@@ -37,6 +43,14 @@ export interface InstallOptions {
   readonly integrity?: string;
   /** The mount name, when it is not the package's name with its scope removed. */
   readonly name?: string;
+  /** Told which packages' install scripts are about to run, when `allowScripts` is set. */
+  readonly onScripts?: (packages: readonly string[]) => void;
+  /**
+   * Draw a spinner on stderr while the package's dependencies are installed, when stderr is
+   * a terminal. Nothing is drawn otherwise, and nothing unless this is set: a library call
+   * does not write to the terminal of whoever called it.
+   */
+  readonly progress?: boolean;
   /**
    * The npm registry to resolve a package against, an https URL. It applies to every npm
    * package and outranks the environment; without it, `npm_config_@scope:registry`
