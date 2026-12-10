@@ -127,8 +127,10 @@ import.meta.dirname`. The rest, and `--bin`, mount when the app runs.
 A command can declare `extensions` of its own, in its module or in a command written inline in
 that module, and the build reads those too. A relative path there means the directory the
 module is in, which is what it means from source, so it is bundled with no `baseDir` to say so.
-A command written inline in the schema's `commands` is not carried into a built app at all, and
-`sigil build` says that of every property it has; declare `extensions` in the command's module.
+A command written inline in the schema's `commands` has its `extensions` left out of a built app,
+and `sigil build` says so; declare `extensions` in the command's module. A module that
+`load: () => import(...)` imports has no directory: a relative path there is resolved against
+the `baseDir` it sets, and bundled when that is `import.meta.dirname` or absolute.
 
 ### A package name
 

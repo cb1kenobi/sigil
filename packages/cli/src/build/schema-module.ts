@@ -453,6 +453,13 @@ export interface FoundSchema {
    * `schema`.
    */
   readonly export?: string;
+  /**
+   * Whether `main()` is handed two exports of `file`, so that it is the file the schema is in
+   * and which of its exports is the schema is a choice this cannot make for the app. `file` is
+   * what a pass that asks only where the schema is wants, as it did before there was an
+   * `export`; a pass that reads one export has nothing to read.
+   */
+  readonly ambiguous?: true;
 }
 
 /**
@@ -512,10 +519,14 @@ export function findSchema(entry: string): FoundSchema {
 
   // two schemas in two files is a choice this cannot make for the app, and so are two
   // exports of one file
+  const files = new Set([...found.values()].map((one) => one.file));
   const [only] = found.values();
-  return found.size === 1 && only!.file !== entry
+  if (files.size !== 1 || only!.file === entry) {
+    return here;
+  }
+  return found.size === 1
     ? { export: only!.export, file: only!.file, viaMain: true }
-    : here;
+    : { ambiguous: true, file: only!.file, viaMain: true };
 }
 
 /**

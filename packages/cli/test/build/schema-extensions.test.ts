@@ -5,6 +5,7 @@ import {
   extensionsIn,
   isRelativeExtensionPath,
   readCommandExtensions,
+  settledKey,
   readSchemaExtensions,
 } from '../../src/build/schema-extensions.ts';
 import { resolveCommandTree } from '../../src/build/tree.ts';
@@ -541,6 +542,20 @@ await main({ schema: real });
     ).toEqual([['a', './x']]);
   });
 
+  it('should read neither of two exports of one file handed to main()', () => {
+    expect(
+      entriesOf({
+        'index.ts': `import { main } from '@ttylabs/sigil';
+import { a, b } from './schema.ts';
+await main({ schema: a });
+await main({ schema: b });
+`,
+        'schema.ts':
+          "export const a = { extensions: { a: './x' } };\nexport const b = { extensions: { b: './y' } };\n",
+      })
+    ).toBeUndefined();
+  });
+
   it('should leave a `schema` export beside the default the walk followed alone', () => {
     // the generated entry takes `default ?? schema`, so the default is the schema
     expect(
@@ -623,6 +638,25 @@ describe("a command's own extensions (SIG-1033)", () => {
     );
 
     expect(map?.baseDir).toBe(join('app', 'commands'));
+  });
+
+  it('should not read a local binding the default export is not', () => {
+    // another module's `x`, which is not this one's, and a type, which is erased
+    expect(
+      commandMaps(
+        "const x = { extensions: { hi: './decoy' } };\nexport { x as default } from './other.ts';"
+      )
+    ).toEqual([]);
+    expect(
+      commandMaps("const x = { extensions: { hi: './decoy' } };\nexport type { x as default };")
+    ).toEqual([]);
+    expect(
+      commandMaps("const x = { extensions: { hi: './decoy' } };\nexport { type x as default };")
+    ).toEqual([]);
+    // and the binding of this module still is
+    expect(
+      commandMaps("const x = { extensions: { hi: './real' } };\nexport { x as default };")
+    ).toEqual([[[], [['hi', './real']]]]);
   });
 
   it('should not read what the command does not spell, or cannot be known', () => {
@@ -784,5 +818,24 @@ describe("a command's own extensions (SIG-1033)", () => {
       expect(warning?.message).toContain('Nothing is bundled under `--bin`');
       expect(warning?.message).not.toContain('is not affected');
     });
+  });
+});
+
+describe('what an entry is settled as (SIG-1033)', () => {
+  const entry = { column: 3, key: 'hi', line: 2, literal: true } as never;
+  const map = { complete: true, entries: [], file: join('app', 'a.ts') };
+
+  it('should tell apart two entries that differ in one thing only', () => {
+    const keys = [
+      settledKey(map, entry),
+      settledKey({ ...map, file: join('app', 'b.ts') }, entry),
+      settledKey({ ...map, command: [] }, entry),
+      settledKey({ ...map, command: ['inner'] }, entry),
+      settledKey(map, { ...(entry as object), line: 3 } as never),
+      settledKey(map, { ...(entry as object), column: 4 } as never),
+      settledKey(map, { ...(entry as object), key: 'ho' } as never),
+    ];
+
+    expect(new Set(keys).size).toBe(keys.length);
   });
 });

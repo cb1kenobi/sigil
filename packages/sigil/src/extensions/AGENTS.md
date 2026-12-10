@@ -580,9 +580,8 @@ loader resolves relative today.
   was followed**, and the reader reads that export and no other -- so `export { schema as default }
   from` reads the file's `schema` and not its default, and a `schema` export is read in any file the walk
   leads to and never beside a default that wins. `schemaModule()` is still `findSchema().file`, and
-  unchanged for the passes that ask only where the schema is -- except that two exports of one file
-  handed to `main()` are now two schemas this cannot choose between, so that file is the entry, as two
-  files always were. A numeric key is its string in a spread too (`...(on ? { 1: x } : {})`):
+  unchanged for the passes that ask only where the schema is: two exports of one file handed to
+  `main()` are still that file, marked `ambiguous`, and the reader reads none of them. A numeric key is its string in a spread too (`...(on ? { 1: x } : {})`):
   `carries()` and `lacksKey()` ask `spelledKey()`, which is `propertyKey()` and a number, and
   `propertyKey()` is unchanged for everything else that asks it. What is still not read is a schema
   written in the entry's own `main()` call and exported by nothing, or a local `const` of one --
@@ -712,11 +711,16 @@ bundled. A built command module is a chunk with no directory, so it fails where 
   `discover.ts` already says so for it -- naming `extensions` among the rest. It now adds the
   advice it gives `options` and `run`: declare it in the command's module, which is read.
   Baking a placeholder's properties is SIG-320's, and this does not start it.
-- **A command module resolves a relative path against the directory it is in, and `baseDir` on
-  it is not read.** That is what the runtime does with a module loaded from a file: `initCommand()`
-  gets `dirname(entryFile)`, and an inline command inside it is given the same. So a command's
-  map always has a base the source states, and a relative sigil extension in one is **always**
-  bundled when it can be read -- unlike the schema's, which needs `baseDir: import.meta.dirname`.
+- **A module loaded from a file resolves a relative path against the directory it is in, and
+  `baseDir` on it is not read; one a `load` imports does not.** That is what the runtime does:
+  `initCommand()` gets `dirname(entryFile)` for a file, and an inline command inside it is given
+  the same -- so a relative sigil extension in one is bundled with no `baseDir`, unlike the
+  schema's. A module reached **only** through a placeholder's `load` has no file: the loader
+  reads the `baseDir` the declaration sets, else the working directory. `ResolvedCommand.loaded`
+  says which, `readCommandExtensions()` reads such a module with `loaded` and the base the
+  schema's reader gives (`import.meta.dirname` or an absolute string), and the warning is
+  `loadedAdvice()`'s. A module reached both ways is read as the file, which is the one answer a
+  second reading of it would contradict.
 - **It is written over the module's export, by wrapping the tree's `load`.** The generated
   tree's `load: () => import(...)` becomes `import(...).then((mod) => bundleCommand(mod,
   bundledIn[n]))` for a module with something bundled, and is untouched for the rest.
@@ -733,7 +737,9 @@ bundled. A built command module is a chunk with no directory, so it fails where 
   `checkRelativeExtensions(app, commands, settled, ownBin)` take the tree's commands and have no
   default for them, because a caller that forgot would read as an app with none. `ExtensionPlan`
   gained `commands: BundledCommand[]` (the module, and for each map in it `{ at, bundled }`) and
-  `GenerateBinOptions` gained `commandExtensions`.
+  `GenerateBinOptions` gained `commandExtensions`. `generateCommands()` takes them as a third
+  argument and not as an option, since only the executable that defines `bundleCommand()` can
+  print a tree that calls it.
 - **The warning says the command's own thing.** A relative path in a command module is resolved
   from source against the directory its module is in, and built against the working directory --
   or the `baseDir` the command sets, which is `dist/chunks/` for `import.meta.dirname`. What it
@@ -746,6 +752,6 @@ bundled. A built command module is a chunk with no directory, so it fails where 
   mount an extension, **deletes it**, and runs the built app. Sabotaged by taking `spelledKey()` out
   of `carries()` (six cases) and of `lacksKey()` (one), the followed export out of the reader (two),
   the file and the position out of `settledKey()` (one), `baseDir: dirname(parsed.file)` out of a
-  command's map (six), the `load` wrap out of the printed tree (two), the walk of the inline
+  command's map (six), `loaded` out of the reader (two), the `load` wrap out of the printed tree (two), the walk of the inline
   commands out of `bundleSite()` (two), the command modules out of `planExtensions()` in `bundle()`
   (one) and the tree out of `checkRelativeExtensions()` in `inspect()` (one).

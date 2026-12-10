@@ -96,7 +96,10 @@ describe('a sigil extension declared with a literal path', () => {
       expect(built.stderr).not.toContain('relative path');
 
       // and the bundle holds nothing of this machine's layout: the module is a chunk of it
-      expect(readFileSync(join(app, 'dist', 'extension-host.mjs'), 'utf-8')).not.toContain(ext);
+      // the path as written and as a string literal spells it, which a Windows backslash is not
+      const entry = readFileSync(join(app, 'dist', 'extension-host.mjs'), 'utf-8');
+      expect(entry).not.toContain(ext);
+      expect(entry).not.toContain(JSON.stringify(ext).slice(1, -1));
 
       rmSync(ext, { force: true, recursive: true });
       expect(existsSync(ext)).toBe(false);
@@ -165,6 +168,7 @@ describe('a sigil extension declared with a literal path', () => {
 
     // said by nothing: it is bundled, so it means what it meant from source
     const checked = await run(cli, app, ['check']);
+    expect(checked.code, checked.stderr).toBe(0);
     expect(checked.stderr).not.toContain('relative path');
 
     const built = await run(cli, app, ['build', '--quiet']);

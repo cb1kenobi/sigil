@@ -819,7 +819,7 @@ function readCommand(
     return { commands: [], kind: 'inline', name };
   }
 
-  const { name: named, specifier } = placeholderIdentity(object, parsed, diagnostics, name);
+  const { loaded, name: named, specifier } = placeholderIdentity(object, parsed, diagnostics, name);
   // read as the other keys are, through `flatten()`: a spread may carry the
   // subcommands, or replace the ones written, and a built app has the tree it
   // was given and nothing else (SIG-726)
@@ -882,6 +882,7 @@ function readCommand(
     ...(desc.descTranslated ? { descTranslated: true } : {}),
     hidden: own.declaresHidden ? own.hidden : facts.hidden,
     kind: 'inline',
+    ...(loaded && facts.module !== undefined ? { loaded } : {}),
     module: facts.module,
     name: named,
     ...(passthrough !== undefined ? { passthrough } : {}),
@@ -1555,7 +1556,7 @@ function placeholderIdentity(
   parsed: ParsedModule,
   diagnostics: Diagnostic[],
   key: string
-): { name: string; specifier: string | undefined } {
+): { loaded: boolean; name: string; specifier: string | undefined } {
   const error = (at: { start: number }, message: string) =>
     diagnostics.push({ ...locate(parsed, at.start), message, severity: 'error' });
   const spell = (property: 'load' | 'name' | 'path') => ({
@@ -1660,7 +1661,7 @@ function placeholderIdentity(
     }
   }
 
-  return { name: resolved, specifier };
+  return { loaded: decider?.key === 'load' && specifier !== undefined, name: resolved, specifier };
 }
 
 /**

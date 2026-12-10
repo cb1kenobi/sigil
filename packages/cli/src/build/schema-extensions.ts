@@ -111,8 +111,9 @@ export interface SchemaExtensions {
    * relative path is then the working directory's, which a build cannot know), and when
    * what it sets is anything else or may have been replaced by a spread.
    *
-   * For a command's map it is always the directory its module is in, which is what the
-   * runtime resolves a command loaded from a file against.
+   * For a command's map it is the directory its module is in, which is what the runtime
+   * resolves a command loaded from a file against; for one reached through a `load` it is
+   * what the schema's is, the module's own `baseDir`, since a loaded declaration has no file.
    */
   readonly baseDir?: string;
   /**
@@ -131,6 +132,11 @@ export interface SchemaExtensions {
   readonly entries: readonly SchemaExtension[];
   /** The module the schema, or the command, is written in. */
   readonly file: string;
+  /**
+   * Whether the module is reached through a `load` and not a `path`, which is a command's map
+   * with no directory of its module's to resolve against. Absent for the schema's.
+   */
+  readonly loaded?: boolean;
 }
 
 /**
@@ -160,7 +166,11 @@ export function isRelativeExtensionPath(path: string): boolean {
 export function readSchemaExtensions(app: DiscoveredApp): SchemaExtensions | undefined {
   try {
     // the export the walk followed, so that it is the one read wherever the walk went
-    const { export: name, file } = findSchema(app.entry);
+    const { ambiguous, export: name, file } = findSchema(app.entry);
+    // two exports of one file are handed to `main()`, and which is the schema is not said
+    if (ambiguous) {
+      return undefined;
+    }
     return extensionsIn(parseModule(file, readFileSync(file, 'utf-8')), {
       ...(name !== undefined && { export: name }),
     });
@@ -207,11 +217,16 @@ export function extensionsIn(
  * commands that command declares (SIG-1033).
  *
  * @param parsed - The command module.
+ * @param options - `loaded`: the module is the one a `load` imports, so a relative path is
+ *   resolved against the `baseDir` it sets and not the directory it is in.
  * @returns One map for each declaration that spells `extensions`, the module's own first
  *   and then the inline commands in the order their module lists them. Empty for a module
  *   whose default export is not a literal, or something else is done to it.
  */
-export function commandExtensionsIn(parsed: ParsedModule): SchemaExtensions[] {
+export function commandExtensionsIn(
+  parsed: ParsedModule,
+  options: { readonly loaded?: boolean } = {}
+): SchemaExtensions[] {
   // `calls`: a one-argument call over an object literal is `command({ ... })`, which is how a
   // command module is ordinarily written, and what the `desc` lift reads it as
   const found = defaultObject(parsed, [], { calls: true });
@@ -219,7 +234,12 @@ export function commandExtensionsIn(parsed: ParsedModule): SchemaExtensions[] {
     return [];
   }
 
-  return inlineMaps(parsed, found.object, [], lacksResolver(parsed));
+  const lacks = lacksResolver(parsed);
+  // a command loaded from a file resolves against the directory the file is in. One a `load`
+  // imported has no file to be beside, and is the working directory's unless it says `baseDir`
+  const loaded = options.loaded === true;
+  const baseDir = loaded ? baseDirIn(parsed, found.object, lacks) : dirname(parsed.file);
+  return inlineMaps(parsed, found.object, [], lacks, { baseDir, loaded });
 }
 
 /**
@@ -229,20 +249,21 @@ export function commandExtensionsIn(parsed: ParsedModule): SchemaExtensions[] {
  * @param command - The command's object literal.
  * @param at - The names from the module's own declaration down to this command.
  * @param lacks - Whether a name visibly holds no key.
+ * @param base - The directory the module's paths resolve against, and whether it was loaded.
  * @returns Its own map, if it spells one, and then the ones under it.
  */
 function inlineMaps(
   parsed: ParsedModule,
   command: Parameters<typeof flatten>[0],
   at: readonly string[],
-  lacks: Lacks
+  lacks: Lacks,
+  base: { readonly baseDir: string | undefined; readonly loaded: boolean }
 ): SchemaExtensions[] {
   const resolver = sealedResolver(parsed);
   const members = flatten(command, resolver);
   const maps: SchemaExtensions[] = [];
 
-  // the directory the module is in, which is what a command loaded from a file resolves against
-  const own = mapIn(parsed, members, lacks, { at, baseDir: dirname(parsed.file) });
+  const own = mapIn(parsed, members, lacks, { at, ...base });
   if (own) {
     maps.push(own);
   }
@@ -267,7 +288,7 @@ function inlineMaps(
     const declared = fieldOf(inner, key, lacks);
     const literal = declared.kind === 'written' ? objectLiteral(declared.node) : undefined;
     if (literal) {
-      maps.push(...inlineMaps(parsed, literal, [...at, key], lacks));
+      maps.push(...inlineMaps(parsed, literal, [...at, key], lacks, base));
     }
   }
 
@@ -287,10 +308,14 @@ function mapIn(
   parsed: ParsedModule,
   members: readonly Member[],
   lacks: Lacks,
-  options: { readonly at?: readonly string[]; readonly baseDir?: string }
+  options: {
+    readonly at?: readonly string[];
+    readonly baseDir?: string;
+    readonly loaded?: boolean;
+  }
 ): SchemaExtensions | undefined {
   const field = fieldOf(members, 'extensions', lacks);
-  const { at, baseDir } = options;
+  const { at, baseDir, loaded } = options;
   const file = parsed.file;
 
   if (field.kind === 'absent') {
@@ -299,7 +324,13 @@ function mapIn(
 
   const map = field.kind === 'written' ? unwrapShallow(field.node) : undefined;
   if (map?.type !== 'ObjectExpression') {
-    return { ...(at !== undefined && { command: at }), complete: false, entries: [], file };
+    return {
+      ...(at !== undefined && { command: at }),
+      complete: false,
+      entries: [],
+      file,
+      ...(loaded && { loaded }),
+    };
   }
 
   // a numeric key is the string it is spelled as (`1.0` and `0x1` are `'1'`), so `{ '1': a, 1: b }`
@@ -337,6 +368,7 @@ function mapIn(
     complete,
     entries,
     file,
+    ...(loaded && { loaded }),
   };
 }
 
@@ -362,16 +394,18 @@ export function settledKey(map: SchemaExtensions, entry: SchemaExtension): strin
  * @returns The maps of each module once, in the order the tree first names them.
  */
 export function readCommandExtensions(commands: readonly ResolvedCommand[]): SchemaExtensions[] {
-  const modules = new Set<string>();
+  // a module some command is found at by a `path` or a walk is read as a file in a directory;
+  // one only ever a `load` imports is not
+  const modules = new Map<string, boolean>();
   for (const { command } of walkTree(commands)) {
     if (command.module !== undefined) {
-      modules.add(command.module);
+      modules.set(command.module, (modules.get(command.module) ?? true) && command.loaded === true);
     }
   }
 
-  return [...modules].flatMap((file) => {
+  return [...modules].flatMap(([file, loaded]) => {
     try {
-      return commandExtensionsIn(parseModule(file, readFileSync(file, 'utf-8')));
+      return commandExtensionsIn(parseModule(file, readFileSync(file, 'utf-8')), { loaded });
     } catch {
       // a module that does not read or parse has been reported by what read it first
       return [];
@@ -643,7 +677,11 @@ export function checkRelativeExtensions(
         message:
           `the "${escapeControls(entry.key)}" extension is the relative path ` +
           `"${escapeControls(path)}", ` +
-          (map.command === undefined ? schemaAdvice(ownBin) : commandAdvice(ownBin)),
+          (map.command === undefined
+            ? schemaAdvice(ownBin)
+            : map.loaded
+              ? loadedAdvice(ownBin)
+              : commandAdvice(ownBin)),
         severity: 'warning',
       });
     }
@@ -666,6 +704,23 @@ function schemaAdvice(ownBin: boolean): string {
         'the build bundles it into the app, and a path with no `baseDir` the build can read is ' +
         "the working directory's and is not bundled. A Node program or an executable is run from " +
         'disk and is never bundled')
+  );
+}
+
+/** What to say about a relative path in the `extensions` of a command a `load` imports. */
+function loadedAdvice(ownBin: boolean): string {
+  return (
+    'which is resolved when the app runs, against the `baseDir` the command sets or else the ' +
+    'working directory, and sigil build copies nothing into dist/. With `baseDir: ' +
+    'import.meta.dirname` that is `dist/chunks/` once built. Use `installedExtensions(dir)`, an ' +
+    'absolute path, or a path the app computes (`resolve()` against the working directory, ' +
+    'say). ' +
+    (ownBin
+      ? "Nothing is bundled under `--bin`: the app's own executable calls `main()` with its own schema"
+      : 'A sigil extension is bundled into the app when the command sets `baseDir: ' +
+        'import.meta.dirname` or an absolute `baseDir`; a path with no `baseDir` the build can ' +
+        "read is the working directory's and is not bundled. A Node program or an executable is run " +
+        'from disk and is never bundled')
   );
 }
 

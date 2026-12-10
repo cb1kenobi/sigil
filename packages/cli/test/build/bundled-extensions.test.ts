@@ -508,6 +508,7 @@ describe("a command's extensions (SIG-1033)", () => {
     ]);
     // one module is one id, which is what the runtime's cycle guard compares
     const [{ sites }] = commands;
+    expect(sites[0]?.bundled[0]?.id).toMatch(/^[0-9a-f]{16}$/u);
     expect(sites[0]?.bundled[0]?.id).toBe(sites[1]?.bundled[0]?.id);
   });
 
@@ -521,6 +522,41 @@ describe("a command's extensions (SIG-1033)", () => {
     expect(commands.map((one) => one.sites[0]?.bundled[0]?.module)).toEqual([
       join(commandsDir, '..', 'ext', 'greeter', 'dist', 'extension.mjs'),
     ]);
+  });
+
+  describe('a module a load imports has no directory of its own to resolve against', () => {
+    /** The app of `appWith()`, with the plan made again as if each command were a `load`. */
+    function loadedWith(source: string | ((root: string) => string)) {
+      const { app, tree } = appWith((ext) => {
+        sigilExtension(ext, 'greeter');
+        return { 'a.mjs': typeof source === 'string' ? source : source(join(ext, '..')) };
+      });
+      const loaded = tree.map((one) => ({ ...one, loaded: true }));
+      return { app, loaded, plan: planExtensions(app, loaded) };
+    }
+
+    it('should not bundle a relative path when the module sets no baseDir, and say what it is', () => {
+      const { app, loaded, plan } = loadedWith(
+        "export default { extensions: { hi: '../ext/greeter' } };"
+      );
+
+      expect(plan.commands).toEqual([]);
+      const [warning, ...rest] = checkRelativeExtensions(app, loaded, plan.settled);
+      expect(rest).toEqual([]);
+      expect(warning?.message).toContain('the `baseDir` the command sets');
+      expect(warning?.message).not.toContain('directory the command');
+    });
+
+    it('should resolve it against the absolute baseDir the module sets', () => {
+      const { loaded, plan } = loadedWith(
+        (root) => `export default { baseDir: ${lit(root)}, extensions: { hi: './ext/greeter' } };`
+      );
+
+      expect(loaded).toHaveLength(1);
+      expect(plan.commands.map((one) => one.sites[0]?.bundled.map((entry) => entry.key))).toEqual([
+        ['hi'],
+      ]);
+    });
   });
 
   it('should bundle an absolute path and the `path` of an object entry', () => {
@@ -660,7 +696,9 @@ describe("the app it writes for a command's extensions", () => {
     );
 
     expect(table).toContain('load: () => import("../../ext/dist/extension.mjs"),');
+    // as written and as a string literal spells it, which a Windows backslash is not
     expect(table).not.toContain(resolve('ext'));
+    expect(table).not.toContain(JSON.stringify(resolve('ext')).slice(1, -1));
     expect(table).not.toMatch(/\b(module|path):/u);
   });
 
@@ -749,6 +787,18 @@ describe("the app it writes for a command's extensions", () => {
       ['a default export that is null', { default: null }],
     ])('should hand on %s for the loader to refuse in its own words', (_, mod) => {
       expect(bundleOf()(mod)).toBe(mod);
+    });
+
+    it('should take what the loader takes for a command, however it describes itself', () => {
+      const run = bundleOf();
+      // a tag changes what `Object.prototype.toString()` says and nothing the loader asks
+      const tagged = { [Symbol.toStringTag]: 'Deploy', extensions: { hi: './greeter' } };
+      const asked = declared(run({ default: tagged })) as { extensions: Record<string, unknown> };
+
+      expect(baked(asked.extensions.hi)).toBeDefined();
+      // and a list is no command however it is tagged, which the loader refuses in its words
+      const list = Object.assign([], { [Symbol.toStringTag]: 'Object' });
+      expect(run({ default: list })).toEqual({ default: list });
     });
 
     it('should read a loader that hands back the command itself', () => {

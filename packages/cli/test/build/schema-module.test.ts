@@ -303,14 +303,18 @@ describe('which module holds the schema', () => {
       expect(found(root)).toEqual({ file: join('src', 'index.js'), viaMain: false });
     });
 
-    it('should have none where two exports of one file are handed to main()', () => {
-      // two schemas is a choice this cannot make, even from one file
+    it('should be the file, and no export, where two exports of one file are handed to main()', () => {
+      // which of them is the schema is a choice this cannot make; where the schema is, it can
       const root = appOf({
         'src/index.js': `${RUNTIME}import { a, b } from './schema.js';\nawait main({ schema: a });\nawait main({ schema: b });\n`,
         'src/schema.js': 'export const a = {};\nexport const b = {};\n',
       });
 
-      expect(found(root)).toEqual({ file: join('src', 'index.js'), viaMain: false });
+      expect(found(root)).toEqual({
+        ambiguous: true,
+        file: join('src', 'schema.js'),
+        viaMain: true,
+      });
     });
   });
 

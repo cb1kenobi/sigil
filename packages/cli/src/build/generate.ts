@@ -72,12 +72,6 @@ import { isAbsolute, relative, sep } from 'node:path';
 /** How to print a tree. */
 export interface GenerateOptions {
   /**
-   * The command modules that have sigil extensions bundled into them (SIG-1033): their
-   * `load` is the import written over by `bundleCommand()`, which the generated
-   * executable defines when it is given them. Meaningless without that.
-   */
-  readonly commandExtensions?: readonly BundledCommand[];
-  /**
    * The directory the generated module will sit in.
    *
    * Every `import()` specifier is written relative to it, because that is what
@@ -123,9 +117,16 @@ const TAG = TAG_EXPORT;
  *
  * @param tree - The tree.
  * @param options - Where the module lands, and what to call the export.
+ * @param commandExtensions - The command modules that have sigil extensions bundled into them
+ *   (SIG-1033): their `load` is written over by `bundleCommand()`. Only the generated
+ *   executable defines that, so only it passes them, and a tree printed on its own has none.
  * @returns The module's source, newline-terminated.
  */
-export function generateCommands(tree: ResolvedTree, options: GenerateOptions): string {
+export function generateCommands(
+  tree: ResolvedTree,
+  options: GenerateOptions,
+  commandExtensions: readonly BundledCommand[] = []
+): string {
   const name = options.name ?? 'commands';
   const keyword = options.declare ?? 'export const';
 
@@ -140,7 +141,7 @@ export function generateCommands(tree: ResolvedTree, options: GenerateOptions): 
 
   // the table each bundled module's `load` is written over with, by index
   const wrapped = new Map(
-    (options.commandExtensions ?? []).map((one, index) => [one.module, `bundledIn[${index}]`])
+    commandExtensions.map((one, index) => [one.module, `bundledIn[${index}]`])
   );
 
   return `${tag}${keyword} ${name} = ${printCommands(tree.commands, options.from, 0, wrapped)};\n`;
@@ -356,13 +357,11 @@ const declared = exported.default ?? exported.schema;`;
  */
 function printedTree(options: GenerateBinOptions): string {
   const { commandExtensions, from, runtime = RUNTIME, tree } = options;
-  return generateCommands(tree, {
-    ...(commandExtensions && { commandExtensions }),
-    declare: 'const',
-    from,
-    name: 'commands',
-    runtime,
-  });
+  return generateCommands(
+    tree,
+    { declare: 'const', from, name: 'commands', runtime },
+    commandExtensions
+  );
 }
 
 /**
@@ -709,7 +708,7 @@ ${commandExtensions.map((one) => `  ${printSite(siteOf(one), from, 1)},`).join('
 function bundleCommand(mod, site) {
   const def = mod && typeof mod === 'object' && 'default' in mod ? mod.default : mod;
   // what is not an object is the loader's to refuse, in its own words
-  return isObject(def) ? { default: bundleSite(def, site) } : mod;
+  return isCommand(def) ? { default: bundleSite(def, site) } : mod;
 }
 
 function bundleSite(def, site) {
@@ -717,13 +716,18 @@ function bundleSite(def, site) {
   if (site.commands && isObject(def.commands)) {
     const commands = { ...def.commands };
     for (const [name, inner] of Object.entries(site.commands)) {
-      if (isObject(commands[name])) {
+      if (isCommand(commands[name])) {
         commands[name] = bundleSite(commands[name], inner);
       }
     }
     bundled.commands = commands;
   }
   return bundled;
+}
+
+// what the loader accepts of a command module, which is any object and not a list
+function isCommand(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function isObject(value) {
