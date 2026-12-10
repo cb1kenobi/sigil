@@ -115,15 +115,48 @@ src/index.ts:12:5: warning: the "shout" extension is the relative path "./extens
 
 A path the app computes is never reported -- `resolve(...)`, a variable, a template with a
 substitution -- since writing one is saying you meant it. Neither is a bare word such as
-`extensions/shout.mjs`, which a loader may read as a package name. It is resolved relative to
-`baseDir` today and fails built in the same way, so make it absolute. It is a warning and not an error:
+`extensions/shout.mjs`, which is not a path and not a package name, and is refused when the
+app runs (see [A package name](#a-package-name)). It is a warning and not an error:
 a tool that really is run beside its extensions is right to use a relative path.
 
-### An extension that ships as a dependency
+### A package name
 
-An extension can be one of the app's own npm dependencies, and then its path is neither
-the app's nor the working directory's: it is wherever the package manager put it. Ask
-node, which is what resolved the import in the first place:
+A value that is not a path is a **package name**, and is looked for in `node_modules`:
+in the one beside `baseDir` (the working directory when there is none) and in every
+directory above it, the way `require()` looks. An app that ships an extension as a
+dependency names it and needs no path, and the name means the same from source and built,
+since `dist/chunks/` is inside the app that has the dependency:
+
+```ts
+export default {
+  name: 'my-cli',
+  baseDir: import.meta.dirname,
+  extensions: {
+    auth: '@acme/cli-auth',
+  },
+};
+```
+
+What is a path is what `extensions install` says is one, because the two read one value one
+way: a drive letter or a UNC path, anything starting with `.`, `/`, `\` or `~`, a `file:` URL,
+or a name ending in `.tgz`. **`./extensions/shout.mjs` is a path and `extensions/shout.mjs`
+is neither**: a slash in a name that is not scoped cannot be a package name, so it is
+refused with a message that says to write `./`. A name with a version (`cli-auth@1.0.0`)
+and an `https://` URL are refused too -- the version mounted is the one that is installed, and a mount
+reads what is on disk.
+
+The package is read like any directory: its `"sigil"` key, or its `bin`. It is found by
+looking at `node_modules` and not by `require.resolve()`, so a package whose `exports`
+leaves out `./package.json` is still one. What the mount holds is the package's real
+directory, so what a package manager links is followed to where its own dependencies are.
+A package that is not found is skipped like any other that cannot be mounted, with the
+directory it was looked for from in the reason.
+
+### A dependency's directory, from `import.meta.resolve()`
+
+Naming the package, as above, is the way to mount one of the app's own npm dependencies.
+The other is to ask node for the directory, which is what resolved the import in the
+first place:
 
 ```js
 import { dirname } from 'node:path';
@@ -171,9 +204,10 @@ with neither is an error, since picking the first would be picking by key order.
 `.cmd` or `.bat` file is refused on every platform: Windows cannot start one without a
 shell, and a shell would read the arguments again.
 
-A **bare word is not looked up** on `PATH`. `process.execPath` is a path and `node` is
-a word, and where a program is is the app's to say: a mount that depended on whichever
-`node` came first would be a different mount on every machine.
+A **bare word is not looked up** on `PATH`: it is a package name, and is looked for in
+`node_modules`. `process.execPath` is a path and `node` is a word, and where a program is
+is the app's to say: a mount that depended on whichever `node` came first would be a
+different mount on every machine.
 
 A native binary is the third kind. `process.execPath` is one every machine has, so it
 makes a short example:
