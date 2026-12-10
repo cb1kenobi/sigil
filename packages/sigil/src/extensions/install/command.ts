@@ -184,7 +184,7 @@ export function extensionsCommand(options: { dir: string }): Command {
         format: true,
         options: {
           '--dry-run': {
-            desc: 'Say what would be upgraded and change nothing: only the versions are compared, and nothing is downloaded',
+            desc: 'Say what would be upgraded and change nothing: only the versions are compared, and no package is downloaded',
             type: 'bool',
           },
         },
@@ -199,27 +199,16 @@ export function extensionsCommand(options: { dir: string }): Command {
           const results: UpgradeResult[] = [];
           const names: string[] = argv.names?.length
             ? [...new Set<string>(argv.names)]
-            : listed.flatMap(({ mount, problem, record }) => {
-                // a record that cannot be read is listed, and says so there: it has nothing
-                // to be upgraded from
-                if (record === undefined || problem !== undefined) {
-                  results.push({
-                    name: mount,
-                    reason: problem ?? 'its record is unusable',
-                    status: 'skipped',
-                  });
-
-                  if (human) {
-                    writeOut(
-                      `Skipped ${escapeControls(mount)}: ${escapeControls(problem ?? 'its record is unusable')}.\n`
-                    );
-                  }
-
-                  return [];
-                }
-
-                return [mount];
-              });
+            : listed.map(({ mount }) => mount);
+          // a record that cannot be read is listed, and says so there: it has nothing to be
+          // upgraded from. Answered in its place in the order, which is `list`'s
+          const unusable = new Map(
+            listed.flatMap(({ mount, problem, record }) =>
+              record === undefined || problem !== undefined
+                ? [[mount, problem ?? 'its record is unusable'] as const]
+                : []
+            )
+          );
 
           if (listed.length === 0 && !argv.names?.length && human) {
             writeOut('No extensions are installed.\n');
@@ -230,6 +219,18 @@ export function extensionsCommand(options: { dir: string }): Command {
           // one at a time, and one failure does not stop the rest: each is its own install, and
           // what failed is left as it was
           for (const mount of names) {
+            const unreadable = unusable.get(mount);
+
+            if (unreadable !== undefined) {
+              results.push({ name: mount, reason: unreadable, status: 'skipped' });
+
+              if (human) {
+                writeOut(`Skipped ${escapeControls(mount)}: ${escapeControls(unreadable)}.\n`);
+              }
+
+              continue;
+            }
+
             const held = readRecord(dir, mount);
             const from = typeof held === 'object' ? held.version : undefined;
 

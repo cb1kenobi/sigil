@@ -20,7 +20,15 @@ import {
   withoutNpmConfig,
   type Member,
 } from './helpers.js';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -91,7 +99,7 @@ function publish(name: string, versions: Record<string, Member[]>): void {
   );
 }
 
-/** Two versions of a package, which is what an upgrade is from and to. */
+/** The first version of a package, which is what an upgrade is from. */
 function publishTwo(name: string): void {
   publish(name, { '1.0.0': sigilPkg(name, '1.0.0') });
 }
@@ -367,6 +375,112 @@ describe('extensions upgrade --json', () => {
     expect(JSON.parse(ran.out)).toMatchObject([{ name: 'ext', status: 'skipped' }]);
     expect(ran.out).not.toContain('hunter2');
     expect(ran.err).not.toContain('hunter2');
+  });
+
+  it('should keep an unusable record where list puts it, among the others', async () => {
+    publishTwo('alpha');
+    publishTwo('gamma');
+    await installExtension('alpha', { dir });
+    await installExtension('gamma', { dir });
+    mkdirSync(join(dir, 'bad'), { recursive: true });
+    writeFileSync(join(dir, 'bad', 'extension.json'), '{');
+
+    const ran = await run('upgrade', '--json', '--dry-run');
+    const listed = JSON.parse((await run('list', '--json')).out) as {
+      extensions: { mount: string }[];
+    };
+
+    expect(listed.extensions.map(({ mount }) => mount)).toEqual(['alpha', 'bad', 'gamma']);
+    expect((JSON.parse(ran.out) as { name: string }[]).map(({ name }) => name)).toEqual([
+      'alpha',
+      'bad',
+      'gamma',
+    ]);
+  });
+});
+
+describe('extensions upgrade --dry-run, the answers that come before a version is asked for', () => {
+  it('should skip a linked directory, an --integrity install and a query it never kept, as upgrade does', async () => {
+    const url = 'https://downloads.example/ext.tgz';
+    const bytes = tgz(sigilPkg('pinned', '1.0.0'));
+    const at = join(box, 'linked');
+
+    routes.set(url, () => answer(bytes));
+    await installExtension(url, { dir, integrity: sri(bytes) });
+    routes.set(`${url}?token=x`, () => answer(tgz(sigilPkg('queried', '1.0.0'))));
+    await installExtension(`${url}?token=x`, { dir });
+    mkdirSync(join(at, 'dist'), { recursive: true });
+    writeFileSync(
+      join(at, 'package.json'),
+      JSON.stringify({
+        name: 'linked',
+        sigil: { extension: './dist/extension.mjs' },
+        version: '1.0.0',
+      })
+    );
+    writeFileSync(join(at, 'dist', 'extension.mjs'), 'export default {};\n');
+    await installExtension(at, { dir });
+    asked.length = 0;
+
+    const ran = await run('upgrade', '--json', '--dry-run', 'pinned', 'queried', 'linked');
+
+    expect(
+      (JSON.parse(ran.out) as { reason: string; status: string }[]).map(({ reason, status }) => [
+        status,
+        reason.slice(0, 12),
+      ])
+    ).toEqual([
+      ['skipped', 'it was insta'],
+      ['skipped', 'its address '],
+      ['skipped', 'it is linked'],
+    ]);
+    expect(asked).toEqual([]);
+  });
+
+  it('should skip an extension whose files are gone', async () => {
+    publishTwo('deploy');
+    await installExtension('deploy', { dir });
+    rmSync(join(dir, 'deploy', '1.0.0'), { recursive: true });
+
+    const ran = await run('upgrade', '--dry-run', 'deploy');
+
+    expect(ran.out).toMatch(/^Skipped deploy: its files .* are missing/);
+  });
+});
+
+describe('extensions upgrade --dry-run, a GitHub record', () => {
+  const SHA = 'a'.repeat(40);
+  const SHA_NEXT = 'b'.repeat(40);
+
+  /** What GitHub answers for a ref, and the tarball of the commit it named. */
+  function repository(ref: string, sha: string, version: string): void {
+    const bytes = tgz(
+      sigilPkg('ext', version).map((member) => ({
+        ...member,
+        path: member.path.replace(/^package\//, `acme-ext-${sha.slice(0, 7)}/`),
+      }))
+    );
+
+    routes.set(`https://api.github.com/repos/acme/ext/commits/${ref}`, () => answer(sha));
+    routes.set(`https://api.github.com/repos/acme/ext/tarball/${sha}`, () => answer(bytes));
+  }
+
+  it('should ask GitHub which commit the ref names, and not for the tarball', async () => {
+    repository('main', SHA, '1.0.0');
+    await installExtension('github:acme/ext#main', { dir });
+    repository('main', SHA_NEXT, '1.0.1');
+
+    const before = snapshot();
+
+    asked.length = 0;
+
+    const ran = await run('upgrade', '--dry-run', '--json');
+
+    expect(JSON.parse(ran.out)).toEqual([
+      { from: SHA, name: 'ext', status: 'would-upgrade', to: SHA_NEXT },
+    ]);
+    expect(asked).toEqual(['https://api.github.com/repos/acme/ext/commits/main']);
+    expect(snapshot()).toEqual(before);
   });
 });
 

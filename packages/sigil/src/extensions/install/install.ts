@@ -237,7 +237,6 @@ async function fetchAndInstall(
  * until the new version is whole, and then under the mount's lock, which is also where the
  * record is checked to be the one the upgrade started from.
  *
- * @param mount - The name it is mounted under.
  * With `dryRun` it stops where the answer is known and the package is not: the record's source is
  * asked which version it names now (a registry's packument, GitHub's commit, a shallow `git fetch`
  * into a scratch directory) and that is compared with the one installed. Nothing is downloaded
@@ -351,7 +350,7 @@ export async function upgradeExtension(
   if (options.dryRun) {
     if (parsed.kind === 'path' || parsed.kind === 'url') {
       return skipped(
-        `${parsed.kind === 'url' ? 'its package' : 'the file'} would have to be read to know its version, which --dry-run does not do.`
+        `${parsed.kind === 'url' ? 'its package' : 'the file'} would have to be read to know its version, which a dry run does not do.`
       );
     }
 

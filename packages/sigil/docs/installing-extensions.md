@@ -240,7 +240,7 @@ old one and install the new one.
 `--dry-run` says what would change and changes nothing: it asks each record's source which
 version it names now and compares that with the one installed, so no package is downloaded
 (a git address costs one shallow fetch into a scratch directory). A URL or a file cannot name
-its version without being read, so `--dry-run` skips it and says so. `--json` prints one
+its version without being read, so `--dry-run` skips it and says so. It compares versions and nothing else, so it can say `would upgrade` for one the real upgrade then refuses -- a package that has renamed itself, or one whose dependencies will not install. `--json` prints one
 array, a result per extension, for a script:
 
 ```json
