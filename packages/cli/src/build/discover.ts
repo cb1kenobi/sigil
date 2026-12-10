@@ -843,7 +843,7 @@ function readCommand(
     return { commands: [], kind: 'inline', name };
   }
 
-  const { name: named, specifier } = placeholderIdentity(object, parsed, diagnostics, name);
+  const { loaded, name: named, specifier } = placeholderIdentity(object, parsed, diagnostics, name);
   // read as the other keys are, through `flatten()`: a spread may carry the
   // subcommands, or replace the ones written, and a built app has the tree it
   // was given and nothing else (SIG-726)
@@ -906,6 +906,7 @@ function readCommand(
     ...(desc.descTranslated ? { descTranslated: true } : {}),
     hidden: own.declaresHidden ? own.hidden : facts.hidden,
     kind: 'inline',
+    ...(loaded && facts.module !== undefined ? { loaded } : {}),
     module: facts.module,
     name: named,
     ...(passthrough !== undefined ? { passthrough } : {}),
@@ -1585,7 +1586,7 @@ function placeholderIdentity(
   parsed: ParsedModule,
   diagnostics: Diagnostic[],
   key: string
-): { name: string; specifier: string | undefined } {
+): { loaded: boolean; name: string; specifier: string | undefined } {
   const error = (at: { start: number }, message: string) =>
     diagnostics.push({ ...locate(parsed, at.start), message, severity: 'error' });
   const spell = (property: 'load' | 'name' | 'path') => ({
@@ -1690,7 +1691,7 @@ function placeholderIdentity(
     }
   }
 
-  return { name: resolved, specifier };
+  return { loaded: decider?.key === 'load' && specifier !== undefined, name: resolved, specifier };
 }
 
 /**
@@ -1881,6 +1882,9 @@ function advice(key: string): string {
 /**
  * What a command's module can declare for itself, and so what moving it helps.
  *
+ * `extensions` is here since SIG-1033: a placeholder's is not carried, and a module's is read
+ * and bundled -- or warned about -- like the schema's.
+ *
  * `destructive`, `idempotent` and `readOnly` are here rather than baked
  * (SIG-718): they are read when the command surface is walked, which loads every
  * module, so one declared in the module reaches a built app's `schema` command
@@ -1892,6 +1896,7 @@ const MODULE_OWNED: ReadonlySet<string> = new Set([
   'args',
   'destructive',
   'examples',
+  'extensions',
   'format',
   'help',
   'hooks',

@@ -1805,6 +1805,25 @@ export default {
       });
     });
 
+    it('should say which module is the one a load imports (SIG-1033)', async () => {
+      // a module imported by `load` has no file to be beside, which a map in it needs to know
+      const source = `export default {
+  baseDir: import.meta.dirname,
+  commands: {
+    pathed: { path: './commands/a.js' },
+    loaded: { load: () => import('./commands/a.js') },
+  },
+};\n`;
+
+      await withSchema(source, (dir) => {
+        const { commands } = readAppCommands(discoverApp(dir));
+        const list = commands?.kind === 'inline' ? commands.commands : [];
+
+        expect(at(list, 'pathed').loaded).toBeUndefined();
+        expect(at(list, 'loaded').loaded).toBe(true);
+      });
+    });
+
     it("read a placeholder's path and load from their last spelling, and refused a module the build cannot read", async () => {
       // SIG-434. A `path` the build cannot see is a module it does not bundle,
       // and the built app then matches the command and has nothing to run. The
