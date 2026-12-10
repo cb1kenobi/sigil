@@ -1515,10 +1515,12 @@ describe('@ttylabs/cli', () => {
 
       for (const { taskId, directory, command } of tasks) {
         const inputs = new Set(hashed(taskId, 'type-check'));
-        // `tsc --noEmit` reads `tsconfig.json`; `tsc -p <file>` reads that one
-        const configs = [...command.matchAll(/\btsc\b(?:[^&]*?\s-p\s+(\S+))?/g)].map(
-          ([, project]) => project ?? 'tsconfig.json'
-        );
+        // `tsc --noEmit` reads `tsconfig.json`; `tsc -p <file>` (or `--project`) reads
+        // that one. Each command in a `&&`, `||` or `;` chain is read alone
+        const configs = command
+          .split(/&&|\|\||;/)
+          .filter((part) => /\btsc\b/.test(part))
+          .map((part) => /\s(?:-p|--project)(?:\s+|=)(\S+)/.exec(part)?.[1] ?? 'tsconfig.json');
         expect(configs.length, `${taskId}: no tsc invocation in ${command}`).toBeGreaterThan(0);
 
         for (const project of configs) {
@@ -1533,8 +1535,17 @@ describe('@ttylabs/cli', () => {
             .split('\n')
             .map((line) => line.trim())
             .filter(Boolean)
-            .filter((file) => !/[\\/](?:node_modules|dist)[\\/]/.test(file))
-            .map((file) => relative(directory, file).replaceAll('\\', '/'));
+            .map((file) => relative(directory, file).replaceAll('\\', '/'))
+            // relative to the package, so a checkout under a directory called
+            // `dist` decides nothing: a dependency's declarations are under
+            // `node_modules/`, and another workspace package's build is a `dist/`
+            // reached by climbing out of this one
+            .filter((file) => {
+              const parts = file.split('/');
+              return (
+                !parts.includes('node_modules') && !(parts[0] === '..' && parts.includes('dist'))
+              );
+            });
 
           // a program with no source file of the package's own would pass the
           // loop below for nothing

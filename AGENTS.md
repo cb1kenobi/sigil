@@ -342,7 +342,7 @@ override moved `@ttylabs/cli#build` once as well -- turbo lists a package's own
 examples moved through the cli build they depend on. `should hash every
 TypeScript file outside the package that @ttylabs/cli's type-check compiles` is
 the guard, found by reading the specifiers like its build sibling, and `should
-let the type-check override drop no root type-check input` is the drift check.
+let no type-check override drop a root type-check input` is the drift check.
 
 **Two examples type-checked `scripts/`, which their `type-check` did not hash
 (SIG-1064).** `examples/editor` and `examples/log-browser` list `scripts` in the
