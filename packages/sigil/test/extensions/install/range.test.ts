@@ -73,36 +73,40 @@ describe('maxSatisfying()', () => {
     ['vvv1.2', '1.2.4'],
     ['=vv1.2.x', '1.2.4'],
     ['>=vv1', '2.1.0'],
-    ['>v=1.2', '2.1.0'],
     ['<v=1.2', '1.0.0'],
+    ['<=vv1.2.3', '1.2.3'],
+    ['<=vv1.2', '1.2.4'],
     ['^vv1.2.3', '1.9.9'],
     ['^v=1.2.3', '1.9.9'],
     ['~vv1.2.3', '1.2.4'],
     ['~>vv1', '1.9.9'],
-    ['v=1.x || vv2', '2.1.0'],
+    ['vv1.2.3', '1.2.3'],
+    ['=v=1.2.3', '1.2.3'],
+    ['>=v=1.2.3 <vv1.3', '1.2.4'],
     ['vv1 - 1.2.3', '1.2.3'],
     ['1.2.3 - vv2', '2.1.0'],
     ['vv*', '2.1.0'],
-  ])('should read the loose %j, as npm does', (range, expected) => {
+  ])('should read the loose %j, as `npm install` does', (range, expected) => {
     expect(isRange(range), range).toBe(true);
     expect(maxSatisfying(ALL, range), range).toBe(expected);
   });
 
-  it.each([
-    'vv1.2.3',
-    '=v=1.2.3',
-    '==1.2.3',
-    '=vv1.2.3',
-    '>=v=1.2.3',
-    '<=vv1.2.3',
-    'V1',
-    'v',
-    'v=',
-    'v 1',
-  ])('should refuse %j, which npm refuses too', (range) => {
-    expect(isRange(range), range).toBe(false);
-    expect(maxSatisfying(ALL, range), range).toBeUndefined();
+  it('should hold each side of a loose bound and of a loose alternative', () => {
+    // a `>` that was ignored would match 1.2.4, and a lost first alternative 0.1.0
+    expect(maxSatisfying(['1.2.4'], '>v=1.2')).toBeUndefined();
+    expect(maxSatisfying(['1.2.4', '1.3.0'], '>v=1.2')).toBe('1.3.0');
+    expect(maxSatisfying(['0.1.0', '1.9.0'], 'v=0.x || vv2')).toBe('0.1.0');
+    expect(maxSatisfying(['0.1.0', '2.5.0'], 'v=0.x || vv2')).toBe('2.5.0');
+    expect(maxSatisfying(['0.1.0', '1.9.0'], 'v=1.x || vv2')).toBe('1.9.0');
   });
+
+  it.each(['V1', 'v', 'v=', 'v 1', 'vv1-beta', '1.2-beta', 'vv1.x-beta', '=v=1.2-beta.1'])(
+    'should refuse %j, which `npm install` reads as a tag or not at all',
+    (range) => {
+      expect(isRange(range), range).toBe(false);
+      expect(maxSatisfying(ALL, range), range).toBeUndefined();
+    }
+  );
 
   it.each(['>*', '> *', '<*', '>x', '<x', '>*.*.*', '>*  || <*'])(
     'should match nothing for %j, which is a bound past everything',

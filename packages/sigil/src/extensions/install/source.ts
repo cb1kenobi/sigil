@@ -58,7 +58,8 @@ const NPM_PREFIX = /^npm:/i;
  * neither, and is refused: it is a shell's way to a user's home directory, which
  * nothing here looks up, and reading it as a package called `~user` would
  * install something a person did not mean; `npm:~user` is the registry's
- * package of that name, since the prefix says it is not a path. An unscoped name
+ * package of that name, since the prefix says it is not a path (it is mounted
+ * under `--name`, a mount not starting with `~`). An unscoped name
  * ending in `.tgz` is a file and never a package, with or without `npm:` or a
  * version, as npm reads it. An alias, `name@npm:other@1`, is
  * refused too: the mount comes from the package's own name, and `--name` is the
@@ -98,7 +99,7 @@ export function parseSource(
   // rather than read as a package or a relative path called `~user`
   if (text.startsWith('~')) {
     throw new CLIError(
-      `Cannot install ${escapeControls(redactUrl(text))}: \`~user\` is a shell's way to another user's home directory, which is not looked up here. Write ~/name for your own home directory, ./~name for a directory called that, or npm:~name for a package called that.`
+      `Cannot install ${escapeControls(redactUrl(text))}: \`~user\` is a shell's way to another user's home directory, which is not looked up here. Write ~/name for your own home directory, ./~name for a directory called that, or npm:~name --name word for a package called that.`
     );
   }
 
@@ -147,8 +148,9 @@ export function parseSource(
   }
 
   // after the schemes, so `https://host/ext.tgz` is the URL it looks like; a
-  // name that ends in `.tgz` and has none is a file
-  if (/\.tgz$/i.test(text) && !SCHEME.test(text)) {
+  // name that ends in `.tgz` and has none is a file -- unless it is scoped, which
+  // npm reads as a registry package whatever it ends in
+  if (/\.tgz$/i.test(text) && !SCHEME.test(text) && !text.startsWith('@')) {
     return { kind: 'path', path: text };
   }
 
@@ -179,8 +181,9 @@ export function parseSource(
 
   // a version, a tag and a range have no colon, so a spec with one is something
   // else spelled after a name: an alias (`name@npm:other@1`) or a source of
-  // another kind (`name@github:user/repo`)
-  if (spec.includes(':')) {
+  // another kind (`name@github:user/repo`); one ending in `.tgz` is a file, which
+  // npm refuses beside a name for the same reason
+  if (spec.includes(':') || /\.tgz$/i.test(spec)) {
     throw new CLIError(
       `Cannot install ${escapeControls(redactUrl(text))}: "${escapeControls(redactUrl(spec))}" is not a version, a tag or a range. An alias, \`name@npm:other\`, and a git or URL source after a name are not supported. Install the package by its own name, and use --name to mount it as something else.`
     );

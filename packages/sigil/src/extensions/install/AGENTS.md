@@ -45,7 +45,7 @@ declares as `ExtensionRecord` and reads with `installedExtensions()`. Nothing is
      accepted for everything local, because both were asked for.
   2. An `https://` URL. `http://` is refused, because what verifies a download
      is read over the same channel as the download.
-  3. A name ending in `.tgz` that has no scheme -- a file.
+  3. A name ending in `.tgz` that has no scheme and does not start with `@` -- a file.
   4. Anything with a scheme left (`git+https://`, `github:u/r`, `ssh://`) is
      refused as a git source, which is a follow-up (SIG-996). `npm:` is not a
      git source and is read below (SIG-1006).
@@ -640,28 +640,50 @@ rather than against what they are documented to do.
   person saying the registry, so there the ambiguity is gone: `npm:~name` and
   `npm:~name@^1` are the registry's `~name`, which `npm-package-arg` also reads
   (`~foo` is a package there; only `~/` is a path). The refusal's message names
-  `npm:~name` beside `~/name` and `./~name`. A `~` has been allowed in the name
+  `npm:~name --name word` beside `~/name` and `./~name`: **a mount cannot start
+  with a `~`** (`MOUNT` in `store.ts` wants a letter or a number first, because a
+  mount is a directory and a command), so the package is installed under a
+  `--name` and without one is refused by `assertMount()` after the download, which
+  is the same refusal any package with an unmountable name already got. It was
+  found in review: the first version of this entry said `npm:~name` alone was the
+  way, and it was not. A `~` has been allowed in the name
   pattern all along; what was in the way was the second check, now removed.
   Declined: reading a bare `~name` as a package as npm does, which gives up the
   guard for the sake of a name nobody has shown to exist.
-- **A run of `v` and `=` in front of a version is read where npm reads it.**
-  `vv1`, `v=1`, `=v=1` and `==1` are `1`, as are `>=vv1.2` and `vvv1.x`:
-  npm strips `[v=\s]*` from a partial version. It does **not** from a complete one
-  after a comparison operator -- `vv1.2.3`, `=v=1.2.3` and `>=v=1.2.3` are errors in
-  npm, because a complete version goes through the strict pattern with a single
-  `v` -- except after `^` and `~`, whose pattern takes the whole run
-  (`^vv1.2.3` is `>=1.2.3 <2.0.0-0`). `readPartial()` says exactly that, and a
-  throwaway differential run of every operator, prefix and body in that grid
-  (729 ranges) against `semver` agreed on all of them; it is not kept as a test
-  because it needs npm's own `semver`, which is not a dependency, and the
-  table in `range.test.ts` carries the cases that matter. `V1`, `v 1` and a bare
-  `v` are refused, as in npm, and `isExactVersion()` stays strict.
+- **A run of `v` and `=` in front of a version is read, because `npm install`
+  reads a range loosely.** `vv1`, `v=1`, `=v=1` and `==1` are `1`, and so are
+  `vv1.2.3`, `=v=1.2.3` and `>=v=1.2.3` what they would be without the run. The
+  first version of this entry read the strict `semver.Range` as the oracle, which
+  refuses a complete version with more than one `v` after a comparison operator,
+  and tested its own rule against that -- and found by review that `npm install`
+  does not use it: `npm-package-arg` calls `validRange(spec, true)`, loose, and
+  `pkg@vv1.2.3` is a version there. Loose is the simpler rule as well: `readPartial()`
+  strips `[v=]*` and reads what is left. A throwaway differential run of every
+  operator, prefix and body in a 1,134-range grid (partials, wildcards, complete
+  versions, pre-releases, build metadata) against `semver.validRange` and
+  `maxSatisfying` with `loose = true` agreed on all of them; it is not kept as a
+  test because it needs npm's own `semver`, which is not a dependency, and the
+  table in `range.test.ts` carries the cases that matter. **A pre-release after an
+  incomplete version** (`1.2-beta`, `vv1-beta`) is no range in npm, in either mode:
+  it is read as a tag, and a tag nothing published is "no such tag". It was a range
+  here -- `1-beta` was `>=1.0.0 <2.0.0` and installed 1.9.9 -- and the loose prefix
+  would have widened that, so it is refused as a range now, and the install says
+  "No version ... matches" as it does for any tag that is not there. Not read:
+  whitespace inside the run (`^= v1`, `vv 1`), because a term is split on whitespace
+  first; npm reads both. `V1` and a bare `v` are refused, as in npm, and
+  `isExactVersion()` stays strict. Left as they were, and listed in the PR:
+  a pre-release bound's ceiling (`1 >=2.0.0-beta.1` is `<2.0.0` here and
+  `<2.0.0-0` in npm), a numeric part past 2^53, and a hyphen range whose end is a
+  pre-release on a partial.
 - **An unscoped name ending in `.tgz` is a file, so `npm:foo.tgz` and
   `foo.tgz@1` are refused.** `npm:foo.tgz` was read as a package called
   `foo.tgz`; npm refuses it ("aliases only work for registry deps") because
   `foo.tgz` is a file spec, and the bare `foo.tgz` has always been a file here.
   The rule is on the **name**, so `foo.tgz@1` -- which npm calls an invalid tag --
   goes with it rather than leaving one spelling of the file as a package. A scoped
-  `@acme/foo.tgz` is a package, as in npm, which is why the test is on an
-  unscoped name. The message says a file takes no `npm:` and no version and
+  `@acme/foo.tgz` is a package, as in npm -- bare as well, so the `.tgz`-is-a-file
+  rule in the order above skips a name that starts with `@` -- which is why the
+  test is on an unscoped name. A **spec** ending in `.tgz` (`npm:a@b.tgz`) is
+  refused with the alias and source ones, as npm refuses it, rather than costing a
+  round trip to "No version of a matches". The message says a file takes no `npm:` and no version and
   names `./foo.tgz`.

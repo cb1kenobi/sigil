@@ -315,7 +315,7 @@ describe('parseSource()', () => {
     });
 
     it('should name npm:~name in the refusal of ~user, which is the way to the package', () => {
-      expect(() => parseSource('~name')).toThrow(/npm:~name for a package called that/);
+      expect(() => parseSource('~name')).toThrow(/npm:~name --name word for a package called that/);
     });
 
     it.each(['npm:foo.tgz', 'NPM:foo.TGZ', 'npm:foo.tgz@1', 'foo.tgz@1', 'foo.tgz@^1.2'])(
@@ -333,6 +333,22 @@ describe('parseSource()', () => {
         name: '@acme/foo.tgz',
       });
       expect(parseSource('@acme/foo.tgz@1')).toMatchObject({ kind: 'npm', name: '@acme/foo.tgz' });
+    });
+
+    it.each(['npm:a@b.tgz', 'npm:@acme/a@b.tgz'])(
+      'should refuse %j, a file spelled after a name, as npm does',
+      (text) => {
+        expect(() => parseSource(text)).toThrow(/is not a version, a tag or a range/);
+      }
+    );
+
+    it('should read a bare scoped name ending in .tgz as the package npm reads it as', () => {
+      expect(parseSource('@acme/foo.tgz')).toEqual({
+        kind: 'npm',
+        name: '@acme/foo.tgz',
+        spec: '',
+        text: '@acme/foo.tgz',
+      });
     });
 
     it('should still read a bare name ending in .tgz as a file', () => {

@@ -69,7 +69,7 @@ A path to a **file** is read as a tarball, gzipped or not. Bare `foo` is always
 an npm name and never a relative directory; `./foo` is how one is named, which is
 npm's rule. `npm:deploy@1` is `deploy@1`. `http://`, git sources
 (`git+https://`, `github:user/repo`), `~user` (write `~/x` for your own home, or
-`npm:~user` for a package called that), an alias such as `name@npm:other@1`, and an
+`npm:~user --name word` for a package called that, since a mount cannot start with a `~`), an alias such as `name@npm:other@1`, and an
 unscoped name ending in `.tgz` that carries an `npm:` or a version (it is a file) are refused.
 
 ## Which registry an npm name is looked up in

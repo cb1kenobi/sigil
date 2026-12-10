@@ -4,8 +4,8 @@
  * npm's rules, in the subset a person types at an install: `1.2.3`, `^1.2`,
  * `~1.2.3`, `1.x`, `*`, the comparators `>= > <= < =`, a space between them for
  * "and", `||` for "or", and a hyphen range `1.2 - 1.4`. A leading `v` is read
- * (`v1.2.3` is `1.2.3`), as npm reads one, and so is the looser run npm reads in
- * front of a partial (`vv1`, `=v=1`). What is **not** read -- a build tag as a
+ * (`v1.2.3` is `1.2.3`), as npm reads one, and so is the looser run an install reads in
+ * front of any version (`vv1`, `=v=1.2.3`). What is **not** read -- a build tag as a
  * range -- is refused as a range rather than guessed at, and says so.
  *
  * Ordering is `isNewer()`'s, the update check's: one definition of what semver
@@ -71,19 +71,18 @@ const PARTIAL =
 /**
  * Reads the version a term applies to.
  *
- * Any run of `v` and `=` in front is npm's to read -- `vv1` and `=v=1` are `1`
- * -- but only where npm reads it: a complete version takes one `v` and no more,
- * except after a `^` or a `~`, which npm parses with a pattern that takes the
- * whole run. So `vv1.2` and `~vv1.2.3` are ranges, and `vv1.2.3` and
- * `>=v=1.2.3` are not.
+ * Any run of `v` and `=` in front is read, as npm reads it: `npm install` parses
+ * a range **loosely**, so `vv1`, `=v=1`, `vv1.2.3` and `>=v=1.2.3` are all what
+ * they would be without the run -- which strict `semver` refuses for a complete
+ * version, and is not what an install asks. A pre-release after an incomplete
+ * version (`1.2-beta`) is no range in either mode, and npm then reads the whole
+ * spec as a tag; it is not a range here.
  *
  * @param text - A term with its operator taken off.
- * @param operator - That operator, which decides how loosely a complete version is read.
  * @returns What it says, or `undefined` when it is not a version.
  */
-function readPartial(text: string, operator: string): Partial | undefined {
-  const prefix = /^[v=]*/.exec(text)![0];
-  const match = PARTIAL.exec(text.slice(prefix.length));
+function readPartial(text: string): Partial | undefined {
+  const match = PARTIAL.exec(text.replace(/^[v=]*/, ''));
 
   if (!match) {
     return undefined;
@@ -93,7 +92,7 @@ function readPartial(text: string, operator: string): Partial | undefined {
     (one) => one !== undefined && /^\d+$/.test(one)
   );
 
-  if (complete && prefix !== '' && prefix !== 'v' && operator !== '^' && operator !== '~') {
+  if (!complete && match[4] !== undefined) {
     return undefined;
   }
 
@@ -233,7 +232,7 @@ function readSet(text: string): ComparatorSet | undefined {
   for (const term of joined.split(/\s+/).filter(Boolean)) {
     const match = /^(\^|~>?|>=|<=|>|<|=)?(.*)$/.exec(term)!;
     const operator = match[1] === '~>' ? '~' : (match[1] ?? '');
-    const partial = readPartial(match[2]!, operator);
+    const partial = readPartial(match[2]!);
 
     if (!partial) {
       return undefined;
