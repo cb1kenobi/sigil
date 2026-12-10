@@ -149,7 +149,7 @@ declares as `ExtensionRecord` and reads with `installedExtensions()`. Nothing is
 - **Dependencies are installed by a package manager, and only when they are not
   already there** (SIG-997, below). It used to refuse a package whose
   `dependencies` were not inside it; that refusal is gone and `dependencies.ts`
-  replaced it. Install scripts are still never run. Git sources (SIG-996) are
+  replaced it. Install scripts are still not run unless `--allow-scripts` is passed (SIG-1045). Git sources (SIG-996) are
   below. A **link** is not checked: it is used where it is, and a
   workspace package's dependencies legitimately live in a parent's `node_modules`.
 
@@ -560,6 +560,21 @@ scripts it will not run are something a caller has to be told; they arrive as
   file (`the real package managers, with the scripts opted into`), asking and not asking;
   Yarn 1 is the stub's and no yarn was run. What a script leaves is checked again: the
   containment walk and the dependency check run after the second install too.
+- **What the second install can run that the line did not name, and the limits of the
+  line (found in review of SIG-1045).** Dropped from the second manifest as well as
+  `scripts`: `workspaces`, because npm links a workspace package into `node_modules` and
+  runs its `postinstall` and `prepare` where the scan, which never follows a link, did not
+  see them (measured). **Limits, not fixed:** the scan reads `preinstall`, `install`,
+  `postinstall` and `binding.gyp`, and **npm also runs `prepare` of a dependency that is
+  a git checkout** (and installs its `devDependencies` to do it, and runs theirs), so a
+  `git+` dependency's `prepare` runs unnamed once anything else declares a script -- a
+  `prepare`-only git dependency alone causes no second install at all; the scan's caps
+  (depth 12, 20,000 packages) are a silent gap that now means a package past them runs
+  unnamed; the name in the line is the `name` the installed package declares in its own
+  manifest, which a tarball or git dependency can choose; and a user's own
+  `ignore-scripts` in a pnpm, bun or yarn configuration is not overridden (npm is: its
+  second install is given `--ignore-scripts=false`), so the line is printed and nothing
+  runs. Everything after `--allow-scripts` is the user's to have read the line of.
 - **The warning says how to turn it on:** `install scripts were not run, and ... Install it
   again with --allow-scripts to run it.` The flag's name and not the command's, since an app
   mounts `extensionsCommand()` under any name.

@@ -62,6 +62,8 @@ const MANAGERS: readonly Manager[] = [
       '--no-package-lock',
       '--loglevel=error',
     ],
+    // a user's own `ignore-scripts=true` would otherwise make the second install a copy of the first
+    allow: ['--ignore-scripts=false'],
     name: 'npm',
   },
   {
@@ -183,7 +185,7 @@ export async function installDependencies(
     progress?.begin("Installing the package's dependencies");
 
     if (manager.name === 'yarn') {
-      await assertClassicYarn(manager, dir, timeout);
+      await assertClassicYarn(manager, dir, timeout, progress);
     }
 
     await run(manager, manager.args, dir, timeout, "install the package's dependencies", progress);
@@ -204,7 +206,7 @@ export async function installDependencies(
     progress?.pause();
     options.onScripts?.([...found.keys()].sort());
     rmSync(join(dir, 'node_modules'), { force: true, recursive: true });
-    progress?.begin('Running the dependencies’ install scripts');
+    progress?.begin("Running the dependencies' install scripts");
 
     const trusted = [...found.values()].filter((name): name is string => name !== undefined);
 
@@ -265,14 +267,13 @@ async function startProgress(stream: OutputStream | undefined): Promise<Progress
     import('../../terminal/index.js'),
     import('../../components/spinner.js'),
   ]);
-  const spinner = createSpinner({
-    terminal: createTerminal({
-      proc: { on: () => undefined, removeListener: () => undefined },
-      stderr: stream,
-      stdin: { isTTY: false },
-      stdout: stream,
-    }),
+  const terminal = createTerminal({
+    proc: { on: () => undefined, removeListener: () => undefined },
+    stderr: stream,
+    stdin: { isTTY: false },
+    stdout: stream,
   });
+  const spinner = createSpinner({ terminal });
   let ended = false;
 
   return {
@@ -284,6 +285,8 @@ async function startProgress(stream: OutputStream | undefined): Promise<Progress
     end: () => {
       ended = true;
       spinner.stop();
+      // takes off the `error` guard the terminal put on the stream, which nothing else will
+      terminal.restore();
     },
     pause: () => spinner.stop(),
   };
@@ -302,7 +305,7 @@ function verify(dir: string, names: readonly string[], manager: string): void {
  * Runs `fn` against a `package.json` with no `scripts`, and puts the file back as it was.
  *
  * The scripts that may run are the dependencies', and a manager running an install in a
- * directory runs the root package's own too. `trusted` is bun's spelling of the opt-in: it
+ * directory runs the root package's own too, and those of its workspaces. `trusted` is bun's spelling of the opt-in: it
  * runs a dependency's scripts only if the root manifest names it.
  */
 async function withDependenciesOnly(
@@ -311,11 +314,12 @@ async function withDependenciesOnly(
   fn: () => Promise<unknown>
 ): Promise<void> {
   const at = join(dir, 'package.json');
-  const original = readFileSync(at, 'utf-8');
+  // bytes, so that what is put back is what was there even where it is not valid UTF-8
+  const original = readFileSync(at);
   let parsed: unknown;
 
   try {
-    parsed = JSON.parse(original.replace(/^\uFEFF/u, ''));
+    parsed = JSON.parse(original.toString('utf-8').replace(/^\uFEFF/u, ''));
   } catch {
     throw new CLIError("The package's package.json could not be read again to run its scripts.");
   }
@@ -327,6 +331,9 @@ async function withDependenciesOnly(
   const edited: Record<string, unknown> = { ...(parsed as Record<string, unknown>) };
 
   delete edited.scripts;
+  // a workspace is a package of the extension's own that the manager links into `node_modules`
+  // and runs the scripts of, and the scan never follows a link to name it
+  delete edited.workspaces;
 
   if (trusted.length > 0) {
     edited.trustedDependencies = [...trusted];
@@ -394,14 +401,16 @@ async function findManager(): Promise<Manager & { readonly path: string }> {
 async function assertClassicYarn(
   manager: Manager & { readonly path: string },
   dir: string,
-  timeout: number
+  timeout: number,
+  progress?: Progress
 ): Promise<void> {
   const said = await run(
     manager,
     ['--version'],
     dir,
     Math.min(timeout, 60_000),
-    'report its version'
+    'report its version',
+    progress
   );
   const major = /^v?(\d+)\.\d+\.\d+/mu.exec(said)?.[1];
 

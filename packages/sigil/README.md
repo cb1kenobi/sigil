@@ -10538,7 +10538,7 @@ the archive is read.
 **The archive.** It is read by a tar reader of the package's own, which refuses a
 symbolic link, a hard link, a device, an absolute path, a `..`, a backslash, a
 `:` in a name and a name Windows will not write, **before** anything is written
-to disk. Install scripts are never run.
+to disk. Install scripts are never run unless `allowScripts` is set.
 
 **Dependencies.** A package whose `dependencies` are not already inside it has
 them installed by a package manager found on `PATH` -- npm, then pnpm, bun,

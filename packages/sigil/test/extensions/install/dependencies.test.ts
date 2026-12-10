@@ -109,14 +109,26 @@ const HIDE_CURSOR = '\u001b[?25l';
 const SHOW_CURSOR = '\u001b[?25h';
 
 /** A stream that is a terminal, and what was written to it. */
-function terminalStream(isTTY = true): { chunks: string[]; stream: OutputStream } {
+function terminalStream(isTTY = true): {
+  chunks: string[];
+  listeners: Set<unknown>;
+  stream: OutputStream;
+} {
   const chunks: string[] = [];
+  const listeners = new Set<unknown>();
 
   return {
     chunks,
+    listeners,
     stream: {
       columns: 80,
       isTTY,
+      on(_event: string, listener: unknown): void {
+        listeners.add(listener);
+      },
+      removeListener(_event: string, listener: unknown): void {
+        listeners.delete(listener);
+      },
       rows: 24,
       write(chunk: string): boolean {
         chunks.push(chunk);
@@ -859,6 +871,8 @@ describe('running the install scripts, which is an opt-in', () => {
     // what is opted into is the dependencies' scripts, so the package's own are not there to
     // run -- and they are back in the manifest that was installed
     expect(runs()[1]?.manifest?.scripts).toBeUndefined();
+    // a user's own `ignore-scripts=true` is overridden, or the second install is the first again
+    expect(runs()[1]?.argv).toContain('--ignore-scripts=false');
     expect(JSON.parse(readFileSync(join(installed.dir, 'package.json'), 'utf-8')).scripts).toEqual({
       prepare: 'husky',
     });
@@ -866,6 +880,35 @@ describe('running the install scripts, which is an opt-in', () => {
     expect(installed.warnings).toBeUndefined();
     expect(existsSync(join(installed.dir, 'node_modules', 'left', 'package.json'))).toBe(true);
     expect(leftovers()).toEqual([]);
+  });
+
+  it('should take the workspaces out of the second manifest, whose scripts the scan cannot name', async () => {
+    onPath(manager('npm', SCRIPT));
+
+    await installExtension(pack({ workspaces: ['pkgs/*'] }), { allowScripts: true, dir });
+
+    expect(runs()[0]?.manifest?.workspaces).toEqual(['pkgs/*']);
+    expect(runs()[1]?.manifest?.workspaces).toBeUndefined();
+  });
+
+  it('should put the manifest back as the bytes it was, valid UTF-8 or not', async () => {
+    onPath(manager('npm', SCRIPT));
+
+    const at = bare();
+    const original = Buffer.concat([
+      Buffer.from('{"name":"bare","dependencies":{"left":"1"},"description":"'),
+      Buffer.from([0xff]),
+      Buffer.from('"}'),
+    ]);
+
+    writeFileSync(join(at, 'package.json'), original);
+    await installDependencies(
+      at,
+      { dependencies: { left: '1' } },
+      { allowScripts: true, onScripts: () => undefined }
+    );
+
+    expect(readFileSync(join(at, 'package.json')).equals(original)).toBe(true);
   });
 
   it('should not install twice for a package none of whose dependencies declares a script', async () => {
@@ -941,22 +984,25 @@ describe('running the install scripts, which is an opt-in', () => {
     expect(existsSync(join(at, 'node_modules', 'stale'))).toBe(false);
   });
 
-  it('should refuse what a script left, which is checked again, and restore the manifest', async () => {
-    onPath(manager('npm', { ...SCRIPT, STUB_SCRIPT_LINK: box }));
+  it.skipIf(process.platform === 'win32')(
+    'should refuse what a script left, which is checked again, and restore the manifest',
+    async () => {
+      onPath(manager('npm', { ...SCRIPT, STUB_SCRIPT_LINK: box }));
 
-    const at = bare({ dependencies: { left: '1' }, scripts: { prepare: 'x' } });
+      const at = bare({ dependencies: { left: '1' }, scripts: { prepare: 'x' } });
 
-    await expect(
-      installDependencies(
-        at,
-        { dependencies: { left: '1' } },
-        { allowScripts: true, onScripts: () => undefined }
-      )
-    ).rejects.toThrow(/sneaky.*link to somewhere outside/);
-    expect(JSON.parse(readFileSync(join(at, 'package.json'), 'utf-8')).scripts).toEqual({
-      prepare: 'x',
-    });
-  });
+      await expect(
+        installDependencies(
+          at,
+          { dependencies: { left: '1' } },
+          { allowScripts: true, onScripts: () => undefined }
+        )
+      ).rejects.toThrow(/sneaky.*link to somewhere outside/);
+      expect(JSON.parse(readFileSync(join(at, 'package.json'), 'utf-8')).scripts).toEqual({
+        prepare: 'x',
+      });
+    }
+  );
 });
 
 describe('progress while the dependencies install', () => {
@@ -964,12 +1010,14 @@ describe('progress while the dependencies install', () => {
     onPath(manager('npm'));
     const at = bare();
 
-    const { chunks, stream } = terminalStream();
+    const { chunks, listeners, stream } = terminalStream();
 
     await installDependencies(at, { dependencies: { left: '1' } }, { progress: stream });
 
     const out = chunks.join('');
 
+    // the guard the terminal put on the stream is taken off again
+    expect(listeners.size).toBe(0);
     expect(out).toContain('Installing the package');
     expect(out).toContain(HIDE_CURSOR);
     expect(out.lastIndexOf(SHOW_CURSOR)).toBeGreaterThan(out.lastIndexOf(HIDE_CURSOR));
@@ -989,6 +1037,11 @@ describe('progress while the dependencies install', () => {
   it('should draw nothing for a library call that did not ask for it', async () => {
     onPath(manager('npm'));
 
+    // a terminal, as far as anything asking can tell: were it passed on, it would be drawn on
+    const had = Object.getOwnPropertyDescriptor(process.stderr, 'isTTY');
+
+    Object.defineProperty(process.stderr, 'isTTY', { configurable: true, value: true });
+
     const written: string[] = [];
     const write = vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
       written.push(String(chunk));
@@ -1000,6 +1053,12 @@ describe('progress while the dependencies install', () => {
       await installExtension(pack(), { dir });
     } finally {
       write.mockRestore();
+
+      if (had === undefined) {
+        delete (process.stderr as { isTTY?: boolean }).isTTY;
+      } else {
+        Object.defineProperty(process.stderr, 'isTTY', had);
+      }
     }
 
     expect(written).toEqual([]);
@@ -1285,40 +1344,39 @@ describe('the real package managers, with the scripts opted into', () => {
   }
 
   // a shell script stands in front of each, and a script is run by `sh`
-  const installed =
-    process.platform === 'win32'
-      ? []
-      : ['npm', 'pnpm', 'bun'].filter((name) => whichSync(name) !== undefined);
+  for (const name of ['npm', 'pnpm', 'bun']) {
+    it.skipIf(process.platform === 'win32' || whichSync(name) === undefined)(
+      `should run a dependency’s install script with ${name} only when asked to`,
+      async () => {
+        const real = whichSync(name)!;
 
-  it.each(installed)(
-    'should run a dependency’s install script with %s only when asked to',
-    async (name) => {
-      const real = whichSync(name)!;
+        isolate();
+        // the user's own configuration says never; the opt-in is the more specific thing
+        vi.stubEnv('npm_config_ignore_scripts', name === 'npm' ? 'true' : 'false');
+        // the manager is the first on `PATH` in its own order, so the others are taken off it:
+        // this directory holds only the one being tried, then node and what a script needs
+        const only = join(box, 'only');
 
-      isolate();
-      // the manager is the first on `PATH` in its own order, so the others are taken off it:
-      // this directory holds only the one being tried, then node and what a script needs
-      const only = join(box, 'only');
+        mkdirSync(only, { recursive: true });
+        writeExecutable(join(only, name), `#!/bin/sh\nexec "${real}" "$@"\n`);
+        // node's own directory holds npm and pnpm beside it, so it is not put on `PATH`: a shim of
+        // it is, and `sh` and the rest of what a script needs are the system's
+        writeExecutable(join(only, 'node'), `#!/bin/sh\nexec "${process.execPath}" "$@"\n`);
+        vi.stubEnv('PATH', [only, '/usr/bin', '/bin'].join(delimiter));
 
-      mkdirSync(only, { recursive: true });
-      writeExecutable(join(only, name), `#!/bin/sh\nexec "${real}" "$@"\n`);
-      // node's own directory holds npm and pnpm beside it, so it is not put on `PATH`: a shim of
-      // it is, and `sh` and the rest of what a script needs are the system's
-      writeExecutable(join(only, 'node'), `#!/bin/sh\nexec "${process.execPath}" "$@"\n`);
-      vi.stubEnv('PATH', [only, '/usr/bin', '/bin'].join(delimiter));
+        const asked = await installExtension(scripted(), { allowScripts: true, dir });
 
-      const asked = await installExtension(scripted(), { allowScripts: true, dir });
+        expect(scriptRan(asked.dir), `${name} ran the script when asked`).toBe(true);
+        expect(asked.warnings).toBeUndefined();
 
-      expect(scriptRan(asked.dir), `${name} ran the script when asked`).toBe(true);
-      expect(asked.warnings).toBeUndefined();
+        const refused = await installExtension(scripted(), { dir, force: true, name: 'other' });
 
-      const refused = await installExtension(scripted(), { dir, force: true, name: 'other' });
-
-      expect(scriptRan(refused.dir), `${name} ran it unasked`).toBe(false);
-      expect(refused.warnings?.[0]).toMatch(/left@1\.2\.3/);
-    },
-    90_000
-  );
+        expect(scriptRan(refused.dir), `${name} ran it unasked`).toBe(false);
+        expect(refused.warnings?.[0]).toMatch(/left@1\.2\.3/);
+      },
+      90_000
+    );
+  }
 });
 
 describe('the real bun', () => {
