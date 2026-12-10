@@ -57,7 +57,7 @@ appendFileSync(env.STUB_LOG, JSON.stringify({
   cwd: process.cwd(),
   config: ['.npmrc', '.pnpmfile.cjs', '.pnpmfile.mjs', '.yarnrc', '.yarnrc.yml', 'bunfig.toml', 'pnpm-workspace.yaml'].filter((file) => existsSync(join(process.cwd(), file))),
   nodeDefault: env.NoDefaultCurrentDirectoryInExePath,
-  registry: Object.fromEntries(Object.entries(env).filter(([key]) => /^(npm|pnpm)_config_registry$/i.test(key))),
+  registry: Object.fromEntries(Object.entries(env).filter(([key]) => /^(npm|pnpm|bun)_config_registry$/i.test(key))),
 }) + '\\n');
 if (env.STUB_SAY) process.stderr.write(env.STUB_SAY.replace('<cwd>', process.cwd()) + '\\n');
 if (env.STUB_WAIT) { const until = Date.now() + 30000; while (!existsSync(env.STUB_WAIT) && Date.now() < until) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20); } }
@@ -521,32 +521,41 @@ describe('the registry an install was given', () => {
     expect(runs()[0]?.registry.npm_config_registry).toBe(`${ACME}/`);
   });
 
-  it('should replace the registry the environment holds, whatever its case, and not leave two', async () => {
+  it('should replace the registry the environment holds, whatever its name, and not leave two', async () => {
     onPath(manager('npm'));
     vi.stubEnv('npm_config_registry', 'https://env.test/lower');
     vi.stubEnv('NPM_CONFIG_REGISTRY', 'https://env.test/upper');
     vi.stubEnv('PNPM_CONFIG_REGISTRY', 'https://env.test/pnpm');
+    // bun reads this one, and it beat the explicit registry while it was left in place
+    vi.stubEnv('BUN_CONFIG_REGISTRY', 'https://env.test/bun');
 
     await installExtension(pack(), { dir, registry: ACME });
 
-    expect(Object.keys(runs()[0]?.registry ?? {}).toSorted()).toEqual([
-      'npm_config_registry',
-      'pnpm_config_registry',
-    ]);
-    expect(runs()[0]?.registry.npm_config_registry).toBe(`${ACME}/`);
+    // the case of what is left is the platform's: Windows has one variable per name
+    expect(
+      Object.entries(runs()[0]?.registry ?? {}).map(([key, value]) => [key.toLowerCase(), value])
+    ).toEqual(
+      expect.arrayContaining([
+        ['npm_config_registry', `${ACME}/`],
+        ['pnpm_config_registry', `${ACME}/`],
+      ])
+    );
+    expect(Object.keys(runs()[0]?.registry ?? {})).toHaveLength(2);
   });
 
   it('should leave the environment alone when no registry was given, because the manager reads it', async () => {
     onPath(manager('npm'));
+    vi.stubEnv('NPM_CONFIG_REGISTRY', undefined);
+    vi.stubEnv('PNPM_CONFIG_REGISTRY', undefined);
     vi.stubEnv('npm_config_registry', 'https://env.test/lower');
-    vi.stubEnv('NPM_CONFIG_REGISTRY', 'https://env.test/upper');
+    vi.stubEnv('pnpm_config_registry', 'https://env.test/pnpm');
 
     await installExtension(pack(), { dir });
 
-    expect(runs()[0]?.registry).toMatchObject({
+    expect(runs()[0]?.registry).toEqual({
       npm_config_registry: 'https://env.test/lower',
+      pnpm_config_registry: 'https://env.test/pnpm',
     });
-    expect(runs()[0]?.registry.pnpm_config_registry).toBeUndefined();
   });
 
   it('should hand a path with a shell metacharacter in it over whole', async () => {

@@ -124,7 +124,8 @@ const DEPENDENCY_NAME = /^(?:@[^/\\]+\/)?[^/\\.][^/\\]*$/;
  *
  * `.npmrc`, a private registry and a proxy are the package manager's own to read,
  * which is a reason to use one: what comes out of this function is whatever
- * `npm install` would have done in that directory.
+ * `npm install` would have done in that directory -- with the one exception of
+ * `options.registry`, which is passed to it.
  *
  * @param dir - The extracted package.
  * @param manifest - Its manifest.
@@ -212,7 +213,7 @@ async function findManager(): Promise<Manager & { readonly path: string }> {
  * registry is a user's string -- an `&` is legal in a URL path and is a second command
  * there. Both spellings because pnpm 12 reads `pnpm_config_registry` and ignores
  * `npm_config_registry` (measured), while npm and bun read the latter. The variables the
- * caller's own environment already has for them are removed first, in whatever case, since
+ * caller's own environment already has for a registry -- those two, bun's and yarn's -- are removed first, in whatever case, since
  * which of `npm_config_registry` and `NPM_CONFIG_REGISTRY` wins is npm's to say and the
  * caller said where to look.
  */
@@ -221,7 +222,9 @@ function childEnv(registry?: string): NodeJS.ProcessEnv {
 
   if (registry !== undefined) {
     for (const key of Object.keys(env)) {
-      if (/^(?:npm|pnpm)_config_registry$/i.test(key)) {
+      if (
+        /^(?:(?:npm|pnpm|bun)_config_registry|yarn_registry|yarn_npm_registry_server)$/i.test(key)
+      ) {
         delete env[key];
       }
     }

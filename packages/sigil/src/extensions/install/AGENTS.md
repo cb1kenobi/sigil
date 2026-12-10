@@ -809,10 +809,12 @@ are `registryFor()`'s, so the command has no second rule to keep in step.
 - **It is the registry for the package being installed and for its dependencies**
   (SIG-1051), which is the `registry` option's own rule and not the flag's: see the
   section below.
-- **A path or a URL is never asked of a registry, so the flag is accepted and
-  ignored for one**, the rule a bad `npm_config_registry` already follows: it is
-  not read where nothing would use it. Refusing it there would make `--registry` a
-  flag whose validity depends on a source the user may not have classified.
+- **A path or a URL is never asked of a registry, so the flag is not read for the package
+  itself**, the rule a bad `npm_config_registry` already follows: it is not read where
+  nothing would use it. It is read where something does, and since SIG-1051 that includes
+  the dependency install of **any** source: a bad one is refused there, so for a path or a
+  URL its validity depends on whether the package has dependencies to install -- the one
+  place it is not read is a package with none, which is accepted and ignored.
 - **A value the flag was given is validated by the same function as the option**,
   and the message names `the registry option (--registry)` -- one label for both,
   since a code caller and a person at a prompt reach the same line, and a label per
@@ -837,12 +839,17 @@ package as well as an npm name can.
   or a `.npmrc` is the manager's to read already, so nothing is passed for it and the
   manager's own ranking (scoped settings, `.npmrc` layers) is untouched. What an explicit
   one changes is the manager's `registry`, which is the general setting: a **scope's** own
-  `npm_config_@scope:registry` still decides that scope's dependencies in the manager, where
+  `npm_config_@scope:registry` still decides that scope's dependencies **in npm**, where
   `registryFor()` ranks the option above it for the package itself. That is npm's rule
-  said inside the child and not ours to override. (A decision to confirm.)
+  said inside the child and not ours to override. (A decision to confirm.) pnpm 12 and bun
+  were found, in review, not to read a scoped registry from the environment at all, so
+  for them the explicit registry reaches the scope's dependencies too, unless a `.npmrc`
+  names one.
 - **Both spellings, because they were measured.** npm 11 and bun 1.4 read
   `npm_config_registry`; **pnpm 12 ignores it** and reads `pnpm_config_registry` (and
-  `--registry`), against a local server that logged what it was asked. Yarn classic was not
+  `--registry`), against a local server that logged what it was asked. The caller's `BUN_CONFIG_REGISTRY`, which bun reads and which beat
+  the explicit one when left in place (found in review), is removed too, and so are yarn's
+  `YARN_REGISTRY` and `YARN_NPM_REGISTRY_SERVER`. Yarn classic was not
   installed and is not measured: the ticket's premise that all four read
   `npm_config_registry` held for three. The ones the caller's environment already has
   under either name, in any case, are removed first, so which of two spellings wins is
@@ -854,8 +861,11 @@ package as well as an npm name can.
 - **It is read only when a manager is going to run**, so `--registry` on a source with no
   dependencies to install is still accepted and ignored, as the section above says.
   A bad one fails there with `registryFor()`'s message, before the manager is started.
-- **No credential travels.** The value is `registryFor()`'s output: https, no userinfo, no
-  query, and what a token would need to be in. The manager's own `.npmrc` still supplies
-  one for the host it keys, which is the manager's rule.
+- **The value carries no credential**, being `registryFor()`'s output: https, no userinfo, no
+  query. What the manager adds is its own: a token from a `.npmrc` for the host it keys (npm,
+  pnpm), or from `NPM_CONFIG_TOKEN` in the environment, which bun sends to whatever registry
+  it was told (measured, in review) -- and that last one is as true of a registry the
+  environment names. A path is kept, so a token **in a path** is echoed in the manager's
+  error output, which is what the docs' 'keep a token out of it' is about.
 - Covered by `should tell the package manager the registry that was named` and its siblings in
   `test/extensions/install/dependencies.test.ts`.
