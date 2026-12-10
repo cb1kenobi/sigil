@@ -142,7 +142,8 @@ const DEPENDENCY_NAME = /^(?:@[^/\\]+\/)?[^/\\.][^/\\]*$/;
  * `allowScripts` is the opt-in, and it is two steps rather than one so that the packages
  * are **named before any of their code runs**: the install above is made first, with the
  * scripts off, the packages that declare one are read out of `node_modules` and handed to
- * `onScripts`, and then `node_modules` is removed and the install is made again with the
+ * `onScripts`, and then what that install added to `node_modules` is removed -- what the
+ * package shipped there is kept -- and the install is made again with the
  * scripts on. A package that declares none costs nothing: the second step is skipped.
  * The second install runs against a manifest with its own `scripts` taken out, because
  * what is opted into is the *dependencies'* scripts and a manager running the root
@@ -179,6 +180,9 @@ export async function installDependencies(
   const manager = await findManager();
   const timeout = options.timeout ?? TIMEOUT;
 
+  // what the package shipped in its own node_modules -- `bundleDependencies` -- which is
+  // the publisher's and is kept when the second install starts again from nothing
+  const shipped = options.allowScripts === true ? moduleEntries(dir) : new Set<string>();
   const progress = await startProgress(options.progress);
 
   try {
@@ -205,7 +209,7 @@ export async function installDependencies(
     // and a spinner that went on drawing would write over it
     progress?.pause();
     options.onScripts?.([...found.keys()].sort());
-    rmSync(join(dir, 'node_modules'), { force: true, recursive: true });
+    removeAddedModules(dir, shipped);
     progress?.begin("Running the dependencies' install scripts");
 
     const trusted = [...found.values()].filter((name): name is string => name !== undefined);
@@ -226,6 +230,62 @@ export async function installDependencies(
     return [];
   } finally {
     progress?.end();
+  }
+}
+
+/**
+ * The entries of a package's `node_modules`, a scope's packages named `@scope/name`.
+ *
+ * @param dir - The package.
+ * @returns Each entry's path under `node_modules`, `/`-separated; none when there is none.
+ */
+function moduleEntries(dir: string): Set<string> {
+  const entries = new Set<string>();
+  const modules = join(dir, 'node_modules');
+
+  for (const name of safeList(modules)) {
+    if (name.startsWith('@') && isRealDirectory(join(modules, name))) {
+      for (const scoped of safeList(join(modules, name))) {
+        entries.add(`${name}/${scoped}`);
+      }
+    } else {
+      entries.add(name);
+    }
+  }
+
+  return entries;
+}
+
+/**
+ * Removes what the first install put in `node_modules` and keeps what the package shipped.
+ *
+ * A package that bundles some of its dependencies and not others still goes through the
+ * install, and removing the whole directory had the second install fetch the bundled ones
+ * from the registry: one that was never published fails, and one the publisher patched is
+ * replaced by the registry's. The entries are compared at the top level and one level into
+ * a scope, which is where a package manager puts a package.
+ *
+ * @param dir - The package.
+ * @param shipped - `moduleEntries()` before the first install.
+ */
+function removeAddedModules(dir: string, shipped: ReadonlySet<string>): void {
+  const modules = join(dir, 'node_modules');
+
+  if (shipped.size === 0) {
+    rmSync(modules, { force: true, recursive: true });
+    return;
+  }
+
+  for (const entry of moduleEntries(dir)) {
+    if (!shipped.has(entry)) {
+      rmSync(join(modules, ...entry.split('/')), { force: true, recursive: true });
+    }
+  }
+
+  for (const name of safeList(modules)) {
+    if (name.startsWith('@') && safeList(join(modules, name)).length === 0) {
+      rmSync(join(modules, name), { force: true, recursive: true });
+    }
   }
 }
 
@@ -331,6 +391,9 @@ async function withDependenciesOnly(
   const edited: Record<string, unknown> = { ...(parsed as Record<string, unknown>) };
 
   delete edited.scripts;
+  // npm runs `node-gyp rebuild` as the default `install` of any package with a
+  // `binding.gyp` and no install script, the root included, and the scan never names it
+  edited.gypfile = false;
   // a workspace is a package of the extension's own that the manager links into `node_modules`
   // and runs the scripts of, and the scan never follows a link to name it
   delete edited.workspaces;

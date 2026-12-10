@@ -62,6 +62,7 @@ appendFileSync(env.STUB_LOG, JSON.stringify({
   config: ['.npmrc', '.pnpmfile.cjs', '.pnpmfile.mjs', '.yarnrc', '.yarnrc.yml', 'bunfig.toml', 'pnpm-workspace.yaml'].filter((file) => existsSync(join(process.cwd(), file))),
   nodeDefault: env.NoDefaultCurrentDirectoryInExePath,
   manifest: existsSync('package.json') ? JSON.parse(readFileSync('package.json', 'utf8')) : null,
+  modules: existsSync('node_modules') ? require('node:fs').readdirSync('node_modules').sort() : null,
 }) + '\\n');
 if (process.argv[2] === '--version') { process.stdout.write((env.STUB_VERSION ?? '1.22.22') + '\\n'); process.exit(0); }
 if (env.STUB_IGNORE_TERM) process.on('SIGTERM', () => {});
@@ -96,6 +97,8 @@ if (env.STUB_LAYOUT === 'pnpm') {
 const manifest = JSON.parse(readFileSync('package.json', 'utf8'));
 for (const name of Object.keys(manifest.dependencies ?? {})) {
   const at = join('node_modules', name);
+  // what is already there is left alone, as a manager leaves a bundled dependency
+  if (existsSync(join(at, 'package.json'))) continue;
   mkdirSync(at, { recursive: true });
   const dep = { name, version: '1.0.0', ...JSON.parse(env.STUB_DEP ?? '{}') };
   writeFileSync(join(at, 'package.json'), JSON.stringify(dep));
@@ -177,6 +180,8 @@ interface Run {
   cwd: string;
   /** The package.json as the stub found it. */
   manifest: Record<string, unknown> | null;
+  /** What `node_modules` held when the stub started, or `null` when there was none. */
+  modules: string[] | null;
   nodeDefault?: string;
 }
 
@@ -880,6 +885,55 @@ describe('running the install scripts, which is an opt-in', () => {
     expect(installed.warnings).toBeUndefined();
     expect(existsSync(join(installed.dir, 'node_modules', 'left', 'package.json'))).toBe(true);
     expect(leftovers()).toEqual([]);
+  });
+
+  it('should keep what the package shipped in node_modules, and remove only what the first install added', async () => {
+    onPath(manager('npm', SCRIPT));
+
+    const patched = JSON.stringify({ name: 'bundled', version: '1.0.0-patched' });
+    const installed = await installExtension(
+      pack(
+        {
+          bundleDependencies: ['bundled', '@acme/kept'],
+          dependencies: { '@acme/kept': '1', '@acme/added': '1', bundled: '1', left: '^1' },
+        },
+        [
+          { data: patched, path: 'package/node_modules/bundled/package.json' },
+          { data: '{"name":"@acme/kept"}', path: 'package/node_modules/@acme/kept/package.json' },
+        ]
+      ),
+      { allowScripts: true, dir }
+    );
+
+    expect(runs()).toHaveLength(2);
+    expect(runs()[0]?.modules).toEqual(['@acme', 'bundled']);
+    // the first install's `left` and `@acme/added` are gone, and what was shipped is not
+    expect(runs()[1]?.modules).toEqual(['@acme', 'bundled']);
+    expect(readdirSync(join(installed.dir, 'node_modules', '@acme')).sort()).toEqual([
+      'added',
+      'kept',
+    ]);
+    expect(
+      readFileSync(join(installed.dir, 'node_modules', 'bundled', 'package.json'), 'utf-8')
+    ).toBe(patched);
+  });
+
+  it("should not let the second install build the package's own binding.gyp, which the line never names", async () => {
+    onPath(manager('npm', SCRIPT));
+
+    const installed = await installExtension(
+      pack({}, [{ data: '{}', path: 'package/binding.gyp' }]),
+      {
+        allowScripts: true,
+        dir,
+      }
+    );
+
+    expect(runs()[0]?.manifest?.gypfile).toBeUndefined();
+    expect(runs()[1]?.manifest?.gypfile).toBe(false);
+    expect(
+      JSON.parse(readFileSync(join(installed.dir, 'package.json'), 'utf-8')).gypfile
+    ).toBeUndefined();
   });
 
   it('should take the workspaces out of the second manifest, whose scripts the scan cannot name', async () => {

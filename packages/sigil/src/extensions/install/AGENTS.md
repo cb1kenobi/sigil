@@ -562,8 +562,8 @@ scripts it will not run are something a caller has to be told; they arrive as
   packages whose scripts will. Nothing is known about a package until it has been fetched,
   so the first install is the one above, with the scripts off, the scan reads what declares
   one, `onScripts` is told (the command writes `running install scripts (--allow-scripts):
-  a@1, b@2` to stderr, every package and not eight), `node_modules` is removed, and the
-  manager runs again without `--ignore-scripts`. The cost is a second install of everything,
+  a@1, b@2` to stderr, every package and not eight), what the first install added to
+  `node_modules` is removed, and the manager runs again without `--ignore-scripts`. The cost is a second install of everything,
   and it is paid only when something declares a script: none declared is one install and no
   line, since there is nothing to run. Removed rather than reused, because a manager
   does not run the script of a package that is already there (measured with npm). The
@@ -575,6 +575,19 @@ scripts it will not run are something a caller has to be told; they arrive as
   was not named. The window is the length of an install and the scan is of the first, a
   limit rather than a fix; pinning is the user's, through an `integrity`ed tarball or a
   version in the extension's own dependencies.
+- **What the package shipped in its own `node_modules` is kept for the second install (found
+  by review).** A package that bundles some dependencies (`bundleDependencies`) and not others
+  still goes through the install, and removing the whole directory had the second install
+  fetch the bundled ones from the registry: one never published failed the install, and one
+  the publisher patched was replaced by the registry's. So the entries are listed before the
+  first install, at the top level and one level into a scope, and only the others are
+  removed. The limit that leaves: a bundled package that declares a script is named, and a
+  manager does not run the script of a package already there, so it may not run.
+- **The second manifest says `"gypfile": false` (found by review).** npm runs
+  `node-gyp rebuild` as the default `install` of any package with a `binding.gyp` and no
+  install script, the root included; taking `scripts` out does not stop it, and the scan only
+  walks `node_modules`, so the extension's own native build would run unnamed. The manifest
+  that is put back is the package's own.
 - **What the flag opts into is the dependencies' scripts and not the package's own.** A
   manager that installs in a directory runs that directory's root lifecycle scripts as
   well (npm's `postinstall` and `prepare`, measured), and an ordinary package's `prepare`
