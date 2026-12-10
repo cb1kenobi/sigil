@@ -7135,6 +7135,12 @@ about what a valid app is would be the worse half of the feature.
   through a wrapped `renameSync`, so the test sees what existed beside the
   target at the moment of the move.
 
+  The first test of that file has a timeout of its own (SIG-1069): it is the one that
+  runs `tar` and `node --version` cold, and on Windows it took 10.7 s on one CI run where
+  the next test, doing the same three spawns, took 0.36 s. The reason is written beside
+  the number in the test. There is no shared work to remove, since every test after it is
+  already the warm case.
+
   The cross-target half (SIG-442) is `test/runtimes-target.test.ts` (the fetch,
   the cache and the record), `test/compile-embed.test.ts` (the refusal, the shape
   of the invocation through a stub `bun`, and a real `bun` embedding a marked

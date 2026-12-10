@@ -453,7 +453,9 @@ scripts it will not run are something a caller has to be told; they arrive as
   looked for in the package's directory first (not verified on Windows).
 - **Private registries and `.npmrc` are the manager's to read, which is a reason
   to use one.** An install that needs a token for a scoped registry works because
-  `npm install` would have worked in that directory. SIG-1005's direct registry
+  `npm install` would have worked in that directory. (An **explicit** registry is the one
+  thing passed on: see "A registry the caller named reaches the dependency install" below.)
+  SIG-1005's direct registry
   fetch -- of the **package itself**, before this step -- reads the environment
   only (`npm_config_registry` and scoped registries) and no `.npmrc` and no token, so
   a private package cannot be installed by name and its **dependencies** can; the
@@ -689,6 +691,16 @@ scripts it will not run are something a caller has to be told; they arrive as
   `bunPty()` already has, recorded under "Shell completion, printed from the tree the parser already holds" in
   `packages/sigil/src/completion/AGENTS.md`, with its reasons (`rootDir`, and a build
   input in `packages/cli/turbo.json`, which is there for this file as well).
+
+- **The ref tests make one repository and install once per case (SIG-1069).**
+  `should install a branch, a tag and a full commit hash` was one test of five installs,
+  thirty-five `git` spawns in all, and it ran past vitest's 10 s on a Windows runner
+  while the same test took 2.5 s on a healthy one. That runner was slow rather than the
+  test stuck: the other tests in the file that spawn `git` took 1 s to 7 s on that run,
+  against 0.1 s to 0.4 s on a healthy one. The cases are separate tests over a repository
+  made in a `beforeAll`, so each is judged on its own five spawns, and a case that adds a
+  ref adds a test and not another install to one. The rest of the file still makes a
+  repository per test and its slowest, 7.1 s on that run, is the nearest to the limit.
 
 ### The download kernel, shared with `sigil package`
 
@@ -1237,16 +1249,15 @@ are `registryFor()`'s, so the command has no second rule to keep in step.
   beat `--registry`; SIG-1005 put the option first and a flag is the option said at
   a prompt. Somebody who typed where to look has said where, and a variable left in
   their shell by something else is the worse surprise. (A decision to confirm.)
-- **It applies to the package being installed and to nothing else**, which is a
-  property of the installer rather than of the flag: one package per run. The package
-  manager SIG-997 runs for a package's own dependencies is not given it, and reads its
-  own `.npmrc` and environment. Whether the flag should reach that child -- as
-  `--registry` on its command line or `npm_config_registry` in its environment -- is a
-  follow-up.
-- **A path or a URL is never asked of a registry, so the flag is accepted and
-  ignored for one**, the rule a bad `npm_config_registry` already follows: it is
-  not read where nothing would use it. Refusing it there would make `--registry` a
-  flag whose validity depends on a source the user may not have classified.
+- **It is the registry for the package being installed and for its dependencies**
+  (SIG-1051), which is the `registry` option's own rule and not the flag's: see the
+  section below.
+- **A path or a URL is never asked of a registry, so the flag is not read for the package
+  itself**, the rule a bad `npm_config_registry` already follows: it is not read where
+  nothing would use it. It is read where something does, and since SIG-1051 that includes
+  the dependency install of **any** source: a bad one is refused there, so for a path or a
+  URL its validity depends on whether the package has dependencies to install -- the one
+  place it is not read is a package with none, which is accepted and ignored.
 - **A value the flag was given is validated by the same function as the option**,
   and the message names `the registry option (--registry)` -- one label for both,
   since a code caller and a person at a prompt reach the same line, and a label per
@@ -1258,3 +1269,46 @@ are `registryFor()`'s, so the command has no second rule to keep in step.
 - **Completion and help need nothing**: both are generated from the command's
   options. The surface snapshot (`packages/cli/command-surface.json`) describes the
   toolchain and holds no `extensions` command, so there is nothing to refresh.
+
+### A registry the caller named reaches the dependency install, and one the environment holds does not (SIG-1051)
+
+`installExtension({ registry })`, and so `--registry`, is handed on to
+`installDependencies()`, which puts it in the package manager's **environment**:
+`npm_config_registry` and `pnpm_config_registry`, with a trailing slash, for a package
+from **any** source -- a tarball, a URL or a git repository can depend on a private
+package as well as an npm name can.
+
+- **Only an explicit one.** A registry from `npm_config_registry`, `NPM_CONFIG_REGISTRY`
+  or a `.npmrc` is the manager's to read already, so nothing is passed for it and the
+  manager's own ranking (scoped settings, `.npmrc` layers) is untouched. What an explicit
+  one changes is the manager's `registry`, which is the general setting: a **scope's** own
+  `npm_config_@scope:registry` still decides that scope's dependencies **in npm**, where
+  `registryFor()` ranks the option above it for the package itself. That is npm's rule
+  said inside the child and not ours to override. (A decision to confirm.) pnpm 12 and bun
+  were found, in review, not to read a scoped registry from the environment at all, so
+  for them the explicit registry reaches the scope's dependencies too, unless a `.npmrc`
+  names one.
+- **Both spellings, because they were measured.** npm 11 and bun 1.4 read
+  `npm_config_registry`; **pnpm 12 ignores it** and reads `pnpm_config_registry` (and
+  `--registry`), against a local server that logged what it was asked. The caller's `BUN_CONFIG_REGISTRY`, which bun reads and which beat
+  the explicit one when left in place (found in review), is removed too, and so are yarn's
+  `YARN_REGISTRY` and `YARN_NPM_REGISTRY_SERVER`. Yarn classic was not
+  installed and is not measured: the ticket's premise that all four read
+  `npm_config_registry` held for three. The ones the caller's environment already has
+  under either name, in any case, are removed first, so which of two spellings wins is
+  not left to a manager.
+- **The environment and not an argument**, which would have been the same
+  `--registry=` for each. A `.cmd` is run through `cmd.exe` with the arguments joined
+  into one string, and a registry is a user's: `&` and `;` are legal in a URL path and are
+  not inert there. An environment value is not parsed by a shell.
+- **It is read only when a manager is going to run**, so `--registry` on a source with no
+  dependencies to install is still accepted and ignored, as the section above says.
+  A bad one fails there with `registryFor()`'s message, before the manager is started.
+- **The value carries no credential**, being `registryFor()`'s output: https, no userinfo, no
+  query. What the manager adds is its own: a token from a `.npmrc` for the host it keys (npm,
+  pnpm), or from `NPM_CONFIG_TOKEN` in the environment, which bun sends to whatever registry
+  it was told (measured, in review) -- and that last one is as true of a registry the
+  environment names. A path is kept, so a token **in a path** is echoed in the manager's
+  error output, which is what the docs' 'keep a token out of it' is about.
+- Covered by `should tell the package manager the registry that was named` and its siblings in
+  `test/extensions/install/dependencies.test.ts`.

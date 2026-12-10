@@ -12,6 +12,7 @@ import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import { which } from '../../which.js';
 import type { Manifest } from './package.js';
+import { registryFor } from './registry.js';
 import type { ChildProcess } from 'node:child_process';
 import type { Dirent } from 'node:fs';
 import {
@@ -151,16 +152,20 @@ const DEPENDENCY_NAME = /^(?:@[^/\\]+\/)?[^/\\.][^/\\]*$/;
  *
  * `.npmrc`, a private registry and a proxy are the package manager's own to read,
  * which is a reason to use one: what comes out of this function is whatever
- * `npm install` would have done in that directory.
+ * `npm install` would have done in that directory -- with the one exception of
+ * `options.registry`, which is passed to it.
  *
  * While it runs, `options.progress` -- a stream, when it is a terminal -- shows a spinner,
  * which is stopped on every way out: the end, a failure, a timeout, and a signal.
  *
  * @param dir - The extracted package.
  * @param manifest - Its manifest.
- * @param options - `timeout` for each package manager run; `allowScripts` to run the
- *   dependencies' install scripts, after `onScripts` has been told which; `progress`, a
- *   stream a spinner may be drawn on, which draws nothing unless it is a terminal.
+ * @param options - `registry` is a registry the caller named, which the manager is told of
+ *   for both installs and is read as `registryFor()` reads the option; without one the
+ *   manager's own configuration decides. `timeout` for each package manager run;
+ *   `allowScripts` to run the dependencies' install scripts, after `onScripts` has been
+ *   told which; `progress`, a stream a spinner may be drawn on, which draws nothing unless
+ *   it is a terminal.
  * @returns Warnings for the caller to show, which is empty when there is nothing to say.
  * @throws A `CLIError` for a dependency whose name is not one, when no package
  *   manager is on `PATH`, when the only one is Yarn 2 or later, when one fails (with
@@ -177,6 +182,8 @@ export async function installDependencies(
     return [];
   }
 
+  // read here and not earlier: a registry that nothing is going to use is not one to refuse
+  const registry = options.registry === undefined ? undefined : registryFor('', options.registry);
   const manager = await findManager();
   const timeout = options.timeout ?? TIMEOUT;
 
@@ -192,7 +199,15 @@ export async function installDependencies(
       await assertClassicYarn(manager, dir, timeout, progress);
     }
 
-    await run(manager, manager.args, dir, timeout, "install the package's dependencies", progress);
+    await run(
+      manager,
+      manager.args,
+      dir,
+      timeout,
+      "install the package's dependencies",
+      progress,
+      registry
+    );
     verify(dir, names, manager.name);
 
     const found = scan(dir);
@@ -221,7 +236,8 @@ export async function installDependencies(
         dir,
         timeout,
         "run the dependencies' install scripts",
-        progress
+        progress,
+        registry
       )
     );
     // a script can leave anything behind, links included
@@ -291,6 +307,8 @@ function removeAddedModules(dir: string, shipped: ReadonlySet<string>): void {
 
 /** What `installDependencies()` may be told. */
 export interface DependencyOptions {
+  /** A registry the caller named, which the package manager is told of. */
+  readonly registry?: string | undefined;
   /** Run the dependencies' install scripts, which are otherwise never run. */
   readonly allowScripts?: boolean;
   /** Told, once, which packages' scripts are about to run, before any of them does. */
@@ -453,6 +471,39 @@ async function findManager(): Promise<Manager & { readonly path: string }> {
 }
 
 /**
+ * The environment a package manager runs in: this process's, and a registry in the
+ * two spellings that are read between them by npm, pnpm and bun.
+ *
+ * A registry **in the environment** and not on the command line, because the
+ * arguments are joined into one command line through `cmd.exe` for a `.cmd` and a
+ * registry is a user's string -- an `&` is legal in a URL path and is a second command
+ * there. Both spellings because pnpm 12 reads `pnpm_config_registry` and ignores
+ * `npm_config_registry` (measured), while npm and bun read the latter. The variables the
+ * caller's own environment already has for a registry -- those two, bun's and yarn's -- are removed first, in whatever case, since
+ * which of `npm_config_registry` and `NPM_CONFIG_REGISTRY` wins is npm's to say and the
+ * caller said where to look.
+ */
+function childEnv(registry?: string): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, NoDefaultCurrentDirectoryInExePath: '1' };
+
+  if (registry !== undefined) {
+    for (const key of Object.keys(env)) {
+      if (
+        /^(?:(?:npm|pnpm|bun)_config_registry|yarn_registry|yarn_npm_registry_server)$/i.test(key)
+      ) {
+        delete env[key];
+      }
+    }
+
+    // npm writes its own with a trailing slash, and a path is a prefix
+    env.npm_config_registry = `${registry}/`;
+    env.pnpm_config_registry = `${registry}/`;
+  }
+
+  return env;
+}
+
+/**
  * Refuses Yarn 2 and later, which is not the `yarn` this step's flags are for.
  *
  * It is asked its version rather than guessed from the name, in the package's
@@ -494,6 +545,7 @@ async function assertClassicYarn(
  * @param doing - What it is for, as a verb phrase the messages finish: "install the
  *   package's dependencies".
  * @param progress - The spinner, which is ended if a signal or `exit` ends the run.
+ * @param registry - A registry the caller named, put in the environment by `childEnv()`.
  * @returns Everything it printed that is still kept: the end of stdout and stderr.
  */
 async function run(
@@ -502,7 +554,8 @@ async function run(
   dir: string,
   timeout: number,
   doing: string,
-  progress?: Progress
+  progress?: Progress,
+  registry?: string
 ): Promise<string> {
   const { spawn } = await import('node:child_process');
 
@@ -540,7 +593,7 @@ async function run(
           {
             cwd: dir,
             detached: grouped,
-            env: { ...process.env, NoDefaultCurrentDirectoryInExePath: '1' },
+            env: childEnv(registry),
             shell: shell ? comspec() : false,
             stdio: ['ignore', 'pipe', 'pipe'],
             windowsHide: true,

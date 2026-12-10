@@ -181,7 +181,15 @@ describe('verifying a runtime against its own origin', () => {
   });
 
   describe('node', () => {
-    it('should extract and cache an archive that matches SHASUMS256.txt', async () => {
+    const COLD = { timeout: 30_000 };
+
+    // The first test of the file, and the one that pays for every spawn being cold
+    // (SIG-1069): it runs `tar` twice and `node --version` once, and on Windows it
+    // took 10.7 s on one run where the next test, doing the same three spawns, took
+    // 0.36 s, and 0.2 s on a run that was not slow. Slow rather than stuck, and there
+    // is nothing to share: the other tests are already the warm case. 30 s is about
+    // three times the worst measured.
+    it('should extract and cache an archive that matches SHASUMS256.txt', COLD, async () => {
       const bytes = archive('node', 'REAL');
       const calls = origin({ bytes, digest: sha256(bytes) });
 
