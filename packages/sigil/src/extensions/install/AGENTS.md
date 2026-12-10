@@ -630,14 +630,52 @@ scripts it will not run are something a caller has to be told; they arrive as
   detached child was `Ss` after `kill(-pid, 'SIGTSTP')` and `Ts` after `SIGSTOP`, and the test
   with `SIGTSTP` put back fails on the manager still running. A host that listens for
   `SIGTSTP` itself is left to it, as for the other signals: it may carry on, which a manager
-  stopped under it would never be told to do. A signal that ends the installer (`SIGTERM`, `SIGINT`, `SIGHUP`) is followed by a `SIGCONT` to the group: a shell's `kill %1` on a stopped job sends the signal and then `SIGCONT`, the group holds the signal until it is continued, and the installer re-raising it was gone before `resume` ran (found in review). Limits: two installs in one process each count the other's `SIGTSTP` listener as a host's, so neither stops anything and the process no longer stops either (the `SIGINT` handlers have the same shape); the timeout keeps counting while
-  everything is stopped, so a long enough stop is a timed-out install on `fg`; a stop that is
-  not a `SIGTSTP` (`kill -STOP` of the installer) is not forwarded; the spinner is paused and
-  is drawn again by the next step, not on resume; and a stopped installer that is then
-  killed with `SIGKILL` leaves a stopped group. `should stop the package manager and what it
+  stopped under it would never be told to do. A signal that ends the installer (`SIGTERM`, `SIGINT`, `SIGHUP`) is followed by a `SIGCONT` to the group: a shell's `kill %1` on a stopped job sends the signal and then `SIGCONT`, the group holds the signal until it is continued, and the installer re-raising it was gone before `resume` ran (found in review). Limits left: a stop that is not a `SIGTSTP` (`kill -STOP` of the installer) is not forwarded, and a stopped
+  installer that is then killed with `SIGKILL` leaves a stopped group. `should stop the package manager and what it
   started when the installer is stopped with Ctrl-Z, and continue them with it` reads all
   three states from `ps -o stat=`; it is sabotaged three ways (the `SIGTSTP` above, no
   `SIGCONT` forwarding, no listener) and each fails it.
+  **What Ctrl-Z still left out, and what SIG-1078 did about it.**
+  - **The timeout counts running time.** `run()` holds the clock while the installer is
+    stopped -- what is left is worked out from a monotonic clock and the timer is cleared --
+    and starts it again, with what was left, on `SIGCONT`. A stop longer than the whole timeout
+    is not a timed-out install on `fg`. A timeout that has already gone off is not held: what it
+    is waiting on is the group ending, and `SIGKILL` works on a stopped group. The 5 s and 10 s
+    that follow a timeout are wall-clock and are not held either.
+  - **The spinner is drawn again on `SIGCONT`.** `Progress.resume()` redraws what `pause()`
+    put away, and only that: a spinner that was never drawn, or was ended, stays as it was.
+  - **One set of listeners for the process, in `live.ts`.** Each install used to attach its
+    own, and each took the other's `SIGTSTP` listener for a host's -- so with two installs in
+    one process neither stopped anything and the process no longer stopped either, and the
+    `SIGINT`, `SIGTERM`, `SIGHUP` and `SIGQUIT` listeners had the same shape (the default was
+    never put back). Now `track()` registers an install in a set, the listeners are the
+    module's, one per signal however many installs run, and each is handed to every install,
+    so each signals its own group. A listener count above one is a host again. They are taken
+    off when the last install is untracked, and a signal that ends the process clears the set
+    before it re-raises, so an install that finishes in between does not put them back. Five
+    tests, each sabotaged (the clock not held, the clock not started again, no redraw, and a
+    second listener per extra install): the timeout and the two installs run a host of their
+    own from the **source**, through `module.registerHooks` mapping `.js` specifiers to `.ts`,
+    since the build does not export `installDependencies()` and the timeout cannot be given to
+    `installExtension()`; the spinner is the one test that runs what was built, because the
+    spinner component is TypeScript node cannot strip (it holds an `enum`).
+  - **Limits of the registry, recorded.** It is per module instance: two copies of the runtime
+    (see "Two copies of the runtime") that both install in one process each count the other's
+    listener as a host's, which is this ticket's bug again between copies; a `Symbol.for` key
+    on `globalThis` would close it and nobody has two copies installing at once. A Ctrl-Z
+    **after** a timeout has fired is not held, so a stop of 10 s or more makes the 5 s and
+    10 s timers due together on `fg`, and the install can be given up on with "something it
+    started did not end" over a group that was just killed -- it needs a manager that
+    ignores `SIGTERM` and a stop within 5 s of the timeout. The Windows path of `live.ts`
+    (no `SIGQUIT`, no `SIGTSTP` or `SIGCONT`, because `grouped` is never true there) is
+    read and not tested: every test of it is POSIX.
+  - **A bare `kill -STOP` of the installer is a documented limit, not a fix.** `SIGSTOP` cannot
+    be caught, so the installer is stopped with nothing run: its manager's group goes on, the
+    spinner is not put away, and the timeout runs through the stop. Detecting it afterwards
+    would mean a heartbeat that measures a gap in its own clock, which cannot tell a stop from
+    a blocked event loop, and a wrong guess pauses a clock that should have run. What does
+    happen is that `SIGCONT` still reaches the installer, which passes it on to a group that
+    was not stopped, which is harmless. A stop that was a `SIGTSTP` is the one that is handled.
 - **A manager that is a program, and a manager with no terminal (SIG-1063).** Three things
   the step above had no answer for, and what each one turned out to be.
   - **`SIGQUIT` is forwarded** like the other three, off Windows. `should end the package
@@ -742,13 +780,13 @@ scripts it will not run are something a caller has to be told; they arrive as
   the manager, because the manager's stdout and stderr are piped and tailed, not inherited:
   what it said is in the error if it failed and nowhere if it did not. **Stopped on every way
   out**: the `finally` of `installDependencies()` covers the end, a failure and a timeout;
-  `run()`'s signal and `exit` listeners call `end()` first, before they decide whether to
+  the signal listeners (`live.ts`, SIG-1078) and `run()`'s `exit` listener end the spinner first, before they decide whether to
   re-raise, and are attached whenever there is a spinner, group or not (on Windows a `^C`
   ends the process without asking anything to restore the cursor). `end()` is for good: a
   host that handled the signal and carried on does not get the spinner back. The terminal
   the spinner draws on is given a process that holds nothing, so that it attaches no
   listeners of its own: its restore ran on the same three signals, and which of two
-  listeners saw the signal first decided whether `run()`'s "does anybody else listen"
+  listeners saw the signal first decided whether the "does anybody else listen"
   count included it. Measured by the test that sends a real `SIGTERM` to a host whose
   stderr is a pipe with `isTTY` set: the last write is the cursor shown again. It was
   sabotaged by taking `end()` out of the signal listener, and builds `dist/` first like

@@ -15,7 +15,7 @@ import { bunPty } from '../../bun-pty.js';
 import { writeExecutable } from '../../executable.js';
 import { tempDir } from '../../temp.js';
 import { readRecords, sigilPkg, tgz, type Member } from './helpers.js';
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import {
   constants,
   copyFileSync,
@@ -82,7 +82,8 @@ if (process.argv[2] === '--version') { process.stdout.write((env.STUB_VERSION ??
 if (process.argv[2] === 'config') { if (env.STUB_CONFIG === 'fail') process.exit(2); process.stdout.write((env.STUB_CONFIG ?? 'undefined') + '\\n'); process.exit(0); }
 if (env.STUB_IGNORE_TERM) process.on('SIGTERM', () => {});
 if (env.STUB_PIDS) {
-  writeFileSync(join(env.STUB_PIDS, 'manager'), String(process.pid));
+  // one per directory, for installs that run at once
+  writeFileSync(join(env.STUB_PIDS, env.STUB_PID_BY_DIR ? require('node:path').basename(process.cwd()) : 'manager'), String(process.pid));
   // a child that holds the pipes, as a build a package manager started would
   if (env.STUB_CHILD) require('node:child_process').spawn(process.execPath, [env.STUB_CHILD], { stdio: ['ignore', 'inherit', 'inherit'] });
 }
@@ -871,6 +872,246 @@ describe('a package whose dependencies are not inside it', () => {
             process.kill(pid, 'SIGKILL');
           }
         }
+      }
+    },
+    60_000
+  );
+
+  /**
+   * A process of its own that runs `installDependencies()` from the **source**, since the build
+   * does not export it and a test of its timeout needs to give it one. Node reads TypeScript
+   * and not the `.js` specifiers the source writes, so they are mapped back. `dirs` are
+   * installed at once, each in a directory of that name, and each manager writes its pid under
+   * the name too.
+   */
+  async function hostInstallingFrom(
+    dirs: readonly string[],
+    options: string,
+    before = ''
+  ): Promise<{
+    ended: Promise<{ code: number | null; signal: NodeJS.Signals | null }>;
+    host: ChildProcess;
+    pids: number[];
+    said: () => string;
+  }> {
+    const pids = join(box, 'pids');
+    const script = join(box, 'install-source.mjs');
+    const source = pathToFileURL(
+      join(import.meta.dirname, '..', '..', '..', 'src', 'extensions', 'install', 'dependencies.ts')
+    ).href;
+
+    mkdirSync(pids);
+
+    for (const name of dirs) {
+      mkdirSync(join(box, name));
+      writeFileSync(join(box, name, 'package.json'), '{}');
+    }
+
+    writeFileSync(
+      script,
+      `${before}
+import { registerHooks } from 'node:module';
+registerHooks({
+  resolve(specifier, context, next) {
+    try {
+      return next(specifier, context);
+    } catch (error) {
+      if (specifier.endsWith('.js')) return next(specifier.slice(0, -3) + '.ts', context);
+      throw error;
+    }
+  },
+});
+const { installDependencies } = await import(${JSON.stringify(source)});
+const names = ${JSON.stringify(dirs)};
+try {
+  await Promise.all(names.map((name) => installDependencies(
+    ${JSON.stringify(box)} + '/' + name, { dependencies: { left: '1' } }, ${options})));
+  console.error('INSTALLED');
+} catch (error) {
+  console.error('FAILED ' + error.message);
+  process.exit(3);
+}
+`
+    );
+    onPath(
+      manager('npm', {
+        STUB_PID_BY_DIR: '1',
+        STUB_PIDS: pids,
+        STUB_WAIT: join(box, 'never'),
+      })
+    );
+
+    const host = spawn(process.execPath, [script], {
+      cwd: box,
+      env: process.env,
+      stdio: ['ignore', 'ignore', 'pipe'],
+    });
+    let said = '';
+    let gone: string | undefined;
+
+    host.stderr?.on('data', (chunk: Buffer) => {
+      said += chunk.toString();
+    });
+
+    const ended = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((done) => {
+      host.once('exit', (code, signal) => {
+        gone = `it exited (${code ?? signal}) ${said.trim().split('\n').at(-1) ?? ''}`;
+        done({ code, signal });
+      });
+    });
+
+    try {
+      const found: number[] = [];
+
+      for (const name of dirs) {
+        found.push(await pidOf(pids, name, () => gone));
+      }
+
+      return { ended, host, pids: found, said: () => said };
+    } catch (error) {
+      host.kill('SIGKILL');
+
+      throw error;
+    }
+  }
+
+  /** Ends whatever a host test left behind. */
+  function reap(host: ChildProcess, pids: readonly number[]): void {
+    host.kill('SIGCONT');
+    host.kill('SIGKILL');
+
+    for (const pid of pids) {
+      try {
+        process.kill(pid, 'SIGCONT');
+        process.kill(pid, 'SIGKILL');
+      } catch {
+        // gone between looking and signalling, which is what this is for
+      }
+    }
+  }
+
+  const later = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
+
+  it.skipIf(process.platform === 'win32')(
+    'should not count the time the installer is stopped against the timeout of the manager it stopped',
+    async () => {
+      // the manager is given its time to run, and a stop with Ctrl-Z that outlasts it is not
+      // an install that took too long: it was killed the moment it was continued (SIG-1078)
+      const timeout = 6000;
+      const { ended, host, pids, said } = await hostInstallingFrom(
+        ['one'],
+        `{ timeout: ${timeout} }`
+      );
+
+      try {
+        host.kill('SIGTSTP');
+
+        expect(await untilStopped(host.pid!, true), 'the installer is stopped').toBe(true);
+        expect(await untilStopped(pids[0]!, true), 'the manager is stopped').toBe(true);
+
+        // longer than the whole of it
+        await later(timeout + 500);
+        host.kill('SIGCONT');
+
+        expect(await untilStopped(host.pid!, false), 'the installer is running').toBe(true);
+        expect(await untilStopped(pids[0]!, false), 'the manager is running again').toBe(true);
+
+        await later(800);
+
+        expect(running(pids[0]!), 'the manager was killed on being continued').toBe(true);
+        expect(said()).not.toContain('FAILED');
+
+        // and it is still a timeout: what it had left is what it is given
+        const result = await ended;
+
+        expect(result.code).toBe(3);
+        expect(said()).toContain(`took longer than ${timeout / 1000} seconds`);
+      } finally {
+        reap(host, pids);
+      }
+    },
+    60_000
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'should draw the spinner again when the installer is continued',
+    async () => {
+      // stopped with Ctrl-Z the line is put away for the shell's prompt, and it was drawn
+      // again only by the next step: after `fg` there was nothing on it (SIG-1078)
+      // from what was built, since the spinner is not TypeScript node can strip; stderr is a
+      // pipe, and one with `isTTY` set is what the spinner takes for a terminal
+      const { host, pids, said } = await hostInstalling('process.stderr.isTTY = true;');
+
+      try {
+        for (let i = 0; i < 200 && !said().includes('Installing'); i++) {
+          await later(25);
+        }
+
+        host.kill('SIGTSTP');
+
+        expect(await untilStopped(host.pid!, true), 'the installer is stopped').toBe(true);
+
+        const mark = said().length;
+
+        host.kill('SIGCONT');
+
+        for (let i = 0; i < 200 && !said().slice(mark).includes('Installing'); i++) {
+          await later(25);
+        }
+
+        expect(said().slice(mark)).toContain('Installing');
+        expect(said().slice(mark)).toContain(HIDE_CURSOR);
+      } finally {
+        reap(host, pids);
+      }
+    },
+    60_000
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'should stop and continue every package manager running when two installs share a process',
+    async () => {
+      // each install used to count the other's `SIGTSTP` listener as a host's, so neither
+      // stopped anything, and the process stopped no more (SIG-1078)
+      const { host, pids } = await hostInstallingFrom(['one', 'two'], '{}');
+
+      try {
+        host.kill('SIGTSTP');
+
+        expect(await untilStopped(host.pid!, true), 'the installer is stopped').toBe(true);
+        expect(await untilStopped(pids[0]!, true), 'the first manager is stopped').toBe(true);
+        expect(await untilStopped(pids[1]!, true), 'the second manager is stopped').toBe(true);
+
+        host.kill('SIGCONT');
+
+        expect(await untilStopped(host.pid!, false), 'the installer is running').toBe(true);
+        expect(await untilStopped(pids[0]!, false), 'the first manager runs again').toBe(true);
+        expect(await untilStopped(pids[1]!, false), 'the second manager runs again').toBe(true);
+      } finally {
+        reap(host, pids);
+      }
+    },
+    60_000
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'should end every package manager running when two installs share a process and it is told to stop',
+    async () => {
+      // the other signals had the same shape: with two listeners the process was taken to have
+      // a host, and the default for the signal was never put back (SIG-1078)
+      const { ended, host, pids } = await hostInstallingFrom(['one', 'two'], '{}');
+
+      try {
+        host.kill('SIGTERM');
+
+        await expectGone(pids[0]!, 'the first manager');
+        await expectGone(pids[1]!, 'the second manager');
+
+        const result = await Promise.race([ended, later(10_000)]);
+
+        expect(result?.signal, 'the process died of the signal').toBe('SIGTERM');
+      } finally {
+        reap(host, pids);
       }
     },
     60_000
@@ -1810,6 +2051,42 @@ describe('progress while the dependencies install', () => {
     }
   );
 
+  it.skipIf(process.platform === 'win32')(
+    'should hold one listener for each signal however many installs are running, and none when the last has ended',
+    async () => {
+      // a listener for each install is how two of them took each other for a host (SIG-1078)
+      const count = (): number[] =>
+        (['SIGTSTP', 'SIGCONT', 'SIGINT', 'SIGTERM'] as const).map((signal) =>
+          process.listenerCount(signal)
+        );
+      const before = count();
+      const second = join(box, 'second');
+
+      mkdirSync(second);
+      writeFileSync(join(second, 'package.json'), '{"dependencies":{"left":"1"}}');
+      onPath(manager('npm', { STUB_WAIT: join(box, 'release') }));
+
+      const both = Promise.all(
+        [bare(), second].map((at) =>
+          installDependencies(at, { dependencies: { left: '1' } }, { timeout: 30_000 })
+        )
+      );
+
+      // both are past their spawn once each manager has written its record
+      for (let i = 0; i < 400 && runs().length < 2; i++) {
+        await new Promise((done) => setTimeout(done, 25));
+      }
+
+      expect(runs()).toHaveLength(2);
+      expect(count()).toEqual(before.map((n) => n + 1));
+
+      writeFileSync(join(box, 'release'), '');
+      await both;
+
+      expect(count()).toEqual(before);
+    }
+  );
+
   it('should leave nothing drawn over the line that names what is about to run', async () => {
     onPath(manager('npm', { STUB_DEP: JSON.stringify({ scripts: { postinstall: 'x' } }) }));
     const at = bare();
@@ -2355,7 +2632,14 @@ describe('the real bun', () => {
       });
 
       mkdirSync(bin);
-      copyFileSync(bun!, exe, constants.COPYFILE_FICLONE);
+      // by a child process on POSIX, so that this one never holds the copy open for writing: a
+      // fork from another worker in that window carries the descriptor into its child, and
+      // Linux then refuses to run the file (`spawn ETXTBSY`, SIG-482, seen here on CI)
+      if (process.platform === 'win32') {
+        copyFileSync(bun!, exe, constants.COPYFILE_FICLONE);
+      } else {
+        execFileSync('cp', [bun!, exe]);
+      }
       await new Promise<void>((listening) => server.listen(0, '127.0.0.1', listening));
 
       try {
