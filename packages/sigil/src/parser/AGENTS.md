@@ -3240,9 +3240,11 @@ written in a vitest file is vite's import. What it took on this side:
   not change. A message is prose and a `code` is a string a module can write, so neither
   could tell a module's own `CLIError` from this one; a set only `requireModule()` reaches
   can. What decides to add to it is Node's own `ERR_REQUIRE_ASYNC_MODULE` on what `require()`
-  threw, a string a module could also write onto an error of its own, which would then read
+  threw, a string a module could also write onto a plain `Error` of its own, which would then read
   as this report with its own error as the `cause`: deliberate forgery of a Node code, and
-  not what the brand is for. It lives in
+  not what the brand is for. A `CLIError` carrying the code is **not** taken for Node's (the
+  chunk refuses it), so the module's own report stays a crash; and membership in the set is
+  asked before `isCLIError()`, which reads a property of an app's object. It lives in
   `import-module.ts` and not in the chunk because the loader asks on every app's path, which
   cost the root entry 163 B (30,689 to 30,852 B as of this change) and raised its ceiling in
   `test/dist.test.ts` from 30 to 31 KiB.

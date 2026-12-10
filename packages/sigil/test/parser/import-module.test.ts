@@ -11,7 +11,7 @@ import { escapeControls } from '../../src/util/escape-controls.js';
 import { tempDir } from '../temp.js';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -356,7 +356,8 @@ describe('importModule in a single executable', () => {
     });
 
     expect(ran.code).toBe(1);
-    expect(ran.err).toContain(escapeControls(file));
+    // the path as the report spells it, which is the URL's round trip
+    expect(ran.err).toContain(escapeControls(fileURLToPath(pathToFileURL(file))));
     expect(ran.err).toMatch(/top-level `await`/u);
     expect(ran.err).not.toContain('Failed to load command module');
     // a report is one line and not a stack
@@ -367,14 +368,14 @@ describe('importModule in a single executable', () => {
     const dir = tempDir('sigil-import-module-sea-');
     const file = join(dir, 'commands', 'throws.mjs');
     // the module exists, and what evaluating it throws is a `CLIError` that says the same
-    // words as the real one with Node's own code and an `async-module` one: a module's own report is a
+    // words as the real one with Node's own code on it: a module's own report is a
     // crash in that module, which is what the wrap says
     write(file, 'export default {};\n');
     asSea(true, {
       'node:module': {
         createRequire: () => () => {
           throw new CLIError('a packaged binary cannot load a module that has a top-level await', {
-            code: 'async-module',
+            code: 'ERR_REQUIRE_ASYNC_MODULE',
           });
         },
       },

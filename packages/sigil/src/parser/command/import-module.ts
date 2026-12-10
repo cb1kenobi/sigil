@@ -68,7 +68,9 @@ export function markAsyncModuleError<T extends object>(err: T): T {
  * @returns Whether it is that error.
  */
 export function isAsyncModuleError(err: unknown): err is CLIError {
-  return isCLIError(err) && asyncModuleErrors.has(err);
+  // membership first: `isCLIError()` reads a property, and what an import failed with is
+  // an app's own object, whose getter has no business running for an ordinary failure
+  return typeof err === 'object' && err !== null && asyncModuleErrors.has(err) && isCLIError(err);
 }
 
 /** A replacement for `import()`, handed the module's `file:` URL. */
