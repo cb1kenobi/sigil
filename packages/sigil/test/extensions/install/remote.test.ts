@@ -1,6 +1,14 @@
 import { installExtension } from '../../../src/extensions/install/index.js';
 import { tempDir } from '../../temp.js';
-import { answer, readRecords, sigilPkg, sri, tgz, type Member } from './helpers.js';
+import {
+  answer,
+  readRecords,
+  sigilPkg,
+  sri,
+  tgz,
+  withoutNpmConfig,
+  type Member,
+} from './helpers.js';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -24,6 +32,7 @@ beforeEach(() => {
   dir = join(tempDir('sigil-ext-remote-'), 'extensions');
   asked = [];
   routes = new Map();
+  withoutNpmConfig();
 
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
     asked.push({
@@ -40,6 +49,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 /** What the registry says about one version of a package. */

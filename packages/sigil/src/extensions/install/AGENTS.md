@@ -143,13 +143,12 @@ declares as `ExtensionRecord` and reads with `installedExtensions()`. Nothing is
   records `unknown` when the package has no version, because the field is always
   a string.
 
-- **v1 installs only what needs no install step.** A package whose
-  `dependencies` are not already inside it (`node_modules/<name>/package.json`)
-  is refused with a message saying why; a built extension has none, since
-  `sigil build` bundles them in. Install scripts are never run, because nothing
-  is. Git sources (SIG-996) and dependencies (SIG-997) are follow-ups. A **link**
-  is not checked: it is used where it is, and a workspace package's dependencies
-  legitimately live in a parent's `node_modules`.
+- **Dependencies are installed by a package manager, and only when they are not
+  already there** (SIG-997, below). It used to refuse a package whose
+  `dependencies` were not inside it; that refusal is gone and `dependencies.ts`
+  replaced it. Install scripts are still never run. Git sources (SIG-996) are
+  their own follow-up. A **link** is not checked: it is used where it is, and a
+  workspace package's dependencies legitimately live in a parent's `node_modules`.
 
 - **The kind is the mount's answer, asked rather than decided again.**
   `package.ts`'s `kindOf()` calls `inspectExtension()` from
@@ -188,8 +187,8 @@ declares as `ExtensionRecord` and reads with `installedExtensions()`. Nothing is
   `^`, `~`, `x`, `*`, a leading `v`, `>= > <= < =`, whitespace for "and", `||` and a hyphen
   range, with npm's pre-release rule (only where the range wrote one on the same
   `major.minor.patch`) and the update check's `isNewer()` for ordering. Anything
-  else is "no version matches", not a guess. The registry is `registry.npmjs.org`:
-  `npm_config_registry` and scoped registries are not read in v1.
+  else is "no version matches", not a guess. Which registry is asked is
+  "Which npm registry an install asks" below.
 
 - **What a review round found, and what is deliberate in it.** An archive's
   `._*` members -- the AppleDouble files bsdtar writes beside anything with an
@@ -335,6 +334,119 @@ the other's sweep).
   mount nothing is installed under, and again inside it, because the answer may
   have changed while it waited.
 
+### Installing an extension's dependencies (SIG-997)
+
+`dependencies.ts`'s `installDependencies(dir, manifest)` is the one step between
+"the package is extracted and its manifest read" and "it is moved into the store",
+for every source that extracts one: a tarball, a URL, an npm package. It is a
+no-op when every entry of `dependencies` is already in `node_modules` -- a built
+sigil extension has none, and `bundleDependencies` ships them -- and otherwise runs
+a package manager. It returns the warnings for the caller to show, which is
+`Promise<readonly string[]>` rather than `Promise<void>` because the install
+scripts it will not run are something a caller has to be told; they arrive as
+`InstalledExtension.warnings`, and `extensions install` prints each on stderr.
+
+- **The manager is found with `which()`, in the order npm, pnpm, bun, yarn.** npm
+  first because it ships with Node. None on `PATH` is a `CLIError` that names npm
+  as the thing to install. A packaged binary has no npm of its own and `PATH` is
+  still what answers. It is run in the **extension's own directory**, so each
+  extension has its own `node_modules` and A's C 1.x never meets B's C 2.x.
+- **What it is asked** is the same things in each manager's spelling:
+  production dependencies, no install script (`--ignore-scripts`), no lockfile
+  written back, no peer dependencies (`--legacy-peer-deps`, `auto-install-peers=false`: a
+  peer is the host's to provide, and npm would install a second `@ttylabs/sigil`
+  beside an extension that peers on it -- measured: `--omit=peer` does **not** do
+  this, npm 11 still resolves them), and for pnpm `--ignore-workspace`, because the
+  extensions directory may sit inside a workspace and the install would go to its
+  root, and `--ignore-pnpmfile` and `manage-package-manager-versions=false`, and for bun
+  `--omit=peer` (accepted by bun 1.4.4; that it omits peers was not measured offline), because
+  a `.pnpmfile.cjs` is code pnpm runs on install whatever `--ignore-scripts` says
+  (found in review, by running it) and a `packageManager` field would have pnpm
+  fetch another pnpm. `yarn` is the classic CLI's spelling, which Berry rejects; its error is
+  shown as it came. The flags were each run against npm 11, pnpm 12 and bun 1.4
+  and nothing else.
+- **A `.npmrc`, `.pnpmfile.cjs` and `.mjs`, `.yarnrc`, `.yarnrc.yml`, `bunfig.toml` and
+  `pnpm-workspace.yaml` the package carries is deleted before it runs.** They are the publisher's
+  repository's and not the user's: a `registry` that sends the dependencies
+  elsewhere, a `yarnPath` that is a script the manager will run. The user's own
+  `.npmrc`, in their home directory and in the environment, is untouched. The
+  manifest is the package's own and is left as it is, which is the limit: its
+  `overrides`, `resolutions` and `workspaces` are read by the manager, and a
+  `packageManager` is read by a corepack shim. The child's environment sets
+  `NoDefaultCurrentDirectoryInExePath`, so that on Windows a shim's bare `node` is not
+  looked for in the package's directory first (not verified on Windows).
+- **Private registries and `.npmrc` are the manager's to read, which is a reason
+  to use one.** An install that needs a token for a scoped registry works because
+  `npm install` would have worked in that directory. SIG-1005's direct registry
+  fetch -- of the **package itself**, before this step -- reads the environment
+  only (`npm_config_registry` and scoped registries) and no `.npmrc` and no token, so
+  a private package cannot be installed by name and its **dependencies** can; the
+  two are different code reading different things, and unifying them is a follow-up
+  with the credential question SIG-1004 raised.
+- **Install scripts are never run, and the extension is told.** After the install
+  `node_modules` is read for a `preinstall`, `install` or `postinstall` script and
+  for a `binding.gyp` (which npm would build with `node-gyp` when there is no
+  `install` script, unless `"gypfile": false`), and the packages are named in one
+  warning saying the extension may not load. Named, not refused, because a package
+  often lists a script for a part its extension never loads (`esbuild` has one that
+  only verifies its binary); and not run, which is the whole of the safety. It reads
+  `node_modules` itself rather than asking the manager, so the answer is the same
+  whichever one ran, and it walks nested `node_modules` and pnpm's `.pnpm` store and
+  never follows a symbolic link, so a package is read once. A package with no name is
+  named by its path inside the package, never the scratch directory. bun's isolated
+  linker store (`.bun`) is not walked: the default layout is. **The scan is of what the manager
+  installed**: a package that already carries every dependency it names runs
+  nothing, so nothing is scanned and nothing is warned about, and its configuration
+  files are kept (nothing reads them). A warning names up to eight packages and
+  counts the rest.
+- **A link to somewhere outside the package, anywhere in `node_modules`, is
+  refused.** `file:../x` is a symbolic link to a path relative to where it was
+  installed, and the install is then **moved** into the store: the link would
+  dangle, and `present()` would not notice, since it asks whether the package is
+  there and not where. A link that stays inside -- all of pnpm's layout -- is fine,
+  so what is asked is where it ends (`realpath`), and a link to nothing is the
+  same answer. The names `dependencies` lists are asked first, for the clearer
+  message; then the whole tree is read once, with no limit on its size, without following a link, because a
+  manager links more than that (found in review): an `optionalDependencies` entry
+  written `file:/x`, an `overrides` entry, and npm's own `workspaces` linking a
+  directory a `../*` pattern matches. A `file:` **tarball** is copied
+  and is allowed, which is what the real-npm test uses.
+- **It runs in the scratch directory, before the mount's lock is taken.** The
+  dependencies are installed into `.partial-*`, where nothing is shared, after the
+  manifest, the kind, the mount name and the version have been checked -- so a bad
+  `--name` is refused before minutes are spent -- and before `withMountLock()`,
+  because the lock is for a rename and a record write (SIG-1007), and a waiter must
+  not wait on somebody else's package manager.
+  `should not hold the mount's lock while the package manager runs` parks the stub
+  and uninstalls the same mount meanwhile, and was sabotaged by moving the call
+  inside the lock. A failed install leaves nothing but the scratch directory, which
+  the `finally` removes.
+- **What is shown when it fails** is the end of what the manager printed (16 KiB),
+  each line escaped -- it is text from a registry -- with the scratch directory's
+  name taken out like every other refusal about a package, and "Nothing was
+  installed". Its output is not shown when it succeeds. It has ten minutes; a
+  process that is slower is stopped (through a shell, on Windows, `taskkill /T`, since
+  the child is `cmd.exe` and the manager its child; not verified there), with what it
+  had printed, **and waited for** before the install says so,
+  because the scratch directory is removed next and must not be written to (it is
+  given up on 10 s after the stop if a grandchild holds its pipes, and then that
+  grandchild is left running: a process group would end it, and is not done; the
+  message still says "was stopped"). One that cannot
+  be started says why. The mount is also asked once, unlocked, before the manager runs, so
+  a name held by another extension is refused before the minutes, and again under the lock.
+  On Windows a `.cmd` is started through a shell, with the path quoted and the
+  arguments the fixed ones above, because node will not start one without.
+- **A dependency name that is a path is refused before anything is run**, as
+  `assertComplete()` did: the names are keys of `dependencies` and become
+  directories under `node_modules`.
+- **Not done, and not an oversight:** progress while the manager runs (the install
+  is silent until it ends); `optionalDependencies` and `bundledDependencies`
+  are the manager's and are not checked by the no-op test, which asks about
+  `dependencies` alone; pinning the manager's version; running an install script
+  the user opts into (`--allow-scripts`).
+- **Decisions to confirm:** the return type above; peers are not installed;
+  project configuration files in the package are deleted; the order of managers.
+
 ### The download kernel, shared with `sigil package`
 
 `download.ts` is what `packages/cli/src/build/runtimes.ts` and the installer both
@@ -394,6 +506,86 @@ about; where it is, is the app's.
 - **`options: {}` on `uninstall` is not decoration.** A command declared with
   `command()` and no `options` infers its `argv` wide, so `argv.mount` is
   `unknown`; spelling the empty options out is what narrows it.
+
+### Which npm registry an install asks: the environment and an option, and nothing that authenticates (SIG-1005)
+
+`registry.ts`'s `registryFor(name, registry?, env?)` is the one place that decides,
+and `resolvePackage()` is handed the answer rather than reading anything itself.
+
+- **The order is the option, the scope, the general variable, npm's.** The
+  `registry` an install was given (`InstallOptions.registry`); then
+  `npm_config_@scope:registry` for a scoped package; then `npm_config_registry`
+  (or `NPM_CONFIG_REGISTRY`); then `https://registry.npmjs.org`. The option is
+  first and applies to **every** npm package, scoped or not, because a caller who
+  said exactly where has said where. That differs from npm, where a scoped
+  setting outranks `--registry` whatever layer it came from; an app's own code
+  being overruled by a variable in somebody's shell is the worse surprise of the
+  two. (A decision to confirm.) There is no `--registry` flag on the commands,
+  since the ticket asked for the API; the environment is how a person says it.
+- **The variable is read the way npm reads it.** The prefix is matched in either
+  case, an empty value is **unset** (which is npm's rule and this file's rule for
+  every environment variable), and the name after the prefix is lower-cased with
+  an underscore past the first character read as a dash -- so
+  `npm_config_@my_scope:registry` is the setting `@my-scope:registry`. Only the
+  variable goes through that, as in npm; the package's scope is looked up as
+  written, so that variable applies to `@my-scope/x` and **not** to `@my_scope/x`
+  (which cannot be set from the environment at all, which is npm's limit too).
+  A scope is never a prefix of another (`@acme` and `@acme-corp`). When `npm_config_registry` and
+  `NPM_CONFIG_REGISTRY` are both set the lower-case one wins, which is the one
+  npm itself writes. (npm's own reader keeps whichever `Object.entries` yields
+  last; a rule that does not depend on insertion order was preferred, and both
+  spellings being set is a mistake either way.) What launches the app decides what it has, and
+  it was measured rather than assumed: `npm run` (npm 11) exports the general
+  `registry` from a `.npmrc` as `npm_config_registry` but **never a scoped one**
+  (`@npmcli/config` drops any key that starts with `@`), and `pnpm run` (pnpm 12)
+  exports no registry at all. So the scoped variable is one somebody sets on
+  purpose. `@` and `:` are not legal in a POSIX shell variable name, so it is
+  written `env 'npm_config_@acme:registry=https://...' mycli ...` there (a plain
+  `VAR=x cmd` and `export` both fail), or set by the parent process that spawns
+  the app; the `registry` option is the way that needs no shell. That is a real
+  limit and the reason `--registry` is the first follow-up.
+- **A value is https, with no credentials, no query and no fragment, and is
+  never printed.** `http://` is refused for the reason `parseSource()` gives an
+  `http://` URL: the registry says what a tarball hashes to, so one read in the
+  clear verifies nothing. Userinfo is refused by SIG-1004's rule -- credentials
+  do not belong in a URL -- and the message names **where the value came from**
+  (`npm_config_registry`, `the registry option`) and never what it was, because
+  what is wrong with it may be a password and an error is printed, logged and
+  pasted. A path is kept (`https://host/artifactory/api/npm/npm`) and trailing
+  slashes are dropped, since `pnpm` exports the default with one. A bad value is
+  refused when an npm package is installed and **not** for a path or a URL, which
+  no registry is asked about, so a stale variable cannot break `install ./x`.
+- **A scope's variable for another scope is not this install's to read.** Only
+  the setting that applies is looked at, so a broken `npm_config_@other:registry`
+  does not refuse an install of `@acme/x`.
+- **`.npmrc` files and auth tokens are not read. Not done, and not an oversight.**
+  A token is a credential, and where one ends up -- the request header, the
+  record, a message, a redirect to another host -- is the question SIG-1004 asks
+  of a URL; it wants an answer of its own rather than one made up here. So a
+  registry that answers `401` or `403` is told, in the message, that credentials
+  are not read and that a downloaded file can be installed instead, which is
+  the thing that works. Follow-ups: a `--registry` flag on the commands, `.npmrc` (user, project and global, and the
+  `${VAR}` expansion in it), `//host/:_authToken`, and whether the record should
+  remember the registry an upgrade has to go back to -- it does not today: a
+  record keeps the spec and the integrity, and an install reads the environment
+  afresh.
+- **The tarball URL is whatever the packument says.** npm's own
+  `replace-registry-host` rewrites a `registry.npmjs.org` tarball URL to the
+  configured registry's host, for a mirror that returns the upstream addresses
+  unchanged; that is not done, so such a mirror's tarballs are fetched from npm
+  directly. The integrity is the registry's either way. A follow-up.
+- **An accepted registry is printed.** The refused value is never echoed, but an
+  accepted one is named in the messages that need it (a 404, a 401, "could not
+  reach"). Userinfo is refused, so what is left to leak is a token written into
+  the **path**, which is uncommon and which the same rule cannot catch.
+- **`new URL()`'s normalisation is accepted.** `https:host.test`, `https://0x7f.1`
+  and `..` segments are read as the URL parser reads them; https and a host are
+  enforced on the parsed result, which is the claim that matters.
+- **Tests start from no `npm_config_*` at all** (`withoutNpmConfig()` in the
+  helpers): a variable set in a shell, or exported by `npm`, would otherwise be
+  asked by a test that asserts the address of the default registry. The message for a registry that is not npm
+  names it (`The registry https://acme.test/npm has no package called x.`); the
+  default's wording is unchanged.
 
 ### What a spec may say, and the four forms that were read wrongly (SIG-1006)
 
