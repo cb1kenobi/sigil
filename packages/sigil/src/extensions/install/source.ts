@@ -152,7 +152,6 @@ const NPM_PREFIX = /^npm:/i;
  * written after a name (`name@github:user/repo`): the mount comes from the
  * package's own name, and `--name` is the way to another.
  *
- * @param text - What was typed.
  * Two things depend on what it is being read for. The words of a refusal: an install says
  * `Cannot install X: ...`, and a declaration says the reason alone, since the caller
  * (`locate()` in `manifest.ts`) names the value and what it was for. And the ends: whitespace
@@ -160,12 +159,13 @@ const NPM_PREFIX = /^npm:/i;
  * and kept at the end of a path in a declaration, where it is a file name that has one; a
  * control character at either end is refused in both.
  *
+ * @param text - What was typed.
  * @param options - `windows` reads a `file:` URL as a Windows platform would,
  *   which is the process's platform unless a test is asking about the other.
  *   `context` is what it is being read for, and is `install` unless a schema's declaration
  *   is the one asking.
  * @returns The source.
- * @throws A `CLIError` for something that is none of the three, naming why.
+ * @throws A `CLIError` for something that is none of the five kinds, naming why.
  */
 export function parseSource(
   text: string,
@@ -185,13 +185,13 @@ export function parseSource(
   if (
     !text ||
     (context === 'declaration' && local
-      ? /^\p{Cc}|\p{Cc}$/u.test(text)
+      ? /\p{Cc}$/u.test(text)
       : /^[\p{Cc}\s]|[\p{Cc}\s]$/u.test(text))
   ) {
     throw new CLIError(
       context === 'declaration'
         ? text
-          ? 'it has whitespace or a control character at one end (a path may end in a space, and never in a control character)'
+          ? 'it has whitespace or a control character at one end: only a path written with a leading ., /, \\, ~/ or a drive letter may end in whitespace, and none may end in a control character'
           : 'it is empty'
         : `"${escapeControls(redactUrl(text))}" is not something to install: name an npm package, an https URL, a .tgz file or a directory.`
     );
@@ -503,7 +503,13 @@ function parseGit(text: string, context: SourceContext): ParsedSource | undefine
         const reason =
           'after the host, `:` is a port and takes digits. Write git@host:owner/repo.git, or git+ssh://git@host/owner/repo.git';
 
-        throw refuse(context, 'Cannot install', escapeControls(shown()), `${reason}.`, reason);
+        throw refuse(
+          context,
+          'Cannot install',
+          escapeControls(shown()),
+          `${reason}.`,
+          'after the host, `:` is a port and takes digits'
+        );
       }
 
       break;
@@ -529,7 +535,7 @@ function parseGit(text: string, context: SourceContext): ParsedSource | undefine
         'Refusing',
         escapeControls(shown()),
         'only https is installed from, because a repository read over plain http can be rewritten on the way. Use git+https://, or git+ssh://.',
-        'only https is read, because a repository read over plain http can be rewritten on the way. Use git+https://, or git+ssh://'
+        'only https is read, because a repository read over plain http can be rewritten on the way'
       );
 
     default:

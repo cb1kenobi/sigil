@@ -3,6 +3,7 @@ import { routeNameProblem } from '../parser/command/routes.js';
 import type { ExtensionDeclaration } from '../types.js';
 import { byCodeUnit } from '../util/by-code-unit.js';
 import { errorMessage } from '../util/error-message.js';
+import { escapeControls } from '../util/escape-controls.js';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, resolve, win32 } from 'node:path';
 
@@ -28,7 +29,9 @@ export function isRootRelative(
   path: string,
   windows: boolean = process.platform === 'win32'
 ): boolean {
-  return windows && /^(?:[A-Za-z]:|[\\/])$/.test(win32.parse(path).root);
+  // two separators start a UNC name, which is as fully qualified as `isFullyQualified()` in
+  // `@ttylabs/cli`'s build says it is: the two answer one question from either side
+  return windows && !/^[\\/]{2}/.test(path) && /^(?:[A-Za-z]:|[\\/])$/.test(win32.parse(path).root);
 }
 
 /**
@@ -105,7 +108,7 @@ export function installedExtensions(dir: string): Record<string, ExtensionDeclar
 
     if (isRootRelative(it.path)) {
       log(
-        `Skipping ${file}: the path ${JSON.stringify(it.path)} is relative to a drive or to a root, which resolves differently depending on where the app is started`
+        `Skipping ${file}: the path ${escapeControls(JSON.stringify(it.path))} is relative to a drive or to a root, which resolves differently depending on where the app is started`
       );
       continue;
     }

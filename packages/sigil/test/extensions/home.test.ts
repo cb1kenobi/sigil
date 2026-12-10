@@ -55,7 +55,7 @@ describe('a declared ~', () => {
     const { inspectExtension } = await withHome(tree('home-user', { 'ext/tool.mjs': '' }));
 
     expect(() => inspectExtension('~someone/ext')).toThrow(
-      /neither a path nor a package name \(`~user` is a shell's way.*\./
+      /neither a path nor a package name \(`~user` is a shell's way.*npm:~name for a package called that\)\. A path is written \.\/name/
     );
   });
 

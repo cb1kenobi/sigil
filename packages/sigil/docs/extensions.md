@@ -153,9 +153,10 @@ reads what is on disk.
 
 The object form takes the same value: `{ path: '@acme/cli-auth', desc: 'Sign in' }` is a
 package name in a property called `path`, which is its older name and is kept so that one
-spelling of an entry stays one spelling. A value is read exactly as written, so a path may
-end in a space; a value that is not a path and has whitespace at either end, and any value
-with a control character at one, is refused.
+spelling of an entry stays one spelling. A value is read exactly as written, so a path that
+starts with `.`, `/`, `\`, `~/` or a drive letter may end in whitespace, which is part of its
+name (Windows drops a trailing space when it opens a file); any other value with whitespace
+at either end, and any value with a control character at one, is refused.
 
 The package is read like any directory: its `"sigil"` key, or its `bin`. It is found by
 looking at `node_modules` and not by `require.resolve()`, so a package whose `exports`

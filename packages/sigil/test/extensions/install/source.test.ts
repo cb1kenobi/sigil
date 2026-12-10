@@ -704,6 +704,12 @@ describe('parseSource()', () => {
       'foo.tgz@1',
       'a/b/c',
       '',
+      'git+ssh://-x/owner/repo.git',
+      'github:owner/..',
+      'file:./x',
+      'https://example.com/a b',
+      'git+https://example.com/a b',
+      'git+https://example.com\\x/repo',
     ])('should refuse %j either way, and in a declaration without saying install', (text) => {
       expect(() => parseSource(text), 'an install').toThrow(CLIError);
 

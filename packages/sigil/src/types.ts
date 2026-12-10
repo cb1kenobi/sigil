@@ -1056,8 +1056,9 @@ export type ExtensionKind = 'executable' | 'node' | 'sigil';
  *
  * The object's `path` holds either: `{ path: '@acme/cli-auth' }` is a package name in a field
  * with an older name, and there is no second property for it. A value is read exactly as written,
- * so a space at the end of a path is part of it; any other value with whitespace or a control
- * character at one end is refused.
+ * so a path written with a leading `.`, `/`, `\`, `~/` or a drive letter may end in whitespace, which is
+ * part of its name (Windows drops it); any other value with whitespace at one end, and any with a
+ * control character at one, is refused.
  *
  * It does not name the mount: **the key it is declared under does**, always. That is
  * the opposite of `commands`, where a key over a package registers the package's own

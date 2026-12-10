@@ -66,15 +66,19 @@ declares as `ExtensionRecord` and reads with `installedExtensions()`. Nothing is
   is `install` for what was typed after `extensions install` and `declaration` for
   a value of a schema's `extensions`, which `locate()` in `manifest.ts` asks. A
   value is the same kind in both and the same values are refused (a test reads
-  both contexts over every refusal in a list). What differs is, first, the
+  both contexts over the refusals in a list). What differs is, first, the
   words: an install says `Cannot install X: ...` and a declaration the reason
-  alone, with no value in it and nothing about installing, because its caller
+  alone, with no value in it and nothing about installing -- through `refuse()`; six sites
+  that never said "install" (a `file:` URL that is relative, the one that
+  `fileURLToPath()` refuses, a space or a backslash in an https URL or a git address,
+  and `.` as a repository) are one text for both -- because its caller
   (`The extension "X" is neither a path nor a package name (reason)`) has named the
   value and `extensions list` is where it is read. One `refuse()` carries both
   texts at each site, so the two cannot be edited apart from the throw they
   describe. Second, whitespace at either end: an install refuses it, as a stray
   space from a paste or a quoted argument; a declaration **keeps it at the end of
-  a path** (`'./x '` is the file with the space, which `resolve()` took before
+  a path** that starts as one (`.`, `/`, `\`, `~/`, a drive or a UNC name; "whitespace" is
+  JavaScript's `\s`, so NBSP and a line separator are kept as well as a space) (`'./x '` is the file with the space, which `resolve()` took before
   SIG-999, and a file name may end in a space everywhere but Windows) and refuses it
   anywhere else, where it is no name and no URL. `Cc` is never kept: a newline
   or a bell at either end of a path is nobody's file. The other answer, trimming

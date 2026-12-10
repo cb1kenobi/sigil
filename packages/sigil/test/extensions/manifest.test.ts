@@ -347,12 +347,19 @@ describe('a record path relative to a drive or to a root', () => {
     }
   );
 
-  it.each(['pkg', '1.0.0', '.\\pkg', '..\\x', 'C:\\pkg', 'C:/pkg', '\\\\server\\share\\pkg'])(
-    'should not be read as one on Windows when it is relative or fully absolute: %j',
-    (path) => {
-      expect(isRootRelative(path, true)).toBe(false);
-    }
-  );
+  it.each([
+    'pkg',
+    '1.0.0',
+    '.\\pkg',
+    '..\\x',
+    'C:\\pkg',
+    'C:/pkg',
+    '\\\\server\\share\\pkg',
+    '\\\\server',
+    '//pkg',
+  ])('should not be read as one on Windows when it is relative or fully absolute: %j', (path) => {
+    expect(isRootRelative(path, true)).toBe(false);
+  });
 
   it.each(['C:pkg', '\\pkg', '/pkg'])('should be an ordinary name anywhere else: %j', (path) => {
     expect(isRootRelative(path, false)).toBe(false);
