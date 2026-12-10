@@ -265,5 +265,8 @@ describe('a package name, found the way require() finds one', () => {
   it('should say why http:// and a git source are not read', () => {
     expect(refusal('http://example.com/ext.tgz').message).toContain('only https URLs');
     expect(refusal('git+https://github.com/acme/ext.git').message).toContain('git sources');
+    // `extensions install` reads these as a repository, and a mount still reads only what is on disk
+    expect(refusal('github:acme/ext').message).toContain('git sources');
+    expect(refusal('git@example.com:acme/ext.git').message).toContain('git sources');
   });
 });
