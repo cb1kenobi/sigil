@@ -172,9 +172,10 @@ becomes a directory or a file, for `readExtension()` and `inspectExtension()` al
   reader, zlib and the store off it. A `path` result is resolved against `baseDir` (the working
   directory when there is none) exactly as before; `~` is now expanded and a `file:` URL is
   read, which `resolve()` of either was never going to do.
-- **What the classifier refuses becomes an `ExtensionError`, with its own words.** `parseSource()`
-  throws a `CLIError` whose message is about installing, which is the wrong sentence to read
-  in `extensions list`. So a value that is neither a path nor a name (`extensions/shout.mjs`: a
+- **What the classifier refuses becomes an `ExtensionError`, with its own words.** `locate()`
+  asks `parseSource(declared, { context: 'declaration' })` (SIG-1024), whose refusals are the reason
+  alone: the same classifier said `Cannot install ...` in `extensions list`, the wrong sentence
+  to read there, and it is the context and not a copy that fixes it. So a value that is neither a path nor a name (`extensions/shout.mjs`: a
   slash in an unscoped name) is "neither a path nor a package name", saying a path is written
   `./name`, the `CLIError` kept as the cause; a URL is refused, since a mount reads what is on
   disk and installing is the installer's; and a name with a version (`pkg@1.0.0`) is refused,
@@ -204,21 +205,39 @@ becomes a directory or a file, for `readExtension()` and `inspectExtension()` al
   case-insensitive on Windows, where every name is. The classifier's own reason is carried in
   the "neither a path nor a package name" message, since `extensions list` shows the
   message and not the `cause`: it is what says `http://` and a git source are not read, and
-  that `file:./x` is not a path. A drive-relative or root-relative record path (`C:pkg`, `\pkg`)
-  in an `extension.json` is read as `resolve()` reads it, which is not where `join()` put it;
-  no installer writes one.
-- **Two limits, inherited from the classifier and left.** A value with whitespace at either
-  end is refused by `parseSource()` before it classifies, so a path written `'./x '` or an
-  absolute one that ends in a space is "neither a path nor a package name", where `resolve()`
-  took it before. And a name is matched by the file system as it is spelled, so `CLI-AUTH`
+  that `file:./x` is not a path.
+- **A record path relative to a drive or to a root is refused (SIG-1025).** `C:pkg` is
+  read by `resolve()` from the working directory _of drive C_ and `\pkg` from the current
+  drive's root, and the installer's `recordDir()` puts the first under `join()` and the second
+  where `isAbsolute()` says it is -- so a record holding one named a different directory to
+  each reader, and by where the app was started. No installer writes one; it is refused rather
+  than argued safe because the check is one line over a path nobody has a reason to write and
+  the answer to "why is it safe" was two readers disagreeing. `isRootRelative()` in
+  `installed.ts` is the one definition, asked by `installedExtensions()` (the record is skipped
+  and logged) and by `readRecordValue()` in the installer (`extensions list` says it is
+  unusable). Windows only: `C:pkg` and `\pkg` are file names anywhere else, so nothing is
+  refused there. Tested on every platform by naming the platform, as `asWindows()` does.
+- **Whitespace at the end of a declared path is part of it, and a bare `path` field holding a package
+  name is documented rather than renamed (SIG-1024).** `'./x '` and an absolute path ending in a space are
+  read as written, since `parseSource()` is asked as a declaration: the first version of this
+  entry listed refusing them as a limit inherited from the install's rule, and the install's rule
+  is about a paste, which a declaration is not. Whitespace at an end of anything else, and a
+  control character at an end of anything at all, is still refused. `{ path: '@acme/x' }` stays
+  `path`: an alias such as `package` would be a second spelling of one thing, every reader of a
+  declaration -- `normalizeDeclaration()`, `sigil build`'s static reader, the schema -- would take
+  both, and the cost of the odd name is a sentence in the type's docs and in `docs/extensions.md`,
+  which say it. Declined, and cheap to take back: an alias can be added beside `path` later without breaking it.
+- **One limit, inherited from the classifier and left.** A name is matched by the file system as it is spelled, so `CLI-AUTH`
   finds `cli-auth` on macOS and Windows and not on Linux, as `require()` does; the real path
   is what `realpathSync()` says and keeps the declared case, so the cycle guard does not see
-  those two spellings as one package. Neither was worth a second classifier.
+  those two spellings as one package. That was not worth a second classifier.
 - **`installedExtensions(dir)` resolves a relative `dir`.** It joined, and `join()` drops a
   leading `./`, so `installedExtensions('./store')` handed back `store/x/1.0.0`: a path
   before, and a refused one now. It is `resolve()`, so every record is absolute as the guide
-  says. `~` expansion in a declaration is the classifier's and is not pinned by a test here,
-  since `os.homedir()` is the platform's to answer.
+  says. `~` expansion in a declaration is the classifier's, and is pinned by
+  `test/extensions/home.test.ts` (SIG-1025), which gives `paths.ts` a home of its own the way
+  `paths.test.ts` does: `os.homedir()` is mocked before a fresh `manifest.ts` is imported, since
+  `home()` keeps its first answer.
 - **A bare word that used to be a relative path is now refused, and that is the change.**
   `'greeter'` beside a `greeter/` directory mounted it and now looks in `node_modules`;
   `'extensions/greeter'` is refused with the message above. Nothing in the repository wrote
