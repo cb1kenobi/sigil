@@ -167,8 +167,9 @@ becomes a directory or a file, for `readExtension()` and `inspectExtension()` al
   `parseSource()` from `install/source.ts`, so `extensions install <x>` and a hand-written
   `extensions` read one value one way, and a change to that rule -- SIG-1006 is changing it --
   moves both. `source.ts` imports `paths.ts`, `cli-error`, `escape-controls` and
-  `node:url` and nothing of the installer: it is the one file of `install/` the mount path may
-  import, and `install/index.ts`'s one-line `import()` wrappers are still what keep the tar
+  `node:url` and nothing of the installer: it is the one file of `install/` the mount path imports eagerly (`share.ts` reaches
+  `install/range.ts` too, behind a dynamic `import()` that only an extension with a shared form
+  and a peer range runs), and `install/index.ts`'s one-line `import()` wrappers are still what keep the tar
   reader, zlib and the store off it. A `path` result is resolved against `baseDir` (the working
   directory when there is none) exactly as before; `~` is now expanded and a `file:` URL is
   read, which `resolve()` of either was never going to do.
@@ -861,13 +862,17 @@ of it left as an import, and a host that can supply a compatible runtime bundles
   host's own `package.json` as its parent (so by the `exports` the host's package gives it);
   every other specifier and every other importer goes to the resolution that was there. The
   scope is the directory as written and as the file system resolves it (a module is named by
-  its real path, and `/var` is `/private/var` on a Mac before any link is involved), and the
-  importer is asked as given and as its link resolves. **A `node_modules` below the
+  its real path, and `/var` is `/private/var` on a Mac before any link is involved); the
+  loader names an importer by its real path, so it is asked as it comes. **A `node_modules` below the
   extension's directory is not the extension**: a dependency installed for it asks for the
   runtime as its own manifest says, and the build's plugin has no such exclusion, which is the
-  one place the two differ and costs the build nothing it did not already do. Scopes are only
-  ever added, and an extension that fell back keeps its directory in the set: the
-  self-contained form imports no runtime for the hook to answer.
+  one place the two differ and costs the build nothing it did not already do. The scope is the whole
+  package directory and not the shared form's own graph, because a file cannot be told apart by
+  what loaded it, so it also covers `extension.mjs`: **a shared form that fails to import takes
+  its directory back out** (`unshare()`), because a hand-written or unbuilt `extension.mjs`
+  that imports the runtime asks for its own copy, and giving it the host's -- the copy the shared
+  form just failed against -- would break the fallback where its own copy would have worked
+  (found in review; one case in `extension-shared-runtime.test.ts`).
 - **A shared form that fails to _import_ falls back; one that fails to _run_ does not.** A
   copy of the runtime without a subpath the form asked for is a link error, and a shared form
   that throws as it evaluates is the same to a host: `extension` is always there, so the
@@ -876,7 +881,11 @@ of it left as an import, and a host that can supply a compatible runtime bundles
   extension's own code, and running it twice because the first answer was unwelcome would be
   a second run of something with side effects. A bad result of that kind is the
   `ExtensionError` it always was. This is the "never breaks the app" rule applied to the form
-  and not a new mechanism.
+  and not a new mechanism. The import
+  is not undone: ESM caches a module's evaluation, so a chunk both forms import that throws as
+  the shared form evaluates it throws the same way for the fallback, and a top-level side effect
+  of the shared graph that ran before the throw has happened. Neither is reachable from a built
+  extension, whose runtime-free chunks behave the same in both forms.
 - **Limits.** The version read is the host's package's own, not the bundler's walk
   (`runtimeVersion()` in the build): they answer different questions -- which copy a build
   inlines, and which copy is running -- and share no code beyond reading a `version`. The nested
@@ -897,7 +906,8 @@ of it left as an import, and a host that can supply a compatible runtime bundles
   (`hostRuntime()`, `chooseShared()`). Sabotaged: the redirect (two cases), the scope check, the
   `node_modules` exclusion, the real path in the scope (three, on a Mac, because of `/var`), the
   fallback `try` (two), `satisfies()` (three), and `hostRuntime()` taking any package (the unit
-  case; the built-host case cannot see it, since the import fails and falls back anyway).
+  case; the built-host case cannot see it, since the import fails and falls back anyway), and
+  `unshare()` (the fallback keeps its own copy of the runtime).
 - **Pinned by** `test/extension-shared.test.ts` in `packages/cli` (the build, the one-runtime
   count, the fallbacks, the link and the warnings), `test/build/bundled-extensions.test.ts`
   (which form is chosen and the version read), the "shared form" cases in

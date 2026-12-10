@@ -25,6 +25,8 @@ const bun = spawnSync('bun', ['--version'], { stdio: 'ignore' }).status === 0;
 interface Report {
   form: string | undefined;
   outside: Record<string, string>;
+  /** What the self-contained form's own import of the runtime found, when it has one. */
+  own: string | undefined;
   same: boolean | undefined;
 }
 
@@ -35,6 +37,8 @@ interface Options {
   peer?: string | null;
   /** Whether the manifest names a shared form at all. */
   names?: boolean;
+  /** Gives the extension a copy of the runtime of its own, which `extension.mjs` imports. */
+  own?: boolean;
 }
 
 /**
@@ -46,6 +50,7 @@ interface Options {
  */
 function extension({
   names = true,
+  own = false,
   peer = `^${VERSION}`,
   shared = `import * as runtime from '@ttylabs/sigil';\nglobalThis.__form = 'shared';\nglobalThis.__runtime = runtime;\nexport default { desc: 'An extension', run() { console.log('ran ' + globalThis.__form); } };\n`,
 }: Options = {}): string {
@@ -64,9 +69,19 @@ function extension({
       },
     })
   );
+  if (own) {
+    const copy = join(dir, 'node_modules', '@ttylabs', 'sigil');
+    mkdirSync(copy, { recursive: true });
+    writeFileSync(
+      join(copy, 'package.json'),
+      JSON.stringify({ exports: './index.mjs', name: '@ttylabs/sigil', type: 'module' })
+    );
+    writeFileSync(join(copy, 'index.mjs'), `export const marker = 'the extension\u2019s own';\n`);
+  }
+
   writeFileSync(
     join(dir, 'dist', 'extension.mjs'),
-    `globalThis.__form = 'self';\nexport default { desc: 'An extension', run() { console.log('ran ' + globalThis.__form); } };\n`
+    `${own ? "import { marker } from '@ttylabs/sigil';\nglobalThis.__own = marker;\n" : ''}globalThis.__form = 'self';\nexport default { desc: 'An extension', run() { console.log('ran ' + globalThis.__form); } };\n`
   );
   writeFileSync(join(dir, 'dist', 'extension.shared.mjs'), shared);
   return dir;
@@ -172,6 +187,16 @@ describe('an extension mounted from disk', () => {
     expect({ code, stderr }).toStrictEqual({ code: 0, stderr: '' });
     expect(stdout).toContain('ran self');
     expect(report.form).toBe('self');
+  });
+
+  it('should leave a fallback its own copy of the runtime, not the host\u2019s', async () => {
+    const { code, report } = await mount(
+      extension({ own: true, shared: `throw new TypeError('not written for this runtime');\n` })
+    );
+
+    expect(code).toBe(0);
+    expect(report.form).toBe('self');
+    expect(report.own).toBe('the extension\u2019s own');
   });
 
   it('should fall back to the self-contained form when the shared one throws as it loads', async () => {

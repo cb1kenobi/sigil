@@ -230,13 +230,15 @@ function realPath(path: string): string {
 async function importFromDisk(info: ExtensionInfo): Promise<unknown> {
   if (info.shared !== undefined && info.peer !== undefined) {
     // a chunk of its own: an app whose extensions ship no shared form never loads it
-    const { sharedModule } = await import('./share.js');
+    const { sharedModule, unshare } = await import('./share.js');
     const shared = sharedModule(info);
 
     if (shared !== undefined) {
       try {
         return await importModule(pathToFileURL(shared).href);
       } catch (cause) {
+        // the self-contained form asks for the runtime as it always did
+        unshare(info.path);
         log(
           `The shared form of "${escapeControls(info.name)}" did not load, so its self-contained form does: ${errorMessage(cause)}`
         );

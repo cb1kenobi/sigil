@@ -105,9 +105,6 @@ const scopes = new Set<string>();
 /** Whether the hook has been registered, or found impossible. */
 let registered: boolean | undefined;
 
-/** The importers already asked about with their links followed. */
-const landed = new Map<string, string>();
-
 /** An importer as a path, or `undefined` for one that is not a file. */
 function pathOf(url: string | undefined): string | undefined {
   if (url === undefined || !url.startsWith('file:')) {
@@ -123,33 +120,18 @@ function pathOf(url: string | undefined): string | undefined {
 
 /** Whether a module is one of an extension's own files, and not a dependency installed in it. */
 function inScope(file: string): boolean {
-  const under = (candidate: string): boolean =>
-    [...scopes].some((root) => {
-      if (!isInside(root, candidate)) {
-        return false;
-      }
-
-      // what an extension installed for itself is not the extension: it asks for the
-      // runtime as its own manifest says
-      return !candidate.slice(root.length).split(sep).includes('node_modules');
-    });
-
-  if (under(file)) {
-    return true;
-  }
-
-  // the bundler's spelling of a path through a link is not always the file system's
-  let real = landed.get(file);
-  if (real === undefined) {
-    try {
-      real = realpathSync(file);
-    } catch {
-      real = file;
+  return [...scopes].some((root) => {
+    if (!isInside(root, file)) {
+      return false;
     }
-    landed.set(file, real);
-  }
 
-  return real !== file && under(real);
+    // what an extension installed for itself is not the extension: it asks for the runtime as
+    // its own manifest says. Any case, because Windows reads a directory name without one
+    return !file
+      .slice(root.length)
+      .split(sep)
+      .some((part) => part.toLowerCase() === 'node_modules');
+  });
 }
 
 /**
@@ -158,8 +140,10 @@ function inScope(file: string): boolean {
  * `module.registerHooks()` is synchronous and in-thread, so there is no loader thread to
  * start and nothing to wait for. It is **the one place the host's module resolution is
  * touched**, and it answers only a specifier that names the runtime, asked by a file inside
- * a directory an extension was shared from -- every other specifier, and every importer,
- * goes to the resolution that was there. Missing where there is no such function (Bun, which
+ * a directory an extension is being shared from, below any `node_modules` in it -- every other
+ * specifier, and every importer outside it, goes to the resolution that was there. Within the
+ * directory it is the **package**, not the shared form's own graph, that is answered for: a
+ * file cannot be told apart by what loaded it. Missing where there is no such function (Bun, which
  * has none today), and that is not a failure: the self-contained form loads instead.
  *
  * @param host - The runtime to resolve to.
@@ -229,15 +213,34 @@ export function sharedModule(
     return undefined;
   }
 
-  // as written and as the file system resolves it: a module is named by its real path,
-  // and an extension linked from somewhere else is under a link
-  const root = resolve(info.path);
-  scopes.add(root);
-  try {
-    scopes.add(realpathSync(root));
-  } catch {
-    // not there, and the import says so
+  for (const root of spellings(info.path)) {
+    scopes.add(root);
   }
 
   return shared;
+}
+
+/**
+ * Takes an extension's directory back out of what the hook answers for.
+ *
+ * For a shared form that did not load: the self-contained one that is loaded in its place
+ * asks for the runtime as it always did, and is not the host's to redirect.
+ *
+ * @param path - The extension's package directory, as it was given to {@link sharedModule}.
+ */
+export function unshare(path: string): void {
+  for (const root of spellings(path)) {
+    scopes.delete(root);
+  }
+}
+
+/** A directory as written and as the file system resolves it, which is how a module is named. */
+function spellings(path: string): string[] {
+  const root = resolve(path);
+  try {
+    return [...new Set([root, realpathSync(root)])];
+  } catch {
+    // not there, and the import says so
+    return [root];
+  }
 }

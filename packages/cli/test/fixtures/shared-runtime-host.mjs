@@ -37,6 +37,7 @@ for (const file of (process.env.OUTSIDE ?? '').split('\n').filter(Boolean)) {
 console.log(
   JSON.stringify({
     form: globalThis.__form,
+    own: globalThis.__own,
     outside,
     same: globalThis.__runtime === undefined ? undefined : globalThis.__runtime === runtime,
   })
