@@ -104,8 +104,8 @@ absolute path for each; [Letting users install extensions](installing-extensions
 that, except a sigil extension with a literal path, which is
 [bundled](#a-sigil-extension-with-a-literal-path-is-bundled).
 
-**`sigil check`, `sigil build` and `sigil package` warn about it.** They read the schema's `extensions`
-without running it, as they read `commands`, and say so for each entry whose path is
+**`sigil check`, `sigil build` and `sigil package` warn about it.** They read the schema's `extensions`,
+and those a command module declares, without running it, as they read `commands`, and say so for each entry whose path is
 written down and starts with `./` or `../` (or is `.` or `..`), as a string or as the
 `path` of an object, unless it is bundled (below):
 
@@ -122,7 +122,16 @@ a tool that really is run beside its extensions is right to use a relative path.
 ### A sigil extension with a literal path is bundled
 
 `sigil build` bundles one whose path is absolute or relative beside `baseDir:
-import.meta.dirname`. The rest, and `--bin`, mount when the app runs.
+import.meta.dirname`. The rest, and `--bin`, mount when the app runs. A bundled extension
+shares the app's runtime when it can: see [Sharing the host's runtime](#sharing-the-hosts-runtime).
+
+A command can declare `extensions` of its own, in its module or in a command written inline in
+that module, and the build reads those too. A relative path there means the directory the
+module is in, which is what it means from source, so it is bundled with no `baseDir` to say so.
+A command written inline in the schema's `commands` has its `extensions` left out of a built app,
+and `sigil build` says so; declare `extensions` in the command's module. A module that
+`load: () => import(...)` imports has no directory: a relative path there is resolved against
+the `baseDir` it sets, and bundled when that is `import.meta.dirname` or absolute.
 
 ### A package name
 
@@ -363,7 +372,7 @@ needed:
 ```console
 $ npm run build
 ...
-my-cli (src/index.ts): 1 command into dist/my-cli.mjs and dist/extension.mjs
+my-cli (src/index.ts): 1 command into dist/my-cli.mjs, dist/extension.mjs and dist/extension.shared.mjs
 ```
 
 What the module exports is the same plain object the app's schema always was: a
@@ -377,6 +386,20 @@ The build bundles what the module needs, the runtime included, so an extension
 is a directory and not a single file: `dist/extension.mjs` imports the chunks beside it
 in `dist/chunks/`, so what is published is the directory, and a host mounts the package
 that holds it.
+
+### Sharing the host's runtime
+
+`extension.mjs` carries its own copy of the runtime, so an app that bundles it holds two.
+`sigil new` also writes `"shared": "./dist/extension.shared.mjs"` beside the key, and a
+`peerDependencies` range for `@ttylabs/sigil`, and `sigil build` writes that second module: the
+same schema with the runtime left as an import. A host whose own runtime satisfies the range
+bundles it in place of `extension.mjs` and resolves that import to its own copy, so it holds
+one. Otherwise it bundles `extension.mjs`: a mismatch costs a second runtime and is never an
+error, and an extension with only `extension` works as before. The host's copy needs every
+subpath the extension imports, which the range is there to promise. One runtime
+also means one catalog: an extension mounted this way is translated by the host's catalog
+alone, as one run from source that shares the host's copy is. `sigil check` warns when
+`shared` names a file the build does not write or has no peer range.
 
 ### The description
 
@@ -404,6 +427,16 @@ keep it pointing at `./dist/extension.mjs` otherwise.
 itself and there is then no schema for a host to mount. Nor can an extension be
 CommonJS, since a mountable extension is an ES module. `sigil package` ignores the key.
 
+### Installing it from a git repository
+
+`extensions install github:you/my-cli` and `git+https://` install the repository **as
+committed**: nothing is built or run, so `dist/extension.mjs` and the `dist/chunks/`
+beside it have to be in it. A repository without the entry is refused with a sentence
+that says so; a chunk left out is not looked for, and fails when it is first imported. If the extension is meant to be installed from git, commit `dist/` --
+the `.gitignore` that `sigil new` writes lists it, so take that line out and rebuild
+before each tag -- or publish it to npm and install it from there. See
+[installing extensions](./installing-extensions.md#installing-from-git).
+
 ## What a mounted schema keeps, and what it drops
 
 A schema mounted as a command is a root program's declaration being used as somebody
@@ -414,7 +447,7 @@ a working app does not become unmountable for carrying a `version`.
   annotations (`readOnly`, `destructive`, `idempotent`), the command hooks, `baseDir`,
   and `formats`, scoped to the extension.
 - **Dropped:** `settings`, `version`, `updateCheck`, `topicSeparator`, `defaultLocale`,
-  `locales`, the `quiet`, `completion` and `schema` booleans, a `help` that is a boolean,
+  `locales` (from the mounted command; the extension's own runtime reads them, below), the `quiet`, `completion` and `schema` booleans, a `help` that is a boolean,
   `beforeParse` and `afterParse` (which fire from the schema of the run, so are the
   host's), and `alias`, `hidden` and `default`, which are the host's declaration's to say.
 
@@ -427,8 +460,21 @@ host's. A process-wide registry would be one two extensions could not both have 
 and the extension have two. They share what is the process's: one terminal, one
 `--quiet`, one exit code, and a `CLIError` an extension throws is reported as one by the
 host. They do not share an `Internal`, so an extension adds an option with
-`options.add(declaration)` and never one it built itself. Its strings stay English: its
-`__` has no catalog, and the host's catalog keys the host's sentences.
+`options.add(declaration)` and never one it built itself.
+
+**An extension's strings are translated by its own catalog**, picked by the host's locale.
+Declare `locales` on the extension's schema as an app does, and `sigil build` writes the
+call that loads the one the host asked for -- `SIGIL_LOCALE=de my-cli greeter` says
+it in German when the extension ships `de`, and `de_AT` reaches a `de` catalog as it does
+for the host. The host's catalog never translates the extension's sentences, nor the
+extension's the host's -- where the extension carries its own runtime, as `extension.mjs`
+does. A hand-written extension run from source that resolves the host's own copy of the
+package shares one runtime with it, and is translated by the host's catalog alone. The
+extension's own `defaultLocale` is ignored; the host's locale decides. An extension that exports a function (the built module does) is
+called with `{ copy, locale }`; one that writes its own module passes it to
+`loadMountedCatalog(context, locales)` from `@ttylabs/sigil/i18n`, and one that exports
+an object keeps its strings in English. The catalog is chosen each time the extension loads, so a
+locale an app sets after that does not reach it until the next parse.
 
 ## Packaged binaries
 
@@ -524,9 +570,11 @@ same process tries again -- every process starts afresh anyway -- and the app's 
 installed.
 
 The shell completion script does not import one either: it lists each mounted sigil app by
-name and description, which the declaration and the manifest already say, and offers nothing
-under it, so a broken one cannot break the script. Its name and description are still written
-into the script, so print it again after installing or removing one.
+name and description, which the declaration and the manifest already say, so a broken one cannot
+break the script. Below the name a tab runs your app, which loads the extension and answers for it
+-- its commands, options and values, at every level -- and one that cannot be loaded completes
+nothing. A node program or an executable offers nothing below its name. The name and description
+are still written into the script, so print it again after installing or removing one.
 
 ## Asking from code
 
