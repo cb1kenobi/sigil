@@ -2849,6 +2849,21 @@ with no VHS; the rest is recorded here.
   real wait on the first run and not on the second, so its script is `warm`: run once and
   thrown away, then recorded.
 
+  **The editor's file tree is the second, and it is asked of the process rather than of the app
+  (SIG-1056).** `directoryRoot()` reads each directory with `node:fs/promises`, so a listing lands
+  on the thread pool in real time while the virtual clock runs on regardless: the script's
+  1500 ms hold is a few milliseconds of real ones, and on a loaded machine `down, down, enter`
+  was pressed on a tree that had not heard back -- `expected Deploying on screen at 2020 ms`,
+  seen on macOS and on Ubuntu with Node 26, and opening `src/` later is a second read with the
+  same wait. Reproduced by keeping the thread pool busy before the app
+  starts (four `pbkdf2()` calls): 20 of 20 runs at once failed that way. The tree cannot be
+  asked, and the example is not edited to be testable, so `rec.waitsForDisk()` is a `waitsFor()`
+  over `process.getActiveResourcesInfo()`, which names an `FSReq*` while the pool has the request
+  and until its promise has settled -- the same hold, with the clock stopped, before every slice.
+  With the pool still busy the same 20 pass, and the recording is byte for byte what it was.
+  The editor is the only recording that reads a directory this way: the file manager and the
+  visualizer are over `MemoryFs`, and the git client waits on its own calls.
+
 - **Nothing in a recording belongs to the machine.** The test reads every file for the repository's
   path, the temp directory, the home directory, the host name and the user's name, and for any
   `sigil-recording` temp prefix. The file manager and the disk usage visualizer print a whole path
