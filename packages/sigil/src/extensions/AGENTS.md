@@ -792,8 +792,9 @@ build in three, and none of the decisions is the obvious one.
   `baseDirIn()` now (SIG-1043: `extensionsIn()` and `commandExtensionsIn()` take `windows`, and
   `test/build/schema-extensions-basedir.test.ts` asks both answers on every OS).
 - **A module the bundler imports from another drive or a UNC share is a `file:` URL (SIG-1043).**
-  `moduleSpecifier()` wrote `D:/ext/index.js` when `relative()` came back absolute, which is a URL
-  with the scheme `d:` to Node's loader and a thing nobody had checked a bundler reads. It writes
+  `moduleSpecifier()` wrote `D:/ext/index.js` when `relative()` came back absolute, which nobody
+  had checked a bundler reads (and is a URL with the scheme `d:` to Node's loader, which does not
+  read it: the generated entry is only the bundler's input, so the bundler is the one reader). It writes
   `file:///D:/ext/index.js`, or `file://host/share/ext/index.js`, through `pathToFileURL()` with
   `windows` set from the path functions it was given, which are a parameter so that the Windows
   answers are tested on every OS with `path.win32` (the cases are in

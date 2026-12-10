@@ -76,7 +76,7 @@ import { findSchema } from './schema-module.ts';
 import { walkTree, type ResolvedCommand } from './tree.ts';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { readFileSync } from 'node:fs';
-import { dirname, isAbsolute } from 'node:path';
+import { dirname, posix } from 'node:path';
 import type { Expression } from 'oxc-parser';
 
 /** One entry of a schema's `extensions` map. */
@@ -480,7 +480,8 @@ export function isFullyQualified(
   windows: boolean = process.platform === 'win32'
 ): boolean {
   if (!windows) {
-    return isAbsolute(path);
+    // the POSIX rule, whatever this host is, so `false` means the same on every machine
+    return posix.isAbsolute(path);
   }
   return /^(?:[A-Za-z]:[\\/]|[\\/]{2})/u.test(path);
 }

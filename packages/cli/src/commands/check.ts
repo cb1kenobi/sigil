@@ -68,7 +68,7 @@ const check: AnyCommand = command({
   idempotent: true,
   options: {
     '--bin [file]': {
-      desc: 'Check the app as `sigil build --bin` would build it, with an executable of your own',
+      desc: 'Check the app as sigil build --bin would build it, with an executable of your own',
     },
     '--commands [dir]': {
       desc: "The app's command directory, when its entry does not say",

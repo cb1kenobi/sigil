@@ -880,8 +880,11 @@ function printEntries(
  * It is outside the app as often as not, so `relative()` may answer with something
  * that is not relative at all -- another drive, or a UNC share -- and a path cannot be
  * written relative to the entry. A `file:` URL names such a module wherever the entry is
- * (`file:///D:/ext/index.js`, `file://host/share/ext/index.js`), and is what the bundler
- * and Node's own loader both read; `D:/ext/index.js` is a scheme to the second (SIG-1043).
+ * (`file:///D:/ext/index.js`, `file://host/share/ext/index.js`), and percent-escapes what a
+ * URL has to. The bundler is the only reader of this specifier -- the entry is its input --
+ * and it resolves a `file:` URL to the same module as the path (measured on POSIX; the
+ * Windows forms are unverified). A drive path would be a scheme to Node's own loader
+ * (SIG-1043).
  *
  * @param from - The directory the generated module sits in.
  * @param module - The module, absolute.

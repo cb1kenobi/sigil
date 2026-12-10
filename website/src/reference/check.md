@@ -26,7 +26,7 @@ Read-only: it changes nothing. Idempotent: running it again with the same input 
 
 | Option | Type | Description |
 | --- | --- | --- |
-| `--bin [file]` | `string` | Check the app as \`sigil build --bin\` would build it, with an executable of your own |
+| `--bin [file]` | `string` | Check the app as sigil build --bin would build it, with an executable of your own |
 | `--commands [dir]` | `string` | The app's command directory, when its entry does not say |
 | `--entry [file]` | `string` | The module declaring the app's schema, when the conventions find the wrong one |
 | `--tree` | `bool` | Print the command tree as it resolved |

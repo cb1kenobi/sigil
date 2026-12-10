@@ -94,7 +94,9 @@ checks translations and templates, looks at the `dev` runner, and reads
 `sigil.json` (or `sigil.jsonc`). `--tree` prints the tree it resolved, to
 stdout; diagnostics go to stderr. `--bin <file>` checks the app as
 `sigil build --bin` would build it, with an executable of your own: nothing is
-bundled, and what `build --bin` refuses, `check --bin` refuses too.
+bundled, and `check --bin` refuses the combinations `build --bin` refuses
+(a commands directory, the `sigil.extension` key). It does not read the file,
+so a missing one is found by the build.
 
 The config is read in full, whichever command will use each section, through
 the reader `build` uses: a bad value, a section that is not an object, an
