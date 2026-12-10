@@ -320,8 +320,8 @@ describe('the scaffold', () => {
  * the CLI's source and scaffolds into a temporary directory, which is 0.7 s on
  * an idle runner and took 11.7 s on a Windows one under load (SIG-1085) -- the
  * same test 710 ms and 1,521 ms on the other two Windows jobs of that run. What
- * they answer is what the scaffold
- * wrote, which a slow runner does not change. It bounds how slow a case may be
+ * they answer is what the scaffold wrote, which a slow runner does not change.
+ * It bounds how slow a case may be
  * and nothing more: `spawnSync()` blocks the worker, so vitest cannot fire the
  * timer until the child has exited and a hung child still hangs the file. It is
  * the 60 s the other files that spawn this package's CLI give a case
