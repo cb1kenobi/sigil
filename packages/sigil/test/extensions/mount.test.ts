@@ -751,20 +751,174 @@ describe('an extension that fails when argv names it', () => {
 });
 
 describe('a packaged binary', () => {
-  it('should say it cannot mount a sigil app, when argv names one', async () => {
+  // `compiled: true` is what a refusal would read, so this fails if one comes back; the loading
+  // itself is proved in a built binary by `packages/cli/test/extension-bundled.test.ts`
+  it('should not refuse a sigil app it found when it ran, which a packaged binary once did', async () => {
     const dir = sigilPackage('packaged', {});
     vi.stubGlobal('__SIGIL_UPDATE_CHECK__', JSON.stringify({ compiled: true }));
 
     try {
-      const { thrown } = await ran(host({ deploy: dir }), ['deploy']);
+      // refused here until SIG-998: there was "no module loader for a file outside the
+      // binary", and `importModule()` is the loader that now has one
+      const { thrown } = await ran(host({ deploy: dir }), ['deploy', 'hello']);
 
-      expect(isCLIError(thrown)).toBe(true);
-      expect((thrown as Error).message).toMatch(/packaged binary cannot mount one/u);
+      expect(thrown).toBeUndefined();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe('a bundled sigil app', () => {
+  /** The declaration `sigil build` writes: the path as declared, and the symbol beside it. */
+  function bundled(options: {
+    desc?: string;
+    load: () => Promise<unknown>;
+    path?: string;
+    declared?: Record<string, unknown>;
+    id?: string;
+  }): Record<PropertyKey, unknown> {
+    return {
+      path: options.path ?? '/nowhere/on/this/machine',
+      ...options.declared,
+      [Symbol.for('@ttylabs/sigil.bundledExtension')]: {
+        desc: options.desc,
+        id: options.id ?? 'a1b2c3',
+        load: options.load,
+      },
+    };
+  }
+
+  it('should mount from what the build wrote, with nothing on disk to read', async () => {
+    const runs = key();
+    const declaration = bundled({
+      desc: 'Deploy things',
+      load: async () => ({
+        default: {
+          commands: {
+            up: { run: () => (globalThis as never as Record<string, unknown[]>)[runs]!.push('up') },
+          },
+        },
+      }),
+    });
+    (globalThis as never as Record<string, unknown[]>)[runs] = [];
+
+    const { out } = await ran(host({ deploy: declaration as never }), ['--help']);
+    expect(out).toMatch(/^ {2}deploy +Deploy things$/mu);
+
+    const state = await parse({
+      argv: ['deploy', 'up'],
+      schema: host({ deploy: declaration as never }),
+    });
+    await state.cmd!.run!(state);
+
+    expect(state.cmd?.name).toBe('up');
+    expect(recorded(runs)).toStrictEqual(['up']);
+  });
+
+  it('should be mounted in a packaged binary, from the chunk the build made of it', async () => {
+    const imports = key();
+    const declaration = bundled({
+      load: async () => {
+        ((globalThis as never as Record<string, unknown[]>)[imports] ??= []).push('imported');
+        return { default: { commands: { up: { run() {} } } } };
+      },
+    });
+    vi.stubGlobal('__SIGIL_UPDATE_CHECK__', JSON.stringify({ compiled: true }));
+
+    try {
+      const state = await parse({
+        argv: ['deploy', 'up'],
+        schema: host({ deploy: declaration as never }),
+      });
+      expect(state.cmd?.name).toBe('up');
     } finally {
       vi.unstubAllGlobals();
     }
 
-    expect((await ran(host({ deploy: dir }), ['deploy', 'hello'])).thrown).toBeUndefined();
+    expect(recorded(imports)).toStrictEqual(['imported']);
+  });
+
+  it('should not import the module to list it', async () => {
+    const imports = key();
+    const declaration = bundled({
+      desc: 'Deploy things',
+      load: async () => {
+        ((globalThis as never as Record<string, unknown[]>)[imports] ??= []).push('imported');
+        return { default: {} };
+      },
+    });
+
+    await ran(host({ deploy: declaration as never }), ['--help']);
+
+    expect(recorded(imports)).toStrictEqual([]);
+  });
+
+  it('should keep what the host declared: its `desc`, its alias and `hidden`', async () => {
+    const declaration = bundled({
+      declared: { alias: ['d'], desc: 'The host says so', hidden: true },
+      desc: 'The manifest says so',
+      load: async () => ({ default: { commands: { up: { run() {} } } } }),
+    });
+
+    const built = await root(host({ deploy: declaration as never }));
+    const command = built[Internal].commands.get('deploy');
+
+    expect([...command![Internal].aliases]).toStrictEqual(['d']);
+    expect(command?.desc).toBe('The host says so');
+    expect(command?.hidden).toBe(true);
+  });
+
+  it('should say which extension it is and what failed when the bundled module throws', async () => {
+    const declaration = bundled({
+      load: async () => {
+        throw new Error('chunk is gone');
+      },
+    });
+
+    const { thrown } = await ran(host({ deploy: declaration as never }), ['deploy']);
+
+    expect(isCLIError(thrown)).toBe(true);
+    expect((thrown as Error).message).toMatch(/The "deploy" extension could not be loaded/u);
+    expect((thrown as Error).message).toMatch(/chunk is gone/u);
+  });
+});
+
+describe('a bundled sigil app that mounts a bundled one', () => {
+  /** A bundled declaration at `'./ext'` whose module's schema mounts `inner`. */
+  function nested(ids: { inner: string; outer: string }): Record<PropertyKey, unknown> {
+    const mark = Symbol.for('@ttylabs/sigil.bundledExtension');
+    const inner = {
+      path: './ext',
+      [mark]: { id: ids.inner, load: async () => ({ default: { commands: { y: { run() {} } } } }) },
+    };
+    return {
+      path: './ext',
+      [mark]: {
+        id: ids.outer,
+        load: async () => ({ default: { commands: { x: { run() {} } }, extensions: { inner } } }),
+      },
+    };
+  }
+
+  it('should refuse the one it is, by what the build called it', async () => {
+    const state = await parse({
+      argv: ['ext'],
+      schema: host({ ext: nested({ inner: 'same', outer: 'same' }) as never }),
+    });
+
+    expect(skippedExtensions(state)).toHaveLength(1);
+    expect(skippedExtensions(state)[0]!.reason).toMatch(/mounts itself/u);
+  });
+
+  it('should mount a different one declared at the same path, since a path is not what it is', async () => {
+    const state = await parse({
+      argv: ['ext'],
+      schema: host({ ext: nested({ inner: 'other', outer: 'same' }) as never }),
+    });
+
+    expect(skippedExtensions(state)).toHaveLength(0);
+    expect(state.cmd?.[Internal].commands.get('inner')).toBeDefined();
   });
 });
 

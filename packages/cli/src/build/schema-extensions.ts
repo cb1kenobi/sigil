@@ -57,6 +57,7 @@ import { locate, parseModule, type ParsedModule } from './parse-module.ts';
 import { schemaModule } from './schema-module.ts';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { readFileSync } from 'node:fs';
+import { dirname, isAbsolute } from 'node:path';
 import type { Expression } from 'oxc-parser';
 
 /** One entry of a schema's `extensions` map. */
@@ -84,6 +85,14 @@ export interface SchemaExtension {
 
 /** What a schema's `extensions` says. */
 export interface SchemaExtensions {
+  /**
+   * The directory a relative path in `extensions` resolves against, when the source
+   * says what it is: `baseDir: import.meta.dirname`, which is the directory the
+   * schema's module is in, or an absolute string. Absent when the schema sets none (a
+   * relative path is then the working directory's, which a build cannot know), and when
+   * what it sets is anything else or may have been replaced by a spread.
+   */
+  readonly baseDir?: string;
   /**
    * `false` when a spread of something that is not a literal, or a key computed by
    * an expression, may add entries that are not listed -- as `...installedExtensions(dir)`
@@ -206,7 +215,72 @@ export function extensionsIn(
     entries.push(entryOf(parsed, members, key, lacks));
   }
 
-  return { complete, entries, file };
+  const baseDir = baseDirIn(parsed, found.object, lacks);
+  return { ...(baseDir !== undefined && { baseDir }), complete, entries, file };
+}
+
+/**
+ * The directory the schema says its relative paths resolve against, when it says so
+ * in a way that can be read.
+ *
+ * `import.meta.dirname` is the directory of the module it is written in, and an
+ * absolute string literal is itself. Anything else -- a call, a name, a relative
+ * string, a `baseDir` a later spread may have replaced -- is not known, and a build
+ * that guessed would resolve a path to a directory the app never meant.
+ *
+ * @param parsed - The module.
+ * @param schema - The schema's object literal.
+ * @param lacks - Whether a name visibly holds no key.
+ * @returns The directory, or `undefined`.
+ */
+function baseDirIn(
+  parsed: ParsedModule,
+  schema: Parameters<typeof flatten>[0],
+  lacks: ReturnType<typeof lacksResolver>
+): string | undefined {
+  const field = fieldOf(flatten(schema, sealedResolver(parsed)), 'baseDir', lacks);
+  if (field.kind !== 'written') {
+    return undefined;
+  }
+
+  const value = unwrapShallow(field.node);
+  if (
+    value.type === 'MemberExpression' &&
+    !value.computed &&
+    value.object.type === 'MetaProperty' &&
+    value.object.meta.name === 'import' &&
+    value.object.property.name === 'meta' &&
+    value.property.type === 'Identifier' &&
+    value.property.name === 'dirname'
+  ) {
+    return dirname(parsed.file);
+  }
+
+  const text = literalString(value);
+  return text !== undefined && isFullyQualified(text) ? text : undefined;
+}
+
+/**
+ * Whether a path names one place wherever the process is standing.
+ *
+ * An absolute path does, except on Windows, where `/opt/ext` is rooted and **has no
+ * drive**: it is on whichever drive the working directory is on, and `resolve(base, '/x')`
+ * takes the base's. A build on `C:` and an app on `D:` would read two different
+ * directories, so such a path is not known and is not bundled. One with a drive letter, or
+ * a UNC name, is.
+ *
+ * @param path - The path as written.
+ * @param windows - Whether to apply the Windows rule; this platform's by default.
+ * @returns Whether it is.
+ */
+export function isFullyQualified(
+  path: string,
+  windows: boolean = process.platform === 'win32'
+): boolean {
+  if (!windows) {
+    return isAbsolute(path);
+  }
+  return /^(?:[A-Za-z]:[\\/]|[\\/]{2})/u.test(path);
 }
 
 /**
@@ -339,14 +413,26 @@ function entryOf(
  * import.meta.dirname` the directory a built app resolves against is
  * `dist/chunks/`, and without one it is wherever the person is standing.
  *
+ * What the build **does** bundle is not reported (SIG-1012): a sigil extension with a
+ * relative path and a `baseDir` the source states is resolved when the app is built, so
+ * it means what it meant from source. `settled` names those, and the ones the build
+ * tried and said something more specific about.
+ *
  * A warning rather than an error: the app may be one that really is run beside its
  * extensions (a tool that mounts the ones in the project it is run in), and a
  * computed path is never reported -- the author has said they compute it.
  *
  * @param app - The app.
+ * @param settled - The keys of the entries the build bundles, or has reported on.
+ * @param ownBin - Whether the app's own executable is being built (`--bin`), which writes
+ *   no entry to bundle into: nothing is bundled and the message says so.
  * @returns One warning per relative entry, in source order.
  */
-export function checkRelativeExtensions(app: DiscoveredApp): Diagnostic[] {
+export function checkRelativeExtensions(
+  app: DiscoveredApp,
+  settled: ReadonlySet<string> = new Set(),
+  ownBin: boolean = false
+): Diagnostic[] {
   const found = readSchemaExtensions(app);
   if (!found) {
     return [];
@@ -355,7 +441,7 @@ export function checkRelativeExtensions(app: DiscoveredApp): Diagnostic[] {
   const diagnostics: Diagnostic[] = [];
   for (const entry of found.entries) {
     const path = typeof entry.value === 'string' ? entry.value : entry.value?.path;
-    if (path === undefined || !isRelativeExtensionPath(path)) {
+    if (path === undefined || !isRelativeExtensionPath(path) || settled.has(entry.key)) {
       continue;
     }
 
@@ -369,9 +455,14 @@ export function checkRelativeExtensions(app: DiscoveredApp): Diagnostic[] {
         '`baseDir`, or the working directory when there is none -- and sigil build copies ' +
         'nothing into dist/. With `baseDir: import.meta.dirname` the directory it is resolved ' +
         'against is `dist/chunks/` once built, so a path that works from source is reported as ' +
-        'not found. Use `installedExtensions(dir)`, an absolute path, a path the app computes ' +
-        '(`resolve()` against the working directory, say), or bundle it into the build, which ' +
-        'it does not do yet',
+        'not found. Use `installedExtensions(dir)`, an absolute path, or a path the app computes ' +
+        '(`resolve()` against the working directory, say). ' +
+        (ownBin
+          ? "Nothing is bundled under `--bin`: the app's own executable calls `main()` with its own schema"
+          : 'A sigil extension is not affected when the schema sets `baseDir: import.meta.dirname`: ' +
+            'the build bundles it into the app, and a path with no `baseDir` the build can read is ' +
+            "the working directory's and is not bundled. A Node program or an executable is run from " +
+            'disk and is never bundled'),
       severity: 'warning',
     });
   }

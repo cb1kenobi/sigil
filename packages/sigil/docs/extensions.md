@@ -101,13 +101,13 @@ for a tool that mounts the extensions of the project it is run in and is the sam
 from source and built. An app installed once for a user keeps its extensions somewhere
 that belongs to it, and reads them with `installedExtensions(dir)`, which holds an
 absolute path for each; [Letting users install extensions](installing-extensions.md) is
-that. Bundling an extension declared with a literal path into the build is not done yet
-(SIG-1012).
+that, except a sigil extension with a literal path, which is
+[bundled](#a-sigil-extension-with-a-literal-path-is-bundled).
 
 **`sigil check`, `sigil build` and `sigil package` warn about it.** They read the schema's `extensions`
 without running it, as they read `commands`, and say so for each entry whose path is
 written down and starts with `./` or `../` (or is `.` or `..`), as a string or as the
-`path` of an object:
+`path` of an object, unless it is bundled (below):
 
 ```console
 src/index.ts:12:5: warning: the "shout" extension is the relative path "./extensions/shout.mjs", which is resolved when the app runs ...
@@ -118,6 +118,11 @@ substitution -- since writing one is saying you meant it. Neither is a bare word
 `extensions/shout.mjs`, which is not a path and not a package name, and is refused when the
 app runs (see [A package name](#a-package-name)). It is a warning and not an error:
 a tool that really is run beside its extensions is right to use a relative path.
+
+### A sigil extension with a literal path is bundled
+
+`sigil build` bundles one whose path is absolute or relative beside `baseDir:
+import.meta.dirname`. The rest, and `--bin`, mount when the app runs.
 
 ### A package name
 
@@ -174,7 +179,7 @@ That is the directory of the package, which is what a `sigil` extension is, and 
 same path from source and built: the build leaves `import.meta.resolve()` alone, and node
 resolves it from `dist/` up to the app's own `node_modules`. So `@acme/greeter` has to
 stay in the app's `dependencies`, and the app has to be installed with them -- a bundle
-is not a place to find one. Three limits, because the expression runs when the schema module loads and not when
+is not a place to find one. Two limits, because the expression runs when the schema module loads and not when
 the extension is named:
 
 - A dependency that is not installed, or whose `exports` map does not list
@@ -183,7 +188,6 @@ the extension is named:
   way an extension can break the app that mounts it, and it is the app's own line that does.
 - A packaged binary cannot use it. `sigil package` bundles the schema into a file with no
   `node_modules` beside it, so the call fails at startup whatever the extension is.
-- A packaged binary does not mount a `sigil` extension at all (see below), whatever the path.
 
 ## The three kinds
 
@@ -424,10 +428,8 @@ A host packaged with `sigil package` can mount a **Node program** and an **execu
 as it can anywhere: a Node program needs a `node` on `PATH`, since `process.execPath`
 is the app and not an interpreter there.
 
-It cannot mount a **sigil app**. There is no module loader for a file outside the
-binary, so naming one prints that and exits `1`; it is still listed in help. Mount the
-extension's built executable, `dist/<name>.mjs`, as a Node program instead, or build the
-app into the host.
+It can mount a **sigil app**, [bundled](#a-sigil-extension-with-a-literal-path-is-bundled) or
+loaded from disk. A Node binary loads it with `require()`, so it can have no top-level `await`.
 
 ## When one is missing or broken
 

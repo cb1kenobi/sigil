@@ -120,6 +120,7 @@ const build: AnyCommand = command({
       commands: argv.commands as string | undefined,
       cwd: String(argv.dir ?? '.'),
       entry: argv.entry as string | undefined,
+      ownBin: argv.bin !== undefined,
     });
 
     const reported = reportDiagnostics(found);

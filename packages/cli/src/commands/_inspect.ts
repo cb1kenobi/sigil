@@ -28,6 +28,7 @@ import {
   checkCatalogs,
   checkMainSettings,
   checkRelativeExtensions,
+  planExtensions,
   checkSchemaUpdateCheck,
   compileTemplates,
   DiagnosticError,
@@ -116,6 +117,12 @@ export interface InspectOptions {
   readonly cwd: string;
   /** The schema module, when the conventions find the wrong one. */
   readonly entry?: string;
+  /**
+   * Whether the build is of an executable of the app's own (`--bin`), which calls `main()`
+   * itself with the schema it has: there is no generated entry to bundle an extension
+   * into, so none is said to be bundled.
+   */
+  readonly ownBin?: boolean;
 }
 
 /**
@@ -166,9 +173,19 @@ export function inspect(options: InspectOptions): Inspection {
   // calls `main({ schema })` itself -- so say so, where the app has not moved it
   diagnostics.push(...checkMainSettings(app));
 
-  // a relative path in the schema's `extensions` works from source and is not found
-  // next to the built app, which copies nothing into dist/
-  diagnostics.push(...checkRelativeExtensions(app));
+  // a sigil extension declared with a literal path is bundled into the app. One that is
+  // not and has a relative path works from source and is not found next to the built
+  // app, which copies nothing into dist/
+  // (`--bin` writes no entry to bundle into, so it plans nothing and says nothing of bundling)
+  if (options.ownBin) {
+    diagnostics.push(...checkRelativeExtensions(app, new Set(), true));
+  } else {
+    const extensions = planExtensions(app);
+    diagnostics.push(
+      ...extensions.diagnostics,
+      ...checkRelativeExtensions(app, extensions.settled)
+    );
+  }
 
   // a checker the update check will refuse when the app runs, which `check()`
   // reports only under `DEBUG`: the toolchain is where an author is looking

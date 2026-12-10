@@ -63,10 +63,11 @@
  */
 
 import { escapeUnseen, objectKey, quote } from '../template/emit.ts';
+import type { BundledExtension } from './bundled-extensions.ts';
 import { RUNTIME } from './discover.ts';
 import { TAG_EXPORT } from './i18n.ts';
 import type { ResolvedCommand, ResolvedTree } from './tree.ts';
-import { relative, sep } from 'node:path';
+import { isAbsolute, relative, sep } from 'node:path';
 
 /** How to print a tree. */
 export interface GenerateOptions {
@@ -614,13 +615,13 @@ function bakedSchema(options: GenerateBinOptions): { bakeSettings: string; compo
   // knows better than the app does -- everything else is the app's own, the
   // version and the default locale included: they are written over the spread
   // only to fill in what it did not carry
-  const compose = `function compose(schema) {
+  const compose = `${bundledExtensions(options)}function compose(schema) {
   if (typeof schema !== 'object' || schema === null || Array.isArray(schema)) {
     throw new CLIError(${quote(`This app's entry exports no schema: ${SCHEMA_EXPORT}.`)});
   }
   return {
     ...schema,
-    commands,
+    commands,${options.extensions?.length ? '\n    ...bundle(schema.extensions),' : ''}
     settings: bake(schema.settings),
     [Symbol.for('@ttylabs/sigil.builtCrashes')]: ${quote(crashes)},${bakedVersion}${bakedLocale}
   };
@@ -629,8 +630,94 @@ function bakedSchema(options: GenerateBinOptions): { bakeSettings: string; compo
   return { bakeSettings, compose };
 }
 
+/**
+ * Prints the sigil extensions the build bundled, and the function that writes them onto
+ * the schema's own `extensions`.
+ *
+ * Nothing at all for an app that bundles none, so what is generated for it is what it
+ * always was. Each entry is what the build read on the machine that built -- the
+ * description, where the module was -- beside a `load` the bundler follows, so the module
+ * is a chunk of the app and is imported when argv names the extension. The runtime reads
+ * it off the declaration (`BUNDLED` in the runtime's `extensions/extension.ts`) instead of
+ * a directory the machine it runs on does not have.
+ *
+ * It is written **over** the schema's own value and only where that still says what the
+ * build read: the declaration the app wrote -- its `alias`, `hidden` and `desc` --
+ * is kept whole, and an entry whose path is no longer the literal the build read is left
+ * a mount made at run time. `schema.extensions` may be anything by then (a spread of
+ * `installedExtensions()` has been resolved, or has not), so a value that is not an
+ * object is handed on as it is.
+ *
+ * @param options - What the build bakes in.
+ * @returns The source, or an empty string.
+ */
+function bundledExtensions(options: GenerateBinOptions): string {
+  const { extensions = [], from } = options;
+  if (!extensions.length) {
+    return '';
+  }
+
+  const entries = extensions
+    .map((extension) => {
+      const fields = [
+        `    declared: ${quote(extension.declared)},`,
+        ...(extension.desc === undefined ? [] : [`    desc: ${quote(extension.desc)},`]),
+        `    id: ${quote(extension.id)},`,
+        `    load: () => import(${quote(moduleSpecifier(from, extension.module))}),`,
+      ];
+      return `  ${quoteKey(extension.key)}: {\n${fields.join('\n')}\n  },`;
+    })
+    .join('\n');
+
+  return `// the sigil extensions the schema declares with a literal path, read when the app was
+// built and bundled into it: a built app has no directory to find them in
+const bundled = {
+${entries}
+};
+
+// \`bundled\` written over what the schema declares, where it still declares what was read
+function bundle(extensions) {
+  // a plain object only, as the runtime asks, so a Map or a list is refused there in its own words
+  if (Object.prototype.toString.call(extensions) !== '[object Object]') {
+    return {};
+  }
+  const mounts = { ...extensions };
+  for (const [key, { declared, ...baked }] of Object.entries(bundled)) {
+    const entry = mounts[key];
+    if ((typeof entry === 'string' ? entry : entry?.path) === declared) {
+      mounts[key] = {
+        ...(typeof entry === 'string' ? { path: entry } : entry),
+        [Symbol.for('@ttylabs/sigil.bundledExtension')]: baked,
+      };
+    }
+  }
+  return { extensions: mounts };
+}
+
+`;
+}
+
+/**
+ * The specifier of a bundled extension's module, from the generated entry.
+ *
+ * It is outside the app as often as not, so `relative()` may answer with something
+ * that is not relative at all -- another drive -- and a path is then the specifier.
+ *
+ * @param from - The directory the generated module sits in.
+ * @param module - The module, absolute.
+ * @returns The specifier, with forward slashes.
+ */
+function moduleSpecifier(from: string, module: string): string {
+  return isAbsolute(relative(from, module)) ? module.split(sep).join('/') : specifier(from, module);
+}
+
 /** How to print the generated executable. */
 export interface GenerateBinOptions {
+  /**
+   * The sigil extensions to bundle, which the schema declares with a literal path
+   * (SIG-1012). Absent or empty leaves the generated module exactly as it was.
+   */
+  readonly extensions?: readonly BundledExtension[];
   /**
    * What a crash prints in the app this writes, from `"crashes"` in `sigil.json`.
    *

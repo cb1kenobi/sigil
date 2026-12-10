@@ -368,7 +368,8 @@ describe('the warning', () => {
     expect(warning).toContain('`installedExtensions(dir)`');
     expect(warning).toContain('an absolute path');
     expect(warning).toContain('a path the app computes');
-    expect(warning).toContain('bundle it into the build');
+    expect(warning).toContain('baseDir: import.meta.dirname');
+    expect(warning).toContain('the build bundles it into the app');
   });
 
   it.each([
