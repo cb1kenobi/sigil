@@ -152,8 +152,9 @@ describe('the shared form of an extension', () => {
 
   describe('bundled into a host', () => {
     /**
-     * A host whose schema mounts each of `mounts` by key, with a copy of the built extension
-     * under each as a directory of the host, and the host built.
+     * A host that mounts each of `mounts` by key, in its schema or (with `at`) in a command
+     * module, with a copy of the built extension under each as a directory of the host, and
+     * the host built.
      */
     async function host(
       mounts: Record<string, { peer?: string | null; shared?: boolean }>,
@@ -348,6 +349,12 @@ describe('the shared form of an extension', () => {
 
         expect(linked.built.code, linked.built.stderr).toBe(0);
         expect(copies(join(linked.app, 'dist'))).toBe(1);
+
+        // one copy is also what a host holds when the extension was not bundled at all, so it
+        // is run with its directory gone
+        const out = await ran(linked.app, linked.dirs, 'ext', ['mounts']);
+        expect(out.stderr).toBe('');
+        expect(out.stdout).toContain('hello');
       }, 120_000);
     });
 

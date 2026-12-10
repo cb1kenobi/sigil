@@ -839,7 +839,8 @@ bundled. A built command module is a chunk with no directory, so it fails where 
   and one that does not is the self-contained form, exactly as the schema's. What makes the shared
   form resolve to the host's copy is `bundle()`'s `scopes`, which takes the command sites'
   packages as well as the schema's: without them nothing redirects the shared form's
-  `@ttylabs/sigil` imports to the host's copy, and the one-runtime count is what says so. Pinned by the "declared on a command's own
+  `@ttylabs/sigil` imports to the host's copy, and the build fails with an unresolved import
+  (measured, with the extension outside the host as an installed one is). Pinned by the "declared on a command's own
   extensions" cases in `test/extension-shared.test.ts`, for a command module and for an inline
   command in one.
 - **The warning says the command's own thing.** A relative path in a command module is resolved
@@ -937,7 +938,7 @@ of it left as an import, and a host that can supply a compatible runtime bundles
   `bundle()` adds the packages of `plan.commands`' sites to `scopes` beside `plan.bundled`'s
   (SIG-1033 met this entry in `planExtensions()` and `bundle()`; SIG-1076 pinned it). Taking the
   command sites out of `scopes` fails the one-runtime cases for a command and an inline command,
-  the mixed case and the link case, and leaves the schema's four passing.
+  the mixed case and the link case, and leaves every schema case passing.
 - **One runtime, measured.** A string only the runtime holds (`FORCE_COLOR`) is counted in the
   host's output: two with the self-contained form, one with the shared form, two again with a
   range that is not satisfied, and two with one extension that shares and one that cannot.
