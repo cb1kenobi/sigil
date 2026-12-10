@@ -833,16 +833,71 @@ of it left as an import, and a host that can supply a compatible runtime bundles
 - **One runtime, measured.** A string only the runtime holds (`FORCE_COLOR`) is counted in the
   host's output: two with the self-contained form, one with the shared form, two again with a
   range that is not satisfied, and two with one extension that shares and one that cannot.
-- **Not done: the run-time half.** A built host has no runtime to share at run time -- the build
-  bundles and tree-shakes `@ttylabs/sigil` into the host's chunks, and nothing answers to its
-  subpaths -- so a built host mounting an installed extension keeps two copies, which is the
-  case where versions are likeliest to differ and loses little. A host run **from source** has the
-  real package and could redirect an extension's imports with `module.registerHooks()`, keyed on
-  the importer being inside the extension's directory and leaving every other importer alone,
-  with its own version read from its manifest; that only helps during development and is a
-  follow-up. A host whose copy lacks a subpath the shared form imports gets the unresolved-import
-  error the build already raises, which is the extension's range failing to promise what it
-  should have.
+- **The run-time half (SIG-1049): `module.registerHooks()`, scoped to the extension.** A host
+  that mounts a sigil extension **from disk** loads its `sigil.shared` form, in place of
+  `extension`, when all of these hold, and otherwise loads `extension` exactly as before.
+  `importFromDisk()` in `extension.ts` asks and `share.ts` answers, behind a dynamic `import()`
+  so an app whose extensions ship no shared form never loads it:
+  - the extension names `sigil.shared` (a file inside the package) and a
+    `peerDependencies["@ttylabs/sigil"]`, which `inspectExtension()` read;
+  - **the host's runtime is a package on disk**: `hostRuntime()` takes the nearest
+    `package.json` above `share.ts` itself and requires it to be `@ttylabs/sigil`'s, and its
+    `version` is the host's version. A host built by `sigil build` has the runtime bundled
+    and tree-shaken into its own chunks, so the nearest manifest is the app's and there is
+    **nothing to resolve to**: it is `undefined` and the extension is loaded as before, never
+    guessed at as some other copy on disk. What shares is a host run from source or one that
+    depends on the package unbundled;
+  - `satisfies(host version, peer)`, the build's own check. **`workspace:*`, `catalog:` and any
+    range `isRange()` does not read refuse to share**, not parsed and not guessed, and the
+    fallback is logged under `DEBUG=sigil:extensions` and not reported otherwise (a mismatch is
+    an ordinary outcome, as it is for the build);
+  - `module.registerHooks` is a function. It is synchronous and in-thread, on every Node this
+    package supports. **Bun has none** (measured: `typeof registerHooks` is `undefined` under
+    1.4), so a Bun host, packaged or not, falls back to `extension`; there is no failure to
+    catch there, and the `try` around the call is for a runtime that has it and refuses.
+- **The hook answers one question for one set of importers.** One `resolve` hook is registered,
+  once, for the process; a specifier that is `@ttylabs/sigil` or a subpath of it, asked by a
+  file inside the package directory of an extension that was shared, is resolved with the
+  host's own `package.json` as its parent (so by the `exports` the host's package gives it);
+  every other specifier and every other importer goes to the resolution that was there. The
+  scope is the directory as written and as the file system resolves it (a module is named by
+  its real path, and `/var` is `/private/var` on a Mac before any link is involved), and the
+  importer is asked as given and as its link resolves. **A `node_modules` below the
+  extension's directory is not the extension**: a dependency installed for it asks for the
+  runtime as its own manifest says, and the build's plugin has no such exclusion, which is the
+  one place the two differ and costs the build nothing it did not already do. Scopes are only
+  ever added, and an extension that fell back keeps its directory in the set: the
+  self-contained form imports no runtime for the hook to answer.
+- **A shared form that fails to _import_ falls back; one that fails to _run_ does not.** A
+  copy of the runtime without a subpath the form asked for is a link error, and a shared form
+  that throws as it evaluates is the same to a host: `extension` is always there, so the
+  import is tried again with it and the reason is logged. Only the import is retried. What
+  the schema does once loaded -- a function it exports, a promise it returns -- is the
+  extension's own code, and running it twice because the first answer was unwelcome would be
+  a second run of something with side effects. A bad result of that kind is the
+  `ExtensionError` it always was. This is the "never breaks the app" rule applied to the form
+  and not a new mechanism.
+- **Limits.** The version read is the host's package's own, not the bundler's walk
+  (`runtimeVersion()` in the build): they answer different questions -- which copy a build
+  inlines, and which copy is running -- and share no code beyond reading a `version`. The nested
+  `node_modules/@ttylabs/sigil` layout of the build half (above) is not a run-time concern:
+  the running copy is the one the process loaded. A host whose copy lacks a subpath the shared form imports gets the unresolved-import
+  error from the build, which is the extension's range failing to promise what it should have,
+  and the fallback at run time. An `.npmrc`-supplied range is a peer range
+  the manifest holds as the literal text, which is not a range and falls back.
+- **Pinned by** `test/extension-shared-runtime.test.ts` in `packages/cli`: a **spawned** host,
+  an extension written by hand in a directory with no `node_modules` above it, and the
+  claim measured -- the extension's `import * as runtime from '@ttylabs/sigil'` is the host's
+  own namespace object (`===`), which is one runtime and not two that look alike. Also an
+  unsatisfied, a `workspace:*` and a non-range peer, no range and no `shared` key, a shared form
+  with a missing subpath and one that throws, a linked extension, importers outside the
+  extension (a file elsewhere, and a dependency in the extension's own `node_modules`) which
+  must still fail to resolve the runtime, a Bun host, and a **built** host, which loads the
+  self-contained form. `test/extensions/share.test.ts` in `packages/sigil` is the decision
+  (`hostRuntime()`, `chooseShared()`). Sabotaged: the redirect (two cases), the scope check, the
+  `node_modules` exclusion, the real path in the scope (three, on a Mac, because of `/var`), the
+  fallback `try` (two), `satisfies()` (three), and `hostRuntime()` taking any package (the unit
+  case; the built-host case cannot see it, since the import fails and falls back anyway).
 - **Pinned by** `test/extension-shared.test.ts` in `packages/cli` (the build, the one-runtime
   count, the fallbacks, the link and the warnings), `test/build/bundled-extensions.test.ts`
   (which form is chosen and the version read), the "shared form" cases in
