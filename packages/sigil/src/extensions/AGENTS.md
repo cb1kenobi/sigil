@@ -351,11 +351,14 @@ the app does not control. The rule is that it can only ever be _absent_.
   string `code` and a string `syscall`, as `isSystemError()` asks) is a report the error
   handler already prints properly, with the path in its own message, and an unreadable
   `commands.json` in the extension's routed directory is the person's to fix: wrapping it
-  would say the _schema_ is the problem and the exit code and `code` a script keys on would
-  go with it. **Anything else a hook throws -- a `TypeError` from a crashing `init` -- stays
+  would say the _schema_ is the problem and the `code` a script keys on would go with it. The
+  loader's own stage still wraps a system error from the extension's import, as it wraps
+  every failure there: that is a module that would not load, and this is a schema the host
+  read. **Anything else a hook throws -- a `TypeError` from a crashing `init` -- stays
   wrapped**, with the cause kept for `DEBUG`: the person running the host cannot act on an
   extension's stack, and the message names which extension broke, where an unwrapped crash
-  prints a stack from source (or one generic line once built) that names neither. The reason is **one line**: a coded diagnostic is read
+  prints a stack from source (or one generic line once built) that names neither.
+  The host's message inside the wrap is **one line**: a coded diagnostic is read
   with `splitDiagnostic()` and printed as `[CODE] sentence (see <guide>)`, anything else is
   escaped whole. Escaping each line and joining them again was the first answer and let a
   message holding a newline start a line of its own that reads as an `Error:` the framework
