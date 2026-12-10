@@ -17,8 +17,8 @@
  * because `vi.mock` is hoisted and module-wide.
  */
 
+import { writeExecutable } from '../../sigil/test/executable.ts';
 import { linkedFixture } from './copy-fixture.ts';
-import { writeExecutable } from './executable.ts';
 import { tempDir } from './temp.js';
 import { candidates } from '@ttylabs/sigil/which';
 import { writeFileSync } from 'node:fs';

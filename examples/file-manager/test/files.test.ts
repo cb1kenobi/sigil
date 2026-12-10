@@ -3,7 +3,7 @@ import {
   createFiles,
   type Entry,
   formatSize,
-  isInside,
+  isWithin,
   nameProblem,
   planPaste,
   READ_CHUNK,
@@ -13,7 +13,7 @@ import {
 } from '../src/files.ts';
 import { ignoresCase, removeTempDirs, tempDir, write } from './fixture.ts';
 import { existsSync, linkSync, readdirSync, readFileSync, symlinkSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -109,12 +109,14 @@ describe('a name', () => {
 describe('inside', () => {
   it('should say a directory is inside itself and its descendants are inside it', () => {
     const root = tempDir();
-    expect(isInside(root, root)).toBe(true);
-    expect(isInside(join(root, 'a', 'b'), root)).toBe(true);
-    expect(isInside(root, join(root, 'a'))).toBe(false);
+    expect(isWithin(root, root)).toBe(true);
+    expect(isWithin(join(root, 'a', 'b'), root)).toBe(true);
+    // the same directory spelled with a trailing separator is the same directory
+    expect(isWithin(`${root}${sep}`, root)).toBe(true);
+    expect(isWithin(root, join(root, 'a'))).toBe(false);
     // a sibling whose name starts with the directory's is not inside it
-    expect(isInside(`${root}-other`, root)).toBe(false);
-    expect(isInside(join(root, '..a'), root)).toBe(true);
+    expect(isWithin(`${root}-other`, root)).toBe(false);
+    expect(isWithin(join(root, '..a'), root)).toBe(true);
   });
 });
 
