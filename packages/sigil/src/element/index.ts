@@ -1766,7 +1766,14 @@ const CONTROL = /\p{Cc}/gu;
  * - the soft hyphen U+00AD, which most terminals draw as nothing (SIG-901);
  * - the Hangul fillers U+3164 and U+FFA0, which draw as blank space, and so
  *   are a way to write a name that looks empty;
- * - the interlinear annotation characters U+FFF9 to U+FFFB.
+ * - the interlinear annotation characters U+FFF9 to U+FFFB, and U+FFF0 to U+FFF8
+ *   below them, which nothing assigns (SIG-1050);
+ * - the Khmer inherent vowels U+17B4 and U+17B5, which Unicode discourages and
+ *   no word is spelled with (SIG-1050).
+ *
+ * U+2800, the blank braille pattern, is left out as well: it is a cell of braille
+ * art, which the charts here draw and a file can hold, so marking it would turn
+ * every blank of that art into `�`.
  *
  * U+180E, the Mongolian vowel separator, is left out: it is a format character
  * with no width, and traditional Mongolian still spells final vowels with it.
@@ -1775,27 +1782,41 @@ const CONTROL = /\p{Cc}/gu;
  * format character sits in this source, which `test/sources.test.ts` refuses.
  */
 const INVISIBLE =
-  '\\u00AD\\u061C\\u200B\\u200E\\u200F\\u202A-\\u202E\\u2060-\\u206F\\u3164\\uFEFF\\uFFA0\\uFFF9-\\uFFFB';
+  '\\u00AD\\u061C\\u17B4\\u17B5\\u200B\\u200E\\u200F\\u202A-\\u202E\\u2060-\\u206F\\u3164\\uFEFF\\uFFA0\\uFFF0-\\uFFFB';
 
 /**
- * The astral half of the set: U+E0001, the deprecated language tag, and the tag
- * characters U+E0020 to U+E007F (SIG-901). Two code units each, so marking one
- * writes two replacements, which is what keeps an offset into the result an
- * offset into the original.
+ * The astral half of the set. Two code units each, so marking one writes two
+ * replacements, which is what keeps an offset into the result an offset into the
+ * original:
+ *
+ * - U+E0000 to U+E007F, the tag block: the deprecated language tag U+E0001, the
+ *   tag characters U+E0020 to U+E007F (SIG-901), and the code points between them
+ *   that nothing assigns (SIG-1050);
+ * - U+E0080 to U+E00FF and U+E01F0 to U+E0FFF, the unassigned default-ignorable
+ *   code points on either side of the variation selectors supplement, which is
+ *   U+E0100 to U+E01EF and is left, as the others are (SIG-1050);
+ * - the musical format controls U+1D173 to U+1D17A, the beams, ties and slurs,
+ *   which only notation uses and which a terminal draws as nothing (SIG-1050).
+ *   The shorthand format controls U+1BCA0 to U+1BCA3 are left: a Duployan word is
+ *   spelled with them, which makes them a joiner and not a lookalike.
  */
-const TAGS = '\\u{E0001}\\u{E0020}-\\u{E007F}';
+const TAGS = '\\u{E0000}-\\u{E007F}\\u{E0080}-\\u{E00FF}\\u{E01F0}-\\u{E0FFF}\\u{1D173}-\\u{1D17A}';
 
 /**
  * A subdivision flag, which the tag characters are *for*: the black flag
- * U+1F3F4, tag letters and digits, and U+E007F, the cancel tag. England, Scotland
- * and Wales are `gbeng`, `gbsct` and `gbwls`. Matched ahead of a lone tag character
- * so that it is left alone whole. The base is the black flag only and the body
- * is three to six tag digits and lowercase letters, the length of a region and a
- * subdivision code, which is every sequence the Unicode emoji data lists and
- * nothing much wider: a tag sequence behind any other
- * emoji is the way text is hidden in one, and is marked.
+ * U+1F3F4, the tag letters of one of three subdivisions, and U+E007F, the cancel
+ * tag. The three are England, Scotland and Wales, `gbeng`, `gbsct` and `gbwls`,
+ * which are every subdivision flag the Unicode emoji data lists (RGI) and every
+ * one a terminal font draws (SIG-1050). A body of any other letters is not a
+ * flag, whatever its shape, and is marked: a list this short is worth writing
+ * out, where a pattern of the right length let up to six hidden letters through.
+ * A subdivision the emoji data adds later is an edit to this constant and to
+ * `test/element/printable.test.ts`. Matched ahead of a lone tag character so that
+ * it is left alone whole. The base is the black flag only: a tag sequence behind
+ * any other emoji is the way text is hidden in one, and is marked.
  */
-const FLAG = '\\u{1F3F4}[\\u{E0030}-\\u{E0039}\\u{E0061}-\\u{E007A}]{3,6}\\u{E007F}';
+const FLAG =
+  '\\u{1F3F4}\\u{E0067}\\u{E0062}(?:\\u{E0065}\\u{E006E}\\u{E0067}|\\u{E0073}\\u{E0063}\\u{E0074}|\\u{E0077}\\u{E006C}\\u{E0073})\\u{E007F}';
 
 /** Every character `printable()` marks outright, or a flag, which it leaves. */
 const MARKED = new RegExp(`(${FLAG})|[${CONTROL.source}${INVISIBLE}]|[${TAGS}]`, 'gu');
@@ -1865,9 +1886,12 @@ function markClustered(text: string, keep: string): string {
  * (U+200B, U+2060, U+FEFF), the invisible operators (U+2061 to U+2064), the
  * deprecated format controls (U+206A to U+206F), the soft hyphen, the Hangul
  * fillers U+3164 and U+FFA0, the interlinear annotation characters, U+E0001 and
- * the tag characters U+E0020 to U+E007F. Three more are marked only when nothing
+ * the tag characters U+E0020 to U+E007F, and the default-ignorable code points
+ * nothing assigns around them (U+FFF0 to U+FFF8, U+E0000 to U+E007F, U+E0080 to
+ * U+E00FF, U+E01F0 to U+E0FFF), the Khmer inherent vowels U+17B4 and U+17B5 and
+ * the musical format controls U+1D173 to U+1D17A. Three more are marked only when nothing
  * that draws shares their grapheme cluster: U+034F, U+115F and U+1160. The tag
- * characters are left where they spell a subdivision flag, whole. None
+ * characters are left where they spell the England, Scotland or Wales flag, whole. None
  * of them is drawn, so two names differing only by one look identical, and
  * marking one is what tells them apart. The joiners U+200D and U+200C, which
  * emoji sequences and Persian words need, and the variation selectors, are left

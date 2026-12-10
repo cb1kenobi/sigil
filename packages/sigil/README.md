@@ -3258,10 +3258,13 @@ that differ only by one would look identical: the bidi controls (U+061C, U+200E,
 U+200F, U+202A to U+202E, U+2066 to U+2069), the zero-width space and the no-break
 marks (U+200B, U+2060, U+FEFF), the invisible operators (U+2061 to U+2064), the deprecated
 format controls (U+206A to U+206F) and the unassigned U+2065, the soft hyphen (U+00AD), the Hangul
-fillers U+3164 and U+FFA0, the interlinear annotation characters (U+FFF9 to U+FFFB), U+E0001 and the
-tag characters (U+E0020 to U+E007F). The tag characters are left where they spell the England,
-Scotland or Wales flag (a black flag, three to six tag letters or digits and the cancel tag),
-so those draw as they always did. U+034F, U+115F and U+1160 are marked only
+fillers U+3164 and U+FFA0, the interlinear annotation characters (U+FFF9 to U+FFFB) and the unassigned U+FFF0 to U+FFF8,
+the Khmer inherent vowels (U+17B4, U+17B5), the musical beams, ties and slurs (U+1D173 to U+1D17A),
+and the tag block (U+E0000 to U+E007F) with the unassigned code points around it (U+E0080 to
+U+E00FF, U+E01F0 to U+E0FFF). The tag characters are left where they spell the England,
+Scotland or Wales flag (a black flag, the tag letters `gbeng`, `gbsct` or `gbwls` and the cancel
+tag), so those draw as they always did, and a made-up subdivision is marked. The braille blank
+(U+2800) is left, since a file of braille art holds it for every empty cell. U+034F, U+115F and U+1160 are marked only
 when nothing that draws shares their grapheme cluster, so they stay inside a letter or a Hangul
 syllable. A tag character takes two code units, so it is marked with two `�`.
 The joiners U+200D and U+200C, which emoji sequences and Persian words need, the
