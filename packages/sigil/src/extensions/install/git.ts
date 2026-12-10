@@ -13,9 +13,9 @@ import { which } from '../../which.js';
 import { DOWNLOAD_MAX, readBody, timedFetch } from './download.js';
 import { unreachable } from './npm.js';
 import type { ParsedSource } from './source.js';
-import { PARTIAL_PREFIX } from './store.js';
+import { hideScratch, makeScratch } from './store.js';
 import { execFile } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 /** What a fetch of a git source hands on: a tar archive, and the commit it is of. */
@@ -259,9 +259,7 @@ async function fetchedGit(
     );
   }
 
-  mkdirSync(root, { recursive: true });
-
-  const scratch = mkdtempSync(join(root, PARTIAL_PREFIX));
+  const scratch = makeScratch(root);
   const repo = join(scratch, 'repo');
   const tar = join(scratch, 'archive.tar');
   let env = gitEnvironment();
@@ -334,6 +332,9 @@ async function fetchedGit(
     }
 
     return { bytes: readFileSync(tar), commit };
+  } catch (error) {
+    // what git prints can quote the repository it was run in, which is the scratch one
+    throw hideScratch(error, scratch, 'the repository');
   } finally {
     rmSync(scratch, { force: true, maxRetries: 5, recursive: true, retryDelay: 100 });
   }

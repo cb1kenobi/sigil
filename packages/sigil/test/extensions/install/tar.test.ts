@@ -322,4 +322,26 @@ describe('extractTo()', () => {
       )
     ).toThrow(/Could not extract "a\/b"/);
   });
+
+  it('should not name the directory it was extracting into, which is a scratch one', () => {
+    const into = tempDir('sigil-extract-hidden-');
+    let said = '';
+
+    try {
+      extractTo(
+        readTar(
+          tar([
+            { data: 'file', path: 'a' },
+            { data: 'x', path: 'a/b' },
+          ])
+        ),
+        into
+      );
+    } catch (error) {
+      said = (error as Error).message;
+    }
+
+    expect(said).toMatch(/^Could not extract "a\/b": .*the package/);
+    expect(said).not.toContain(into);
+  });
 });

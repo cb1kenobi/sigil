@@ -82,9 +82,14 @@ export function extractTo(entries: readonly TarEntry[], into: string): void {
         writeFileSync(target, entry.data, { mode: entry.mode & 0o111 ? 0o755 : 0o644 });
       }
     } catch (error) {
+      // the directory is a scratch one, which the person never named (SIG-1073)
+      const said = (error as Error).message.split(into).join('the package');
+
       throw new CLIError(
-        `Could not extract "${escapeControls(entry.path)}": ${escapeControls((error as Error).message)}`,
-        { cause: error }
+        `Could not extract "${escapeControls(entry.path)}": ${escapeControls(said)}`,
+        {
+          cause: error,
+        }
       );
     }
   }

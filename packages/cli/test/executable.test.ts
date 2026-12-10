@@ -143,6 +143,10 @@ describe('writing an executable', () => {
       count: 2,
       why: 'the mode field of archive members a reader is asked to normalize, never written to disk as such or run',
     },
+    'packages/sigil/test/extensions/install/upgrade-options.test.ts': {
+      count: 2,
+      why: 'the extensions directory made unwritable so that a dry run cannot make its scratch directory, and given its mode back',
+    },
     'packages/sigil/test/mkdir-owner-sync-mode.test.ts': {
       count: 2,
       why: 'directories, which is what the file is about',

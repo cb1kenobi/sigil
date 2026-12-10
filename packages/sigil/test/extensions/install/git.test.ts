@@ -603,6 +603,23 @@ describe.skipIf(process.platform === 'win32' || whichSync('git') === undefined)(
       expect(readFileSync(log, 'utf-8')).toMatch(/^-i \/work_key -o BatchMode=yes /);
     });
 
+    it('should not name the scratch repository in what git says of a failed fetch', async () => {
+      const bin = join(box, 'bin');
+      const ssh = join(bin, 'ssh');
+
+      mkdirSync(bin);
+      // what a transport prints of where it was run is what git passes on as its own message
+      writeStub(ssh, '#!/bin/sh\necho "failed in $(pwd)" >&2\nexit 255\n');
+      vi.stubEnv('PATH', `${bin}${delimiter}${process.env.PATH ?? ''}`);
+
+      const thrown = await installExtension('git+ssh://git@host.invalid/acme/private.git', {
+        dir,
+      }).catch((error: unknown) => error);
+
+      expect((thrown as Error).message).toMatch(/git fetch failed .*failed in the repository/);
+      expect((thrown as Error).message).not.toContain('.partial');
+    });
+
     it('should make an ssh that nothing configured fail rather than ask', async () => {
       const { command, log } = fakeSsh();
 

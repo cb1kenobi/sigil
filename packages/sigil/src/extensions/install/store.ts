@@ -26,7 +26,16 @@ import { escapeControls } from '../../util/escape-controls.js';
 import { isRootRelative } from '../installed.js';
 import type { ExtensionRecord } from '../record.js';
 import { RESERVED } from './names.js';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+} from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
 
 /** The record's file name. */
@@ -344,8 +353,63 @@ function safeList(at: string): string[] {
   }
 }
 
-/** The prefix a scratch directory is made with. */
-export const PARTIAL_PREFIX: string = PARTIAL;
+/**
+ * Makes the scratch directory a package is unpacked in, under the extensions directory (SIG-1073).
+ *
+ * The one place that makes one, for an install, an upgrade, a dry run and a git fetch alike, so
+ * that a store that cannot be written is one answer and not four. Without it that is Node's own
+ * `EACCES: permission denied, mkdtemp '<dir>/.partial-...'`, which says nothing of what to do and
+ * names a directory the person never asked for.
+ *
+ * @param dir - The extensions directory, made when it is not there.
+ * @returns The new directory, which the caller removes.
+ * @throws A `CLIError` naming `dir` when it cannot be made or cannot be written to.
+ */
+export function makeScratch(dir: string): string {
+  try {
+    mkdirSync(dir, { recursive: true });
+
+    return mkdtempSync(join(dir, PARTIAL));
+  } catch (error) {
+    const { code } = error as { code?: unknown };
+
+    throw new CLIError(
+      `Cannot write to the extensions directory ${escapeControls(dir)} (${escapeControls(typeof code === 'string' ? code : (error as Error).message)}), which an install or an upgrade -- a dry run too -- unpacks a package in before it changes anything. Make it writable, or run this as a user who can write there.`,
+      { cause: error }
+    );
+  }
+}
+
+/**
+ * An error about a package or a repository, with the scratch directory it was made in taken out of
+ * its message and `as` put in its place: the directory is an implementation detail, and a refusal
+ * about what was in it is not the place to name it.
+ *
+ * @param error - What was thrown. Only a `CLIError` is changed.
+ * @param scratch - The directory from {@link makeScratch}, or one inside it.
+ * @param as - What to call it.
+ * @returns The same error.
+ */
+export function hideScratch(error: unknown, scratch: string, as: string): unknown {
+  if (error instanceof CLIError) {
+    // the real path is what a package manager prints (a store reached through a link, /var on
+    // a Mac), and it is asked first because the made one can be the end of it
+    for (const name of new Set([realpathOrSelf(scratch), scratch])) {
+      error.message = error.message.split(escapeControls(name)).join(as);
+    }
+  }
+
+  return error;
+}
+
+/** A path with its links resolved, or as it was when it cannot be. */
+function realpathOrSelf(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
+}
 
 /**
  * Moves a finished directory into place, retrying what Windows refuses as busy.
