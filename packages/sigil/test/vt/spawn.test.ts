@@ -301,6 +301,28 @@ describe('spawnInEmulator', () => {
     20_000
   );
 
+  // SIG-1079: a host stalled past the cap and the 500 ms after it still reads **both** pipes. The
+  // read that ends a starved wait must not be the first one after the stall: that destroyed the
+  // pipes after one chunk of one of them and lost the other's, with no flood at all
+  it.skipIf(process.platform === 'win32')(
+    'should deliver what a grandchild wrote to both pipes while the host was stalled well past the cap',
+    async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'sigil-vt-stall-'));
+      try {
+        const { text } = await stallScenario(
+          { execPath: process.execPath, dir, stallMs: 3000, stderr: 'ERR' },
+          track
+        );
+
+        expect(text).toContain('tail');
+        expect(text).toContain('ERR');
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+    20_000
+  );
+
   // SIG-1072: Bun reads a pipe later in its loop than Node does, which is why the grace
   // yields twice, and until now that was a probe and not a test. The host here is a Bun
   // process running `stallScenario()`, once with the stall of the test above it and once

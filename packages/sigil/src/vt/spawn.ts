@@ -140,11 +140,14 @@ const DRAIN_MS = 250;
 const DRAIN_CAP_MS = 2000;
 
 /**
- * How long past the cap a read waits for the timer before it ends the wait itself.
+ * How long after the first read that finds the cap past the reads wait for the timer before
+ * they end the wait themselves.
  *
- * A loop that is working reaches the cap's timer, and its yield, within a turn of the cap, and
- * so is never this late. One whose reads starve its timers and its immediates -- Bun's, for a
- * pipe that keeps producing -- never reaches them, and this is the bound for that one.
+ * A loop that is working reaches the cap's timer, and its yield, within a turn of the first
+ * such read, and a host that was stalled wakes to its timer first and then reads what is
+ * waiting on both pipes. One whose reads starve its timers and its immediates -- Bun's, and
+ * Node's too for a pipe that is never empty -- never reaches them, and this is the bound for
+ * that one.
  */
 const STARVED_MS = 500;
 
@@ -300,6 +303,8 @@ export function spawnInEmulator(
     // at the most, and then reported
     let grace: ReturnType<typeof setTimeout> | undefined;
     let exitedAt = 0;
+    /** When a read first found the cap past, or 0 before one did. */
+    let lateAt = 0;
     let finished = false;
     const finish = (code: number | null, signal: NodeJS.Signals | null): void => {
       clearTimeout(grace);
@@ -372,14 +377,22 @@ export function spawnInEmulator(
       // Bun reads a pipe that keeps producing in a loop that serves neither a timer nor an
       // immediate, and does not run what `await exited` is waiting to do until the reads
       // stop: measured at 5 to 44 s after the cap on 1.4.4. So a read that finds the cap
-      // `STARVED_MS` past, with nothing having ended the wait, ends it itself and closes the
+      // `STARVED_MS` past the first read that found it so, with nothing having ended the wait, ends it itself and closes the
       // pipes, which is what lets the loop get to the rest. They are closed and not paused: a
       // paused pipe never reads its end, so `close` never comes and the group and the
       // process's hooks are never let go. What the grandchild writes from here on is not
       // shown, and it may find its pipe closed; that is what a bound that does not depend on
-      // reading costs. Where the timer runs it ends the wait at the cap and this is not reached
+      // reading costs. A loop that gets to its timer ends the wait there and this is not reached,
+      // and a pipe that is never empty gets here under Node as well
       overdue = () => {
-        if (Date.now() >= exitedAt + DRAIN_CAP_MS + STARVED_MS) {
+        const now = Date.now();
+        if (now < exitedAt + DRAIN_CAP_MS) {
+          return;
+        }
+        // not the first late read: a host that was stalled past the cap reads a chunk of one
+        // pipe before the other's, and the timer's yield is what delivers the rest
+        lateAt ||= now;
+        if (now - lateAt >= STARVED_MS) {
           giveUp();
           child.stdout?.destroy();
           child.stderr?.destroy();

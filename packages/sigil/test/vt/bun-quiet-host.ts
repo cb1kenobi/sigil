@@ -38,15 +38,18 @@ const child = spawnInEmulator(vt, execPath, [
   `require('node:child_process').spawn(${JSON.stringify(execPath)}, ['-e', ${JSON.stringify(chatter)}], { stdio: 'inherit' }).unref()`,
 ]);
 // `close` may come as soon as the pipes are given up, so it is listened for from the start
+let closedAt: (closed: boolean) => void = () => {};
 const closed = new Promise<boolean>((resolve) => {
+  closedAt = resolve;
   child.process.once('close', () => resolve(true));
-  setTimeout(() => resolve(false), 5000).unref();
 });
 let exitedAt = 0;
 child.process.once('exit', () => {
   exitedAt = performance.now();
 });
 await child.exited;
+// timed from here, since `close` follows the exit by the wait itself
+setTimeout(() => closedAt(false), 5000).unref();
 const waited = Math.round(performance.now() - exitedAt);
 child.kill();
 const hooks = (): number =>

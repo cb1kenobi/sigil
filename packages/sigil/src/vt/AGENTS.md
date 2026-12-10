@@ -396,7 +396,7 @@ interface rather than inventing one. They are written for the surface
   `{ code, signal }` and resolves on `close`, after both pipes have drained, so the
   last of what the child wrote is on the screen before anybody is told it ended -- or,
   once the child has exited, when its pipes have been quiet for 250 ms (and at most 2 s
-  after the exit), whichever comes first, because a grandchild that inherited the pipes
+  after the exit, or 2.5 s where the loop is starved: SIG-1079, below), whichever comes first, because a grandchild that inherited the pipes
   holds them open after its parent is gone and `npm test` leaves one behind. The grace
   restarts with each read so a tail of output is not cut between two chunks. When it
   gives up it unrefs the pipes, so a host process is not kept alive for a descendant's
@@ -627,10 +627,23 @@ interface rather than inventing one. They are written for the surface
   was read, a wait of 1.9 to 5 s, the `close` and the hooks) and a real-clock Node test of
   the same grandchild, which waits for `close` in `afterEach`.
 
-  **A limit that stays:** a host stalled for longer than `STARVED_MS` past the cap, whose
-  first event after waking is a read of a flooded pipe, gives up after that one chunk
-  and loses the rest of what was waiting. The stall tests write one chunk, so they do
-  not see it; it needs a stalled host and a flood together.
+  **The 500 ms runs from the first read that found the cap past, not from the cap.** A
+  host stalled past the cap wakes to its timer, which yields and gives up, and what is
+  waiting on **both** pipes is read in that yield; acting on the first late read instead
+  destroyed the pipes after one chunk of one of them, and a host stalled 3 s lost the
+  other pipe's tail with no flood at all (round 2 found it with a grandchild that wrote
+  `OUT` and `ERR`). A starved loop still ends at 500 ms after its first late read, which is
+  the cap. The stall tests write one chunk on one pipe and cannot see this, so the stall
+  is tested with two.
+
+  **A limit that stays:** a pipe that is never empty is cut at the give-up, under Node too:
+  a saturating flood reached the hook in nine runs of nine and `exited` was at 2500 ms
+  every time, so "about 2.2 s as the median" above is what the hook replaced. A
+  grandchild writing 4 kB every millisecond, or twenty lines every 10 ms, does not
+  saturate the pipe and is unaffected on both runtimes. **Windows** was not measured:
+  the path is not platform-gated, there is no process group to hang up there, and what a
+  grandchild holding a destroyed pipe does is the platform's (the Node test is skipped
+  there, the Bun test has no Windows job).
 
 ### Follow-ups, and what is deliberately not here
 
