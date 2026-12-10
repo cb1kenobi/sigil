@@ -1808,6 +1808,27 @@ asserted by reading the record and the mount's directory back.
     file dry run and a git one with a directory made `0o555` (skipped on Windows, which has no such
     bit, and as root, which ignores it), and portably for an install by a directory whose parent is a
     file.
+  - **The advice follows the errno (SIG-1080).** "Make it writable" was said whatever `mkdir` threw,
+    and it cannot help when a file sits where the directory or one of its parents should be.
+    `scratchAdvice()` is a pure `switch` on the code: `EACCES` and `EPERM` say to make it writable,
+    `EEXIST` and `ENOTDIR` that a file is in the way, `EROFS` that the file system is read-only, and
+    anything else -- a full disk, an unexpected code -- the one thing true of all of them. Pure so
+    every code is asked on every platform: a real directory gives `EEXIST` everywhere (the
+    directory is a file), `EACCES` only off Windows and not as root, and `EROFS`, `EPERM` and
+    `ENOTDIR` (which Windows reports differently for a parent that is a file) not at all.
+    `scratch-advice.test.ts` holds both halves.
+  - **Git for Windows' spelling is proved by making git print it (SIG-1080).** The forward-slash
+    rule in `withoutScratch()` was only ever tested with a spelling written by hand, and the ssh
+    tests that make real git print a path are POSIX scripts, skipped on win32. `git.test.ts`
+    ("what git itself prints of the scratch repository") sets `GIT_SSH_COMMAND` to
+    `echo "at=$(git rev-parse --show-toplevel)" >&2; exit 255 #`, a shell command to git on every
+    platform, so git itself says where it was run, and asserts the message holds `at=the repository`
+    -- a marker git's own "and the repository exists" cannot supply, so the test cannot pass for a
+    git that printed nothing -- and not `.partial`. `withoutScratch()` also asks `realpathSync.native`,
+    which expands the 8.3 short name a Windows temp directory is reached by (`RUNNER~1`) that
+    `realpathSync` leaves, and git prints the long one. It runs on the Windows jobs. The
+    `--dry-run` `desc` on `upgrade` is one short clause, the detail being the README's and
+    `docs/installing-extensions.md`'s, and `command.test.ts` holds it to one help line at 80 columns.
   - **No error names `.partial-`.** `extractTo()` takes its `into` out of the fs message it quotes
     (`the package`, as `inArchive()` does for the reads that follow), and `fetchedGit()` takes its
     scratch directory and its repository out of what git printed or Node threw (`the repository`),
@@ -1824,7 +1845,7 @@ asserted by reading the record and the mount's directory back.
     than none. So "no package is downloaded" is **no longer true of `--dry-run`** and is not
     said: it is "nothing is installed", with a registry and GitHub not asked for the package,
     a git address fetched into a scratch directory, and a URL downloaded into memory. That is
-    in the option's `desc`, `upgradeExtension()`'s and `UpgradeOptions.dryRun`'s docs, the
+    in `upgradeExtension()`'s and `UpgradeOptions.dryRun`'s docs, the
     README and `docs/installing-extensions.md`. The download goes through `download()`, with
     its size cap and timeout, and a URL whose address a record did not keep is still skipped
     before any of this, so no query or credential is fetched.

@@ -55,6 +55,18 @@ describe('extensionsCommand()', () => {
     expect(ran.code).toBe(0);
   });
 
+  it('should fit the --dry-run description of upgrade on one help line at 80 columns', async () => {
+    const ran = await run('upgrade', '--help');
+    const lines = ran.out.split('\n');
+
+    expect(Math.max(...lines.map((line) => line.length))).toBeLessThanOrEqual(80);
+    const at = lines.findIndex((line) => line.includes('--dry-run'));
+
+    // the next line is the next option: a description that wrapped has an indented second line
+    expect(lines[at]).toContain('change nothing');
+    expect(lines[at + 1]).toContain('--format');
+  });
+
   it('should install, and say what it installed', async () => {
     const ran = await run('install', pack('deploy'));
 
