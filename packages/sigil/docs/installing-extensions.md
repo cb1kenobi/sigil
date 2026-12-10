@@ -33,12 +33,13 @@ await main({
 });
 ```
 
-That gives the app four commands:
+That gives the app five commands:
 
 ```
 mycli extensions install <source> [--name <name>] [--integrity <sri>] [--registry <url>] [--allow-scripts] [--force]
 mycli extensions link <path> [--name <name>]
 mycli extensions list [--json]
+mycli extensions upgrade [name...]
 mycli extensions uninstall <name>
 ```
 
@@ -270,6 +271,31 @@ record is rewritten atomically, and then the old version is removed. If it canno
 be -- on Windows, while one of its programs is running -- it is left, and swept by
 the next install of that name.
 
+## Upgrading
+
+`mycli extensions upgrade` installs the newest version of every installed extension,
+and `mycli extensions upgrade deploy tools` of the ones it names. It is an install of
+what the record says the extension came from, into the same mount; the old version is
+swept as for any upgrade. One that fails -- a registry that does not answer, a package
+that no longer installs -- is reported and left as it was, and the rest still go.
+
+| The record is                              | `upgrade`                                                                       |
+| ------------------------------------------ | ------------------------------------------------------------------------------- |
+| npm                                        | resolves the recorded spec again: `deploy@^1` stays in 1.x                      |
+| GitHub or git, a branch or a tag           | resolves the ref again, and moves to the commit it names now                    |
+| git, a full commit                         | is already that commit                                                          |
+| an https URL, or a `.tgz` file             | fetches or reads it again                                                       |
+| a URL or git address that had a query      | **skipped**: a record never keeps a query, so install it again from the address |
+| a URL or file installed with `--integrity` | **skipped**: the digest names exact bytes. Install it again with the new digest |
+| a linked directory                         | **skipped**: it is used where it is, so it is always its own latest             |
+
+A package that has renamed itself is a different extension and is refused; remove the
+old one and install the new one.
+
+An npm record does not say which registry it came from, so an upgrade asks the registry
+the environment names **now**, which is not the one `--registry` named at install. Upgrade a
+package from a private registry with the same `npm_config_registry` it was installed with.
+
 ## From code
 
 ```js
@@ -277,12 +303,14 @@ import {
   installExtension,
   linkExtension,
   uninstallExtension,
+  upgradeExtension,
 } from '@ttylabs/sigil/extensions/install';
 
 const installed = await installExtension('@acme/deploy@^1', { dir });
 // { mount: 'deploy', record: { name: '@acme/deploy', version: '1.4.0', kind: 'sigil', ... }, dir: '.../deploy/1.4.0' }
 
 await linkExtension('./my-extension', { dir, name: 'dev' });
+await upgradeExtension('deploy', { dir }); // { status: 'upgraded' | 'current' | 'skipped' }
 await uninstallExtension('deploy', { dir }); // a linked directory is never touched
 ```
 

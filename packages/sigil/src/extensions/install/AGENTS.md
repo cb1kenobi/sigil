@@ -323,13 +323,11 @@ rules, and they differ on purpose.
   pattern retries from each offset. `manifest.ts`'s `shownValue()` decides whether a
   declared value is an address with its own test that wants a slash, so a
   slashless one there is shown whole, which is a follow-up.
-- **The record keeps the redacted form, because nothing re-fetches it.** The
-  record's comment says an upgrade starts from `source`, but there is no upgrade
-  command: `installExtension()` takes what it is given, and `list` only prints.
-  So `source.url` is `https://host/x.tgz?…`, which is no longer a URL that can be
-  fetched. When an `upgrade` is written it has to be told the address again, or
-  keep the query in a place that is not a file in the extensions directory;
-  recording it again is the thing this decision exists to prevent. `list` redacts
+- **The record keeps the redacted form, so a URL with a query is not fetched again.**
+  `source.url` is `https://host/x.tgz?…`, which is no longer a URL that can be
+  fetched. `extensions upgrade` (SIG-1035, below) skips such a record and says to
+  install it again from the address; keeping the query in another place was refused,
+  because recording it again is the thing this decision exists to prevent. `list` redacts
   `source.url` when it prints as well, so a record an earlier version wrote, or
   somebody edited, does not print its token either.
 
@@ -766,7 +764,7 @@ timed `fetch` with a redirect policy, and subresource integrity.
 
 ### `extensionsCommand()`: install, link, list and uninstall
 
-`extensionsCommand({ dir })` is one command with four under it, which an app
+`extensionsCommand({ dir })` is one command with five under it (`upgrade`, below), which an app
 mounts explicitly. `dir` is the same directory `installedExtensions()` is asked
 about; where it is, is the app's.
 
@@ -1273,6 +1271,91 @@ fetched. `git.ts` is the fetch, `source.ts` the reading.
   is written into the index with `update-index` so a platform that cannot make one
   can still test refusing one. The environment, the `GIT_DIR` strip and the ssh
   default are asserted on `gitEnvironment()` directly.
+
+### `extensions upgrade`: what each kind of record can be asked again (SIG-1035)
+
+`extensions upgrade [names...]` installs the newest version an installed extension's
+source has, and `upgradeExtension(mount, { dir })` is the same thing from code. No
+names means every installed record. It is **an install of the recorded source, under
+the recorded mount**, and not a second pipeline: `installExtension()` and
+`upgradeExtension()` share one body (`fetchAndInstall()`), so the checks, the
+scratch directory, the lock for the move and the record, and the rule that nothing
+is written until the new version is whole are the install's own. An upgrade that
+fails therefore leaves the installed version exactly where it was, which is
+asserted by reading the record and the mount's directory back.
+
+- **Each record kind says what it can be asked.** The record keeps less than the
+  install was given (SIG-1004: no credentials, no query), so what is possible
+  follows from what was kept:
+  - **npm**: the recorded `spec` is resolved again -- `foo@^1` finds the newest 1.x,
+    `foo` the newest `latest`, `foo@1.2.3` finds itself. Which registry is asked is
+    `upgradeRegistry()`'s, and it is the **one place** that chooses: today it answers
+    `undefined`, which is "today's configuration", because a record does not yet
+    say where its package came from. A record that remembers its registry is read
+    there and passed as `registry`, and nowhere else.
+  - **url**: fetched again **only when the recorded address is the whole one**. A
+    query is recorded as `?…` and a fragment as `#…`, and either (or any `…`) means
+    the address that was fetched is not the one in the record, so it is **skipped
+    with a line** telling the person to install it again from the address. Keeping
+    the query somewhere safe was the other answer the ticket named and is refused:
+    SIG-1004's rule is that nothing that carries a secret is on disk, and a second
+    place for it is the same file by another name.
+  - **git**: `parseSource(url + '#' + ref)`, so the address goes through the same
+    refusals it did on the way in. A `github:` address is whole and is fetched again;
+    a `git+…` address whose query was redacted cannot be, and is skipped like a URL.
+    A ref that **is** the installed commit (a full hash was typed) is already
+    current and nothing is asked of GitHub or git; a branch or a tag is resolved
+    again and moves to the commit it names now.
+  - **file**: the recorded absolute path is read again, as a tarball. A path that
+    has become a directory is refused rather than linked: an upgrade never changes
+    what kind of install a record is.
+  - **link**: skipped with a line. A directory used where it is is already its own
+    latest.
+- **A source installed with `--integrity` is skipped, not re-fetched.** The digest
+  names exact bytes, so asking again can only find the same bytes or a refusal, and
+  neither is an upgrade. The line says to install it again with the digest of the
+  version wanted. (An npm record has an integrity too, but it is the registry's, and
+  is not a pin.)
+- **"Current" is the version string being the same, asked as early as the source
+  allows.** npm compares the resolved version with the record's before downloading;
+  everything else compares after the manifest is read, which is the cheapest a URL
+  or a file can say. A package with no `version` is named by a hash of its bytes, so
+  for it a different version is different bytes. The same version with different
+  bytes is the publisher's to avoid, as it is for npm, and is not seen.
+- **The lock is taken for the move and the record, and the record is checked to be
+  the one the upgrade started from.** The lock is not renewed, so nothing slow runs
+  under it: the download, the extraction and the dependency step are all before it,
+  exactly as for an install. What changes is the question asked inside it. An install
+  asks whether the name is another package's (`assertFree()`); an upgrade asks
+  whether `extension.json` is byte-for-byte the record it read (`assertUnchanged()`),
+  because the alternative is an `uninstall` that finished while the bytes were
+  arriving being undone by an upgrade that writes a fresh record. It is refused, and
+  says so. Two upgrades of one mount race the same way and the second one loses.
+- **A package that renamed itself is a different extension.** The mount is the
+  record's and the new `package.json`'s `name` has to be the record's `name`; one
+  that is not is refused with the instruction to remove the old one and install the
+  new one, where an install would offer `--force`, which an upgrade has no flag for.
+- **An npm upgrade asks today's registry, and that is a known limit.** A record does not
+  say which registry it was resolved from, so a package installed with `--registry` or
+  `registry` is upgraded from the configuration of the environment the upgrade runs in --
+  and a public package of the same name could take the place of a private one. SIG-1021
+  records the registry, and its call goes in `upgradeRegistry()` and nowhere else.
+  `docs/installing-extensions.md` says the same.
+- **The recorded spec is read as `npm:<spec>`.** The prefix is always legal for an npm
+  record and keeps a spec such as `~tilde` (installed as `npm:~tilde --name word`) from
+  being read as a home directory on the way back in.
+- **A record whose files are gone is skipped, named or not.** There is nothing installed
+  to be current with; the line says to remove it and install it again.
+- **A skip is an answer and a failure is an error.** `upgradeExtension()` returns
+  `upgraded`, `current` or `skipped`, and throws a `CLIError` when the new version
+  cannot be installed. The command goes through every name it was given even after
+  one fails, prints `Could not upgrade <mount>: ...` on stderr for each, and ends with
+  one `N of M extensions could not be upgraded` and exit 1: an all-extensions upgrade
+  that stops at the first dead registry has upgraded nothing after it. A name that is
+  not installed is one of those failures.
+- **Not done.** `upgrade` has no `--json`, no `--registry` and no `--dry-run`; a
+  record whose files are gone is skipped rather than repaired; and a git record is fetched with `fetchGitHub()` and `fetchGit()` as the
+  install does, so it has the limits an install has.
 
 ### A `--registry` flag on `extensions install` is the API option, and nothing more (SIG-1018)
 

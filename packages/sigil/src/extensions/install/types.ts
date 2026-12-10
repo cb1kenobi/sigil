@@ -59,3 +59,17 @@ export interface InstallOptions {
    */
   readonly registry?: string;
 }
+
+/** What an upgrade of one extension came to. */
+export type UpgradedExtension =
+  /** Nothing newer: the version installed is the one the source gives now. */
+  | { readonly mount: string; readonly status: 'current'; readonly version: string }
+  /** Not an upgrade this can do, and why: written for the person who asked. */
+  | { readonly mount: string; readonly reason: string; readonly status: 'skipped' }
+  /** A newer version is installed, and `from` is the one it replaced. */
+  | {
+      readonly from: string;
+      readonly installed: InstalledExtension;
+      readonly mount: string;
+      readonly status: 'upgraded';
+    };
