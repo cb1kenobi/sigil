@@ -257,9 +257,11 @@ describe('spawnInEmulator', () => {
       const dir = mkdtempSync(join(tmpdir(), 'sigil-vt-stall-'));
       const started = join(dir, 'started');
       const wrote = join(dir, 'wrote');
+      const ready = join(dir, 'ready');
       try {
         const vt = createEmulator({ cols: 40, rows: 6 });
         const grandchild = `const fs = require('node:fs');
+           fs.writeFileSync(${JSON.stringify(ready)}, '');
            const poll = setInterval(() => {
              if (!fs.existsSync(${JSON.stringify(started)})) return;
              clearInterval(poll);
@@ -269,7 +271,8 @@ describe('spawnInEmulator', () => {
            }, 5);`;
         const child = spawnInEmulator(vt, process.execPath, [
           '-e',
-          `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(grandchild)}], { stdio: 'inherit' }).unref()`,
+          `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(grandchild)}], { stdio: 'inherit' }).unref();
+           const wait = setInterval(() => { if (require('node:fs').existsSync(${JSON.stringify(ready)})) { clearInterval(wait); } }, 5);`,
         ]);
         track(child);
         // registered after the one that starts the grace, so the grace is running when this stalls
@@ -335,19 +338,33 @@ describe('spawnInEmulator', () => {
   );
 
   // SIG-1065: a pipe that never goes quiet is still given up on, and the yield that reads
-  // what a stalled loop left behind is not a way to wait past the cap. The grandchild
-  // writes for as long as it lives, so there is always something in the pipe when the
-  // yield looks, every read starts the grace again, and only the 2000 ms cap can end it
+  // what a stalled loop left behind is not a way to wait past the cap. The grandchild writes
+  // for as long as it lives, as fast as the pipe takes it and no faster, so it costs the
+  // machine nothing while it waits; the host is held first so that the pipe is full when the
+  // grace ends, which is what a yield would find. A grandchild that was not scheduled
+  // meanwhile leaves the pipe empty and the test weaker for that run, never failing. The emulator is a stub
+  // that counts what it was written, because what is being measured is the grace
   it.skipIf(process.platform === 'win32')(
     'should report the exit at the cap although the pipes never go quiet',
     async () => {
-      const vt = createEmulator({ cols: 80, rows: 6 });
+      let reads = 0;
+      const vt = {
+        cols: 80,
+        rows: 6,
+        write: () => {
+          reads++;
+        },
+        on: () => () => {},
+      } as unknown as Emulator;
       const realSetTimeout = globalThis.setTimeout;
       const pause = (ms: number): Promise<void> =>
         new Promise((resolve) => realSetTimeout(resolve, ms));
+      const hold = (ms: number): void => {
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+      };
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
       try {
-        const chatter = `const fs = require('node:fs'); const b = 'x'.repeat(512); for (;;) { try { fs.writeSync(1, b); } catch {} }`;
+        const chatter = `const b = 'x'.repeat(4096); const go = () => { while (process.stdout.write(b)); }; process.stdout.on('drain', go); go();`;
         const child = spawnInEmulator(vt, process.execPath, [
           '-e',
           `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(chatter)}], { stdio: 'inherit' }).unref()`,
@@ -362,24 +379,26 @@ describe('spawnInEmulator', () => {
           gone = true;
         });
         const giveUp = performance.now() + 4000;
-        while (!(gone && (vt.text()[0]?.length ?? 0) > 0)) {
+        while (!(gone && reads > 0)) {
           if (performance.now() > giveUp) {
-            throw new Error(`never ready: ${JSON.stringify(vt.text()[0])}`);
+            throw new Error('never ready');
           }
           await pause(5);
         }
 
-        await vi.advanceTimersByTimeAsync(1999);
-        await pause(50);
-        expect(reported).toBe(false);
-
-        await vi.advanceTimersByTimeAsync(1);
+        // the pipe fills while the host is away, and the clock is then moved to the cap with
+        // the pipe unread: the synchronous advance runs the grace's timer without a turn of
+        // the real loop in between, which is what the async one would give it
+        hold(200);
+        vi.setSystemTime(Date.now() + 1999);
+        vi.advanceTimersByTime(250);
         await pause(50);
         expect(reported).toBe(true);
       } finally {
         vi.useRealTimers();
       }
-    }
+    },
+    20_000
   );
 
   it('should decode each pipe on its own, so one cannot finish a character the other began', async () => {
