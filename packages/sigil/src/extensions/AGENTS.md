@@ -127,17 +127,30 @@ installing is `extensions/install`, whose decisions are in its own file.
   its registry, and so is its record of what it skipped, which is carried too. Carried
   instead is the registry's mounted commands, put _before_ a
   module's own `commands` so a module's command that shares a spelling keeps it.
-- **A packaged binary cannot mount a sigil extension it found when it ran.** There is
-  no module loader for a file outside the binary, so the `load` of a `sigil` extension
-  asks `compiledHost()` and throws an `ExtensionError` that says so, when argv names
-  it. It is still listed in help. A `node` or `executable` extension works there, with
-  `which('node')` for the interpreter. **One `sigil build` bundled is not found when the
-  app runs and is not refused** -- see "A sigil extension with a literal path is bundled
-  into the app (SIG-1012)". The message says which it is: the extension was found when
-  the app ran, a literal path in the schema is what the build bundles, and what the app
-  computes or installs cannot be mounted in a packaged binary (SIG-998 is the work to
-  change that). It does not say "mount it as a Node program", which a host cannot do: the
-  manifest decides the kind.
+- **A packaged binary mounts a sigil extension it found when it ran, through the
+  same loader as an unpackaged app (SIG-998).** The refusal this entry used to record --
+  `load` asked `compiledHost()` and threw an `ExtensionError` that a packaged binary
+  "cannot import a file outside itself" -- is gone, because `importModule()` now can: in a
+  Node single executable its default is `createRequire(process.execPath)(file)`, and a Bun
+  binary keeps `import()` (see "`importModule`" in the parser's AGENTS.md). Nothing in this
+  directory asks which runtime it is in any more for a `sigil` extension; a `node`
+  extension still does, for its interpreter. The one thing a Node single executable cannot
+  load is a module with a **top-level `await`** -- `require()` refuses it with
+  `ERR_REQUIRE_ASYNC_MODULE` -- and `importModule()` turns that into a `CLIError` naming
+  the file, which `loadSchema()` wraps like any other failed import: `The "x" extension
+  could not be loaded from <file>: Cannot load <file>: it, or a module it imports, has a
+  top-level `await`, and a packaged binary cannot load a module that has one`. It is a
+  limit on the **extension's** module (and the chunks it reaches statically), which is why
+  `sigil build` writes `extension.mjs` with none (SIG-994), and it says nothing about the
+  host's own, which a packaged Node binary bundles into one file. `sigil build` still
+  bundles a literal-path one (SIG-1012) and that bypasses `importModule()`; a computed or
+  installed one is a file beside the binary, and both ways work. Proved in a **built**
+  single executable and a built Bun binary by `packaged with node` and `packaged with bun`
+  in `packages/cli/test/extension-bundled.test.ts`; the Node half runs where
+  `canBuildSea()` holds (the Node 26 jobs) and is skipped on 22 and 24, which cannot inject
+  a blob. Sabotaged by making `importModule()` call `import()` again: both Node cases fail
+  with `No such built-in module: file:///...`, the `ERR_UNKNOWN_BUILTIN_MODULE` the ticket
+  measured.
 - **An installed record's `desc` is the declaration's.** `installedExtensions()`
   hands back the text its installer cached from the manifest as `desc`, which is the
   host describing its own mount and so beats the schema's. The manifest is the
@@ -657,11 +670,11 @@ build in three, and none of the decisions is the obvious one.
   app as it would be built without one.
 - **Pinned by** `test/extension-bundled.test.ts` in `packages/cli`, which builds an
   extension and a host, **deletes the extension's directory**, and runs the built app, and
-  with Bun installed packages the host for this machine and runs the binary naming the
-  extension; and by `test/build/bundled-extensions.test.ts` and the "a bundled sigil app"
+  with Bun installed, or Node 25.5 or later, packages the host for this machine with each
+  and runs the binary naming the extension; and by `test/build/bundled-extensions.test.ts` and the "a bundled sigil app"
   cases in `test/extensions/mount.test.ts`. Sabotaged by taking `...bundle(schema.extensions)`
   out of `compose()` (the generated-entry case and all four end-to-end cases), the
-  `compiledHost()` bypass out of the mount (three cases), the `baseDir` requirement out of
+  `bundled.load` branch out of the mount (three cases), the `baseDir` requirement out of
   `resolution()` (the no-`baseDir` case), `settled` out of the relative check (two cases) and
   the `declared` match out of `bundle()` (the changed-entry case), the plain-object test out of
   `bundle()` (the `Map` case), `real()` out of the id (the two-spellings case), the

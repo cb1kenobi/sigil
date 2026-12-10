@@ -156,14 +156,9 @@ export function mountExtension(
         return loadSchema(info, entry, [...chain, here], bundled.load);
       }
 
-      // asked here and not when the app starts, so an app that mounts none never asks
-      const { compiledHost } = await import('../updates/host.js');
-      if (await compiledHost()) {
-        throw new ExtensionError(
-          `The "${escapeControls(info.name)}" extension is a sigil app that was found when the app ran, and a packaged binary cannot import a file outside itself. A sigil extension declared with a literal path in the schema's \`extensions\` is bundled by \`sigil build\` and works here; one the app computes or installs cannot be mounted in a packaged binary`
-        );
-      }
-
+      // one found when the app ran is a file on disk, which `importModule()` loads in a
+      // packaged binary as it does anywhere: `require()` in a Node single executable, and
+      // `import()` in a Bun one
       return loadSchema(info, entry, [...chain, here]);
     };
   } else {

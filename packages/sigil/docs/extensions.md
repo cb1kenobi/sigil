@@ -428,8 +428,8 @@ A host packaged with `sigil package` can mount a **Node program** and an **execu
 as it can anywhere: a Node program needs a `node` on `PATH`, since `process.execPath`
 is the app and not an interpreter there.
 
-It can mount a **sigil app** only if it is
-[bundled](#a-sigil-extension-with-a-literal-path-is-bundled); naming another exits `1`.
+It can mount a **sigil app**, [bundled](#a-sigil-extension-with-a-literal-path-is-bundled) or
+loaded from disk. A Node binary loads it with `require()`, so it can have no top-level `await`.
 
 ## When one is missing or broken
 
