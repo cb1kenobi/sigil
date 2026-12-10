@@ -36,7 +36,7 @@ await main({
 That gives the app four commands:
 
 ```
-mycli extensions install <source> [--name <name>] [--integrity <sri>] [--force]
+mycli extensions install <source> [--name <name>] [--integrity <sri>] [--registry <url>] [--force]
 mycli extensions link <path> [--name <name>]
 mycli extensions list [--json]
 mycli extensions uninstall <name>
@@ -109,21 +109,30 @@ address and the ref you typed.
 
 `https://registry.npmjs.org`, unless something says otherwise. In this order:
 
-| Where                                 | What it says                                                     |
-| ------------------------------------- | ---------------------------------------------------------------- |
-| `installExtension(..., { registry })` | One registry for every npm package the call installs             |
-| `npm_config_@acme:registry`           | The registry for packages in the `@acme` scope                   |
-| `npm_config_registry`                 | The registry for every other package (`NPM_CONFIG_REGISTRY` too) |
+| Where                                                        | What it says                                                     |
+| ------------------------------------------------------------ | ---------------------------------------------------------------- |
+| `--registry <url>`, or `installExtension(..., { registry })` | The registry for the package being installed                     |
+| `npm_config_@acme:registry`                                  | The registry for packages in the `@acme` scope                   |
+| `npm_config_registry`                                        | The registry for every other package (`NPM_CONFIG_REGISTRY` too) |
 
-So a company's private extensions can be installed by name with the scope's
-variable set. `@` and `:` are not legal in a shell's variable names, so in bash or zsh
-it is set with `env`:
+So a company's private extensions can be installed by name by saying where they are:
+
+`mycli extensions install @acme/deploy --registry https://npm.acme.example`
+
+The flag is the `registry` option, so it applies to the package being installed -- not
+to its [dependencies](#dependencies), whose package manager reads its own settings -- and
+**outranks** the variables below it, a scoped one included. That is the reverse of
+npm, where a scoped setting beats `--registry`: a person who typed where to look has
+said where. It is for an npm package, and a path or a URL is never asked of a
+registry, so the flag does nothing for one. A scope's variable is the way to set it
+once for every install. `@` and `:` are not legal in a shell's variable names, so in
+bash or zsh that one is set with `env`:
 
 `env 'npm_config_@acme:registry=https://npm.acme.example' mycli extensions install @acme/deploy`
 
 `npm run` passes on the general `registry` of a `.npmrc` but never a scoped one, and
 `pnpm run` passes neither, so do not count on a `.npmrc` reaching an app this way.
-From code, the `registry` option needs no shell. An empty variable is the same as none.
+From code, the `registry` option needs no shell, and neither does the flag. An empty variable is the same as none.
 Whatever registry is in use is named in the errors about it, path included, so keep a
 token out of it.
 
