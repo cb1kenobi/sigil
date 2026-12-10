@@ -19,6 +19,7 @@ export {
   matches,
   parseIntegrity,
   readBody,
+  redactUrl,
   timedFetch,
 } from './download.js';
 export type {
@@ -27,6 +28,7 @@ export type {
   RedirectPolicy,
   TimedFetchOptions,
 } from './download.js';
+export { isRange, satisfies } from './range.js';
 // the record's own types are `@ttylabs/sigil/extensions`', which reads it back
 export type { InstalledExtension, InstallOptions } from './types.js';
 
