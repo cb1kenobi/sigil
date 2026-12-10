@@ -446,11 +446,18 @@ scripts it will not run are something a caller has to be told; they arrive as
   pipes are gone, by pid; it is the only proof, since the `taskkill` was never seen to
   work before. A group of its own costs a terminal's `^C` and a hangup, which no longer
   reach the manager by themselves, so while it runs the process listens for `SIGINT`,
-  `SIGTERM` and `SIGHUP`, signals the group with the same one, takes its listeners off
-  and, if nothing else listens, sends the signal to itself so that the default happens
-  (a host that handles the signal itself keeps handling it); an `exit` listener ends the
-  group for `process.exit()`, and the signal **does not take it off** (found in review: a
-  host that handled the signal and then exited left a manager that ignored it running).
+  `SIGTERM` and `SIGHUP` and signals the group with the same one. If another listener
+  exists the host handles the signal: every listener stays, so a later signal is passed on
+  too (a host that reloads on `SIGHUP` is still forwarded the `SIGTERM` after it), and
+  the host is not sent the signal again. If none does, the listeners come off and the
+  signal is sent to the process itself so that the default happens. An `exit` listener ends
+  the group with `SIGKILL` for `process.exit()`, and a signal never takes it off (found in
+  review: a host that handled the signal and then exited left a manager that ignored it
+  running). **A host that dies of the signal by default does not run `exit` listeners**, so
+  a manager that ignores the one signal it was passed outlives it: a limit, not a bug the
+  listener can fix. A group whose number answered `ESRCH` is not signalled again, since a
+  pipe held by something that left the group keeps the install waiting after the group
+  is empty, and a free number can be somebody else's.
   Two tests run a process of their own, from what was built, with a real `SIGTERM`: one
   asserts both pids are gone and that it died of the signal, the other that a host with its
   own listener exits normally and the pids are gone anyway. **Limits, not oversights:**
@@ -462,7 +469,8 @@ scripts it will not run are something a caller has to be told; they arrive as
   `git+ssh` dependency that wants a passphrase on `/dev/tty` fails, as it does in
   `vt/spawn.ts`'s children. Windows, where there is no group, runs `taskkill /T /F` on the
   child of whatever manager it is (a program as well as a `.cmd`; only the `.cmd` is
-  exercised by a test). A grandchild that left the group (its own `setsid`) is not
+  exercised by a test); if `taskkill` fails the message says something it started may not
+  have ended, and the helper has no deadline of its own. A grandchild that left the group (its own `setsid`) is not
   reached: the install is given up on 10 s after the stop if one holds the pipes, that
   message says "was stopped, but something it started did not end" rather than only "was
   stopped", and the group's number is not signalled again after that, since it may be
@@ -496,6 +504,13 @@ scripts it will not run are something a caller has to be told; they arrive as
   are the manager's and are not checked by the no-op test, which asks about
   `dependencies` alone; pinning the manager's version; running an install script
   the user opts into (`--allow-scripts`).
+- **Known gaps found in review of SIG-1046 and left, as follow-ups:** an **absolute** link
+  that stays inside the scratch directory passes the containment check and dangles once
+  the directory is renamed (a relative one survives; Windows junctions are absolute, which
+  is why it is not simply refused); an unreadable directory under `node_modules` is read as
+  empty by the containment check; the install-script scan stops at depth 12 and 20,000
+  packages without saying so; a directory called `package.json` counts as a manifest; a
+  `yarn --version` that prints more than 16 KiB loses the version.
 - **Decisions to confirm:** the return type above; peers are not installed;
   project configuration files in the package are deleted; the order of managers.
   SIG-1046's: Yarn 2 and later is refused rather than mapped to flags; a process told

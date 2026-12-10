@@ -62,12 +62,12 @@ appendFileSync(env.STUB_LOG, JSON.stringify({
   nodeDefault: env.NoDefaultCurrentDirectoryInExePath,
 }) + '\\n');
 if (process.argv[2] === '--version') { process.stdout.write((env.STUB_VERSION ?? '1.22.22') + '\\n'); process.exit(0); }
+if (env.STUB_IGNORE_TERM) process.on('SIGTERM', () => {});
 if (env.STUB_PIDS) {
   writeFileSync(join(env.STUB_PIDS, 'manager'), String(process.pid));
   // a child that holds the pipes, as a build a package manager started would
   if (env.STUB_CHILD) require('node:child_process').spawn(process.execPath, [env.STUB_CHILD], { stdio: ['ignore', 'inherit', 'inherit'] });
 }
-if (env.STUB_IGNORE_TERM) process.on('SIGTERM', () => {});
 if (env.STUB_SAY) process.stderr.write(env.STUB_SAY.replace('<cwd>', process.cwd()) + '\\n');
 if (env.STUB_WAIT) { const until = Date.now() + 30000; while (!existsSync(env.STUB_WAIT) && Date.now() < until) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20); } }
 if (env.STUB_EXIT && env.STUB_EXIT !== '0') process.exit(Number(env.STUB_EXIT));
@@ -509,7 +509,7 @@ describe('a package whose dependencies are not inside it', () => {
     // group, and both are asked the same thing: that nothing is left running when the
     // install says it was stopped (SIG-1046). Long enough for two node startups on a slow
     // runner to have written their pid files
-    const timeout = 3000;
+    const timeout = process.platform === 'win32' ? 6000 : 3000;
     const pids = join(box, 'pids');
     const child = join(box, 'child.cjs');
 
@@ -531,7 +531,9 @@ describe('a package whose dependencies are not inside it', () => {
     await expect(
       installDependencies(join(box, 'slow'), { dependencies: { left: '1' } }, { timeout })
     ).rejects.toThrow(
-      /npm took longer than 3 seconds to install the package's dependencies and was stopped\.\n[\s\S]*npm warn still going[\s\S]*Nothing was installed/
+      new RegExp(
+        `npm took longer than ${timeout / 1000} seconds to install the package's dependencies and was stopped\\.\\n[\\s\\S]*npm warn still going[\\s\\S]*Nothing was installed`
+      )
     );
     // the exit was waited for, and the child that held the pipes was ended with it: a
     // kill of the manager alone gives it up only after ten seconds more
@@ -647,7 +649,7 @@ describe('a package whose dependencies are not inside it', () => {
       // when it chooses, and the manager -- which ignores the one signal it was sent -- is
       // ended by the `exit` listener, which the signal must not have taken off (found in review)
       const { ended, host, pids } = await hostInstalling(
-        "process.on('SIGTERM', () => setTimeout(() => process.exit(0), 300));",
+        `import { appendFileSync } from 'node:fs';\nprocess.on('SIGTERM', () => { appendFileSync(${JSON.stringify(join(box, 'handled'))}, 'x'); setTimeout(() => process.exit(0), 300); });`,
         true
       );
 
@@ -655,6 +657,8 @@ describe('a package whose dependencies are not inside it', () => {
         host.kill('SIGTERM');
 
         expect(await ended).toEqual({ code: 0, signal: null });
+        // once: the install did not send the host the signal it had already been given
+        expect(readFileSync(join(box, 'handled'), 'utf-8')).toBe('x');
 
         await expectGone(pids[0]!, 'manager');
         await expectGone(pids[1]!, 'grandchild');
@@ -834,6 +838,27 @@ describe('installScripts()', () => {
 
     expect(installScripts(join(box, 'pkg'))).toEqual(['@s/q@2.0.0', 'p@1.0.0']);
   });
+
+  it.skipIf(process.platform === 'win32')(
+    'should not follow a link in a store, or a node_modules that is one',
+    () => {
+      // a package outside `node_modules` whose own `node_modules` holds one with a script
+      put('../vendor/x/node_modules/m', { name: 'm', scripts: { install: 'x' }, version: '1.0.0' });
+      mkdirSync(join(box, 'pkg', 'node_modules', '.bun'), { recursive: true });
+      // a store entry that is a link, and a store entry whose node_modules is one
+      symlinkSync(
+        join(box, 'pkg', 'vendor', 'x'),
+        join(box, 'pkg', 'node_modules', '.bun', 'linked@1')
+      );
+      mkdirSync(join(box, 'pkg', 'node_modules', '.bun', 'p@1'));
+      symlinkSync(
+        join(box, 'pkg', 'vendor', 'x', 'node_modules'),
+        join(box, 'pkg', 'node_modules', '.bun', 'p@1', 'node_modules')
+      );
+
+      expect(installScripts(join(box, 'pkg'))).toEqual([]);
+    }
+  );
 
   it.skipIf(process.platform === 'win32')(
     'should read a package once, however many links lead to it',

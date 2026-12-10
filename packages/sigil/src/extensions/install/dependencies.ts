@@ -302,15 +302,20 @@ async function run(
         return;
       }
 
+      // once the group is known to be empty its number is nobody's: a pipe held by a child
+      // that left the group keeps `close` waiting, and a number that is free can be taken
+      let emptied = false;
+
       /** Signals the group, or the manager alone where there is none or it is already gone. */
       const end = (signal: NodeJS.Signals): void => {
-        if (grouped && child.pid !== undefined) {
+        if (grouped && child.pid !== undefined && !emptied) {
           try {
             process.kill(-child.pid, signal);
 
             return;
-          } catch {
-            // no such group: nothing in it is left
+          } catch (error) {
+            // no such group: nothing in it is left, and it is not asked again
+            emptied = (error as NodeJS.ErrnoException).code === 'ESRCH';
           }
         }
 
@@ -325,13 +330,17 @@ async function run(
       const handlers = signals.map((signal) => {
         const handler = (): void => {
           end(signal);
-          // the signal listeners only: `exiting` stays until the manager has closed, since a
-          // host that handles the signal and then calls `process.exit()` is the case it is for
-          releaseSignals();
 
-          if (process.listenerCount(signal) === 0) {
-            process.kill(process.pid, signal);
+          // somebody else listens: the host handles this signal, and carries on or stops as
+          // it chooses. Every listener stays, so the next signal is passed on as well, and
+          // `exiting` ends the group if the host then calls `process.exit()`
+          if (process.listenerCount(signal) > 1) {
+            return;
           }
+
+          // nobody does: this listener was only there to see it off, so the default is put back
+          releaseSignals();
+          process.kill(process.pid, signal);
         };
 
         return [signal, handler] as const;
@@ -360,6 +369,8 @@ async function run(
           printed
         );
       let stopped = false;
+      // `taskkill` did not end the tree, so what is said of the stop is less
+      let treeFailed = false;
       // after this the group's number is no longer ours to signal: nothing waits on it, and
       // a number that is free can be somebody else's
       let gaveUp = false;
@@ -383,8 +394,14 @@ async function run(
             ['/pid', String(child.pid), '/T', '/F'],
             { stdio: 'ignore', windowsHide: true }
           )
-            .once('error', () => child.kill())
-            .once('close', () => child.kill());
+            .once('error', () => {
+              treeFailed = true;
+              child.kill();
+            })
+            .once('close', (code) => {
+              treeFailed ||= code !== 0;
+              child.kill();
+            });
         } else {
           end('SIGTERM');
         }
@@ -433,7 +450,7 @@ async function run(
             end('SIGKILL');
           }
 
-          reject(timedOut(false));
+          reject(timedOut(treeFailed));
         } else {
           resolve({ code, signal });
         }
@@ -625,7 +642,8 @@ export function installScripts(dir: string): string[] {
   };
 
   const walk = (modules: string, depth: number): void => {
-    if (depth > 12) {
+    // a `node_modules` that is a link is not followed either
+    if (depth > 12 || !isRealDirectory(modules)) {
       return;
     }
 
