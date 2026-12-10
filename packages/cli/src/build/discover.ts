@@ -168,6 +168,21 @@ export interface AppManifest {
    */
   readonly extension?: unknown;
   /**
+   * What `peerDependencies["@ttylabs/sigil"]` holds, as written and unread (SIG-1013).
+   *
+   * The range a host checks its own runtime against before it shares it with the
+   * shared form, and nothing else is read for that. Left as found, for the reason
+   * `extension` is.
+   */
+  readonly peerRange?: unknown;
+  /**
+   * What `"sigil": { "shared" }` holds, as written and unread (SIG-1013).
+   *
+   * Present when the manifest names a second form of the extension that leaves the
+   * runtime as an import, which `sigil build` writes beside `extension.mjs`.
+   */
+  readonly shared?: unknown;
+  /**
    * What the `description` field holds, as written and unread (SIG-994).
    *
    * Left as found for the same reason `extension` is: a value that is not a
@@ -298,9 +313,16 @@ export function readManifest(root: string): AppManifest {
   // `sigil` is a key other tools put things under too, so it is read only as far
   // as the one property the build asks of it
   const sigil = json.sigil;
-  const extension =
+  const key =
     sigil && typeof sigil === 'object' && !Array.isArray(sigil)
-      ? (sigil as Record<string, unknown>).extension
+      ? (sigil as Record<string, unknown>)
+      : undefined;
+  const extension = key?.extension;
+  const shared = key?.shared;
+  const peers = json.peerDependencies;
+  const peerRange =
+    peers && typeof peers === 'object' && !Array.isArray(peers)
+      ? (peers as Record<string, unknown>)['@ttylabs/sigil']
       : undefined;
 
   return {
@@ -310,6 +332,8 @@ export function readManifest(root: string): AppManifest {
     ...(extension !== undefined && { extension }),
     name: typeof json.name === 'string' ? json.name : undefined,
     path,
+    ...(peerRange !== undefined && { peerRange }),
+    ...(shared !== undefined && { shared }),
     version: typeof json.version === 'string' ? json.version : undefined,
   };
 }
@@ -1405,7 +1429,11 @@ function placeholderRouting(
     }
   }
 
-  const isDefault = unknown('default', 'the built app will not run it when argv names no command');
+  // a command's `default` is read when it is registered, before anything is
+  // loaded, so on a bare argv only the placeholder's can route (SIG-1032)
+  const defaultConsequence =
+    'a "default" is read from the placeholder before its module loads, so the built app will not run it when argv names no command';
+  const isDefault = unknown('default', defaultConsequence);
   if (isDefault) {
     const read = value(isDefault);
     const flag = read ? literalBoolean(read) : undefined;
@@ -1421,7 +1449,7 @@ function placeholderRouting(
     } else {
       diagnostics.push({
         ...locate(parsed, (read ?? isDefault).start),
-        message: `the "${name}" command's "default" is computed rather than a boolean literal, so it cannot be read at build time; ${refusal ?? 'the built app will not run it when argv names no command'}`,
+        message: `the "${name}" command's "default" is computed rather than a boolean literal, so it cannot be read at build time; ${refusal ?? defaultConsequence}`,
         severity: refusal ? 'error' : 'warning',
       });
     }
@@ -1461,8 +1489,10 @@ function placeholderPassthrough(
   nameString: string
 ): boolean | undefined {
   const { name } = commandName(nameString);
+  // the module is bundled and its own `passthrough` applies after the load, so
+  // what is certain is only what happens where it declares none (SIG-1032)
   const consequence =
-    "the built app will parse everything after its name as the host's own arguments";
+    "if the command's own module does not declare it, the built app will parse everything after its name as the host's own arguments";
   const spelled = readSpelled(object, 'passthrough', {
     consequence,
     diagnostics,

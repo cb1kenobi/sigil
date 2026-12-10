@@ -172,9 +172,10 @@ becomes a directory or a file, for `readExtension()` and `inspectExtension()` al
   reader, zlib and the store off it. A `path` result is resolved against `baseDir` (the working
   directory when there is none) exactly as before; `~` is now expanded and a `file:` URL is
   read, which `resolve()` of either was never going to do.
-- **What the classifier refuses becomes an `ExtensionError`, with its own words.** `parseSource()`
-  throws a `CLIError` whose message is about installing, which is the wrong sentence to read
-  in `extensions list`. So a value that is neither a path nor a name (`extensions/shout.mjs`: a
+- **What the classifier refuses becomes an `ExtensionError`, with its own words.** `locate()`
+  asks `parseSource(declared, { context: 'declaration' })` (SIG-1024), whose refusals are the reason
+  alone: the same classifier said `Cannot install ...` in `extensions list`, the wrong sentence
+  to read there, and it is the context and not a copy that fixes it. So a value that is neither a path nor a name (`extensions/shout.mjs`: a
   slash in an unscoped name) is "neither a path nor a package name", saying a path is written
   `./name`, the `CLIError` kept as the cause; a URL is refused, since a mount reads what is on
   disk and installing is the installer's; and a name with a version (`pkg@1.0.0`) is refused,
@@ -204,21 +205,39 @@ becomes a directory or a file, for `readExtension()` and `inspectExtension()` al
   case-insensitive on Windows, where every name is. The classifier's own reason is carried in
   the "neither a path nor a package name" message, since `extensions list` shows the
   message and not the `cause`: it is what says `http://` and a git source are not read, and
-  that `file:./x` is not a path. A drive-relative or root-relative record path (`C:pkg`, `\pkg`)
-  in an `extension.json` is read as `resolve()` reads it, which is not where `join()` put it;
-  no installer writes one.
-- **Two limits, inherited from the classifier and left.** A value with whitespace at either
-  end is refused by `parseSource()` before it classifies, so a path written `'./x '` or an
-  absolute one that ends in a space is "neither a path nor a package name", where `resolve()`
-  took it before. And a name is matched by the file system as it is spelled, so `CLI-AUTH`
+  that `file:./x` is not a path.
+- **A record path relative to a drive or to a root is refused (SIG-1025).** `C:pkg` is
+  read by `resolve()` from the working directory _of drive C_ and `\pkg` from the current
+  drive's root, and the installer's `recordDir()` puts the first under `join()` and the second
+  where `isAbsolute()` says it is -- so a record holding one named a different directory to
+  each reader, and by where the app was started. No installer writes one; it is refused rather
+  than argued safe because the check is one line over a path nobody has a reason to write and
+  the answer to "why is it safe" was two readers disagreeing. `isRootRelative()` in
+  `installed.ts` is the one definition, asked by `installedExtensions()` (the record is skipped
+  and logged) and by `readRecordValue()` in the installer (`extensions list` says it is
+  unusable). Windows only: `C:pkg` and `\pkg` are file names anywhere else, so nothing is
+  refused there. Tested on every platform by naming the platform, as `asWindows()` does.
+- **Whitespace at the end of a declared path is part of it, and a bare `path` field holding a package
+  name is documented rather than renamed (SIG-1024).** `'./x '` and an absolute path ending in a space are
+  read as written, since `parseSource()` is asked as a declaration: the first version of this
+  entry listed refusing them as a limit inherited from the install's rule, and the install's rule
+  is about a paste, which a declaration is not. Whitespace at an end of anything else, and a
+  control character at an end of anything at all, is still refused. `{ path: '@acme/x' }` stays
+  `path`: an alias such as `package` would be a second spelling of one thing, every reader of a
+  declaration -- `normalizeDeclaration()`, `sigil build`'s static reader, the schema -- would take
+  both, and the cost of the odd name is a sentence in the type's docs and in `docs/extensions.md`,
+  which say it. Declined, and cheap to take back: an alias can be added beside `path` later without breaking it.
+- **One limit, inherited from the classifier and left.** A name is matched by the file system as it is spelled, so `CLI-AUTH`
   finds `cli-auth` on macOS and Windows and not on Linux, as `require()` does; the real path
   is what `realpathSync()` says and keeps the declared case, so the cycle guard does not see
-  those two spellings as one package. Neither was worth a second classifier.
+  those two spellings as one package. That was not worth a second classifier.
 - **`installedExtensions(dir)` resolves a relative `dir`.** It joined, and `join()` drops a
   leading `./`, so `installedExtensions('./store')` handed back `store/x/1.0.0`: a path
   before, and a refused one now. It is `resolve()`, so every record is absolute as the guide
-  says. `~` expansion in a declaration is the classifier's and is not pinned by a test here,
-  since `os.homedir()` is the platform's to answer.
+  says. `~` expansion in a declaration is the classifier's, and is pinned by
+  `test/extensions/home.test.ts` (SIG-1025), which gives `paths.ts` a home of its own the way
+  `paths.test.ts` does: `os.homedir()` is mocked before a fresh `manifest.ts` is imported, since
+  `home()` keeps its first answer.
 - **A bare word that used to be a relative path is now refused, and that is the change.**
   `'greeter'` beside a `greeter/` directory mounted it and now looks in `node_modules`;
   `'extensions/greeter'` is refused with the message above. Nothing in the repository wrote
@@ -492,9 +511,11 @@ handed `state.passthrough`.
   `packages/cli/test/extensions.test.ts`, because inside the suite it would be the
   test runner that died. The Windows half (SIG-1010) cannot be a child killing itself,
   which is not how a child comes to end by a signal there, and nothing can send the host
-  one either, so `fixtures/signal-host.mjs` emits `SIGTERM` on itself and its own
-  listener forwards it. It asserts the exit code is `128 + n`, there is no signal, and the
-  line after `main()` was written -- a re-raise would have lost that line. It runs on every
+  one either, so `fixtures/native-host.mjs` emits `SIGTERM` on itself and its own
+  listener forwards it, when `SIGIL_TEST_SELF_SIGNAL` asks it to (SIG-1028: it was a
+  second fixture with the same schema, and is a switch on the first now). It asserts the
+  exit code is `128 + n`, there is no signal, and the line after `main()` was written -- a
+  re-raise would have lost that line. It runs on every
   platform, saying `win32` to `process.platform` where it is not, so the branch is
   covered by the POSIX jobs too and is the real thing on the Windows ones.
 - **The interpreter is `process.execPath`, unless this is a packaged binary.**
@@ -765,7 +786,7 @@ build in three, and none of the decisions is the obvious one.
   carries its own runtime, so the app holds two copies, which is what "Two copies of the
   runtime" is for, and is larger by one. A source module is bundled as it stands, and
   `import.meta.dirname` in it is the chunk's: build it first. Sharing one runtime where
-  versions are compatible is a separate ticket. The module's `baseDir` is the schema's own, and
+  versions are compatible is SIG-1013, below. The module's `baseDir` is the schema's own, and
   `undefined` when it sets none: the directory it was built in is not one the app can name,
   which only matters to a module with a relative `commands` and no baked tree.
 - **Not bundled: `--bin`, which does not generate the entry.** An app that brings its own
@@ -853,3 +874,100 @@ bundled. A built command module is a chunk with no directory, so it fails where 
   command's map (six), `loaded` out of the reader (two), the `load` wrap out of the printed tree (two), the walk of the inline
   commands out of `bundleSite()` (two), the command modules out of `planExtensions()` in `bundle()`
   (one) and the tree out of `checkRelativeExtensions()` in `inspect()` (one).
+
+### The shared form of an extension, and the runtime a host shares with it (SIG-1013)
+
+`extension.mjs` carries its own copy of the runtime, so a host that bundles it holds two. A
+second module, the **shared form**, is the same schema with `@ttylabs/sigil` and every subpath
+of it left as an import, and a host that can supply a compatible runtime bundles that one.
+
+- **A second key beside the first, and the first stays required and self-contained.**
+  `"sigil": { "extension": "./dist/extension.mjs", "shared": "./dist/extension.shared.mjs" }`.
+  Every host can mount `extension`, whatever its version and whether it is built, packaged or
+  run from source; `shared` is used only where sharing is possible and never replaces it, so a
+  mismatch costs a second runtime and is **never an error**. Refused: one file with the runtime
+  external, which needs it installed beside the extension and a built host has none to give
+  (SIG-997 is therefore not a dependency of this), and an `exports` condition, which is a
+  second place to look when hosts read the `sigil` key. `inspectExtension()` is the one place
+  the key is read: `ExtensionProgram.shared` and `.peer`.
+- **A `shared` that cannot be used is left out, with no error.** It is read only for a file that
+  is there and **inside the package**: a host shares its runtime with the modules under the
+  package's directory and no others, so one outside it would be imported with nothing to share.
+  A **link** is the other half of that: a `shared` whose real path is outside the package's real
+  path (a `dist` linked from elsewhere) is left out too, because the bundler names its modules by
+  real path and none would be in the plugin's scope -- an error where a mismatch must be a second
+  runtime. An extension is not refused for a bad `shared`; `sigil check` and `sigil build` are what tell
+  its author.
+- **The range is `peerDependencies["@ttylabs/sigil"]` and nothing else.** "I need the host to
+  provide this" is what a peer dependency says, and a `dependencies` entry would ask for a copy
+  beside the extension, which the shared form exists to avoid. No range, or one `isRange()` does
+  not read, and the host never shares. The check is `satisfies()` in `install/range.ts`, one
+  line over `maxSatisfying()` so that the two cannot disagree about a range (a pre-release is
+  allowed only where the range wrote one), exported from `@ttylabs/sigil/extensions/install`
+  with `isRange()` -- the subpath the installer's own semver already lives on.
+  `sigil new` writes `^<version>` of the version it scaffolds with, so a 0.x minor bump is a
+  mismatch by default (at 0.0.x, every patch release), and keeps `dependencies` exact beside it.
+- **The host's version is the one its bundle inlines, found the way the bundler finds it.**
+  `runtimeVersion()` walks up from the app for the nearest `node_modules/@ttylabs/sigil` and
+  reads its manifest. `require.resolve()` was the first answer and is wrong: it also reads
+  `NODE_PATH`, which pnpm sets to its store, so it could name a copy the bundler never looks at.
+  A version it cannot read is a mismatch. **A mismatch is not reported**, because it is meant to
+  be an ordinary outcome and a warning on it would be noise on every host built against another
+  minor.
+  **The limit:** the walk starts at the app root, and the plugin resolves from the generated entry
+  under `node_modules/.sigil/`, while the host's own sources resolve from the file that imports
+  the runtime. A `node_modules/@ttylabs/sigil` strictly under the source tree, at a version other
+  than the one at or above the app root, is a copy the host's `src` inlines and this never reads, so
+  the range would be checked against, and the extension pointed at, the other one. Not handled, and
+  not an installable layout (a package manager puts the one copy at the root or above); the cost
+  is two runtimes in one bundle, which a mismatch was always allowed to cost.
+- **`sigil build` writes the shared form in a second pass, not a third entry.** `external` is
+  the whole bundle's, so one graph cannot hold the runtime inlined for the executable and left
+  out for the module. `bundleApp({ shared: true })` is the same function over the same app with
+  the runtime added to `external`, one entry, `extension.shared.mjs`; it is given no
+  `beforeWrite` -- where the output directory is emptied, which the first pass did -- and no
+  update check. Chunks are content-hashed, so the two passes' chunks coexist in `chunks/`, and one with no
+  runtime in it is the same bytes under the same name in both (the size table lists it once). A
+  pass that fails after the write unwinds what it wrote, which can include such a chunk the first
+  pass needs; it is not expected, since the second runs the same plugins over the same source
+  and the gates the first passed. Written whenever `sigil.shared` is a path and `sigil.extension` is there;
+  a key naming another file is a warning and the file is still `extension.shared.mjs`.
+- **A host that bundles an extension resolves the shared form's runtime imports to its own copy,
+  scoped to the extension's directory.** `sigil:shared-runtime` in `bundle.ts` answers
+  `@ttylabs/sigil` and `@ttylabs/sigil/*` for an importer under that directory by resolving the
+  specifier **from the generated entry**, which is where the app's own copy is found; everything
+  else resolves as it always did, and an extension that did not qualify is not in the scope and
+  keeps its own copy. The directory is asked as written **and as the file system resolves it**,
+  because the bundler names a module by its real path and a linked extension would otherwise
+  fall outside it (measured: the link case fails without it).
+  The importer is asked as the bundler spelled it **and** as the file system does as well: all
+  three Windows jobs failed the link case on the first push, with the importer in `real/` and
+  the directory's real path not containing it, which is the spelling of one path (a junction
+  keeps the target as written, `RUNNER~1` for the runner's temp directory, where the kernel says
+  the long form). That is the reading the fix rests on, and only a Windows run can confirm it. Its tests put the extension
+  **outside** the host: beside it, `@ttylabs/sigil` is found by walking up to the host's own
+  `node_modules` and the plugin is vacuous -- only the link case failed with it removed.
+  `BundledExtension.module` is the form imported, `.scope` is set only when it is the shared
+  one, and `.id` is still the digest of the **self-contained** module, so a directory has one id
+  whichever form is bundled and the cycle guard cannot tell them apart.
+- **One runtime, measured.** A string only the runtime holds (`FORCE_COLOR`) is counted in the
+  host's output: two with the self-contained form, one with the shared form, two again with a
+  range that is not satisfied, and two with one extension that shares and one that cannot.
+- **Not done: the run-time half.** A built host has no runtime to share at run time -- the build
+  bundles and tree-shakes `@ttylabs/sigil` into the host's chunks, and nothing answers to its
+  subpaths -- so a built host mounting an installed extension keeps two copies, which is the
+  case where versions are likeliest to differ and loses little. A host run **from source** has the
+  real package and could redirect an extension's imports with `module.registerHooks()`, keyed on
+  the importer being inside the extension's directory and leaving every other importer alone,
+  with its own version read from its manifest; that only helps during development and is a
+  follow-up. A host whose copy lacks a subpath the shared form imports gets the unresolved-import
+  error the build already raises, which is the extension's range failing to promise what it
+  should have.
+- **Pinned by** `test/extension-shared.test.ts` in `packages/cli` (the build, the one-runtime
+  count, the fallbacks, the link and the warnings), `test/build/bundled-extensions.test.ts`
+  (which form is chosen and the version read), the "shared form" cases in
+  `test/extensions/manifest.test.ts` and `satisfies()` in `install/range.test.ts`. Sabotaged by
+  removing the plugin (three end-to-end cases), the real path from its scope (the link and two
+  more), the runtime from `external` (the form still holds a runtime, four cases), the second
+  pass from the command, `satisfies()` for `true` (both fallback cases), the `isInside()` of the
+  package (the outside file) and the `wantsExtension()` half of `wantsShared()`.

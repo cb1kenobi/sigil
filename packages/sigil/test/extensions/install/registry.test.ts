@@ -156,7 +156,7 @@ describe('registryFor()', () => {
         'The npm registry in npm_config_@acme:registry is an http:// URL. Only https registries are installed from, because what a registry says a download hashes to is read over the same connection as the download.'
       );
       expect(() => registryFor('thing', 'ftp://x.test', {})).toThrow(
-        'The npm registry in the registry option is not an https:// URL.'
+        'The npm registry in the registry option (--registry) is not an https:// URL.'
       );
     });
 
@@ -280,7 +280,7 @@ describe('installExtension() against another registry', () => {
     serve(DEFAULT_REGISTRY, 'thing');
 
     await expect(installExtension('thing', { dir, registry: 'http://acme.test' })).rejects.toThrow(
-      /the registry option is an http:\/\/ URL/
+      /the registry option \(--registry\) is an http:\/\/ URL/
     );
     expect(asked).toEqual([]);
   });
