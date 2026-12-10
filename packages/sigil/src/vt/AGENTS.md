@@ -525,10 +525,45 @@ interface rather than inventing one. They are written for the surface
   which only holds if every read restarted it -- and one more 250 ms ends it (the test brackets the grace between 200 and 450 ms after the last read -- 200 still pending, 200 + 250 over -- and
   does not pin the figure). The
   restart is still what is pinned: with `reading = settle` removed the test fails on the
-  second letter, and a stalled loop no longer changes the answer. What it does **not**
-  cover is the product behaviour behind the flake, that a host stalled past the grace
-  can give up with data in the pipe; that is left as it was, since a host that was away
-  for 250 ms has reached the pipes late on any reading of the rule.
+  second letter, and a stalled loop no longer changes the answer. The product behaviour
+  behind the flake is the next entry's.
+
+- **The grace looks at the pipes before it gives up, so a host that was stalled does not
+  lose what the child wrote meanwhile** (SIG-1065). A loop held for longer than the
+  grace wakes to its **timers before its pipes**, so a grace that simply ended there
+  reported `exited` with a grandchild's last output still unread in the pipe. It now
+  yields first: the timer's callback queues `setImmediate` twice, and gives up only if
+  no read restarted the grace in between (`grace === timer`; `finish()` clears it, so
+  a `close` that got there first has nothing left to give up -- tidiness, since a second
+  `finish()` would resolve nothing new). A read starts the grace again
+  for another 250 ms, so a pipe that is still producing is waited for as before. The
+  cap is **not** yielded past: once `DRAIN_CAP_MS` has gone from the exit the callback
+  gives up at once, because a grandchild that writes for ever would otherwise keep
+  every yield finding something to read. The limit that leaves: a host stalled past the
+  cap itself (2 s) still gives up with data in the pipe. One last yield followed by an
+  unconditional give-up would still be bounded and would fix that; it is not done, and
+  is the follow-up if it is ever seen. Reproduced first, on the code before the
+  change, with `Atomics.wait` in an `exit` listener that does not return until the
+  grandchild has written (the parent leaves only once the grandchild is up, and the grandchild
+  waits for the listener to say it is stalled, writes, and says it has, through files in
+  a directory of its own) and then holds the loop 400 ms
+  more: `expected '' to be 'tail'`, failing in all twenty copies of the file run at once, and in none after.
+  Two further tests pin the figures with the clock faked: `exited` is not reported at
+  249 ms and is at 250, and a grandchild that never stops writing is reported at
+  the cap with its pipe full, at 2000 ms and not at 1999 (the host is held first and the clock moved by a synchronous
+  advance, so no turn of the real loop reads in between; a grandchild that was not
+  scheduled meanwhile weakens that run and never fails it). Sabotaged: no yield, no cap check, a `DRAIN_MS` of 240
+  and of 260, and a `DRAIN_CAP_MS` of 300, 1999 and 2001, each fail one of them.
+
+  **Two immediates, because Bun reads later than Node does.** Node's poll phase is
+  between the timers and the first `setImmediate`, so one yield reaches the pipe. Bun
+  was measured with the same stalled-loop probe: output is still unread at the first
+  immediate and read by the second (fifteen runs in fifteen), and a `setTimeout` of 0
+  or 1 works in both but is on the clock a test fakes. So nothing here is Node-only,
+  but the ordering is an event-loop detail and not a promise of either runtime: a
+  runtime that reads later still would need a third yield. The suite runs the
+  spawn tests under Node only; the Bun measurement is a probe over `spawnInEmulator()`
+  with the same stall, not a test.
 
 ### Follow-ups, and what is deliberately not here
 
