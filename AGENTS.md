@@ -324,6 +324,26 @@ What is _not_ repeated is `outputs`: a package config merges per key, so
 `dist/**` and `registry/**` are inherited by both overrides, which is asserted for
 both published tasks rather than for `@ttylabs/sigil` alone.
 
+**`type-check` reads the same two files from outside the package, and had never
+been told (SIG-1062).** `tsc --listFilesOnly` over `packages/cli/tsconfig.json`
+lists exactly two source files that are neither under the package nor in
+`packages/sigil/dist/` -- `../sigil/test/bun-pty.ts` and
+`../sigil/test/executable.ts`, the helpers its tests import -- and
+`packages/cli/turbo.json` named them for `build` only. Measured with `turbo run
+type-check --dry-run=json`: appending a line to either helper moved
+`@ttylabs/cli#build`, `@ttylabs/sigil#type-check` (which hashes its own `test/**`)
+and every example's type-check (they depend on the cli build), and left
+`@ttylabs/cli#type-check` where it was, so a type error the edit caused in a cli
+test was a cache hit. The override repeats the root's `type-check` list and adds
+the two, for the reason the build's does, and an edit to either helper now moves
+`@ttylabs/cli#type-check` and no task it did not already move. Writing the
+override moved `@ttylabs/cli#build` once as well -- observed, not explained: that
+task's own definition did not change, so a package's `turbo.json` is evidently part
+of its tasks' hashes -- and the examples moved through the cli build they depend on. `should hash every
+TypeScript file outside the package that @ttylabs/cli's type-check compiles` is
+the guard, found by reading the specifiers like its build sibling, and `should
+let the type-check override drop no root type-check input` is the drift check.
+
 One cosmetic surprise comes with workspace membership: `turbo run build
 --dry-run` now lists an `@ttylabs/demos#build` whose command is `<NONEXISTENT>`,
 because `demos` has no `build` script. Turbo skips it, `pnpm build` is three tasks

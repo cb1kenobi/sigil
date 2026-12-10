@@ -1240,14 +1240,15 @@ describe('@ttylabs/cli', () => {
       }[];
     }
 
-    let answer: DryRun | Error | undefined;
+    const answers = new Map<string, DryRun | Error>();
 
     /**
      * Asked once and memoised, failure included, rather than at collection
      * time: turbo failing to run is then a handful of failed tests with the
      * reason in each instead of a whole file that would not load, and it is one
      * spawn either way. Every test below but the manifest one goes through here,
-     * so a broken turbo fails five of them.
+     * so a broken turbo fails five of them. It is asked once per command --
+     * `build` by default, `type-check` for the tests that read that task.
      *
      * The binary is run as `node <turbo/bin/turbo>` rather than through
      * `node_modules/.bin`, because that file is a plain Node script behind a
@@ -1255,18 +1256,20 @@ describe('@ttylabs/cli', () => {
      * rule the type check already follows for `bin/tsc`. Its stdout is the JSON
      * and nothing else; turbo's first-run telemetry notice goes to stderr.
      */
-    function dryRun(): DryRun {
+    function dryRun(command = 'build'): DryRun {
+      let answer = answers.get(command);
       if (!answer) {
         const repo = resolve(root, '../..');
         const result = spawnSync(
           process.execPath,
-          [resolve(repo, 'node_modules/turbo/bin/turbo'), 'run', 'build', '--dry-run=json'],
+          [resolve(repo, 'node_modules/turbo/bin/turbo'), 'run', command, '--dry-run=json'],
           { cwd: repo, encoding: 'utf-8' }
         );
         answer =
           result.status === 0
             ? (JSON.parse(result.stdout) as DryRun)
             : new Error(`turbo --dry-run failed: ${result.stderr || result.stdout}`);
+        answers.set(command, answer);
       }
       if (answer instanceof Error) {
         throw answer;
@@ -1274,8 +1277,8 @@ describe('@ttylabs/cli', () => {
       return answer;
     }
 
-    function task(taskId: string) {
-      const dry = dryRun();
+    function task(taskId: string, command = 'build') {
+      const dry = dryRun(command);
       const found = dry.tasks.find((entry) => entry.taskId === taskId);
       if (!found) {
         throw new Error(
@@ -1286,8 +1289,8 @@ describe('@ttylabs/cli', () => {
     }
 
     /** The files a task hashes, forward-slashed. */
-    function hashed(taskId: string): string[] {
-      return Object.keys(task(taskId).inputs).map((path) => path.replaceAll('\\', '/'));
+    function hashed(taskId: string, command = 'build'): string[] {
+      return Object.keys(task(taskId, command).inputs).map((path) => path.replaceAll('\\', '/'));
     }
 
     it('should report the tasks and the field this suite means to check', () => {
@@ -1379,16 +1382,17 @@ describe('@ttylabs/cli', () => {
       }
     });
 
-    it("should hash every TypeScript file outside the package that @ttylabs/cli's build compiles", () => {
-      // the build's `tsc` follows an import out of the package, so a file
-      // reached by `../../sigil/test/x.ts` is read by the build and has to be
-      // in its hash like any other (SIG-865). Found by reading the specifiers
-      // rather than listing them, so the next one cannot be added without this
-      // failing. A `.mjs` is not compiled and is not asked about. The limits are
-      // one hop -- what the outside file imports is not followed, and it imports
-      // nothing today -- and a directory named `fixtures`, which is skipped
-      // although `tsconfig.json` compiles some of them; none leaves the package
-      const inputs = hashed('@ttylabs/cli#build');
+    /**
+     * Every TypeScript file outside `packages/cli` that a file under its `src/`
+     * or `test/` imports by a relative specifier, as a path relative to the
+     * package and forward-slashed. Found by reading the specifiers rather than
+     * listing them, so the next one cannot be added without the two assertions
+     * below failing. A `.mjs` is not compiled and is not asked about. The limits
+     * are one hop -- what the outside file imports is not followed, and it
+     * imports nothing today -- and a directory named `fixtures`, which is skipped
+     * although `tsconfig.json` compiles some of them; none leaves the package.
+     */
+    function outsideImports(): string[] {
       const found: string[] = [];
       const walk = (dir: string): void => {
         for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -1414,10 +1418,56 @@ describe('@ttylabs/cli', () => {
       };
       walk(resolve(root, 'src'));
       walk(resolve(root, 'test'));
+      return found;
+    }
+
+    it("should hash every TypeScript file outside the package that @ttylabs/cli's build compiles", () => {
+      // the build's `tsc` follows an import out of the package, so a file
+      // reached by `../../sigil/test/x.ts` is read by the build and has to be
+      // in its hash like any other (SIG-865)
+      const inputs = hashed('@ttylabs/cli#build');
+      const found = outsideImports();
 
       expect(found, 'no outside import found, so this checks nothing').not.toStrictEqual([]);
       for (const file of found) {
         expect(inputs, `@ttylabs/cli#build compiles ${file} and does not hash it`).toContain(file);
+      }
+    });
+
+    it("should hash every TypeScript file outside the package that @ttylabs/cli's type-check compiles", () => {
+      // the same files, asked of the other task whose `tsc` reads them
+      // (SIG-1062). `type-check` has its own `inputs` and the build's list is not
+      // its list -- so while only the build named `../sigil/test/executable.ts`,
+      // editing it moved `@ttylabs/cli#build` and left `@ttylabs/cli#type-check`
+      // a cache hit, and a type error the edit caused in a cli test was not
+      // reported
+      const inputs = hashed('@ttylabs/cli#type-check', 'type-check');
+      const found = outsideImports();
+
+      expect(found, 'no outside import found, so this checks nothing').not.toStrictEqual([]);
+      for (const file of found) {
+        expect(inputs, `@ttylabs/cli#type-check compiles ${file} and does not hash it`).toContain(
+          file
+        );
+      }
+    });
+
+    it('should let the type-check override drop no root type-check input', () => {
+      // `inputs` replaces rather than extends, so `packages/cli/turbo.json` repeats
+      // the root's type-check list to add the helpers -- and a root entry added
+      // later would be missing from the one package that overrode it, which is
+      // the drift `should let no package override drop a root build input`
+      // guards for `build`. Asked of the resolved definition, as that one is
+      const rootConfig = JSON.parse(readFileSync(resolve(root, '../../turbo.json'), 'utf-8')) as {
+        tasks: { 'type-check': { inputs: string[] } };
+      };
+      const resolved = task('@ttylabs/cli#type-check', 'type-check').resolvedTaskDefinition.inputs;
+
+      expect(rootConfig.tasks['type-check'].inputs.length).toBeGreaterThan(3);
+      for (const pattern of rootConfig.tasks['type-check'].inputs) {
+        expect(resolved, `@ttylabs/cli#type-check drops the root input ${pattern}`).toContain(
+          pattern
+        );
       }
     });
 
