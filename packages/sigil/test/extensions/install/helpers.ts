@@ -1,7 +1,9 @@
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
+import { vi } from 'vitest';
 
 /** One thing to write into a test archive. */
 export interface Member {
@@ -156,4 +158,38 @@ export function answer(
   }
 
   return response;
+}
+
+/**
+ * Takes every `npm_config_*` variable out of the environment, until
+ * `vi.unstubAllEnvs()`.
+ *
+ * A variable set in a shell, or exported by `npm run`, is read by an install
+ * (SIG-1005), so a test that asserts the address of the default registry has to
+ * start from none.
+ */
+export function withoutNpmConfig(): void {
+  for (const key of Object.keys(process.env)) {
+    if (/^npm_config_/i.test(key)) {
+      vi.stubEnv(key, undefined);
+    }
+  }
+}
+
+/**
+ * Writes a script the test is about to run, without this process ever holding the file
+ * open for writing: `packages/cli/test/executable.ts`'s `writeExecutable()`, which is
+ * why (SIG-482, `ETXTBSY` on Linux), and which is not imported because it is another
+ * package's test helper and is imported there with a `.ts` extension this package's
+ * tsconfig refuses. The mode is set by the shell for the same reason.
+ */
+export function writeStub(path: string, contents: string): void {
+  const wrote = spawnSync('/bin/sh', ['-c', 'cat > "$1" && chmod 755 "$1"', 'sh', path], {
+    encoding: 'utf-8',
+    input: contents,
+  });
+
+  if (wrote.status !== 0) {
+    throw new Error(`Could not write ${path}: ${wrote.stderr}`);
+  }
 }

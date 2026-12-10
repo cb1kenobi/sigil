@@ -24,6 +24,15 @@ import { AsyncLocalStorage } from 'node:async_hooks';
  * calls at once each read their own. A **fresh** slot per `main()`: a nested
  * `main()` that was not given an importer uses node's, rather than inheriting
  * the outer call's, which is the rule `settings` already follows.
+ *
+ * **In a Node single executable the default is `require()`, not `import()`**
+ * (SIG-998). On Node 25.9 and later an `import()` of a file on disk from the
+ * embedded main script fails with `ERR_UNKNOWN_BUILTIN_MODULE`: the loader a
+ * single executable injects resolves builtins and nothing else. What does load
+ * one is `createRequire(process.execPath)(file)`, for ESM, CommonJS and
+ * TypeScript alike, with the module's own imports and its `node_modules`
+ * (measured in SIG-995). A Bun binary and an unpackaged app keep `import()`.
+ * A module with a top-level `await` is the one thing `require()` cannot load.
  */
 
 /** A replacement for `import()`, handed the module's `file:` URL. */
@@ -50,7 +59,17 @@ const slots = new AsyncLocalStorage<Slot>();
  */
 export function importModule(url: string): Promise<unknown> {
   const importer = slots.getStore()?.importer;
-  return importer ? importer(url) : import(url);
+  if (importer) {
+    return importer(url);
+  }
+
+  // asked on every call and not once, so a test can stand in for it. `process.getBuiltinModule()`
+  // is safe everywhere: it loads `node:sea` only when asked, and a Bun binary has none. The
+  // branch is a chunk of its own, because the default import is on every app's path and
+  // what a Node single executable needs is not paid for by the rest
+  return process.getBuiltinModule?.('node:sea')?.isSea()
+    ? import('./require-module.js').then((m) => m.requireModule(url))
+    : import(url);
 }
 
 /**

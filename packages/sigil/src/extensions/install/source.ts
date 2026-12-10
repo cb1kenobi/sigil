@@ -1,7 +1,7 @@
 /**
  * Reading what somebody typed after `extensions install`.
  *
- * Three kinds, tried in an order that is the whole of the rule. Anything that
+ * Five kinds, tried in an order that is the whole of the rule. Anything that
  * cannot be a URL or a package name is a path, and the first thing asked is
  * whether it is one **before** any URL is parsed, because `new URL('C:\\x')` is
  * a perfectly good URL whose scheme is `c:`.
@@ -10,6 +10,7 @@
 import { expand } from '../../paths.js';
 import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
+import { hasCredentials, redactGitUrl, redactUrl } from './download.js';
 import { fileURLToPath } from 'node:url';
 
 /** What a source is, before anything has been fetched or read. */
@@ -19,7 +20,23 @@ export type ParsedSource =
   /** A package on npm. `spec` is empty when none was typed. */
   | { readonly kind: 'npm'; readonly name: string; readonly spec: string; readonly text: string }
   /** A path, or a `file:` URL already turned into one. Not yet resolved, and not yet looked at. */
-  | { readonly kind: 'path'; readonly path: string };
+  | { readonly kind: 'path'; readonly path: string }
+  /** A GitHub repository, fetched as a tarball through GitHub's API: no `git` needed. `shown` is `github:owner/repo`. */
+  | {
+      /** Whether it was typed as `owner/repo`, which could have meant a directory. */
+      readonly bare: boolean;
+      readonly kind: 'github';
+      readonly owner: string;
+      readonly ref?: string;
+      readonly repo: string;
+      readonly shown: string;
+    }
+  /**
+   * Any other git repository, fetched with `git`. `url` is what git is given and may
+   * carry a query that is used and never shown; `shown` is the address as it may
+   * be printed and kept.
+   */
+  | { readonly kind: 'git'; readonly ref?: string; readonly shown: string; readonly url: string };
 
 /** A drive letter, which `new URL()` would take for a scheme. */
 const DRIVE = /^[A-Za-z]:/;
@@ -36,20 +53,70 @@ const NPM = /^((?:@[a-z0-9~-][a-z0-9._~-]*\/)?[A-Za-z0-9~-][A-Za-z0-9._~-]*)(?:@
 const SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/;
 
 /**
+ * `owner/repo` with an optional `#ref`, which npm reads as GitHub. An owner is
+ * letters, digits and hyphens, so it cannot start with the `@` of a scope or be
+ * a path; `.` and `..` are the two repository names that are not names.
+ */
+const BARE_GITHUB = /^([A-Za-z0-9][A-Za-z0-9-]*)\/([A-Za-z0-9._-]+?)(?:\.git)?(?:#([\s\S]*))?$/;
+
+/** `github:owner/repo` with an optional `#ref`: the same two names, so the same rule. */
+const PREFIXED_GITHUB =
+  /^github:([A-Za-z0-9][A-Za-z0-9-]*)\/([A-Za-z0-9._-]+?)(?:\.git)?(?:#([\s\S]*))?$/i;
+
+/**
+ * A git address that is a URL: `git+https://`, `git+ssh://`, `git+file://` and
+ * `git://`. Group 2 is the transport, absent for `git://`. `git+http://` is matched
+ * so that it can be refused by name.
+ */
+const GIT_URL = /^git(\+([A-Za-z][A-Za-z0-9.+-]*))?:\/\//i;
+
+/**
+ * An scp-form address, `user@host:path`, which is what a git host's "clone over
+ * SSH" button copies. It looks like `name@spec` with a colon in the spec, which is
+ * refused as an alias, so what tells them apart is that the user is `git` or the
+ * host has a dot in it: every real host, and no `name@github:user/repo`. A user
+ * does not start with a `-`, since an address that did would be an option to `ssh`.
+ */
+const SCP =
+  /^([A-Za-z0-9_][A-Za-z0-9._-]*)@([A-Za-z0-9][A-Za-z0-9.-]*):([^#-][^#]*)(?:#([\s\S]*))?$/;
+
+/**
+ * What a ref may be: a branch, a tag or a commit, written the way git writes a
+ * reference name -- components of letters, digits and `._+-`, none starting with a
+ * `.`, a `-` or a `+` (a leading `+` is a forced refspec). Narrower than git on purpose: nothing that could be read as an
+ * option, a revision expression (`^`, `~`, `@{`), a path, or a `:` is a ref.
+ */
+const REF = /^[A-Za-z0-9_][A-Za-z0-9._+-]*(?:\/[A-Za-z0-9_][A-Za-z0-9._+-]*)*$/;
+
+/** `npm:`, which is how npm says "the package called this, on the registry". */
+const NPM_PREFIX = /^npm:/i;
+
+/**
  * Reads a source.
  *
  * In order, and the first match decides:
  *
  * 1. **A path.** A drive letter or a UNC path (checked first, as above), or
- *    anything starting with `.`, `/`, `\` or `~`, or a `file:` URL, or a name
+ *    anything starting with `.`, `/` or `\`, or `~`, `~/` or `~\`, or a `file:` URL, or a name
  *    ending in `.tgz`. A directory is linked and a file extracted, which is
  *    asked of the disk later; this only says it is local.
  * 2. **An `https://` URL.** Plain `http://` is refused: what is verified is read
  *    over the same channel as what it verifies.
- * 3. **An npm name**, with an optional `@version`, tag or range.
+ * 3. **A git repository**: `github:owner/repo`, `git+https://`, `git+ssh://`,
+ *    `git+file://`, `git://` or the scp form `git@host:owner/repo.git`, each with an
+ *    optional `#ref`; and a bare `owner/repo`, which is GitHub as npm reads it
+ *    (after a name ending `.tgz`, so `a/b.tgz` is still a file).
+ * 4. **An npm name**, with an optional `@version`, tag or range, and with an
+ *    optional `npm:` in front of it: `npm:foo@1` is `foo@1`.
  *
  * Bare `foo` is therefore always an npm name and never a relative directory:
- * `./foo` is how a directory is named, which is npm's own rule.
+ * `./foo` is how a directory is named, which is npm's own rule. `~user` is
+ * neither, and is refused: it is a shell's way to a user's home directory, which
+ * nothing here looks up, and reading it as a package called `~user` would
+ * install something a person did not mean. An alias, `name@npm:other@1`, is
+ * refused too, and so is a source written after a name
+ * (`name@github:user/repo`): the mount comes from the package's own name, and
+ * `--name` is the way to another.
  *
  * @param text - What was typed.
  * @param options - `windows` reads a `file:` URL as a Windows platform would,
@@ -63,9 +130,11 @@ export function parseSource(
 ): ParsedSource {
   const windows = options.windows ?? process.platform === 'win32';
 
-  if (!text || text !== text.trim()) {
+  // a control character at either end is read past by a URL parser and is no
+  // path anybody meant, so it is refused with the space `trim()` would take
+  if (!text || /^[\p{Cc}\s]|[\p{Cc}\s]$/u.test(text)) {
     throw new CLIError(
-      `"${escapeControls(text)}" is not something to install: name an npm package, an https URL, a .tgz file or a directory.`
+      `"${escapeControls(redactUrl(text))}" is not something to install: name an npm package, an https URL, a .tgz file or a directory.`
     );
   }
 
@@ -78,12 +147,21 @@ export function parseSource(
     return { kind: 'path', path: text.startsWith('~') ? expand(text) : text };
   }
 
+  // `~user` and `~user/x` are a shell's spelling of somebody's home, and `~` and
+  // `~/x` were taken above; one that starts with `~` and is neither is refused
+  // rather than read as a package or a relative path called `~user`
+  if (text.startsWith('~')) {
+    throw new CLIError(
+      `Cannot install ${escapeControls(redactUrl(text))}: \`~user\` is a shell's way to another user's home directory, which is not looked up here. Write ~/name for your own home directory, or ./~name for a directory called that.`
+    );
+  }
+
   if (/^file:/i.test(text)) {
     // `file:./x` is how npm writes a relative path, and fileURLToPath() would
     // read it as `/x`: a different file than the one typed
     if (!/^file:\//i.test(text)) {
       throw new CLIError(
-        `Cannot read ${escapeControls(text)} as a file path: a file: URL is absolute, file:///path. A relative path is written ./path.`
+        `Cannot read ${escapeControls(redactUrl(text))} as a file path: a file: URL is absolute, file:///path. A relative path is written ./path.`
       );
     }
 
@@ -91,18 +169,40 @@ export function parseSource(
   }
 
   if (/^https:\/\//i.test(text)) {
+    // before anything is fetched, recorded or printed: a token in a URL is one
+    // that would sit in a file on disk and in the terminal's scrollback
+    if (hasCredentials(text)) {
+      throw new CLIError(
+        `Refusing ${escapeControls(redactUrl(text))}: a URL with credentials in it (user:password@ or token@) is not installed from, because the address is kept in the extension's record and printed. Download the file and install that, or use a signed address that carries its token in the query string, which is used and never shown.`
+      );
+    }
+
+    // a URL has no space or control character in it, and where one sits a parser
+    // may read a different authority than the text shows, so nothing is echoed
+    if (/[\p{Cc}\s]/u.test(text)) {
+      throw new CLIError(
+        'Refusing an https URL with a space or a control character in it: write it percent-encoded, with %20 for a space.'
+      );
+    }
+
     return { kind: 'url', url: text };
   }
 
   if (/^http:\/\//i.test(text)) {
     throw new CLIError(
-      `Refusing ${escapeControls(text)}: only https URLs are installed from, because what is verified is read over the same connection as what it verifies.`
+      `Refusing ${escapeControls(redactUrl(text))}: only https URLs are installed from, because what is verified is read over the same connection as what it verifies.`
     );
   }
 
-  if (SCHEME.test(text)) {
+  const git = parseGit(text);
+
+  if (git) {
+    return git;
+  }
+
+  if (SCHEME.test(text) && !NPM_PREFIX.test(text)) {
     throw new CLIError(
-      `Cannot install from ${escapeControls(text)}: git sources are not supported yet. Install from an npm package name, an https URL to a tarball, a .tgz file or a directory.`
+      `Cannot install from ${escapeControls(redactUrl(text))}: that is not a kind of source this reads. Install from an npm package name, an https URL to a tarball, a git repository (github:user/repo, git+https://, git+ssh://), a .tgz file or a directory.`
     );
   }
 
@@ -112,23 +212,47 @@ export function parseSource(
     return { kind: 'path', path: text };
   }
 
-  const at = text.indexOf('@', 1);
-  const match = NPM.exec(text);
+  // `user/repo`, which is GitHub as npm reads it. After `.tgz`, so a relative
+  // `a/b.tgz` is the file it names; before the npm name, which holds a `/` only
+  // when it is scoped, and then starts with the `@` an owner cannot
+  const shorthand = BARE_GITHUB.exec(text);
 
-  if (!match) {
+  if (shorthand) {
+    return github(shorthand[1]!, shorthand[2]!, readRef(shorthand[3], text), true);
+  }
+
+  // `npm:foo@1` names the registry's `foo`, which is what a bare `foo@1` does
+  const bare = text.replace(NPM_PREFIX, '');
+
+  if (bare.startsWith('~')) {
     throw new CLIError(
-      `"${escapeControls(text)}" is not an npm package name. A relative directory is written ./name, and an https URL begins with https://.`
+      `Cannot install ${escapeControls(redactUrl(text))}: a package name does not start with a ~ here, and \`~user\` is a shell's way to another user's home directory.`
     );
   }
 
-  return {
-    kind: 'npm',
-    name: match[1]!,
-    // the `@` that separates the name from its spec is the first one past the
-    // scope's own, which is what `indexOf('@', 1)` is
-    spec: at === -1 ? '' : text.slice(at + 1),
-    text,
-  };
+  const at = bare.indexOf('@', 1);
+  const match = NPM.exec(bare);
+
+  if (!match) {
+    throw new CLIError(
+      `"${escapeControls(redactUrl(text))}" is not an npm package name. A relative directory is written ./name, an https URL begins with https://, and a GitHub repository is user/repo.`
+    );
+  }
+
+  // the `@` that separates the name from its spec is the first one past the
+  // scope's own, which is what `indexOf('@', 1)` is
+  const spec = at === -1 ? '' : bare.slice(at + 1);
+
+  // a version, a tag and a range have no colon, so a spec with one is something
+  // else spelled after a name: an alias (`name@npm:other@1`) or a source of
+  // another kind (`name@github:user/repo`)
+  if (spec.includes(':')) {
+    throw new CLIError(
+      `Cannot install ${escapeControls(redactUrl(text))}: "${escapeControls(redactUrl(spec))}" is not a version, a tag or a range. An alias, \`name@npm:other\`, and a source written after a name, \`name@github:user/repo\`, are not supported: write the source alone, \`github:user/repo\`, and use --name to mount it as something else.`
+    );
+  }
+
+  return { kind: 'npm', name: match[1]!, spec, text: bare };
 }
 
 /**
@@ -143,7 +267,205 @@ function fileUrlPath(text: string, windows: boolean): string {
     return fileURLToPath(text, { windows });
   } catch (error) {
     throw new CLIError(
-      `Cannot read ${escapeControls(text)} as a file path: ${escapeControls((error as Error).message)}`
+      `Cannot read ${escapeControls(redactUrl(text))} as a file path: ${escapeControls(redactUrl((error as Error).message))}`
     );
   }
+}
+
+/**
+ * Reads a git source, or says it is not one.
+ *
+ * Four spellings: `github:owner/repo`, which goes through GitHub's tarball
+ * endpoint and needs no `git`; a URL (`git+https://`, `git+ssh://`, `git+file://`,
+ * `git://`) and the scp form (`git@host:owner/repo.git`), which `git` fetches. Each
+ * takes a `#ref` after it. Everything that is wrong with one is refused here,
+ * before `git` is run or the network asked, because each of these ends up on a
+ * command line or in a URL.
+ *
+ * @param text - What was typed, which is not a path, a `file:` URL or an https URL.
+ * @returns The source; `undefined` when it is none of the four.
+ * @throws A `CLIError` for a git source that is refused.
+ */
+function parseGit(text: string): ParsedSource | undefined {
+  const prefixed = PREFIXED_GITHUB.exec(text);
+
+  if (prefixed) {
+    return github(prefixed[1]!, prefixed[2]!, readRef(prefixed[3], text), false);
+  }
+
+  if (/^github:/i.test(text)) {
+    throw new CLIError(
+      `Cannot install ${escapeControls(redactUrl(text))}: a GitHub repository is written github:owner/repo, with an optional #ref.`
+    );
+  }
+
+  const url = GIT_URL.exec(text);
+  const found = url ? null : SCP.exec(text);
+  // `name@spec` with a colon in it is an alias, which is refused where npm names are read
+  const scp =
+    found &&
+    (found[1] === 'git' ||
+      (/[A-Za-z]/.test(found[2]!) && found[2]!.includes('.')) ||
+      /^\d{1,3}(?:\.\d{1,3}){3}$/.test(found[2]!))
+      ? found
+      : null;
+
+  if (!url && !scp) {
+    return undefined;
+  }
+
+  // a ref follows a `#`, and what is before it is the address
+  const hash = text.indexOf('#');
+  const address = hash === -1 ? text : text.slice(0, hash);
+
+  // a git address has no space or control character in it, and where one sits a
+  // parser may read a different host than the text shows, so nothing is echoed
+  if (/[\p{Cc}\s]/u.test(address)) {
+    throw new CLIError(
+      'Refusing a git address with a space or a control character in it: write it percent-encoded, with %20 for a space.'
+    );
+  }
+
+  // the WHATWG parser ends an authority at a `\`, which is where credentials
+  // are looked for, and git and curl do not: `https://x\:token@host/` is a login
+  // to them and no credentials to that check. A git address has no backslash
+  if (address.includes('\\')) {
+    throw new CLIError(
+      'Refusing a git address with a backslash in it: a git address is written with /, and a \\ may hide a credential.'
+    );
+  }
+
+  // after both refusals, because a bad ref is refused by naming the address, and
+  // an address that has not been checked is one that may hold a credential
+  const ref = readRef(hash === -1 ? undefined : text.slice(hash + 1), text);
+
+  if (scp) {
+    // `git@host:path` has an ssh user and no password to have: nothing in it can be a credential
+    return {
+      kind: 'git',
+      ...(ref === undefined ? {} : { ref }),
+      // a `?` in the path is sent to the server as typed and is not shown
+      shown: redactGitUrl(address),
+      url: address,
+    };
+  }
+
+  const scheme = (url![2] ?? 'git').toLowerCase();
+  const rest = address.slice(url![0].length);
+  const shown = (): string => redactGitUrl(address);
+
+  switch (scheme) {
+    case 'git':
+    case 'https':
+      // the address is kept and printed, so a token in it is not (SIG-1004's rule)
+      if (hasCredentials(`${scheme}://${rest}`)) {
+        throw new CLIError(
+          `Refusing ${escapeControls(shown())}: a git address with credentials in it (user:password@ or token@) is not installed from, because the address is kept in the extension's record and printed. Git reads credentials from its own helpers, which a clone through git+https:// uses.`
+        );
+      }
+
+      break;
+
+    case 'ssh': {
+      // an ssh user is a name and not a secret, which is what `git@` is; a
+      // password in the address is one. And nothing that ssh could read as an option
+      const authority = rest.split(/[/\\?]/)[0]!;
+      const at = authority.lastIndexOf('@');
+      const user = at === -1 ? '' : authority.slice(0, at);
+      const host = authority.slice(at + 1);
+
+      if (user.includes(':')) {
+        throw new CLIError(
+          `Refusing ${escapeControls(shown())}: a git address with a password in it is not installed from, because the address is kept in the extension's record and printed. Use the ssh key or agent the host already knows.`
+        );
+      }
+
+      if (!host || /^\[?-/.test(host) || user.startsWith('-') || authority.includes('%')) {
+        throw new CLIError(
+          `Cannot install ${escapeControls(shown())}: that is not a host and a user ssh can be given.`
+        );
+      }
+
+      // `git+ssh://git@github.com:owner/repo.git` is npm's documented spelling, and
+      // ssh reads `github.com:owner` as the host: a port is digits
+      if (/^[^[\]]*:(?!\d+$)/.test(host)) {
+        throw new CLIError(
+          `Cannot install ${escapeControls(shown())}: after the host, \`:\` is a port and takes digits. Write git@host:owner/repo.git, or git+ssh://git@host/owner/repo.git.`
+        );
+      }
+
+      break;
+    }
+
+    case 'file':
+      // `file:///path`, and no host: a machine's own repository
+      if (!rest.startsWith('/')) {
+        throw new CLIError(
+          `Cannot install ${escapeControls(shown())}: a git+file:// address is absolute, git+file:///path.`
+        );
+      }
+
+      break;
+
+    case 'http':
+      throw new CLIError(
+        `Refusing ${escapeControls(shown())}: only https is installed from, because a repository read over plain http can be rewritten on the way. Use git+https://, or git+ssh://.`
+      );
+
+    default:
+      throw new CLIError(
+        `Cannot install ${escapeControls(shown())}: a git address is git+https://, git+ssh://, git+file://, git:// or user@host:path.`
+      );
+  }
+
+  return {
+    kind: 'git',
+    ...(ref === undefined ? {} : { ref }),
+    shown: shown(),
+    // what git is given has no `git+`: that is npm's way of saying the rest is a git address
+    // and the scheme in lower case, which is the only case git's transport allow-list knows
+    url: address.replace(/^git\+/i, '').replace(/^[A-Za-z][A-Za-z0-9+.-]*/, (s) => s.toLowerCase()),
+  };
+}
+
+/** A GitHub source, once its two names are known to be names. */
+function github(owner: string, repo: string, ref: string | undefined, bare: boolean): ParsedSource {
+  // `.` and `..` are in the characters a repository may have and are not names,
+  // and in a URL path they are the one before it
+  if (repo === '.' || repo === '..') {
+    throw new CLIError(`"${repo}" is not the name of a GitHub repository.`);
+  }
+
+  return {
+    bare,
+    kind: 'github',
+    owner,
+    ...(ref === undefined ? {} : { ref }),
+    repo,
+    shown: `github:${owner}/${repo}`,
+  };
+}
+
+/**
+ * The ref after a `#`: a branch, a tag or a commit, which is whatever `REF`
+ * says. Empty is refused rather than read as none, because it is what a
+ * mistyped one looks like. A `semver:` range, which npm reads here, is not
+ * resolved: that is a registry's work and a git source has none.
+ */
+function readRef(ref: string | undefined, text: string): string | undefined {
+  // named in the message without the ref, and without a token the address may hold
+  const hash = text.indexOf('#');
+  const named = redactGitUrl(hash === -1 ? text : text.slice(0, hash));
+
+  if (ref === undefined) {
+    return undefined;
+  }
+
+  if (!REF.test(ref) || ref.includes('..') || /\.lock(?:\/|$)|\.\/|\.$/.test(ref)) {
+    throw new CLIError(
+      `Cannot install ${escapeControls(named)}: "${escapeControls(ref)}" is not a ref this can fetch. A ref is a branch, a tag or a commit hash, written after a #${ref.startsWith('semver:') ? ', and a semver range is not resolved for a git source' : ''}.`
+    );
+  }
+
+  return ref;
 }

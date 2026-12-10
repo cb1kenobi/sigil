@@ -16,6 +16,12 @@ export interface InstalledExtension {
   readonly mount: string;
   /** What is on record. */
   readonly record: ExtensionRecord;
+  /**
+   * What the caller should be told that is not an error, once each: today, the
+   * dependencies that declare an install script, which was not run. Absent when
+   * there is nothing to say.
+   */
+  readonly warnings?: readonly string[];
 }
 
 /** What {@link installExtension} may be told. */
@@ -31,4 +37,10 @@ export interface InstallOptions {
   readonly integrity?: string;
   /** The mount name, when it is not the package's name with its scope removed. */
   readonly name?: string;
+  /**
+   * The npm registry to resolve a package against, an https URL. It applies to every npm
+   * package and outranks the environment; without it, `npm_config_@scope:registry`
+   * and then `npm_config_registry` are read, and then `https://registry.npmjs.org`.
+   */
+  readonly registry?: string;
 }

@@ -4,7 +4,7 @@ import type { ExtensionDeclaration } from '../types.js';
 import { byCodeUnit } from '../util/by-code-unit.js';
 import { errorMessage } from '../util/error-message.js';
 import { readdirSync, readFileSync } from 'node:fs';
-import { isAbsolute, join } from 'node:path';
+import { join, resolve } from 'node:path';
 
 const { log } = debug('sigil:extensions');
 
@@ -83,7 +83,7 @@ export function installedExtensions(dir: string): Record<string, ExtensionDeclar
       mount,
       {
         ...(typeof it.desc === 'string' ? { desc: it.desc } : {}),
-        path: isAbsolute(it.path) ? it.path : join(dir, mount, it.path),
+        path: resolve(dir, mount, it.path),
       },
     ]);
   }

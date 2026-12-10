@@ -9,8 +9,9 @@
  *   b/2.0.0/
  * ```
  *
- * There is **no shared index**, which is what makes two installs never race on
- * one file: each owns `<dir>/<mount>/` and nothing else is written by either. An
+ * There is **no shared index**, which is what makes two installs of different
+ * extensions never race on one file: each owns `<dir>/<mount>/` and nothing else
+ * is written by either. Two of the **same** one take `lock.ts`'s lock first. An
  * upgrade extracts beside the old version, rewrites the record atomically, and
  * then removes the old version -- so at every instant the record names a
  * directory that is complete, and a process that dies between any two of those
@@ -117,7 +118,7 @@ export function readRecordValue(value: unknown): ExtensionRecord | string {
   if (
     source === null ||
     typeof source !== 'object' ||
-    !['file', 'link', 'npm', 'url'].includes(source.type as string)
+    !['file', 'git', 'link', 'npm', 'url'].includes(source.type as string)
   ) {
     return '"source" is missing or of a kind this does not know';
   }

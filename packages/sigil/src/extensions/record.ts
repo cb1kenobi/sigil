@@ -1,6 +1,6 @@
 import type { ExtensionKind } from '../types.js';
 
-/** Where an extension came from, which a `list` shows and an upgrade starts from. */
+/** Where an extension came from, which a `list` shows. A URL's is as it is printed, so it is not one to fetch again. */
 export type ExtensionSource =
   /** A directory used in place. */
   | { readonly path: string; readonly type: 'link' }
@@ -12,7 +12,17 @@ export type ExtensionSource =
    * install is never unverified.
    */
   | { readonly integrity: string; readonly spec: string; readonly type: 'npm' }
-  /** An https URL. `integrity` is present only when the caller gave one to check against. */
+  /**
+   * A git repository: `github:owner/repo`, or a git address as it is printed (no
+   * credentials, and a query is `?…`). `ref` is the branch, tag or commit that was
+   * typed after the `#`, when one was; the commit that was installed is the
+   * record's `version`.
+   */
+  | { readonly ref?: string; readonly type: 'git'; readonly url: string }
+  /**
+   * An https URL, as it is printed: its query is `?…`, since a token in a record
+   * is one on disk. `integrity` is present only when the caller gave one to check against.
+   */
   | { readonly integrity?: string; readonly type: 'url'; readonly url: string };
 
 /**
@@ -37,6 +47,6 @@ export interface ExtensionRecord {
   readonly path: string;
   /** Where it came from. */
   readonly source: ExtensionSource;
-  /** The installed version: `package.json`'s, or a content hash when it has none. */
+  /** The installed version: `package.json`'s, a content hash when it has none, or the full commit of a git source. */
   readonly version: string;
 }

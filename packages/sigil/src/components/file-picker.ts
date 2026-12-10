@@ -19,7 +19,7 @@
 
 import { box, type Element, text as textNode } from '../element/index.js';
 import { __ } from '../i18n/index.js';
-import { baseDir } from '../paths.js';
+import { baseDir, isInside } from '../paths.js';
 import { terminal as defaultTerminal } from '../terminal/index.js';
 import { truncate } from '../wrap/index.js';
 import { typedText } from './editing.js';
@@ -203,12 +203,11 @@ export function filePicker(opts: FilePickerOptions): Promise<string> {
   if (typeof opts.value === 'string') {
     const target = flavour.resolve(base, opts.value);
     const holder = flavour.dirname(target);
-    const inside = flavour.relative(base, holder);
     // `confine` is a rule about where the picker may be, and a starting answer is
     // not an exception to it
     if (
       target !== holder &&
-      (!opts.confine || inside === '' || (!inside.startsWith('..') && !flavour.isAbsolute(inside)))
+      (!opts.confine || flavour.relative(base, holder) === '' || isInside(base, holder, flavour))
     ) {
       dir = holder;
       want = flavour.basename(target);

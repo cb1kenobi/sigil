@@ -4846,7 +4846,7 @@ other is refused with numbers.
   That fixes a second hole in the same line: a prefix is case-sensitive and
   Windows is not, so `--out c:\users` was not read as above `C:\Users\me\app`,
   and `win32.relative()` already compares the way that filesystem does. That
-  rule is `isInside()`'s now, in `src/build/discover.ts`, and `holdsApp()` is
+  rule is `isInside()`'s now, in `@ttylabs/sigil/paths` (SIG-1008), and `holdsApp()` is
   `isInside()` plus the directory itself (SIG-274): `isInside()` was a second
   copy of the question still answered with a prefix, guarding the bundle
   unwind, the runtime cache and the registry's paths, so it had the
@@ -6827,10 +6827,11 @@ about what a valid app is would be the worse half of the feature.
   somebody loosening the pattern without knowing what it was for. The tests stub
   `fetch` and mock `cache()`, and nothing is downloaded.
 
-  `isInside()` lives in `discover.ts` beside `isFile()`, and it is one definition
-  of a question that was written out twice before this needed it twice more:
-  `undo()` and `isAppsOwn()` in `bundle.ts` ask it now instead of spelling the
-  separator rule themselves. `assertCleanable()` asks the opposite question --
+  `isInside()` lives in `@ttylabs/sigil/paths` (SIG-1008; it was in `discover.ts`
+  beside `isFile()` until the installer wrote a second copy of it, with a
+  different answer for `..foo`), and it is one definition of a question that was
+  written out twice before this needed it twice more: `undo()` and `isAppsOwn()`
+  in `bundle.ts` ask it now instead of spelling the separator rule themselves. `assertCleanable()` asks the opposite question --
   whether the output directory is or holds the app, or anything the build
   reads, not whether a path is under a directory -- through `holds()`, which is
   `isInside()` plus the path itself, and by identity on disk; see "...and it

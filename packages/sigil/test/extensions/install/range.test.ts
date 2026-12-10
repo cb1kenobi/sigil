@@ -1,4 +1,9 @@
-import { isExactVersion, isRange, maxSatisfying } from '../../../src/extensions/install/range.js';
+import {
+  isExactVersion,
+  isRange,
+  maxSatisfying,
+  satisfies,
+} from '../../../src/extensions/install/range.js';
 import { describe, expect, it } from 'vitest';
 
 const ALL = [
@@ -57,8 +62,35 @@ describe('maxSatisfying()', () => {
     ['^1.0.0 || ^2.0.0', '2.1.0'],
     ['0.0.3 || 1.2.3', '1.2.3'],
     ['~>1.2.3', '1.2.4'],
+    ['v1.2.3', '1.2.3'],
+    ['=v1.2.3', '1.2.3'],
+    ['^v1.2.3', '1.9.9'],
+    ['>=v1.2 <v2', '1.9.9'],
   ])('should pick for %j the version %s', (range, expected) => {
     expect(maxSatisfying(ALL, range), range).toBe(expected);
+  });
+
+  it.each(['>*', '> *', '<*', '>x', '<x', '>*.*.*', '>*  || <*'])(
+    'should match nothing for %j, which is a bound past everything',
+    (range) => {
+      expect(isRange(range), range).toBe(true);
+      expect(maxSatisfying(ALL, range), range).toBeUndefined();
+    }
+  );
+
+  it.each(['>=*', '<=*', '^*', '~*', '=*'])('should match anything for %j', (range) => {
+    expect(maxSatisfying(ALL, range), range).toBe('2.1.0');
+  });
+
+  it('should keep a 0.0.0 pre-release out of a bound that matches nothing, even beside one that wrote it', () => {
+    const zeros = ['0.0.0-0', '0.0.0-alpha', '0.0.0'];
+
+    expect(maxSatisfying(zeros, '>* 0.0.0-alpha')).toBeUndefined();
+    expect(maxSatisfying(zeros, '<* 0.0.0-0')).toBeUndefined();
+  });
+
+  it('should let a bound that matches nothing sit beside one that does', () => {
+    expect(maxSatisfying(ALL, '>* || 1.2.3')).toBe('1.2.3');
   });
 
   it('should leave a pre-release alone unless the range wrote one on the same version', () => {
@@ -103,5 +135,27 @@ describe('isRange() and isExactVersion()', () => {
     expect(isExactVersion('1.2.3-beta.1')).toBe(true);
     expect(isExactVersion('1.2')).toBe(false);
     expect(isExactVersion('^1.2.3')).toBe(false);
+  });
+});
+
+describe('satisfies()', () => {
+  it('should answer for one version what maxSatisfying() does for a list of one', () => {
+    expect(satisfies('1.2.3', '^1.2.0')).toBe(true);
+    expect(satisfies('2.0.0', '^1.2.0')).toBe(false);
+    expect(satisfies('0.3.1', '^0.3.0')).toBe(true);
+    // a 0.x minor is a mismatch, which is what a scaffolded `^<version>` relies on
+    expect(satisfies('0.4.0', '^0.3.0')).toBe(false);
+    expect(satisfies('1.5.0', '>=1 <2 || 4')).toBe(true);
+  });
+
+  it('should allow a pre-release only where the range wrote one', () => {
+    expect(satisfies('1.3.0-beta.1', '^1.2.0')).toBe(false);
+    expect(satisfies('1.2.3-beta.4', '^1.2.3-beta.2')).toBe(true);
+  });
+
+  it('should refuse a version that is not semver, and a range it does not read', () => {
+    expect(satisfies('banana', '*')).toBe(false);
+    expect(satisfies('1.2', '*')).toBe(false);
+    expect(satisfies('1.2.3', 'latest')).toBe(false);
   });
 });

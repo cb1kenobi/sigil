@@ -27,11 +27,14 @@ export type {
   RedirectPolicy,
   TimedFetchOptions,
 } from './download.js';
+export { isRange, satisfies } from './range.js';
 // the record's own types are `@ttylabs/sigil/extensions`', which reads it back
 export type { InstalledExtension, InstallOptions } from './types.js';
 
 /**
- * Installs an extension under `dir`, and writes its record.
+ * Installs an extension under `dir`, and writes its record. The package's
+ * `dependencies`, when they are not inside it, are installed by a package
+ * manager on `PATH`, with install scripts off.
  *
  * @param source - An npm package name with an optional `@version`, tag or range;
  *   an `https://` URL; a `.tgz` file; or a directory, which is linked where it
@@ -39,7 +42,8 @@ export type { InstalledExtension, InstallOptions } from './types.js';
  * @param opts - Where to install, and optionally the name to mount it under, an
  *   `integrity` to verify the download against, and whether to replace a
  *   different extension that holds the name.
- * @returns What was installed.
+ * @returns What was installed, with `warnings` when a dependency declares an
+ *   install script, which is never run.
  * @throws A `CLIError` for anything the caller has to fix.
  */
 export async function installExtension(
