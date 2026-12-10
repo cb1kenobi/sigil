@@ -34,16 +34,17 @@ export interface StallResult {
  *
  * @param options - `execPath`, the node to run the children with (a Bun host has no node
  *   of its own to name); `dir`, an empty directory the three files are written into; and
- *   `stallMs`, how long the host is held after the write.
+ *   `stallMs`, how long the host is held after the write; and `stderr`, what the grandchild also
+ *   writes to the other pipe (SIG-1079).
  * @param onSpawn - Called with the child before the stall, which is when a test registers
  *   it to be ended: the stall does not return until the listener does.
  * @returns The child and the screen's first row at the moment the exit was reported.
  */
 export async function stallScenario(
-  options: { execPath: string; dir: string; stallMs: number },
+  options: { execPath: string; dir: string; stallMs: number; stderr?: string },
   onSpawn: (child: EmulatorChild) => void = () => {}
 ): Promise<StallResult> {
-  const { execPath, dir, stallMs } = options;
+  const { execPath, dir, stallMs, stderr } = options;
   const started = join(dir, 'started');
   const wrote = join(dir, 'wrote');
   const ready = join(dir, 'ready');
@@ -54,6 +55,7 @@ export async function stallScenario(
        if (!fs.existsSync(${JSON.stringify(started)})) return;
        clearInterval(poll);
        fs.writeSync(1, 'tail');
+       ${stderr === undefined ? '' : `fs.writeSync(2, ${JSON.stringify(stderr)});`}
        fs.writeFileSync(${JSON.stringify(wrote)}, '');
        setTimeout(() => {}, ${stallMs + 4000});
      }, 5);`;

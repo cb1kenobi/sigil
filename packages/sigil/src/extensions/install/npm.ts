@@ -6,7 +6,7 @@ import { packumentURL } from '../../updates/registry.js';
 import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import { parseIntegrity, readBody, redactUrl, timedFetch, type Integrity } from './download.js';
-import { bearerFor, credentialFor, tokenKey, unsetCredentialFor, type Npmrc } from './npmrc.js';
+import { bearerFor, credentialFor, tokenKeyFor, unsetCredentialFor, type Npmrc } from './npmrc.js';
 import { isExactVersion, isRange, maxSatisfying } from './range.js';
 import { DEFAULT_REGISTRY, mirrorTarball } from './registry.js';
 
@@ -84,7 +84,7 @@ export async function resolvePackage(
 
   if (response.status === 401 || response.status === 403) {
     throw new CLIError(
-      `${the} answered ${response.status} for ${shown}. ${wantsToken(registry, url, npmrc)}`
+      `${the} answered ${response.status} for ${shown}. ${wantsToken(registry, response.url || url, npmrc)}`
     );
   }
 
@@ -142,7 +142,8 @@ export async function resolvePackage(
  * enough. The key is named and the token never is.
  *
  * @param registry - The registry, as `registryFor()` settled it.
- * @param url - What was asked, which decides which token was sent.
+ * @param url - The address that answered, after any redirect, which decides which token was
+ *   sent: a redirect to another host is asked with that host's token or none.
  * @param npmrc - What the files said.
  * @returns A sentence.
  */
@@ -165,11 +166,7 @@ export function wantsToken(registry: string, url: string, npmrc: Npmrc | undefin
     return `${escapeControls(unset.key)}:_authToken in ${escapeControls(unset.source)} is set, but ${unset.variable === undefined ? 'it is empty' : `it names the environment variable ${escapeControls(unset.variable)}, which is not set`}, so no token was sent.`;
   }
 
-  // the key for the host that refused, which is the registry's unless a tarball is elsewhere
-  const key =
-    new URL(url).host === new URL(registry).host
-      ? tokenKey(registry)
-      : tokenKey(new URL('/', url).href);
+  const key = tokenKeyFor(registry, url);
 
   return `It wants a token, and none is configured for it. Set ${escapeControls(key)}=<token> in this project's .npmrc, in ~/.npmrc, or in the file NPM_CONFIG_USERCONFIG names (the value may be written \${NPM_TOKEN} to read an environment variable). Or download the package and install the file instead.`;
 }

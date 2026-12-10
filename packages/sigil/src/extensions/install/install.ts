@@ -31,7 +31,7 @@ import { withMountLock } from './lock.js';
 import { resolvePackage, unreachable, wantsToken } from './npm.js';
 import { bearerFor, readNpmrc, type Npmrc } from './npmrc.js';
 import { kindOf, readManifest, type Manifest } from './package.js';
-import { registryFor } from './registry.js';
+import { recordedRegistry, registryFor } from './registry.js';
 import { parseSource, type ParsedSource } from './source.js';
 import {
   assertMount,
@@ -213,7 +213,14 @@ async function fetchAndInstall(
 
   return fromTarball(
     bytes,
-    { integrity: formatIntegrity(resolved.integrity), spec: parsed.text, type: 'npm' },
+    {
+      integrity: formatIntegrity(resolved.integrity),
+      // the registry the package was asked of, which is what a later resolution
+      // of it is asked of again (SIG-1021)
+      registry,
+      spec: parsed.text,
+      type: 'npm',
+    },
     { given: resolved.integrity, held, options: { ...options, dir } }
   );
 }
@@ -387,22 +394,33 @@ async function nextVersion(
       return resolveGitHub(parsed);
     case 'git':
       return resolveGit(parsed, dir);
-    case 'npm':
-      return (await resolvePackage(parsed.name, parsed.spec, registryFor(parsed.name, registry)))
-        .version;
+    case 'npm': {
+      // the .npmrc files as the real upgrade reads them, for the registry a record without one
+      // is asked of and for the token it is sent: a different reading is a different answer
+      const npmrc = readNpmrc();
+
+      return (
+        await resolvePackage(
+          parsed.name,
+          parsed.spec,
+          registryFor(parsed.name, registry, process.env, npmrc),
+          npmrc
+        )
+      ).version;
+    }
   }
 }
 
 /**
  * The registry an npm record is upgraded from: the one place that chooses.
  *
- * Today that is no choice -- `undefined` is "ask the configuration of today's environment",
- * which is what `installExtension()` does with no `registry`, because a record does not yet
- * say where its package came from. A record that remembers its registry is read here and
- * passed on, and nowhere else.
+ * The one the record names (SIG-1021), through {@link recordedRegistry}, which checks it as
+ * any registry is checked, since a record is a file somebody may have edited. A record an
+ * older installer wrote names none, and `undefined` is "ask the configuration of today's
+ * environment", which is what `installExtension()` does with no `registry`.
  */
-function upgradeRegistry(_record: ExtensionRecord): string | undefined {
-  return undefined;
+function upgradeRegistry(record: ExtensionRecord): string | undefined {
+  return recordedRegistry(record);
 }
 
 /**
@@ -528,7 +546,7 @@ async function download(
       throw new CLIError(
         `${escapeControls(redactUrl(url))} answered ${response.status}.${
           registry && (response.status === 401 || response.status === 403)
-            ? ` ${wantsToken(registry.registry, url, registry.npmrc)}`
+            ? ` ${wantsToken(registry.registry, response.url || url, registry.npmrc)}`
             : ''
         }`
       );
@@ -715,7 +733,12 @@ function realpathOrSelf(path: string): string {
 
 /** Where a tarball came from, which is what its record keeps of it. */
 type Origin =
-  | { readonly integrity: string; readonly spec: string; readonly type: 'npm' }
+  | {
+      readonly integrity: string;
+      readonly registry: string;
+      readonly spec: string;
+      readonly type: 'npm';
+    }
   | { readonly path: string; readonly type: 'file' }
   | { readonly ref?: string; readonly type: 'git'; readonly url: string }
   | { readonly type: 'url'; readonly url: string };

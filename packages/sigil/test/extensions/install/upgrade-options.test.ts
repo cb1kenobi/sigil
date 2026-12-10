@@ -183,6 +183,52 @@ describe('extensions upgrade --dry-run, an npm record', () => {
     });
   });
 
+  it('should read the .npmrc files as the real upgrade does, for the registry and its token', async () => {
+    publishTwo('deploy');
+    await installExtension('deploy', { dir });
+
+    // a record an older installer wrote, which names no registry: the configuration decides
+    const file = join(dir, 'deploy', 'extension.json');
+    const held = JSON.parse(readFileSync(file, 'utf-8'));
+
+    delete held.source.registry;
+    writeFileSync(file, JSON.stringify(held));
+
+    const npmrc = join(box, 'user.npmrc');
+
+    writeFileSync(npmrc, 'registry=https://acme.test/npm\n//acme.test/npm/:_authToken=s3cret\n');
+    vi.stubEnv('NPM_CONFIG_USERCONFIG', npmrc);
+
+    const sent: [string, string | null][] = [];
+
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      sent.push([url, new Headers(init?.headers).get('authorization')]);
+
+      return url === 'https://acme.test/npm/deploy'
+        ? answer(
+            JSON.stringify({
+              'dist-tags': { latest: '1.1.0' },
+              name: 'deploy',
+              versions: {
+                '1.0.0': {
+                  dist: { integrity: sri(Buffer.from('a')), tarball: 'https://acme.test/a.tgz' },
+                },
+                '1.1.0': {
+                  dist: { integrity: sri(Buffer.from('b')), tarball: 'https://acme.test/b.tgz' },
+                },
+              },
+            })
+          )
+        : answer('not found', { status: 404 });
+    });
+
+    const ran = await run('upgrade', '--dry-run', 'deploy');
+
+    expect(ran.out).toBe('Would upgrade deploy 1.0.0 -> 1.1.0\n');
+    expect(ran.code).toBe(0);
+    expect(sent).toEqual([['https://acme.test/npm/deploy', 'Bearer s3cret']]);
+  });
+
   it('should fail for a registry that does not answer, and say it could not check', async () => {
     publishTwo('deploy');
     await installExtension('deploy', { dir });
