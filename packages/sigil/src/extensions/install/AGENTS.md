@@ -302,11 +302,17 @@ rules, and they differ on purpose.
   `isAddress()` would otherwise have put it in front of every declared value. The timing tests are
   a **growth ratio** and not a deadline (SIG-1077): each shape is read at a size
   and at four times it with `growthOf()`, and must cost under ten times as much,
-  where a linear pass is about four and the old pattern about sixteen. A fixed
-  limit of a second was what a loaded runner fails, and the sizes are small
-  enough now (12,000 to 60,000 characters) to keep a failing run short. Sabotaged by taking the stretch
-  memo out of `hideUserinfo()`, which read 12.2 and 15.8 on the two shapes that
-  reach it and failed both.
+  where a linear pass is about four and the old pattern between thirteen and
+  twenty-nine. A fixed limit of a second was what a loaded runner fails. The sizes
+  are 2,000 to 4,800 characters before the fourfold, so that a regression is a few
+  seconds of failing run (the first version, at two and a half times that, was
+  minutes against the pre-SIG-1067 pattern and ended in the runner's timeout rather
+  than in the ratio, so the test also carries a timeout of its own). Sabotaged by
+  taking the stretch memo out of `hideUserinfo()`, which read 16.1 and 16.6 on the
+  two shapes that reach it and failed both. A limit is not immunity: on `growthOf()`'s
+  wall-clock fallback, forced, under 20 busy processes on 18 cores, a linear read
+  went over ten in 4 of 60 runs; CI is less oversubscribed, and the other callers
+  share it.
 - **The record keeps the redacted form, because nothing re-fetches it.** The
   record's comment says an upgrade starts from `source`, but there is no upgrade
   command: `installExtension()` takes what it is given, and `list` only prints.

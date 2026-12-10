@@ -157,10 +157,14 @@ describe('redactUrl()', () => {
   // while the ratio is over the limit, so a stall costs a sample and not the verdict.
   //
   // The limit is ten. Measured on the machine this was written on, the linear read came out at
-  // 3.5 to 4.2 for every shape on an idle machine and 3.4 to 4.7 with sixteen copies of this
-  // file running at once, and a `redactUrl()` that rescans each stretch of text from every head
-  // (`hideUserinfo()`'s memo taken out) read 12.2 and 15.8 on the two shapes that reach it. The
-  // two sit either side of ten with room, and neither moves with the speed of the machine
+  // 3.7 to 4.0 for every shape on an idle machine, 3.4 to 4.3 with sixteen copies of this file
+  // running at once, and a `redactUrl()` that rescans each stretch of text from every head
+  // (`hideUserinfo()`'s memo taken out) read 16.1 and 16.6 on the two shapes that reach it. The
+  // sizes are small, 2,000 to 4,800 characters before the fourfold, so that a regression is
+  // still a few seconds of failing run rather than minutes. The ratio is steadier than a
+  // deadline and not immune: on the wall-clock fallback (where the CPU clock is too coarse),
+  // 20 busy processes on 18 cores pushed a linear read over ten in 4 of 60 runs, which is a
+  // property of `growthOf()` that its other callers share
   const LIMIT = 10;
   it.each([
     ['a long word with no colon', (n: number) => 'a'.repeat(n * 12)],
@@ -173,19 +177,25 @@ describe('redactUrl()', () => {
     ['a run of words led by digits', (n: number) => 'a1'.repeat(n * 3)],
     ['a long run of spaces inside', (n: number) => `x${' '.repeat(n * 5)}x`],
     ['a long run of controls inside', (n: number) => `x${'\u0001'.repeat(n * 5)}x`],
-  ])('should grow no faster than its input over %s', (_, shape) => {
-    // with an @ at the end, which is what sends redactUrl() into the loop that looks for userinfo
-    const read = (text: string): void => {
-      for (const line of [text, `${text}/@`]) {
-        redactUrl(line);
-        hasCredentials(line);
-        isAddress(line);
-      }
-    };
+  ])(
+    'should grow no faster than its input over %s',
+    (name, shape) => {
+      // with an @ at the end, which is what sends redactUrl() into the loop that looks for userinfo
+      const read = (text: string): void => {
+        for (const line of [text, `${text}/@`]) {
+          redactUrl(line);
+          hasCredentials(line);
+          isAddress(line);
+        }
+      };
 
-    const ratio = growthOf(read, shape(1000), shape(4000), 4, 'redactUrl', undefined, LIMIT);
-    expect(ratio).toBeLessThan(LIMIT);
-  });
+      const ratio = growthOf(read, shape(400), shape(1600), 4, name, undefined, LIMIT);
+      expect(ratio).toBeLessThan(LIMIT);
+      // a regression reads the large side seven times and more, and a read is synchronous, so the
+      // runner's ten seconds cannot cut it short: this one is long enough to say the ratio
+    },
+    60_000
+  );
 
   // every spelling of an authority the parser reads, put together from the parts rather than
   // listed, so that a combination nobody wrote down is checked as well
