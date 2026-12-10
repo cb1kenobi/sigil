@@ -8,7 +8,7 @@
 /**
  * Every message the framework itself can print, keyed on its English.
  *
- * 342 keys, which is what a catalog has to carry to translate sigil's own
+ * 343 keys, which is what a catalog has to carry to translate sigil's own
  * output whole. `sigil check` reads this to say which of them an app's
  * catalogs are missing -- and the other way round, so a reworded English
  * sentence shows up as one missing key and one orphan rather than as silence.
@@ -187,6 +187,7 @@ export const SIGIL_KEYS: readonly string[] = [
   'The command to describe',
   'The command to print, and what is under it',
   'The helper could not be loaded: {0}',
+  'The options of the commands above it still apply when it runs without being named.',
   'The shell to generate for',
   'Then restart your shell.',
   'Truncated PNG: the file ends before its IEND chunk',
