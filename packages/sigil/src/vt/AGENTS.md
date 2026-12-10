@@ -522,7 +522,8 @@ interface rather than inventing one. They are written for the surface
   fakes `setTimeout`, `clearTimeout` and `Date` with `vi.useFakeTimers()`: each letter
   is waited for on the screen with a real timer, then the fake clock moves 200 ms and
   `exited` must still be pending, four times over -- 800 ms against a 250 ms grace,
-  which only holds if every read restarted it -- and one more 250 ms ends it. The
+  which only holds if every read restarted it -- and one more 250 ms ends it (the test brackets the grace between 200 and 450 ms after the last read -- 200 still pending, 200 + 250 over -- and
+  does not pin the figure). The
   restart is still what is pinned: with `reading = settle` removed the test fails on the
   second letter, and a stalled loop no longer changes the answer. The product behaviour
   behind the flake is the next entry's.
@@ -556,10 +557,10 @@ interface rather than inventing one. They are written for the surface
   more: `expected '' to be 'tail'`, failing in all twenty copies of the file run at once, and in none after.
   Two further tests pin the figures with the clock faked: `exited` is not reported at
   249 ms and is at 250, and a grandchild that never stops writing is reported at
-  the cap with its pipe full (the host is held first and the clock moved by a synchronous
+  the cap with its pipe full, at 2000 ms and not at 1999 (the host is held first and the clock moved by a synchronous
   advance, so no turn of the real loop reads in between; a grandchild that was not
-  scheduled meanwhile weakens that run and never fails it). Sabotaged: no yield, no cap check, and a `DRAIN_MS` of 240
-  and of 260 each fail one of them.
+  scheduled meanwhile weakens that run and never fails it). Sabotaged: no yield, no cap check, a `DRAIN_MS` of 240
+  and of 260, and a `DRAIN_CAP_MS` of 300, 1999 and 2001, each fail one of them.
 
   **Two immediates, because Bun reads later than Node does.** Node's poll phase is
   between the timers and the first `setImmediate`, so one yield reaches the pipe. Bun

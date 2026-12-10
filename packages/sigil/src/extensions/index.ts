@@ -12,7 +12,7 @@
 import { Internal, type ParseState, type SkippedExtension } from '../types.js';
 
 export { installedExtensions } from './installed.js';
-export { ExtensionError, inspectExtension, programKind } from './manifest.js';
+export { ExtensionError, extensionPackageName, inspectExtension, programKind } from './manifest.js';
 export type { ExtensionProgram } from './manifest.js';
 export type { ExtensionRecord, ExtensionSource } from './record.js';
 export type { ExtensionDeclaration, ExtensionKind, SkippedExtension } from '../types.js';

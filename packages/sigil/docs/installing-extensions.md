@@ -59,7 +59,7 @@ The text after `install` is read in this order, and the first match decides.
 | ---------------------------------------------------------------------------- | ------------------------------------------------------ |
 | `C:\x`, `\\server\share`, `./x`, `../x`, `/x`, `~/x`                         | a path                                                 |
 | `file:///opt/x`, `file:///C:/x`                                              | a path, through `fileURLToPath()`                      |
-| `x.tgz`                                                                      | a file                                                 |
+| `x.tgz`, not `@acme/x.tgz` (a scoped package)                                | a file                                                 |
 | `https://example.com/x.tgz`                                                  | a download                                             |
 | `github:acme/deploy#v1`, `acme/deploy`                                       | a GitHub repository, as a tarball, with no `git`       |
 | `git+https://host/a/b.git`, `git+ssh://git@host/a/b.git`, `git@host:a/b.git` | a git repository, fetched with `git`                   |
@@ -70,7 +70,9 @@ mount reads it from there, with no copy and no symbolic link, so an edit is live
 A path to a **file** is read as a tarball, gzipped or not. Bare `foo` is always
 an npm name and never a relative directory; `./foo` is how one is named, which is
 npm's rule. `npm:deploy@1` is `deploy@1`. `http://`, `~user` (write `~/x` for your
-own home), and an alias such as `name@npm:other@1` are refused.
+own home, or `npm:~user --name word` for a package called that, since a mount cannot
+start with a `~`), an alias such as `name@npm:other@1`, and an unscoped name ending in
+`.tgz` that carries an `npm:` or a version (it is a file) are refused.
 
 ## Installing from git
 
@@ -91,13 +93,22 @@ address and the ref you typed.
 
 - **It is installed as committed.** Nothing is built or run, so the repository has
   to commit the files the extension runs (for a sigil extension, the built
-  `dist/extension.mjs` its `package.json` names), or it is refused, saying so.
-  Its `dependencies` are installed as for any package ([Dependencies](#dependencies)).
+  `dist/extension.mjs` its `package.json` names, and the `dist/chunks/` beside it),
+  or it is refused, saying so; the entry is what is checked, so a chunk left out of
+  the commit fails when it is first imported. A project that ignores `dist/`, as `sigil new` writes
+  it to, has to stop doing so for a repository meant to be installed this way, or
+  publish to npm instead. Its `dependencies` are installed as for any package
+  ([Dependencies](#dependencies)).
 - **`git` never asks.** It has no terminal prompt and ssh runs in batch mode (after your
   `core.sshCommand`, if you set one), so a
   private repository works through a credential helper or an ssh agent that is set
-  up, and fails rather than waits when it is not. `github:` sends no token, and
-  its API allows 60 requests an hour without one.
+  up, and fails rather than waits when it is not.
+- **`github:` sends a token if you have one.** `GITHUB_TOKEN`, or `GH_TOKEN` when that is
+  not set, goes to `api.github.com` -- never to another origin, the host a download is redirected to included,
+  and never over anything but https -- which is what reads a private repository and what
+  lifts the limit of 60 requests an hour. It is not recorded, printed or put in an error;
+  a message names the variable and not its value. The commit it installed is shown as
+  its first 12 digits by `extensions list`, and whole by `list --json`.
 - **No credentials in the address** (a `user:password@`, a token before an `@`, a
   password in an ssh address, a backslash). The `git@` of ssh is a name. A query is
   used and shown as `?…`.
@@ -109,22 +120,25 @@ address and the ref you typed.
 
 `https://registry.npmjs.org`, unless something says otherwise. In this order:
 
-| Where                                                        | What it says                                                     |
-| ------------------------------------------------------------ | ---------------------------------------------------------------- |
-| `--registry <url>`, or `installExtension(..., { registry })` | The registry for the package being installed                     |
-| `npm_config_@acme:registry`                                  | The registry for packages in the `@acme` scope                   |
-| `npm_config_registry`                                        | The registry for every other package (`NPM_CONFIG_REGISTRY` too) |
+| Where                                                        | What it says                                                       |
+| ------------------------------------------------------------ | ------------------------------------------------------------------ |
+| `--registry <url>`, or `installExtension(..., { registry })` | The registry for the package being installed, and its dependencies |
+| `npm_config_@acme:registry`                                  | The registry for packages in the `@acme` scope                     |
+| `npm_config_registry`                                        | The registry for every other package (`NPM_CONFIG_REGISTRY` too)   |
 
 So a company's private extensions can be installed by name by saying where they are:
 
 `mycli extensions install @acme/deploy --registry https://npm.acme.example`
 
-The flag is the `registry` option, so it applies to the package being installed -- not
-to its [dependencies](#dependencies), whose package manager reads its own settings -- and
+The flag is the `registry` option, so it is the registry for the package being installed and
+for its [dependencies](#dependencies) too, and
 **outranks** the variables below it, a scoped one included. That is the reverse of
 npm, where a scoped setting beats `--registry`: a person who typed where to look has
-said where. It is for an npm package, and a path or a URL is never asked of a
-registry, so the flag does nothing for one. A scope's variable is the way to set it
+said where. (npm's own resolver still sends a scope's **dependencies** to that scope's
+variable, and pnpm and bun do not read one.) A path or a URL is never asked of a
+registry, so the flag is not used for the package itself, but it is still used for its
+dependencies, and a value that is not a registry is refused there: a package with no
+dependencies to install ignores it. A scope's variable is the way to set it
 once for every install. `@` and `:` are not legal in a shell's variable names, so in
 bash or zsh that one is set with `env`:
 
@@ -139,7 +153,15 @@ token out of it.
 A registry is an `https://` URL, which may have a path
 (`https://acme.example/artifactory/api/npm/npm`) and may not have a user name, a
 password, a query or a fragment. An error about one names where it was set and never
-what it was.
+what it was. A value with a control, format or otherwise invisible character in it
+(a zero-width space in a host, say) is refused as well, because a URL parser quietly
+removes some of them and the registry it then asks would not be the one that was written.
+
+A mirror may answer with tarball addresses that still name `registry.npmjs.org`. When
+the registry is not npm's, a tarball on npm's host is fetched from the registry's host
+instead, as npm's own `replace-registry-host` does by default; a tarball on any other
+host is fetched from there, as given. What a tarball must hash to is the registry's
+`dist.integrity` either way.
 
 `.npmrc` files are **not** read, and neither is anything that authenticates: no auth
 token is sent, so a registry that wants one answers `401` and the install says so.
@@ -172,7 +194,7 @@ A package whose `dependencies` are not already inside it has them installed.
 has none and installs nothing; an ordinary npm package with a `bin` has some.
 
 The installer finds a package manager on `PATH` -- npm first, because it ships
-with Node, then pnpm, bun and yarn -- and runs it in the extension's own
+with Node, then pnpm, bun and Yarn 1 (Yarn 2 and later is refused) -- and runs it in the extension's own
 directory, asking for production dependencies only, with install scripts off and
 no lockfile written. Every extension keeps its own `node_modules`, so two
 extensions that need different versions of one package never meet. With none on
@@ -183,6 +205,13 @@ Your `.npmrc` is the manager's to read, so a private registry or a token you
 already use for `npm install` works for an extension's dependencies. (The
 extension **itself**, installed by name, is fetched by sigil directly, which reads
 no `.npmrc`.)
+
+Where they are fetched from is the manager's own setting, with one exception: a
+`--registry` you gave is passed to it, as `npm_config_registry` and `pnpm_config_registry`
+in its environment, for a package from any source. A registry from the environment
+or a `.npmrc` is not passed on, because the manager reads those itself, and a
+scope's own setting still decides that scope's dependencies. (npm and bun read
+the first and pnpm 12 the second; yarn was not measured.)
 
 **Install scripts are never run.** A dependency that needs one -- a native
 addon, say -- is installed unbuilt, and the command prints a warning on stderr

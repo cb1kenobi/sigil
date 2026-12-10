@@ -485,7 +485,9 @@ describe('spawnInEmulator', () => {
       };
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
       try {
-        const chatter = `const b = 'x'.repeat(4096); const go = () => { while (process.stdout.write(b)); }; process.stdout.on('drain', go); go();`;
+        // a lifetime, like the other grandchildren: once the cap gives up the pipes are still read,
+        // so nothing slows it, and left alone it would write at full speed through every later test
+        const chatter = `const b = 'x'.repeat(4096); const go = () => { while (process.stdout.write(b)); }; process.stdout.on('drain', go); go(); setTimeout(() => process.exit(0), 3000);`;
         const child = spawnInEmulator(vt, process.execPath, [
           '-e',
           `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(chatter)}], { stdio: 'inherit' }).unref()`,
@@ -511,8 +513,14 @@ describe('spawnInEmulator', () => {
         // the pipe unread: the synchronous advance runs the grace's timer without a turn of
         // the real loop in between, which is what the async one would give it
         hold(200);
-        vi.setSystemTime(Date.now() + 1999);
+        // moving the clock carries the grace's timer with it, so it fires 1999 ms after the last
+        // read: one short of the cap, which is not given up, and the yield reads the full pipe and
+        // restarts the grace with 1 ms of the cap left -- the cap is 2000 and not anything less
+        vi.setSystemTime(Date.now() + 1749);
         vi.advanceTimersByTime(250);
+        await pause(50);
+        expect(reported).toBe(false);
+        vi.advanceTimersByTime(1);
         await pause(50);
         expect(reported).toBe(true);
       } finally {

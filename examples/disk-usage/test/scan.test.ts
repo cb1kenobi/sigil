@@ -1,4 +1,4 @@
-import { categoryOf, createDisk, type Disk, formatSize, isInside } from '../src/disk.ts';
+import { categoryOf, createDisk, type Disk, formatSize, isWithin } from '../src/disk.ts';
 import { findNode, removePath, scanDisk, shownPath, startProgress } from '../src/scan.ts';
 import { removeTempDirs, tempDir, write } from './fixture.ts';
 import { linkSync, mkdirSync, symlinkSync } from 'node:fs';
@@ -61,14 +61,17 @@ describe('categoryOf()', () => {
   });
 });
 
-describe('isInside()', () => {
+describe('isWithin()', () => {
   it('should hold a path inside itself and under it, and nothing beside it', () => {
     const base = join(sep, 'work');
-    expect(isInside(base, base)).toBe(true);
-    expect(isInside(join(base, 'a', 'b'), base)).toBe(true);
+    expect(isWithin(base, base)).toBe(true);
+    expect(isWithin(join(base, 'a', 'b'), base)).toBe(true);
+    expect(isWithin(`${base}${sep}`, base)).toBe(true);
+    // a name that starts with two dots is a name, not the way up
+    expect(isWithin(join(base, '..a'), base)).toBe(true);
     // a sibling whose name starts with the directory's is not under it
-    expect(isInside(join(sep, 'workshop'), base)).toBe(false);
-    expect(isInside(sep, base)).toBe(false);
+    expect(isWithin(join(sep, 'workshop'), base)).toBe(false);
+    expect(isWithin(sep, base)).toBe(false);
   });
 });
 
