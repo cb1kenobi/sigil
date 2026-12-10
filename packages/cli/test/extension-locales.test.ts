@@ -367,3 +367,148 @@ console.log(\`runtime:\${globalThis.__runtime === undefined ? 'none' : globalThi
     expect(ran.runtime).toBe('false');
   });
 });
+
+/**
+ * What a built extension's own schema function is handed (SIG-1060).
+ *
+ * The module a host mounts is `sigil build`'s, and it used to call the app's schema
+ * function with nothing, so the extension's own code could not read the host's locale
+ * where a module loaded from source gets the whole mount context. What is claimed here is
+ * what the extension itself reports: it records the context it was called with, and a
+ * command of its own says the locale from it.
+ */
+describe('the mount context a built extension’s schema function receives', () => {
+  /** The extension's directory, built, whose schema is a function that keeps its argument. */
+  let extension: string;
+
+  /** The host, run from source, over `EXT_DIR`. */
+  let app: string;
+
+  beforeAll(async () => {
+    extension = linkedFixture(resolve(here, 'fixtures', 'extension-lang'), 'sigil-ext-context-');
+
+    writeFileSync(
+      join(extension, 'index.js'),
+      `// a schema that is a function, as one is that reads the environment it is built in: what
+// it is called with is the host's mount context, and a command reads it back
+export default (context) => {
+  globalThis.__mounted = context;
+  return {
+    baseDir: import.meta.dirname,
+    commands: './commands',
+    desc: 'An app another one mounts',
+    name: 'extcontext',
+  };
+};
+`
+    );
+    writeFileSync(
+      join(extension, 'commands', 'where.js'),
+      `export default {
+  desc: 'Say what the host told this extension',
+  run() {
+    const context = globalThis.__mounted;
+    const kind = context === undefined ? 'none' : typeof context;
+    process.stdout.write(\`\${kind}:\${context?.locale ?? 'unset'}\\n\`);
+  },
+};
+`
+    );
+
+    const built = await run(cli, extension, ['build', '--quiet']);
+    expect(built.code, built.stderr).toBe(0);
+
+    app = linkedFixture(
+      resolve(here, 'fixtures', 'extension-lang-host'),
+      'sigil-ext-context-host-'
+    );
+  }, 120_000);
+
+  it('should hand the host’s locale to the function the extension exported', async () => {
+    const ran = await run(join(app, 'run.mjs'), app, ['ext', 'where'], {
+      ...locale('de'),
+      EXT_DIR: extension,
+    });
+
+    expect(ran.stderr).toBe('');
+    expect(ran.stdout).toBe('object:de\n');
+  });
+
+  it('should hand it the locale as it was asked for, and none where the host was asked for none', async () => {
+    const asked = await run(join(app, 'run.mjs'), app, ['ext', 'where'], {
+      ...locale('de_AT'),
+      EXT_DIR: extension,
+    });
+    expect(asked.stdout).toBe('object:de-AT\n');
+
+    const none = await run(join(app, 'run.mjs'), app, ['ext', 'where'], {
+      ...locale(undefined),
+      EXT_DIR: extension,
+    });
+    expect(none.stderr).toBe('');
+    expect(none.stdout).toBe('object:unset\n');
+  });
+});
+
+/**
+ * A catalog a shared form never loads (SIG-1060).
+ *
+ * Loading the extension's own catalog beside a host that shares its runtime would take the
+ * host's out of effect for the whole process, so it is not loaded, and the extension says
+ * in English every sentence the host's catalog lacks. The build is where that is said,
+ * because nothing at run time can: the person who wrote the extension is the one who can
+ * drop the key or move the strings.
+ */
+describe('an extension that ships a catalog and a shared form', () => {
+  /** A copy of the translated extension, with a shared form asked for when `shares`. */
+  function extensionWith(shares: boolean): string {
+    const dir = linkedFixture(resolve(here, 'fixtures', 'extension-lang'), 'sigil-ext-catalog-');
+    if (shares) {
+      const manifest = join(dir, 'package.json');
+      const parsed = JSON.parse(readFileSync(manifest, 'utf-8')) as {
+        peerDependencies?: Record<string, string>;
+        sigil: Record<string, string>;
+      };
+      parsed.peerDependencies = { '@ttylabs/sigil': `^${VERSION}` };
+      parsed.sigil.shared = './dist/extension.shared.mjs';
+      writeFileSync(manifest, JSON.stringify(parsed));
+    }
+    return dir;
+  }
+
+  it.each([['check'], ['build']])(
+    'should say `sigil %s` will not load the catalog',
+    async (command) => {
+      const ran = await run(cli, extensionWith(true), [command]);
+
+      expect(ran.code, ran.stderr).toBe(0);
+      expect(ran.stderr).toContain('package.json: warning:');
+      expect(ran.stderr).toContain(
+        'the schema declares "locales" and the app has a "sigil.shared" form'
+      );
+      expect(ran.stderr).toContain('never loads this one');
+    },
+    60_000
+  );
+
+  it('should not add the catalog warning to the one that says no host will share it', async () => {
+    const dir = extensionWith(true);
+    const manifest = join(dir, 'package.json');
+    const parsed = JSON.parse(readFileSync(manifest, 'utf-8')) as Record<string, unknown>;
+    delete parsed.peerDependencies;
+    writeFileSync(manifest, JSON.stringify(parsed));
+
+    const ran = await run(cli, dir, ['check']);
+
+    expect(ran.code, ran.stderr).toBe(0);
+    expect(ran.stderr).toContain('no host would ever use it');
+    expect(ran.stderr).not.toContain('never loads this one');
+  });
+
+  it('should say nothing for the same catalog without a shared form', async () => {
+    const ran = await run(cli, extensionWith(false), ['check']);
+
+    expect(ran.code, ran.stderr).toBe(0);
+    expect(ran.stderr).not.toContain('never loads this one');
+  });
+});

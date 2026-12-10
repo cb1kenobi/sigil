@@ -32,6 +32,7 @@
 
 import type { Diagnostic } from './diagnostic.ts';
 import type { DiscoveredApp } from './discover.ts';
+import { readAppCatalogs } from './i18n.ts';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { isRange } from '@ttylabs/sigil/extensions/install';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
@@ -148,12 +149,40 @@ function checkShared(app: DiscoveredApp, out: string): string[] {
 
   // the range is what a host asks of its own runtime, and a manifest without one
   // is a form no host ever picks: the build still writes it, and nothing mounts it
-  return typeof peerRange === 'string' && isRange(peerRange)
-    ? found
-    : [
-        ...found,
-        'the "sigil.shared" key is declared without a range this can read for the runtime in "peerDependencies" (`"@ttylabs/sigil": "^<version>"`), which is what a host checks its own against before sharing it, so no host would ever use it. Add the peer range, or drop "sigil.shared"',
-      ];
+  const unranged =
+    typeof peerRange === 'string' && isRange(peerRange)
+      ? []
+      : [
+          'the "sigil.shared" key is declared without a range this can read for the runtime in "peerDependencies" (`"@ttylabs/sigil": "^<version>"`), which is what a host checks its own against before sharing it, so no host would ever use it. Add the peer range, or drop "sigil.shared"',
+        ];
+
+  // a runtime the two share is one module state, so the host's catalog is the only one
+  // there is and `locales` here is never loaded (SIG-1060). Said whether or not a host
+  // would share it, because which host mounts this is not known here -- but not beside
+  // the sentence above, which says no host ever will
+  return [...found, ...unranged, ...(unranged.length ? [] : catalogNeverLoaded(app))];
+}
+
+/**
+ * What the shared form does to the schema's `locales`, as the sentence of a warning.
+ *
+ * A host that shares its runtime with an extension translates the extension's strings by
+ * the host's catalog and loads none of the extension's, because loading it would take the
+ * host's out of effect for the whole process. The self-contained form is unaffected, so an
+ * extension that ships `locales` and a shared form is translated or not depending on the
+ * host it is mounted by, and nothing at run time says so.
+ *
+ * @param app - The app, whose manifest names a shared form.
+ * @returns A sentence when the schema spells `locales`, whatever it holds -- a computed or
+ *   empty one included, since `readAppCatalogs()` says only that it was declared -- and
+ *   nothing when it does not.
+ */
+function catalogNeverLoaded(app: DiscoveredApp): string[] {
+  return readAppCatalogs(app).declared
+    ? [
+        'the schema declares "locales" and the app has a "sigil.shared" form: a host that shares its runtime with the extension translates it by the host\'s own catalog and never loads this one, so a sentence the host\'s catalog lacks stays in English. Put the translations the extension needs in the host\'s catalog, or drop "sigil.shared" so that the extension keeps its own',
+      ]
+    : [];
 }
 
 /**
