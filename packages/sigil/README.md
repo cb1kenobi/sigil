@@ -10480,6 +10480,7 @@ import {
   installExtension,
   linkExtension,
   uninstallExtension,
+  upgradeExtension,
 } from '@ttylabs/sigil/extensions/install';
 import { data } from '@ttylabs/sigil/paths';
 
@@ -10492,9 +10493,10 @@ await installExtension('https://example.com/deploy.tgz', { dir, integrity: 'sha5
 await installExtension('github:acme/deploy#v1.4.0', { dir }); // a git repository: GitHub's tarball, no git needed
 await installExtension('git+ssh://git@git.example.com/acme/deploy.git', { dir }); // fetched with git
 await linkExtension('./my-extension', { dir }); // a directory, used where it is
+await upgradeExtension('deploy', { dir }); // { status: 'upgraded' | 'current' | 'skipped', ... }
 await uninstallExtension('deploy', { dir });
 
-// `mycli extensions install | uninstall | list | link`, mounted explicitly, and
+// `mycli extensions install | uninstall | list | link | upgrade`, mounted explicitly, and
 // what is installed mounted beside them
 await main({
   schema: {
@@ -10521,6 +10523,8 @@ given, else `npm_config_@scope:registry`, else `npm_config_registry`, else
 `https://registry.npmjs.org`; `.npmrc` files and auth tokens are not read.
 
 **From git.** `github:` is GitHub's tarball and needs no `git`; every other address is fetched with `git`, never allowed to ask a question. The record's `version` is the full commit. A repository is installed **as committed** (nothing is built or run; its `dependencies` are installed as for any package), credentials in an address and `integrity` are refused, and a private repository goes over `git+https://` or `git+ssh://`. See [installing extensions](./docs/installing-extensions.md).
+
+**Upgrading.** `upgradeExtension(mount, { dir })` -- `mycli extensions upgrade [names...]`, every installed extension when none is named -- installs the newest version the record's source has, in the same mount. An npm record resolves its spec again (`foo@^1` stays in 1.x), and a file, a URL and a git repository are fetched again, a branch or tag moving to the commit it names now. A record cannot be fetched again where it did not keep the address: a URL or git address whose query was redacted, one installed with an `integrity`, and a linked directory come back as `{ status: 'skipped', reason }`, and the command prints the reason. An upgrade that fails leaves the installed version in place.
 
 **Verified.** An npm install is checked against the registry's `dist.integrity`
 every time. An https URL is checked when `integrity` is given, and otherwise is

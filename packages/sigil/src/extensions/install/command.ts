@@ -5,6 +5,7 @@
 import { command } from '../../command.js';
 import { writeOut } from '../../output.js';
 import type { Command } from '../../types.js';
+import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import type { ExtensionRecord } from '../record.js';
 import { redactGitUrl, redactUrl } from './download.js';
@@ -42,7 +43,7 @@ const mountPath = (): Promise<typeof import('../index.js')> => import('../index.
  *
  * @param options - `dir` is the directory the installs go in, which is the same
  *   one `installedExtensions()` is asked about.
- * @returns A command with `install`, `uninstall`, `list` and `link` under it.
+ * @returns A command with `install`, `uninstall`, `list`, `link` and `upgrade` under it.
  */
 export function extensionsCommand(options: { dir: string }): Command {
   const { dir } = options;
@@ -159,6 +160,86 @@ export function extensionsCommand(options: { dir: string }): Command {
         },
       }),
 
+      upgrade: command({
+        args: [
+          {
+            desc: 'The names they are mounted under; every installed extension when none is given',
+            name: '[names...]',
+          },
+        ],
+        desc: 'Install the newest version of installed extensions',
+        options: {},
+
+        async run({ argv }) {
+          const { upgradeExtension } = await installer();
+          const names: string[] = argv.names?.length
+            ? [...new Set<string>(argv.names)]
+            : (await store()).listMounts(dir).flatMap(({ mount, problem, record }) => {
+                // a record that cannot be read is listed, and says so there: it has nothing
+                // to be upgraded from
+                if (record === undefined || problem !== undefined) {
+                  writeOut(
+                    `Skipped ${escapeControls(mount)}: ${escapeControls(problem ?? 'its record is unusable')}.\n`
+                  );
+
+                  return [];
+                }
+
+                return [mount];
+              });
+
+          if (names.length === 0 && !argv.names?.length) {
+            writeOut('No extensions are installed.\n');
+          }
+
+          let failed = 0;
+
+          // one at a time, and one failure does not stop the rest: each is its own install, and
+          // what failed is left as it was
+          for (const mount of names) {
+            try {
+              const result = await upgradeExtension(mount, { dir });
+              const shown = escapeControls(mount);
+
+              switch (result.status) {
+                case 'current':
+                  writeOut(`${shown} is up to date (${escapeControls(result.version)}).\n`);
+                  break;
+
+                case 'skipped':
+                  writeOut(`Skipped ${shown}: ${escapeControls(result.reason)}\n`);
+                  break;
+
+                case 'upgraded':
+                  for (const warning of result.installed.warnings ?? []) {
+                    process.stderr.write(`warning: ${warning}\n`);
+                  }
+
+                  writeOut(
+                    `Upgraded ${shown} ${escapeControls(result.from)} -> ${escapeControls(result.installed.record.version)} (${result.installed.record.kind}) from ${escapeControls(where(result.installed.record))}\n`
+                  );
+                  break;
+              }
+            } catch (error) {
+              if (!(error instanceof CLIError)) {
+                throw error;
+              }
+
+              failed++;
+              process.stderr.write(
+                `Could not upgrade ${escapeControls(mount)}: ${error.message}\n`
+              );
+            }
+          }
+
+          if (failed > 0) {
+            throw new CLIError(
+              `${failed} of ${names.length} extensions could not be upgraded, and each is left as it was.`
+            );
+          }
+        },
+      }),
+
       uninstall: command({
         args: [{ desc: 'The name it is mounted under', name: '<mount>' }],
         desc: 'Remove an installed or linked extension',
@@ -174,7 +255,7 @@ export function extensionsCommand(options: { dir: string }): Command {
         },
       }),
     },
-    desc: 'Install, link, list and remove extensions',
+    desc: 'Install, link, list, upgrade and remove extensions',
   };
 }
 
