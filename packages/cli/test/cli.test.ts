@@ -1476,27 +1476,30 @@ describe('@ttylabs/cli', () => {
     /**
      * The tsconfig each `tsc` in a `type-check` command compiles, or what stops
      * them being read. `tsc --noEmit` reads `tsconfig.json`; `tsc -p <file>` (or
-     * `--project`) reads that one, and each command in a `&&`, `||` or `;` chain is
-     * read alone. Two things have no file list to ask for, and are reported
-     * rather than skipped (SIG-1074): `tsc -b`, because `--listFilesOnly` may not be
-     * used with `--build` (measured on TypeScript 7.0.2: TS5094) and the files are
-     * the references' as well, so there is no cheap list to read; and any checker
-     * that is not plain `tsc` (`vue-tsc`, say), whose program this test cannot
-     * reproduce.
+     * `--project`) reads that one, and each command in a `&&`, `||`, `;`, `&` or
+     * newline chain is read alone. Anything that has no file list to ask for is
+     * reported rather than skipped (SIG-1074): `tsc -b`, because `--listFilesOnly`
+     * may not be used with `--build` (measured on TypeScript 7.0.2: TS5094) and the
+     * files are the references' as well, so there is no cheap list to read; and any
+     * part of the chain that is not plain `tsc` -- another checker, a `cd`, a script
+     * that runs one -- whose program this test cannot reproduce. Flags are matched
+     * case-insensitively with one or two dashes, since `tsc` accepts `-B`, `--b`
+     * and `-project` as well. Only the first `-p` of a part is read.
      */
     function tscProjects(command: string): { projects: string[]; problem?: string } {
       const projects: string[] = [];
-      for (const part of command.split(/&&|\|\||;/)) {
-        if (!/tsc/.test(part)) {
+      for (const raw of command.split(/&&|\|\||[;&\n]/)) {
+        const part = raw.trim();
+        if (part === '') {
           continue;
         }
         if (!/(?:^|[\s/])tsc(?:\s|$)/.test(part)) {
-          return { projects, problem: `${part.trim()} is a checker other than tsc` };
+          return { projects, problem: `${part} is not plain tsc` };
         }
-        if (/\s(?:-b|--build)(?:\s|$)/.test(part)) {
-          return { projects, problem: `${part.trim()} is tsc in build mode` };
+        if (/\s--?(?:b|build)(?:\s|$)/i.test(part)) {
+          return { projects, problem: `${part} is tsc in build mode` };
         }
-        projects.push(/\s(?:-p|--project)(?:\s+|=)(\S+)/.exec(part)?.[1] ?? 'tsconfig.json');
+        projects.push(/\s--?(?:p|project)(?:\s+|=)(\S+)/i.exec(part)?.[1] ?? 'tsconfig.json');
       }
       return projects.length > 0 ? { projects } : { projects, problem: 'it runs no tsc' };
     }
@@ -1512,12 +1515,38 @@ describe('@ttylabs/cli', () => {
         'tsconfig.jsx.json',
       ]);
       expect(tscProjects('tsc --project=a.json').projects).toStrictEqual(['a.json']);
+      expect(tscProjects('tsc -p a.json ; tsc --project b.json').projects).toStrictEqual([
+        'a.json',
+        'b.json',
+      ]);
+      expect(tscProjects('tsc -p a.json || tsc -P b.json').projects).toStrictEqual([
+        'a.json',
+        'b.json',
+      ]);
+      expect(tscProjects('pnpm exec tsc --noEmit').projects).toStrictEqual(['tsconfig.json']);
+      expect(tscProjects('./node_modules/.bin/tsc -b').problem).toMatch(/build mode/);
+      expect(tscProjects('pnpm exec tsc -b').problem).toMatch(/build mode/);
+      for (const spelling of ['-b', '-B', '--b', '--build', '-build', '--BUILD']) {
+        expect(tscProjects(`tsc ${spelling}`).problem, spelling).toMatch(/build mode/);
+      }
       expect(tscProjects('tsc -b').problem).toMatch(/build mode/);
       expect(tscProjects('tsc --build --noEmit').problem).toMatch(/build mode/);
       expect(tscProjects('tsc --noEmit && tsc -b tsconfig.jsx.json').problem).toMatch(/build mode/);
-      expect(tscProjects('vue-tsc --noEmit').problem).toMatch(/other than tsc/);
-      expect(tscProjects('tsc --noEmit && vue-tsc').problem).toMatch(/other than tsc/);
-      expect(tscProjects('node scripts/check.mjs').problem).toMatch(/no tsc/);
+      expect(tscProjects('vue-tsc --noEmit').problem).toMatch(/not plain tsc/);
+      expect(tscProjects('tsc --noEmit && vue-tsc').problem).toMatch(/not plain tsc/);
+      expect(tscProjects('node scripts/check.mjs').problem).toMatch(/not plain tsc/);
+      // a second checker whose name has no `tsc` in it, and a chain that
+      // changes directory, are as unreadable as a lone one
+      for (const command of [
+        'tsc --noEmit && tsgo -b',
+        'tsc --noEmit && pnpm run type-check:jsx',
+        'tsc --noEmit && svelte-check',
+        'tsc --noEmit & node check.mjs',
+        'cd sub && tsc --noEmit',
+      ]) {
+        expect(tscProjects(command).problem, command).toMatch(/not plain tsc/);
+      }
+      expect(tscProjects('').problem).toMatch(/no tsc/);
     });
 
     it('should be able to list the files of every type-check script', () => {
@@ -1541,8 +1570,8 @@ describe('@ttylabs/cli', () => {
       // example's to add `scripts/**` (SIG-1064) -- repeats the root's list, and a
       // root entry added later would be missing from every package that
       // overrode it. That is the drift `should let no package override drop a
-      // root build input` guards for `build`, asked here of every task that runs
-      // `tsc` and of its resolved definition, so the next override is covered
+      // root build input` guards for `build`, asked here of every task with a
+      // `type-check` script and of its resolved definition, so the next override is covered
       // without anybody remembering to list it
       const rootConfig = JSON.parse(readFileSync(resolve(root, '../../turbo.json'), 'utf-8')) as {
         tasks: { 'type-check': { inputs: string[] } };
@@ -1581,7 +1610,6 @@ describe('@ttylabs/cli', () => {
         const inputs = new Set(hashed(taskId, 'type-check'));
         const { projects: configs, problem } = tscProjects(command);
         expect(problem, `${taskId}: ${command}`).toBeUndefined();
-        expect(configs.length, `${taskId}: no tsc invocation in ${command}`).toBeGreaterThan(0);
 
         for (const project of configs) {
           const listed = spawnSync(process.execPath, [tsc, '--listFilesOnly', '-p', project], {

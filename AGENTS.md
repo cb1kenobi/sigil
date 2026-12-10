@@ -373,7 +373,9 @@ unnoticed. Now every task with a script is asked, and `should be able to list th
 files of every type-check script` fails naming the task and the command when one
 is `tsc -b` (`--listFilesOnly` may not be used with `--build`, TS5094 on
 TypeScript 7.0.2, and the files are the references' as well, so there is no cheap
-list to read instead), is a checker other than plain `tsc`, or runs no `tsc`.
+list to read instead), or has any part of its `&&`, `||`, `;`, `&` or newline chain
+that is not plain `tsc` -- another checker, a `cd`, a script that runs one. The flags
+are matched case-insensitively with one or two dashes, as `tsc` reads them.
 Only `<NONEXISTENT>` is still skipped. Sabotaged by giving `@ttylabs/mcp` a
 `tsc -b` and `@ttylabs/screenshot` a `node check.mjs`: both tests failed, the
 first naming the task. Nothing uses either shape today.
