@@ -184,9 +184,12 @@ describe('spawnInEmulator', () => {
           await new Promise((resolve) => realSetTimeout(resolve, 5));
         }
       };
-      let sender: Socket | undefined;
+      // every connection is kept, so one accepted as the test fails is still let go of
+      const sockets: Socket[] = [];
       const server = createServer((socket) => {
-        sender = socket;
+        // a hang-up from the grandchild while the test is ending is not what it is about
+        socket.on('error', () => {});
+        sockets.push(socket);
       });
       await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
@@ -213,13 +216,13 @@ describe('spawnInEmulator', () => {
         });
         // the parent has left and its words are on the screen: from here only the grace holds
         // `exited` back, and it is the fake clock that decides when it is over
-        await waitFor(() => gone && vt.text()[0] === 'go' && sender !== undefined);
+        await waitFor(() => gone && vt.text()[0] === 'go' && sockets.length > 0);
 
         // each gap is under the grace and the four together are over it: the grace that began
         // when the parent left would have ended during the second, so each read has to begin
         // it again
         for (const letter of ['a', 'b', 'c', 'd']) {
-          sender?.write(letter);
+          sockets[0]?.write(letter);
           await waitFor(() => vt.text()[0]?.endsWith(letter) ?? false);
           await vi.advanceTimersByTimeAsync(200);
           expect(reported).toBe(false);
@@ -230,7 +233,9 @@ describe('spawnInEmulator', () => {
         expect(vt.text()[0]).toBe('go abcd');
       } finally {
         vi.useRealTimers();
-        sender?.destroy();
+        for (const socket of sockets) {
+          socket.destroy();
+        }
         server.close();
       }
     }
