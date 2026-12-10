@@ -2033,7 +2033,7 @@ resolution.
   `mycli d:bogus`, over a `d` whose module declares `default: true`, left the
   registry holding a default nobody had registered, and the same parse then
   dispatched `d` for the token and refused it as `Unexpected argument`. The rule
-  everywhere else is that a module's `default` is never read -- nothing loads a
+  everywhere else is that a module's `default` never decides which command is the default -- nothing loads a
   module to find out, which is why `should ignore a default declared inside a
   module that is only a path` holds -- so `replace()` now settles no claim at all:
   whether a command is the default was decided when its placeholder was

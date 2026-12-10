@@ -1,7 +1,7 @@
 import { CLIError } from '../../src/error-handler.js';
 import { main } from '../../src/index.js';
 import { parse } from '../../src/parser/parse.js';
-import { ErrorState, type ParseState, type Schema } from '../../src/types.js';
+import { ErrorState, Internal, type ParseState, type Schema } from '../../src/types.js';
 import { diagnostic } from '../../src/util/diagnostic.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -581,6 +581,8 @@ describe('default command', () => {
 
         expect(state.cmd?.name).toBe('solo');
         expect(state.cmd?.desc).toBe('solo!');
+        // and the registry still names the sibling that declared it
+        expect(state.contexts.at(-1)![Internal].commands.default?.name).toBe('other');
       });
 
       it('should keep a default the entry declared when its module declines it', async () => {
