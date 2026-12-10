@@ -35,7 +35,12 @@
  */
 
 import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
-import { defaultPassthroughNote, formatValue, listedSpellings } from '@ttylabs/sigil/help';
+import {
+  defaultPassthroughNote,
+  formatValue,
+  listedSpellings,
+  usageTakesOptions,
+} from '@ttylabs/sigil/help';
 import { inEnglish } from '@ttylabs/sigil/i18n';
 import {
   type CommandSurface,
@@ -838,8 +843,15 @@ function page(
         cmd,
         children.length > 0,
         // not an inherited option under a command that claims the rest of argv, which
-        // is the usage line help prints (SIG-1003): none can follow the name
-        options.length > 0 || (inherited.length > 0 && !cmd.passthrough),
+        // is the usage line help prints (SIG-1003): none can follow the name. The rule
+        // is help's own function, so the two cannot come to disagree (SIG-1054); a page
+        // has no `help` hook to ask
+        usageTakesOptions({
+          contributed: false,
+          inherited: inherited.length > 0,
+          own: options.length > 0,
+          passthrough: cmd.passthrough === true,
+        }),
         fallback !== undefined
       )
     )

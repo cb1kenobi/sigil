@@ -354,6 +354,32 @@ await main({ schema });
     expect(ran.stderr).toContain('The "ext" extension cannot be used');
   }, 120_000);
 
+  // `sigil check --bin` is `sigil build --bin`'s view of the app (SIG-1043): the same pass, so
+  // it says what the build will, and without the flag it reports the generated entry's build
+  it('should be checked as the build of an executable of its own would see it, under check --bin', async () => {
+    const { app } = host('{}');
+    writeFileSync(
+      join(app, 'index.js'),
+      `export default {
+  baseDir: import.meta.dirname,
+  commands: { own: { desc: 'own', run: () => console.log('own') } },
+  extensions: { ext: './ext' },
+  name: 'exthost',
+};
+`
+    );
+
+    const without = await run(cli, app, ['check']);
+    expect(without.code, without.stderr).toBe(0);
+    expect(without.stderr).not.toContain('relative path');
+    expect(without.stderr).not.toContain('Nothing is bundled under `--bin`');
+
+    const under = await run(cli, app, ['check', '--bin', 'bin.js']);
+    expect(under.code, under.stderr).toBe(0);
+    expect(under.stderr).toContain('the "ext" extension is the relative path "./ext"');
+    expect(under.stderr).toContain('Nothing is bundled under `--bin`');
+  }, 120_000);
+
   // The packaged binary is the case SIG-1012 was about, and what SIG-998 finished. A literal
   // path is bundled, so it needs nothing on disk. One the app computes is a mount made when
   // the binary runs, and is loaded off disk by `importModule()`: with `import()` in a Bun
