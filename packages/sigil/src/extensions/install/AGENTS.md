@@ -513,13 +513,23 @@ scripts it will not run are something a caller has to be told; they arrive as
     module's, one per signal however many installs run, and each is handed to every install,
     so each signals its own group. A listener count above one is a host again. They are taken
     off when the last install is untracked, and a signal that ends the process clears the set
-    before it re-raises, so an install that finishes in between does not put them back. Four
+    before it re-raises, so an install that finishes in between does not put them back. Five
     tests, each sabotaged (the clock not held, the clock not started again, no redraw, and a
     second listener per extra install): the timeout and the two installs run a host of their
     own from the **source**, through `module.registerHooks` mapping `.js` specifiers to `.ts`,
     since the build does not export `installDependencies()` and the timeout cannot be given to
     `installExtension()`; the spinner is the one test that runs what was built, because the
     spinner component is TypeScript node cannot strip (it holds an `enum`).
+  - **Limits of the registry, recorded.** It is per module instance: two copies of the runtime
+    (see "Two copies of the runtime") that both install in one process each count the other's
+    listener as a host's, which is this ticket's bug again between copies; a `Symbol.for` key
+    on `globalThis` would close it and nobody has two copies installing at once. A Ctrl-Z
+    **after** a timeout has fired is not held, so a stop of 10 s or more makes the 5 s and
+    10 s timers due together on `fg`, and the install can be given up on with "something it
+    started did not end" over a group that was just killed -- it needs a manager that
+    ignores `SIGTERM` and a stop within 5 s of the timeout. The Windows path of `live.ts`
+    (no `SIGQUIT`, no `SIGTSTP` or `SIGCONT`, because `grouped` is never true there) is
+    read and not tested: every test of it is POSIX.
   - **A bare `kill -STOP` of the installer is a documented limit, not a fix.** `SIGSTOP` cannot
     be caught, so the installer is stopped with nothing run: its manager's group goes on, the
     spinner is not put away, and the timeout runs through the stop. Detecting it afterwards
@@ -631,13 +641,13 @@ scripts it will not run are something a caller has to be told; they arrive as
   the manager, because the manager's stdout and stderr are piped and tailed, not inherited:
   what it said is in the error if it failed and nowhere if it did not. **Stopped on every way
   out**: the `finally` of `installDependencies()` covers the end, a failure and a timeout;
-  `run()`'s signal and `exit` listeners call `end()` first, before they decide whether to
+  the signal listeners (`live.ts`, SIG-1078) and `run()`'s `exit` listener end the spinner first, before they decide whether to
   re-raise, and are attached whenever there is a spinner, group or not (on Windows a `^C`
   ends the process without asking anything to restore the cursor). `end()` is for good: a
   host that handled the signal and carried on does not get the spinner back. The terminal
   the spinner draws on is given a process that holds nothing, so that it attaches no
   listeners of its own: its restore ran on the same three signals, and which of two
-  listeners saw the signal first decided whether `run()`'s "does anybody else listen"
+  listeners saw the signal first decided whether the "does anybody else listen"
   count included it. Measured by the test that sends a real `SIGTERM` to a host whose
   stderr is a pipe with `isTTY` set: the last write is the cursor shown again. It was
   sabotaged by taking `end()` out of the signal listener, and builds `dist/` first like

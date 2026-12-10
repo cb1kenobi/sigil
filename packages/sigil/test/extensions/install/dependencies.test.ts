@@ -974,9 +974,11 @@ try {
     host.kill('SIGKILL');
 
     for (const pid of pids) {
-      if (running(pid)) {
+      try {
         process.kill(pid, 'SIGCONT');
         process.kill(pid, 'SIGKILL');
+      } catch {
+        // gone between looking and signalling, which is what this is for
       }
     }
   }
