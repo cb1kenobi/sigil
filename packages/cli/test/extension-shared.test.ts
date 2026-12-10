@@ -132,6 +132,8 @@ describe('the shared form of an extension', () => {
         '@ttylabs/sigil',
         '@ttylabs/sigil/ansi',
         '@ttylabs/sigil/components',
+        // the call that loads the extension's catalog (SIG-1009), a no-op in the host's own copy
+        '@ttylabs/sigil/i18n',
       ]);
       expect(files.length).toBeGreaterThan(1);
       for (const file of files) {
