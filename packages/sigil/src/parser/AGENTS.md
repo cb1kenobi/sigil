@@ -3747,7 +3747,9 @@ tests fail) and by honouring it outside its call (the singleton test fails).
   the host's as usual, and the command gets an empty array so that its `run()`
   can read `state.passthrough` without asking how it was reached. This is a
   limit and is written down as one; an app that wants the leftovers names the
-  command.
+  command. Help and the markdown reference say the other half of it (SIG-1052): the host's
+  options were read, because argv never named the command, so they tell a reader that they
+  still apply rather than only that none can follow the name.
 - **The refusal is `initCommand()`'s, beside `path` and `run`.** `passthrough` with
   `args`, `options`, `commands` or `format` is `SIGIL_CONTRADICTORY_DECLARATION`
   (no new code: it is the same kind of mistake), and it is asked of what a lazily

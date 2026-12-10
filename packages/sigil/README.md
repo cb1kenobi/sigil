@@ -781,7 +781,9 @@ the app's, and its required options are still checked. A command that is the
 Help lists none of the app's options under such a command, and neither do the
 generated reference pages: they cannot be given after the command name. They
 can still be set before it, through the environment or a `default`, or through
-the `input` of an MCP call.
+the `input` of an MCP call. Under a `default` command, which is dispatched
+without being named, help and the page add one sentence saying the app's options
+still apply when it runs that way.
 
 `passthrough` beside `args`, `options`, `commands` or `format` throws, as
 `path` beside `run` does. Completion offers nothing after the name.
@@ -2003,6 +2005,11 @@ and the "did you mean" included, and a hidden command is printed when it is
 named. What the mapping says and leaves out is under
 [`sigil/reference`](#sigilreference), and `sigil reference --json-schema` prints
 the same document from the toolchain.
+
+Under a `passthrough` command the schema keeps the options of the commands above it,
+on purpose: "cannot be given after the name" is about where a token may stand in argv,
+and an MCP call delivers `input` rather than tokens, so the call still sets them. The help
+screen and the reference page say that where they apply.
 
 `schema.schema: false` adds nothing, and an app that declares its own `schema`
 command, or an alias of that name, keeps it. A command resolves before a

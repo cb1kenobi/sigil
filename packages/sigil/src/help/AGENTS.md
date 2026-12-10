@@ -503,3 +503,12 @@ the entry it belongs to.
   `help` hook contributes are still printed: a passthrough command declares no
   option of its own (that is refused), and a hook is the command's own words about
   itself. Covered by `helping` in `test/parser/passthrough.test.ts`.
+
+  **A `default` one says the host's options still apply, in one sentence (SIG-1052).** A default
+  command is dispatched when argv never named it, so `mycli ns --url u` reaches the host's `--url`
+  and a screen that says only "none can be given" is false for it. It still lists none -- nothing
+  after the name is read -- and `helpView()` adds `defaultPassthroughNote()`, a plain `text` block
+  where `Global options:` would have been, when the command is `default`, whether or not the app declared an option
+  (the root's `--help` is read there either way, and the markdown page cannot see built-ins). The function is exported from this module because the markdown reference
+  prints the same sentence, and two spellings of one sentence is how a page and a screen disagree; the
+  page calls it through `inEnglish()`. A named-only command is unchanged.
