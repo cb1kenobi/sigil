@@ -342,7 +342,29 @@ override moved `@ttylabs/cli#build` once as well -- turbo lists a package's own
 examples moved through the cli build they depend on. `should hash every
 TypeScript file outside the package that @ttylabs/cli's type-check compiles` is
 the guard, found by reading the specifiers like its build sibling, and `should
-let the type-check override drop no root type-check input` is the drift check.
+let no type-check override drop a root type-check input` is the drift check.
+
+**Two examples type-checked `scripts/`, which their `type-check` did not hash
+(SIG-1064).** `examples/editor` and `examples/log-browser` list `scripts` in the
+`include` of their tsconfig and overrode only `build`, whose list has
+`scripts/**` -- so `tsc` compiled `scripts/measure.ts` (and, in the editor,
+`scripts/rows.ts`, `scripts/row.ts` and `scripts/vitest.config.ts`) under the root's
+`type-check` list, which names none of them. Measured with `turbo run type-check
+--dry-run=json`: appending a line to `examples/editor/scripts/measure.ts` moved
+`@ttylabs/example-editor#build` and left `@ttylabs/example-editor#type-check`
+where it was, and the same for the log browser, so a type error there came back
+as a cache hit. Each now overrides `type-check` with the root's list plus
+`scripts/**`, and an edit to a file under `scripts/` moves that example's
+`type-check` and `build` and no other task. Adding the override moved those two
+examples' `type-check` and `build` hashes once, which is the package-`turbo.json`
+effect already recorded above. `tsc --listFilesOnly` over every task that runs
+`tsc` found no other unhashed file: `website`, `demos` and
+`examples/system-monitor` have no `type-check` script, so their task is
+`<NONEXISTENT>` and compiles nothing, whatever the website's tsconfig includes.
+`should hash every file that a type-check task compiles` is the guard and reads the
+compiler rather than a list kept by hand, so the next directory an `include` names
+fails it; `should let no type-check override drop a root type-check input` is
+widened from the cli's task to every task that runs `tsc`.
 
 One cosmetic surprise comes with workspace membership: `turbo run build
 --dry-run` now lists an `@ttylabs/demos#build` whose command is `<NONEXISTENT>`,
