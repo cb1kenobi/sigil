@@ -2027,6 +2027,24 @@ resolution.
   resolves `set` either way and only the intermediate command's own module is
   lost. The assertion is on the intermediate command for that reason.
 
+- **A load records the command and never what its module says about being the
+  default** (SIG-1053). `replace()` read the loaded command's `default` into the
+  registry, and the walk above calls it for a path it then refuses -- so
+  `mycli d:bogus`, over a `d` whose module declares `default: true`, left the
+  registry holding a default nobody had registered, and the same parse then
+  dispatched `d` for the token and refused it as `Unexpected argument`. The rule
+  everywhere else is that a module's `default` is never read -- nothing loads a
+  module to find out, which is why `should ignore a default declared inside a
+  module that is only a path` holds -- so `replace()` now settles no claim at all:
+  whether a command is the default was decided when its placeholder was
+  registered, and the placeholder's claim follows it across a rename. Two
+  consequences are the same rule rather than extra ones. A module's `default:
+  true` can no longer raise `SIGIL_DEFAULT_COMMAND_CONFLICT` against a sibling
+  mid-parse, and a placeholder declared `default: true` stays the default when its
+  module says `false`, where the load used to quietly end the claim. The
+  entry's declaration is the one that is read. Pinned under `a load never changes
+  who the default is` in `test/parser/default-command.test.ts`.
+
 - **A matched command joins the chain before its module loads, and a refused
   path comes back off it.** That is the contract the space form keeps in as
   many words at both of its own call sites -- a module that will not load is an

@@ -556,6 +556,47 @@ describe('default command', () => {
       expect(state.cmd).toBeUndefined();
     });
 
+    describe('a load never changes who the default is', () => {
+      // a module's own `default` is not read, because nothing loads a module to find out
+      // -- and the registry used to read it anyway, in `replace()`, which every load
+      // goes through: the `:` walk records what it loaded even when it refuses the path
+      const solo = path.join(__dirname, 'fixtures/lazy-default/solo.js');
+      const declines = path.join(__dirname, 'fixtures/lazy-default/declines.js');
+
+      it('should not make a command the default because a refused topic walk loaded it', async () => {
+        const state = await parse({
+          argv: ['solo:bogus'],
+          schema: { args: ['[target]'], commands: { solo }, topicSeparator: ':' },
+        });
+
+        expect(state.cmd).toBeUndefined();
+        expect(state.argv.target).toBe('solo:bogus');
+      });
+
+      it('should not raise a conflict over a default a module declares', async () => {
+        const state = await parse({
+          argv: ['solo'],
+          schema: { commands: { other: { default: true }, solo } },
+        });
+
+        expect(state.cmd?.name).toBe('solo');
+        expect(state.cmd?.desc).toBe('solo!');
+      });
+
+      it('should keep a default the entry declared when its module declines it', async () => {
+        const state = await parse({
+          argv: ['a:bogus'],
+          schema: {
+            commands: { a: { args: ['[x]'], default: true, path: declines } },
+            topicSeparator: ':',
+          },
+        });
+
+        expect(state.cmd?.name).toBe('a');
+        expect(state.argv.x).toBe('a:bogus');
+      });
+    });
+
     it('should honor a default declared by a command package', async () => {
       // a package is read while the schema is built either way, so its
       // module-declared default is visible when a plain path's is not
