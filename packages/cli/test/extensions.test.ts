@@ -10,13 +10,16 @@ import { describe, expect, it } from 'vitest';
  * What an app that mounts extensions does as a **process**, which the suite in
  * `packages/sigil` cannot see from inside one: the exit code a mounted program ends the
  * host with, the signal it dies of, and the bytes it writes -- all of it through
- * `demos/extensions/01-host.js`, which mounts one extension of each kind, and `fixtures/signal-host.mjs`
+ * `demos/extensions/01-host.js`, which mounts one extension of each kind, and `fixtures/native-host.mjs`
  * for the signal tests.
  */
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const host = resolve(root, 'demos/extensions/01-host.js');
-const signalHost = resolve(dirname(fileURLToPath(import.meta.url)), 'fixtures/signal-host.mjs');
+const signalHost = resolve(dirname(fileURLToPath(import.meta.url)), 'fixtures/native-host.mjs');
+
+/** Makes the host signal itself while the program runs, and say so once `main()` returns. */
+const selfSignal = { SIGIL_TEST_SELF_SIGNAL: '1' };
 
 /** A program that stays alive for five seconds: well inside the test timeout, so a signal that never arrives fails an assertion rather than the clock. */
 const lingers = ['native', '-e', 'setTimeout(() => {}, 5000)'];
@@ -80,7 +83,7 @@ describe('an app that mounts extensions', () => {
   it.skipIf(process.platform === 'win32')(
     'should re-raise the signal a forwarded one killed the program with',
     async () => {
-      const { code, signal, stdout } = await run(signalHost, root, lingers);
+      const { code, signal, stdout } = await run(signalHost, root, lingers, selfSignal);
 
       expect(signal).toBe('SIGTERM');
       expect(code).toBeNull();
@@ -97,7 +100,7 @@ describe('an app that mounts extensions', () => {
       signalHost,
       root,
       lingers,
-      process.platform === 'win32' ? {} : { SIGIL_TEST_FORCE_WIN32: '1' }
+      process.platform === 'win32' ? selfSignal : { ...selfSignal, SIGIL_TEST_FORCE_WIN32: '1' }
     );
 
     // a re-raise is `TerminateProcess()` there, which is an exit code of 1 and no line after main()

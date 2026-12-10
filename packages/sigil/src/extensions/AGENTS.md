@@ -421,9 +421,11 @@ handed `state.passthrough`.
   `packages/cli/test/extensions.test.ts`, because inside the suite it would be the
   test runner that died. The Windows half (SIG-1010) cannot be a child killing itself,
   which is not how a child comes to end by a signal there, and nothing can send the host
-  one either, so `fixtures/signal-host.mjs` emits `SIGTERM` on itself and its own
-  listener forwards it. It asserts the exit code is `128 + n`, there is no signal, and the
-  line after `main()` was written -- a re-raise would have lost that line. It runs on every
+  one either, so `fixtures/native-host.mjs` emits `SIGTERM` on itself and its own
+  listener forwards it, when `SIGIL_TEST_SELF_SIGNAL` asks it to (SIG-1028: it was a
+  second fixture with the same schema, and is a switch on the first now). It asserts the
+  exit code is `128 + n`, there is no signal, and the line after `main()` was written -- a
+  re-raise would have lost that line. It runs on every
   platform, saying `win32` to `process.platform` where it is not, so the branch is
   covered by the POSIX jobs too and is the real thing on the Windows ones.
 - **The interpreter is `process.execPath`, unless this is a packaged binary.**
