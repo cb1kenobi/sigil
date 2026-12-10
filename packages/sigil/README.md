@@ -838,7 +838,7 @@ A schema that is a **function** receives that same `{ copy, locale }` as its arg
 loads the module from source and when the module was built, since the built module passes
 on the context it was called with. The app's own bin has nothing mounting it and calls the
 function with no argument, so write `context?.locale`. A schema that is an object has no
-code to read it. A built extension that declares `locales` and a `sigil.shared` form is
+code to read it. An app that declares `locales` and a `sigil.shared` form is
 warned about by `sigil build` and `sigil check`: a host that shares its runtime never loads
 that catalog, so a sentence the host's own lacks stays in English.
 

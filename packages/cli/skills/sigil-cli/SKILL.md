@@ -154,8 +154,9 @@ These are the runtime's routing rules (its skill explains them); this is what
   the host's catalog lacks stays in English; which host mounts it is not known at
   build time, so it is raised whether or not one would share. Put the translations
   the extension needs in the host's catalog, or drop `sigil.shared` so that the
-  extension keeps its own. It is not raised beside the missing-peer-range warning
-  above, which already says no host would ever share.
+  extension keeps its own. It is raised only when the `shared` key is otherwise usable,
+  so not beside the warning above about a missing or unreadable peer range, which
+  already says no host would ever share.
 - A module whose name starts with `_` (`_util.ts`) is not a command, which is
   how to keep a helper inside `src/commands/`.
 
@@ -220,8 +221,8 @@ does not run at build time. What follows from that:
   can be mounted into another sigil app as a command. `extension.mjs` exports a
   function returning the app's schema, handing a schema that is itself a function the
   `{ copy, locale }` the host called it with (the app's own executable gives it no
-  argument), and runs nothing when imported; the
-  executable imports it and calls `main`, and both share one set of chunks.
+  argument), and runs nothing when imported; the executable imports it and calls
+  `main`, and both share one set of chunks.
   Without the key, nothing changes. `sigil package` ignores the key, since
   extensions stay outside packaged binaries. `--bin` with the key is an error:
   an executable of your own calls `main` itself, so there is no schema to
