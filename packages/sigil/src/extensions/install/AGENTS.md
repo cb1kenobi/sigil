@@ -446,8 +446,8 @@ scripts it will not run are something a caller has to be told; they arrive as
   pipes are gone, by pid; it is the only proof, since the `taskkill` was never seen to
   work before. A group of its own costs a terminal's `^C` and a hangup, which no longer
   reach the manager by themselves, so while it runs the process listens for `SIGINT`,
-  `SIGTERM`, `SIGHUP` and, off Windows, `SIGQUIT` (`^\\`, SIG-1063: it was the one of the
-  four the group took away that nothing passed on) and signals the group with the same one. If another listener
+  `SIGTERM`, `SIGHUP` and, off Windows, `SIGQUIT` (`^\\`, SIG-1063: the group is
+  why a terminal's `^\\` no longer reaches the manager) and signals the group with the same one. If another listener
   exists the host handles the signal: every listener stays, so a later signal is passed on
   too (a host that reloads on `SIGHUP` is still forwarded the `SIGTERM` after it), and
   the host is not sent the signal again. If none does, the listeners come off and the
@@ -501,10 +501,15 @@ scripts it will not run are something a caller has to be told; they arrive as
     runs and the stub's `process.execPath` is that executable, and the timeout test over both
     kinds of manager, asserting the manager **and** the child holding its pipes are gone by pid.
     On Windows that is the first time `taskkill /T /F` is run against a process node started
-    without a shell. What it cannot show is how a particular real manager behaves under
-    `taskkill` (a launcher that starts the real one, say): that is the stand-in's limit.
+    without a shell, once the Windows jobs show the test ran. What it cannot show is how a particular real manager behaves under
+    `taskkill` (a launcher that starts the real one, say): that is the stand-in's limit, and so is a first argument that is not a word
+    (`--version`, which node answers itself, or an option): only `install` and `config`
+    are asked of it, and a package holding a file of that name would be run instead. On POSIX it
+    adds nothing the shell shim does not cover, since both are started directly in a group of
+    their own: it is there so the helper is exercised wherever the suite runs.
     Sabotaged on POSIX by dropping
-    `detached`, which fails the native timeout test.
+    `detached`, which fails both timeout cases; the Windows half is proven only by the
+    Windows jobs' log.
   - **A manager has no controlling terminal, and a git dependency's ssh passphrase cannot
     be typed.** Measured on macOS (Darwin 27, node 24) under a pty from `Bun.spawn({
     terminal })`: a child in the host's session opens `/dev/tty`; a child spawned
@@ -516,8 +521,8 @@ scripts it will not run are something a caller has to be told; they arrive as
     `ssh` against a server. What a user does is what they already do for a non-interactive
     git: put the key in `ssh-agent` (`SSH_AUTH_SOCK` is passed on, since the manager's
     environment is the user's) or use an unencrypted deploy key. `SSH_ASKPASS` is passed on
-    too and is a way to a prompt, but only with `SSH_ASKPASS_REQUIRE=force` or a `DISPLAY`
-    set, which is ssh's rule and not measured here. Not fixed, because giving the manager
+    too and is a way to a prompt, but ssh uses it only with `SSH_ASKPASS_REQUIRE` set or a `DISPLAY`,
+    which is ssh's rule and not measured here. Not fixed, because giving the manager
     the terminal means not putting it in a group of its own, which is what the timeout's
     "stopped means the whole tree" depends on; the two cannot both hold for a manager
     that wants `/dev/tty`.

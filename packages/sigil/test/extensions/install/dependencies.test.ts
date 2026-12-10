@@ -157,7 +157,9 @@ function terminalStream(isTTY = true): {
 /**
  * Puts a package manager called `name` on a `PATH` of its own, which is that
  * directory and nothing else. A `.cmd` on Windows, where that is what a manager
- * is and what `which()` finds.
+ * is and what `which()` finds. `native` is a program of its own instead (a copy of
+ * `node`), which only answers to a word as its first argument, such as `install`: node
+ * answers `--version` itself and takes an option there for its own.
  */
 function manager(name: string, env: Record<string, string> = {}, native = false): string {
   const bin = join(box, `bin-${name}`);
@@ -167,9 +169,10 @@ function manager(name: string, env: Record<string, string> = {}, native = false)
   writeFileSync(body, STUB);
 
   if (native) {
-    // a program of its own, which is not what any other manager here is: `.cmd` goes
-    // through a shell and a script through `sh`, and a native `pnpm.exe` or `bun.exe` is
-    // started by node directly, with no shell and, on POSIX, a group of its own. No manager
+    // a program of its own, which is not what any other manager here is on Windows:
+    // `.cmd` goes through a shell, and a native `pnpm.exe` or `bun.exe` is
+    // started by node directly, with no shell. (Off Windows a script is started the same
+    // way and this adds nothing to what the shim covers.) No manager
     // like that can be had without installing one, so this is `node` itself under the
     // manager's name, told by a preload to be the stub when it was started the way a manager
     // is (with a word where a script would be) and to be node when it was started with a
@@ -660,7 +663,9 @@ describe('a package whose dependencies are not inside it', () => {
       for (const name of ['manager', 'grandchild']) {
         await expectGone(await pidOf(pids, name, () => undefined), name);
       }
-    }
+    },
+    // a copy of node.exe is written and started twice, which a scanner looks at first
+    60_000
   );
 
   /**
@@ -768,9 +773,9 @@ describe('a package whose dependencies are not inside it', () => {
   it.skipIf(process.platform === 'win32')(
     'should end the package manager and what it started when the terminal sends Ctrl-backslash',
     async () => {
-      // SIGQUIT is a terminal's `^\\`, and was the one of the four that a group of its own
-      // took away without anything passing it on: the installer quit and the manager ran
-      // on, in a group nothing was left to signal (SIG-1063)
+      // SIGQUIT is a terminal's `^\\`, and was left out of the signals a group of its own
+      // needs passed on: the installer quit and the manager ran on, in a group nothing
+      // was left to signal (SIG-1063)
       const { ended, host, pids } = await hostInstalling('');
 
       try {
