@@ -118,7 +118,7 @@ export function readRecordValue(value: unknown): ExtensionRecord | string {
   if (
     source === null ||
     typeof source !== 'object' ||
-    !['file', 'link', 'npm', 'url'].includes(source.type as string)
+    !['file', 'git', 'link', 'npm', 'url'].includes(source.type as string)
   ) {
     return '"source" is missing or of a kind this does not know';
   }
