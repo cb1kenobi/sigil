@@ -2042,7 +2042,9 @@ resolution.
   true` can no longer raise `SIGIL_DEFAULT_COMMAND_CONFLICT` against a sibling
   mid-parse, and a placeholder declared `default: true` stays the default when its
   module says `false`, where the load used to quietly end the claim. The
-  entry's declaration is the one that is read. Pinned under `a load never changes
+  entry's declaration is the one that is read. A command a `subcommandLoaded` hook
+  returns in the module's place goes through the same `replace()`, so its `default`
+  is not read either. Pinned under `a load never changes
   who the default is` in `test/parser/default-command.test.ts`.
 
 - **A matched command joins the chain before its module loads, and a refused

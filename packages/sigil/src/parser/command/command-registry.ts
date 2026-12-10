@@ -47,7 +47,8 @@ export class CommandRegistry extends Map<string, InternalCommand> {
    * schema was built.
    *
    * Nothing here reads the loaded command's `default`: that was settled by the placeholder
-   * when it was registered, and a module's own is never read (SIG-1053).
+   * when it was registered, and a module's own is never read, and nor is the `default` of a
+   * command a `subcommandLoaded` hook returns in its place (SIG-1053).
    *
    * A module that renames the command is re-keyed in place, and every spelling
    * that reached the placeholder reaches the renamed command. Renaming onto a
@@ -143,7 +144,7 @@ export class CommandRegistry extends Map<string, InternalCommand> {
       }
       this.#default = name;
     } else if (this.#default === name) {
-      // the command being replaced was the default and its replacement is not
+      // a registration under the default's own name that is not itself marked default
       this.#default = undefined;
     }
   }
