@@ -234,18 +234,20 @@ describe('the completion script asks the app inside a mounted sigil extension (S
     }
   });
 
-  it('should offer nothing under a hidden command or for a hidden option, though a line names them', async () => {
+  it('should offer nothing under a hidden command or for a hidden option, and run no source there', async () => {
+    const ran = key();
     const dir = sigilPackage('hidden-deep', {
-      module: `export default {
+      module: `const ran = (globalThis.${ran} ??= []);
+      export default {
         commands: {
           secret: {
             hidden: true,
-            args: [{ name: '[v]', choices: ['inner'] }],
+            args: [{ name: '[v]', complete: () => (ran.push('secret'), ['inner']) }],
             options: { '--internal': 'no' },
             run() {},
           },
           up: {
-            options: { '--token [t]': { hidden: true, complete: () => ['leaked'] } },
+            options: { '--token [t]': { hidden: true, complete: () => (ran.push('token'), ['leaked']) } },
             run() {},
           },
         },
@@ -255,6 +257,21 @@ describe('the completion script asks the app inside a mounted sigil extension (S
     expect(await asked({ deploy: dir }, 'deploy secret ')).toStrictEqual([]);
     expect(await asked({ deploy: dir }, 'deploy secret --')).toStrictEqual([]);
     expect(await asked({ deploy: dir }, 'deploy up --token ')).toStrictEqual([]);
+    expect(await asked({ deploy: dir }, 'deploy up --token=')).toStrictEqual([]);
+    expect(await asked({ deploy: dir }, 'deploy secret ')).toStrictEqual([]);
+    expect(recorded(ran)).toStrictEqual([]);
+  });
+
+  it('should answer inside an extension whose host declares itself hidden', async () => {
+    const dir = sigilPackage('hidden-root', { module: deployModule });
+    const reader = await openCommandLine({
+      pause: 0,
+      schema: { extensions: { deploy: dir }, hidden: true, name: 'host' } as Schema,
+    });
+
+    expect(
+      (await reader.values('deploy ', 7, new AbortController().signal))?.map((e) => e.value)
+    ).toStrictEqual(['down', 'up']);
   });
 
   it('should offer nothing after the terminator', async () => {

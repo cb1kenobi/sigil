@@ -2576,11 +2576,12 @@ with the question widened from "what does this source say" to "what could be typ
   module is imported in it, which is the same top-level code a run of the extension would
   run. That is the one cost this mechanism has always had, and it lands only on the paths
   the script knows are extensions. A script for an app with no mounted sigil extension is
-  the script it was, byte for byte.
+  the script it was, byte for byte; one with a `complete` source and no extension differs only in
+  comments and in zsh's `_describe` taking its tag as an argument.
 
 - **Hidden is honored by the line the walk is in.** A hidden command is not listed, and a
   line that names one anyway -- `deploy secret <TAB>` -- is answered with nothing, as is a
-  hidden option's value, whose source is not run: the baked-in script never walks under a
+  hidden option's value, whose source is not run (`values()` asks before it calls one): the baked-in script never walks under a
   hidden command either.
 
 - **Limits shared with the REPL's walk, which `everything()` reads through.** Review found

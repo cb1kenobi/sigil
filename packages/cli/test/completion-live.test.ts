@@ -758,7 +758,7 @@ describe.skipIf(!zsh)('in zsh', () => {
     expect(tab(['liveapp', 'deploy', ''])).toEqual(['cand:down', 'cand:up:Bring it up']);
     expect(tab(['liveapp', 'deploy', 'u'])).toEqual(['cand:up:Bring it up']);
     expect(tab(['liveapp', 'deploy', 'up', ''])).toEqual(['cand:prod', 'cand:stage']);
-    // an option is of the `options` tag and a command of `commands`, as a baked-in one is
+    // an option is of the `options` tag, as a baked-in one is; the rest are `values`
     expect(tab(['liveapp', 'deploy', 'up', '--f'])).toEqual(['cand[options]:--force:Do it anyway']);
     expect(tab(['liveapp', 'deploy', 'down', ''])).toEqual(['cand:n1', 'cand:n2']);
   });

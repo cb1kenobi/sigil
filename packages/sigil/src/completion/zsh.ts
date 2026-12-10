@@ -295,7 +295,8 @@ ${extensionArms(spec)}  esac
 }${liveQuery(pre, q, '    # zsh runs a background job at a lower priority unless told not to\n    unsetopt bg_nice\n')}# asks the app what the word under the cursor takes, for a slot whose values come
 # from its own data (a \`complete\` source) or for a mounted extension, and adds what
 # it says. $1 is the word
-# as typed. The words go as typed and as one line, so the app reads it the way it
+# as typed, and $2 and $3 are the tag and its label, \`values\` and \`value\` unless given.
+# The words go as typed and as one line, so the app reads it the way it
 # reads a REPL's. The status says what the caller does next: 0 is values offered,
 # 1 is no answer -- the program not found, a source that threw or was slow, a
 # slot with no source at the cursor -- and the caller offers what was baked in
@@ -318,8 +319,8 @@ ${pre}_ask() {
   (( mark )) || return 1
   vals=("\${(@)vals[mark+1,-1]}")
   vals=("\${(@)vals:#}")
-  # \`_describe\` and not \`compadd\`, so a value is a candidate of the \`values\` tag like
-  # a baked-in one and follows the user's group and tag styles. A line is the value,
+  # \`_describe\` and not \`compadd\`, so a value is a candidate of a tag like
+  # a baked-in one -- \`values\` unless the caller said otherwise -- and follows the user's group and tag styles. A line is the value,
   # then a tab and its description if it has one. The value is escaped the way
   # \`_describe\` reads a name, because a bare \`:\` would end it there
   pairs=()

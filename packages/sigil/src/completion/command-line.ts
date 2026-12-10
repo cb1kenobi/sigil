@@ -473,6 +473,24 @@ export async function openCommandLine(opts: CommandLineOptions): Promise<Command
   }
 
   /**
+   * Whether the line is somewhere nothing is offered: under a hidden command, or at a
+   * hidden option's value. A hidden command is not listed and nothing under it is, which
+   * is how the baked-in script treats one -- and a line can still name it, so the walk is
+   * in it. Asked before a source is, so that nothing the line cannot show is run. The root
+   * is not counted: it is the app, whatever its declaration says.
+   *
+   * @param reading - The line, read.
+   * @returns Whether the answer is nothing.
+   */
+  function silenced(reading: Reading): boolean {
+    const { slot } = reading;
+    return (
+      reading.chain.slice(0, -1).some((cmd) => cmd.hidden) ||
+      (slot.kind === 'value' && slot.option.hidden === true)
+    );
+  }
+
+  /**
    * Everything the word under the cursor could be, as the shell script has it: every
    * spelling and every listed token rather than the one a menu would show, and no
    * quoting, since the script quotes what it inserts. The app's answer for a mounted
@@ -490,16 +508,10 @@ export async function openCommandLine(opts: CommandLineOptions): Promise<Command
   function everything(reading: Reading, asked?: readonly Suggestion[]): Suggestion[] {
     const { slot } = reading;
     const out: Suggestion[] = [];
-    // a hidden command is not listed and nothing under it is, which is how the
-    // baked-in script treats one -- and a line can still name it, so the walk is in it
-    if (slot.kind === 'extra' || reading.chain.some((cmd) => cmd.hidden)) {
+    if (slot.kind === 'extra' || silenced(reading)) {
       return out;
     }
     if (slot.kind === 'value') {
-      // and a hidden option has no values to offer, or a source to run
-      if (slot.option.hidden) {
-        return out;
-      }
       return [...valuesIn(slot, slot.option, asked)];
     }
     if (slot.kind === 'option') {
@@ -651,6 +663,9 @@ export async function openCommandLine(opts: CommandLineOptions): Promise<Command
     // that failed to load is not in the chain and has no answer, which is the script's
     // files -- completing nothing, and printing nothing (SIG-1026)
     if (reading.chain.some((cmd) => cmd[Internal].extension?.kind === 'sigil')) {
+      if (silenced(reading)) {
+        return [];
+      }
       const asked = sourced(reading.slot) === undefined ? undefined : await ask(reading, signal);
       return signal.aborted ? undefined : everything(reading, asked);
     }
