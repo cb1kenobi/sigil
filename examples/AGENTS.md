@@ -2901,10 +2901,30 @@ with no VHS; the rest is recorded here.
   runs before every slice of virtual time, and it waits until nothing is outstanding for
   four turns running -- a landed answer queues the next question within a turn, so one quiet
   turn is the gap between the two. No frame is drawn while it waits, so the frame that
-  shows the answer is drawn once, on the clock. The git client is the one example that
-  needs it; `cloud-shell` loads its command tree with a dynamic `import()`, which is a
+  shows the answer is drawn once, on the clock. The git client is the first example that
+  needed it; `cloud-shell` loads its command tree with a dynamic `import()`, which is a
   real wait on the first run and not on the second, so its script is `warm`: run once and
   thrown away, then recorded.
+
+  **The editor's file tree is the second, and it is asked of the process rather than of the app
+  (SIG-1056).** `directoryRoot()` reads each directory with `node:fs/promises`, so a listing lands
+  on the thread pool in real time while the virtual clock runs on regardless: the script's
+  1500 ms hold is a few milliseconds of real ones, and on a loaded machine `down, down, enter`
+  was pressed on a tree that had not heard back -- `expected Deploying on screen at 2020 ms`,
+  seen on macOS and on Ubuntu with Node 26, and opening `src/` later is a second read with the
+  same wait. Reproduced by keeping the thread pool busy before the app
+  starts (four `pbkdf2()` calls): 20 of 20 runs at once failed that way. The tree cannot be
+  asked, and the example is not edited to be testable, so `rec.waitsForDisk()` is a `waitsFor()`
+  over `process.getActiveResourcesInfo()`, which names an `FSReq*` while the pool has the request
+  and until its completion callback has run -- the same hold, with the clock stopped, before every slice
+  (and not after the last one, so a read started by the final slice of a `hold()` is waited for
+  before the slice after it; a script that read the disk in its last milliseconds would need a hold).
+  With the pool still busy the same 20 pass, and the recording is byte for byte what it was. `recordings.test.ts`
+  holds it: it keeps the pool busy and compares the editor's recording to the committed one, where nothing else
+  fails on an idle machine if the wait goes missing -- or if a Node release renames what
+  `getActiveResourcesInfo()` lists, which is experimental.
+  The editor is the only recording that reads a directory this way: the file manager and the
+  visualizer are over `MemoryFs`, and the git client waits on its own calls.
 
 - **Nothing in a recording belongs to the machine.** The test reads every file for the repository's
   path, the temp directory, the home directory, the host name and the user's name, and for any
