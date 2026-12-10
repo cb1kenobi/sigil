@@ -10552,6 +10552,8 @@ given, else `npm_config_@scope:registry`, else `npm_config_registry`, else
 `isRange(range)` and `satisfies(version, range)` are the semver subset a spec is read
 with, exported for asking a version against a range.
 
+**The flags.** `extensions install <source>` takes `--force`, `--integrity <sri>` and `--name <name>`, which are those options, and `--registry <url>`, which is `registry`: an https URL with no credentials or query, and it outranks `npm_config_registry` and a scope's `npm_config_@scope:registry`. It is also what the package manager is told to install the extension's **dependencies** from -- as `npm_config_registry` and `pnpm_config_registry` in its environment, whatever the source of the package, when it has dependencies to install -- and only when one was given: without it the manager reads its own configuration, which is how a registry from `npm_config_registry` or a `.npmrc` reaches it. A scope's own registry setting still decides that scope's dependencies where the manager reads one (npm does, from the environment).
+
 **From git.** `github:` is GitHub's tarball and needs no `git`; every other address is fetched with `git`, never allowed to ask a question. The record's `version` is the full commit. A repository is installed **as committed** (nothing is built or run; its `dependencies` are installed as for any package), credentials in an address and `integrity` are refused, and a private repository is read with `GITHUB_TOKEN` (or `GH_TOKEN`) for `github:`, sent to `api.github.com` only and never recorded or shown, or goes over `git+https://` or `git+ssh://`. See [installing extensions](./docs/installing-extensions.md).
 
 **Verified.** An npm install is checked against the registry's `dist.integrity`
@@ -10570,7 +10572,7 @@ them installed by a package manager found on `PATH` -- npm, then pnpm, bun,
 Yarn 1 (Yarn 2 and later is refused) -- run in the extension's own directory, for production dependencies only
 and with install scripts off, so each extension keeps a `node_modules` of its
 own. None on `PATH` is an error that names npm. Your `.npmrc` and registry
-settings are the manager's to read. A dependency it installed that declares an install script
+settings are the manager's to read, except a `--registry` you gave. A dependency it installed that declares an install script
 or a `binding.gyp` is named in `warnings` on what `installExtension()` returns,
 because it was not built and the extension may not load. A built extension
 (`sigil build`) has no dependencies and runs nothing.
