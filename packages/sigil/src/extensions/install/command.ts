@@ -95,9 +95,19 @@ export function extensionsCommand(options: { dir: string }): Command {
             ...(argv.allowScripts
               ? {
                   allowScripts: true,
-                  onScripts: (packages: readonly string[]) => {
+                  onScripts: (packages: readonly string[], incomplete?: string) => {
+                    // a scan that was cut short names what it found and says it is not all
+                    const named =
+                      packages.length === 0
+                        ? 'none named'
+                        : packages.map(escapeControls).join(', ');
+                    const limit =
+                      incomplete === undefined
+                        ? ''
+                        : ` (the list is incomplete: ${incomplete}, so scripts of other packages may run)`;
+
                     process.stderr.write(
-                      `running install scripts (--allow-scripts): ${packages.map(escapeControls).join(', ')}\n`
+                      `running install scripts (--allow-scripts): ${named}${limit}\n`
                     );
                   },
                 }

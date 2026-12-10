@@ -893,18 +893,24 @@ describe.skipIf(whichSync('git') === undefined)('installExtension() through git'
       expect(left()).toEqual([]);
     });
 
-    it('should take a tree that is the limit and no more, as the download does', async () => {
-      const { address } = repo('small', built('ext', '1.0.0'));
-      const { bytes } = await fetchGit(sourceOf(address), dir);
+    // three whole fetches, each five `git` processes, which a loaded Windows runner took
+    // longer than the default ten seconds over
+    it(
+      'should take a tree that is the limit and no more, as the download does',
+      { timeout: 60_000 },
+      async () => {
+        const { address } = repo('small', built('ext', '1.0.0'));
+        const { bytes } = await fetchGit(sourceOf(address), dir);
 
-      // the archive is whole, so a limit of exactly its size is enough and one byte less is not
-      await expect(fetchGit(sourceOf(address), dir, bytes.length)).resolves.toMatchObject({
-        bytes,
-      });
-      await expect(fetchGit(sourceOf(address), dir, bytes.length - 1)).rejects.toThrow(
-        /its tree is larger than/
-      );
-    });
+        // the archive is whole, so a limit of exactly its size is enough and one byte less is not
+        await expect(fetchGit(sourceOf(address), dir, bytes.length)).resolves.toMatchObject({
+          bytes,
+        });
+        await expect(fetchGit(sourceOf(address), dir, bytes.length - 1)).rejects.toThrow(
+          /its tree is larger than/
+        );
+      }
+    );
 
     it.skipIf(process.platform === 'win32')(
       'should stop a git that never stops writing, rather than wait for it to finish',

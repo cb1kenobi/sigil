@@ -28,7 +28,8 @@ import {
 import { extractTo } from './extract.js';
 import { fetchGit, fetchGitHub, resolveGit, resolveGitHub, UNBUILT } from './git.js';
 import { withMountLock } from './lock.js';
-import { resolvePackage, unreachable } from './npm.js';
+import { resolvePackage, unreachable, wantsToken } from './npm.js';
+import { bearerFor, readNpmrc, type Npmrc } from './npmrc.js';
 import { kindOf, readManifest, type Manifest } from './package.js';
 import { registryFor } from './registry.js';
 import { parseSource, type ParsedSource } from './source.js';
@@ -174,11 +175,11 @@ async function fetchAndInstall(
     );
   }
 
-  const resolved = await resolvePackage(
-    parsed.name,
-    parsed.spec,
-    registryFor(parsed.name, options.registry)
-  );
+  // read only for an npm package: a path, a URL or a git address asks no registry,
+  // so a `.npmrc` that cannot be read is no reason to refuse one (SIG-1019)
+  const npmrc = readNpmrc(options.cwd === undefined ? {} : { cwd: options.cwd });
+  const registry = registryFor(parsed.name, options.registry, process.env, npmrc);
+  const resolved = await resolvePackage(parsed.name, parsed.spec, registry, npmrc);
 
   // what the registry would give now is what is installed: nothing is downloaded
   if (held && resolved.version === held.version) {
@@ -202,7 +203,7 @@ async function fetchAndInstall(
     throw different();
   }
 
-  const bytes = await download(resolved.tarball);
+  const bytes = await download(resolved.tarball, { npmrc, registry });
 
   if (given && given.algorithm !== resolved.integrity.algorithm && !matches(bytes, given)) {
     throw different();
@@ -526,13 +527,36 @@ function statOrRefuse(at: string): Stats {
   }
 }
 
-/** Downloads a file, following redirects, which a release URL always has. */
-async function download(url: string): Promise<Buffer> {
+/**
+ * Downloads a file, following redirects, which a release URL always has.
+ *
+ * @param url - What to fetch.
+ * @param registry - Given for an npm tarball, and then a token from the `.npmrc`
+ *   files is sent to the address that is **fetched** -- which a mirror may have
+ *   made another host from the one the packument named -- and to a redirect's
+ *   address only if that one has a token of its own. A URL source is given none.
+ */
+async function download(
+  url: string,
+  registry?: { readonly npmrc: Npmrc; readonly registry: string }
+): Promise<Buffer> {
+  const bearer = bearerFor(registry?.npmrc);
+
   try {
-    const response = await timedFetch(url, { redirect: 'follow', timeout: DOWNLOAD_TIMEOUT });
+    const response = await timedFetch(url, {
+      redirect: 'follow',
+      timeout: DOWNLOAD_TIMEOUT,
+      ...(bearer ? { bearer } : {}),
+    });
 
     if (!response.ok) {
-      throw new CLIError(`${escapeControls(redactUrl(url))} answered ${response.status}.`);
+      throw new CLIError(
+        `${escapeControls(redactUrl(url))} answered ${response.status}.${
+          registry && (response.status === 401 || response.status === 403)
+            ? ` ${wantsToken(registry.registry, url, registry.npmrc)}`
+            : ''
+        }`
+      );
     }
 
     return await readBody(response, DOWNLOAD_MAX, redactUrl(url));
