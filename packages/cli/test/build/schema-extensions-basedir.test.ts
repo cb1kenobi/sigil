@@ -1,6 +1,10 @@
 import { parseModule } from '../../src/build/parse-module.ts';
-import { extensionsIn, isFullyQualified } from '../../src/build/schema-extensions.ts';
-import { dirname, resolve } from 'node:path';
+import {
+  commandExtensionsIn,
+  extensionsIn,
+  isFullyQualified,
+} from '../../src/build/schema-extensions.ts';
+import { dirname, resolve, win32 } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 /**
@@ -15,8 +19,8 @@ import { describe, expect, it } from 'vitest';
 const file = resolve('app', 'index.ts');
 
 /** The base directory a schema module says, as the reader reads it. */
-function baseDirOf(source: string): string | undefined {
-  return extensionsIn(parseModule(file, source))?.baseDir;
+function baseDirOf(source: string, windows?: boolean): string | undefined {
+  return extensionsIn(parseModule(file, source), { windows })?.baseDir;
 }
 
 const map = "extensions: { shout: './shout' }";
@@ -84,4 +88,59 @@ describe('a path that names one place', () => {
       expect(isFullyQualified(path, true)).toBe(false);
     }
   );
+});
+
+/**
+ * What `baseDir` as a string means on Windows, asked from any machine (SIG-1043).
+ *
+ * A rooted path with no drive is the working directory's drive's, so a build on one drive
+ * would read a different directory from an app run on another. The rule was only read by
+ * eye, because the reader took the running platform; it takes it as an option now.
+ */
+describe('a baseDir written as a string on Windows', () => {
+  it.each([
+    ['a drive', win32.join(`C:${win32.sep}`, 'ext')],
+    ['a drive with forward slashes', 'D:/ext'],
+    ['a UNC share', win32.join(`${win32.sep}${win32.sep}host`, 'share', 'ext')],
+  ])('should be read when it has %s', (_, path) => {
+    expect(baseDirOf(`export default { baseDir: ${JSON.stringify(path)}, ${map} };`, true)).toBe(
+      path
+    );
+  });
+
+  it.each([
+    ['rooted with no drive', win32.join(win32.sep, 'opt', 'ext')],
+    ['rooted with no drive, forward slashes', '/opt/ext'],
+    ['a drive with no root', 'C:ext'],
+  ])('should be unknown when it is %s, because the drive is whoever resolves it', (_, path) => {
+    expect(
+      baseDirOf(`export default { baseDir: ${JSON.stringify(path)}, ${map} };`, true)
+    ).toBeUndefined();
+  });
+
+  it('should be read for the same rooted path anywhere else', () => {
+    expect(
+      baseDirOf(`export default { baseDir: ${JSON.stringify('/opt/ext')}, ${map} };`, false)
+    ).toBe('/opt/ext');
+  });
+
+  it('should be the directory of the module for `import.meta.dirname`, whatever the rule', () => {
+    expect(baseDirOf(`export default { baseDir: import.meta.dirname, ${map} };`, true)).toBe(
+      dirname(file)
+    );
+  });
+});
+
+describe('the same on a command module that was loaded', () => {
+  it("should apply the rule to the command's own baseDir too", () => {
+    const read = (path: string) =>
+      commandExtensionsIn(
+        parseModule(file, `export default { baseDir: ${JSON.stringify(path)}, ${map} };`),
+        { loaded: true, windows: true }
+      )[0]?.baseDir;
+
+    const withDrive = win32.join(`D:${win32.sep}`, 'ext');
+    expect(read(withDrive)).toBe(withDrive);
+    expect(read('/opt/ext')).toBeUndefined();
+  });
 });
