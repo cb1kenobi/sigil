@@ -49,8 +49,12 @@ export interface InstallOptions {
   readonly cwd?: string;
   /** The mount name, when it is not the package's name with its scope removed. */
   readonly name?: string;
-  /** Told which packages' install scripts are about to run, when `allowScripts` is set. */
-  readonly onScripts?: (packages: readonly string[]) => void;
+  /**
+   * Told which packages' install scripts are about to run, when `allowScripts` is set. The
+   * second argument is present when the scan for them was cut short, and says what it did
+   * not read, as a phrase that finishes "the list is incomplete:".
+   */
+  readonly onScripts?: (packages: readonly string[], incomplete?: string) => void;
   /**
    * Draw a spinner on stderr while the package's dependencies are installed, when stderr is
    * a terminal. Nothing is drawn otherwise, and nothing unless this is set: a library call
