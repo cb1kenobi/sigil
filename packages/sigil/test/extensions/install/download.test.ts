@@ -10,6 +10,7 @@ import {
   redactUrl,
   timedFetch,
 } from '../../../src/extensions/install/download.js';
+import { growthOf } from '../../growth.js';
 import { answer, sri } from './helpers.js';
 import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -145,40 +146,60 @@ describe('redactUrl()', () => {
     expect(redactGitUrl('https:user:pw@example.com/r')).toBe('https:…@example.com/r');
   });
 
-  // the first five of these were quadratic, and so were the last two, which are `strip()`'s: a pattern
-  // that may start at any offset of a word
-  // scans to the end of it from every one, and a head with no `@` after it scans to the next
-  // slash. The sizes are ones the old pattern took seconds to ten over (`'a'.repeat(100_000)`
-  // was four, and the million characters SIG-1067 first asked for is minutes, too long to
-  // fail a suite by). The bound is a second for what a linear pass does in milliseconds, so
-  // a loaded runner cannot fail it and a quadratic one cannot pass it
+  // the first five of these were quadratic, and so were the last two, which are `strip()`'s: a
+  // pattern that may start at any offset of a word scans to the end of it from every one, and a
+  // head with no `@` after it scans to the next slash. What is asked is how the cost GROWS and not
+  // how long it takes (SIG-1077): each shape is read at a size and at four times it, in one
+  // process, and a linear pass costs about four times as much where a quadratic one costs about
+  // sixteen. A fixed number of milliseconds is what a loaded runner fails and a slow one has to be
+  // given room for (SIG-870 met the same in the shell highlighter); a ratio has the machine's
+  // speed on both sides. `growthOf()` is the repository's one definition of the measurement: the
+  // CPU clock where it is fine enough, the best of seven runs of each size, and more samples
+  // while the ratio is over the limit, so a stall costs a sample and not the verdict.
+  //
+  // The limit is ten. Measured on the machine this was written on, the linear read came out at
+  // 3.7 to 4.0 for every shape on an idle machine, 3.4 to 4.3 with sixteen copies of this file
+  // running at once, and a `redactUrl()` that rescans each stretch of text from every head
+  // (`hideUserinfo()`'s memo taken out) read 16.1 and 16.6 on the two shapes that reach it. The
+  // sizes are small, 2,000 to 4,800 characters before the fourfold, so that a regression is
+  // still a few seconds of failing run rather than minutes. The ratio is steadier than a
+  // deadline and not immune: on the wall-clock fallback (where the CPU clock is too coarse),
+  // 20 busy processes on 18 cores pushed a linear read over ten in 4 of 60 runs, which is a
+  // property of `growthOf()` that its other callers share
+  const LIMIT = 10;
   it.each([
-    ['a long word with no colon', () => 'a'.repeat(250_000)],
-    ['a long word of dots and letters', () => 'a.'.repeat(60_000)],
-    ['a run of schemes', () => 'ws:'.repeat(60_000) + 'https:'.repeat(30_000)],
-    ['a run of slashless special schemes in words', () => 'https:a '.repeat(40_000)],
-    ['the same with the only @ behind a slash', () => `${'https:a '.repeat(40_000)}/@`],
-    ['a run of schemes with a slash and nothing to hide', () => 'ab:/ '.repeat(100_000)],
-    ['a run of non-special schemes with no @', () => 'ssh://a\\'.repeat(100_000)],
-    ['a run of words led by digits', () => 'a1'.repeat(60_000)],
-    ['a long run of spaces inside', () => `x${' '.repeat(100_000)}x`],
+    ['a long word with no colon', (n: number) => 'a'.repeat(n * 12)],
+    ['a long word of dots and letters', (n: number) => 'a.'.repeat(n * 3)],
+    ['a run of schemes', (n: number) => 'ws:'.repeat(n * 3) + 'https:'.repeat(n * 2)],
+    ['a run of slashless special schemes in words', (n: number) => 'https:a '.repeat(n * 2)],
+    ['the same with the only @ behind a slash', (n: number) => `${'https:a '.repeat(n * 2)}/@`],
+    ['a run of schemes with a slash and nothing to hide', (n: number) => 'ab:/ '.repeat(n * 5)],
+    ['a run of non-special schemes with no @', (n: number) => 'ssh://a\\'.repeat(n * 5)],
+    ['a run of words led by digits', (n: number) => 'a1'.repeat(n * 3)],
+    ['a long run of spaces inside', (n: number) => `x${' '.repeat(n * 5)}x`],
     // a space after each lets every one start a match, and the userinfo stops at it
-    ['a run of slashless schemes, each followed by a space', () => 'ws: '.repeat(60_000)],
-    ['a run of https: with a space after each', () => 'https: '.repeat(30_000)],
-    ['a long run of controls inside', () => `x${'\u0001'.repeat(100_000)}x`],
-  ])('should take no time over %s', (_, input) => {
-    const text = input();
-    const started = performance.now();
+    ['a run of slashless schemes, each followed by a space', (n: number) => 'ws: '.repeat(n * 3)],
+    ['a run of https: with a space after each', (n: number) => 'https: '.repeat(n * 2)],
+    ['a long run of controls inside', (n: number) => `x${'\u0001'.repeat(n * 5)}x`],
+  ])(
+    'should grow no faster than its input over %s',
+    (name, shape) => {
+      // with an @ at the end, which is what sends redactUrl() into the loop that looks for userinfo
+      const read = (text: string): void => {
+        for (const line of [text, `${text}/@`]) {
+          redactUrl(line);
+          hasCredentials(line);
+          isAddress(line);
+        }
+      };
 
-    // with an @ at the end, which is what sends redactUrl() into the loop that looks for userinfo
-    for (const line of [text, `${text}/@`]) {
-      redactUrl(line);
-      hasCredentials(line);
-      isAddress(line);
-    }
-
-    expect(performance.now() - started).toBeLessThan(1000);
-  });
+      const ratio = growthOf(read, shape(400), shape(1600), 4, name, undefined, LIMIT);
+      expect(ratio).toBeLessThan(LIMIT);
+      // a regression reads the large side seven times and more, and a read is synchronous, so the
+      // runner's ten seconds cannot cut it short: this one is long enough to say the ratio
+    },
+    60_000
+  );
 
   // every spelling of an authority the parser reads, put together from the parts rather than
   // listed, so that a combination nobody wrote down is checked as well
