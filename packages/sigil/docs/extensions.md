@@ -135,9 +135,10 @@ the `baseDir` it sets, and bundled when that is `import.meta.dirname` or absolut
 
 ### A package name
 
-A value that is not a path is a **package name**, and is looked for in `node_modules`:
-in the one beside `baseDir` (the working directory when there is none) and in every
-directory above it, the way `require()` looks. An app that ships an extension as a
+A value that is not a path is a **package name**, and is looked for the way `require()` looks:
+through Yarn Plug'n'Play when it is what is running, then in the `node_modules` beside
+`baseDir` (the working directory when there is none) and in every directory above it, then in
+the directories of `NODE_PATH`. An app that ships an extension as a
 dependency names it and needs no path, and the name means the same from source and built,
 since `dist/chunks/` is inside the app that has the dependency:
 
@@ -168,11 +169,19 @@ name (Windows drops a trailing space when it opens a file); any other value with
 at either end, and any value with a control character at one, is refused.
 
 The package is read like any directory: its `"sigil"` key, or its `bin`. It is found by
-looking at `node_modules` and not by `require.resolve()`, so a package whose `exports`
+looking at those places and not by `require.resolve()`, so a package whose `exports`
 leaves out `./package.json` is still one. What the mount holds is the package's real
 directory, so what a package manager links is followed to where its own dependencies are.
 A package that is not found is skipped like any other that cannot be mounted, with the
 directory it was looked for from in the reason.
+
+Under Yarn Plug'n'Play there is no `node_modules`, and Yarn is asked where the package is, by
+the `pnpapi` module its runtime provides: Yarn answers only for a package the app declares as
+a dependency, as it does for `require()`, and says so in the reason when it refuses one. A
+name Yarn does not answer is still looked for in `node_modules` and `NODE_PATH`. `NODE_PATH`
+is read as `require()` reads it (at the call and not once at startup), after the walk, and the `.node_modules` and `.node_libraries`
+directories of the home directory that `require()` also reads are not.
+A node or executable extension is started as a child, and a child gets Yarn's hook from `NODE_OPTIONS`, which `yarn node` sets and `node -r ./.pnp.cjs` does not.
 
 ### A dependency's directory, from `import.meta.resolve()`
 
