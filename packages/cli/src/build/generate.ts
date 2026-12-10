@@ -496,8 +496,9 @@ ${dispatch}
  * app's own bin runs, version and baked tree included. `settings` rides along as
  * the executable's does and is ignored by a host, which has its own.
  *
- * The export is a function returning a Promise, and the app's own schema is
- * awaited inside it: a function (async or not), a Promise and an object are all a
+ * The export is a function of the host's mount context returning a Promise, and the app's
+ * own schema, when it is a function, is called with that context (SIG-1060). It is awaited
+ * inside it: a function (async or not), a Promise and an object are all a
  * schema, as they are for the executable. What it throws is the host's to
  * report; there is no `main()` here to route it through.
  *
@@ -523,11 +524,13 @@ ${bakeSettings}
 
 // what a host mounts: the app's schema, resolved and composed with the baked
 // tree, and nothing run. Called once by the host when argv names this extension, with
-// what the host knows that this copy of the runtime cannot read: its locale. The catalog
-// is loaded at the point a built app loads its own, once the schema is known, so this copy's __
-// answers in the host's language and the host's own is not touched
+// what the host knows that this copy of the runtime cannot read: its locale. The app's own
+// schema function is handed that same context, as a module loaded from source is, so what it
+// builds can read the host's locale. The catalog is loaded at the point a built app loads its
+// own, once the schema is known, so this copy's __ answers in the host's language and the
+// host's own is not touched
 export default async (context) => {
-  const schema = compose(await (typeof declared === 'function' ? declared() : declared));
+  const schema = compose(await (typeof declared === 'function' ? declared(context) : declared));
   await loadMountedCatalog(context, schema.locales);
   return schema;
 };
