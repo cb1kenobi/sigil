@@ -140,6 +140,14 @@ const DRAIN_MS = 250;
 const DRAIN_CAP_MS = 2000;
 
 /**
+ * How long past the cap the timer's last yield is given before the reads end the wait themselves.
+ *
+ * Node reaches its pipes in that yield and the wait ends there. A runtime whose reads starve
+ * its timers and its immediates never gets to it, and this is the bound for that one.
+ */
+const YIELD_MS = 100;
+
+/**
  * What `spawnInEmulator()` takes: where the child runs, its environment, and whether the command
  * is a line for the shell.
  */
@@ -266,6 +274,8 @@ export function spawnInEmulator(
   // a pty gives that this cannot: the interleaving is whatever the kernel read first
   /** Told by each read of a pipe, so a child that has exited is not reported mid-output. */
   let reading: (() => void) | undefined;
+  /** Told by each read, so a pipe that never goes quiet can end the wait that no timer will. */
+  let overdue: (() => void) | undefined;
   // each pipe is decoded on its own: they share an emulator and not a byte stream, so
   // a character half-written to one must not be finished by what the other sends
   for (const stream of [child.stdout, child.stderr]) {
@@ -273,6 +283,7 @@ export function spawnInEmulator(
     const decoder = new TextDecoder();
     stream?.on('data', (chunk: Uint8Array) => {
       emulator.write(decoder.decode(map(chunk), { stream: true }));
+      overdue?.();
       reading?.();
     });
   }
@@ -289,12 +300,15 @@ export function spawnInEmulator(
     let grace: ReturnType<typeof setTimeout> | undefined;
     let exitedAt = 0;
     let finished = false;
+    /** When the timer found the cap past and yielded for the last time, or 0 before it did. */
+    let yieldedAt = 0;
     const finish = (code: number | null, signal: NodeJS.Signals | null): void => {
       clearTimeout(grace);
       // nothing is waiting on the grace any more, which is also what tells a yield that is
       // still on its way that `close` got there first
       grace = undefined;
       reading = undefined;
+      overdue = undefined;
       finished = true;
       stopReplying();
       resolve(ended ?? { code, signal });
@@ -326,9 +340,10 @@ export function spawnInEmulator(
             // the cap is the bound, and a pipe that never goes quiet would find something
             // to read at every yield, so there is one last yield here -- a host stalled
             // past the cap woke to its timers first as well -- and then it is given up
-            // whatever the yield found. What was read meanwhile is on the screen, and a
-            // read no longer starts the grace again
-            reading = undefined;
+            // whatever the yield found. What was read meanwhile is on the screen. A read in
+            // the yield may start the grace again, and it does no harm: the give-up below
+            // is not conditional on one, and `yieldedAt` keeps the first time
+            yieldedAt ||= Date.now();
             yieldToPipes(() => {
               if (!finished) {
                 giveUp();
@@ -355,6 +370,22 @@ export function spawnInEmulator(
       ended = { code, signal };
       exitedAt = Date.now();
       reading = settle;
+      // Bun reads a pipe that keeps producing in a loop that serves neither a timer nor an
+      // immediate, and does not run what `await exited` is waiting to do until the reads
+      // stop: measured at 5 to 40 s after the cap on 1.4.4. So a read that finds the cap past
+      // -- and the timer's last yield, if it has run, not back within `YIELD_MS` -- ends the
+      // wait itself, and pauses the pipes, which is what lets the loop get to the rest. A
+      // paused pipe gives the grandchild no more room to write, so what it writes from here on
+      // is not shown; that is what a bound that does not depend on reading costs. Under Node
+      // this is not reached: its timer runs first, and its yield reads within a turn
+      overdue = () => {
+        const late = Date.now() - (exitedAt + DRAIN_CAP_MS);
+        if (late >= 0 && (yieldedAt === 0 || Date.now() - yieldedAt >= YIELD_MS)) {
+          child.stdout?.pause();
+          child.stderr?.pause();
+          giveUp();
+        }
+      };
       settle();
     });
     child.once('close', finish);

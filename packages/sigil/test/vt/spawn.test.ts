@@ -23,6 +23,7 @@ const execFileAsync = promisify(execFile);
 const bun = bunPty(whichSync('bun'));
 
 const bunHost = join(dirname(fileURLToPath(import.meta.url)), 'bun-stall-host.ts');
+const bunQuietHost = join(dirname(fileURLToPath(import.meta.url)), 'bun-quiet-host.ts');
 
 const running: EmulatorChild[] = [];
 
@@ -329,6 +330,27 @@ describe('spawnInEmulator', () => {
         }
       }, 20_000);
     }
+
+    // SIG-1079: the cap under Bun for a pipe that never goes quiet. Without the fix `exited`
+    // arrived 5 to 40 s late on 1.4.4 (one run in three was on time, so this fails on most runs
+    // of the defect and passes on every run of the fix: twelve in twelve at 2000 ms): Bun's
+    // reads of a busy pipe starve its timers and immediates, and what awaits `exited` is not
+    // run until they stop. The upper bound is for a loaded runner, with the cap at 2 s
+    it('should report the exit at the cap under a Bun host although the pipes never go quiet', async () => {
+      const { stdout } = await execFileAsync(bun.bun!, [bunQuietHost, process.execPath], {
+        timeout: 30_000,
+      });
+      const { runtime, waited, read } = JSON.parse(stdout) as {
+        runtime: string;
+        waited: number;
+        read: boolean;
+      };
+
+      expect(runtime).toBe('bun');
+      expect(read, 'the grandchild never wrote, so the pipe was never busy').toBe(true);
+      expect(waited).toBeGreaterThanOrEqual(1900);
+      expect(waited).toBeLessThan(5000);
+    }, 40_000);
   });
 
   // SIG-1065: the figure itself, which the test above only brackets between 200 and 250 ms.
