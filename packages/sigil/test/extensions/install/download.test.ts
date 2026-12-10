@@ -144,7 +144,8 @@ describe('redactUrl()', () => {
     expect(redactGitUrl('https:user:pw@example.com/r')).toBe('https:…@example.com/r');
   });
 
-  // the first five of these were quadratic: a pattern that may start at any offset of a word
+  // the first five of these were quadratic, and so were the last two, which are `strip()`'s: a pattern
+  // that may start at any offset of a word
   // scans to the end of it from every one, and a head with no `@` after it scans to the next
   // slash. The sizes are ones the old pattern took seconds to ten over (`'a'.repeat(100_000)`
   // was four, and the million characters SIG-1067 first asked for is minutes, too long to
@@ -159,13 +160,18 @@ describe('redactUrl()', () => {
     ['a run of schemes with a slash and nothing to hide', () => 'ab:/ '.repeat(100_000)],
     ['a run of non-special schemes with no @', () => 'ssh://a\\'.repeat(100_000)],
     ['a run of words led by digits', () => 'a1'.repeat(60_000)],
+    ['a long run of spaces inside', () => `x${' '.repeat(100_000)}x`],
+    ['a long run of controls inside', () => `x${'\u0001'.repeat(100_000)}x`],
   ])('should take no time over %s', (_, input) => {
     const text = input();
     const started = performance.now();
 
-    redactUrl(text);
-    hasCredentials(text);
-    isAddress(text);
+    // with an @ at the end, which is what sends redactUrl() into the loop that looks for userinfo
+    for (const line of [text, `${text}/@`]) {
+      redactUrl(line);
+      hasCredentials(line);
+      isAddress(line);
+    }
 
     expect(performance.now() - started).toBeLessThan(1000);
   });

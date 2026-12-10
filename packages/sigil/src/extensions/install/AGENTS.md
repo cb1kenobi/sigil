@@ -284,7 +284,7 @@ rules, and they differ on purpose.
   after, so `manifest.ts`'s `shownValue()` no longer has a test of its own: it used to
   want a slash after the colon, and a declared `https:user:pw@host` was printed whole
   in an error. A bare `https:` is an address to it, a drive (`C:\x`) and a path are not, and
-  a path is still shown whole, `?` and `#` included. The old pattern was quadratic
+  a path is shown whole, `?` and `#` included, except where it reads as an address: a drive written with two separators (`C://x`, `C:\\x`, which is how a scheme of one letter is written) and a word that starts like a special scheme (`ftp:notes#1`) are cut at the `?` or `#`, which is what the rule says and a rare thing to name a file. The old pattern was quadratic
   twice over, which is not what the `ws:` fix reached: a scheme that may start at any
   offset of a word scans to the end of it from every one (`'a'.repeat(100_000)` was
   four seconds, twenty-two on `main`), and a head with no `@` after it scans to the
@@ -297,7 +297,9 @@ rules, and they differ on purpose.
   pattern's on every input that was tried -- a throwaway run of 1.5 million random
   strings of schemes, slashes, `@`, `?`, spaces and digits, which found no
   difference -- and a test builds every spelling of an authority the parser reads
-  from its parts and asserts that none of its secret survives. The timing tests are
+  from its parts and asserts that none of its secret survives. `strip()` was the third: the pattern for the two ends of the text is tried from
+  every start inside a long run of spaces or controls, so it is a loop now, and
+  `isAddress()` would otherwise have put it in front of every declared value. The timing tests are
   sized to what the old pattern spent seconds on, and a regression costs a suite
   that long: the million characters the ticket asked for would be ten minutes
   of a failing run, so it is a quarter of that.

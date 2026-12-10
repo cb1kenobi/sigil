@@ -197,7 +197,21 @@ export function redactGitUrl(url: string): string {
 
 /** What the WHATWG parser removes before it reads anything: tab, LF and CR anywhere, and controls and spaces at either end. */
 function strip(url: string): string {
-  return url.replace(/^[\p{Cc}\s]+|[\p{Cc}\s]+$/gu, '').replace(/[\t\n\r]/g, '');
+  // the two ends by a loop and not a pattern: an alternative anchored at the end is tried
+  // from every start inside a long run of spaces or controls and scans to the end of the
+  // run from each, which is quadratic (SIG-1067)
+  const trimmed = /[\p{Cc}\s]/u;
+  let start = 0;
+  let end = url.length;
+
+  while (start < end && trimmed.test(url[start]!)) {
+    start++;
+  }
+  while (end > start && trimmed.test(url[end - 1]!)) {
+    end--;
+  }
+
+  return url.slice(start, end).replace(/[\t\n\r]/g, '');
 }
 
 /**
