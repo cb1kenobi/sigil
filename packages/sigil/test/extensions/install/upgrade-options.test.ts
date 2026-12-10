@@ -242,6 +242,10 @@ describe('extensions upgrade --dry-run, a file record and a URL record', () => {
     expect(result!.status).toBe('would-upgrade');
     expect(result!.to).toMatch(/^sha256-[0-9a-f]{12}$/);
     expect(result!.to).not.toBe(result!.from);
+
+    const real = await upgradeExtension('ext', { dir });
+
+    expect(real.status === 'upgraded' && real.installed.record.version).toBe(result!.to);
   });
 
   it('should leave a file the real upgrade refuses for what is in it as it refused it, in the same words', async () => {
@@ -301,6 +305,21 @@ describe('extensions upgrade --dry-run, a file record and a URL record', () => {
     expect(readRecords(dir)['ext']!['version']).toBe('1.0.0');
   });
 
+  it('should not take the mount lock for a file or a URL, which a held one would make it wait for', async () => {
+    await fileRecord(sigilPkg('ext', '1.0.0'), sigilPkg('ext', '1.1.0'));
+
+    const ran = await withMountLock(dir, 'ext', () => run('upgrade', '--dry-run', 'ext'));
+
+    expect(ran.out).toBe('Would upgrade ext 1.0.0 -> 1.1.0\n');
+  });
+
+  it('should say current for a package that has renamed itself at the version installed, which the real upgrade refuses', async () => {
+    await fileRecord(sigilPkg('ext', '1.0.0'), sigilPkg('other', '1.0.0'));
+
+    expect((await upgradeExtension('ext', { dir, dryRun: true })).status).toBe('current');
+    await expect(upgradeExtension('ext', { dir })).rejects.toThrow(/is a different extension/);
+  });
+
   it('should say a URL is current when its archive holds the version installed', async () => {
     routes.set(url, () => answer(tgz(sigilPkg('ext', '1.0.0'))));
     await installExtension(url, { dir });
@@ -319,7 +338,6 @@ describe('extensions upgrade --dry-run, a file record and a URL record', () => {
     const ran = await run('upgrade', '--dry-run', 'ext');
 
     expect(ran.err).toMatch(/^Could not upgrade ext: /);
-    expect(ran.err).not.toContain('.partial');
     expect(ran.code).toBe(1);
     expect(snapshot()).toEqual(before);
   });

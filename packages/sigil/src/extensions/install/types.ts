@@ -51,9 +51,10 @@ export interface UpgradeOptions {
   readonly dir: string;
   /**
    * Say what would change and change nothing (SIG-1057). The record's source is asked for the
-   * version it names now and that is compared with the installed one, and nothing is installed or recorded. A source
-   * that cannot name a version without its package -- a URL or a file -- is read for it: the
-   * URL's archive is downloaded into memory and the file is read where it is.
+   * version it names now and that is compared with the installed one, and nothing is installed
+   * or recorded. A source that cannot name a version without its package -- a URL or a file -- is
+   * read for it: the URL's archive is downloaded into memory and the file is read where it is,
+   * unpacked in a scratch directory under `dir` that is removed.
    */
   readonly dryRun?: boolean;
 }

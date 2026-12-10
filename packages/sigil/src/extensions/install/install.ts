@@ -237,11 +237,11 @@ async function fetchAndInstall(
  *
  * With `dryRun` it stops where the answer is known and the package is not: the record's source is
  * asked which version it names now (a registry's packument, GitHub's commit, a shallow `git fetch`
- * into a scratch directory) and that is compared with the one installed. A file and a URL cannot say
- * what version they hold unread, so the file is read and the URL's archive is downloaded into memory,
- * and the version is what {@link archiveVersion} finds in it. Nothing is installed: no package is put
- * in the store, no lock is taken and no record is written, and the one thing written at all is a
- * scratch directory under `dir` that is removed.
+ * into a scratch directory) and that is compared with the one installed. A file and a URL cannot
+ * say what version they hold unread, so the file is read and the URL's archive is downloaded into
+ * memory, and the version is what {@link archiveVersion} finds in it. Nothing is installed: no
+ * package is put in the store, no lock is taken and no record is written, and the one thing
+ * written at all is a scratch directory under `dir` that is removed.
  *
  * @param mount - The name it is mounted under.
  * @param options - The extensions directory, and `dryRun`.
@@ -697,9 +697,10 @@ function inArchive<T>(staging: string, read: () => T, hint = ''): T {
  * entries are extracted into a scratch directory under `dir`, and the manifest in it is read and
  * asked for its version by {@link versionOf}. So a package an install would refuse for what is in
  * its archive -- a path outside it, no `package.json`, a version that is not a directory name --
- * is refused here in the same words. The scratch directory is removed in a `finally`, and
- * nothing else is written. Not asked: the package's kind, its name and its dependencies, which
- * are what an install does after it knows the version is a new one.
+ * is refused here in the same words, when that is its one fault. The scratch directory is removed
+ * in a `finally`, and nothing else is written. Not asked: the package's kind, its name and its
+ * dependencies, so a dry run can say `current` or `would-upgrade` for a package the real upgrade
+ * then refuses.
  */
 function archiveVersion(bytes: Buffer, dir: string): string {
   const entries = readTar(bytes);

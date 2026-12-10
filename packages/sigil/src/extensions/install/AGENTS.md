@@ -1015,13 +1015,13 @@ asserted by reading the record and the mount's directory back.
 #### `--dry-run` and `--json` (SIG-1057)
 
 - **`--dry-run` compares the version the source names now with the one installed, and
-  nothing else.** (Amended by SIG-1068 below: a file and a URL are read for theirs.) That
-  is the simpler of the two answers the ticket offered; the other was to
-  download the package and compare an integrity digest, which is an install without the last
+  nothing else.** (Amended by SIG-1068 below: a file and a URL are read for theirs, and a
+  dry run writes a scratch directory for them.) That is the simpler of the two answers the
+  ticket offered; the other was to download the package and compare an integrity digest, which is an install without the last
   step and would put every byte on the wire to say "yes". It is `upgradeExtension(mount,
   { dir, dryRun: true })` and takes the real upgrade's own path as far as the question is the
   same -- the missing-files, link, `--integrity`, query and full-commit answers come first and
-  are identical -- and stops where the real one would fetch. It takes **no lock** (nothing is
+  are identical -- and stops where the real one would install. It takes **no lock** (nothing shared is
   written, so there is nothing to protect), writes no record and puts nothing in the store.
   What each record is asked:
   - **npm**: `resolvePackage()`, the packument and no tarball; the version is compared with
@@ -1043,10 +1043,17 @@ asserted by reading the record and the mount's directory back.
     directory, `readManifest()` and `versionOf()`, the very functions `fromTarball()` calls,
     so a version-less package is the same `sha256-...` name and an archive an install refuses
     for what is in it (a path outside it, no `package.json`, a version that is not a directory
-    name) is refused here in the same words, with the scratch directory hidden by the same
-    `inArchive()`. What is **not** asked is what an install does after it knows the version is
-    new: the kind, the name and the dependencies, which is the "compares versions and nothing
-    else" rule already recorded for npm. The scratch directory is removed in a `finally`, as the
+    name) is refused here in the same words when it has that one fault -- an archive with two
+    is refused for the first the dry run reaches, which is not always the one an install does,
+    because `fromTarball()` asks the kind before the version. The manifest read has the scratch
+    directory hidden by the same `inArchive()`; `extractTo()`'s own errors name it, here and in
+    an install alike. What is **not** asked is the kind, the name and the dependencies, which
+    is the "compares versions and nothing else" rule already recorded for npm -- and which
+    means a file or URL can be **`current`** where the real upgrade refuses it, a package that
+    has renamed itself or lost what it mounts at the same version, as well as `would-upgrade`
+    where it would refuse a different one. A file or URL dry run needs the extensions
+    directory to be writable, because the scratch directory is made in it; an npm or GitHub
+    one does not, and a read-only store fails the file or URL one with the `mkdtemp` error. The scratch directory is removed in a `finally`, as the
     git dry run's is, and is the one thing written. A file that is gone, or a directory now, is a
     failure with the real upgrade's own words (`directoryNow()`, one definition).
   - **The URL decision, and the wording it moved.** Keeping the skip was the other answer, and
