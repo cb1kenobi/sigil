@@ -440,10 +440,12 @@ the entry it belongs to.
   **U+2800 is left, and that is the one place this part parts company with
   `escapeControls()`**, which does escape it. That function echoes a value, which is
   not art, and the blank pattern is a lookalike for a space there. Here a file's
-  contents go through `printable()`, and the braille patterns are what the charts
-  and the sub-cell canvas draw, so a file of braille art holds U+2800 for every
-  empty cell and marking it would turn each into `�`. A lone U+2800 in a name
-  remains a lookalike for a space, and that is the cost, taken because the
+  contents go through `printable()`, and a file of braille art written elsewhere
+  holds U+2800 for every empty cell, so marking it would turn each into `�`. (Sigil's
+  own charts and sub-cell canvas never write one: an empty cell is a space or
+  nothing there.) A lone U+2800 in a name remains a lookalike for a space, and
+  U+3164 is marked for being that very thing, which is the inconsistency this
+  accepts and the cost of it, taken because the
   alternative is a rule about what stands next to it, which is more than a one for
   one replacement should carry.
 

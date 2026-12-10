@@ -1771,9 +1771,10 @@ const CONTROL = /\p{Cc}/gu;
  * - the Khmer inherent vowels U+17B4 and U+17B5, which Unicode discourages and
  *   no word is spelled with (SIG-1050).
  *
- * U+2800, the blank braille pattern, is left out as well: it is a cell of braille
- * art, which the charts here draw and a file can hold, so marking it would turn
- * every blank of that art into `�`.
+ * U+2800, the blank braille pattern, is left out as well: it is the empty cell
+ * of braille art, which a file can hold (the charts here never write one), so
+ * marking it would turn every blank of that art into `�`. A name of nothing but
+ * U+2800 therefore still looks blank, which is the cost.
  *
  * U+180E, the Mongolian vowel separator, is left out: it is a format character
  * with no width, and traditional Mongolian still spells final vowels with it.
@@ -1806,8 +1807,8 @@ const TAGS = '\\u{E0000}-\\u{E007F}\\u{E0080}-\\u{E00FF}\\u{E01F0}-\\u{E0FFF}\\u
  * A subdivision flag, which the tag characters are *for*: the black flag
  * U+1F3F4, the tag letters of one of three subdivisions, and U+E007F, the cancel
  * tag. The three are England, Scotland and Wales, `gbeng`, `gbsct` and `gbwls`,
- * which are every subdivision flag the Unicode emoji data lists (RGI) and every
- * one a terminal font draws (SIG-1050). A body of any other letters is not a
+ * which are every subdivision flag the Unicode emoji data lists (RGI)
+ * (SIG-1050). A body of any other letters is not a
  * flag, whatever its shape, and is marked: a list this short is worth writing
  * out, where a pattern of the right length let up to six hidden letters through.
  * A subdivision the emoji data adds later is an edit to this constant and to
@@ -1887,8 +1888,8 @@ function markClustered(text: string, keep: string): string {
  * deprecated format controls (U+206A to U+206F), the soft hyphen, the Hangul
  * fillers U+3164 and U+FFA0, the interlinear annotation characters, U+E0001 and
  * the tag characters U+E0020 to U+E007F, and the default-ignorable code points
- * nothing assigns around them (U+FFF0 to U+FFF8, U+E0000 to U+E007F, U+E0080 to
- * U+E00FF, U+E01F0 to U+E0FFF), the Khmer inherent vowels U+17B4 and U+17B5 and
+ * nothing assigns around them (U+FFF0 to U+FFF8, U+E0000, U+E0002 to U+E001F,
+ * U+E0080 to U+E00FF, U+E01F0 to U+E0FFF), the Khmer inherent vowels U+17B4 and U+17B5 and
  * the musical format controls U+1D173 to U+1D17A. Three more are marked only when nothing
  * that draws shares their grapheme cluster: U+034F, U+115F and U+1160. The tag
  * characters are left where they spell the England, Scotland or Wales flag, whole. None

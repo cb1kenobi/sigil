@@ -3266,7 +3266,7 @@ Scotland or Wales flag (a black flag, the tag letters `gbeng`, `gbsct` or `gbwls
 tag), so those draw as they always did, and a made-up subdivision is marked. The braille blank
 (U+2800) is left, since a file of braille art holds it for every empty cell. U+034F, U+115F and U+1160 are marked only
 when nothing that draws shares their grapheme cluster, so they stay inside a letter or a Hangul
-syllable. A tag character takes two code units, so it is marked with two `�`.
+syllable. A character above U+FFFF takes two code units, so it is marked with two `�`.
 The joiners U+200D and U+200C, which emoji sequences and Persian words need, the
 variation selectors and U+180E are left alone, so an emoji or a Persian word
 passes unchanged. `keep` names characters to leave alone, such as `'\n\t'` for a
