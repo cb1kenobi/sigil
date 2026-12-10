@@ -332,14 +332,14 @@ lists exactly two source files that are neither under the package nor in
 `packages/cli/turbo.json` named them for `build` only. Measured with `turbo run
 type-check --dry-run=json`: appending a line to either helper moved
 `@ttylabs/cli#build`, `@ttylabs/sigil#type-check` (which hashes its own `test/**`)
-and every example's type-check (they depend on the cli build), and left
+and the type-check of the ten examples that depend on the cli build, and left
 `@ttylabs/cli#type-check` where it was, so a type error the edit caused in a cli
 test was a cache hit. The override repeats the root's `type-check` list and adds
 the two, for the reason the build's does, and an edit to either helper now moves
 `@ttylabs/cli#type-check` and no task it did not already move. Writing the
-override moved `@ttylabs/cli#build` once as well -- observed, not explained: that
-task's own definition did not change, so a package's `turbo.json` is evidently part
-of its tasks' hashes -- and the examples moved through the cli build they depend on. `should hash every
+override moved `@ttylabs/cli#build` once as well -- turbo lists a package's own
+`turbo.json` among each task's hashed files whatever `inputs` says -- and the
+examples moved through the cli build they depend on. `should hash every
 TypeScript file outside the package that @ttylabs/cli's type-check compiles` is
 the guard, found by reading the specifiers like its build sibling, and `should
 let the type-check override drop no root type-check input` is the drift check.

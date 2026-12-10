@@ -1247,7 +1247,7 @@ describe('@ttylabs/cli', () => {
      * time: turbo failing to run is then a handful of failed tests with the
      * reason in each instead of a whole file that would not load, and it is one
      * spawn either way. Every test below but the manifest one goes through here,
-     * so a broken turbo fails five of them. It is asked once per command --
+     * so a broken turbo fails most of them. It is asked once per command --
      * `build` by default, `type-check` for the tests that read that task.
      *
      * The binary is run as `node <turbo/bin/turbo>` rather than through
