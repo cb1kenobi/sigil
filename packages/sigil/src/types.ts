@@ -1047,8 +1047,12 @@ export type TopicSeparator = ' ' | ':';
 export type ExtensionKind = 'executable' | 'node' | 'sigil';
 
 /**
- * One value of `Schema.extensions`: a path to a package directory or to a file, or an
- * object with the path and what to say about the mount.
+ * One value of `Schema.extensions`: a path to a package directory or to a file, a package
+ * name, or an object with either and what to say about the mount.
+ *
+ * A value starting with `.`, `/`, `\` or `~`, a drive letter, a UNC path, a `file:` URL or a
+ * name ending in `.tgz` is a path, relative to `baseDir`; one that is a package name is looked for in `node_modules`
+ * from `baseDir` up, so an extension that is a dependency is named and not located.
  *
  * It does not name the mount: **the key it is declared under does**, always. That is
  * the opposite of `commands`, where a key over a package registers the package's own

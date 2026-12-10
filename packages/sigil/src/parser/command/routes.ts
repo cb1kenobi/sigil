@@ -29,7 +29,7 @@
  * the subpath `sigil build` reads the runtime's rules through -- so the other
  * rules the build has to apply exactly as the runtime does are re-exported
  * below rather than given a subpath each: how a name string is read, and the
- * words a placeholder's `desc`, `hidden` and `default` are refused in
+ * words a placeholder's `desc`, `hidden`, `default` and `passthrough` are refused in
  * (SIG-421).
  */
 
@@ -48,6 +48,7 @@ export {
   hiddenTypeMessage,
   type ParsedName,
   parseName,
+  passthroughTypeMessage,
 } from './declaration.js';
 import { diagnostic } from '../../util/diagnostic.js';
 

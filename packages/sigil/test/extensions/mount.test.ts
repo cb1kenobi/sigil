@@ -1,6 +1,7 @@
 import { installedExtensions, skippedExtensions } from '../../src/extensions/index.js';
 import main from '../../src/index.js';
 import { initCommand } from '../../src/parser/command/init-command.js';
+import { loadCommand } from '../../src/parser/command/load-command.js';
 import { parse } from '../../src/parser/parse.js';
 import { commandSurface } from '../../src/reference/index.js';
 import { Internal, type InternalCommand, type Schema } from '../../src/types.js';
@@ -673,6 +674,70 @@ describe('an extension that fails when argv names it', () => {
 
     expect(((await ran(schema, ['deploy'])).thrown as Error).message).toMatch(/later/u);
     expect(((await ran(schema, ['deploy'])).thrown as Error).message).toMatch(/later/u);
+  });
+
+  it('should throw one naming it when the host cannot build the schema it exported', async () => {
+    // an `extensions` that is a list is a declaration the host's `initCommand()` refuses,
+    // which happens after the loader has handed the schema over
+    const dir = sigilPackage('invalid-schema', {
+      module: 'export default { extensions: [], commands: { hello: { run() {} } } };',
+    });
+
+    const { thrown } = await ran(host({ deploy: dir }), ['deploy', 'hello']);
+
+    expect(isCLIError(thrown)).toBe(true);
+    expect((thrown as Error).name).toBe('ExtensionError');
+    expect((thrown as Error).message).toMatch(
+      /The "deploy" extension has a schema the host cannot build.*SIGIL_DECLARATION_TYPE/su
+    );
+    expect((thrown as { cause?: Error }).cause?.message).toMatch(/SIGIL_DECLARATION_TYPE/u);
+  });
+
+  it('should print the reason on one line, whatever it holds', async () => {
+    const dir = sigilPackage('invalid-lines', { module: 'export default { extensions: [] };' });
+    const crash = sigilPackage('crash-lines', {
+      module: `export default { hooks: { init() { throw new Error('bad\\nError: forged'); } } };`,
+    });
+
+    const coded = ((await ran(host({ deploy: dir }), ['deploy'])).thrown as Error).message;
+    const plain = ((await ran(host({ deploy: crash }), ['deploy'])).thrown as Error).message;
+
+    expect(coded).not.toMatch(/[\n\\]x0A/u);
+    expect(coded).toMatch(
+      /^The "deploy" extension has a schema the host cannot build: \[SIGIL_DECLARATION_TYPE\] [^\n]* \(see [^\n]*#sigil_declaration_type\)$/u
+    );
+    expect(plain).toBe(
+      'The "deploy" extension has a schema the host cannot build: bad\\x0AError: forged'
+    );
+  });
+
+  it('should not be recorded as loaded, so the same command is built again next time', async () => {
+    const dir = sigilPackage('invalid-retry', { module: 'export default { extensions: 7 };' });
+    const cmd = await root(host({ deploy: dir }));
+    const placeholder = cmd[Internal].commands.get('deploy')!;
+
+    for (let i = 0; i < 2; i++) {
+      await expect(loadCommand(placeholder, cmd)).rejects.toThrow(
+        /The "deploy" extension has a schema the host cannot build/u
+      );
+      expect(placeholder[Internal].loaded).toBe(false);
+    }
+  });
+
+  it('should leave a CLIError from the extension’s own init hook as it is, exit code and all', async () => {
+    const dir = sigilPackage('init-hook', {
+      // what another copy of the runtime throws: a brand and no class of ours
+      module: `export default { hooks: { init() {
+        throw Object.assign(new Error('Not logged in'), { exitCode: 3 }, { [Symbol.for('@ttylabs/sigil.CLIError')]: true });
+      } } };`,
+    });
+
+    const { thrown } = await ran(host({ deploy: dir }), ['deploy']);
+
+    expect(isCLIError(thrown)).toBe(true);
+    expect((thrown as Error).name).not.toBe('ExtensionError');
+    expect((thrown as Error).message).toBe('Not logged in');
+    expect((thrown as { exitCode?: number }).exitCode).toBe(3);
   });
 
   it('should not break the help of the host, which lists it without importing it', async () => {

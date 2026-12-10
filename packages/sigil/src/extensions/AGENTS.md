@@ -29,10 +29,12 @@ installing is `extensions/install`, whose decisions are in its own file.
   without a shell, and a shell reads the arguments again, which is the one thing
   a verbatim pass-through must not allow. A dependency on `@ttylabs/sigil` is not
   the signal, because a built sigil app has no dependencies.
-- **A bare word is not looked up.** `process.execPath` is a path and `node` is a
-  word, and the second is not searched for on `PATH`: where a program is is the
-  app's to say, and a mount that depended on whichever `node` came first would
-  be a different mount on every machine.
+- **A bare word is a package name, and never looked up on `PATH`.**
+  `process.execPath` is a path and `node` is a word, and the second is not searched
+  for on `PATH`: where a program is is the app's to say, and a mount that depended
+  on whichever `node` came first would be a different mount on every machine. What a
+  word is looked for in is `node_modules` -- see "A package name is a package name"
+  below.
 - **The key is the name, always -- and that is the opposite of `commands` on
   purpose.** `extensions` is a map and only a map: `Record<string,
   ExtensionDeclaration>`, as cli-kit's was. A list has no meaning of its own here
@@ -140,6 +142,78 @@ installing is `extensions/install`, whose decisions are in its own file.
   hands back the text its installer cached from the manifest as `desc`, which is the
   host describing its own mount and so beats the schema's. The manifest is the
   fallback only for a declaration that gave none.
+
+### A package name is a package name, found through `node_modules` (SIG-999)
+
+A declaration used to be a path whatever it said, so `extensions: { auth: '@acme/cli-auth' }`
+looked for `<baseDir>/@acme/cli-auth` and an app that ships first-party extensions as
+dependencies had no way to name them. `locate()` in `manifest.ts` is where a declared value
+becomes a directory or a file, for `readExtension()` and `inspectExtension()` alike.
+
+- **The classifier is the installer's, and it is called and not copied.** `locate()` asks
+  `parseSource()` from `install/source.ts`, so `extensions install <x>` and a hand-written
+  `extensions` read one value one way, and a change to that rule -- SIG-1006 is changing it --
+  moves both. `source.ts` imports `paths.ts`, `cli-error`, `escape-controls` and
+  `node:url` and nothing of the installer: it is the one file of `install/` the mount path may
+  import, and `install/index.ts`'s one-line `import()` wrappers are still what keep the tar
+  reader, zlib and the store off it. A `path` result is resolved against `baseDir` (the working
+  directory when there is none) exactly as before; `~` is now expanded and a `file:` URL is
+  read, which `resolve()` of either was never going to do.
+- **What the classifier refuses becomes an `ExtensionError`, with its own words.** `parseSource()`
+  throws a `CLIError` whose message is about installing, which is the wrong sentence to read
+  in `extensions list`. So a value that is neither a path nor a name (`extensions/shout.mjs`: a
+  slash in an unscoped name) is "neither a path nor a package name", saying a path is written
+  `./name`, the `CLIError` kept as the cause; a URL is refused, since a mount reads what is on
+  disk and installing is the installer's; and a name with a version (`pkg@1.0.0`) is refused,
+  since the version mounted is the one in `node_modules` and a second spelling of it would be
+  one that silently does nothing. All three are skipped and recorded like a path that is not
+  there, because they are the app's declaration of something it does not control.
+- **Found by looking, not by `require.resolve()`.** The walk is `node_modules/<name>` in
+  `baseDir` and every directory above it, skipping one that is itself a `node_modules`, taking
+  the first that is a directory. `require.resolve('<name>/package.json')` -- the ticket's
+  suggestion -- throws `ERR_PACKAGE_PATH_NOT_EXPORTED` for a package whose `exports` leaves
+  that out, and a mount needs the directory and not an export. The cost is that neither
+  `NODE_PATH` nor Yarn Plug'n'Play is read: both are `require()`'s and neither is what an app
+  that ships a dependency has.
+- **The answer is the real path.** A package manager that links (pnpm) puts the package in
+  `node_modules` as a link into its store, and the package's own dependencies are beside the
+  _store_ directory. The loader's default `baseDir` is `dirname(<module>)`, and a bare name
+  inside the extension is looked for from there, so the link's spelling would look in the
+  host's `node_modules` and find the wrong copy or none. `realpathSync()` is the same answer
+  `require.resolve()` gives. It also makes the mount-cycle guard see one package under two
+  names as one.
+- **The walk starts from the real path of `baseDir`, and an entry that is there and cannot be
+  read stops it.** `require()` realpaths the directory it walks from, so a `baseDir` that is
+  a symlink must not find the `node_modules` beside the link in preference to the one beside
+  its target. And only `ENOENT` and `ENOTDIR` mean "not here": an `EACCES` or an `ELOOP` on
+  `node_modules/<name>` is an `ExtensionError` naming it, where climbing on would have mounted
+  a different package from a parent directory and said nothing. The `node_modules` skip is
+  case-insensitive on Windows, where every name is. The classifier's own reason is carried in
+  the "neither a path nor a package name" message, since `extensions list` shows the
+  message and not the `cause`: it is what says `http://` and a git source are not read, and
+  that `file:./x` is not a path. A drive-relative or root-relative record path (`C:pkg`, `\pkg`)
+  in an `extension.json` is read as `resolve()` reads it, which is not where `join()` put it;
+  no installer writes one.
+- **Two limits, inherited from the classifier and left.** A value with whitespace at either
+  end is refused by `parseSource()` before it classifies, so a path written `'./x '` or an
+  absolute one that ends in a space is "neither a path nor a package name", where `resolve()`
+  took it before. And a name is matched by the file system as it is spelled, so `CLI-AUTH`
+  finds `cli-auth` on macOS and Windows and not on Linux, as `require()` does; the real path
+  is what `realpathSync()` says and keeps the declared case, so the cycle guard does not see
+  those two spellings as one package. Neither was worth a second classifier.
+- **`installedExtensions(dir)` resolves a relative `dir`.** It joined, and `join()` drops a
+  leading `./`, so `installedExtensions('./store')` handed back `store/x/1.0.0`: a path
+  before, and a refused one now. It is `resolve()`, so every record is absolute as the guide
+  says. `~` expansion in a declaration is the classifier's and is not pinned by a test here,
+  since `os.homedir()` is the platform's to answer.
+- **A bare word that used to be a relative path is now refused, and that is the change.**
+  `'greeter'` beside a `greeter/` directory mounted it and now looks in `node_modules`;
+  `'extensions/greeter'` is refused with the message above. Nothing in the repository wrote
+  either (they were written `./` or absolute), the old spelling was the one npm itself
+  refuses to read as a path, and the way out is the same two characters in both cases.
+- **Not done, and left for what asks.** A `sigil build` that bundles a literal sigil
+  extension is SIG-1012. A warning from `check` and `build` for a relative path is SIG-1015's,
+  and is deliberately silent on a bare word, which is now a package name and can be right.
 
 ### Two copies of the runtime
 
@@ -249,17 +323,63 @@ the app does not control. The rule is that it can only ever be _absent_.
   with a stack, and this runs because a person typed the name. A failed load is not
   recorded as done, so the next run tries again. Help never imports it, so a broken
   extension is listed and the host's `--help` works.
+- **That includes the host refusing the schema the loader handed over (SIG-1001).** The
+  loader's `try` covers the import and the function; the build of what it returned is
+  `loadCommand()`'s own `initCommand()`, so an extension whose `extensions` is a list, or
+  whose options share a spelling, reached the person as a crash with a stack. It is
+  wrapped there, for a command that carries `Internal.extension` only, in an
+  `ExtensionError` -- `The "<name>" extension has a schema the host cannot build: <the
+  host's message>` -- with the original as `cause`. Wrapped in `loadCommand()` rather than
+  in the loader because the loader must not build the command twice.
+  **A `CLIError` passes through unchanged**, read off the brand: `initCommand()` ends by
+  running the schema's `init` hook, which is the extension's own code, and a report it
+  throws on purpose -- with its own exit code -- is not a refusal of the schema, so
+  rewriting it would print a false one. A hook that _crashes_ is wrapped like the rest,
+  with the cause kept for `DEBUG`. The reason is **one line**: a coded diagnostic is read
+  with `splitDiagnostic()` and printed as `[CODE] sentence (see <guide>)`, anything else is
+  escaped whole. Escaping each line and joining them again was the first answer and let a
+  message holding a newline start a line of its own that reads as an `Error:` the framework
+  raised; escaping the lot printed the diagnostic's own break as `\x0A`. A system error the
+  schema's build reads (an unreadable `commands.json`) is wrapped too, and so stops being a
+  system error: the message names the extension, and the original is the `cause`.
+  Scoped to the build of the mounted command itself, which includes the inline subcommands
+  it declares; a subcommand that is a `path` or a `load` is built when _it_ loads and is
+  an ordinary command's error, as it is for any app. Like the import failures it is not
+  recorded as done, so the next run tries again.
 - **A reference does not record what is installed.** `commandSurface()` skips a
   mounted command by default, before importing it, so a committed reference or a
   `--check` snapshot is the same on every machine; `{ extensions: true }` takes
   them in. The `schema` command asks without it, so the JSON Schema an agent reads
   is the app's own tools.
-- **Not done, and recorded.** The shell completion script walks the tree with
-  `loadCommand()` and so imports every sigil extension when it is printed and bakes
-  what it found; a broken one there throws where an ordinary command's module
-  would. Left alone because nothing asked for the completion script to skip them and
-  it is arguably right that it lists what is installed, but it is the one walk where
-  "never breaks the host" is not yet true.
+- **The completion script lists a sigil extension and imports nothing of it (SIG-1002).**
+  `completionSpec()` used to walk the tree with `loadCommand()` and so imported every mounted
+  sigil extension when the script was printed -- baking in what was installed on that
+  machine's declarations, and throwing for a broken one where the rule is that an extension can only be
+  absent. The walk now asks `cmd[Internal].extension?.kind === 'sigil'` and, for one, reads
+  the **placeholder**: its name and description are the declaration's and the manifest's,
+  which is all help has before argv names it, and nothing it declares is read, so the script
+  has an entry for `host deploy` and none for `host deploy up`, **even when an earlier parse in the
+  process loaded it** -- the marker is copied to the loaded command and the registry then holds
+  that, so the branch is a leaf either way. The name and description are still written into the
+  script, so it is printed again after one is installed or removed. A `node` or `executable`
+  extension has no module and is walked as any command is. A hidden mount is left out as
+  any hidden command is. Completing _inside_ an extension is not done and needs the script to
+  ask the app at the tab -- what a `complete` source already does -- which is a follow-up and
+  not a decision against it. The live REPL path (`command-line.ts`) is unchanged: it imports
+  a module only when the line being typed names it. Pinned by
+  `test/extensions/completion.test.ts`, sabotaged by taking the branch out (four cases fail).
+
+  **The limit, which is a contract and not a mechanism.** The branch reads the registry's
+  entry, so it is the declaration's and the manifest's only for a tree argv has not loaded the
+  extension in -- which is every tree the `completion` command prints from, since argv names
+  `completion`. A state whose parse did name the extension holds the loaded command, and a
+  programmatic `completionSpec()` over it is still a leaf with no subcommands and no options
+  of its own, but its `desc` is the **schema's** where the host gave none (the load keeps the
+  module's own over the manifest's). And a `subcommandLoaded` hook that returns a spread copy
+  loses the marker -- `Internal` is not enumerable -- so that tree is walked as an ordinary
+  command, from what the load already imported and not a second import. Both found by review
+  and reproduced; left, because closing them means the walk remembering what a declaration said
+  after the registry has replaced it, which is a mechanism for a caller that does not exist.
 
 ### Spawning: the terminal, the arguments and the exit are the child's
 
@@ -286,7 +406,13 @@ handed `state.passthrough`.
   `process.kill()` ends the process whatever listeners it has and `main()` would
   never finish -- the exit code is the whole answer there. Proved from a spawned process in
   `packages/cli/test/extensions.test.ts`, because inside the suite it would be the
-  test runner that died.
+  test runner that died. The Windows half (SIG-1010) cannot be a child killing itself,
+  which is not how a child comes to end by a signal there, and nothing can send the host
+  one either, so `fixtures/signal-host.mjs` emits `SIGTERM` on itself and its own
+  listener forwards it. It asserts the exit code is `128 + n`, there is no signal, and the
+  line after `main()` was written -- a re-raise would have lost that line. It runs on every
+  platform, saying `win32` to `process.platform` where it is not, so the branch is
+  covered by the POSIX jobs too and is the real thing on the Windows ones.
 - **The interpreter is `process.execPath`, unless this is a packaged binary.**
   Inside one `process.execPath` is the app itself, so starting it would run the app
   again -- `compiledHost()` is the question, shared with the update check rather

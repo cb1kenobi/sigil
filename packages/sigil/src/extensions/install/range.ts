@@ -3,9 +3,10 @@
  *
  * npm's rules, in the subset a person types at an install: `1.2.3`, `^1.2`,
  * `~1.2.3`, `1.x`, `*`, the comparators `>= > <= < =`, a space between them for
- * "and", `||` for "or", and a hyphen range `1.2 - 1.4`. What is **not** read --
- * a loose version, a `v` prefix on a range, a build tag as a range -- is refused
- * as a range rather than guessed at, and says so.
+ * "and", `||` for "or", and a hyphen range `1.2 - 1.4`. A leading `v` is read
+ * (`v1.2.3` is `1.2.3`), as npm reads one. What is **not** read -- a loose
+ * version, a build tag as a range -- is refused as a range rather than guessed
+ * at, and says so.
  *
  * Ordering is `isNewer()`'s, the update check's: one definition of what semver
  * puts first.
@@ -120,9 +121,11 @@ function ceiling(partial: Partial): string {
 function expandTerm(operator: string, partial: Partial): Comparator[] {
   const { major, minor, patch } = partial;
 
-  // `*`, `x`, an empty term: anything
+  // `*`, `x`, an empty term: anything -- except past or before it, which is
+  // nothing at all: `>*` and `<*` are `<0.0.0-0` in npm, and here, and `>*` matching
+  // everything is the opposite of what it says
   if (major === undefined) {
-    return operator === '<' ? [{ bound: '0.0.0', op: '<' }] : [];
+    return operator === '<' || operator === '>' ? [{ bound: '0.0.0-0', op: '<' }] : [];
   }
 
   switch (operator) {

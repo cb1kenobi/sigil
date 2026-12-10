@@ -2,7 +2,7 @@ import { installedExtensions } from '../../../src/extensions/index.js';
 import { extensionsCommand } from '../../../src/extensions/install/index.js';
 import { runCommand } from '../../../src/testing/command.js';
 import { tempDir } from '../../temp.js';
-import { answer, readRecords, sigilPkg, sri, tgz } from './helpers.js';
+import { answer, readRecords, sigilPkg, sri, tgz, withoutNpmConfig } from './helpers.js';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -18,11 +18,13 @@ let dir: string;
 beforeEach(() => {
   box = tempDir('sigil-ext-command-');
   dir = join(box, 'extensions');
+  withoutNpmConfig();
 });
 
 afterEach(() => {
   expect(process.exitCode, 'a run left an exit code on the worker').toBeUndefined();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 /** Runs `host extensions <argv>`. */
@@ -122,6 +124,27 @@ describe('extensionsCommand()', () => {
     );
 
     expect(verified.err).toBe('');
+  });
+
+  it('should print an address without its query, and refuse one with credentials', async () => {
+    const bytes = tgz(sigilPkg('ext', '1.0.0'));
+
+    vi.stubGlobal('fetch', async () => answer(bytes));
+
+    const signed = await run('install', 'https://downloads.example/ext.tgz?sig=hunter2');
+
+    expect(signed.out).toBe(
+      'Installed ext 1.0.0 (sigil) from https://downloads.example/ext.tgz?… (unverified)\n'
+    );
+    expect(signed.err).not.toContain('hunter2');
+    expect((await run('list')).out).not.toContain('hunter2');
+    expect((await run('list', '--json')).out).not.toContain('hunter2');
+
+    const refused = await run('install', 'https://user:hunter2@downloads.example/ext.tgz');
+
+    expect(refused.code).toBe(1);
+    expect(refused.err).toMatch(/credentials/);
+    expect(refused.out + refused.err).not.toContain('hunter2');
   });
 
   it('should not warn for a npm install, which is always verified', async () => {
@@ -325,6 +348,28 @@ describe('extensionsCommand()', () => {
       rmSync(at, { force: true, recursive: true });
 
       expect((await run('list')).out).toMatch(/dev: the linked directory .* is missing/);
+    });
+
+    it('should not print a token a record already holds, as an older installer wrote it', async () => {
+      mkdirSync(join(dir, 'old'), { recursive: true });
+      writeFileSync(
+        join(dir, 'old', 'extension.json'),
+        JSON.stringify({
+          format: 1,
+          kind: 'node',
+          linked: false,
+          name: 'old',
+          path: 'x',
+          source: { type: 'url', url: 'https://user:hunter2@x.example/a.tgz?sig=hunter2' },
+          version: '1.0.0',
+        })
+      );
+
+      const ran = await run('list');
+
+      expect(ran.out).toContain('https://…@x.example/a.tgz?… (unverified)');
+      expect(ran.out).not.toContain('hunter2');
+      expect((await run('list', '--json')).out).not.toContain('hunter2');
     });
 
     it('should escape what a record holds before it reaches the terminal', async () => {
