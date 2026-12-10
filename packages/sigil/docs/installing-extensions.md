@@ -273,6 +273,22 @@ not the extension's own (`prepare` in its `package.json`, say, which its publish
 for their own checkout). A package none of whose dependencies declares a script is
 installed once, flag or no flag.
 
+`--allow-scripts` is refused, with a message that names them, when the package's tree
+holds a **git or URL dependency** (`github:user/repo`, `git+https://…`, an `https://`
+tarball, an `overrides` entry that points at one). npm, pnpm and yarn also run such a
+dependency's `prepare` script, and those of its `devDependencies`, and none of that can be
+named before it runs. Install without the flag, or depend on published versions.
+
+The line is a list of what was found, and says so when it may not be all of it: the scan
+reads up to 20,000 packages, 12 `node_modules` deep, and when it stops it says `the list is
+incomplete` on the line (and on the warning, when the scripts are off) rather than going quiet
+about the rest.
+
+Your own `ignore-scripts` setting does not undo the flag for npm, pnpm or bun: the second
+install overrides it. **Yarn 1** has no override this installer knows of, so it is asked
+(`yarn config get ignore-scripts`), and if the answer is `true` the scripts are not run
+and the warning says so.
+
 A `.npmrc`, `.pnpmfile.cjs`, `.pnpmfile.mjs`, `.yarnrc`, `.yarnrc.yml`, `bunfig.toml` or
 `pnpm-workspace.yaml` inside the package is removed before the manager runs: it is the publisher's configuration,
 not yours. A link to a directory outside the package, in `node_modules` -- `file:../x`, or a
