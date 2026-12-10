@@ -9,7 +9,8 @@ import { spawnInEmulator } from '../../src/vt/spawn.js';
  * immediates, so the 2 s cap that Node keeps by a timer is not kept by one there. Only a Bun
  * process can measure that. Arguments: the node to run the children with. It prints, as JSON
  * on one line, the runtime it ran under and how long after the child exited `exited`
- * resolved, on a real clock. The emulator is a stub that counts what it was written: what is
+ * resolved, on a real clock, and whether the child's `close` followed once it was ended and
+ * the process's hooks were let go. The emulator is a stub that counts what it was written: what is
  * measured is the wait.
  */
 const [execPath] = process.argv.slice(2);
@@ -28,10 +29,19 @@ const vt = {
 // writes as fast as the pipe takes it and no faster, so it costs the machine nothing when
 // nobody reads
 const chatter = `const b = 'x'.repeat(4096); const go = () => { while (process.stdout.write(b)); }; process.stdout.on('drain', go); go();`;
+const baseline = ['exit', 'SIGINT', 'SIGTERM', 'SIGHUP'].reduce(
+  (n, e) => n + process.listenerCount(e),
+  0
+);
 const child = spawnInEmulator(vt, execPath, [
   '-e',
   `require('node:child_process').spawn(${JSON.stringify(execPath)}, ['-e', ${JSON.stringify(chatter)}], { stdio: 'inherit' }).unref()`,
 ]);
+// `close` may come as soon as the pipes are given up, so it is listened for from the start
+const closed = new Promise<boolean>((resolve) => {
+  child.process.once('close', () => resolve(true));
+  setTimeout(() => resolve(false), 5000).unref();
+});
 let exitedAt = 0;
 child.process.once('exit', () => {
   exitedAt = performance.now();
@@ -39,7 +49,15 @@ child.process.once('exit', () => {
 await child.exited;
 const waited = Math.round(performance.now() - exitedAt);
 child.kill();
+const hooks = (): number =>
+  ['exit', 'SIGINT', 'SIGTERM', 'SIGHUP'].reduce((n, e) => n + process.listenerCount(e), 0);
+const didClose = await closed;
 const runtime = 'Bun' in globalThis ? 'bun' : 'node';
-process.stdout.write(`${JSON.stringify({ runtime, waited, read: reads > 0 })}\n`, () =>
-  process.exit(0)
-);
+const result = {
+  runtime,
+  waited,
+  read: reads > 0,
+  closed: didClose,
+  left: hooks() - baseline,
+};
+process.stdout.write(`${JSON.stringify(result)}\n`, () => process.exit(0));

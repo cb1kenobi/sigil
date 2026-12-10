@@ -140,12 +140,13 @@ const DRAIN_MS = 250;
 const DRAIN_CAP_MS = 2000;
 
 /**
- * How long past the cap the timer's last yield is given before the reads end the wait themselves.
+ * How long past the cap a read waits for the timer before it ends the wait itself.
  *
- * Node reaches its pipes in that yield and the wait ends there. A runtime whose reads starve
- * its timers and its immediates never gets to it, and this is the bound for that one.
+ * A loop that is working reaches the cap's timer, and its yield, within a turn of the cap, and
+ * so is never this late. One whose reads starve its timers and its immediates -- Bun's, for a
+ * pipe that keeps producing -- never reaches them, and this is the bound for that one.
  */
-const YIELD_MS = 100;
+const STARVED_MS = 500;
 
 /**
  * What `spawnInEmulator()` takes: where the child runs, its environment, and whether the command
@@ -300,8 +301,6 @@ export function spawnInEmulator(
     let grace: ReturnType<typeof setTimeout> | undefined;
     let exitedAt = 0;
     let finished = false;
-    /** When the timer found the cap past and yielded for the last time, or 0 before it did. */
-    let yieldedAt = 0;
     const finish = (code: number | null, signal: NodeJS.Signals | null): void => {
       clearTimeout(grace);
       // nothing is waiting on the grace any more, which is also what tells a yield that is
@@ -315,7 +314,8 @@ export function spawnInEmulator(
     };
     const giveUp = (): void => {
       // the pipes are given up: what the grandchild writes from here on still
-      // reaches the screen, but no longer keeps this process alive for it
+      // reaches the screen, unless the read that ended the wait closed them, but no longer
+      // keeps this process alive for it
       for (const stream of [child.stdout, child.stderr, child.stdin]) {
         (stream as { unref?: () => void } | null)?.unref?.();
       }
@@ -342,8 +342,7 @@ export function spawnInEmulator(
             // past the cap woke to its timers first as well -- and then it is given up
             // whatever the yield found. What was read meanwhile is on the screen. A read in
             // the yield may start the grace again, and it does no harm: the give-up below
-            // is not conditional on one, and `yieldedAt` keeps the first time
-            yieldedAt ||= Date.now();
+            // is not conditional on one
             yieldToPipes(() => {
               if (!finished) {
                 giveUp();
@@ -372,18 +371,18 @@ export function spawnInEmulator(
       reading = settle;
       // Bun reads a pipe that keeps producing in a loop that serves neither a timer nor an
       // immediate, and does not run what `await exited` is waiting to do until the reads
-      // stop: measured at 5 to 40 s after the cap on 1.4.4. So a read that finds the cap past
-      // -- and the timer's last yield, if it has run, not back within `YIELD_MS` -- ends the
-      // wait itself, and pauses the pipes, which is what lets the loop get to the rest. A
-      // paused pipe gives the grandchild no more room to write, so what it writes from here on
-      // is not shown; that is what a bound that does not depend on reading costs. Under Node
-      // this is not reached: its timer runs first, and its yield reads within a turn
+      // stop: measured at 5 to 44 s after the cap on 1.4.4. So a read that finds the cap
+      // `STARVED_MS` past, with nothing having ended the wait, ends it itself and closes the
+      // pipes, which is what lets the loop get to the rest. They are closed and not paused: a
+      // paused pipe never reads its end, so `close` never comes and the group and the
+      // process's hooks are never let go. What the grandchild writes from here on is not
+      // shown, and it may find its pipe closed; that is what a bound that does not depend on
+      // reading costs. Where the timer runs it ends the wait at the cap and this is not reached
       overdue = () => {
-        const late = Date.now() - (exitedAt + DRAIN_CAP_MS);
-        if (late >= 0 && (yieldedAt === 0 || Date.now() - yieldedAt >= YIELD_MS)) {
-          child.stdout?.pause();
-          child.stderr?.pause();
+        if (Date.now() >= exitedAt + DRAIN_CAP_MS + STARVED_MS) {
           giveUp();
+          child.stdout?.destroy();
+          child.stderr?.destroy();
         }
       };
       settle();
