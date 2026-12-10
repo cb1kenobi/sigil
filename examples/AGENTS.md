@@ -466,6 +466,21 @@ the `ui` tag run by plain `node`.
   budget" in `packages/sigil/src/renderer/AGENTS.md`. That entry is about the
   renderer, and this directory only houses the workload.
 
+- **An example asks "is this path under that one" through the published `isInside()`
+  (SIG-1040).** An example is code people copy, and a copy of the answer is a copy
+  of the rule SIG-1008 made one definition. `isInside(dir, target)` in
+  `@ttylabs/sigil/paths` is _strictly_ inside, directory first, with no case
+  folding of its own (Windows' `relative()` ignores case, macOS's does not); the file manager's and the disk usage's own question is the other way
+  round and counts a directory as inside itself, so each keeps a function named
+  `isWithin(child, parent)` rather than `isInside` -- the same name with the
+  arguments swapped and the equal case flipped is the one thing a reader would
+  take for a bug -- and its body is `resolve(a) === resolve(b) || isInside(b, a)`, so a trailing separator is still the same directory. The file
+  manager folds case first, on Windows and macOS, which the published helper does
+  not on POSIX and which is that example's own decision about its volumes. The
+  editor's `shownPath()` used the question inline and asks `isInside()` directly,
+  since a root is not inside itself and it shows that as the absolute path.
+  `..x` is a name rather than the way up in all three, pinned by a test each.
+
 - **Not done:** the focus highlight is a background colour, so at colour level 0
   (a pipe, `NO_COLOR`) nothing on screen says which row has the focus -- what a
   control shows at level 0 is SIG-278's question for every widget, and `hello`
@@ -1132,7 +1147,7 @@ in half blocks from the start.
   open` writes one there. So copy and move lose nothing and start on Yes, and a
   delete -- which does not go to the trash -- starts on No, the git client's rule
   for what loses work. The checks are plain functions in `src/files.ts`
-  (`planPaste()`, `planRename()`, `nameProblem()`, `isInside()`), asked before a
+  (`planPaste()`, `planRename()`, `nameProblem()`, `isWithin()`), asked before a
   confirm is shown, and tested without an app.
 
 - **`t` moves to the trash, and `d` still deletes for good (SIG-481).** The
@@ -1255,7 +1270,7 @@ in half blocks from the start.
   confirm starting on Yes, the cursor remembered per directory, the taken-name
   check on a move, the next free copy name, the filter cleared on leaving a
   directory, the tab stop, a file's `l` going to its preview, the `..` test in
-  `isInside()`, and the NUL test for binary each fail a test. Opening what is not
+  `isWithin()`, and the NUL test for binary each fail a test. Opening what is not
   a regular file survived behind the vacuous `toMatchObject()` above, and the
   move's second look at the name survived until the test that writes a file
   while the confirm is open.
