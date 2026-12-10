@@ -120,14 +120,12 @@ async function fetchAndInstall(
     const stat = statOrRefuse(at);
 
     if (!stat.isDirectory() && !stat.isFile()) {
-      throw new CLIError(`${escapeControls(at)} is neither a file nor a directory.`);
+      throw neitherFileNorDirectory(at);
     }
 
     if (stat.isDirectory()) {
       if (held) {
-        throw new CLIError(
-          `${escapeControls(at)} is a directory now, and it was installed as a file. Link it with \`extensions link\`, or install it again.`
-        );
+        throw directoryNow(at);
       }
 
       if (given) {
@@ -239,9 +237,11 @@ async function fetchAndInstall(
  *
  * With `dryRun` it stops where the answer is known and the package is not: the record's source is
  * asked which version it names now (a registry's packument, GitHub's commit, a shallow `git fetch`
- * into a scratch directory) and that is compared with the one installed. Nothing is downloaded
- * into the store, no lock is taken and no record is written. A URL or a file cannot say what version
- * it holds without being read, so those are skipped with that reason.
+ * into a scratch directory) and that is compared with the one installed. A file and a URL cannot say
+ * what version they hold unread, so the file is read and the URL's archive is downloaded into memory,
+ * and the version is what {@link archiveVersion} finds in it. Nothing is installed: no package is put
+ * in the store, no lock is taken and no record is written, and the one thing written at all is a
+ * scratch directory under `dir` that is removed.
  *
  * @param mount - The name it is mounted under.
  * @param options - The extensions directory, and `dryRun`.
@@ -348,12 +348,6 @@ export async function upgradeExtension(
   const registry = source.type === 'npm' ? upgradeRegistry(held) : undefined;
 
   if (options.dryRun) {
-    if (parsed.kind === 'path' || parsed.kind === 'url') {
-      return skipped(
-        `${parsed.kind === 'url' ? 'its package' : 'the file'} would have to be read to know its version, which a dry run does not do.`
-      );
-    }
-
     const to = await nextVersion(parsed, dir, registry);
 
     return to === held.version
@@ -373,15 +367,35 @@ export async function upgradeExtension(
 }
 
 /**
- * The version a source names now, without fetching its package: the answer {@link upgradeExtension}
+ * The version a source names now, without installing it: the answer {@link upgradeExtension}
  * gives under `dryRun`, and the same resolution the real upgrade makes first.
+ *
+ * A registry, GitHub and a git address say it without their package. A file and a URL cannot, so
+ * they are read -- the file where it is, the URL downloaded into memory -- and the version is
+ * what {@link archiveVersion} finds in it (SIG-1068).
  */
 async function nextVersion(
-  parsed: Exclude<ParsedSource, { kind: 'path' | 'url' }>,
+  parsed: ParsedSource,
   dir: string,
   registry: string | undefined
 ): Promise<string> {
   switch (parsed.kind) {
+    case 'path': {
+      const at = resolve(parsed.path);
+      const stat = statOrRefuse(at);
+
+      if (stat.isDirectory()) {
+        throw directoryNow(at);
+      }
+
+      if (!stat.isFile()) {
+        throw neitherFileNorDirectory(at);
+      }
+
+      return archiveVersion(readFileSync(at), dir);
+    }
+    case 'url':
+      return archiveVersion(await download(parsed.url), dir);
     case 'github':
       return resolveGitHub(parsed);
     case 'git':
@@ -490,6 +504,17 @@ function readGiven(text: string): Integrity {
   return integrity;
 }
 
+function neitherFileNorDirectory(at: string): CLIError {
+  return new CLIError(`${escapeControls(at)} is neither a file nor a directory.`);
+}
+
+/** What an upgrade says of a file record whose path is a directory now: one answer, for the upgrade and for its dry run. */
+function directoryNow(at: string): CLIError {
+  return new CLIError(
+    `${escapeControls(at)} is a directory now, and it was installed as a file. Link it with \`extensions link\`, or install it again.`
+  );
+}
+
 /** `stat`, or a `CLIError` that says what was asked for. */
 function statOrRefuse(at: string): Stats {
   try {
@@ -559,25 +584,9 @@ async function fromTarball(
   try {
     extractTo(entries, staging);
 
-    // the staging directory is an implementation detail and a refusal about
-    // the package is not the place to name it
-    const inArchive = <T>(read: () => T, hint = ''): T => {
-      try {
-        return read();
-      } catch (error) {
-        const hidden = hideStaging(error, staging);
-
-        if (hidden instanceof CLIError) {
-          hidden.message += hint;
-        }
-
-        throw hidden;
-      }
-    };
-
-    const manifest = inArchive(() => readManifest(staging));
+    const manifest = inArchive(staging, () => readManifest(staging));
     // a repository that needs a build step has not got the file this finds missing
-    const kind = inArchive(() => kindOf(staging), origin.type === 'git' ? UNBUILT : '');
+    const kind = inArchive(staging, () => kindOf(staging), origin.type === 'git' ? UNBUILT : '');
 
     // what is refused about the name comes before what takes minutes
     const name = packageName(manifest, options.name);
@@ -659,6 +668,52 @@ async function fromTarball(
     });
   } finally {
     rmSync(staging, { force: true, recursive: true });
+  }
+}
+
+/**
+ * What a read of an unpacked package throws, with the scratch directory it was unpacked in
+ * taken out of the message: the directory is an implementation detail, and a refusal about the
+ * package is not the place to name it.
+ */
+function inArchive<T>(staging: string, read: () => T, hint = ''): T {
+  try {
+    return read();
+  } catch (error) {
+    const hidden = hideStaging(error, staging);
+
+    if (hidden instanceof CLIError) {
+      hidden.message += hint;
+    }
+
+    throw hidden;
+  }
+}
+
+/**
+ * The version an archive holds, the way an install reads it and without installing it (SIG-1068).
+ *
+ * The same three steps `fromTarball()` takes before it decides anything: the tar is read, the
+ * entries are extracted into a scratch directory under `dir`, and the manifest in it is read and
+ * asked for its version by {@link versionOf}. So a package an install would refuse for what is in
+ * its archive -- a path outside it, no `package.json`, a version that is not a directory name --
+ * is refused here in the same words. The scratch directory is removed in a `finally`, and
+ * nothing else is written. Not asked: the package's kind, its name and its dependencies, which
+ * are what an install does after it knows the version is a new one.
+ */
+function archiveVersion(bytes: Buffer, dir: string): string {
+  const entries = readTar(bytes);
+  const staging = mkdtempSync(join(dir, PARTIAL_PREFIX));
+
+  try {
+    extractTo(entries, staging);
+
+    return versionOf(
+      inArchive(staging, () => readManifest(staging)),
+      bytes
+    );
+  } finally {
+    rmSync(staging, { force: true, maxRetries: 5, recursive: true, retryDelay: 100 });
   }
 }
 

@@ -207,7 +207,7 @@ export async function fetchGit(
   source: Extract<ParsedSource, { kind: 'git' }>,
   root: string
 ): Promise<Fetched> {
-  return (await fetchedGit(source, root, true)) as Fetched;
+  return fetchedGit(source, root, true);
 }
 
 /**
@@ -232,7 +232,20 @@ export async function resolveGit(
   return (await fetchedGit(source, root, false)).commit;
 }
 
-/** The body of {@link fetchGit} and {@link resolveGit}: `bytes` is there when `archive` was. */
+/**
+ * The body of {@link fetchGit} and {@link resolveGit}. The overloads say that `bytes` is there
+ * when `archive` was, so neither caller has to be told so by a cast.
+ */
+async function fetchedGit(
+  source: Extract<ParsedSource, { kind: 'git' }>,
+  root: string,
+  archive: true
+): Promise<Fetched>;
+async function fetchedGit(
+  source: Extract<ParsedSource, { kind: 'git' }>,
+  root: string,
+  archive: false
+): Promise<{ commit: string }>;
 async function fetchedGit(
   source: Extract<ParsedSource, { kind: 'git' }>,
   root: string,

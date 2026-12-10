@@ -238,9 +238,11 @@ A package that has renamed itself is a different extension and is refused; remov
 old one and install the new one.
 
 `--dry-run` says what would change and changes nothing: it asks each record's source which
-version it names now and compares that with the one installed, so no package is downloaded
-(a git address costs one shallow fetch into a scratch directory). A URL or a file cannot name
-its version without being read, so `--dry-run` skips it and says so. It compares versions and nothing else, so it can say `would upgrade` for one the real upgrade then refuses -- a package that has renamed itself, or one whose dependencies will not install. `--json` prints one
+version it names now and compares that with the one installed, and installs nothing. A registry
+and GitHub name a version without their package, so none is downloaded. A git address costs one
+shallow fetch into a scratch directory, a URL costs its archive, downloaded into memory, and a
+file is read where it is, because the version is in the package's own `package.json`. The
+scratch directory is the one thing written, and it is removed. It compares versions and nothing else, so it can say `would upgrade` for one the real upgrade then refuses -- a package that has renamed itself, or one whose dependencies will not install. `--json` prints one
 array, a result per extension, for a script:
 
 ```json
