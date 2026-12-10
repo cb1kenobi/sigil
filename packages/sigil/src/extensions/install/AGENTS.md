@@ -300,9 +300,13 @@ rules, and they differ on purpose.
   from its parts and asserts that none of its secret survives. `strip()` was the third: the pattern for the two ends of the text is tried from
   every start inside a long run of spaces or controls, so it is a loop now, and
   `isAddress()` would otherwise have put it in front of every declared value. The timing tests are
-  sized to what the old pattern spent seconds on, and a regression costs a suite
-  that long: the million characters the ticket asked for would be ten minutes
-  of a failing run, so it is a quarter of that.
+  a **growth ratio** and not a deadline (SIG-1077): each shape is read at a size
+  and at four times it with `growthOf()`, and must cost under ten times as much,
+  where a linear pass is about four and the old pattern about sixteen. A fixed
+  limit of a second was what a loaded runner fails, and the sizes are small
+  enough now (12,000 to 60,000 characters) to keep a failing run short. Sabotaged by taking the stretch
+  memo out of `hideUserinfo()`, which read 12.2 and 15.8 on the two shapes that
+  reach it and failed both.
 - **The record keeps the redacted form, because nothing re-fetches it.** The
   record's comment says an upgrade starts from `source`, but there is no upgrade
   command: `installExtension()` takes what it is given, and `list` only prints.
