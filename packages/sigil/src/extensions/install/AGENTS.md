@@ -560,21 +560,96 @@ scripts it will not run are something a caller has to be told; they arrive as
   file (`the real package managers, with the scripts opted into`), asking and not asking;
   Yarn 1 is the stub's and no yarn was run. What a script leaves is checked again: the
   containment walk and the dependency check run after the second install too.
-- **What the second install can run that the line did not name, and the limits of the
-  line (found in review of SIG-1045).** Dropped from the second manifest as well as
-  `scripts`: `workspaces`, because npm links a workspace package into `node_modules` and
-  runs its `postinstall` and `prepare` where the scan, which never follows a link, did not
-  see them (measured). **Limits, not fixed:** the scan reads `preinstall`, `install`,
-  `postinstall` and `binding.gyp`, and **npm also runs `prepare` of a dependency that is
-  a git checkout** (and installs its `devDependencies` to do it, and runs theirs), so a
-  `git+` dependency's `prepare` runs unnamed once anything else declares a script -- a
-  `prepare`-only git dependency alone causes no second install at all; the scan's caps
-  (depth 12, 20,000 packages) are a silent gap that now means a package past them runs
-  unnamed; the name in the line is the `name` the installed package declares in its own
-  manifest, which a tarball or git dependency can choose; and a user's own
-  `ignore-scripts` in a pnpm, bun or yarn configuration is not overridden (npm is: its
-  second install is given `--ignore-scripts=false`), so the line is printed and nothing
-  runs. Everything after `--allow-scripts` is the user's to have read the line of.
+- **What the second install can run that the line did not name (found in review of SIG-1045,
+  closed by SIG-1058 and SIG-1059).** Dropped from the second manifest as well as `scripts`:
+  `workspaces`, because npm links a workspace package into `node_modules` and runs its
+  `postinstall` and `prepare` where the scan, which never follows a link, did not see them
+  (measured). **Limit, not fixed:** the name in the line is the `name` the installed
+  package declares in its own manifest, which a tarball or git dependency can choose.
+  Everything after `--allow-scripts` is the user's to have read the line of. The git
+  dependency's `prepare`, the scan's caps and a user's own `ignore-scripts` are the next
+  three entries.
+- **`--allow-scripts` is refused when the tree holds a git or URL dependency, and that is the
+  simplest true answer rather than a gap (SIG-1058).** npm, pnpm and yarn run the `prepare`
+  of a dependency installed from git, after installing its `devDependencies`, whose own
+  scripts run too. None of that is in `node_modules` when the line is written: it happens
+  inside the second install, in a checkout the manager makes. Naming it would need the
+  manager's resolution, and the four managers resolve and record it differently; so
+  what is named is a **refusal**. After the first install, every installed package's
+  `dependencies` and `optionalDependencies`, and the extension's own with its
+  `overrides`, `resolutions` and `pnpm.overrides`, are read for a spec that is a git repository
+  (`git+…`, `git:`, `ssh:`, `github:`, `gitlab:`, `bitbucket:`, `gist:`, `user@host:path`, `owner/repo`)
+  or an address (`http:`, `https:`: a host's archive of a repository is one, and the
+  address does not say), and one found is a `CLIError` naming it, who listed it, and
+  that nothing was installed -- before `onScripts` is told anything, so no line has been
+  written and nothing has run. A `file:` spec is not one (a directory is refused as a link,
+  and a tarball is unpacked and not prepared). The address goes through `redactGitUrl()`,
+  so a credential in it is never in the message (tested with a password in the spec),
+  which also takes off a `#ref`. **Only when a second install would happen**: with nothing
+  declaring a script there is none, and a git dependency's `prepare` was never run by
+  the first install, so a `--allow-scripts` over a tree whose only oddity is a git
+  dependency installs once, as before. A spec found is read from the installed tree,
+  which holds the packages the manager _chose_: a git dependency that a platform did not
+  install is not seen, and one listed by a `devDependency` or a peer is not installed
+  to begin with. The first install has already run when it is refused, which is the cost of
+  the tree not being known sooner.
+- **The scan says when it stopped early (SIG-1058).** It reads up to 20,000 packages and
+  12 `node_modules` below one another and used to stop at either without a word, so a
+  package past the cap had its script run and was never named. It now reports **what was not
+  read**, as one phrase (`only the first 20000 packages were read`, `packages more than 12
+  levels deep were not read`, or both), and the phrase is on the warning when scripts are off
+  (`The list is incomplete: …`; with nothing found, a warning of its own), and on the line
+  when they are on (`(the list is incomplete: …, so scripts of other packages may run)`).
+  `onScripts(packages, incomplete?)` carries it, so a library caller can say it too. A scan
+  that found nothing and was cut short **still does the second install**: the user asked for
+  scripts to run and there may be some, and the line says `none named` rather than printing
+  nothing. A limit is reported only when something was left unread -- an empty
+  `node_modules` at the depth limit is not one. `DependencyOptions.scanLimits` narrows
+  both for a test, and nothing else sets it.
+- **A user's own `ignore-scripts` is overridden for npm, pnpm and bun, and asked about for yarn
+  (SIG-1059).** The second install must not be a copy of the first because of a setting the
+  user made years ago. Each was run for real (npm 11.16, pnpm 12.23, bun 1.4.4) with the
+  setting in every place that manager reads it, against a tarball whose `postinstall` writes a
+  file (`the real package managers, with the scripts opted into` holds all of them true at
+  once, and each override sabotaged fails it):
+  - **npm:** `--ignore-scripts=false` beats the user's `.npmrc` and `npm_config_ignore_scripts=true`
+    (SIG-1045's, measured again).
+  - **pnpm 12:** reads `ignoreScripts` from `pnpm/config.yaml` under `XDG_CONFIG_HOME` and from
+    `pnpm_config_ignore_scripts`, and **does not read `ignore-scripts` from `.npmrc` or
+    `npm_config_ignore_scripts` at all** (a user's `.npmrc` with it ran the script). `--config.ignore-scripts=false`
+    beats both of those that it does read; `--ignore-scripts=false` and `--no-ignore-scripts`
+    did too, and the `--config.` spelling is the one its other flags here use. A pnpm
+    before 10 reads `.npmrc` for it and the command line is the more specific thing there as well,
+    but it was not run.
+  - **bun:** reads `ignoreScripts` from `[install]` in a `bunfig.toml` (the user's is
+    `$XDG_CONFIG_HOME/.bunfig.toml`, or `~/.bunfig.toml`), from `ignore-scripts` in the file
+    `npm_config_userconfig` names, and from `npm_config_ignore_scripts` and its upper-case
+    spelling in the environment. **It has no flag that turns scripts on** (`--ignore-scripts=false`
+    is "does not take a value", `--no-ignore-scripts` is accepted and does nothing), an
+    environment variable of `false` does **not** beat a file that says `true`, and a **project**
+    `bunfig.toml` with `ignoreScripts = false` beats the user's `bunfig.toml` and `.npmrc` but
+    **not** the environment. So the second install gets both: a `bunfig.toml` written beside
+    the manifest after the publisher's is removed (`run()`'s `given.files`; taken away again in
+    the `finally` that puts the manifest back), and the environment's every spelling of
+    `npm_config_ignore_scripts`, matched without regard to case, replaced by `false`
+    (`given.env`). Neither alone is enough, which is measured, and a real run with all three
+    channels true is the test.
+  - **yarn 1: not measured, because no Yarn 1 was available** (installing one was refused by the
+    harness, and the only yarn on the machine is Berry, which is refused anyway). What is
+    known of it is from its documentation and memory, which is the same as not knowing: it reads
+    `ignore-scripts` from `.yarnrc`, `.npmrc` and the environment, and its command line has a
+    flag to ignore scripts and, as far as is recalled, none to turn them on. So no override is
+    guessed at -- a flag Yarn 1 rejects would fail every yarn install -- and what the second
+    install does instead is **ask**: `yarn config get ignore-scripts`, run in the package's
+    directory like the install, and `true` is the answer that says it will be ignored. Then
+    the second install is **not made**, `onScripts` is not told, and the warning is that the scripts
+    were not run and why, naming what declares one. An answer that is anything else, or a yarn that
+    cannot be asked, is the install as before: no override was claimed, so there is nothing to
+    lose, and the stub test is what proves that the asking is wired in, which says nothing
+    about what a real yarn answers. **A follow-up on a machine with Yarn 1**: run the same
+    experiment, and replace the asking with an override if there is one.
+    `childEnv()` replaces rather than appends, so the first install's environment is the user's
+    untouched.
 - **The warning says how to turn it on:** `install scripts were not run, and ... Install it
   again with --allow-scripts to run it.` The flag's name and not the command's, since an app
   mounts `extensionsCommand()` under any name.
@@ -587,14 +662,16 @@ scripts it will not run are something a caller has to be told; they arrive as
   that stays inside the scratch directory passes the containment check and dangles once
   the directory is renamed (a relative one survives; Windows junctions are absolute, which
   is why it is not simply refused); an unreadable directory under `node_modules` is read as
-  empty by the containment check; the install-script scan stops at depth 12 and 20,000
-  packages without saying so; a directory called `package.json` counts as a manifest; a
+  empty by the containment check; (the install-script scan's silent cut-off is SIG-1058's, above);
+  a directory called `package.json` counts as a manifest; a
   `yarn --version` that prints more than 16 KiB loses the version.
 - **Decisions to confirm:** the return type above; peers are not installed;
   project configuration files in the package are deleted; the order of managers.
   SIG-1046's: Yarn 2 and later is refused rather than mapped to flags; a process told
   to stop passes that on to the manager's group and then stops; a yarn whose version
-  cannot be read is let through.
+  cannot be read is let through. SIG-1058's: `--allow-scripts` is refused for a git or URL
+  dependency rather than naming its `prepare` chain; a scan that was cut short still installs
+  again, and says so. SIG-1059's: Yarn 1 is asked, not overridden, and was not run.
 - **The stubs the tests run are written by `writeExecutable()`, which is one
   definition (SIG-1046).** `writeStub()` here was a copy of it, because
   `packages/cli/test/executable.ts` could not be imported from a package whose tsconfig

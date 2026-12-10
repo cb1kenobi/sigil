@@ -10551,7 +10551,11 @@ because it was not built and the extension may not load. `allowScripts: true` (t
 command's `--allow-scripts`) runs them: the package manager is run twice, the first
 time with scripts off, then `onScripts(packages)` is told which packages declare one --
 that is where the line naming them is written -- and then it installs again with scripts
-on. `progress: true` draws a spinner on stderr while it installs, when stderr is a
+on, over a `ignore-scripts` of the user's own for npm, pnpm and bun (Yarn 1 is asked, and
+the scripts are not run when it says it ignores them). `onScripts`'s second argument says,
+when the scan of the installed packages was cut short, what it did not read. A package
+whose tree holds a git or URL dependency is refused `allowScripts`: its `prepare` runs
+and cannot be named first. `progress: true` draws a spinner on stderr while it installs, when stderr is a
 terminal, and nothing otherwise. A built extension
 (`sigil build`) has no dependencies and runs nothing.
 
