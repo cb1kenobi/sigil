@@ -288,6 +288,41 @@ rules, and they differ on purpose.
   `redactUrl()` over text looks for `scheme://…@` **anywhere** in it, so a quoted or
   pasted address is covered, and is generous about what userinfo is, where
   `hasCredentials()` is exact: the first only prints, the second decides.
+  **No slashes is an authority too (SIG-1061).** The parser reads `https:user:pw@host`,
+  `https:/user@host` and `https:\user@host` as `https://user:pw@host`, so a
+  password written that way was printed in the clear by every message that echoed
+  it: the pattern needed a slash after the colon. (`parseSource()` takes the URL
+  branch only for `https://`, so these reach it as an unreadable source and are
+  refused, not fetched.) It is checked against `new URL()` for each spelling
+  rather than assumed, and the rule is the parser's. For `http`, `https`, `ws`,
+  `wss` and `ftp` any run of slashes and backslashes, none included, comes
+  before the userinfo and a backslash ends it. In `redactUrl()` whitespace ends it
+  too, so that with no slash to anchor it a userinfo cannot run across a sentence
+  (and a run of `ws: ` stays linear). Any other scheme, one letter included, has
+  an authority only after exactly `//`, and there a backslash is part of the userinfo
+  (`ssh://SECRET:P\W@host` is the user `SECRET` to the parser), so
+  `git:u@host` and `git+https:u@host` are paths and `hasCredentials()` leaves them
+  alone, while `redactUrl()` still hides one with a run of slashes of any length
+  as it did before. The slashless pattern wants the scheme to start a word, so
+  `follows: a@b` and `Windows: a@b` are prose, and a `ws:` inside a path is not
+  a scheme; that also keeps it linear on a long run of `ws:`, which was
+  quadratic without it. `file:` is not in the special list because it has no
+  userinfo (`file://u@h` does not parse), but `file://u@h` is still hidden by the
+  slashed pattern. `hasCredentials()` and `redactUrl()` agree on each spelling
+  but one, and the tests assert both: `https:user:p w@host` is a credential to the
+  parser, which percent-encodes the space, and to `hasCredentials()`, while
+  `redactUrl()` stops at the space and prints it, a spelling nobody writes given
+  up for readable prose. Left readable on purpose: `C:\Users\x` and
+  `C:foo@bar`, where a one-letter scheme is a drive and needs two slashes to be
+  read as a scheme, and `mailto:a@b.c`. Left over-redacted on purpose: an `@`
+  in a query with no path before it, `https://host?mail=a@b`, prints as
+  `https://…@b` -- a password may hold a `?` or a `#` and what is printed errs
+  towards hiding it, at the price of that host. `https://host/p?mail=a@b` is
+  `https://host/p?…` as before. Still quadratic, and not new: a very long token
+  with no colon (`'a'.repeat(100_000)` is seconds), which the unanchored scheme
+  pattern retries from each offset. `manifest.ts`'s `shownValue()` decides whether a
+  declared value is an address with its own test that wants a slash, so a
+  slashless one there is shown whole, which is a follow-up.
 - **The record keeps the redacted form, because nothing re-fetches it.** The
   record's comment says an upgrade starts from `source`, but there is no upgrade
   command: `installExtension()` takes what it is given, and `list` only prints.

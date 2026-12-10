@@ -244,6 +244,18 @@ describe('parseSource()', () => {
       }
     });
 
+    it.each([
+      'https:user:hunter2@example.com/ext.tgz',
+      'https:/user:hunter2@example.com/ext.tgz',
+      'https:\\user:hunter2@example.com/ext.tgz',
+      'http:user:hunter2@example.com/ext.tgz',
+      'wss:user:hunter2@example.com/ext.tgz',
+    ])('should not echo the credentials in a slashless address, %s', (text) => {
+      expect(new URL(text).password).toBe('hunter2');
+      expect(() => parseSource(text)).toThrow(/example\.com/);
+      expect(() => parseSource(text)).not.toThrow(/hunter2/);
+    });
+
     it('should refuse plain http, saying why', () => {
       expect(() => parseSource('http://example.com/ext.tgz')).toThrow(/only https URLs/);
     });
