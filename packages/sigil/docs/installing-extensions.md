@@ -33,12 +33,13 @@ await main({
 });
 ```
 
-That gives the app four commands:
+That gives the app five commands:
 
 ```
-mycli extensions install <source> [--name <name>] [--integrity <sri>] [--registry <url>] [--force]
+mycli extensions install <source> [--name <name>] [--integrity <sri>] [--registry <url>] [--allow-scripts] [--force]
 mycli extensions link <path> [--name <name>]
 mycli extensions list [--json]
+mycli extensions upgrade [name...]
 mycli extensions uninstall <name>
 ```
 
@@ -120,11 +121,12 @@ address and the ref you typed.
 
 `https://registry.npmjs.org`, unless something says otherwise. In this order:
 
-| Where                                                        | What it says                                                       |
-| ------------------------------------------------------------ | ------------------------------------------------------------------ |
-| `--registry <url>`, or `installExtension(..., { registry })` | The registry for the package being installed, and its dependencies |
-| `npm_config_@acme:registry`                                  | The registry for packages in the `@acme` scope                     |
-| `npm_config_registry`                                        | The registry for every other package (`NPM_CONFIG_REGISTRY` too)   |
+| Where                                                                | What it says                                                                  |
+| -------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `--registry <url>`, or `installExtension(..., { registry })`         | The registry for the package being installed, and its dependencies            |
+| `npm_config_@acme:registry`                                          | The registry for packages in the `@acme` scope                                |
+| `npm_config_registry`                                                | The registry for every other package (`NPM_CONFIG_REGISTRY` too)              |
+| `@acme:registry` and `registry` in a [`.npmrc`](#private-registries) | The same two settings, from the project's file, then yours, then a global one |
 
 So a company's private extensions can be installed by name by saying where they are:
 
@@ -145,7 +147,8 @@ bash or zsh that one is set with `env`:
 `env 'npm_config_@acme:registry=https://npm.acme.example' mycli extensions install @acme/deploy`
 
 `npm run` passes on the general `registry` of a `.npmrc` but never a scoped one, and
-`pnpm run` passes neither, so do not count on a `.npmrc` reaching an app this way.
+`pnpm run` passes neither; the install reads the `.npmrc` files itself, so it does not
+need them to.
 From code, the `registry` option needs no shell, and neither does the flag. An empty variable is the same as none.
 Whatever registry is in use is named in the errors about it, path included, so keep a
 token out of it.
@@ -163,9 +166,33 @@ instead, as npm's own `replace-registry-host` does by default; a tarball on any 
 host is fetched from there, as given. What a tarball must hash to is the registry's
 `dist.integrity` either way.
 
-`.npmrc` files are **not** read, and neither is anything that authenticates: no auth
-token is sent, so a registry that wants one answers `401` and the install says so.
-Download the package and install the file instead.
+### Private registries
+
+An npm install reads `.npmrc` files itself, since a package manager may not be installed
+to ask. In npm's order, highest first: this project's (the nearest directory at or above
+the working directory that has a `package.json`), your user file (`NPM_CONFIG_USERCONFIG`,
+else `~/.npmrc`), and a global file only when `NPM_CONFIG_GLOBALCONFIG` names one. The
+`npm_config_` variables outrank every file, and the `registry` option outranks both. Three
+settings are read: `registry`, `@scope:registry` and a token, written
+`//host/path/:_authToken=<token>`. `${NPM_TOKEN}` in a file is the variable's value, as in npm,
+so the token itself need not be in the file.
+
+A token is sent as `Authorization: Bearer` to a request whose address falls under its key
+(npm's rule: `//acme.example/npm/` covers what is under `/npm/`, and `//acme.example/` covers
+the host), and to nothing else. A mirror's tarball is asked with the mirror's token, a
+tarball on another host with that host's own, and a redirect to another host never carries
+the first host's token: the new host is asked for its own. It is never written to the
+record, printed, or put in an error. A registry that answers `401` or `403` is told by name
+which key would supply a token, or that the one that was sent was not accepted.
+
+The project's `.npmrc` is trusted as npm trusts it: one in a directory you do not control can
+name a registry and read any environment variable into a token, so an app that installs for
+somebody else's checkout should pass `cwd` for a directory it does. A `.npmrc` that blanks a
+token (`//host/:_authToken=`) blanks the user file's, as in npm.
+
+Not read yet: `_auth`, `username` with `_password`, and client certificates. Download the package
+and install the file for a registry that needs one of those. A source that is a URL is never
+sent a credential.
 
 ## What is checked
 
@@ -185,7 +212,8 @@ printed or recorded -- `list` and the install line show `https://host/x.tgz?…`
 The archive is read by a tar reader that refuses, before it writes anything, a
 symbolic link, a hard link, a device or a pipe, an absolute path, a `..`, a
 backslash, a `:` in a name, a control character, and a name Windows will not
-write (`con`, `nul`, a trailing dot). Install scripts are never run.
+write (`con`, `nul`, a trailing dot). Install scripts are never run unless
+`--allow-scripts` is passed (see Dependencies).
 
 ## Dependencies
 
@@ -201,10 +229,14 @@ extensions that need different versions of one package never meet. With none on
 `PATH` the install stops and says to install npm. If the manager fails, you see
 what it printed, and nothing is installed.
 
+While it runs, a spinner on stderr says so, **when stderr is a terminal**. Piped or
+redirected, nothing is drawn, and nothing the manager prints is shown unless it fails.
+
 Your `.npmrc` is the manager's to read, so a private registry or a token you
 already use for `npm install` works for an extension's dependencies. (The
 extension **itself**, installed by name, is fetched by sigil directly, which reads
-no `.npmrc`.)
+the registry and the token from your `.npmrc` files too: see
+[private registries](#private-registries).)
 
 Where they are fetched from is the manager's own setting, with one exception: a
 `--registry` you gave is passed to it, as `npm_config_registry` and `pnpm_config_registry`
@@ -213,18 +245,33 @@ or a `.npmrc` is not passed on, because the manager reads those itself, and a
 scope's own setting still decides that scope's dependencies. (npm and bun read
 the first and pnpm 12 the second; yarn was not measured.)
 
-**Install scripts are never run.** A dependency that needs one -- a native
-addon, say -- is installed unbuilt, and the command prints a warning on stderr
+**Install scripts are never run, unless you ask.** A dependency that needs one -- a
+native addon, say -- is installed unbuilt, and the command prints a warning on stderr
 naming (up to eight of) the packages it installed that declare a `preinstall`, `install` or `postinstall`
 script or a `binding.gyp`:
 
 ```
-warning: install scripts are never run, and this dependency declares one: sharp@0.33.5. The extension may not load.
+warning: install scripts were not run, and this dependency declares one: sharp@0.33.5. The extension may not load. Install it again with --allow-scripts to run it.
 ```
 
 The warning is a warning because a package often lists a script for a part the
-extension never loads. If it does not load, the extension has to bundle that
-dependency, or avoid it.
+extension never loads. If it does not load, install it again with `--allow-scripts`,
+or have the extension bundle that dependency, or avoid it.
+
+`--allow-scripts` is the opt-in, and it is code from packages somebody else wrote,
+run as you. So it installs in two steps: the first is the one above, with the scripts
+off, and only then does the command print one line on stderr naming every package
+whose script is about to run --
+
+```
+running install scripts (--allow-scripts): sharp@0.33.5
+```
+
+-- before it installs again with them on. There is no prompt: the flag is the consent,
+and the line is what you consented to. It is the dependencies' scripts that run, and
+not the extension's own (`prepare` in its `package.json`, say, which its publisher meant
+for their own checkout). A package none of whose dependencies declares a script is
+installed once, flag or no flag.
 
 A `.npmrc`, `.pnpmfile.cjs`, `.pnpmfile.mjs`, `.yarnrc`, `.yarnrc.yml`, `bunfig.toml` or
 `pnpm-workspace.yaml` inside the package is removed before the manager runs: it is the publisher's configuration,
@@ -251,6 +298,31 @@ record is rewritten atomically, and then the old version is removed. If it canno
 be -- on Windows, while one of its programs is running -- it is left, and swept by
 the next install of that name.
 
+## Upgrading
+
+`mycli extensions upgrade` installs the newest version of every installed extension,
+and `mycli extensions upgrade deploy tools` of the ones it names. It is an install of
+what the record says the extension came from, into the same mount; the old version is
+swept as for any upgrade. One that fails -- a registry that does not answer, a package
+that no longer installs -- is reported and left as it was, and the rest still go.
+
+| The record is                              | `upgrade`                                                                       |
+| ------------------------------------------ | ------------------------------------------------------------------------------- |
+| npm                                        | resolves the recorded spec again: `deploy@^1` stays in 1.x                      |
+| GitHub or git, a branch or a tag           | resolves the ref again, and moves to the commit it names now                    |
+| git, a full commit                         | is already that commit                                                          |
+| an https URL, or a `.tgz` file             | fetches or reads it again                                                       |
+| a URL or git address that had a query      | **skipped**: a record never keeps a query, so install it again from the address |
+| a URL or file installed with `--integrity` | **skipped**: the digest names exact bytes. Install it again with the new digest |
+| a linked directory                         | **skipped**: it is used where it is, so it is always its own latest             |
+
+A package that has renamed itself is a different extension and is refused; remove the
+old one and install the new one.
+
+An npm record does not say which registry it came from, so an upgrade asks the registry
+the environment names **now**, which is not the one `--registry` named at install. Upgrade a
+package from a private registry with the same `npm_config_registry` it was installed with.
+
 ## From code
 
 ```js
@@ -258,12 +330,14 @@ import {
   installExtension,
   linkExtension,
   uninstallExtension,
+  upgradeExtension,
 } from '@ttylabs/sigil/extensions/install';
 
 const installed = await installExtension('@acme/deploy@^1', { dir });
 // { mount: 'deploy', record: { name: '@acme/deploy', version: '1.4.0', kind: 'sigil', ... }, dir: '.../deploy/1.4.0' }
 
 await linkExtension('./my-extension', { dir, name: 'dev' });
+await upgradeExtension('deploy', { dir }); // { status: 'upgraded' | 'current' | 'skipped' }
 await uninstallExtension('deploy', { dir }); // a linked directory is never touched
 ```
 

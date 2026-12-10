@@ -1455,15 +1455,17 @@ describe('@ttylabs/cli', () => {
     });
 
     /**
-     * The `type-check` tasks that really run `tsc`: turbo lists a task for every
+     * The `type-check` tasks that have a script: turbo lists a task for every
      * workspace member and gives the ones with no `type-check` script a command of
      * `<NONEXISTENT>`, which hashes nothing and compiles nothing -- `website`,
-     * `demos` and `examples/system-monitor` today.
+     * `demos` and `examples/system-monitor` today -- and those are the only ones
+     * left out. A script that is not a plain `tsc` is kept, so that the test below
+     * can say it cannot list its files (SIG-1074) rather than not ask.
      */
     function typeChecked(): { taskId: string; directory: string; command: string }[] {
       return dryRun('type-check')
         .tasks.filter((entry) => entry.taskId.endsWith('#type-check'))
-        .filter((entry) => entry.command.includes('tsc'))
+        .filter((entry) => entry.command !== '<NONEXISTENT>')
         .map((entry) => ({
           taskId: entry.taskId,
           directory: resolve(root, '../..', entry.directory),
@@ -1471,14 +1473,105 @@ describe('@ttylabs/cli', () => {
         }));
     }
 
+    /**
+     * The tsconfig each `tsc` in a `type-check` command compiles, or what stops
+     * them being read. `tsc --noEmit` reads `tsconfig.json`; `tsc -p <file>` (or
+     * `--project`) reads that one, and each command in a `&&`, `||`, `;`, `&` or
+     * newline chain is read alone. Anything that has no file list to ask for is
+     * reported rather than skipped (SIG-1074): `tsc -b`, because `--listFilesOnly`
+     * may not be used with `--build` (measured on TypeScript 7.0.2: TS5094) and the
+     * files are the references' as well, so there is no cheap list to read; and any
+     * part of the chain that is not plain `tsc` -- another checker, a `cd`, a script
+     * that runs one -- whose program this test cannot reproduce. Flags are matched
+     * case-insensitively with one or two dashes, since `tsc` accepts `-B`, `--b`
+     * and `-project` as well. Only the first `-p` of a part is read.
+     */
+    function tscProjects(command: string): { projects: string[]; problem?: string } {
+      const projects: string[] = [];
+      for (const raw of command.split(/&&|\|\||[;&\n]/)) {
+        const part = raw.trim();
+        if (part === '') {
+          continue;
+        }
+        if (!/(?:^|[\s/])tsc(?:\s|$)/.test(part)) {
+          return { projects, problem: `${part} is not plain tsc` };
+        }
+        if (/\s--?(?:b|build)(?:\s|$)/i.test(part)) {
+          return { projects, problem: `${part} is tsc in build mode` };
+        }
+        projects.push(/\s--?(?:p|project)(?:\s+|=)(\S+)/i.exec(part)?.[1] ?? 'tsconfig.json');
+      }
+      return projects.length > 0 ? { projects } : { projects, problem: 'it runs no tsc' };
+    }
+
+    it('should say so when a type-check command has no file list to ask for', () => {
+      // a package that moved to `tsc -b` or to another checker dropped out of
+      // the check below without a word, because the filter that picked the
+      // tasks looked for `tsc` and the loop read whatever it found (SIG-1074)
+      expect(tscProjects('tsc --noEmit').problem).toBeUndefined();
+      expect(tscProjects('tsc --noEmit').projects).toStrictEqual(['tsconfig.json']);
+      expect(tscProjects('tsc --noEmit && tsc -p tsconfig.jsx.json').projects).toStrictEqual([
+        'tsconfig.json',
+        'tsconfig.jsx.json',
+      ]);
+      expect(tscProjects('tsc --project=a.json').projects).toStrictEqual(['a.json']);
+      expect(tscProjects('tsc -p a.json ; tsc --project b.json').projects).toStrictEqual([
+        'a.json',
+        'b.json',
+      ]);
+      expect(tscProjects('tsc -p a.json || tsc -P b.json').projects).toStrictEqual([
+        'a.json',
+        'b.json',
+      ]);
+      expect(tscProjects('pnpm exec tsc --noEmit').projects).toStrictEqual(['tsconfig.json']);
+      expect(tscProjects('./node_modules/.bin/tsc -b').problem).toMatch(/build mode/);
+      expect(tscProjects('pnpm exec tsc -b').problem).toMatch(/build mode/);
+      for (const spelling of ['-b', '-B', '--b', '--build', '-build', '--BUILD']) {
+        expect(tscProjects(`tsc ${spelling}`).problem, spelling).toMatch(/build mode/);
+      }
+      expect(tscProjects('tsc -b').problem).toMatch(/build mode/);
+      expect(tscProjects('tsc --build --noEmit').problem).toMatch(/build mode/);
+      expect(tscProjects('tsc --noEmit && tsc -b tsconfig.jsx.json').problem).toMatch(/build mode/);
+      expect(tscProjects('vue-tsc --noEmit').problem).toMatch(/not plain tsc/);
+      expect(tscProjects('tsc --noEmit && vue-tsc').problem).toMatch(/not plain tsc/);
+      expect(tscProjects('node scripts/check.mjs').problem).toMatch(/not plain tsc/);
+      // a second checker whose name has no `tsc` in it, and a chain that
+      // changes directory, are as unreadable as a lone one
+      for (const command of [
+        'tsc --noEmit && tsgo -b',
+        'tsc --noEmit && pnpm run type-check:jsx',
+        'tsc --noEmit && svelte-check',
+        'tsc --noEmit & node check.mjs',
+        'cd sub && tsc --noEmit',
+      ]) {
+        expect(tscProjects(command).problem, command).toMatch(/not plain tsc/);
+      }
+      expect(tscProjects('').problem).toMatch(/no tsc/);
+    });
+
+    it('should be able to list the files of every type-check script', () => {
+      // the tasks the test below reads. A `type-check` that is `tsc -b` or not
+      // `tsc` at all fails here by name, where it used to be filtered out
+      const tasks = typeChecked();
+
+      expect(tasks.length, 'no type-check task to check').toBeGreaterThan(10);
+      for (const { taskId, command } of tasks) {
+        const { problem } = tscProjects(command);
+        expect(
+          problem,
+          `${taskId} runs \`${command}\`, which this test cannot list the files of: ${problem}`
+        ).toBeUndefined();
+      }
+    });
+
     it('should let no type-check override drop a root type-check input', () => {
       // `inputs` replaces rather than extends, so a package that overrides the
       // task -- `packages/cli/turbo.json` to add the shared helpers (SIG-1062), an
       // example's to add `scripts/**` (SIG-1064) -- repeats the root's list, and a
       // root entry added later would be missing from every package that
       // overrode it. That is the drift `should let no package override drop a
-      // root build input` guards for `build`, asked here of every task that runs
-      // `tsc` and of its resolved definition, so the next override is covered
+      // root build input` guards for `build`, asked here of every task with a
+      // `type-check` script and of its resolved definition, so the next override is covered
       // without anybody remembering to list it
       const rootConfig = JSON.parse(readFileSync(resolve(root, '../../turbo.json'), 'utf-8')) as {
         tasks: { 'type-check': { inputs: string[] } };
@@ -1515,13 +1608,8 @@ describe('@ttylabs/cli', () => {
 
       for (const { taskId, directory, command } of tasks) {
         const inputs = new Set(hashed(taskId, 'type-check'));
-        // `tsc --noEmit` reads `tsconfig.json`; `tsc -p <file>` (or `--project`) reads
-        // that one. Each command in a `&&`, `||` or `;` chain is read alone
-        const configs = command
-          .split(/&&|\|\||;/)
-          .filter((part) => /\btsc\b/.test(part))
-          .map((part) => /\s(?:-p|--project)(?:\s+|=)(\S+)/.exec(part)?.[1] ?? 'tsconfig.json');
-        expect(configs.length, `${taskId}: no tsc invocation in ${command}`).toBeGreaterThan(0);
+        const { projects: configs, problem } = tscProjects(command);
+        expect(problem, `${taskId}: ${command}`).toBeUndefined();
 
         for (const project of configs) {
           const listed = spawnSync(process.execPath, [tsc, '--listFilesOnly', '-p', project], {
