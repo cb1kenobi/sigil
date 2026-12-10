@@ -1,6 +1,6 @@
 import type { ExtensionKind } from '../types.js';
 
-/** Where an extension came from, which a `list` shows and an upgrade starts from. */
+/** Where an extension came from, which a `list` shows. A URL's is as it is printed, so it is not one to fetch again. */
 export type ExtensionSource =
   /** A directory used in place. */
   | { readonly path: string; readonly type: 'link' }
@@ -12,7 +12,10 @@ export type ExtensionSource =
    * install is never unverified.
    */
   | { readonly integrity: string; readonly spec: string; readonly type: 'npm' }
-  /** An https URL. `integrity` is present only when the caller gave one to check against. */
+  /**
+   * An https URL, as it is printed: its query is `?…`, since a token in a record
+   * is one on disk. `integrity` is present only when the caller gave one to check against.
+   */
   | { readonly integrity?: string; readonly type: 'url'; readonly url: string };
 
 /**

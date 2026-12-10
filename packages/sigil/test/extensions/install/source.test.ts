@@ -96,6 +96,153 @@ describe('parseSource()', () => {
       });
     });
 
+    it('should keep a query string, which is how a signed address carries its token', () => {
+      expect(parseSource('https://example.com/a/ext.tgz?sig=abc&exp=1')).toEqual({
+        kind: 'url',
+        url: 'https://example.com/a/ext.tgz?sig=abc&exp=1',
+      });
+    });
+
+    it.each([
+      'https://user:hunter2@example.com/ext.tgz',
+      'https://hunter2@example.com/ext.tgz',
+      'https://:hunter2@example.com/ext.tgz',
+      'https://@example.com/ext.tgz?sig=hunter2',
+      'https://example.com@example.org/ext.tgz?x=hunter2',
+      'https:////user:hunter2@example.com/ext.tgz',
+      'HTTPS://user:hunter2@example.com/ext.tgz',
+    ])('should refuse a URL with credentials in it, and never print them: %s', (text) => {
+      let message = '';
+
+      try {
+        parseSource(text);
+      } catch (error) {
+        message = (error as Error).message;
+      }
+
+      expect(message).toMatch(/credentials/);
+      expect(message).not.toContain('hunter2');
+    });
+
+    it('should not take an @ in the path or the query for credentials', () => {
+      for (const text of [
+        'https://example.com/@scope/ext.tgz',
+        'https://example.com/ext.tgz?email=a@b.example',
+        'https://example.com/ext.tgz#a@b',
+      ]) {
+        expect(parseSource(text), text).toEqual({ kind: 'url', url: text });
+      }
+    });
+
+    it.each([
+      'https://\t/user:hunter2@example.com/ext.tgz',
+      'https://\n\\user:hunter2@example.com/ext.tgz',
+      'https:///\t/hunter2@example.com/ext.tgz',
+    ])(
+      'should read the authority as the URL parser does, tabs and newlines removed: %j',
+      (text) => {
+        // what the parser makes of it, so the case is not a guess
+        expect(new URL(text).password + new URL(text).username).toContain('hunter2');
+        expect(() => parseSource(text)).toThrow(/credentials/);
+        expect(() => parseSource(text)).not.toThrow(/hunter2/);
+      }
+    );
+
+    it.each([
+      ' https://user:hunter2@example.com/ext.tgz?sig=hunter2',
+      'https://user:hunter2@example.com/ext.tgz?sig=hunter2 ',
+      'https://user:hunter2@example.com/ext.tgz?sig=hunter2\n',
+      'h\tttps://user:hunter2@example.com/ext.tgz?sig=hunter2',
+      'ext.tgz?sig=hunter2 ',
+      'file://user:hunter2@example.com/ext.tgz?sig=hunter2',
+      'ext@https://user:hunter2@example.com/ext.tgz?sig=hunter2',
+      '@scope/ext@git+https://user:hunter2@example.com/ext.git',
+    ])('should not echo a secret in any refusal of what was typed: %j', (text) => {
+      let message = '';
+
+      try {
+        parseSource(text);
+      } catch (error) {
+        message = (error as Error).message;
+      }
+
+      expect(message).not.toBe('');
+      expect(message).not.toContain('hunter2');
+    });
+
+    it.each([
+      '\u0000https://user:hunter2@example.com/ext.tgz?sig=hunter2',
+      '\u0001https://user:hunter2@example.com/pkg',
+      '\u001fhttps://user:hunter2@example.com/pkg?sig=hunter2',
+      '\u0000https://user:hunter2@example.com/ext.tgz',
+      '\u0001https://user:hunter2@example.com/ext.tgz',
+    ])(
+      'should not echo a secret after a leading control character the URL parser strips: %j',
+      (text) => {
+        expect(new URL(text).password).toBe('hunter2');
+
+        let message = '';
+
+        try {
+          parseSource(text);
+        } catch (error) {
+          message = (error as Error).message;
+        }
+
+        expect(message).not.toBe('');
+        expect(message).not.toContain('hunter2');
+      }
+    );
+
+    it.each([
+      "'https://user:hunter2@example.com/pkg'",
+      '"https://user:hunter2@example.com/pkg"',
+      '<https://user:hunter2@example.com/pkg>',
+      '\u200bhttps://user:hunter2@example.com/pkg',
+      'install https://user:hunter2@example.com/pkg',
+    ])('should not echo userinfo when the URL is not the whole of what was typed: %j', (text) => {
+      let message = '';
+
+      try {
+        parseSource(text);
+      } catch (error) {
+        message = (error as Error).message;
+      }
+
+      expect(message).not.toBe('');
+      expect(message).not.toContain('hunter2');
+    });
+
+    it.each([
+      'https:// /user:hunter2@example.com/ext.tgz',
+      'https://\u0000/user:hunter2@example.com/ext.tgz',
+      'https://example.com/a b?sig=hunter2',
+    ])(
+      'should refuse an https URL with a space or control character, echoing nothing: %j',
+      (text) => {
+        let message = '';
+
+        try {
+          parseSource(text);
+        } catch (error) {
+          message = (error as Error).message;
+        }
+
+        expect(message).toMatch(/space or a control character/);
+        expect(message).not.toContain('hunter2');
+      }
+    );
+
+    it('should not echo a query or credentials in the refusal of another scheme', () => {
+      const http = () => parseSource('http://user:hunter2@example.com/ext.tgz?sig=hunter2');
+      const git = () => parseSource('git+https://user:hunter2@example.com/ext.git?sig=hunter2');
+
+      for (const read of [http, git]) {
+        expect(read).toThrow(/example\.com/);
+        expect(read).not.toThrow(/hunter2/);
+      }
+    });
+
     it('should refuse plain http, saying why', () => {
       expect(() => parseSource('http://example.com/ext.tgz')).toThrow(/only https URLs/);
     });

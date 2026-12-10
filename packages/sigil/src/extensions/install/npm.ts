@@ -5,7 +5,7 @@
 import { packumentURL } from '../../updates/registry.js';
 import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
-import { parseIntegrity, readBody, timedFetch, type Integrity } from './download.js';
+import { parseIntegrity, readBody, redactUrl, timedFetch, type Integrity } from './download.js';
 import { isExactVersion, isRange, maxSatisfying } from './range.js';
 
 /** How long the registry has to answer with a package's versions. */
@@ -86,7 +86,7 @@ export async function resolvePackage(name: string, spec: string): Promise<Resolv
     const known = Object.keys(tags).sort().map(escapeControls);
 
     throw new CLIError(
-      `No version of ${shown} matches ${spec ? `"${escapeControls(spec)}"` : 'its latest tag'}. ` +
+      `No version of ${shown} matches ${spec ? `"${escapeControls(redactUrl(spec))}"` : 'its latest tag'}. ` +
         `It has ${Object.keys(versions).length} version${Object.keys(versions).length === 1 ? '' : 's'}` +
         `${known.length ? ` and the tags ${known.join(', ')}` : ''}.`
     );
@@ -152,12 +152,15 @@ export function unreachable(url: string, error: unknown): CLIError {
   }
 
   const cause = (error as { cause?: { message?: unknown; code?: unknown } }).cause;
+  // an engine's message often quotes the address it was given
   const reason = escapeControls(
     String(cause?.message || cause?.code || (error as Error).message || error)
+      .split(url)
+      .join(redactUrl(url))
   );
 
   return new CLIError(
-    `Could not reach ${escapeControls(url)} (${reason}). Installing from a registry or a URL needs the network.`,
+    `Could not reach ${escapeControls(redactUrl(url))} (${reason}). Installing from a registry or a URL needs the network.`,
     { cause: error }
   );
 }
