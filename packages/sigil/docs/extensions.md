@@ -122,7 +122,8 @@ a tool that really is run beside its extensions is right to use a relative path.
 ### A sigil extension with a literal path is bundled
 
 `sigil build` bundles one whose path is absolute or relative beside `baseDir:
-import.meta.dirname`. The rest, and `--bin`, mount when the app runs.
+import.meta.dirname`, or whose [package name](#a-package-name) is found in `node_modules` from
+that `baseDir`. The rest, and `--bin`, mount when the app runs.
 
 A command can declare `extensions` of its own, in its module or in a command written inline in
 that module, and the build reads those too. A relative path there means the directory the
@@ -165,6 +166,14 @@ leaves out `./package.json` is still one. What the mount holds is the package's 
 directory, so what a package manager links is followed to where its own dependencies are.
 A package that is not found is skipped like any other that cannot be mounted, with the
 directory it was looked for from in the reason.
+
+**A package that is a sigil extension is [bundled](#a-sigil-extension-with-a-literal-path-is-bundled)**
+when the schema sets `baseDir: import.meta.dirname` or an absolute `baseDir`: `sigil build`
+looks for it exactly as above, from that directory, and puts its module in the app, so a
+packaged binary mounts it with no `node_modules` beside it. With no `baseDir` the name is
+looked for from the working directory of whoever runs the app, which the build cannot know,
+and it stays a mount made then. A package the build cannot find is a warning, and is left to
+the app; a package that is a Node program is run from disk, as a path to one is.
 
 ### A dependency's directory, from `import.meta.resolve()`
 

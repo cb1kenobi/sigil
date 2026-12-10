@@ -292,6 +292,7 @@ describe('what @ttylabs/sigil/extensions publishes', () => {
   it('should be the mount path, with no extension() to put in commands', () => {
     expect(Object.keys(published).toSorted()).toStrictEqual([
       'ExtensionError',
+      'extensionPackageName',
       'inspectExtension',
       'installedExtensions',
       'programKind',

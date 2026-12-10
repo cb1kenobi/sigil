@@ -276,6 +276,29 @@ export function readExtension(
 }
 
 /**
+ * Whether a declared value is a package name, and which.
+ *
+ * It is the rule `locate()` follows, asked of the same `parseSource()`: a value that is a
+ * path, a URL, a git source or a name with a version is not one, and neither is one the
+ * classifier refuses. It answers instead of throwing, for a caller that has to tell "a
+ * package to look for" from "something it does not resolve" -- `sigil build`, which finds a
+ * package when it is built and leaves every other spelling to the app when it runs. Where the
+ * package is, and what it is, is `inspectExtension()`'s answer for the same value and the
+ * same `baseDir`.
+ *
+ * @param declared - An entry of `extensions` as written.
+ * @returns The package's name, or `undefined` when the value is not one.
+ */
+export function extensionPackageName(declared: string): string | undefined {
+  try {
+    const source = parseSource(declared);
+    return source.kind === 'npm' && source.spec === '' ? source.name : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * A declared value as a message shows it: inert, and with a URL's credentials and query hidden.
  *
  * Only text with a scheme in it (`https://`, or one a path was resolved around) is read as an
