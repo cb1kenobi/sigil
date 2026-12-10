@@ -1,4 +1,5 @@
 import { installExtension } from '../../../src/extensions/install/index.js';
+import { wantsToken } from '../../../src/extensions/install/npm.js';
 import { credentialFor, readNpmrc, tokenKey } from '../../../src/extensions/install/npmrc.js';
 import { registryFor } from '../../../src/extensions/install/registry.js';
 import { CLIError } from '../../../src/util/cli-error.js';
@@ -317,6 +318,15 @@ describe('credentialFor()', () => {
     expect(credentialFor(rc, 'https://acme.test/npm/x.tgz')?.token).toBe('path');
   });
 
+  it('should pass over an empty token to a broader key, as npm does', () => {
+    const rc = npmrc(`//acme.test/:_authToken=${TOKEN}\n//acme.test/npm/:_authToken=\n`);
+
+    expect(credentialFor(rc, 'https://acme.test/npm/thing')).toEqual({
+      key: '//acme.test/',
+      token: TOKEN,
+    });
+  });
+
   it('should send nothing for a token that is still an unset ${VAR}', () => {
     const rc = readNpmrc({
       cwd: project('//acme.test/:_authToken=${NPM_TOKEN}\n'),
@@ -352,6 +362,46 @@ describe('tokenKey()', () => {
       '//acme.test/artifactory/api/npm/npm/:_authToken'
     );
     expect(tokenKey('https://acme.test:8443/npm')).toBe('//acme.test:8443/npm/:_authToken');
+  });
+});
+
+describe('wantsToken()', () => {
+  const npmrc = (text: string): ReturnType<typeof readNpmrc> =>
+    readNpmrc({ cwd: project(text), env: {}, home: tempDir('sigil-npmrc-home-') });
+
+  it("should name the host's key for a refused address outside the registry's path", () => {
+    expect(
+      wantsToken('https://acme.test/npm', 'https://acme.test/blobs/thing-1.0.0.tgz', undefined)
+    ).toContain('Set //acme.test/:_authToken=<token>');
+    expect(
+      wantsToken(
+        'https://acme.test/npm',
+        'https://acme.test/npm/thing/-/thing-1.0.0.tgz',
+        undefined
+      )
+    ).toContain('Set //acme.test/npm/:_authToken=<token>');
+    expect(wantsToken('https://acme.test/npm', 'https://cdn.test/x.tgz', undefined)).toContain(
+      'Set //cdn.test/:_authToken=<token>'
+    );
+  });
+
+  it('should say a token was sent when a broader key supplied one past an empty one', () => {
+    const rc = npmrc(`//acme.test/:_authToken=${TOKEN}\n//acme.test/npm/:_authToken=\n`);
+
+    expect(wantsToken('https://acme.test/npm', 'https://acme.test/npm/thing', rc)).toContain(
+      'It was sent the token under //acme.test/:_authToken'
+    );
+  });
+
+  it('should say an empty token is empty when nothing broader is set', () => {
+    const rc = npmrc('//acme.test/npm/:_authToken=\n');
+
+    expect(wantsToken('https://acme.test/npm', 'https://acme.test/npm/thing', rc)).toContain(
+      '//acme.test/npm/:_authToken in'
+    );
+    expect(wantsToken('https://acme.test/npm', 'https://acme.test/npm/thing', rc)).toContain(
+      'it is empty'
+    );
   });
 });
 
@@ -506,6 +556,37 @@ describe('installExtension() with a token', () => {
       ['https://acme.test/npm/thing/-/thing-1.0.0.tgz', `Bearer ${TOKEN}`],
       ['https://cdn.evil.test/blob', undefined],
     ]);
+  });
+
+  it('should explain a refusal by the host that refused, after a redirect to another', async () => {
+    const cwd = project(`registry=https://acme.test/npm\n//acme.test/npm/:_authToken=${TOKEN}\n`);
+
+    serve((url) => {
+      if (url === 'https://acme.test/npm/thing') {
+        return packument('https://acme.test/npm/thing/-/thing-1.0.0.tgz');
+      }
+
+      if (url === 'https://acme.test/npm/thing/-/thing-1.0.0.tgz') {
+        return answer('', { headers: { location: 'https://cdn.test/blob' }, status: 302 });
+      }
+
+      if (url === 'https://cdn.test/blob') {
+        // a real `fetch` reports the address it answered for
+        const refused = answer('expired', { status: 403 });
+
+        Object.defineProperty(refused, 'url', { value: url });
+
+        return refused;
+      }
+
+      return undefined;
+    });
+
+    const failed = installExtension('thing', { cwd, dir });
+
+    await expect(failed).rejects.toThrow(/answered 403. It wants a token, and none is configured/);
+    await expect(failed).rejects.toThrow(/Set \/\/cdn\.test\/:_authToken=<token>/);
+    expect(calls.at(-1)).toMatchObject({ authorization: undefined, url: 'https://cdn.test/blob' });
   });
 
   it("should give a redirect's host its own token and not the one it came from", async () => {
