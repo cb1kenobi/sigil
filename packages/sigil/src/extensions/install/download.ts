@@ -26,8 +26,12 @@ import { createHash } from 'node:crypto';
  * - `follow` follows it, and refuses an answer that ended somewhere that is not
  *   https. For an origin that redirects as a matter of course -- a GitHub
  *   release URL always does.
+ * - `manual` hands the redirect back, status and `Location` and all, for a
+ *   caller that has to decide what to send to the next address: a credential
+ *   must not follow a redirect to another origin, and what `follow` does with
+ *   one is the runtime's rule and not this module's.
  */
-export type RedirectPolicy = 'error' | 'follow';
+export type RedirectPolicy = 'error' | 'follow' | 'manual';
 
 /** What {@link timedFetch} is told. */
 export interface TimedFetchOptions {
@@ -45,29 +49,31 @@ export interface TimedFetchOptions {
  * What stands between the scheme's colon and the userinfo depends on the scheme, and it is
  * the WHATWG parser's rule rather than a guess (SIG-1061). For the special ones, which the
  * parser reads `https:user:pw@host` and `https:\user@host` as an authority for, it is any
- * run of slashes and backslashes, none included -- a backslash ends the userinfo, and the
- * scheme is not the tail of a word, so `follows: a@b` is prose. Any other scheme has one
- * after exactly `//` as a whole word, and a backslash is part of the userinfo there, as it
- * is to {@link hasCredentials}. The last is a run of slashes after a scheme of two letters
+ * run of slashes and backslashes, none included -- a backslash or whitespace ends the
+ * userinfo, and the scheme is not the tail of a word, so `follows: a@b` is prose.
+ * Whitespace because with no slash to anchor it the userinfo could otherwise run across a
+ * sentence (the parser percent-encodes a space in userinfo, so `https:user:p w@host` is
+ * the one spelling given up, and `hasCredentials()` still answers `true` for it). Any
+ * other scheme, one letter included, has one after exactly `//` as a whole word, and a
+ * backslash is part of the userinfo there, as it is to {@link hasCredentials}. The last is a run of slashes after a scheme of two letters
  * or more (`C:\` is a drive, so a single letter needs two), which is what hides the
  * userinfo of a scheme that has a run of slashes of any length, as it always did.
  *
  * Each starts at the head of a word, a maximal run of scheme characters -- that is what
  * keeps a search for one linear. A pattern that may start at any offset of a long word with
  * no colon in it scans to the end of the word from every one of them, which is quadratic
- * (SIG-1067): `'a'.repeat(100_000)` took seconds. `backslash` says whether the userinfo may
- * hold a backslash.
+ * (SIG-1067): `'a'.repeat(100_000)` took seconds. `stop` is what ends the userinfo.
  */
 const SPECIAL = '(?:https?|wss?|ftp)';
-const HEADS: readonly { readonly head: RegExp; readonly backslash: boolean }[] = [
-  { head: new RegExp(`(?<![a-z0-9+/\\\\:-])${SPECIAL}:[/\\\\]*`, 'iy'), backslash: false },
+const HEADS: readonly { readonly head: RegExp; readonly stop: 'any' | 'slash' | 'space' }[] = [
+  { head: new RegExp(`(?<![a-z0-9+/\\\\:-])${SPECIAL}:[/\\\\]*`, 'iy'), stop: 'space' },
   {
-    head: new RegExp(`(?<![a-z0-9+.-])(?!${SPECIAL}:)[a-z][a-z0-9+.-]+://`, 'iy'),
-    backslash: true,
+    head: new RegExp(`(?<![a-z0-9+.-])(?!${SPECIAL}:)[a-z][a-z0-9+.-]*://`, 'iy'),
+    stop: 'slash',
   },
   {
     head: /(?<![a-z0-9+.-])[0-9+.-]*(?:[a-z][a-z0-9+.-]+:[/\\]+|[a-z]:[/\\]{2,})/iy,
-    backslash: false,
+    stop: 'any',
   },
 ];
 
@@ -121,17 +127,18 @@ export function redactUrl(url: string): string {
  * What a pattern would say is `head[^/\\]*@`, and it is quadratic: each head in a run of
  * words with no `@` after them scans to the next slash and gives up, so `'https:a '.repeat(n)`
  * did n scans of up to n. So the heads are found by a pattern and the userinfo by this: the
- * last `@` before the next slash (or backslash, where that ends it), found once for each
+ * last `@` before the next slash (or backslash or whitespace, where that ends it), found once for each
  * stretch of text between slashes and shared by every head that reaches it.
  */
 function hideUserinfo(text: string): string {
   const last = text.lastIndexOf('@');
   // one per kind of stop: where the stretch of text ends, where it was looked at from,
   // and where its last `@` is (-1 for none)
-  const stretches = [
-    { stop: /[/\\]/g, from: -1, end: -1, at: -1 },
-    { stop: /\//g, from: -1, end: -1, at: -1 },
-  ];
+  const stretches = {
+    any: { stop: /[/\\]/g, from: -1, end: -1, at: -1 },
+    slash: { stop: /\//g, from: -1, end: -1, at: -1 },
+    space: { stop: /[/\\\s]/g, from: -1, end: -1, at: -1 },
+  };
   const find = new RegExp(HEAD_SOURCE, 'gi');
   let out = '';
   let done = 0;
@@ -141,14 +148,14 @@ function hideUserinfo(text: string): string {
     // a head that hides nothing is tried again one character on, as a pattern would
     find.lastIndex = start + 1;
 
-    for (const { head, backslash } of HEADS) {
+    for (const { head, stop } of HEADS) {
       head.lastIndex = start;
       const matched = head.exec(text);
       if (!matched) {
         continue;
       }
       const from = start + matched[0].length;
-      const stretch = stretches[backslash ? 1 : 0]!;
+      const stretch = stretches[stop];
 
       if (from < stretch.from || from > stretch.end) {
         stretch.stop.lastIndex = from;

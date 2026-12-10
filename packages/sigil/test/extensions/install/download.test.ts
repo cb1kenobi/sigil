@@ -115,6 +115,7 @@ describe('redactUrl()', () => {
   it.each([
     ['ssh://SECRET:P\\W@example.com/r', 'ssh://…@example.com/r'],
     ['foo://us\\er:SECRET@example.com/r', 'foo://…@example.com/r'],
+    ['c://SECRET\\x:pw@example.com/r', 'c://…@example.com/r'],
   ])('should hide the userinfo of %s, a backslash in it included', (url, shown) => {
     expect(decodeURIComponent(new URL(url).username + new URL(url).password)).toContain('SECRET');
     expect(hasCredentials(url)).toBe(true);
@@ -161,6 +162,9 @@ describe('redactUrl()', () => {
     ['a run of non-special schemes with no @', () => 'ssh://a\\'.repeat(100_000)],
     ['a run of words led by digits', () => 'a1'.repeat(60_000)],
     ['a long run of spaces inside', () => `x${' '.repeat(100_000)}x`],
+    // a space after each lets every one start a match, and the userinfo stops at it
+    ['a run of slashless schemes, each followed by a space', () => 'ws: '.repeat(60_000)],
+    ['a run of https: with a space after each', () => 'https: '.repeat(30_000)],
     ['a long run of controls inside', () => `x${'\u0001'.repeat(100_000)}x`],
   ])('should take no time over %s', (_, input) => {
     const text = input();
@@ -225,6 +229,12 @@ describe('redactUrl()', () => {
     const line = `${'x '.repeat(200_000)}https:user:pw@example.com/a`;
 
     expect(redactUrl(line)).toBe(`${'x '.repeat(200_000)}https:…@example.com/a`);
+  });
+
+  it('should not run the userinfo of a scheme with no slash across a space', () => {
+    expect(redactUrl('use https: or mail a@b')).toBe('use https: or mail a@b');
+    // a slash still anchors it, as it did before
+    expect(redactUrl('https://a b@example.com/x')).toBe('https://…@example.com/x');
   });
 
   it('should take the userinfo to its last @, as the URL parser does', () => {
