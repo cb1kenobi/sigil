@@ -10236,9 +10236,10 @@ completion spec reaches` is the differential that keeps them from drifting about
 the one they agree on.
 
 It **imports every command module**, because an option and an argument live only
-inside the module that declares them. That is the same cost generating a
-completion script pays, for the same reason, and it is why this is a subpath
-nothing in the runtime imports: an app pays for it only by asking.
+inside the module that declares them -- except a mounted sigil extension's, which
+is left out and never imported unless you pass `{ extensions: true }`. That is the
+same cost generating a completion script pays, for the same reason, and it is why
+this is a subpath nothing in the runtime imports: an app pays for it only by asking.
 
 What it records is what the app declared. `help`, `completion`, `schema`,
 `--help` and `--version` are `parse()`'s own additions, so a surface built from a schema does
