@@ -10381,7 +10381,7 @@ import {
 
 installedExtensions('/path/to/installed'); // { greeter: { path, desc? }, ... }, for `extensions`
 skippedExtensions(state); // what a command left out, and why
-inspectExtension('./tools/greeter'); // { kind: 'sigil', module, name, desc, path }
+inspectExtension('./tools/greeter'); // { kind: 'sigil', module, shared?, peer?, name, desc, path }
 programKind('./scripts/lint.mjs'); // 'node'; 'executable', or undefined for a .cmd or .bat
 ```
 
@@ -10526,6 +10526,8 @@ directory of that shape is written `./owner/repo`. Plain `http://` and an alias
 (`name@npm:other`) are refused. An npm name is looked up in `registry` when
 given, else `npm_config_@scope:registry`, else `npm_config_registry`, else
 `https://registry.npmjs.org`; `.npmrc` files and auth tokens are not read.
+`isRange(range)` and `satisfies(version, range)` are the semver subset a spec is read
+with, exported for asking a version against a range.
 
 **From git.** `github:` is GitHub's tarball and needs no `git`; every other address is fetched with `git`, never allowed to ask a question. The record's `version` is the full commit. A repository is installed **as committed** (nothing is built or run; its `dependencies` are installed as for any package), credentials in an address and `integrity` are refused, and a private repository goes over `git+https://` or `git+ssh://`. See [installing extensions](./docs/installing-extensions.md).
 
