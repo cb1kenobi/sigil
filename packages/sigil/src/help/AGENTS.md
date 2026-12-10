@@ -513,6 +513,15 @@ the entry it belongs to.
   prints the same sentence, and two spellings of one sentence is how a page and a screen disagree; the
   page calls it through `inEnglish()`. A named-only command is unchanged.
 
+  **A `help` hook's section does not put `[options]` on a passthrough command's usage line
+  (SIG-1054).** The page cannot see a hook and printed none while help counted a contributed
+  section's options, so the two disagreed about the same line. The section is still printed -- it is
+  the command's own words -- and what the line promises is decided by `usageTakesOptions()`,
+  exported from this module and called by both: own options always count, and what a command
+  inherits or a hook contributes counts only for a command that does not claim the rest of argv.
+  A passthrough command cannot declare options of its own (that is refused), so in practice the
+  line carries none. Covered by `helping` in `test/parser/passthrough.test.ts`.
+
   **The limit: the two sides ask `default` at different moments (found by review).** Help reads the
   flag on the loaded command and the page reads what the registry said before the load. They agree
   for a command written `default: true` where it is declared, which is the case this is for. They can

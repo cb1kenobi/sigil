@@ -12,7 +12,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
  * Which registry an npm install asks (SIG-1005): the `registry` option, then
- * `npm_config_@scope:registry`, then `npm_config_registry`, then npm's own.
+ * `npm_config_@scope:registry`, then `npm_config_registry`, then npm's own. The
+ * `.npmrc` half of it is in `npmrc.test.ts`.
  */
 
 describe('registryFor()', () => {
@@ -392,12 +393,12 @@ describe('installExtension() against another registry', () => {
     );
   });
 
-  it('should say that credentials are not read when the registry wants them', async () => {
+  it('should say which .npmrc key supplies a token when the registry wants one', async () => {
     vi.stubEnv('npm_config_registry', 'https://acme.test/npm');
     serve('https://acme.test/npm', 'thing', { status: 401 });
 
     await expect(installExtension('thing', { dir })).rejects.toThrow(
-      /answered 401 for thing\. It wants credentials, and an install does not read them/
+      /answered 401 for thing\. It wants a token, and none is configured for it\. Set \/\/acme\.test\/npm\/:_authToken=<token> in this project's \.npmrc/
     );
   });
 
@@ -406,7 +407,7 @@ describe('installExtension() against another registry', () => {
     serve('https://acme.test/npm', 'thing', { status: 403 });
 
     await expect(installExtension('thing', { dir })).rejects.toThrow(
-      /answered 403 for thing\. It wants credentials/
+      /answered 403 for thing\. It wants a token/
     );
 
     vi.stubGlobal('fetch', async () => answer('<html>sign in</html>'));

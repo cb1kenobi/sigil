@@ -3505,15 +3505,17 @@ renderHelp(state, { width: 100 }); // renders a context chain directly
 `HelpOptions` takes `ansi`, `gap`, `indent`, `maxLabel`, `name`, `sections`,
 and `width`.
 
-Three of help's own rules are published for anything else that lists a command:
+Four of help's own rules are published for anything else that lists a command:
 `formatValue(value)` is how a default or a choice reads in help -- a string as it
 stands unless that would show nothing or hide where it ends, anything else as
 JSON, and what JSON cannot write as itself -- and `listedSpellings(opt)` is the
 spellings a row shows, short before long, leaving off the positive spelling a
 negated flag also answers to. `defaultPassthroughNote()` is the one sentence a
 `default` command that claims argv owes its reader, that the app's options still apply
-when it runs without being named. The toolchain's markdown reference prints with all
-three, so a page and a help screen cannot come to disagree about the words.
+when it runs without being named, and `usageTakesOptions({ contributed, inherited, own,
+passthrough })` is whether a usage line says `[options]`: a command that claims argv promises
+none it inherits or a hook contributes. The toolchain's markdown reference prints with all
+of them, so a page and a help screen cannot come to disagree about the words or the line.
 
 ### `sigil/error-handler`
 
@@ -10514,6 +10516,7 @@ import {
   installExtension,
   linkExtension,
   uninstallExtension,
+  upgradeExtension,
 } from '@ttylabs/sigil/extensions/install';
 import { data } from '@ttylabs/sigil/paths';
 
@@ -10526,9 +10529,10 @@ await installExtension('https://example.com/deploy.tgz', { dir, integrity: 'sha5
 await installExtension('github:acme/deploy#v1.4.0', { dir }); // a git repository: GitHub's tarball, no git needed
 await installExtension('git+ssh://git@git.example.com/acme/deploy.git', { dir }); // fetched with git
 await linkExtension('./my-extension', { dir }); // a directory, used where it is
+await upgradeExtension('deploy', { dir }); // { status: 'upgraded' | 'current' | 'skipped', ... }
 await uninstallExtension('deploy', { dir });
 
-// `mycli extensions install | uninstall | list | link`, mounted explicitly, and
+// `mycli extensions install | uninstall | list | link | upgrade`, mounted explicitly, and
 // what is installed mounted beside them
 await main({
   schema: {
@@ -10552,13 +10556,15 @@ begin `npm:`. A bare `foo` is an npm name and never a relative directory --
 directory of that shape is written `./owner/repo`. Plain `http://` and an alias
 (`name@npm:other`) are refused. An npm name is looked up in `registry` when
 given, else `npm_config_@scope:registry`, else `npm_config_registry`, else
-`https://registry.npmjs.org`; `.npmrc` files and auth tokens are not read.
+`https://registry.npmjs.org`. The project's, the user's and (when `NPM_CONFIG_GLOBALCONFIG` names one) the global `.npmrc` are read too, for `registry`, `@scope:registry` and `//host/path/:_authToken`, with the environment above them; a token is sent as a bearer header to the address its key covers and never recorded, printed or forwarded across a redirect. See [installing extensions](./docs/installing-extensions.md#private-registries).
 `isRange(range)` and `satisfies(version, range)` are the semver subset a spec is read
 with, exported for asking a version against a range.
 
 **The flags.** `extensions install <source>` takes `--force`, `--integrity <sri>` and `--name <name>`, which are those options, and `--registry <url>`, which is `registry`: an https URL with no credentials or query, and it outranks `npm_config_registry` and a scope's `npm_config_@scope:registry`. It is also what the package manager is told to install the extension's **dependencies** from -- as `npm_config_registry` and `pnpm_config_registry` in its environment, whatever the source of the package, when it has dependencies to install -- and only when one was given: without it the manager reads its own configuration, which is how a registry from `npm_config_registry` or a `.npmrc` reaches it. A scope's own registry setting still decides that scope's dependencies where the manager reads one (npm does, from the environment).
 
 **From git.** `github:` is GitHub's tarball and needs no `git`; every other address is fetched with `git`, never allowed to ask a question. The record's `version` is the full commit. A repository is installed **as committed** (nothing is built or run; its `dependencies` are installed as for any package), credentials in an address and `integrity` are refused, and a private repository is read with `GITHUB_TOKEN` (or `GH_TOKEN`) for `github:`, sent to `api.github.com` only and never recorded or shown, or goes over `git+https://` or `git+ssh://`. See [installing extensions](./docs/installing-extensions.md).
+
+**Upgrading.** `upgradeExtension(mount, { dir })` -- `mycli extensions upgrade [names...]`, every installed extension when none is named -- installs the newest version the record's source has, in the same mount. An npm record resolves its spec again (`foo@^1` stays in 1.x), and a file, a URL and a git repository are fetched again, a branch or tag moving to the commit it names now. A record cannot be fetched again where it did not keep the address: a URL or git address whose query was redacted, a URL or file installed with an `integrity`, and a linked directory come back as `{ status: 'skipped', reason }`, and the command prints the reason. An npm record does not say which registry it came from, so an upgrade asks the registry the environment names now. An upgrade that fails leaves the installed version in place.
 
 **Verified.** An npm install is checked against the registry's `dist.integrity`
 every time. An https URL is checked when `integrity` is given, and otherwise is
@@ -10569,7 +10575,7 @@ the archive is read.
 **The archive.** It is read by a tar reader of the package's own, which refuses a
 symbolic link, a hard link, a device, an absolute path, a `..`, a backslash, a
 `:` in a name and a name Windows will not write, **before** anything is written
-to disk. Install scripts are never run.
+to disk. Install scripts are never run unless `allowScripts` is set.
 
 **Dependencies.** A package whose `dependencies` are not already inside it has
 them installed by a package manager found on `PATH` -- npm, then pnpm, bun,
@@ -10578,7 +10584,12 @@ and with install scripts off, so each extension keeps a `node_modules` of its
 own. None on `PATH` is an error that names npm. Your `.npmrc` and registry
 settings are the manager's to read, except a `--registry` you gave. A dependency it installed that declares an install script
 or a `binding.gyp` is named in `warnings` on what `installExtension()` returns,
-because it was not built and the extension may not load. A built extension
+because it was not built and the extension may not load. `allowScripts: true` (the
+command's `--allow-scripts`) runs them: the package manager is run twice, the first
+time with scripts off, then `onScripts(packages)` is told which packages declare one --
+that is where the line naming them is written -- and then it installs again with scripts
+on. `progress: true` draws a spinner on stderr while it installs, when stderr is a
+terminal, and nothing otherwise. A built extension
 (`sigil build`) has no dependencies and runs nothing.
 
 **On disk**, under `dir`: `<mount>/extension.json` is the record and
