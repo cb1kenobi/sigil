@@ -19,6 +19,7 @@ export {
   matches,
   parseIntegrity,
   readBody,
+  redactUrl,
   timedFetch,
 } from './download.js';
 export type {

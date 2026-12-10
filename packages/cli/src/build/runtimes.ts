@@ -61,7 +61,7 @@ import {
 } from './compile.ts';
 import { renameWithRetrySync } from '@ttylabs/sigil/config';
 import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
-import { digestOf, parseIntegrity, timedFetch } from '@ttylabs/sigil/extensions/install';
+import { digestOf, parseIntegrity, redactUrl, timedFetch } from '@ttylabs/sigil/extensions/install';
 import { cache, isInside } from '@ttylabs/sigil/paths';
 import { isFreshStamp } from '@ttylabs/sigil/updates';
 import { whichSync } from '@ttylabs/sigil/which';
@@ -664,7 +664,7 @@ async function fetchJson(url: string): Promise<unknown> {
   const response = await timedFetch(url, { redirect: 'follow', timeout: LIST_TIMEOUT });
 
   if (!response.ok) {
-    throw new CLIError(`${url} answered ${response.status}`);
+    throw new CLIError(`${redactUrl(url)} answered ${response.status}`);
   }
 
   return response.json();
@@ -885,7 +885,7 @@ async function download(runtime: Runtime, version: string, target?: Target): Pro
     const actual = digestOf(bytes, expected.algorithm);
     if (actual !== expected.hex) {
       throw new CLIError(
-        `Refusing ${runtime} ${version}: ${basename(url)} does not match the ${expected.algorithm} digest ${expected.source} publishes for it.\n  expected ${expected.algorithm}:${expected.hex}\n  got      ${expected.algorithm}:${actual}\n  Nothing was extracted or run, and nothing was cached. Try again; if this repeats, something between here and the origin is serving a different file.`
+        `Refusing ${runtime} ${version}: ${basename(redactUrl(url))} does not match the ${expected.algorithm} digest ${redactUrl(expected.source)} publishes for it.\n  expected ${expected.algorithm}:${expected.hex}\n  got      ${expected.algorithm}:${actual}\n  Nothing was extracted or run, and nothing was cached. Try again; if this repeats, something between here and the origin is serving a different file.`
       );
     }
 
@@ -1020,7 +1020,7 @@ async function get(
 
   if (!response.ok) {
     throw new CLIError(
-      `Could not download ${runtime} ${version}: ${url} answered ${response.status}.\n  Check the version exists, and pin one that does with --runtime ${runtime}@<version>. "sigil package" at a terminal, with neither --runtime nor "package.runtime" in sigil.json, offers the newest of each line.`
+      `Could not download ${runtime} ${version}: ${redactUrl(url)} answered ${response.status}.\n  Check the version exists, and pin one that does with --runtime ${runtime}@<version>. "sigil package" at a terminal, with neither --runtime nor "package.runtime" in sigil.json, offers the newest of each line.`
     );
   }
 
@@ -1043,7 +1043,7 @@ async function get(
     return JSON.parse(body as string) as unknown;
   } catch {
     throw new CLIError(
-      `Could not download ${runtime} ${version}: ${url} did not answer with JSON, so there is nothing to check the download against. Something between here and the origin may be answering in its place, such as a sign-in page.\n  Nothing was downloaded, extracted or run.`
+      `Could not download ${runtime} ${version}: ${redactUrl(url)} did not answer with JSON, so there is nothing to check the download against. Something between here and the origin may be answering in its place, such as a sign-in page.\n  Nothing was downloaded, extracted or run.`
     );
   }
 }
@@ -1095,13 +1095,13 @@ function failed(
   // to contain the word is not a redirect
   if (why?.message === 'unexpected redirect') {
     return new CLIError(
-      `Refusing ${runtime} ${version}: ${url} answered with a redirect, which is not followed -- these origins serve these files directly, so a redirect means something between here and them is answering instead.\n  Nothing was downloaded, extracted or run.`,
+      `Refusing ${runtime} ${version}: ${redactUrl(url)} answered with a redirect, which is not followed -- these origins serve these files directly, so a redirect means something between here and them is answering instead.\n  Nothing was downloaded, extracted or run.`,
       { cause: error }
     );
   }
 
   return new CLIError(
-    `Could not download ${runtime} ${version}: ${url} ${what} (${reason}).\n  A runtime is verified against its origin when it is fetched, so a fetch needs the network; one already cached and verified does not. Check the connection and try again.`,
+    `Could not download ${runtime} ${version}: ${redactUrl(url)} ${what} (${reason}).\n  A runtime is verified against its origin when it is fetched, so a fetch needs the network; one already cached and verified does not. Check the connection and try again.`,
     { cause: error }
   );
 }
@@ -1147,7 +1147,7 @@ async function originDigest(runtime: Runtime, version: string, url: string): Pro
 
     if (found.size !== 1) {
       throw new CLIError(
-        `Refusing ${runtime} ${version}: ${sums} ${found.size ? `lists ${file} with ${found.size} different digests` : `has no line for ${file}`}, so there is nothing to check the download against.\n  Nothing was downloaded, extracted or run.`
+        `Refusing ${runtime} ${version}: ${redactUrl(sums)} ${found.size ? `lists ${file} with ${found.size} different digests` : `has no line for ${file}`}, so there is nothing to check the download against.\n  Nothing was downloaded, extracted or run.`
       );
     }
 
@@ -1166,7 +1166,7 @@ async function originDigest(runtime: Runtime, version: string, url: string): Pro
 
   if (!digest) {
     throw new CLIError(
-      `Refusing ${runtime} ${version}: ${doc} publishes no sha512 integrity for ${file}, so there is nothing to check the download against.\n  Nothing was downloaded, extracted or run.`
+      `Refusing ${runtime} ${version}: ${redactUrl(doc)} publishes no sha512 integrity for ${file}, so there is nothing to check the download against.\n  Nothing was downloaded, extracted or run.`
     );
   }
 
