@@ -2148,7 +2148,11 @@ describe('the real bun', () => {
     });
   }
 
-  it.skipIf(bun === undefined || whichSync('git') === undefined)(
+  // on CI a missing bun or git fails rather than skips, as `bunPty()` does for the pty tests
+  // (SIG-865): a gate that only skips is how this went quiet before
+  const realGit = whichSync('git');
+
+  it.skipIf((bun === undefined || realGit === undefined) && process.env.CI === undefined)(
     'should stop a real bun that takes too long, and the git it started, and say so',
     async () => {
       // a real manager, a program of its own that is started with no shell: on Windows that
@@ -2157,10 +2161,13 @@ describe('the real bun', () => {
       // answers, so bun starts `git clone` and waits on it for ever, which is a tree of
       // three real programs. It is a copy of bun in the box, so that a path says which
       // process is this test's and no other bun on the machine is looked at
+      expect(bun, 'no bun on PATH').toBeDefined();
+      expect(realGit, 'no git on PATH').toBeDefined();
+
       const bin = join(box, 'bin-bun');
       const exe = join(bin, process.platform === 'win32' ? 'bun.exe' : 'bun');
       const sockets = new Set<Socket>();
-      let tree: Promise<number[]> | undefined;
+      let tree: Promise<{ command: string; pid: number }[]> | undefined;
       const server: Server = createServer((socket) => {
         sockets.add(socket);
         socket.on('error', () => undefined);
@@ -2174,24 +2181,35 @@ describe('the real bun', () => {
             const top = all.find((one) =>
               spellings.some((path) => one.command.toLowerCase().startsWith(path))
             );
-            const found: number[] = top === undefined ? [] : [top.pid];
+            const found = top === undefined ? [] : [top];
 
             for (let at = 0; at < found.length; at++) {
-              found.push(...all.filter((one) => one.ppid === found[at]).map((one) => one.pid));
+              found.push(...all.filter((one) => one.ppid === found[at]!.pid));
             }
 
-            return found;
+            return found.map(({ command, pid }) => ({ command, pid }));
           });
+          // awaited after the install, which is later than a failure here would be reported
+          tree.catch(() => undefined);
         });
       });
 
       mkdirSync(bin);
-      copyFileSync(bun!, exe);
+      copyFileSync(bun!, exe, constants.COPYFILE_FICLONE);
       await new Promise<void>((listening) => server.listen(0, '127.0.0.1', listening));
 
       try {
         const { port } = server.address() as { port: number };
-        const git = dirname(whichSync('git')!);
+        let git = dirname(realGit!);
+
+        if (process.platform !== 'win32') {
+          // git's own directory may hold an npm or a pnpm, which are asked for first, so
+          // what is on `PATH` is a launcher in a directory of this test's own. Windows' is
+          // `Git\cmd`, which holds git and nothing else
+          git = join(box, 'bin-git');
+          mkdirSync(git);
+          writeExecutable(join(git, 'git'), `#!/bin/sh\nexec "${realGit}" "$@"\n`);
+        }
 
         // bun and the git it runs, and nothing else: a `PATH` of the real one would find npm
         onPath(bin, git);
@@ -2204,7 +2222,7 @@ describe('the real bun', () => {
 
         // a Windows runner starts bun, then git, then reads the process table with
         // PowerShell, and the tree has to be read before the stop
-        const timeout = process.platform === 'win32' ? 20_000 : 8000;
+        const timeout = process.platform === 'win32' ? 30_000 : 8000;
         const started = Date.now();
 
         await expect(installDependencies(join(box, 'slow'), manifest, { timeout })).rejects.toThrow(
@@ -2219,11 +2237,19 @@ describe('the real bun', () => {
         expect(tree, 'git was never asked for the repository').toBeDefined();
 
         const found = await tree!;
+        const said = found.map((one) => `${one.pid} ${one.command}`).join('\n');
 
-        expect(found.length, `bun and the git it started: ${found.join(', ')}`).toBeGreaterThan(1);
+        expect(found[0]?.pid, `bun was not in the process table: ${said}`).toBeDefined();
+        expect(
+          found.slice(1).some((one) => /git/i.test(one.command)),
+          `git was not under bun when the request came:\n${said}`
+        ).toBe(true);
 
-        for (const pid of found) {
-          await expectGone(pid, pid === found[0] ? 'bun' : 'a process bun started');
+        for (const one of found) {
+          await expectGone(
+            one.pid,
+            `${one === found[0] ? 'bun' : 'a process bun started'}: ${one.command}`
+          );
         }
       } finally {
         for (const socket of sockets) {

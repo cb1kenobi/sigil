@@ -529,20 +529,26 @@ scripts it will not run are something a caller has to be told; they arrive as
     `detached`, which fails both timeout cases; the Windows half is proven only by the
     Windows jobs' log.
     **The real one is `should stop a real bun that takes too long, and the git it started, and
-    say so`**, on every job that has `bun` and `git` (all nine; `bun-version` is the workflow's,
-    which is the pin). It copies `bun` into the scratch directory, so that a path says which
-    process is this test's, and puts `PATH` on that and `git`'s directory only, so no other
-    manager is found. Its one dependency is `git+http://127.0.0.1:<port>/left.git`, on a socket
-    that accepts and never answers: bun starts `git clone`, which starts `git remote-http`, a tree
-    of three real programs waiting on nothing. The tree is read from the process table when the
-    server sees the request (`ps -axo` off Windows, `Get-CimInstance Win32_Process` through
-    PowerShell on it, since `tasklist` has no parent), because after the timeout it is gone and
-    would prove nothing; every pid in it must then be gone, and the message must not say something
-    "did not end". Sabotaged on POSIX by dropping `detached`: bun's `git` outlives it and the test
-    fails on that pid. **Limits:** the timeout is 8 s off Windows and 20 s on it, sized so that
-    the request has arrived and the table has been read first -- a runner too slow for that fails
-    on "git was never asked for the repository" rather than passing; it is one manager, one
-    version, and `git` is the one child it was shown to start.
+    say so`**, on every job (`bun-version` is the workflow's, which is the pin; a job with no
+    `bun` or no `git` fails it on CI rather than skipping it, as `bunPty()` does for the pty
+    tests). It copies `bun` into the scratch directory, so that a path says which process is
+    this test's, and puts `PATH` on that and a `git` launcher in a directory of its own (git's
+    own may hold an `npm`, which is asked for first; Windows' `Git\cmd` holds only git), so no
+    other manager is found. Its one dependency is `git+http://127.0.0.1:<port>/left.git`, on a
+    socket that accepts and never answers: bun starts `git clone`, which starts
+    `git remote-http`, so there is bun and at least that git, waiting on nothing. The tree is read
+    from the process table when the server sees the request (`ps -axo` off Windows,
+    `Get-CimInstance Win32_Process` through PowerShell on it, since `tasklist` has no parent),
+    because after the timeout it is gone and would prove nothing; a git has to be in it, every pid
+    in it must then be gone, and the message must not say something "did not end". Sabotaged on
+    POSIX by dropping `detached`: bun's `git` outlives it and the test fails on that pid
+    (measured). **Limits:** the timeout is 8 s off Windows and 30 s on it, sized so that the
+    request has arrived and the table has been read first -- a runner too slow for that fails
+    ("bun was not in the process table", "git was not under bun") rather than passing. What
+    Windows shows is that the tree is gone and the message is right, **not that `/T` was
+    necessary**: libuv may put a child in a job object that ends with its parent, so killing bun
+    alone could end git too, and only the POSIX sabotage proves the tree kill is what does it. It
+    is one manager, one version, and `git` is the one child it was shown to start.
   - **A manager has no controlling terminal, and a git dependency's ssh passphrase cannot
     be typed.** Measured on macOS (Darwin 27, node 24) under a pty from `Bun.spawn({
     terminal })`: a child in the host's session opens `/dev/tty`; a child spawned
