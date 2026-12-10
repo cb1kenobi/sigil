@@ -3259,7 +3259,7 @@ U+200F, U+202A to U+202E, U+2066 to U+2069), the zero-width space and the no-bre
 marks (U+200B, U+2060, U+FEFF), the invisible operators (U+2061 to U+2064), the deprecated
 format controls (U+206A to U+206F) and the unassigned U+2065, the soft hyphen (U+00AD), the Hangul
 fillers U+3164 and U+FFA0, the interlinear annotation characters (U+FFF9 to U+FFFB) and the unassigned U+FFF0 to U+FFF8,
-the Khmer inherent vowels (U+17B4, U+17B5), the musical beams, ties and slurs (U+1D173 to U+1D17A),
+the Khmer inherent vowels (U+17B4, U+17B5), the musical beams, ties, slurs and phrases (U+1D173 to U+1D17A),
 and the tag block (U+E0000 to U+E007F) with the unassigned code points around it (U+E0080 to
 U+E00FF, U+E01F0 to U+E0FFF). The tag characters are left where they spell the England,
 Scotland or Wales flag (a black flag, the tag letters `gbeng`, `gbsct` or `gbwls` and the cancel

@@ -262,7 +262,8 @@ describe('the rarer invisible characters (SIG-901)', () => {
     // made-up subdivision passed and so did six hidden letters
     const tagged = (body: string) =>
       of(0x1f3f4, ...[...body].map((c) => 0xe0000 + c.charCodeAt(0)), 0xe007f);
-    for (const body of ['gbxyz', 'usca', 'gbeng1', 'gben', 'gbengg', 'hello', 'gbwlz']) {
+    // gbent has each letter some flag has in that place and is no flag
+    for (const body of ['gbxyz', 'usca', 'gbeng1', 'gben', 'gbengg', 'hello', 'gbwlz', 'gbent']) {
       const flag = tagged(body);
       expect(printable(flag), body).toBe(of(0x1f3f4) + MARK.repeat(2 * (body.length + 1)));
       expect(printable(flag), body).toHaveLength(flag.length);
@@ -295,6 +296,10 @@ describe('the rarer invisible characters (SIG-901)', () => {
     }
     // a Khmer inherent vowel is a mark, and it is shown on a consonant too
     expect(printable(of(0x1780, 0x17b4))).toBe(of(0x1780) + MARK);
+    // and the cluster pass runs on the original text: a marked character's
+    // replacement is a symbol, which would read as a base for a joiner after it
+    expect(printable(of(0x17b4, 0x034f))).toBe(MARK + MARK);
+    expect(printable(of(0xe0080, 0x034f))).toBe(MARK.repeat(2) + MARK);
   });
 
   it('should leave what a script needs: braille blanks, the shorthand controls, the variation selectors supplement (SIG-1050)', () => {

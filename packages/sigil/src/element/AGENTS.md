@@ -415,18 +415,20 @@ the entry it belongs to.
   character that draws as nothing on its own is marked unless a script is spelled
   with it, and each of the three questions it left is answered by it.
 
-  | characters                                                          | decision                                                                  |
-  | ------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-  | U+FFF0 to U+FFF8                                                    | marked: unassigned, below the annotation characters, which are marked     |
-  | U+E0000, U+E0002 to U+E001F, U+E0080 to U+E00FF, U+E01F0 to U+E0FFF | marked: unassigned, in the tag block and either side of the selectors     |
-  | U+1D173 to U+1D17A                                                  | marked: the musical beams, ties and slurs, which only notation uses       |
-  | U+17B4, U+17B5                                                      | marked: the Khmer inherent vowels, which Unicode discourages              |
-  | U+1BCA0 to U+1BCA3                                                  | **left**: a Duployan word is spelled with them, which makes them a joiner |
-  | U+2800                                                              | **left**: a cell of braille art                                           |
-  | U+E0100 to U+E01EF                                                  | left: the variation selectors supplement, as the others are               |
+  | characters                                                          | decision                                                                     |
+  | ------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+  | U+FFF0 to U+FFF8                                                    | marked: unassigned, below the annotation characters, which are marked        |
+  | U+E0000, U+E0002 to U+E001F, U+E0080 to U+E00FF, U+E01F0 to U+E0FFF | marked: unassigned, in the tag block and either side of the selectors        |
+  | U+1D173 to U+1D17A                                                  | marked: the musical beams, ties, slurs and phrases, which only notation uses |
+  | U+17B4, U+17B5                                                      | marked: the Khmer inherent vowels, which Unicode discourages                 |
+  | U+1BCA0 to U+1BCA3                                                  | **left**: a Duployan word is spelled with them, which makes them a joiner    |
+  | U+2800                                                              | **left**: a cell of braille art                                              |
+  | U+E0100 to U+E01EF                                                  | left: the variation selectors supplement, as the others are                  |
 
-  The unassigned ones are marked for the reason U+2065 is, that a character
-  nothing assigns draws as nothing and a name has no use for it. The range goes
+  The unassigned ones are marked for the reason U+2065 is: they are unassigned
+  **and** default-ignorable, so they draw as nothing and a name has no use for them
+  (an unassigned character that is not default-ignorable, U+0378, is drawn and is
+  not marked). The range goes
   past the ticket's list, which stopped at U+E001F, to U+E0080 and up: the
   ticket's list was the part of the default-ignorable set that SIG-901 had
   named, and leaving the rest of the same unassigned block would be a rule with a
@@ -435,10 +437,15 @@ the entry it belongs to.
   invisible operators' reasoning, that only one trade uses them and a terminal draws
   none of the beam. **The shorthand controls are left** on U+180E's: a letter overlap
   is spelled into a Duployan word, so it is the shape of the case the list exists to
-  protect and no name needs one to look different.
+  protect and no name needs one to look different. What is kept is the string:
+  the canvas stores no cell for a zero-width cluster, so the controls are not
+  drawn by a terminal here either way, and `text(printable(s))` draws a Duployan
+  word without them, as it did before this entry. The controls stay in the name so
+  that it is the name on disk.
 
-  **U+2800 is left, and that is the one place this part parts company with
-  `escapeControls()`**, which does escape it. That function echoes a value, which is
+  **U+2800 is left, and that parts company with `escapeControls()`**, which escapes
+  it (it also escapes U+1BCA0 and the variation selectors supplement, which are left
+  too, for the same reason: it echoes a value and this one previews a name or a file). That function echoes a value, which is
   not art, and the blank pattern is a lookalike for a space there. Here a file's
   contents go through `printable()`, and a file of braille art written elsewhere
   holds U+2800 for every empty cell, so marking it would turn each into `�`. (Sigil's
@@ -459,9 +466,10 @@ the entry it belongs to.
   Emoji 5.0, so the list costs a constant of three alternatives and closes the hole
   the shape check left: a body of the right length and any letters, so `gbxyz`
   passed, and so did up to six letters of hidden text. What it costs is a valid
-  tag sequence that no font draws, such as `usca` for California, being marked;
-  that is the right answer for a sequence that draws as a black flag with nothing
-  after it. A subdivision the data adds later is an edit to `FLAG` and to the test,
+  tag sequence that is valid but not in the emoji set (RGI), such as `usca` for
+  California, being marked; a terminal draws the emoji set, and the rest as a
+  black flag with nothing after it. This is a policy about the emoji data and
+  not a check of what a font can draw. A subdivision the data adds later is an edit to `FLAG` and to the test,
   and `printable.test.ts` names one that is not on the list for each of the
   length, the shape and the letters.
 

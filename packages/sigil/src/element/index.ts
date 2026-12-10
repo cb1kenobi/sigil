@@ -1796,7 +1796,7 @@ const INVISIBLE =
  * - U+E0080 to U+E00FF and U+E01F0 to U+E0FFF, the unassigned default-ignorable
  *   code points on either side of the variation selectors supplement, which is
  *   U+E0100 to U+E01EF and is left, as the others are (SIG-1050);
- * - the musical format controls U+1D173 to U+1D17A, the beams, ties and slurs,
+ * - the musical format controls U+1D173 to U+1D17A, the beams, ties, slurs and phrases,
  *   which only notation uses and which a terminal draws as nothing (SIG-1050).
  *   The shorthand format controls U+1BCA0 to U+1BCA3 are left: a Duployan word is
  *   spelled with them, which makes them a joiner and not a lookalike.
