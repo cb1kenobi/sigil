@@ -55,7 +55,7 @@ function mountExtensions(): string {
     JSON.stringify({
       description: 'Deploy things',
       name: '@acme/deploy',
-      sigil: { extension: './extension.mjs' },
+      sigil: { extension: 'extension.mjs' },
       version: '1.0.0',
     })
   );
@@ -79,7 +79,7 @@ function mountExtensions(): string {
     join(broken, 'package.json'),
     JSON.stringify({
       name: '@acme/broken',
-      sigil: { extension: './extension.mjs' },
+      sigil: { extension: 'extension.mjs' },
       version: '1.0.0',
     })
   );
@@ -558,6 +558,20 @@ describe.skipIf(!bash)('in bash', () => {
   it("should leave the app's own commands to the script, with an extension mounted beside them", () => {
     expect(tab([['liveapp', 'plain', '']], ':')).toEqual([['x', 'y']]);
   });
+
+  it('should not end a shell that has errexit set when the app cannot answer', () => {
+    // an unguarded non-zero status from the query ended an interactive bash under `set -e`
+    expect(
+      tab(
+        [
+          ['liveapp', 'broken', ''],
+          ['liveapp', 'deploy', 'up', ''],
+        ],
+        `set -e; ${PROGRAM}`
+      )
+    ).toEqual([[], ['prod', 'stage']]);
+    expect(tab([['liveapp', 'deploy', '']], 'set -e; :')).toEqual([[]]);
+  });
 });
 
 describe.skipIf(!zsh)('in zsh', () => {
@@ -647,7 +661,8 @@ describe.skipIf(!zsh)('in zsh', () => {
     // through one would be a command not found
     expect(tab(['liveapp', 'get', ''])).not.toContainEqual(expect.stringContaining('cand['));
     const text = readFileSync(script('zsh'), 'utf8');
-    expect(text).toContain('_describe -t values value pairs');
+    // the tag defaults to `values`, and an extension's options ask for `options`
+    expect(text).toContain('_describe -t ${2:-values} ${3:-value} pairs');
   });
 
   it('should offer a description beside its value, with the value escaped as _describe reads it', () => {
@@ -743,7 +758,8 @@ describe.skipIf(!zsh)('in zsh', () => {
     expect(tab(['liveapp', 'deploy', ''])).toEqual(['cand:down', 'cand:up:Bring it up']);
     expect(tab(['liveapp', 'deploy', 'u'])).toEqual(['cand:up:Bring it up']);
     expect(tab(['liveapp', 'deploy', 'up', ''])).toEqual(['cand:prod', 'cand:stage']);
-    expect(tab(['liveapp', 'deploy', 'up', '--f'])).toEqual(['cand:--force:Do it anyway']);
+    // an option is of the `options` tag and a command of `commands`, as a baked-in one is
+    expect(tab(['liveapp', 'deploy', 'up', '--f'])).toEqual(['cand[options]:--force:Do it anyway']);
     expect(tab(['liveapp', 'deploy', 'down', ''])).toEqual(['cand:n1', 'cand:n2']);
   });
 

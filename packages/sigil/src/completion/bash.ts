@@ -305,9 +305,7 @@ ${installComment('bash', program)}
 ${
   asks
     ? `# Every candidate was baked in when this file was written, so a tab costs no
-# process at all -- except where a value comes from the app's own data${
-        extensions ? ', and inside a mounted extension,' : ''
-      }, which
+# process at all -- except where a value comes from the app's own data${extensions ? ' and inside a mounted extension' : ''}, which
 # is the one place a tab runs \`${program}\`, to ask it. Where it cannot answer,
 # what was baked in is offered${extensions ? ' (inside an extension, files)' : ''}. Regenerate this file when the commands,
 # options or choices change.`
@@ -651,9 +649,11 @@ ${
   # Where it cannot, nothing is offered but files, as for any slot nothing declared:
   # \`-o default\` turns an empty \`COMPREPLY\` into them, and bash 3.2 cannot say otherwise
   if ${pre}_extension "$${pre}_path"; then
+    # \`|| :\` because a status here is not a failure: an unguarded non-zero status
+    # would end the user's shell under \`set -e\`
     case "$cur" in
-      -*=*) ${pre}_ask "\${cur%%=*}=" "$cur" "$${pre}_kept" ;;
-      *) ${pre}_ask '' "$cur" "$${pre}_kept" ;;
+      -*=*) ${pre}_ask "\${cur%%=*}=" "$cur" "$${pre}_kept" || : ;;
+      *) ${pre}_ask '' "$cur" "$${pre}_kept" || : ;;
     esac
     return 0
   fi

@@ -1782,7 +1782,7 @@ alternative is a script that runs your app on every keypress, which measured at
 completed. What a script cannot do on its own is complete a
 value your app would have to **compute**: a git branch, a running container, a
 row in a database. That is what [`complete`](#values-from-live-data) is for, and
-it is the one place a tab runs your app.
+it and a mounted sigil extension are the places a tab runs your app.
 
 Regenerate it when the commands, options or `choices` change. The command
 imports every command module to read them, so generating a script runs whatever
@@ -1847,7 +1847,8 @@ positional or an option has a source, and inside a mounted sigil extension; ever
 the baked-in script it was.
 What the app prints before its answer is ignored. If the app cannot
 be run, or has not answered in three seconds -- its startup is slow, or a source
-blocks the thread -- the script ends it and offers what it carries. An answer with
+blocks the thread -- the script ends it and offers what it carries, which inside a mounted
+extension is files. An answer with
 nothing in it, or nothing that matches what was typed, is files, as it is for a
 list of `choices` that matches nothing. A source that returns a very large list
 should narrow it by `typed`: bash 3.2 takes about four seconds to filter 200,000

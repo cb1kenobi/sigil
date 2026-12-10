@@ -234,6 +234,29 @@ describe('the completion script asks the app inside a mounted sigil extension (S
     }
   });
 
+  it('should offer nothing under a hidden command or for a hidden option, though a line names them', async () => {
+    const dir = sigilPackage('hidden-deep', {
+      module: `export default {
+        commands: {
+          secret: {
+            hidden: true,
+            args: [{ name: '[v]', choices: ['inner'] }],
+            options: { '--internal': 'no' },
+            run() {},
+          },
+          up: {
+            options: { '--token [t]': { hidden: true, complete: () => ['leaked'] } },
+            run() {},
+          },
+        },
+      };`,
+    });
+
+    expect(await asked({ deploy: dir }, 'deploy secret ')).toStrictEqual([]);
+    expect(await asked({ deploy: dir }, 'deploy secret --')).toStrictEqual([]);
+    expect(await asked({ deploy: dir }, 'deploy up --token ')).toStrictEqual([]);
+  });
+
   it('should offer nothing after the terminator', async () => {
     const dir = sigilPackage('terminator', { module: deployModule });
 

@@ -2551,8 +2551,8 @@ with the question widened from "what does this source say" to "what could be typ
 
 - **A node or an executable extension offers nothing below its name.** It has no schema the
   host can read, so there is nothing to ask the app _for_: it is a leaf in the spec, not
-  marked, and the script treats it as it treats any leaf that declares nothing -- the host's
-  options for a dashed word, files otherwise. Not asking is deliberate and is not a
+  marked, and the script treats it as it treats any command that claims the rest of argv --
+  a passthrough, which has no options of its own to offer, so files. Not asking is deliberate and is not a
   limitation of the mechanism: the question the app would answer is about a command tree.
 
 - **The prefix of `--opt=value` is the script's.** The app answers a value slot with the
@@ -2578,10 +2578,29 @@ with the question widened from "what does this source say" to "what could be typ
   the script knows are extensions. A script for an app with no mounted sigil extension is
   the script it was, byte for byte.
 
+- **Hidden is honored by the line the walk is in.** A hidden command is not listed, and a
+  line that names one anyway -- `deploy secret <TAB>` -- is answered with nothing, as is a
+  hidden option's value, whose source is not run: the baked-in script never walks under a
+  hidden command either.
+
+- **Limits shared with the REPL's walk, which `everything()` reads through.** Review found
+  these and each is the REPL's own reading of a line, so they are left and recorded rather
+  than fixed in a ticket about the script: only the innermost command's default is followed;
+  a value taken by an undeclared option counts as a positional; `--out -- <TAB>`, where a
+  valued option precedes the terminator, is read as the option's value; a dashed prefix after
+  a pending valued option (`--target --f<TAB>`) is read as that option's value; a
+  `subcommandLoaded` hook that returns a copy loses the extension marker, so the answer is
+  `undefined`, and so does a failing nested extension under a loaded one (an empty answer,
+  which is files either way). In bash 3.2 the line is rejoined by `_join` and sent whole, so
+  text to the right of the cursor reaches the app, and a zsh word that is quoted or escaped
+  (`"deploy" <TAB>`) is compared raw by the script's walk, as it is for every command. The
+  generated file does not parse under zsh's `sh_glob`, because of the query function that
+  every live script carries. Follow-ups, none specific to extensions.
+
 - **Not done.** Offering a mounted extension at the tab only, which is the alternative
   above; asking the app for a node or executable extension, which has no schema; and
-  `commandSurface()`, which still leaves every mounted extension out because a surface is
-  a snapshot that has to be the same on every machine.
+  `commandSurface()`, which leaves every mounted extension out by default because a surface is
+  a snapshot that has to be the same on every machine (`{ extensions: true }` takes them in).
 
 Pinned by `test/extensions/completion.test.ts` for the spec, the script text and the app's
 answer at every level, and by `packages/cli/test/completion-live.test.ts` for both shells

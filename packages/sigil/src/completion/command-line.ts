@@ -490,10 +490,16 @@ export async function openCommandLine(opts: CommandLineOptions): Promise<Command
   function everything(reading: Reading, asked?: readonly Suggestion[]): Suggestion[] {
     const { slot } = reading;
     const out: Suggestion[] = [];
-    if (slot.kind === 'extra') {
+    // a hidden command is not listed and nothing under it is, which is how the
+    // baked-in script treats one -- and a line can still name it, so the walk is in it
+    if (slot.kind === 'extra' || reading.chain.some((cmd) => cmd.hidden)) {
       return out;
     }
     if (slot.kind === 'value') {
+      // and a hidden option has no values to offer, or a source to run
+      if (slot.option.hidden) {
+        return out;
+      }
       return [...valuesIn(slot, slot.option, asked)];
     }
     if (slot.kind === 'option') {

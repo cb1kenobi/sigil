@@ -233,6 +233,17 @@ function liveArgPatterns(spec: CompletionSpec): string {
     .join('|');
 }
 
+/**
+ * The `case` arms for the paths of a mounted sigil extension, one pattern each: joining
+ * parenthesized patterns with `|` is a parse error under zsh's `sh_glob`.
+ */
+function extensionArms(spec: CompletionSpec): string {
+  return spec.commands
+    .filter((cmd) => cmd.extension === true)
+    .map((cmd) => arm(cmd.path, 'return 0'))
+    .join('');
+}
+
 /** The paths of a mounted sigil extension, which the app answers for whole (SIG-1026). */
 function extensionPatterns(spec: CompletionSpec): string {
   return spec.commands
@@ -275,8 +286,7 @@ ${
 # word at it and below it, because the script holds nothing of what it declares
 ${pre}_extension() {
   case "$1" in
-    ${extensionPatterns(spec)}) return 0 ;;
-  esac
+${extensionArms(spec)}  esac
   return 1
 }
 
@@ -323,7 +333,7 @@ ${pre}_ask() {
       pairs+=("$val")
     fi
   done
-  if (( \${#pairs} )) && _describe -t values value pairs; then return 0; fi
+  if (( \${#pairs} )) && _describe -t \${2:-values} \${3:-value} pairs; then return 0; fi
   return 2
 }
 
@@ -339,9 +349,7 @@ ${installComment('zsh', program)}
 ${
   asks
     ? `# Every candidate was baked in when this file was written, so a tab costs no
-# process at all -- except where a value comes from the app's own data${
-        extensions ? ', and inside a mounted extension,' : ''
-      }, which
+# process at all -- except where a value comes from the app's own data${extensions ? ' and inside a mounted extension' : ''}, which
 # is the one place a tab runs \`${program}\`, to ask it. Where it cannot answer,
 # what was baked in is offered${extensions ? ' (inside an extension, files)' : ''}. Regenerate this file when the commands,
 # options or choices change.`
@@ -448,8 +456,14 @@ ${
   # declared. The prefix of an \`--opt=value\` is taken off first, so what the app
   # says is matched against the value
   if ${pre}_extension "$${path}"; then
-    if [[ $cur == -*=* ]]; then compset -p $(( \${#\${cur%%=*}} + 1 )); fi
-    ${pre}_ask "$cur" && return 0
+    if [[ $cur == -*=* ]]; then
+      compset -p $(( \${#\${cur%%=*}} + 1 ))
+      ${pre}_ask "$cur" && return 0
+    elif [[ $cur == -* ]]; then
+      ${pre}_ask "$cur" options option && return 0
+    else
+      ${pre}_ask "$cur" && return 0
+    fi
     _files
     return
   fi
