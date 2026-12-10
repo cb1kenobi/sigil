@@ -43,17 +43,20 @@
 import {
   bakedUpdateCheck,
   bundleApp,
+  type BundleOptions,
   checkExtension,
   type BuiltChunk,
   displayPath,
   type InlinedPackage,
   type ResolvedTree,
   wantsExtension,
+  wantsShared,
 } from '../build/index.ts';
 import { readSigilConfig } from '../config.ts';
 import { isQuiet, reportLevel, writeSummary } from '../report.ts';
 import {
   appRuns,
+  assertBuildable,
   binName,
   assertCleanable,
   buildOutDir,
@@ -71,11 +74,10 @@ import {
   utilityRules,
   warnEmptyShake,
   warnUnparsed,
-  type Inspection,
 } from './_inspect.ts';
 import { command, type AnyCommand } from '@ttylabs/sigil';
 import { table } from '@ttylabs/sigil/components/table';
-import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
+import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { writeOut } from '@ttylabs/sigil/output';
 import { relative, resolve } from 'node:path';
 
@@ -172,7 +174,7 @@ const build: AnyCommand = command({
     // holds a module nothing else knew about -- see `clean()`
     assertCleanable(out, guard);
 
-    const result = await bundleApp({
+    const options = {
       app: found.app,
       beforeWrite: (modules) => clean(out, guard, modules),
       bin,
@@ -197,16 +199,33 @@ const build: AnyCommand = command({
         config: sigilConfig,
         packageName: found.app.manifest.name,
       }),
-    }).catch((e: unknown) => {
+    } satisfies BundleOptions;
+
+    const result = await bundleApp(options).catch((e: unknown) => {
       throw bundleFailure(found, counts, e);
     });
+
+    // the form of the extension that leaves the runtime to its host, written beside the
+    // first (SIG-1013): a second pass over the same app, because what is external is
+    // the whole bundle's. It empties nothing -- that was the first pass's -- and has no
+    // update check, which is a call the runtime makes and this form does not hold
+    const shared = wantsShared(found.app)
+      ? await bundleApp({
+          ...options,
+          beforeWrite: undefined,
+          shared: true,
+          updateCheck: undefined,
+        }).catch((e: unknown) => {
+          throw bundleFailure(found, counts, e);
+        })
+      : undefined;
 
     // the two tables are what the summary says at greater length -- what was
     // produced and what it costs -- so a quiet build loses them with it. Asked
     // here rather than inside each printer, because the question is "is this
     // progress" and the printers answer "here is a table"
     if (!isQuiet()) {
-      printSizes(result.chunks);
+      printSizes(shared ? mergeChunks(result.chunks, shared.chunks) : result.chunks);
       printInlined(result.inlined);
     }
     warnEmptyShake(result.styles);
@@ -226,11 +245,9 @@ const build: AnyCommand = command({
         // because the runs are joined by a space off a terminal, and `, N
         // warnings` is what `main` wrote -- the byte-for-byte promise covers
         // `build` as well as `check`
-        `${displayPath(relative(found.app.root, result.bin) || result.bin)}${
-          result.extension
-            ? ` and ${displayPath(relative(found.app.root, result.extension) || result.extension)}`
-            : ''
-        }${result.styles || counts.warnings ? ',' : ''}`,
+        `${writtenFiles(found.app.root, [result.bin, result.extension, shared?.bin])}${
+          result.styles || counts.warnings ? ',' : ''
+        }`,
         // only when a sheet was actually shaken, which is only when the app
         // called `utilitySheet()`: saying nothing is the right answer for an
         // app with no utility sheet in its bundle, and `383 of 383` would be
@@ -253,42 +270,36 @@ const build: AnyCommand = command({
 export default build;
 
 /**
- * Refuses the combinations that would produce an executable that cannot work.
+ * What two passes wrote, largest first, with a file both wrote listed once.
  *
- * A `--bin` of the app's own is bundled as it stands, so whatever `commands` it
- * declares is what it gets -- and a filesystem router bundled that way reads
- * directories that are not there beside the executable. That is a run-time
- * failure the build can see coming, which makes it a build error: the generated
- * entry exists precisely so the tree can be baked, and an app using both is
- * asking for two answers.
+ * A chunk with no runtime in it is the same bytes under the same name in both, and a name is a
+ * file.
  *
- * @param found - What reading the app turned up.
- * @param bin - The executable the caller named, if any.
- * @throws If the pair cannot produce a working app.
+ * @param first - The first pass's chunks.
+ * @param second - The second's.
+ * @returns Both.
  */
-function assertBuildable(found: Inspection, bin: string | undefined): void {
-  if (!bin) {
-    return;
-  }
+function mergeChunks(first: readonly BuiltChunk[], second: readonly BuiltChunk[]): BuiltChunk[] {
+  const names = new Set(first.map((chunk) => chunk.name));
 
-  // an executable of the app's own calls `main()` itself, so there is no schema
-  // for a host to mount: the manifest asks for something this cannot make
-  if (wantsExtension(found.app)) {
-    throw new CLIError(
-      'Cannot combine --bin with the "sigil.extension" key in package.json: an executable of your own calls main() itself, so there is no schema for a host to mount. Drop --bin and let the build generate the executable, or drop the key.'
-    );
-  }
+  return [...first, ...second.filter((chunk) => !names.has(chunk.name))].sort(
+    (a, b) => b.size - a.size
+  );
+}
 
-  // `kind` is `inline` for a command the schema wrote out and one of the route
-  // kinds for one a directory walk found -- so a walked tree beside a `--bin`
-  // is the router, which cannot survive bundling
-  const walked = found.commands.find((cmd) => cmd.kind !== 'inline');
-  if (walked) {
-    // a walked name is a file's name, and `main()` prints this as it stands
-    throw new CLIError(
-      `Cannot combine --bin with a filesystem command directory: "${escapeControls(walked.name)}" was found by walking, and a built executable has no directories to walk. Write the commands out in the schema, or drop --bin and let the build generate the executable.`
-    );
-  }
+/**
+ * The files a build wrote, as the summary says them: `a`, `a and b`, `a, b and c`.
+ *
+ * @param root - The app, which they are shown relative to.
+ * @param files - Absolute paths, with the ones that were not written left `undefined`.
+ * @returns The sentence's list.
+ */
+function writtenFiles(root: string, files: readonly (string | undefined)[]): string {
+  const shown = files
+    .filter((file): file is string => file !== undefined)
+    .map((file) => displayPath(relative(root, file) || file));
+
+  return shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}` : shown[0]!;
 }
 
 /**

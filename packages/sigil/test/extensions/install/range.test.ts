@@ -1,4 +1,9 @@
-import { isExactVersion, isRange, maxSatisfying } from '../../../src/extensions/install/range.js';
+import {
+  isExactVersion,
+  isRange,
+  maxSatisfying,
+  satisfies,
+} from '../../../src/extensions/install/range.js';
 import { describe, expect, it } from 'vitest';
 
 const ALL = [
@@ -184,5 +189,27 @@ describe('isRange() and isExactVersion()', () => {
     expect(isExactVersion('1.2.3-beta.1')).toBe(true);
     expect(isExactVersion('1.2')).toBe(false);
     expect(isExactVersion('^1.2.3')).toBe(false);
+  });
+});
+
+describe('satisfies()', () => {
+  it('should answer for one version what maxSatisfying() does for a list of one', () => {
+    expect(satisfies('1.2.3', '^1.2.0')).toBe(true);
+    expect(satisfies('2.0.0', '^1.2.0')).toBe(false);
+    expect(satisfies('0.3.1', '^0.3.0')).toBe(true);
+    // a 0.x minor is a mismatch, which is what a scaffolded `^<version>` relies on
+    expect(satisfies('0.4.0', '^0.3.0')).toBe(false);
+    expect(satisfies('1.5.0', '>=1 <2 || 4')).toBe(true);
+  });
+
+  it('should allow a pre-release only where the range wrote one', () => {
+    expect(satisfies('1.3.0-beta.1', '^1.2.0')).toBe(false);
+    expect(satisfies('1.2.3-beta.4', '^1.2.3-beta.2')).toBe(true);
+  });
+
+  it('should refuse a version that is not semver, and a range it does not read', () => {
+    expect(satisfies('banana', '*')).toBe(false);
+    expect(satisfies('1.2', '*')).toBe(false);
+    expect(satisfies('1.2.3', 'latest')).toBe(false);
   });
 });

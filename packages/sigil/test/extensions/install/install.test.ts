@@ -296,6 +296,19 @@ describe('what kind it is', () => {
     expect(kinds).toEqual({ e: 'executable', n: 'node', o: 'node' });
   });
 
+  it('should count a bin in a directory whose name begins with two dots as inside', async () => {
+    // `..bin` is a name, not the way up out of the package
+    await installExtension(
+      pack(
+        'dots.tgz',
+        pkg({ bin: './..bin/cli.js', name: 'dots', version: '1.0.0' }, { '..bin/cli.js': '' })
+      ),
+      { dir }
+    );
+
+    expect(readRecords(dir).dots!.kind).toBe('node');
+  });
+
   it('should refuse several bins when none is named for the package', async () => {
     await expect(
       installExtension(

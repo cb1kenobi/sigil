@@ -8,11 +8,16 @@ import {
   installExtension,
   uninstallExtension,
 } from '../../../src/extensions/install/index.js';
+import type { OutputStream } from '../../../src/terminal/index.js';
 import { runCommand } from '../../../src/testing/command.js';
 import { whichSync } from '../../../src/which.js';
+import { writeExecutable } from '../../executable.js';
 import { tempDir } from '../../temp.js';
-import { readRecords, sigilPkg, tgz, writeStub, type Member } from './helpers.js';
+import { readRecords, sigilPkg, tgz, type Member } from './helpers.js';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import {
+  constants,
+  copyFileSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -20,7 +25,8 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { delimiter, join } from 'node:path';
+import { basename, delimiter, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -54,10 +60,24 @@ const { join } = require('node:path');
 const env = process.env;
 appendFileSync(env.STUB_LOG, JSON.stringify({
   argv: process.argv.slice(2),
+  exec: process.execPath,
   cwd: process.cwd(),
   config: ['.npmrc', '.pnpmfile.cjs', '.pnpmfile.mjs', '.yarnrc', '.yarnrc.yml', 'bunfig.toml', 'pnpm-workspace.yaml'].filter((file) => existsSync(join(process.cwd(), file))),
   nodeDefault: env.NoDefaultCurrentDirectoryInExePath,
+  manifest: existsSync('package.json') ? JSON.parse(readFileSync('package.json', 'utf8')) : null,
+  bunfig: existsSync('bunfig.toml') ? readFileSync('bunfig.toml', 'utf8') : null,
+  scriptEnv: Object.entries(env).filter(([key]) => key.toLowerCase() === 'npm_config_ignore_scripts'),
+  modules: existsSync('node_modules') ? require('node:fs').readdirSync('node_modules').sort() : null,
+  registry: Object.fromEntries(Object.entries(env).filter(([key]) => /^(npm|pnpm|bun)_config_registry$/i.test(key))),
 }) + '\\n');
+if (process.argv[2] === '--version') { process.stdout.write((env.STUB_VERSION ?? '1.22.22') + '\\n'); process.exit(0); }
+if (process.argv[2] === 'config') { if (env.STUB_CONFIG === 'fail') process.exit(2); process.stdout.write((env.STUB_CONFIG ?? 'undefined') + '\\n'); process.exit(0); }
+if (env.STUB_IGNORE_TERM) process.on('SIGTERM', () => {});
+if (env.STUB_PIDS) {
+  writeFileSync(join(env.STUB_PIDS, 'manager'), String(process.pid));
+  // a child that holds the pipes, as a build a package manager started would
+  if (env.STUB_CHILD) require('node:child_process').spawn(process.execPath, [env.STUB_CHILD], { stdio: ['ignore', 'inherit', 'inherit'] });
+}
 if (env.STUB_SAY) process.stderr.write(env.STUB_SAY.replace('<cwd>', process.cwd()) + '\\n');
 if (env.STUB_WAIT) { const until = Date.now() + 30000; while (!existsSync(env.STUB_WAIT) && Date.now() < until) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20); } }
 if (env.STUB_EXIT && env.STUB_EXIT !== '0') process.exit(Number(env.STUB_EXIT));
@@ -84,29 +104,107 @@ if (env.STUB_LAYOUT === 'pnpm') {
 const manifest = JSON.parse(readFileSync('package.json', 'utf8'));
 for (const name of Object.keys(manifest.dependencies ?? {})) {
   const at = join('node_modules', name);
+  // what is already there is left alone, as a manager leaves a bundled dependency
+  if (existsSync(join(at, 'package.json'))) continue;
   mkdirSync(at, { recursive: true });
   const dep = { name, version: '1.0.0', ...JSON.parse(env.STUB_DEP ?? '{}') };
   writeFileSync(join(at, 'package.json'), JSON.stringify(dep));
   if (env.STUB_GYP) writeFileSync(join(at, 'binding.gyp'), '{}');
+  // a chain of packages inside one another, which is how deep a tree can be
+  if (env.STUB_DEEP) {
+    let inner = at;
+    for (let level = 0; level < Number(env.STUB_DEEP); level++) {
+      inner = join(inner, 'node_modules', 'deep');
+      mkdirSync(inner, { recursive: true });
+      writeFileSync(join(inner, 'package.json'), JSON.stringify({ name: 'deep', version: '1.0.' + level }));
+    }
+  }
 }
+// what a script does when it is allowed to run: it leaves a link to outside the package
+if (env.STUB_SCRIPT_LINK && !process.argv.includes('--ignore-scripts')) symlinkSync(env.STUB_SCRIPT_LINK, join('node_modules', 'sneaky'), 'dir');
 `;
+
+const HIDE_CURSOR = '\u001b[?25l';
+const SHOW_CURSOR = '\u001b[?25h';
+
+/** A stream that is a terminal, and what was written to it. */
+function terminalStream(isTTY = true): {
+  chunks: string[];
+  listeners: Set<unknown>;
+  stream: OutputStream;
+} {
+  const chunks: string[] = [];
+  const listeners = new Set<unknown>();
+
+  return {
+    chunks,
+    listeners,
+    stream: {
+      columns: 80,
+      isTTY,
+      on(_event: string, listener: unknown): void {
+        listeners.add(listener);
+      },
+      removeListener(_event: string, listener: unknown): void {
+        listeners.delete(listener);
+      },
+      rows: 24,
+      write(chunk: string): boolean {
+        chunks.push(chunk);
+
+        return true;
+      },
+    },
+  };
+}
 
 /**
  * Puts a package manager called `name` on a `PATH` of its own, which is that
  * directory and nothing else. A `.cmd` on Windows, where that is what a manager
- * is and what `which()` finds.
+ * is and what `which()` finds. `native` is a program of its own instead (a copy of
+ * `node`), which only answers to a word as its first argument, such as `install`: node
+ * answers `--version` itself and takes an option there for its own.
  */
-function manager(name: string, env: Record<string, string> = {}): string {
+function manager(name: string, env: Record<string, string> = {}, native = false): string {
   const bin = join(box, `bin-${name}`);
   const body = join(bin, 'stub.cjs');
 
   mkdirSync(bin, { recursive: true });
   writeFileSync(body, STUB);
 
-  if (process.platform === 'win32') {
+  if (native) {
+    // a program of its own, which is not what any other manager here is on Windows:
+    // `.cmd` goes through a shell, and a native `pnpm.exe` or `bun.exe` is
+    // started by node directly, with no shell. (Off Windows a script is started the same
+    // way and this adds nothing to what the shim covers.) No manager
+    // like that can be had without installing one, so this is `node` itself under the
+    // manager's name, told by a preload to be the stub when it was started the way a manager
+    // is (with a word where a script would be) and to be node when it was started with a
+    // script, which is what the child it starts is
+    const exe = join(bin, process.platform === 'win32' ? `${name}.exe` : name);
+    const preload = join(bin, 'preload.cjs');
+
+    copyFileSync(process.execPath, exe, constants.COPYFILE_FICLONE);
+    writeFileSync(
+      preload,
+      `const { existsSync } = require('node:fs');
+const { relative } = require('node:path');
+const script = process.argv[1];
+if (script !== undefined && !existsSync(script)) {
+  process.argv.splice(1, 1, ${JSON.stringify(body)}, relative(process.cwd(), script));
+  require(${JSON.stringify(body)});
+  process.exit(0);
+}
+`
+    );
+    vi.stubEnv(
+      'NODE_OPTIONS',
+      `${process.env.NODE_OPTIONS ?? ''} --require ${JSON.stringify(preload)}`.trim()
+    );
+  } else if (process.platform === 'win32') {
     writeFileSync(join(bin, `${name}.cmd`), `@"${process.execPath}" "${body}" %*\r\n`);
   } else {
-    writeStub(join(bin, name), `#!/bin/sh\nexec "${process.execPath}" "${body}" "$@"\n`);
+    writeExecutable(join(bin, name), `#!/bin/sh\nexec "${process.execPath}" "${body}" "$@"\n`);
   }
 
   vi.stubEnv('STUB_LOG', log);
@@ -123,14 +221,122 @@ function onPath(...bins: string[]): void {
   vi.stubEnv('PATH', bins.join(delimiter));
 }
 
-/** What the stub was asked, one entry per run. */
-function runs(): { argv: string[]; config: string[]; cwd: string; nodeDefault?: string }[] {
+interface Run {
+  argv: string[];
+  /** The program that was run: `node` itself, copied, for a manager that is an executable. */
+  exec: string;
+  bunfig: string | null;
+  config: string[];
+  cwd: string;
+  /** The package.json as the stub found it. */
+  manifest: Record<string, unknown> | null;
+  /** What `node_modules` held when the stub started, or `null` when there was none. */
+  modules: string[] | null;
+  nodeDefault?: string;
+  /** Every spelling of `npm_config_ignore_scripts` the manager's environment held, with its value. */
+  scriptEnv: [string, string][];
+  registry: Record<string, string>;
+}
+
+/** Every time the stub was run, `--version` included. */
+function everyRun(): Run[] {
   return existsSync(log)
     ? readFileSync(log, 'utf-8')
         .trim()
         .split('\n')
-        .map((line) => JSON.parse(line))
+        .map((line) => JSON.parse(line) as Run)
     : [];
+}
+
+/** What the stub was asked to install, one entry per run. */
+function runs(): Run[] {
+  return everyRun().filter(({ argv }) => argv[0] !== '--version' && argv[0] !== 'config');
+}
+
+/** What the stub was asked about its configuration. */
+function asked(): Run[] {
+  return everyRun().filter(({ argv }) => argv[0] === 'config');
+}
+
+/** What the stub was asked its version. */
+function versions(): Run[] {
+  return everyRun().filter(({ argv }) => argv[0] === '--version');
+}
+
+/** A child the stub starts: it writes its pid down and stays, holding the pipes it was given. */
+const CHILD = `
+require('node:fs').writeFileSync(require('node:path').join(process.env.STUB_PIDS, 'grandchild'), String(process.pid));
+// a minute and no more: a test that fails must not leave this running for good
+setTimeout(() => process.exit(0), 60000);
+setInterval(() => {}, 1000);
+`;
+
+/** The pid a stub wrote down, once it has written all of it. */
+async function pidOf(pids: string, name: string, stop: () => string | undefined): Promise<number> {
+  for (let i = 0; i < 800; i++) {
+    const at = join(pids, name);
+    const text = existsSync(at) ? readFileSync(at, 'utf-8') : '';
+
+    if (/^\d+$/.test(text)) {
+      return Number(text);
+    }
+
+    const why = stop();
+
+    if (why !== undefined) {
+      throw new Error(`${name} never wrote its pid: ${why}`);
+    }
+
+    await new Promise((done) => setTimeout(done, 25));
+  }
+
+  throw new Error(`${name} never wrote its pid`);
+}
+
+/** Whether a process is there, which a signal of 0 asks without sending anything. */
+function running(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+
+    return true;
+  } catch (error) {
+    // `EPERM` is a process that is there and is somebody else's
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+/** Where `ps` is, found before a test puts a `PATH` of its own in place of the real one. */
+const PS = whichSync('ps');
+
+/** A process's state as `ps` reads it: `T` is stopped, and undefined is not there. */
+function stateOf(pid: number): string | undefined {
+  const said = spawnSync(PS ?? 'ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf-8' });
+
+  return said.stdout.trim() === '' ? undefined : said.stdout.trim();
+}
+
+/** Waits for a process to be stopped, or not, which is later than a signal's being sent. */
+async function untilStopped(pid: number, stopped: boolean): Promise<boolean> {
+  for (let i = 0; i < 200; i++) {
+    if (stateOf(pid)?.startsWith('T') === stopped) {
+      return true;
+    }
+
+    await new Promise((done) => setTimeout(done, 25));
+  }
+
+  return false;
+}
+
+/** Waits for a process to be gone, which is later than a signal's being sent. */
+async function expectGone(pid: number, what: string): Promise<void> {
+  expect(Number.isInteger(pid) && pid > 1, `${what} has a pid (${pid})`).toBe(true);
+
+  for (let i = 0; i < 200 && running(pid); i++) {
+    await new Promise((done) => setTimeout(done, 25));
+  }
+
+  expect(running(pid), `${what} (${pid}) is still running`).toBe(false);
 }
 
 /** A tarball in the box, holding an extension that depends on `left`. */
@@ -232,6 +438,55 @@ describe('a package whose dependencies are not inside it', () => {
         argv.find((arg) => /^--(?:omit=dev|prod|no-save|non-interactive)$/.test(arg))
       )
     ).toEqual(['--omit=dev', '--prod', '--no-save', '--non-interactive']);
+    // and only yarn is asked what it is, which is why the other three do not pay for it
+    expect(versions()).toHaveLength(1);
+  });
+
+  it('should not install with yarn 2 or later, and say which managers it can use instead', async () => {
+    for (const version of ['2.4.3', '3.8.7', '4.5.0']) {
+      vi.unstubAllEnvs();
+      onPath(manager('yarn', { STUB_VERSION: version }));
+
+      const thrown = await installExtension(
+        pack({}, [{ data: 'registry: x\n', path: 'package/.yarnrc.yml' }]),
+        { dir }
+      ).catch((error: unknown) => error);
+
+      expect((thrown as Error).message).toMatch(
+        new RegExp(
+          `^yarn ${version[0]} is the only package manager on PATH, and Yarn 2 and later is not supported.*Install npm .*pnpm or bun`
+        )
+      );
+    }
+
+    // asked its version and nothing else: never told to install, and nothing left behind
+    expect(runs()).toEqual([]);
+    expect(versions()).toHaveLength(3);
+    // in the package's own scratch directory, with what the package carries already gone
+    expect(versions().map(({ config }) => config)).toEqual([[], [], []]);
+    expect(versions().map(({ cwd }) => basename(cwd).startsWith('.partial-'))).toEqual([
+      true,
+      true,
+      true,
+    ]);
+    expect(readdirSync(dir)).toEqual([]);
+  });
+
+  it('should install with yarn 1, which is the one its flags are for', async () => {
+    onPath(manager('yarn', { STUB_VERSION: 'v1.22.22' }));
+
+    await installExtension(pack(), { dir });
+
+    expect(versions()).toHaveLength(1);
+    expect(runs()).toHaveLength(1);
+  });
+
+  it('should let a yarn whose version it cannot read go on to say what is wrong itself', async () => {
+    onPath(manager('yarn', { STUB_VERSION: 'a version nobody can parse' }));
+
+    await installExtension(pack(), { dir });
+
+    expect(runs()).toHaveLength(1);
   });
 
   it('should say which package manager to install when there is none, and install nothing', async () => {
@@ -278,7 +533,7 @@ describe('a package whose dependencies are not inside it', () => {
     const installed = await installExtension(pack(), { dir });
 
     expect(installed.warnings).toEqual([
-      'install scripts are never run, and this dependency declares one: left@1.0.0. The extension may not load.',
+      'install scripts were not run, and this dependency declares one: left@1.0.0. The extension may not load. Install it again with --allow-scripts to run it.',
     ]);
 
     vi.unstubAllEnvs();
@@ -374,26 +629,374 @@ describe('a package whose dependencies are not inside it', () => {
     expect(runs()[0]?.nodeDefault).toBe('1');
   });
 
-  // not on Windows, where the manager is a `cmd.exe` and its child, and ending that tree
-  // (`taskkill`) has not been seen to work: the test would be the first to find out
-  it.skipIf(process.platform === 'win32')(
-    'should stop a package manager that takes too long, and say so, with what it printed',
-    async () => {
-      // the stub waits 30 s for a file that never comes; it is given a second
-      onPath(manager('npm', { STUB_SAY: 'npm warn still going', STUB_WAIT: join(box, 'never') }));
+  it('should run a package manager that is a program of its own, with no shell and no script', async () => {
+    // what a native `pnpm.exe` or `bun.exe` is to the installer, where every other
+    // manager in this file is a `.cmd` or a script (SIG-1063)
+    onPath(manager('npm', {}, true));
+
+    const installed = await installExtension(pack(), { dir });
+    const [ran] = runs();
+
+    expect(runs()).toHaveLength(1);
+    expect(basename(ran?.exec ?? '').toLowerCase()).toBe(
+      process.platform === 'win32' ? 'npm.exe' : 'npm'
+    );
+    expect(ran?.argv).toEqual(expect.arrayContaining(['install', '--omit=dev']));
+    expect(existsSync(join(installed.dir, 'node_modules', 'left', 'package.json'))).toBe(true);
+  });
+
+  it.each([
+    ['a script or a shim', false],
+    ['a program of its own', true],
+  ])(
+    'should stop a package manager that is %s and takes too long, and everything it started, and say so, with what it printed',
+    async (_kind, native) => {
+      // the stub starts a child that holds its pipes and waits 30 s for a file that never
+      // comes. Windows ends the tree with `taskkill` and everywhere else it is the process
+      // group, and both are asked the same thing: that nothing is left running when the
+      // install says it was stopped (SIG-1046). Long enough for two node startups on a slow
+      // runner to have written their pid files
+      const timeout = process.platform === 'win32' ? 6000 : 3000;
+      const pids = join(box, 'pids');
+      const child = join(box, 'child.cjs');
+
+      mkdirSync(pids);
+      writeFileSync(child, CHILD);
+      onPath(
+        manager(
+          'npm',
+          {
+            STUB_CHILD: child,
+            STUB_PIDS: pids,
+            STUB_SAY: 'npm warn still going',
+            STUB_WAIT: join(box, 'never'),
+          },
+          native
+        )
+      );
       mkdirSync(join(box, 'slow'));
       writeFileSync(join(box, 'slow', 'package.json'), '{}');
 
       const started = Date.now();
 
       await expect(
-        installDependencies(join(box, 'slow'), { dependencies: { left: '1' } }, { timeout: 1000 })
+        installDependencies(join(box, 'slow'), { dependencies: { left: '1' } }, { timeout })
       ).rejects.toThrow(
-        /npm took longer than 1 seconds[\s\S]*npm warn still going[\s\S]*Nothing was installed/
+        new RegExp(
+          `npm took longer than ${timeout / 1000} seconds to install the package's dependencies and was stopped\\.\\n[\\s\\S]*npm warn still going[\\s\\S]*Nothing was installed`
+        )
       );
-      // the exit was waited for, which a kill of the manager itself gives at once
-      expect(Date.now() - started).toBeLessThan(5000);
+      // the exit was waited for, and the child that held the pipes was ended with it: a
+      // kill of the manager alone gives it up only after ten seconds more
+      expect(Date.now() - started).toBeLessThan(timeout + 5000);
+
+      for (const name of ['manager', 'grandchild']) {
+        await expectGone(await pidOf(pids, name, () => undefined), name);
+      }
+    },
+    // a copy of node.exe is written and started twice, which a scanner looks at first
+    60_000
+  );
+
+  /**
+   * A process of its own that installs, from what was built, because the signal has to
+   * be real. `before` is the host's own code, run first. The manager ignores `SIGTERM`
+   * when `ignore` is set. Its pids are written down once it and its child are running.
+   */
+  async function hostInstalling(
+    before: string,
+    ignore = false
+  ): Promise<{
+    ended: Promise<{ code: number | null; signal: NodeJS.Signals | null }>;
+    host: ChildProcess;
+    pids: number[];
+    said: () => string;
+  }> {
+    const pids = join(box, 'pids');
+    const child = join(box, 'child.cjs');
+    const script = join(box, 'install.mjs');
+    const built = pathToFileURL(
+      join(import.meta.dirname, '..', '..', '..', 'dist', 'extensions', 'install.mjs')
+    ).href;
+
+    mkdirSync(pids);
+    writeFileSync(child, CHILD);
+    writeFileSync(
+      script,
+      `${before}\nimport { installExtension } from ${JSON.stringify(built)};\nawait installExtension(${JSON.stringify(pack())}, { dir: ${JSON.stringify(dir)}, progress: true });\n`
+    );
+    onPath(
+      manager('npm', {
+        STUB_CHILD: child,
+        STUB_PIDS: pids,
+        STUB_WAIT: join(box, 'never'),
+        ...(ignore ? { STUB_IGNORE_TERM: '1' } : {}),
+      })
+    );
+
+    const host = spawn(process.execPath, [script], {
+      // the default for `SIGQUIT` is a core dump, which is written where the process is
+      cwd: box,
+      env: process.env,
+      stdio: ['ignore', 'ignore', 'pipe'],
+    });
+    let said = '';
+    let gone: string | undefined;
+
+    host.stderr?.on('data', (chunk: Buffer) => {
+      said += chunk.toString();
+    });
+
+    const ended = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((done) => {
+      host.once('exit', (code, signal) => {
+        gone = `it exited (${code ?? signal}) ${said.trim().split('\n').at(-1) ?? ''}`;
+        done({ code, signal });
+      });
+    });
+
+    try {
+      return {
+        ended,
+        host,
+        said: () => said,
+        pids: [
+          await pidOf(pids, 'manager', () => gone),
+          await pidOf(pids, 'grandchild', () => gone),
+        ],
+      };
+    } catch (error) {
+      host.kill('SIGKILL');
+
+      throw error;
     }
+  }
+
+  it.skipIf(process.platform === 'win32')(
+    'should end the package manager and what it started when the process is stopped, and then stop',
+    async () => {
+      // the manager is in a group of its own, so a terminal's ^C and a closed terminal's
+      // hangup no longer reach it by themselves: a process that is told to stop passes
+      // that on, and then stops as it would have (SIG-1046)
+      const { ended, host, pids } = await hostInstalling('');
+
+      try {
+        host.kill('SIGTERM');
+
+        // the default for the signal, put back after it was passed on
+        expect((await ended).signal).toBe('SIGTERM');
+
+        await expectGone(pids[0]!, 'manager');
+        await expectGone(pids[1]!, 'grandchild');
+      } finally {
+        host.kill('SIGKILL');
+
+        for (const pid of pids) {
+          if (running(pid)) {
+            process.kill(pid, 'SIGKILL');
+          }
+        }
+      }
+    },
+    60_000
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'should end the package manager and what it started when the terminal sends Ctrl-backslash',
+    async () => {
+      // SIGQUIT is a terminal's `^\\`, and was left out of the signals a group of its own
+      // needs passed on: the installer quit and the manager ran on, in a group nothing
+      // was left to signal (SIG-1063)
+      const { ended, host, pids } = await hostInstalling('');
+
+      try {
+        host.kill('SIGQUIT');
+
+        expect((await ended).signal).toBe('SIGQUIT');
+
+        await expectGone(pids[0]!, 'manager');
+        await expectGone(pids[1]!, 'grandchild');
+      } finally {
+        host.kill('SIGKILL');
+
+        for (const pid of pids) {
+          if (running(pid)) {
+            process.kill(pid, 'SIGKILL');
+          }
+        }
+      }
+    },
+    60_000
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'should stop the package manager and what it started when the installer is stopped with Ctrl-Z, and continue them with it',
+    async () => {
+      // the manager is in a group of its own, which a terminal's Ctrl-Z does not reach: the
+      // installer stopped and the manager ran on, and `fg` resumed an installer whose manager
+      // had never paused (SIG-1070)
+      const { host, pids } = await hostInstalling('');
+      const [manager, grandchild] = pids as [number, number];
+
+      try {
+        expect(stateOf(manager), 'the manager is running').not.toMatch(/^T/u);
+
+        host.kill('SIGTSTP');
+
+        // all three, each read from the process table rather than assumed from a signal
+        expect(await untilStopped(host.pid!, true), 'the installer is stopped').toBe(true);
+        expect(await untilStopped(manager, true), 'the manager is stopped').toBe(true);
+        expect(await untilStopped(grandchild, true), 'what it started is stopped').toBe(true);
+
+        // what `fg` sends: it reaches the installer's group, and the installer passes it on
+        process.kill(host.pid!, 'SIGCONT');
+
+        expect(await untilStopped(host.pid!, false), 'the installer is running').toBe(true);
+        expect(await untilStopped(manager, false), 'the manager is running again').toBe(true);
+        expect(await untilStopped(grandchild, false), 'what it started is running').toBe(true);
+      } finally {
+        host.kill('SIGCONT');
+        host.kill('SIGKILL');
+
+        for (const pid of pids) {
+          if (running(pid)) {
+            process.kill(pid, 'SIGCONT');
+            process.kill(pid, 'SIGKILL');
+          }
+        }
+      }
+    },
+    60_000
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'should end a stopped package manager when the installer is told to stop while it is stopped',
+    async () => {
+      // a shell's `kill %1` on a stopped job sends the signal and then `SIGCONT`: the signal
+      // was passed to a group that could not act on it, and the installer was gone before it
+      // continued that group, which stayed stopped for good (found in review)
+      const { ended, host, pids } = await hostInstalling('');
+      const [manager, grandchild] = pids as [number, number];
+
+      try {
+        host.kill('SIGTSTP');
+
+        expect(await untilStopped(manager, true), 'the manager is stopped').toBe(true);
+        expect(await untilStopped(host.pid!, true), 'the installer is stopped').toBe(true);
+
+        host.kill('SIGTERM');
+        host.kill('SIGCONT');
+
+        expect((await ended).signal).toBe('SIGTERM');
+        await expectGone(manager, 'manager');
+        await expectGone(grandchild, 'grandchild');
+      } finally {
+        host.kill('SIGCONT');
+        host.kill('SIGKILL');
+
+        for (const pid of pids) {
+          if (running(pid)) {
+            process.kill(pid, 'SIGCONT');
+            process.kill(pid, 'SIGKILL');
+          }
+        }
+      }
+    },
+    60_000
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'should leave Ctrl-Z to a host that handles it itself, and not stop a manager it may carry on without',
+    async () => {
+      // a host that listens has its own idea of what Ctrl-Z does, and a stopped manager under
+      // a host that carried on would never be continued (SIG-1070)
+      const { host, pids } = await hostInstalling(
+        `import { appendFileSync } from 'node:fs';\nprocess.on('SIGTSTP', () => appendFileSync(${JSON.stringify(join(box, 'handled'))}, 'x'));`
+      );
+
+      try {
+        host.kill('SIGTSTP');
+
+        const handled = (): string =>
+          existsSync(join(box, 'handled')) ? readFileSync(join(box, 'handled'), 'utf-8') : '';
+
+        for (let i = 0; i < 200 && handled() !== 'x'; i++) {
+          await new Promise((done) => setTimeout(done, 25));
+        }
+
+        expect(handled()).toBe('x');
+        expect(stateOf(host.pid!)).not.toMatch(/^T/u);
+        expect(stateOf(pids[0]!)).not.toMatch(/^T/u);
+      } finally {
+        host.kill('SIGKILL');
+
+        for (const pid of pids) {
+          if (running(pid)) {
+            process.kill(pid, 'SIGKILL');
+          }
+        }
+      }
+    },
+    60_000
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'should leave a process that handles the signal itself to stop, and still end the manager when it does',
+    async () => {
+      // a host with its own listener is not killed by the install's: it cleans up and exits
+      // when it chooses, and the manager -- which ignores the one signal it was sent -- is
+      // ended by the `exit` listener, which the signal must not have taken off (found in review)
+      const { ended, host, pids } = await hostInstalling(
+        `import { appendFileSync } from 'node:fs';\nprocess.on('SIGTERM', () => { appendFileSync(${JSON.stringify(join(box, 'handled'))}, 'x'); setTimeout(() => process.exit(0), 300); });`,
+        true
+      );
+
+      try {
+        host.kill('SIGTERM');
+
+        expect(await ended).toEqual({ code: 0, signal: null });
+        // once: the install did not send the host the signal it had already been given
+        expect(readFileSync(join(box, 'handled'), 'utf-8')).toBe('x');
+
+        await expectGone(pids[0]!, 'manager');
+        await expectGone(pids[1]!, 'grandchild');
+      } finally {
+        host.kill('SIGKILL');
+
+        for (const pid of pids) {
+          if (running(pid)) {
+            process.kill(pid, 'SIGKILL');
+          }
+        }
+      }
+    },
+    60_000
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'should put the cursor back and take the spinner off the screen when the process is stopped',
+    async () => {
+      // stderr here is a pipe, and a pipe with `isTTY` set is what the spinner takes for a terminal
+      const { ended, host, pids, said } = await hostInstalling('process.stderr.isTTY = true;');
+
+      try {
+        host.kill('SIGTERM');
+
+        expect((await ended).signal).toBe('SIGTERM');
+        // drawn, and then put away: the last thing written shows the cursor again
+        expect(said()).toContain(HIDE_CURSOR);
+        expect(said().lastIndexOf(SHOW_CURSOR)).toBeGreaterThan(said().lastIndexOf(HIDE_CURSOR));
+        expect(said()).toContain('Installing');
+      } finally {
+        host.kill('SIGKILL');
+
+        for (const pid of pids) {
+          if (running(pid)) {
+            process.kill(pid, 'SIGKILL');
+          }
+        }
+      }
+    },
+    60_000
   );
 
   it('should refuse a name another extension holds before it runs the package manager', async () => {
@@ -488,7 +1091,857 @@ describe('a package whose dependencies are not inside it', () => {
   });
 });
 
+/** A package on disk that depends on `left`, for a call that goes straight to the step. */
+function bare(manifest: Manifest = {}): string {
+  const at = join(box, 'bare');
+
+  mkdirSync(at, { recursive: true });
+  writeFileSync(
+    join(at, 'package.json'),
+    JSON.stringify({ dependencies: { left: '1' }, name: 'bare', ...manifest })
+  );
+
+  return at;
+}
+
+describe('running the install scripts, which is an opt-in', () => {
+  const SCRIPT = { STUB_DEP: JSON.stringify({ scripts: { postinstall: 'node x.js' } }) };
+
+  it('should name the packages first, and only then install again with the scripts on', async () => {
+    onPath(manager('npm', SCRIPT));
+
+    const named: string[][] = [];
+    const installed = await installExtension(pack({ scripts: { prepare: 'husky' } }), {
+      allowScripts: true,
+      dir,
+      onScripts: (packages) => {
+        // the first install has run, with the scripts off, and the second has not
+        expect(runs()).toHaveLength(1);
+        named.push([...packages]);
+      },
+    });
+
+    expect(named).toEqual([['left@1.0.0']]);
+    expect(runs().map(({ argv }) => argv.includes('--ignore-scripts'))).toEqual([true, false]);
+    // what is opted into is the dependencies' scripts, so the package's own are not there to
+    // run -- and they are back in the manifest that was installed
+    expect(runs()[1]?.manifest?.scripts).toBeUndefined();
+    // a user's own `ignore-scripts=true` is overridden, or the second install is the first again
+    expect(runs()[1]?.argv).toContain('--ignore-scripts=false');
+    expect(JSON.parse(readFileSync(join(installed.dir, 'package.json'), 'utf-8')).scripts).toEqual({
+      prepare: 'husky',
+    });
+    // nothing is left to warn about, since the scripts ran
+    expect(installed.warnings).toBeUndefined();
+    expect(existsSync(join(installed.dir, 'node_modules', 'left', 'package.json'))).toBe(true);
+    expect(leftovers()).toEqual([]);
+  });
+
+  it('should keep what the package shipped in node_modules, and remove only what the first install added', async () => {
+    onPath(manager('npm', SCRIPT));
+
+    const patched = JSON.stringify({ name: 'bundled', version: '1.0.0-patched' });
+    const installed = await installExtension(
+      pack(
+        {
+          bundleDependencies: ['bundled', '@acme/kept'],
+          dependencies: { '@acme/kept': '1', '@acme/added': '1', bundled: '1', left: '^1' },
+        },
+        [
+          { data: patched, path: 'package/node_modules/bundled/package.json' },
+          { data: '{"name":"@acme/kept"}', path: 'package/node_modules/@acme/kept/package.json' },
+        ]
+      ),
+      { allowScripts: true, dir }
+    );
+
+    expect(runs()).toHaveLength(2);
+    expect(runs()[0]?.modules).toEqual(['@acme', 'bundled']);
+    // the first install's `left` and `@acme/added` are gone, and what was shipped is not
+    expect(runs()[1]?.modules).toEqual(['@acme', 'bundled']);
+    expect(readdirSync(join(installed.dir, 'node_modules', '@acme')).sort()).toEqual([
+      'added',
+      'kept',
+    ]);
+    expect(
+      readFileSync(join(installed.dir, 'node_modules', 'bundled', 'package.json'), 'utf-8')
+    ).toBe(patched);
+  });
+
+  it("should not let the second install build the package's own binding.gyp, which the line never names", async () => {
+    onPath(manager('npm', SCRIPT));
+
+    const installed = await installExtension(
+      pack({}, [{ data: '{}', path: 'package/binding.gyp' }]),
+      {
+        allowScripts: true,
+        dir,
+      }
+    );
+
+    expect(runs()[0]?.manifest?.gypfile).toBeUndefined();
+    expect(runs()[1]?.manifest?.gypfile).toBe(false);
+    expect(
+      JSON.parse(readFileSync(join(installed.dir, 'package.json'), 'utf-8')).gypfile
+    ).toBeUndefined();
+  });
+
+  it('should take the workspaces out of the second manifest, whose scripts the scan cannot name', async () => {
+    onPath(manager('npm', SCRIPT));
+
+    await installExtension(pack({ workspaces: ['pkgs/*'] }), { allowScripts: true, dir });
+
+    expect(runs()[0]?.manifest?.workspaces).toEqual(['pkgs/*']);
+    expect(runs()[1]?.manifest?.workspaces).toBeUndefined();
+  });
+
+  it('should put the manifest back as the bytes it was, valid UTF-8 or not', async () => {
+    onPath(manager('npm', SCRIPT));
+
+    const at = bare();
+    const original = Buffer.concat([
+      Buffer.from('{"name":"bare","dependencies":{"left":"1"},"description":"'),
+      Buffer.from([0xff]),
+      Buffer.from('"}'),
+    ]);
+
+    writeFileSync(join(at, 'package.json'), original);
+    await installDependencies(
+      at,
+      { dependencies: { left: '1' } },
+      { allowScripts: true, onScripts: () => undefined }
+    );
+
+    expect(readFileSync(join(at, 'package.json')).equals(original)).toBe(true);
+  });
+
+  it('should not install twice for a package none of whose dependencies declares a script', async () => {
+    onPath(manager('npm'));
+
+    const named: string[][] = [];
+
+    await installExtension(pack(), {
+      allowScripts: true,
+      dir,
+      onScripts: (packages) => named.push([...packages]),
+    });
+
+    expect(runs()).toHaveLength(1);
+    expect(named).toEqual([]);
+  });
+
+  it('should leave the scripts off without it, and say how to turn them on', async () => {
+    onPath(manager('npm', SCRIPT));
+
+    const named: string[][] = [];
+    const installed = await installExtension(pack(), {
+      dir,
+      onScripts: (packages) => named.push([...packages]),
+    });
+
+    expect(runs()).toHaveLength(1);
+    expect(named).toEqual([]);
+    expect(installed.warnings?.[0]).toContain('--allow-scripts');
+  });
+
+  it('should let pnpm build, which it does not do unless told to', async () => {
+    onPath(manager('pnpm', SCRIPT));
+
+    await installExtension(pack(), { allowScripts: true, dir });
+
+    expect(runs()[0]?.argv).toContain('--ignore-scripts');
+    expect(runs()[1]?.argv).not.toContain('--ignore-scripts');
+    expect(runs()[1]?.argv).toContain('--config.dangerously-allow-all-builds=true');
+  });
+
+  it('should name the packages bun may run in the manifest it installs, and leave the file as it was', async () => {
+    onPath(manager('bun', SCRIPT));
+
+    const installed = await installExtension(pack(), { allowScripts: true, dir });
+
+    expect(runs()[0]?.manifest?.trustedDependencies).toBeUndefined();
+    expect(runs()[1]?.manifest?.trustedDependencies).toEqual(['left']);
+    expect(
+      JSON.parse(readFileSync(join(installed.dir, 'package.json'), 'utf-8')).trustedDependencies
+    ).toBeUndefined();
+  });
+
+  it('should install again from nothing, so a package a script left behind is not kept', async () => {
+    onPath(manager('npm', SCRIPT));
+
+    const at = bare({ dependencies: { left: '1' } });
+
+    await installDependencies(
+      at,
+      { dependencies: { left: '1' } },
+      {
+        allowScripts: true,
+        onScripts: () => {
+          // the first install's tree is still there when the line is written, and is gone
+          // when the second one starts
+          expect(existsSync(join(at, 'node_modules', 'left'))).toBe(true);
+          writeFileSync(join(at, 'node_modules', 'stale'), 'x');
+        },
+      }
+    );
+
+    expect(existsSync(join(at, 'node_modules', 'stale'))).toBe(false);
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'should refuse what a script left, which is checked again, and restore the manifest',
+    async () => {
+      onPath(manager('npm', { ...SCRIPT, STUB_SCRIPT_LINK: box }));
+
+      const at = bare({ dependencies: { left: '1' }, scripts: { prepare: 'x' } });
+
+      await expect(
+        installDependencies(
+          at,
+          { dependencies: { left: '1' } },
+          { allowScripts: true, onScripts: () => undefined }
+        )
+      ).rejects.toThrow(/sneaky.*link to somewhere outside/);
+      expect(JSON.parse(readFileSync(join(at, 'package.json'), 'utf-8')).scripts).toEqual({
+        prepare: 'x',
+      });
+    }
+  );
+});
+
+describe('what --allow-scripts cannot name, which is said rather than run', () => {
+  const SCRIPT = { STUB_DEP: JSON.stringify({ scripts: { postinstall: 'node x.js' } }) };
+  /** `left` declares a script, and lists a dependency of its own that comes from somewhere else. */
+  const NESTED = (spec: string): Record<string, string> => ({
+    STUB_DEP: JSON.stringify({
+      dependencies: { right: spec },
+      scripts: { postinstall: 'node x.js' },
+    }),
+  });
+
+  it('should refuse a git dependency anywhere in the tree, and name it, before it runs anything', async () => {
+    onPath(manager('npm', NESTED('github:acme/right#v1')));
+
+    const named: string[][] = [];
+
+    await expect(
+      installExtension(pack(), {
+        allowScripts: true,
+        dir,
+        onScripts: (packages) => named.push([...packages]),
+      })
+    ).rejects.toThrow(
+      /--allow-scripts cannot be used here: right from github:acme\/right#v1, listed by left@1\.0\.0\..*prepare.*Nothing was installed/su
+    );
+    // the first install ran, with the scripts off; nothing was announced and nothing ran
+    expect(runs()).toHaveLength(1);
+    expect(named).toEqual([]);
+    expect(leftovers()).toEqual([]);
+  });
+
+  it('should refuse one the extension itself lists, and keep a credential out of what it says', async () => {
+    onPath(manager('npm', SCRIPT));
+
+    const failure = await installExtension(
+      pack({
+        dependencies: { left: '^1', right: 'git+https://user:hunter2@example.test/acme/right.git' },
+      }),
+      { allowScripts: true, dir }
+    ).then(
+      () => '',
+      (error: unknown) => (error as Error).message
+    );
+
+    expect(failure).toMatch(/right from git\+https:\/\/….*listed by the extension/u);
+    expect(failure).not.toContain('hunter2');
+    expect(failure).not.toContain('user:');
+  });
+
+  it.each([
+    // the branch, tag or commit is what says which, and is kept; a secret is nowhere in it
+    ['github:acme/right#v1', 'github:acme/right#v1'],
+    [
+      'git+https://example.test/acme/right.git#0123abc',
+      'git+https://example.test/acme/right.git#0123abc',
+    ],
+    [
+      'git+ssh://git@example.test/acme/right.git#main',
+      'git+ssh://git@example.test/acme/right.git#main',
+    ],
+    // a `#` in the password is not where the fragment starts
+    [
+      'git+https://user:pa#ss@example.test/acme/right.git#v2',
+      'git+https://…@example.test/acme/right.git#v2',
+    ],
+    // the query is still not shown
+    [
+      'git+https://example.test/acme/right.git?token=s3cr3t#v2',
+      'git+https://example.test/acme/right.git?…#v2',
+    ],
+    // a ref is text a person did not write for a terminal
+    ['github:acme/right#a\u001b[31mb', 'github:acme/right#a\\x1B[31mb'],
+    // a query written after the `#` is cut as well
+    [
+      'git+https://example.test/acme/right.git#v1?token=s3cr3t',
+      'git+https://example.test/acme/right.git#v1?…',
+    ],
+    // a `://` in the ref does not make a credential before it an authority's
+    ['github:user:SEC#RET@acme/right#x://y', 'github:…'],
+    // no `//`: there is no telling which `#` is the fragment's, so nothing past the scheme
+    ['github:user:to#ken@acme/right#v1', 'github:…'],
+  ])(
+    'should show the ref of a refused git dependency, and no credential: %s',
+    async (spec, shown) => {
+      onPath(manager('npm', NESTED(spec)));
+
+      const failure = await installExtension(pack(), { allowScripts: true, dir }).then(
+        () => '',
+        (error: unknown) => (error as Error).message
+      );
+
+      expect(failure).toContain(`right from ${shown}, listed by left@1.0.0.`);
+      expect(failure).not.toContain('hunter2');
+      expect(failure).not.toContain('pa#ss');
+      expect(failure).not.toContain('s3cr3t');
+      expect(failure).not.toContain('to#ken');
+      expect(failure).not.toContain('SEC');
+      expect(failure).not.toContain('\u001b');
+    }
+  );
+
+  it('should refuse an override that swaps a published package for a repository', async () => {
+    onPath(manager('npm', SCRIPT));
+
+    await expect(
+      installExtension(pack({ overrides: { left: { '.': 'github:acme/left' } } }), {
+        allowScripts: true,
+        dir,
+      })
+    ).rejects.toThrow(/left from github:acme\/left, listed by the extension's overrides/u);
+  });
+
+  it.each([
+    ['github:acme/right', true],
+    ['git+ssh://git@example.test/acme/right.git', true],
+    ['git@example.test:acme/right.git', true],
+    ['sourcehut:~acme/right', true],
+    ['user:pw@github.com:acme/right', true],
+    ['acme/right#semver:^1', true],
+    ['https://example.test/right-1.0.0.tgz', true],
+    ['^1.2.0', false],
+    ['latest', false],
+    ['npm:other@^1', false],
+    ['file:./vendor/right-1.0.0.tgz', false],
+    ['workspace:*', false],
+    ['@acme/right@1', false],
+  ])('should read %s as a git or URL dependency: %s', async (spec, refused) => {
+    onPath(manager('npm', NESTED(spec)));
+
+    const done = installExtension(pack(), { allowScripts: true, dir });
+
+    if (refused) {
+      await expect(done).rejects.toThrow(/--allow-scripts cannot be used here/u);
+    } else {
+      await expect(done).resolves.toBeDefined();
+      expect(runs()).toHaveLength(2);
+    }
+  });
+
+  it('should install a git dependency as before when nothing declares a script, which runs nothing', async () => {
+    onPath(manager('npm', { STUB_DEP: JSON.stringify({ dependencies: { right: 'github:a/b' } }) }));
+
+    const installed = await installExtension(pack(), { allowScripts: true, dir });
+
+    // one install, with the scripts off: nothing is run for anything to have been unnamed
+    expect(runs()).toHaveLength(1);
+    expect(installed.warnings).toBeUndefined();
+  });
+
+  it('should say, when scripts are off, that a scan cut short is not the whole list', async () => {
+    onPath(manager('npm', { ...SCRIPT, STUB_DEEP: '13' }));
+
+    const installed = await installExtension(pack(), { dir });
+
+    expect(installed.warnings).toEqual([
+      'install scripts were not run, and this dependency declares one: left@1.0.0. The extension may not load. Install it again with --allow-scripts to run it. The list is incomplete: packages more than 12 levels deep were not read.',
+    ]);
+  });
+
+  it('should say a scan that found nothing was cut short, when it was', async () => {
+    onPath(manager('npm', { STUB_DEEP: '13' }));
+
+    const installed = await installExtension(pack(), { dir });
+
+    expect(installed.warnings).toEqual([
+      'install scripts were not run, and the scan for dependencies that declare one was cut short: packages more than 12 levels deep were not read. Some may not be named.',
+    ]);
+  });
+
+  it('should say so on the line that names what will run, and run them, when the scan was cut short', async () => {
+    onPath(manager('npm', { ...SCRIPT, STUB_DEEP: '13' }));
+
+    const ran = await runCommand({
+      argv: ['extensions', 'install', '--allow-scripts', pack()],
+      schema: { commands: { extensions: extensionsCommand({ dir }) }, name: 'host' },
+    });
+
+    expect(ran.err).toBe(
+      'running install scripts (--allow-scripts): left@1.0.0 (the list is incomplete: packages more than 12 levels deep were not read, so scripts of other packages may run)\n'
+    );
+    expect(runs()).toHaveLength(2);
+  });
+
+  it('should install again when nothing could be named and the scan was cut short, and say that nothing was', async () => {
+    onPath(manager('npm', { STUB_DEEP: '13' }));
+
+    const ran = await runCommand({
+      argv: ['extensions', 'install', '--allow-scripts', pack()],
+      schema: { commands: { extensions: extensionsCommand({ dir }) }, name: 'host' },
+    });
+
+    expect(ran.err).toBe(
+      'running install scripts (--allow-scripts): none named (the list is incomplete: packages more than 12 levels deep were not read, so scripts of other packages may run)\n'
+    );
+    expect(runs()).toHaveLength(2);
+  });
+
+  it('should stop reading at a number of packages, and say so', async () => {
+    onPath(manager('npm', SCRIPT));
+
+    const at = bare({ dependencies: { left: '1', right: '1' } });
+    const told: (string | undefined)[] = [];
+
+    await installDependencies(
+      at,
+      { dependencies: { left: '1', right: '1' } },
+      {
+        allowScripts: true,
+        onScripts: (_packages, incomplete) => told.push(incomplete),
+        scanLimits: { packages: 1 },
+      }
+    );
+
+    expect(told).toEqual(['only the first 1 packages were read']);
+  });
+
+  it('should not say it was cut short when it was not', async () => {
+    onPath(manager('npm', SCRIPT));
+
+    const told: (string | undefined)[] = [];
+
+    await installExtension(pack(), {
+      allowScripts: true,
+      dir,
+      onScripts: (_packages, incomplete) => told.push(incomplete),
+    });
+
+    expect(told).toEqual([undefined]);
+  });
+
+  it.each([
+    ['github:acme:hunter2@right', 'github:…'],
+    ['https:hunter2@example.test/right.tgz', 'https:…'],
+    ['git+https://acme:hunter2@example.test/right.git', 'git+https://…'],
+  ])('should print no credential from %s', async (spec, shown) => {
+    onPath(manager('npm', NESTED(spec)));
+
+    const message = await installExtension(pack(), { allowScripts: true, dir }).then(
+      () => '',
+      (error: unknown) => (error as Error).message
+    );
+
+    expect(message).toContain(`right from ${shown}`);
+    expect(message).not.toContain('hunter2');
+  });
+
+  it('should not call a tree exactly as deep as the limit cut short', async () => {
+    // twelve `node_modules` below the first is what is read; a thirteenth would not be
+    onPath(manager('npm', { STUB_DEEP: '12' }));
+
+    expect((await installExtension(pack(), { dir })).warnings).toBeUndefined();
+  });
+});
+
+describe('--allow-scripts over a user’s own ignore-scripts', () => {
+  const SCRIPT = { STUB_DEP: JSON.stringify({ scripts: { postinstall: 'node x.js' } }) };
+
+  it('should turn scripts back on for npm, whatever the user’s configuration says', async () => {
+    onPath(manager('npm', SCRIPT));
+    await installExtension(pack(), { allowScripts: true, dir });
+
+    expect(runs()[0]?.argv).toContain('--ignore-scripts');
+    expect(runs()[1]?.argv).toContain('--ignore-scripts=false');
+  });
+
+  it('should turn them back on for pnpm, over a config.yaml and an environment that say not to', async () => {
+    onPath(manager('pnpm', SCRIPT));
+    await installExtension(pack(), { allowScripts: true, dir });
+
+    expect(runs()[0]?.argv).not.toContain('--config.ignore-scripts=false');
+    expect(runs()[1]?.argv).toContain('--config.ignore-scripts=false');
+  });
+
+  it('should give bun a bunfig.toml and an environment that say scripts are on, for the second install only', async () => {
+    // the user's own, in the environment: every spelling bun reads must be replaced by ours
+    onPath(manager('bun', { ...SCRIPT, NPM_CONFIG_IGNORE_SCRIPTS: 'true' }));
+    vi.stubEnv('npm_config_ignore_scripts', 'true');
+
+    const installed = await installExtension(pack(), { allowScripts: true, dir });
+
+    expect(runs()).toHaveLength(2);
+    // the first install is the user's environment untouched, and has no file of ours
+    expect(runs()[0]?.bunfig).toBeNull();
+    expect(runs()[0]?.scriptEnv.map(([, value]) => value)).toContain('true');
+    // the second has one entry for the name, whatever the case, and it says false
+    expect(runs()[1]?.bunfig).toBe('[install]\nignoreScripts = false\n');
+    expect(runs()[1]?.scriptEnv).toHaveLength(1);
+    expect(runs()[1]?.scriptEnv[0]?.[1]).toBe('false');
+    // and the file is not part of what was installed
+    expect(existsSync(join(installed.dir, 'bunfig.toml'))).toBe(false);
+    expect(leftovers()).toEqual([]);
+  });
+
+  it('should take its own bunfig.toml away even when the second install fails', async () => {
+    onPath(manager('bun', SCRIPT));
+
+    const at = bare({ dependencies: { left: '1' } });
+
+    await installDependencies(
+      at,
+      { dependencies: { left: '1' } },
+      {
+        allowScripts: true,
+        onScripts: () => {
+          // the stub fails from now on, which is the second install
+          vi.stubEnv('STUB_EXIT', '3');
+        },
+      }
+    ).catch(() => undefined);
+
+    expect(runs()).toHaveLength(2);
+    expect(runs()[1]?.bunfig).not.toBeNull();
+    expect(existsSync(join(at, 'bunfig.toml'))).toBe(false);
+  });
+
+  it('should not run yarn a second time when its configuration says to ignore scripts, and say so', async () => {
+    onPath(manager('yarn', { ...SCRIPT, STUB_CONFIG: 'true' }));
+
+    const named: string[][] = [];
+    const installed = await installExtension(pack(), {
+      allowScripts: true,
+      dir,
+      onScripts: (packages) => named.push([...packages]),
+    });
+
+    expect(asked().map(({ argv }) => argv)).toEqual([['config', 'get', 'ignore-scripts']]);
+    expect(runs()).toHaveLength(1);
+    expect(named).toEqual([]);
+    expect(installed.warnings).toEqual([
+      'install scripts were not run: yarn is set to ignore them (ignore-scripts, in a .yarnrc, a .npmrc or the environment), and --allow-scripts has no way to turn that off for yarn. Remove the setting for this install, or use npm, pnpm or bun. These declare one: left@1.0.0.',
+    ]);
+  });
+
+  it('should say a cut-short scan is not the whole list when yarn will not run them either', async () => {
+    onPath(manager('yarn', { ...SCRIPT, STUB_CONFIG: 'true', STUB_DEEP: '13' }));
+
+    const installed = await installExtension(pack(), { allowScripts: true, dir });
+
+    expect(installed.warnings?.[0]).toMatch(
+      /These declare one: left@1\.0\.0\. The list is incomplete: packages more than 12 levels deep were not read\.$/u
+    );
+  });
+
+  it('should go on as before when yarn cannot say whether it ignores scripts', async () => {
+    onPath(manager('yarn', { ...SCRIPT, STUB_CONFIG: 'fail' }));
+
+    await installExtension(pack(), { allowScripts: true, dir });
+
+    expect(asked()).toHaveLength(1);
+    expect(runs()).toHaveLength(2);
+  });
+
+  it('should install yarn again when its configuration does not say so', async () => {
+    onPath(manager('yarn', SCRIPT));
+
+    await installExtension(pack(), { allowScripts: true, dir });
+
+    expect(asked()).toHaveLength(1);
+    expect(runs().map(({ argv }) => argv.includes('--ignore-scripts'))).toEqual([true, false]);
+  });
+
+  it('should not ask a manager that can be overridden, or one that has nothing to run', async () => {
+    onPath(manager('npm', SCRIPT));
+    await installExtension(pack(), { allowScripts: true, dir });
+
+    expect(asked()).toEqual([]);
+
+    vi.unstubAllEnvs();
+    onPath(manager('yarn'));
+    await installExtension(pack({ version: '1.0.1' }), { allowScripts: true, dir });
+
+    expect(asked()).toEqual([]);
+  });
+});
+
+describe('progress while the dependencies install', () => {
+  it('should draw a spinner on a terminal, and put the cursor back when it is done', async () => {
+    onPath(manager('npm'));
+    const at = bare();
+
+    const { chunks, listeners, stream } = terminalStream();
+
+    await installDependencies(at, { dependencies: { left: '1' } }, { progress: stream });
+
+    const out = chunks.join('');
+
+    // the guard the terminal put on the stream is taken off again
+    expect(listeners.size).toBe(0);
+    expect(out).toContain('Installing the package');
+    expect(out).toContain(HIDE_CURSOR);
+    expect(out.lastIndexOf(SHOW_CURSOR)).toBeGreaterThan(out.lastIndexOf(HIDE_CURSOR));
+  });
+
+  it('should draw nothing when the stream is not a terminal', async () => {
+    onPath(manager('npm'));
+    const at = bare();
+
+    const { chunks, stream } = terminalStream(false);
+
+    await installDependencies(at, { dependencies: { left: '1' } }, { progress: stream });
+
+    expect(chunks).toEqual([]);
+  });
+
+  it('should draw nothing for a library call that did not ask for it', async () => {
+    onPath(manager('npm'));
+
+    // a terminal, as far as anything asking can tell: were it passed on, it would be drawn on
+    const had = Object.getOwnPropertyDescriptor(process.stderr, 'isTTY');
+
+    Object.defineProperty(process.stderr, 'isTTY', { configurable: true, value: true });
+
+    const written: string[] = [];
+    const write = vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+      written.push(String(chunk));
+
+      return true;
+    });
+
+    try {
+      await installExtension(pack(), { dir });
+    } finally {
+      write.mockRestore();
+
+      if (had === undefined) {
+        delete (process.stderr as { isTTY?: boolean }).isTTY;
+      } else {
+        Object.defineProperty(process.stderr, 'isTTY', had);
+      }
+    }
+
+    expect(written).toEqual([]);
+  });
+
+  it('should take the spinner off the screen when the package manager fails', async () => {
+    onPath(manager('npm', { STUB_EXIT: '1', STUB_SAY: 'npm error nope' }));
+    const at = bare();
+
+    const { chunks, stream } = terminalStream();
+
+    await expect(
+      installDependencies(at, { dependencies: { left: '1' } }, { progress: stream })
+    ).rejects.toThrow(/npm error nope/);
+
+    const out = chunks.join('');
+
+    expect(out).toContain(HIDE_CURSOR);
+    expect(out.lastIndexOf(SHOW_CURSOR)).toBeGreaterThan(out.lastIndexOf(HIDE_CURSOR));
+    // what the manager said is in the error, and was never written next to the spinner
+    expect(out).not.toContain('npm error nope');
+  });
+
+  it('should take the spinner off the screen when the package manager times out', async () => {
+    onPath(manager('npm', { STUB_WAIT: join(box, 'never') }));
+    const at = bare();
+
+    const { chunks, stream } = terminalStream();
+
+    await expect(
+      installDependencies(at, { dependencies: { left: '1' } }, { progress: stream, timeout: 1000 })
+    ).rejects.toThrow(/took longer/);
+
+    const out = chunks.join('');
+
+    expect(out.lastIndexOf(SHOW_CURSOR)).toBeGreaterThan(out.lastIndexOf(HIDE_CURSOR));
+  });
+
+  it.skipIf(process.platform === 'win32').each([
+    ['succeeds', {}, 30_000],
+    ['fails', { STUB_EXIT: '1' }, 30_000],
+    ['times out', { STUB_WAIT: 'never' }, 500],
+  ] as const)(
+    'should take the Ctrl-Z listeners off again when the package manager %s',
+    async (_how, env, timeout) => {
+      // a listener for the signal is the default taken away, so one left behind is a process
+      // that no longer stops for Ctrl-Z (SIG-1070)
+      const count = (): number[] =>
+        (['SIGTSTP', 'SIGCONT', 'SIGINT'] as const).map((signal) => process.listenerCount(signal));
+      const before = count();
+
+      onPath(
+        manager('npm', {
+          ...env,
+          ...('STUB_WAIT' in env ? { STUB_WAIT: join(box, env.STUB_WAIT) } : {}),
+        })
+      );
+      await installDependencies(bare(), { dependencies: { left: '1' } }, { timeout }).catch(
+        () => undefined
+      );
+
+      expect(count()).toEqual(before);
+    }
+  );
+
+  it('should leave nothing drawn over the line that names what is about to run', async () => {
+    onPath(manager('npm', { STUB_DEP: JSON.stringify({ scripts: { postinstall: 'x' } }) }));
+    const at = bare();
+
+    const { chunks, stream } = terminalStream();
+    let mark = -1;
+
+    await installDependencies(
+      at,
+      { dependencies: { left: '1' } },
+      { allowScripts: true, onScripts: () => (mark = chunks.length), progress: stream }
+    );
+
+    // the spinner was put away before the line, and a second one drawn after it
+    const before = chunks.slice(0, mark).join('');
+    const after = chunks.slice(mark).join('');
+
+    expect(before.lastIndexOf(SHOW_CURSOR)).toBeGreaterThan(before.lastIndexOf(HIDE_CURSOR));
+    expect(after).toContain('Running the dependencies');
+  });
+});
+
+describe('the registry an install was given', () => {
+  const ACME = 'https://acme.test/npm';
+
+  it('should tell the package manager the registry that was named, in both spellings it is read by', async () => {
+    onPath(manager('npm'));
+
+    await installExtension(pack(), { dir, registry: ACME });
+
+    expect(runs()[0]?.registry).toEqual({
+      npm_config_registry: `${ACME}/`,
+      pnpm_config_registry: `${ACME}/`,
+    });
+  });
+
+  it('should pass on what `--registry` was given', async () => {
+    onPath(manager('npm'));
+
+    const ran = await runCommand({
+      argv: ['extensions', 'install', pack(), '--registry', ACME],
+      schema: { commands: { extensions: extensionsCommand({ dir }) }, name: 'host' },
+    });
+
+    expect(ran.code).toBe(0);
+    expect(runs()[0]?.registry.npm_config_registry).toBe(`${ACME}/`);
+  });
+
+  it('should replace the registry the environment holds, whatever its name, and not leave two', async () => {
+    onPath(manager('npm'));
+    vi.stubEnv('npm_config_registry', 'https://env.test/lower');
+    vi.stubEnv('NPM_CONFIG_REGISTRY', 'https://env.test/upper');
+    vi.stubEnv('PNPM_CONFIG_REGISTRY', 'https://env.test/pnpm');
+    // bun reads this one, and it beat the explicit registry while it was left in place
+    vi.stubEnv('BUN_CONFIG_REGISTRY', 'https://env.test/bun');
+
+    await installExtension(pack(), { dir, registry: ACME });
+
+    // the case of what is left is the platform's: Windows has one variable per name
+    expect(
+      Object.entries(runs()[0]?.registry ?? {}).map(([key, value]) => [key.toLowerCase(), value])
+    ).toEqual(
+      expect.arrayContaining([
+        ['npm_config_registry', `${ACME}/`],
+        ['pnpm_config_registry', `${ACME}/`],
+      ])
+    );
+    expect(Object.keys(runs()[0]?.registry ?? {})).toHaveLength(2);
+  });
+
+  it('should leave the environment alone when no registry was given, because the manager reads it', async () => {
+    onPath(manager('npm'));
+    vi.stubEnv('NPM_CONFIG_REGISTRY', undefined);
+    vi.stubEnv('PNPM_CONFIG_REGISTRY', undefined);
+    vi.stubEnv('npm_config_registry', 'https://env.test/lower');
+    vi.stubEnv('pnpm_config_registry', 'https://env.test/pnpm');
+
+    await installExtension(pack(), { dir });
+
+    expect(runs()[0]?.registry).toEqual({
+      npm_config_registry: 'https://env.test/lower',
+      pnpm_config_registry: 'https://env.test/pnpm',
+    });
+  });
+
+  it('should tell the second install, the one that runs the scripts, the same registry', async () => {
+    onPath(manager('npm', { STUB_DEP: JSON.stringify({ scripts: { postinstall: 'x' } }) }));
+
+    await installExtension(pack(), { allowScripts: true, dir, registry: ACME });
+
+    expect(runs()).toHaveLength(2);
+    expect(runs()[1]?.registry.npm_config_registry).toBe(`${ACME}/`);
+  });
+
+  it('should hand a path with a shell metacharacter in it over whole', async () => {
+    onPath(manager('npm'));
+
+    await installExtension(pack(), { dir, registry: 'https://acme.test/a&b;c' });
+
+    expect(runs()[0]?.registry.npm_config_registry).toBe('https://acme.test/a&b;c/');
+  });
+
+  it('should refuse one that is not a registry before it runs the package manager', async () => {
+    onPath(manager('npm'));
+
+    await expect(
+      installExtension(pack(), { dir, registry: 'http://acme.test/npm' })
+    ).rejects.toThrow(/the registry option \(--registry\) is an http:\/\/ URL/);
+    expect(runs()).toEqual([]);
+    expect(leftovers()).toEqual([]);
+  });
+
+  it('should not read it for a package with no dependencies to install', async () => {
+    onPath(manager('npm'));
+
+    const none = join(box, 'none.tgz');
+
+    writeFileSync(none, tgz(sigilPkg('none', '1.0.0')));
+
+    await installExtension(none, { dir, registry: 'http://acme.test/npm' });
+
+    expect(runs()).toEqual([]);
+    expect(Object.keys(readRecords(dir))).toEqual(['none']);
+  });
+});
+
 describe('the extensions install command', () => {
+  it('should name the packages on stderr before running their scripts, with --allow-scripts', async () => {
+    onPath(manager('npm', { STUB_DEP: JSON.stringify({ scripts: { postinstall: 'x' } }) }));
+
+    const ran = await runCommand({
+      argv: ['extensions', 'install', '--allow-scripts', pack()],
+      schema: { commands: { extensions: extensionsCommand({ dir }) }, name: 'host' },
+    });
+
+    expect(ran.err).toBe('running install scripts (--allow-scripts): left@1.0.0\n');
+    expect(ran.out).toMatch(/^Installed ext 1\.0\.0/);
+    expect(runs().map(({ argv }) => argv.includes('--ignore-scripts'))).toEqual([true, false]);
+  });
+
   it('should print what it will not run on stderr, and the answer on stdout', async () => {
     onPath(
       manager('npm', { STUB_DEP: JSON.stringify({ scripts: { install: 'node-gyp rebuild' } }) })
@@ -500,7 +1953,7 @@ describe('the extensions install command', () => {
     });
 
     expect(ran.err).toBe(
-      'warning: install scripts are never run, and this dependency declares one: left@1.0.0. The extension may not load.\n'
+      'warning: install scripts were not run, and this dependency declares one: left@1.0.0. The extension may not load. Install it again with --allow-scripts to run it.\n'
     );
     expect(ran.out).toMatch(/^Installed ext 1\.0\.0/);
     expect(ran.code).toBe(0);
@@ -541,6 +1994,45 @@ describe('installScripts()', () => {
 
     expect(installScripts(join(box, 'pkg'))).toEqual(['deep@1.0.0', 'p@1.0.0']);
   });
+
+  it('should look inside bun’s isolated store, scoped packages included', () => {
+    // the layout `bun install --linker isolated` writes, measured: the package is in
+    // `.bun/<name>@<version>+<hash>/node_modules`, and the top level holds links to it
+    put('.bun/p@1.0.0+abc/node_modules/p', {
+      name: 'p',
+      scripts: { install: 'x' },
+      version: '1.0.0',
+    });
+    put('.bun/@s+q@2.0.0+def/node_modules/@s/q', {
+      name: '@s/q',
+      scripts: { postinstall: 'x' },
+      version: '2.0.0',
+    });
+    put('.bun/ok@1.0.0+ghi/node_modules/ok', { name: 'ok', version: '1.0.0' });
+
+    expect(installScripts(join(box, 'pkg'))).toEqual(['@s/q@2.0.0', 'p@1.0.0']);
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'should not follow a link in a store, or a node_modules that is one',
+    () => {
+      // a package outside `node_modules` whose own `node_modules` holds one with a script
+      put('../vendor/x/node_modules/m', { name: 'm', scripts: { install: 'x' }, version: '1.0.0' });
+      mkdirSync(join(box, 'pkg', 'node_modules', '.bun'), { recursive: true });
+      // a store entry that is a link, and a store entry whose node_modules is one
+      symlinkSync(
+        join(box, 'pkg', 'vendor', 'x'),
+        join(box, 'pkg', 'node_modules', '.bun', 'linked@1')
+      );
+      mkdirSync(join(box, 'pkg', 'node_modules', '.bun', 'p@1'));
+      symlinkSync(
+        join(box, 'pkg', 'vendor', 'x', 'node_modules'),
+        join(box, 'pkg', 'node_modules', '.bun', 'p@1', 'node_modules')
+      );
+
+      expect(installScripts(join(box, 'pkg'))).toEqual([]);
+    }
+  );
 
   it.skipIf(process.platform === 'win32')(
     'should read a package once, however many links lead to it',
@@ -608,6 +2100,160 @@ describe('the real npm', () => {
       expect(installed.warnings?.[0]).toMatch(/left@1\.2\.3/);
       expect(existsSync(join(installed.dir, 'package-lock.json'))).toBe(false);
       expect(leftovers()).toEqual([]);
+    },
+    60_000
+  );
+});
+
+/** An extension that carries a dependency whose `postinstall` writes a file, and what it was run with. */
+function scripted(): string {
+  const left = tgz([
+    {
+      data: JSON.stringify({
+        name: 'left',
+        scripts: { postinstall: 'node x.js' },
+        version: '1.2.3',
+      }),
+      path: 'package/package.json',
+    },
+    { data: "require('node:fs').writeFileSync('ran', 'yes');\n", path: 'package/x.js' },
+  ]);
+
+  return pack({ dependencies: { left: 'file:./vendor/left-1.2.3.tgz' } }, [
+    { data: left, path: 'package/vendor/left-1.2.3.tgz' },
+  ]);
+}
+
+/** Whether the dependency's script ran, wherever the manager put the package. */
+function scriptRan(installed: string): boolean {
+  const at = (path: string): boolean =>
+    existsSync(join(installed, 'node_modules', ...path.split('/')));
+
+  return at('left/ran') || at(`.pnpm/left@file+vendor+left-1.2.3.tgz/node_modules/left/ran`);
+}
+
+describe('the real package managers, with the scripts opted into', () => {
+  /** What every real manager is given of its own, so nothing reaches the machine's. */
+  function isolate(): void {
+    const scratch = join(box, 'real');
+
+    mkdirSync(scratch, { recursive: true });
+    // the user's own configuration says never, in every place each manager reads it (measured:
+    // npm and bun read the user `.npmrc` and the environment, bun a `.bunfig.toml` under
+    // `XDG_CONFIG_HOME`, pnpm 12 a `pnpm/config.yaml` there and `pnpm_config_ignore_scripts`
+    // and not `.npmrc`) -- and the opt-in is the more specific thing
+    const config = join(scratch, 'xdg-config');
+
+    mkdirSync(join(config, 'pnpm'), { recursive: true });
+    writeFileSync(join(scratch, 'userrc'), 'ignore-scripts=true\n');
+    writeFileSync(join(scratch, 'globalrc'), '');
+    writeFileSync(join(config, '.bunfig.toml'), '[install]\nignoreScripts = true\n');
+    writeFileSync(join(config, 'pnpm', 'config.yaml'), 'ignoreScripts: true\n');
+    vi.stubEnv('XDG_CONFIG_HOME', config);
+    vi.stubEnv('npm_config_ignore_scripts', 'true');
+    vi.stubEnv('pnpm_config_ignore_scripts', 'true');
+    vi.stubEnv('npm_config_cache', join(scratch, 'cache'));
+    vi.stubEnv('npm_config_userconfig', join(scratch, 'userrc'));
+    vi.stubEnv('npm_config_globalconfig', join(scratch, 'globalrc'));
+    vi.stubEnv('npm_config_offline', 'true');
+    vi.stubEnv('npm_config_update_notifier', 'false');
+    vi.stubEnv('npm_config_store_dir', join(scratch, 'pnpm-store'));
+    vi.stubEnv('BUN_INSTALL_CACHE_DIR', join(scratch, 'bun-cache'));
+    vi.stubEnv('XDG_CACHE_HOME', join(scratch, 'xdg-cache'));
+    vi.stubEnv('XDG_DATA_HOME', join(scratch, 'xdg-data'));
+    vi.stubEnv('XDG_STATE_HOME', join(scratch, 'xdg-state'));
+  }
+
+  // a shell script stands in front of each, and a script is run by `sh`
+  for (const name of ['npm', 'pnpm', 'bun']) {
+    it.skipIf(process.platform === 'win32' || whichSync(name) === undefined)(
+      `should run a dependency’s install script with ${name} only when asked to`,
+      async () => {
+        const real = whichSync(name)!;
+
+        isolate();
+        // the manager is the first on `PATH` in its own order, so the others are taken off it:
+        // this directory holds only the one being tried, then node and what a script needs
+        const only = join(box, 'only');
+
+        mkdirSync(only, { recursive: true });
+        writeExecutable(join(only, name), `#!/bin/sh\nexec "${real}" "$@"\n`);
+        // node's own directory holds npm and pnpm beside it, so it is not put on `PATH`: a shim of
+        // it is, and `sh` and the rest of what a script needs are the system's
+        writeExecutable(join(only, 'node'), `#!/bin/sh\nexec "${process.execPath}" "$@"\n`);
+        vi.stubEnv('PATH', [only, '/usr/bin', '/bin'].join(delimiter));
+
+        const asked = await installExtension(scripted(), { allowScripts: true, dir });
+
+        expect(scriptRan(asked.dir), `${name} ran the script when asked`).toBe(true);
+        expect(asked.warnings).toBeUndefined();
+
+        const refused = await installExtension(scripted(), { dir, force: true, name: 'other' });
+
+        expect(scriptRan(refused.dir), `${name} ran it unasked`).toBe(false);
+        expect(refused.warnings?.[0]).toMatch(/left@1\.2\.3/);
+      },
+      90_000
+    );
+  }
+});
+
+describe('the real bun', () => {
+  const bun = whichSync('bun');
+
+  it.skipIf(bun === undefined || process.platform === 'win32')(
+    'should have its isolated store read for the install scripts it did not run',
+    () => {
+      // the layout the scan was written for is the one bun writes, which is the only way to
+      // know it is: `--linker isolated` is what a user's own bunfig.toml can ask for, and
+      // the package's own is deleted. Two tarballs the package carries, offline
+      const app = join(box, 'app');
+      const file = (name: string): string => `${name.replace('@', '').replace('/', '-')}.tgz`;
+      const packages: [string, Record<string, string>, string][] = [
+        ['@sc/left', { postinstall: 'node x.js' }, '1.2.3'],
+        ['right', { install: 'node-gyp rebuild' }, '2.0.0'],
+        ['quiet', { test: 'node --test' }, '3.0.0'],
+      ];
+
+      mkdirSync(join(app, 'vendor'), { recursive: true });
+
+      for (const [name, scripts, version] of packages) {
+        writeFileSync(
+          join(app, 'vendor', file(name)),
+          tgz([{ data: JSON.stringify({ name, scripts, version }), path: 'package/package.json' }])
+        );
+      }
+
+      writeFileSync(
+        join(app, 'package.json'),
+        JSON.stringify({
+          dependencies: Object.fromEntries(
+            packages.map(([name]) => [name, `file:./vendor/${file(name)}`])
+          ),
+          name: 'app',
+          version: '1.0.0',
+        })
+      );
+
+      const installed = spawnSync(
+        bun!,
+        ['install', '--production', '--ignore-scripts', '--no-save', '--linker', 'isolated'],
+        {
+          cwd: app,
+          encoding: 'utf-8',
+          timeout: 50_000,
+          env: {
+            ...process.env,
+            BUN_INSTALL_CACHE_DIR: join(box, 'bun-cache'),
+            XDG_CACHE_HOME: join(box, 'xdg-cache'),
+          },
+        }
+      );
+
+      expect(installed.status, installed.stderr).toBe(0);
+      // the packages are in the store, and the top level is links to it
+      expect(existsSync(join(app, 'node_modules', '.bun'))).toBe(true);
+      expect(installScripts(app)).toEqual(['@sc/left@1.2.3', 'right@2.0.0']);
     },
     60_000
   );

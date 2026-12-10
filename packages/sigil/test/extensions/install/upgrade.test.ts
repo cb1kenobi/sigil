@@ -114,6 +114,69 @@ describe('extensions upgrade, an npm record', () => {
     expect(readdirSync(join(dir, 'deploy')).sort()).toEqual(['1.1.0', 'extension.json']);
   });
 
+  it('should ask the registry the record names, and not the one the environment names now', async () => {
+    const registry = 'https://acme.test/npm';
+    const serve = (versions: string[]): void => {
+      const listed: Record<string, object> = {};
+
+      for (const v of versions) {
+        const bytes = tgz(sigilPkg('deploy', v));
+        const tarball = `${registry}/deploy/-/deploy-${v}.tgz`;
+
+        listed[v] = { dist: { integrity: sri(bytes), tarball } };
+        routes.set(tarball, () => answer(bytes));
+      }
+
+      routes.set(`${registry}/deploy`, () =>
+        answer(
+          JSON.stringify({
+            'dist-tags': { latest: versions.at(-1) },
+            name: 'deploy',
+            versions: listed,
+          })
+        )
+      );
+    };
+
+    serve(['1.0.0']);
+    await installExtension('deploy', { dir, registry });
+    expect(record('deploy').source.registry).toBe(registry);
+
+    serve(['1.0.0', '1.1.0']);
+    // a public package of the same name, which is what today's configuration would find
+    publish('deploy', { '9.0.0': sigilPkg('deploy', '9.0.0') });
+    vi.stubEnv('npm_config_registry', 'https://registry.npmjs.org');
+    asked.length = 0;
+
+    const ran = await run('upgrade', 'deploy');
+
+    expect(ran.err).toBe('');
+    expect(ran.code).toBe(0);
+    expect(record('deploy').version).toBe('1.1.0');
+    expect(record('deploy').source.registry).toBe(registry);
+    expect(asked.every((url) => url.startsWith(`${registry}/`))).toBe(true);
+  });
+
+  it('should refuse a record whose registry is not one, without saying what it holds', async () => {
+    publish('deploy', { '1.0.0': sigilPkg('deploy', '1.0.0') });
+    await installExtension('deploy', { dir });
+
+    const file = join(dir, 'deploy', 'extension.json');
+    const held = JSON.parse(readFileSync(file, 'utf-8'));
+
+    held.source.registry = 'http://me:hunter2@acme.test/npm';
+    writeFileSync(file, JSON.stringify(held));
+    asked.length = 0;
+
+    const ran = await run('upgrade', 'deploy');
+
+    expect(ran.code).toBe(1);
+    expect(ran.err).toContain("this extension's record");
+    expect(ran.err).not.toContain('hunter2');
+    expect(asked).toEqual([]);
+    expect(record('deploy').version).toBe('1.0.0');
+  });
+
   it('should say a package is up to date, and download nothing and write nothing', async () => {
     publish('deploy', { '1.0.0': sigilPkg('deploy', '1.0.0') });
     await installExtension('deploy', { dir });
