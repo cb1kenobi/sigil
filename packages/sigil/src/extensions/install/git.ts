@@ -66,12 +66,33 @@ export const UNBUILT =
 export async function fetchGitHub(
   source: Extract<ParsedSource, { kind: 'github' }>
 ): Promise<Fetched> {
-  const { owner, repo, ref } = source;
-  const base = `${GITHUB_API}/repos/${owner}/${repo}`;
+  const sha = await resolveGitHub(source);
 
+  return {
+    bytes: await githubGet(
+      `${githubBase(source)}/tarball/${sha}`,
+      'application/vnd.github+json',
+      source
+    ),
+    commit: sha,
+  };
+}
+
+/**
+ * The commit GitHub names a source's ref now: the first of the two requests a fetch makes, and
+ * the only one an upgrade that is asked what it would do makes (SIG-1057).
+ *
+ * @param source - The repository, and a ref when one was typed.
+ * @returns The full commit hash.
+ * @throws A `CLIError` for a repository or a ref GitHub does not have, a rate limit, or a
+ *   network that cannot be reached.
+ */
+export async function resolveGitHub(
+  source: Extract<ParsedSource, { kind: 'github' }>
+): Promise<string> {
   const sha = (
     await githubGet(
-      `${base}/commits/${(ref ?? 'HEAD').split('/').map(encodeURIComponent).join('/')}`,
+      `${githubBase(source)}/commits/${(source.ref ?? 'HEAD').split('/').map(encodeURIComponent).join('/')}`,
       'application/vnd.github.sha',
       source
     )
@@ -85,10 +106,11 @@ export async function fetchGitHub(
     );
   }
 
-  return {
-    bytes: await githubGet(`${base}/tarball/${sha}`, 'application/vnd.github+json', source),
-    commit: sha,
-  };
+  return sha;
+}
+
+function githubBase({ owner, repo }: { owner: string; repo: string }): string {
+  return `${GITHUB_API}/repos/${owner}/${repo}`;
 }
 
 /** One GitHub request, and what each way it can fail means for the person who typed the source. */
@@ -185,6 +207,37 @@ export async function fetchGit(
   source: Extract<ParsedSource, { kind: 'git' }>,
   root: string
 ): Promise<Fetched> {
+  return (await fetchedGit(source, root, true)) as Fetched;
+}
+
+/**
+ * The commit a git source's ref names now, and nothing built from it (SIG-1057).
+ *
+ * The fetch {@link fetchGit} makes, to its `rev-parse` and no further: the scratch repository is
+ * made, the commit is fetched into it with `--depth 1` and named, and no archive is written.
+ * Asking `git ls-remote` instead would be cheaper and would answer by other rules -- it
+ * matches a name by its tail, and a fetch resolves one in a fixed order -- so an upgrade that
+ * said "would upgrade" could then do something else. What it costs is the one shallow fetch,
+ * into a scratch directory that is removed.
+ *
+ * @param source - The address, and a ref when one was typed.
+ * @param root - A directory to make a scratch directory in, which is removed.
+ * @returns The full commit hash.
+ * @throws A `CLIError` when `git` is not installed, or when it fails.
+ */
+export async function resolveGit(
+  source: Extract<ParsedSource, { kind: 'git' }>,
+  root: string
+): Promise<string> {
+  return (await fetchedGit(source, root, false)).commit;
+}
+
+/** The body of {@link fetchGit} and {@link resolveGit}: `bytes` is there when `archive` was. */
+async function fetchedGit(
+  source: Extract<ParsedSource, { kind: 'git' }>,
+  root: string,
+  archive: boolean
+): Promise<{ bytes?: Buffer; commit: string }> {
   const git = await which('git');
 
   if (git === undefined) {
@@ -197,7 +250,7 @@ export async function fetchGit(
 
   const scratch = mkdtempSync(join(root, PARTIAL_PREFIX));
   const repo = join(scratch, 'repo');
-  const archive = join(scratch, 'archive.tar');
+  const tar = join(scratch, 'archive.tar');
   let env = gitEnvironment();
   const scheme = /^([A-Za-z][A-Za-z0-9+.-]*):\/\//.exec(source.url)?.[1]?.toLowerCase() ?? 'ssh';
 
@@ -241,6 +294,10 @@ export async function fetchGit(
       throw new CLIError(`git did not name a commit for ${escapeControls(source.shown)}.`);
     }
 
+    if (!archive) {
+      return { commit };
+    }
+
     // under a directory of its own, as GitHub's tarball is, so a repository whose
     // only top-level entry is a directory is read the same way by both halves
     await run(
@@ -250,20 +307,20 @@ export async function fetchGit(
         'archive',
         '--format=tar',
         `--prefix=${PREFIX}/`,
-        `--output=${archive}`,
+        `--output=${tar}`,
         commit,
       ],
       repo,
       'archive'
     );
 
-    if (statSync(archive).size > DOWNLOAD_MAX) {
+    if (statSync(tar).size > DOWNLOAD_MAX) {
       throw new CLIError(
         `Refusing ${escapeControls(source.shown)}: its tree is larger than ${Math.round(DOWNLOAD_MAX / (1024 * 1024))} MiB, which is more than an extension is.`
       );
     }
 
-    return { bytes: readFileSync(archive), commit };
+    return { bytes: readFileSync(tar), commit };
   } finally {
     rmSync(scratch, { force: true, maxRetries: 5, recursive: true, retryDelay: 100 });
   }

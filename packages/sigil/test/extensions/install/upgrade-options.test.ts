@@ -1,0 +1,493 @@
+import {
+  extensionsCommand,
+  installExtension,
+  upgradeExtension,
+} from '../../../src/extensions/install/index.js';
+import { withMountLock } from '../../../src/extensions/install/lock.js';
+import { runCommand } from '../../../src/testing/command.js';
+import { whichSync } from '../../../src/which.js';
+import { tempDir } from '../../temp.js';
+import {
+  answer,
+  built,
+  commit,
+  git,
+  readRecords,
+  repositoryIn,
+  sigilPkg,
+  sri,
+  tgz,
+  withoutNpmConfig,
+  type Member,
+} from './helpers.js';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+/**
+ * `extensions upgrade --dry-run` and `--json` (SIG-1057), and an upgrade of a git record against
+ * a real repository.
+ *
+ * The registry is a table of answers, as in `upgrade.test.ts`; git is run for real against a
+ * repository made here and reached as `git+file:///...`, which is gated on `git` being on the
+ * `PATH` and needs no network.
+ */
+
+let box: string;
+let dir: string;
+let asked: string[];
+let routes: Map<string, () => Response>;
+
+beforeEach(() => {
+  box = tempDir('sigil-ext-upgrade-options-');
+  dir = join(box, 'extensions');
+  asked = [];
+  routes = new Map();
+  withoutNpmConfig();
+
+  vi.stubGlobal('fetch', async (url: string) => {
+    asked.push(url);
+
+    const route = routes.get(url);
+
+    return route ? route() : answer('not found', { status: 404 });
+  });
+});
+
+afterEach(() => {
+  expect(process.exitCode, 'a run left an exit code on the worker').toBeUndefined();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
+
+/** Runs `host extensions <argv>`. */
+function run(...argv: string[]): ReturnType<typeof runCommand> {
+  return runCommand({
+    argv: ['extensions', ...argv],
+    schema: { commands: { extensions: extensionsCommand({ dir }) }, name: 'host' },
+  });
+}
+
+/** What the registry serves for a package: every version, and `latest` as the last. */
+function publish(name: string, versions: Record<string, Member[]>): void {
+  const listed: Record<string, object> = {};
+
+  for (const [v, members] of Object.entries(versions)) {
+    const bytes = tgz(members);
+    const tarball = `https://registry.npmjs.org/${name}/-/${name}-${v}.tgz`;
+
+    listed[v] = { dist: { integrity: sri(bytes), tarball } };
+    routes.set(tarball, () => answer(bytes));
+  }
+
+  routes.set(`https://registry.npmjs.org/${encodeURIComponent(name)}`, () =>
+    answer(
+      JSON.stringify({
+        'dist-tags': { latest: Object.keys(versions).at(-1) },
+        name,
+        versions: listed,
+      })
+    )
+  );
+}
+
+/** Two versions of a package, which is what an upgrade is from and to. */
+function publishTwo(name: string): void {
+  publish(name, { '1.0.0': sigilPkg(name, '1.0.0') });
+}
+
+function publishNext(name: string): void {
+  publish(name, {
+    '1.0.0': sigilPkg(name, '1.0.0'),
+    '1.1.0': sigilPkg(name, '1.1.0'),
+  });
+}
+
+/** What the network was asked for that is a package and not a packument. */
+function downloads(): string[] {
+  return asked.filter((url) => url.endsWith('.tgz'));
+}
+
+/** Every path under the extensions directory, with its bytes: what "writes nothing" is compared by. */
+function snapshot(): Record<string, string | null> {
+  if (!existsSync(dir)) {
+    return {};
+  }
+
+  return Object.fromEntries(
+    (readdirSync(dir, { recursive: true }) as string[]).sort().map((path) => {
+      const at = join(dir, path);
+
+      return [path, statSync(at).isFile() ? readFileSync(at, 'utf-8') : null];
+    })
+  );
+}
+
+describe('extensions upgrade --dry-run, an npm record', () => {
+  it('should say what would change, download nothing and write nothing', async () => {
+    publishTwo('deploy');
+    await installExtension('deploy', { dir });
+    publishNext('deploy');
+
+    const before = snapshot();
+
+    asked.length = 0;
+
+    const ran = await run('upgrade', '--dry-run');
+
+    expect(ran.out).toBe('Would upgrade deploy 1.0.0 -> 1.1.0\n');
+    expect(ran.err).toBe('');
+    expect(ran.code).toBe(0);
+    expect(downloads()).toEqual([]);
+    expect(snapshot()).toEqual(before);
+    expect(readRecords(dir)['deploy']!['version']).toBe('1.0.0');
+  });
+
+  it('should say an extension is up to date as it does for a real upgrade', async () => {
+    publishTwo('deploy');
+    await installExtension('deploy', { dir });
+
+    const ran = await run('upgrade', '--dry-run', 'deploy');
+
+    expect(ran.out).toBe('deploy is up to date (1.0.0).\n');
+  });
+
+  it('should not take the mount lock, which a held one would make it wait for', async () => {
+    publishTwo('deploy');
+    await installExtension('deploy', { dir });
+    publishNext('deploy');
+
+    const ran = await withMountLock(dir, 'deploy', () => run('upgrade', '--dry-run', 'deploy'));
+
+    expect(ran.out).toBe('Would upgrade deploy 1.0.0 -> 1.1.0\n');
+  });
+
+  it('should answer the same from code, with would-upgrade where upgraded would be', async () => {
+    publishTwo('deploy');
+    await installExtension('deploy', { dir });
+    publishNext('deploy');
+
+    expect(await upgradeExtension('deploy', { dir, dryRun: true })).toEqual({
+      from: '1.0.0',
+      mount: 'deploy',
+      status: 'would-upgrade',
+      to: '1.1.0',
+    });
+  });
+
+  it('should fail for a registry that does not answer, and say it could not check', async () => {
+    publishTwo('deploy');
+    await installExtension('deploy', { dir });
+    routes.delete('https://registry.npmjs.org/deploy');
+
+    const ran = await run('upgrade', '--dry-run');
+
+    expect(ran.err).toMatch(/^Could not upgrade deploy: /);
+    expect(ran.err).toMatch(/1 of 1 extensions could not be checked, and each is left as it was\./);
+    expect(ran.code).toBe(1);
+  });
+});
+
+describe('extensions upgrade --dry-run, what cannot name a version without its package', () => {
+  it('should skip a URL record, and ask the network for nothing', async () => {
+    const url = 'https://downloads.example/ext.tgz';
+
+    routes.set(url, () => answer(tgz(sigilPkg('ext', '1.0.0'))));
+    await installExtension(url, { dir });
+    asked.length = 0;
+
+    const ran = await run('upgrade', '--dry-run', 'ext');
+
+    expect(ran.out).toMatch(/^Skipped ext: its package would have to be read to know its version/);
+    expect(ran.code).toBe(0);
+    expect(asked).toEqual([]);
+  });
+
+  it('should skip a file record', async () => {
+    const file = join(box, 'ext.tgz');
+
+    mkdirSync(box, { recursive: true });
+    writeFileSync(file, tgz(sigilPkg('ext', '1.0.0')));
+    await installExtension(file, { dir });
+    writeFileSync(file, tgz(sigilPkg('ext', '1.3.0')));
+
+    const ran = await run('upgrade', '--dry-run', 'ext');
+
+    expect(ran.out).toMatch(/^Skipped ext: the file would have to be read/);
+    expect(readRecords(dir)['ext']!['version']).toBe('1.0.0');
+  });
+});
+
+describe('extensions upgrade --json', () => {
+  /** An unusable record, a linked directory and three npm packages: one of each status. */
+  async function mixed(): Promise<void> {
+    publishTwo('alpha');
+    publishTwo('beta');
+    publishTwo('gamma');
+    await installExtension('alpha', { dir });
+    await installExtension('beta', { dir });
+    await installExtension('gamma', { dir });
+
+    const at = join(box, 'linked');
+
+    mkdirSync(join(at, 'dist'), { recursive: true });
+    writeFileSync(
+      join(at, 'package.json'),
+      JSON.stringify({
+        name: 'linked',
+        sigil: { extension: './dist/extension.mjs' },
+        version: '2.0.0',
+      })
+    );
+    writeFileSync(join(at, 'dist', 'extension.mjs'), 'export default {};\n');
+    await installExtension(at, { dir });
+
+    publishNext('alpha');
+    // gamma's registry is gone
+    routes.delete('https://registry.npmjs.org/gamma');
+  }
+
+  it('should print one result per extension, and nothing else on stdout', async () => {
+    await mixed();
+
+    const ran = await run('upgrade', '--json', 'alpha', 'beta', 'linked', 'gamma');
+
+    expect(JSON.parse(ran.out)).toEqual([
+      { from: '1.0.0', name: 'alpha', status: 'upgraded', to: '1.1.0' },
+      { from: '1.0.0', name: 'beta', status: 'current', to: '1.0.0' },
+      {
+        from: '2.0.0',
+        name: 'linked',
+        reason: expect.stringMatching(/^it is linked to .*, which is used where it is/),
+        status: 'skipped',
+      },
+      {
+        from: '1.0.0',
+        name: 'gamma',
+        reason: expect.stringMatching(/no package called gamma/),
+        status: 'failed',
+      },
+    ]);
+    // the failure is still a failure: the exit code, and the line a person reads on stderr
+    expect(ran.code).toBe(1);
+    expect(ran.err).toMatch(/Could not upgrade gamma: /);
+    expect(ran.err).toMatch(/1 of 4 extensions could not be upgraded/);
+    expect(readRecords(dir)['alpha']!['version']).toBe('1.1.0');
+  });
+
+  it('should be every installed extension when none is named, in the order list gives', async () => {
+    await mixed();
+
+    const ran = await run('upgrade', '--json');
+
+    expect((JSON.parse(ran.out) as { name: string }[]).map((result) => result.name)).toEqual(
+      Object.keys(readRecords(dir))
+    );
+  });
+
+  it('should say would-upgrade with --dry-run, and change nothing', async () => {
+    await mixed();
+
+    const before = snapshot();
+
+    asked.length = 0;
+
+    const ran = await run('upgrade', '--json', '--dry-run', 'alpha', 'beta');
+
+    expect(JSON.parse(ran.out)).toEqual([
+      { from: '1.0.0', name: 'alpha', status: 'would-upgrade', to: '1.1.0' },
+      { from: '1.0.0', name: 'beta', status: 'current', to: '1.0.0' },
+    ]);
+    expect(ran.code).toBe(0);
+    expect(downloads()).toEqual([]);
+    expect(snapshot()).toEqual(before);
+  });
+
+  it('should print an empty array, and not a sentence, when nothing is installed', async () => {
+    const ran = await run('upgrade', '--json');
+
+    expect(JSON.parse(ran.out)).toEqual([]);
+  });
+
+  it('should say a name that is not installed failed, with no version', async () => {
+    const ran = await run('upgrade', '--json', 'nope');
+
+    expect(JSON.parse(ran.out)).toEqual([
+      { name: 'nope', reason: 'No extension is installed as "nope".', status: 'failed' },
+    ]);
+    expect(ran.code).toBe(1);
+  });
+
+  it('should say an unusable record was skipped, as the table does', async () => {
+    mkdirSync(join(dir, 'bad'), { recursive: true });
+    writeFileSync(join(dir, 'bad', 'extension.json'), '{');
+
+    const ran = await run('upgrade', '--json');
+    const [result] = JSON.parse(ran.out) as { name: string; reason: string; status: string }[];
+
+    expect(result).toMatchObject({ name: 'bad', status: 'skipped' });
+    expect(result!.reason).toMatch(/\S/);
+    expect(ran.code).toBe(0);
+  });
+
+  it('should carry no credential: a URL that had a query is a skip that does not repeat it', async () => {
+    const url = 'https://downloads.example/ext.tgz';
+
+    routes.set(`${url}?token=hunter2`, () => answer(tgz(sigilPkg('ext', '1.0.0'))));
+    await installExtension(`${url}?token=hunter2`, { dir });
+
+    const ran = await run('upgrade', '--json');
+
+    expect(JSON.parse(ran.out)).toEqual([
+      {
+        from: '1.0.0',
+        name: 'ext',
+        reason: expect.stringMatching(/^its address had a query/),
+        status: 'skipped',
+      },
+    ]);
+    expect(ran.out).not.toContain('hunter2');
+    expect(ran.err).not.toContain('hunter2');
+  });
+
+  it('should carry no credential from a record somebody wrote by hand with one in it', async () => {
+    const url = 'https://downloads.example/ext.tgz';
+
+    routes.set(url, () => answer(tgz(sigilPkg('ext', '1.0.0'))));
+    await installExtension(url, { dir });
+
+    const file = join(dir, 'ext', 'extension.json');
+    const written = JSON.parse(readFileSync(file, 'utf-8'));
+
+    written.source.url = 'https://user:hunter2@downloads.example/ext.tgz';
+    writeFileSync(file, JSON.stringify(written));
+
+    const ran = await run('upgrade', '--json');
+
+    expect(JSON.parse(ran.out)).toMatchObject([{ name: 'ext', status: 'skipped' }]);
+    expect(ran.out).not.toContain('hunter2');
+    expect(ran.err).not.toContain('hunter2');
+  });
+});
+
+describe.skipIf(whichSync('git') === undefined)('extensions upgrade, a real git repository', () => {
+  /** A repository that commits a built extension, installed from its `git+file:` address. */
+  function repository(): { address: string; at: string; first: string } {
+    return repositoryIn(box, 'ext-repo', built('ext', '1.0.0'));
+  }
+
+  const record = (): Record<string, any> => readRecords(dir)['ext']!;
+
+  it('should move to the commit a branch names now, and install its files', async () => {
+    const { address, at, first } = repository();
+
+    await installExtension(`${address}#main`, { dir });
+
+    expect(record().version).toBe(first);
+
+    const second = commit(at, built('ext', '2.0.0'), 'second');
+    const ran = await run('upgrade', 'ext');
+
+    expect(ran.out).toBe(`Upgraded ext ${first} -> ${second} (sigil) from ${address}#main\n`);
+    expect(ran.code).toBe(0);
+    expect(record().version).toBe(second);
+    expect(record().path).toBe(second);
+    expect(record().source).toEqual({ ref: 'main', type: 'git', url: address });
+    expect(
+      JSON.parse(readFileSync(join(dir, 'ext', second, 'package.json'), 'utf-8')).version
+    ).toBe('2.0.0');
+    // the old commit's directory is swept, and nothing of git is left beside it
+    expect(readdirSync(join(dir, 'ext')).sort()).toEqual([second, 'extension.json'].sort());
+  });
+
+  it('should move to the commit a tag names now', async () => {
+    const { address, at, first } = repository();
+
+    git(at, 'tag', 'v1');
+    await installExtension(`${address}#v1`, { dir });
+
+    expect(record().version).toBe(first);
+
+    const second = commit(at, built('ext', '1.0.1'), 'a fix');
+
+    git(at, 'tag', '--force', 'v1', second);
+
+    const ran = await run('upgrade', '--json');
+
+    expect(JSON.parse(ran.out)).toEqual([
+      { from: first, name: 'ext', status: 'upgraded', to: second },
+    ]);
+    expect(record().version).toBe(second);
+  });
+
+  it('should follow the default branch when no ref was typed', async () => {
+    const { address, at, first } = repository();
+
+    await installExtension(address, { dir });
+
+    const second = commit(at, built('ext', '2.0.0'), 'second');
+
+    await run('upgrade', 'ext');
+
+    expect(record().version).toBe(second);
+    expect(record().source).toEqual({ type: 'git', url: address });
+    expect(existsSync(join(dir, 'ext', first))).toBe(false);
+  });
+
+  it('should leave a record pinned to a commit as it is, where the branch has moved on', async () => {
+    const { address, at, first } = repository();
+
+    await installExtension(`${address}#${first}`, { dir });
+    commit(at, built('ext', '2.0.0'), 'second');
+
+    const before = snapshot();
+    const ran = await run('upgrade', '--json');
+
+    expect(JSON.parse(ran.out)).toEqual([
+      { from: first, name: 'ext', status: 'current', to: first },
+    ]);
+    expect(snapshot()).toEqual(before);
+  });
+
+  it('should say what a moved branch would do under --dry-run, and write nothing', async () => {
+    const { address, at, first } = repository();
+
+    await installExtension(`${address}#main`, { dir });
+
+    const second = commit(at, built('ext', '2.0.0'), 'second');
+    const before = snapshot();
+    const ran = await run('upgrade', '--dry-run', '--json');
+
+    expect(JSON.parse(ran.out)).toEqual([
+      { from: first, name: 'ext', status: 'would-upgrade', to: second },
+    ]);
+    expect(ran.code).toBe(0);
+    expect(snapshot()).toEqual(before);
+    expect(record().version).toBe(first);
+  });
+
+  it('should be current under --dry-run when the branch has not moved', async () => {
+    const { address, first } = repository();
+
+    await installExtension(`${address}#main`, { dir });
+
+    const ran = await run('upgrade', '--dry-run', 'ext');
+
+    expect(ran.out).toBe(`ext is up to date (${first}).\n`);
+  });
+
+  it('should leave the installed version in place when the repository is gone', async () => {
+    const { address, at, first } = repository();
+
+    await installExtension(`${address}#main`, { dir });
+    git(at, 'update-ref', '-d', 'refs/heads/main');
+
+    const before = snapshot();
+    const ran = await run('upgrade', 'ext');
+
+    expect(ran.err).toMatch(/^Could not upgrade ext: /);
+    expect(ran.code).toBe(1);
+    expect(snapshot()).toEqual(before);
+    expect(record().version).toBe(first);
+  });
+});

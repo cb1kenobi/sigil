@@ -3,7 +3,18 @@ import { extensionsCommand, installExtension } from '../../../src/extensions/ins
 import { runCommand } from '../../../src/testing/command.js';
 import { whichSync } from '../../../src/which.js';
 import { tempDir } from '../../temp.js';
-import { answer, readRecords, sigilPkg, tgz, writeStub, type Member } from './helpers.js';
+import {
+  answer,
+  built,
+  commit,
+  git,
+  readRecords,
+  repositoryIn,
+  sigilPkg,
+  tgz,
+  writeStub,
+  type Member,
+} from './helpers.js';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
@@ -232,56 +243,12 @@ describe('installExtension() from GitHub', () => {
   });
 });
 
-/** Runs `git` in a repository, with an identity and nothing from the machine's own config. */
-function git(cwd: string, ...args: string[]): string {
-  return execFileSync(
-    'git',
-    ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args],
-    {
-      cwd,
-      encoding: 'utf-8',
-      env: { ...process.env, GIT_CONFIG_GLOBAL: '', GIT_CONFIG_NOSYSTEM: '1' },
-    }
-  ).trim();
-}
-
-/** A repository with a first commit, and its `file:` address the way a source spells it. */
+/** A repository in this test's own box. */
 function repo(
   name: string,
   files: Record<string, string>
 ): { address: string; at: string; first: string } {
-  const at = join(box, name);
-
-  mkdirSync(at, { recursive: true });
-  git(at, 'init', '--quiet');
-  git(at, 'symbolic-ref', 'HEAD', 'refs/heads/main');
-
-  return { address: `git+${pathToFileURL(at).href}`, at, first: commit(at, files, 'first') };
-}
-
-/** Writes files, commits them, and answers the commit. */
-function commit(at: string, files: Record<string, string>, message: string): string {
-  for (const [path, data] of Object.entries(files)) {
-    mkdirSync(dirname(join(at, path)), { recursive: true });
-    writeFileSync(join(at, path), data);
-  }
-
-  git(at, 'add', '--all');
-  git(at, 'commit', '--quiet', '--message', message);
-
-  return git(at, 'rev-parse', 'HEAD');
-}
-
-/** A built sigil extension's files, as a repository that commits its output holds them. */
-function built(name: string, version: string): Record<string, string> {
-  return {
-    'dist/extension.mjs': 'export default { desc: "an extension" };\n',
-    'package.json': JSON.stringify({
-      name,
-      sigil: { extension: './dist/extension.mjs' },
-      version,
-    }),
-  };
+  return repositoryIn(box, name, files);
 }
 
 describe.skipIf(whichSync('git') === undefined)('installExtension() through git', () => {

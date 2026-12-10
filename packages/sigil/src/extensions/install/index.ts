@@ -9,7 +9,12 @@
  * see. `AGENTS.md` beside this file has the decisions.
  */
 
-import type { InstalledExtension, InstallOptions, UpgradedExtension } from './types.js';
+import type {
+  InstalledExtension,
+  InstallOptions,
+  UpgradedExtension,
+  UpgradeOptions,
+} from './types.js';
 
 export { extensionsCommand } from './command.js';
 export {
@@ -28,7 +33,12 @@ export type {
   TimedFetchOptions,
 } from './download.js';
 // the record's own types are `@ttylabs/sigil/extensions`', which reads it back
-export type { InstalledExtension, InstallOptions, UpgradedExtension } from './types.js';
+export type {
+  InstalledExtension,
+  InstallOptions,
+  UpgradedExtension,
+  UpgradeOptions,
+} from './types.js';
 
 /**
  * Installs an extension under `dir`, and writes its record. The package's
@@ -85,13 +95,15 @@ export async function linkExtension(
  * as `skipped` with the reason. A failure throws and leaves what is installed as it was.
  *
  * @param mount - The name it is mounted under.
- * @param opts - The directory.
+ * @param opts - The directory, and `dryRun` to be told what would change and change nothing: the
+ *   source is asked which version it names now, no package is downloaded, and `would-upgrade`
+ *   comes back where `upgraded` would have.
  * @returns `upgraded` with the install, `current`, or `skipped` with why.
  * @throws A `CLIError` when nothing is installed under the name, or the new version cannot be installed.
  */
 export async function upgradeExtension(
   mount: string,
-  opts: { dir: string }
+  opts: UpgradeOptions
 ): Promise<UpgradedExtension> {
   return (await import('./install.js')).upgradeExtension(mount, opts);
 }

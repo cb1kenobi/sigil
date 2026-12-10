@@ -3,7 +3,7 @@
  */
 
 import { command } from '../../command.js';
-import { writeOut } from '../../output.js';
+import { setRunExitCode, writeOut } from '../../output.js';
 import type { Command } from '../../types.js';
 import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
@@ -21,6 +21,19 @@ interface Row {
   readonly problem?: string;
   readonly source: string;
   readonly version: string;
+}
+
+/** What `upgrade` answers for each extension, and what `--json` says: one per name, in the order they were asked. */
+interface UpgradeResult {
+  /** The version installed before. Absent when nothing readable was installed under the name. */
+  readonly from?: string;
+  /** The name it is mounted under. */
+  readonly name: string;
+  /** Why it was skipped, or the message it failed with. Absent otherwise. */
+  readonly reason?: string;
+  readonly status: 'current' | 'failed' | 'skipped' | 'upgraded' | 'would-upgrade';
+  /** The version installed now, or with `--dry-run` the one it would be. Absent for a skip or a failure. */
+  readonly to?: string;
 }
 
 /** The installer, loaded when a command that needs it runs and not before. */
@@ -168,20 +181,39 @@ export function extensionsCommand(options: { dir: string }): Command {
           },
         ],
         desc: 'Install the newest version of installed extensions',
-        options: {},
+        format: true,
+        options: {
+          '--dry-run': {
+            desc: 'Say what would be upgraded and change nothing: only the versions are compared, and nothing is downloaded',
+            type: 'bool',
+          },
+        },
 
-        async run({ argv }) {
+        async run({ argv, format }) {
           const { upgradeExtension } = await installer();
+          const { readRecord } = await store();
+          const dry = argv.dryRun === true;
+          // data is what a format asked for, and then stdout is the serializer's alone
+          const human = format === undefined;
           const listed = argv.names?.length ? [] : (await store()).listMounts(dir);
+          const results: UpgradeResult[] = [];
           const names: string[] = argv.names?.length
             ? [...new Set<string>(argv.names)]
             : listed.flatMap(({ mount, problem, record }) => {
                 // a record that cannot be read is listed, and says so there: it has nothing
                 // to be upgraded from
                 if (record === undefined || problem !== undefined) {
-                  writeOut(
-                    `Skipped ${escapeControls(mount)}: ${escapeControls(problem ?? 'its record is unusable')}.\n`
-                  );
+                  results.push({
+                    name: mount,
+                    reason: problem ?? 'its record is unusable',
+                    status: 'skipped',
+                  });
+
+                  if (human) {
+                    writeOut(
+                      `Skipped ${escapeControls(mount)}: ${escapeControls(problem ?? 'its record is unusable')}.\n`
+                    );
+                  }
 
                   return [];
                 }
@@ -189,7 +221,7 @@ export function extensionsCommand(options: { dir: string }): Command {
                 return [mount];
               });
 
-          if (listed.length === 0 && !argv.names?.length) {
+          if (listed.length === 0 && !argv.names?.length && human) {
             writeOut('No extensions are installed.\n');
           }
 
@@ -198,27 +230,76 @@ export function extensionsCommand(options: { dir: string }): Command {
           // one at a time, and one failure does not stop the rest: each is its own install, and
           // what failed is left as it was
           for (const mount of names) {
+            const held = readRecord(dir, mount);
+            const from = typeof held === 'object' ? held.version : undefined;
+
             try {
-              const result = await upgradeExtension(mount, { dir });
+              const result = await upgradeExtension(mount, { dir, dryRun: dry });
               const shown = escapeControls(mount);
 
               switch (result.status) {
                 case 'current':
-                  writeOut(`${shown} is up to date (${escapeControls(result.version)}).\n`);
+                  results.push({
+                    from: result.version,
+                    name: mount,
+                    status: 'current',
+                    to: result.version,
+                  });
+
+                  if (human) {
+                    writeOut(`${shown} is up to date (${escapeControls(result.version)}).\n`);
+                  }
+
                   break;
 
                 case 'skipped':
-                  writeOut(`Skipped ${shown}: ${escapeControls(result.reason)}\n`);
+                  results.push({
+                    ...(from === undefined ? {} : { from }),
+                    name: mount,
+                    reason: result.reason,
+                    status: 'skipped',
+                  });
+
+                  if (human) {
+                    writeOut(`Skipped ${shown}: ${escapeControls(result.reason)}\n`);
+                  }
+
+                  break;
+
+                case 'would-upgrade':
+                  results.push({
+                    from: result.from,
+                    name: mount,
+                    status: 'would-upgrade',
+                    to: result.to,
+                  });
+
+                  if (human) {
+                    writeOut(
+                      `Would upgrade ${shown} ${escapeControls(result.from)} -> ${escapeControls(result.to)}\n`
+                    );
+                  }
+
                   break;
 
                 case 'upgraded':
+                  results.push({
+                    from: result.from,
+                    name: mount,
+                    status: 'upgraded',
+                    to: result.installed.record.version,
+                  });
+
                   for (const warning of result.installed.warnings ?? []) {
                     process.stderr.write(`warning: ${warning}\n`);
                   }
 
-                  writeOut(
-                    `Upgraded ${shown} ${escapeControls(result.from)} -> ${escapeControls(result.installed.record.version)} (${result.installed.record.kind}) from ${escapeControls(where(result.installed.record))}\n`
-                  );
+                  if (human) {
+                    writeOut(
+                      `Upgraded ${shown} ${escapeControls(result.from)} -> ${escapeControls(result.installed.record.version)} (${result.installed.record.kind}) from ${escapeControls(where(result.installed.record))}\n`
+                    );
+                  }
+
                   break;
               }
             } catch (error) {
@@ -227,6 +308,12 @@ export function extensionsCommand(options: { dir: string }): Command {
               }
 
               failed++;
+              results.push({
+                ...(from === undefined ? {} : { from }),
+                name: mount,
+                reason: error.message,
+                status: 'failed',
+              });
               process.stderr.write(
                 `Could not upgrade ${escapeControls(mount)}: ${error.message}\n`
               );
@@ -234,10 +321,21 @@ export function extensionsCommand(options: { dir: string }): Command {
           }
 
           if (failed > 0) {
-            throw new CLIError(
-              `${failed} of ${names.length} extensions could not be upgraded, and each is left as it was.`
-            );
+            const summary = `${failed} of ${names.length} extensions could not be ${dry ? 'checked' : 'upgraded'}, and each is left as it was.`;
+
+            // thrown, it would be what a format serializes **instead of** the results, which are
+            // the answer: so with one selected the code is set and the line goes to stderr
+            if (!human) {
+              process.stderr.write(`${summary}\n`);
+              setRunExitCode(1);
+
+              return results;
+            }
+
+            throw new CLIError(summary);
           }
+
+          return results;
         },
       }),
 

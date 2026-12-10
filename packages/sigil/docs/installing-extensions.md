@@ -237,6 +237,30 @@ that no longer installs -- is reported and left as it was, and the rest still go
 A package that has renamed itself is a different extension and is refused; remove the
 old one and install the new one.
 
+`--dry-run` says what would change and changes nothing: it asks each record's source which
+version it names now and compares that with the one installed, so no package is downloaded
+(a git address costs one shallow fetch into a scratch directory). A URL or a file cannot name
+its version without being read, so `--dry-run` skips it and says so. `--json` prints one
+array, a result per extension, for a script:
+
+```json
+[
+  { "name": "deploy", "from": "1.0.0", "to": "1.1.0", "status": "upgraded" },
+  { "name": "tools", "from": "2.0.0", "to": "2.0.0", "status": "current" },
+  { "name": "dev", "from": "1.0.0", "reason": "it is linked to ...", "status": "skipped" },
+  {
+    "name": "old",
+    "from": "1.0.0",
+    "reason": "The npm registry has no package ...",
+    "status": "failed"
+  }
+]
+```
+
+`status` is `upgraded`, `current`, `skipped` or `failed`, and `would-upgrade` in place of
+`upgraded` with `--dry-run`. `from`, `to` and `reason` are left out where there is none. A
+failure is in the array and the command still exits 1.
+
 An npm record does not say which registry it came from, so an upgrade asks the registry
 the environment names **now**, which is not the one `--registry` named at install. Upgrade a
 package from a private registry with the same `npm_config_registry` it was installed with.
@@ -256,6 +280,7 @@ const installed = await installExtension('@acme/deploy@^1', { dir });
 
 await linkExtension('./my-extension', { dir, name: 'dev' });
 await upgradeExtension('deploy', { dir }); // { status: 'upgraded' | 'current' | 'skipped' }
+await upgradeExtension('deploy', { dir, dryRun: true }); // 'would-upgrade' where it would be 'upgraded'
 await uninstallExtension('deploy', { dir }); // a linked directory is never touched
 ```
 
