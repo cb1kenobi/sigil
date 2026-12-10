@@ -462,8 +462,9 @@ export default {
         const isDefault = 'the built app will not run it when argv names no command';
         expect(
           withoutPlacement(diagnostics, ['async', 'number'])
-            // a spread may carry `commands` too, which is asked in its own test (SIG-726)
-            .filter((d) => !d.message.includes('"commands"'))
+            // a spread may carry `commands` too, which is asked in its own test (SIG-726),
+            // and `passthrough` in its own (SIG-1003)
+            .filter((d) => !/"(?:commands|passthrough)"/.test(d.message))
             .map((d) => [d.severity, d.message])
         ).toStrictEqual([
           ['warning', before('async', 'desc', 'the built app will list it by name alone')],
@@ -533,8 +534,9 @@ export default {
 
         expect(
           withoutPlacement(diagnostics, ['quiet'])
-            // a spread may carry `commands` too, which is asked in its own test (SIG-726)
-            .filter((d) => !d.message.includes('"commands"'))
+            // a spread may carry `commands` too, which is asked in its own test (SIG-726),
+            // and `passthrough` in its own (SIG-1003)
+            .filter((d) => !/"(?:commands|passthrough)"/.test(d.message))
             .map((d) => [d.severity, d.message])
         ).toStrictEqual([
           ['error', runtime.refused],
@@ -686,8 +688,9 @@ export default {
         );
         expect(
           withoutPlacement(diagnostics, ['spread'])
-            // a spread may carry `commands` too, which is asked in its own test (SIG-726)
-            .filter((d) => !d.message.includes('"commands"'))
+            // a spread may carry `commands` too, which is asked in its own test (SIG-726),
+            // and `passthrough` in its own (SIG-1003)
+            .filter((d) => !/"(?:commands|passthrough)"/.test(d.message))
             .map((d) => [d.severity, d.message])
         ).toStrictEqual([
           [
@@ -828,6 +831,91 @@ export default {
           'Expected hidden to be a boolean in "ship, go" command',
           'the "remove" command\'s "alias" is computed rather than a string or a list of strings, so it cannot be read at build time; the built app will not answer to it',
           'Expected default in "remove, rm" command to be a boolean',
+        ]);
+      });
+    });
+
+    it('baked the passthrough a placeholder declared, and refused or warned of one it could not read (SIG-1003)', async () => {
+      // the parser asks the loaded command and a module that says nothing gets
+      // the placeholder's, so a built app has no other source for it. Read as
+      // `default` is: a literal of the wrong type is the author's mistake, which
+      // the runtime throws on at every start, and a computed one is this pass's
+      // limit
+      const source = `const flag = process.argv.length > 0;
+let base = { path: './commands/a.js' };
+export default {
+  baseDir: import.meta.dirname,
+  commands: {
+    on: { passthrough: true, path: './commands/a.js' },
+    off: { passthrough: false, path: './commands/a.js' },
+    none: { path: './commands/a.js' },
+    unset: { passthrough: undefined, path: './commands/a.js' },
+    twice: { passthrough: false, passthrough: true, path: './commands/a.js' },
+    keyed: { ['passthrough']: true, path: './commands/a.js' },
+    wrong: { passthrough: 'yes', path: './commands/a.js' },
+    'named, w': { passthrough: null, path: './commands/a.js' },
+    computed: { passthrough: flag, path: './commands/a.js' },
+    late: { passthrough: true, ...{ other: 1 }, path: './commands/a.js' },
+    replaced: { passthrough: true, ...(flag && { passthrough: false }), path: './commands/a.js' },
+    carried: { ...base },
+  },
+};\n`;
+
+      await withSchema(source, async (dir) => {
+        const { commands, diagnostics } = readAppCommands(discoverApp(dir));
+        const list = commands?.kind === 'inline' ? commands.commands : [];
+        const flags = Object.fromEntries(
+          list.map((command) => [command.name, command.passthrough])
+        );
+
+        expect(flags).toStrictEqual({
+          on: true,
+          off: false,
+          none: undefined,
+          unset: undefined,
+          twice: true,
+          keyed: true,
+          wrong: undefined,
+          'named, w': undefined,
+          computed: undefined,
+          late: true,
+          replaced: undefined,
+          carried: undefined,
+        });
+
+        const schema = (
+          (await import(pathToFileURL(join(dir, 'src', 'index.js')).href)) as {
+            default: { commands: Record<string, unknown> };
+          }
+        ).default;
+        const runtime = {
+          wrong: await runtimeRefusal('wrong', schema.commands.wrong),
+          named: await runtimeRefusal('named, w', schema.commands['named, w']),
+        };
+        expect(runtime).toStrictEqual({
+          wrong: 'Expected "passthrough" in the "wrong" command to be a boolean',
+          named: 'Expected "passthrough" in the "named, w" command to be a boolean',
+        });
+
+        expect(
+          withoutPlacement(diagnostics, ['carried'])
+            .filter((d) => d.message.includes('passthrough'))
+            .map((d) => [d.severity, d.message])
+        ).toStrictEqual([
+          ['error', runtime.wrong],
+          ['error', runtime.named],
+          [
+            'warning',
+            'the "computed" command\'s "passthrough" is computed rather than a boolean literal, so it cannot be read at build time; the built app will parse everything after its name as the host\'s own arguments',
+          ],
+          [
+            'warning',
+            'the "replaced" command\'s "passthrough" is written before a spread or a computed key, which may replace it when the app runs, so it cannot be read at build time; the built app will parse everything after its name as the host\'s own arguments',
+          ],
+          [
+            'warning',
+            'the "carried" command spreads another object, which may carry a "passthrough" this cannot see; the built app will parse everything after its name as the host\'s own arguments',
+          ],
         ]);
       });
     });
@@ -1572,8 +1660,8 @@ export default {
         expect(
           withoutPlacement(diagnostics, ['purge', 'stage', 'carried'])
             // `desc` and `hidden` say what they always said about a spread, and
-            // `commands` is asked in its own test (SIG-726)
-            .filter((d) => !/"(?:commands|desc|hidden)"/.test(d.message))
+            // `commands` is asked in its own test (SIG-726), `passthrough` in its (SIG-1003)
+            .filter((d) => !/"(?:commands|desc|hidden|passthrough)"/.test(d.message))
             .map((d) => [d.severity, d.message])
         ).toStrictEqual([
           // each refused where the runtime refuses, and nowhere else

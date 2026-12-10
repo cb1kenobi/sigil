@@ -475,8 +475,9 @@ function relocated<T>(node: T, at: { end: number; start: number }): T {
 }
 
 /**
- * The seven keys a placeholder is read for, which a built app carries: what help
- * lists, what routes and which module it holds.
+ * The eight keys a placeholder is read for, which a built app carries: what help
+ * lists, what routes, which module it holds and whether it claims the rest of
+ * argv.
  */
 export const PLACEHOLDER_KEYS: ReadonlySet<string> = new Set([
   'alias',
@@ -485,6 +486,7 @@ export const PLACEHOLDER_KEYS: ReadonlySet<string> = new Set([
   'hidden',
   'load',
   'name',
+  'passthrough',
   'path',
 ]);
 
@@ -496,7 +498,7 @@ export const PLACEHOLDER_KEYS: ReadonlySet<string> = new Set([
  * the runtime registers: then it is not known to be what runs. A key spelled
  * nowhere that a spread may carry is unknown too. Read off `flatten()`'s list,
  * so a spread of a literal, or of a const the resolver answers for, is what it
- * holds. One function for a placeholder's seven keys and its nested `commands`,
+ * holds. One function for a placeholder's eight keys and its nested `commands`,
  * and for what a routed module declares that cannot route, so the three cannot
  * come to disagree about which spelling runs (SIG-430, SIG-433, SIG-434,
  * SIG-726).
@@ -1097,4 +1099,48 @@ export function isNoBaseDir(node: Expression): boolean {
     : value.type === 'TemplateLiteral' &&
         value.expressions.length === 0 &&
         value.quasis.every((quasi) => quasi.value.cooked === '');
+}
+
+/** What a source read of one key of an object literal came to. */
+export type Field =
+  /** The object does not spell it, and nothing may carry it. */
+  | { readonly kind: 'absent' }
+  /** Spelled, and the source is the value's. */
+  | { readonly kind: 'written'; readonly node: Expression }
+  /** A spread, a computed key or an accessor may say what it is. */
+  | { readonly kind: 'unknown' };
+
+/**
+ * What an object literal says about one key, as the object it evaluates to would.
+ *
+ * The same question `lastReplacing()` answers for the module lift: the spelling
+ * that runs is the last one, so a spread or computed key after it may have
+ * replaced it.
+ *
+ * One definition for the update-check's checker and for the schema's `extensions`: a
+ * second reader of "what does this literal say about a key" is how two of them come
+ * to disagree about a spread.
+ *
+ * @param members - The literal's members, as `flatten()` lists them.
+ * @param key - The key.
+ * @param lacks - Whether a name is a same-module object that visibly holds no `key`.
+ * @returns What the source says.
+ */
+export function fieldOf(members: readonly Member[], key: string, lacks?: Lacks): Field {
+  const spelled = members.findLastIndex(
+    (member) => member.type !== 'SpreadElement' && propertyKey(member) === key
+  );
+
+  if (lastReplacing(members, key, lacks) > spelled) {
+    return { kind: 'unknown' };
+  }
+
+  if (spelled === -1) {
+    return { kind: 'absent' };
+  }
+
+  const property = members[spelled] as Property;
+  return property.kind === 'init' && !property.method
+    ? { kind: 'written', node: property.value as Expression }
+    : { kind: 'unknown' };
 }

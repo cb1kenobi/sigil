@@ -116,6 +116,23 @@ describe('a package name in extensions', () => {
     expect(refusal('https://example.com/ext.tgz').message).toContain('is a URL');
   });
 
+  it.each([
+    'https://user:hunter2@example.com/ext.tgz',
+    'https://example.com/ext.tgz?sig=hunter2',
+    'ext@https://user:hunter2@example.com/ext.tgz',
+  ])('should not echo a secret in a URL it refuses: %s', (value) => {
+    const err = refusal(value);
+
+    expect(err).toBeInstanceOf(ExtensionError);
+    expect(err.message).not.toContain('hunter2');
+  });
+
+  it('should show a path with a # or a ? in it whole, since only an address is redacted', () => {
+    const dir = tree('hash', {});
+
+    expect(refusal(join(dir, 'a#b?c')).message).toContain(`a#b?c`);
+  });
+
   it('should be refused when it is neither a path nor a name, saying how to write each', () => {
     // a slash in a name that is not scoped: what a relative path looks like with no ./ on it
     const err = refusal('extensions/greeter');

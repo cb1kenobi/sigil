@@ -38,7 +38,8 @@ declares as `ExtensionRecord` and reads with `installedExtensions()`. Nothing is
 - **A source is read in an order that is the whole rule.** `source.ts`:
   1. A drive letter or a UNC path, **before any URL is parsed** --
      `new URL('C:\\x')` is a good URL whose scheme is `c:`. Then anything
-     starting with `.`, `/`, `\` or `~`, and a `file:` URL, which goes through
+     starting with `.`, `/` or `\`, `~`, `~/` or `~\` (`~user` is refused here, before
+     the `file:` and `.tgz` rules), and a `file:` URL, which goes through
      `fileURLToPath()` and nothing else: slicing the scheme off turns
      `file:///C:/x` into `/C:/x`. A plain path and a `file://` URL are both
      accepted for everything local, because both were asked for.
@@ -46,8 +47,10 @@ declares as `ExtensionRecord` and reads with `installedExtensions()`. Nothing is
      is read over the same channel as the download.
   3. A name ending in `.tgz` that has no scheme -- a file.
   4. Anything with a scheme left (`git+https://`, `github:u/r`, `ssh://`) is
-     refused as a git source, which is a follow-up (SIG-996).
-  5. Otherwise an npm name, with an optional `@version`, tag or range.
+     refused as a git source, which is a follow-up (SIG-996). `npm:` is not a
+     git source and is read below (SIG-1006).
+  5. Otherwise an npm name, with an optional `@version`, tag or range. `~user`
+     is refused first (SIG-1006, below).
 
   Bare `foo` is therefore always an npm name and never a relative directory:
   `./foo` is how a directory is named, which is npm's own rule. The Windows
@@ -77,7 +80,13 @@ declares as `ExtensionRecord` and reads with `installedExtensions()`. Nothing is
   ending in a dot or a space). The last two are refused **on every platform**:
   an extension installed on a Mac and copied to a PC is the same extension.
   `isInside()` is asked again of every path written, which is the claim about
-  where a write lands rather than about what a path can say.
+  where a write lands rather than about what a path can say. It is the one in
+  `@ttylabs/sigil/paths` that `sigil build` asks too (SIG-1008), which is
+  strict -- the directory is not inside itself, so extraction no longer adds
+  `target === into` -- and which reads `..foo` as a child where the installer's
+  own copy took it for a climb. `link()` is the one caller that wants the mount
+  directory counted as well, since it is swept as a whole, and it says so with
+  a `relative()` of its own beside the call.
 
   What it reads: the ustar name and prefix, the pax `path` and `size` for the
   entry that follows, and GNU's long-name record. A pax **global** header is
@@ -110,9 +119,7 @@ declares as `ExtensionRecord` and reads with `installedExtensions()`. Nothing is
   by the next install **under that name**, on the precedent of `runtimes.ts`'s
   `sweep()`; a `.partial-*` directory an hour old is swept by any install, since
   Ctrl-C ends node without running a `finally`. Two installs of the **same**
-  mount at once are not locked: the last record wins and the other's directory is
-  swept by the next install. Recorded rather than fixed, because a lock file is
-  the shared state the layout exists to avoid.
+  mount at once take a lock first (SIG-1007, below).
 
 - **A name taken by the same package is an upgrade; by another is refused.**
   "A name already taken is refused, unless `--force`" is read as being about a
@@ -178,7 +185,7 @@ declares as `ExtensionRecord` and reads with `installedExtensions()`. Nothing is
   `packumentURL()` beside `distTagsURL()` in `updates/registry.ts`, which encodes
   a scoped name's `/` the same way. A spec is tried as empty (the `latest` tag),
   an exact version the package has, a dist-tag, then a range. `range.ts` reads
-  `^`, `~`, `x`, `*`, `>= > <= < =`, whitespace for "and", `||` and a hyphen
+  `^`, `~`, `x`, `*`, a leading `v`, `>= > <= < =`, whitespace for "and", `||` and a hyphen
   range, with npm's pre-release rule (only where the range wrote one on the same
   `major.minor.patch`) and the update check's `isNewer()` for ordering. Anything
   else is "no version matches", not a guess. The registry is `registry.npmjs.org`:
@@ -204,8 +211,129 @@ declares as `ExtensionRecord` and reads with `installedExtensions()`. Nothing is
   `names.ts`, which neither `tar.ts` nor `store.ts` can import from the other:
   the mounted command's static graph holds one and not the other. Not done, and
   not an oversight: `list` pads by `.length` because `width/` would put a
-  Unicode table in the mount path's graph; the recorded URL is stored as given,
-  userinfo included.
+  Unicode table in the mount path's graph. (The recorded URL used to be stored as
+  given, userinfo included; see "A URL's credentials and query" below, SIG-1004.)
+
+### A URL's credentials and query are never kept or shown (SIG-1004)
+
+An address is where a token ends up when somebody pastes one, and an install
+writes it to a record on disk and prints it in the terminal's scrollback. Two
+rules, and they differ on purpose.
+
+- **A URL with userinfo is refused.** `https://user:password@host/x.tgz` and
+  `https://token@host/x.tgz` (and the empty `https://@host/`) throw a `CLIError`
+  from `parseSource()`, before anything is fetched, recorded or printed, and the
+  message does not echo the credential. `hasCredentials()` reads the authority the
+  way a WHATWG parser finds it -- ASCII tab, LF and CR removed first, since the
+  parser does, then after any run of `/` or `\`, up to the next
+  `/`, `\`, `?` or `#` -- so `https:////user@host/` is refused and an `@` in a path
+  or a query is not. Refused rather than stripped: stripping would fetch
+  something other than what was typed, anonymously, and answer `401` about it. There is no way to give
+  a download a credential yet (registry auth and `.npmrc` are a follow-up with
+  the same question), and a signed address does it in the query.
+  A source with a control character or a space at either end is refused, as
+  `trim()` already did, and `hasCredentials()` reads past them as the parser does.
+  One **inside** an https URL is refused with a message that echoes nothing: where
+  one sits, a parser may read a different authority than the text shows. A local
+  path with one in the middle is a path and is printed as one.
+- **A query string is used and never shown.** It is sent to `fetch` as typed,
+  because that is how a signed release URL works, and everywhere the address is
+  **printed or kept** it is `?…`: the install line, `list` and its `--json`, every
+  error (`answered 403`, `Could not reach`, too large, a refused redirect --
+  including the redirect's _target_, which is where a signed address usually is),
+  and every refusal of what was typed in `parseSource()` -- a stray space included --
+  and the engine's own message, which quotes the address it was given. A fragment is `#…` and userinfo `…@`. That is
+  `redactUrl()` in `download.ts`, which is also what `timedFetch()` uses, so
+  `sigil package` gets it for the same messages.
+  What cannot be told from text and is left alone: a password holding a raw `/`
+  (`https://tok/en@host/x` is a host `tok` and a path), which a parser reads the same
+  way, and anything with a space or control character that is **not** an https
+  URL (an `http://` or a git source being refused), which is best effort. A
+  `redactUrl()` over text looks for `scheme://…@` **anywhere** in it, so a quoted or
+  pasted address is covered, and is generous about what userinfo is, where
+  `hasCredentials()` is exact: the first only prints, the second decides.
+- **The record keeps the redacted form, because nothing re-fetches it.** The
+  record's comment says an upgrade starts from `source`, but there is no upgrade
+  command: `installExtension()` takes what it is given, and `list` only prints.
+  So `source.url` is `https://host/x.tgz?…`, which is no longer a URL that can be
+  fetched. When an `upgrade` is written it has to be told the address again, or
+  keep the query in a place that is not a file in the extensions directory;
+  recording it again is the thing this decision exists to prevent. `list` redacts
+  `source.url` when it prints as well, so a record an earlier version wrote, or
+  somebody edited, does not print its token either.
+
+### A lock per mount, held while its directory is changed (SIG-1007)
+
+`lock.ts`'s `withMountLock(dir, mount, run)` is what two installs, an upgrade, a
+link and an uninstall of **one** mount take turns through. It exists because the
+layout's promise -- that the record names a directory that is whole -- held for
+one install at a time and not for two: each moved its own version in, each wrote
+its record, and the sweep after the first write removed the directory the second
+record named. Measured by sabotage: five `installExtension()`s of one mount at
+once through `Promise.all`, with the lock removed, leave a record whose directory
+is gone or an install that fails outright (its record's temporary file swept by
+the other's sweep).
+
+- **What it holds is the mount's own part, and not the download.** The lock is
+  taken after the tarball is verified, read and extracted into its `.partial-*`
+  directory and the manifest and mount name are known, and released after
+  `sweepMount()`. Fetching and extracting touch nothing shared and take minutes;
+  what is under the lock is `assertFree`, the move, the record and the sweep, which
+  is bounded -- so a waiter waits for a rename and a write, and not for somebody
+  else's network. (The ticket said "for the duration of an install"; this is that
+  read as the part of it that needs excluding. A decision to confirm.) The mount
+  name is not known any earlier than the extraction, so there is nothing to lock
+  before it.
+- **It is a file beside the mount, and not in it.** `<dir>/.lock-<mount>`, made
+  with an exclusive create and holding a token (`<pid>:<random>`). An uninstall
+  removes the mount's directory, so a lock inside it would be removed by its own
+  holder; the dot is what `listMounts()` and `installedExtensions()` already read
+  past, and no mount can start with one. It is the one shared file the store has,
+  and it is not an index: it holds no state and is gone when nobody is changing
+  that mount. A different mount's lock is a different file, so installs of
+  different extensions still never wait for each other.
+- **Stale by age, taken over inside the wait.** A lock older than 30 s is taken for
+  a dead process's and removed; a caller waits up to 45 s, so a lock that was left
+  behind is always one a waiter takes over rather than gives up on. That is
+  `repl-history.ts`'s ordering and its token rule, and not its mechanism: that
+  one is synchronous and hard-links a staged file, and this is asynchronous, where
+  a wait is a `setTimeout` and not a block. The age is the lock file's `mtime`,
+  which is never renewed, so it rests on what is under the lock finishing in far
+  less than 30 s; an uninstall's `rmSync()` with its retries is the longest
+  part, about a second and a half per entry that stays busy. A lock this process cannot read (a mode, a second user) is taken over by age
+  alone, and a takeover that cleared the way asks for the lock again at once
+  rather than being judged by the deadline; a lock whose token could not be
+  written is removed by the call that made it. Except for a lock that
+  cannot be read, nobody deletes one without reading its token back first,
+  both when taking one over and when releasing: a holder that was taken over
+  leaves the new holder's lock alone. The age is the file system's `mtime` against this machine's clock, so a store on
+  a network share whose server clock is more than 30 s off is read wrongly in
+  either direction; the store is expected to be local, as the config stores are.
+  A window of a few microseconds remains
+  between that read and the unlink, in which two waiters both finding one lock
+  stale could remove a lock the first of them had just made; it needs a lock that
+  stood 30 s and two waiters in the same instant, and the result is two installs
+  that were already serialized only by age running together, which is what the
+  store was before this.
+- **Windows.** `EEXIST` is "held" everywhere; `EPERM`, `EBUSY` and `EACCES` are
+  too, **on Windows only**, where they are what a lock that is mid-delete or held
+  by a scanner answers, and the deadline ends them. Elsewhere they mean the
+  directory cannot be written -- a store installed with sudo -- and are thrown at
+  once: read as "held", a permission failure waited 45 s and then blamed another
+  install (found in review). Anything else is thrown, since it is not an answer
+  about the lock. Release retries those three for about a second, re-reading the
+  token each time, as `repl-history.ts` does; what still cannot be deleted goes
+  stale. The lock file is created with the umask's mode, not `0o600`: the token
+  is not a secret, and a second user of a shared store has to read it to take a
+  stale lock over.
+- **A timeout is a `CLIError` that names the file**, because the one way to be
+  stuck is a lock a crash left that is not yet 30 s old, and the fix is to wait
+  or remove it. `withMountLock()` takes its timings as a fourth argument so that
+  a test is not a 45-second one.
+- **An uninstall asks twice.** Whether the record is there is asked before the
+  lock, which needs the directory to exist and would otherwise be made for a
+  mount nothing is installed under, and again inside it, because the answer may
+  have changed while it waited.
 
 ### The download kernel, shared with `sigil package`
 
@@ -266,3 +394,44 @@ about; where it is, is the app's.
 - **`options: {}` on `uninstall` is not decoration.** A command declared with
   `command()` and no `options` infers its `argv` wide, so `argv.mount` is
   `unknown`; spelling the empty options out is what narrows it.
+
+### What a spec may say, and the four forms that were read wrongly (SIG-1006)
+
+`range.ts` is a written-down subset of semver and `source.ts` decides what is a
+package at all. The SIG-993 review found four inputs they got wrong, and each is
+now either read as npm reads it or refused with a message that says why.
+
+- **`>*` and `<*` match nothing, and `>=*`, `<=*`, `^*`, `~*` match everything.**
+  `>*` was an empty comparator list, which is "anything", so a bound that says
+  "past every version" installed the newest one. npm reads both as `<0.0.0-0`;
+  here they are `<0.0.0-0`, the lowest version there is, which no listed version
+  satisfies -- not `<0.0.0`, which a `0.0.0-alpha` meets once another term of
+  the same set writes a pre-release on `0.0.0`. The
+  install then says "No version ... matches", which is the answer.
+- **A `v` prefix is read, as npm reads it, and the comment saying otherwise was the
+  bug.** `v1.2.3` is `1.2.3`, and so are `=v1.2.3`, `^v1.2.3` and `>=v1.2`:
+  `PARTIAL` always accepted the `v` and `maxSatisfying()` always honoured it.
+  Refusing it would have made it stricter than npm for no gain, and a tag called
+  `v2` is still a tag, since a tag is tried before a range. `isExactVersion()`
+  stays strict (`v1.2.3` is not a version a registry lists), so it goes through
+  the range path and picks the same `1.2.3`.
+- **`~user` is refused, with a message, rather than read as a package.** `~` and
+  `~/x` are the home directory and `~user` is a shell's way to somebody else's,
+  which `expand()` does not look up (see "Paths" in the root file). It was
+  falling through to the npm name pattern, which allows a `~`, and would have
+  asked the registry for a package called `~user`. The check is before the
+  `file:` and `.tgz` rules, so `~user/ext.tgz` is refused too and is not a
+  relative path with a tilde in it. A directory with that name is written `./~user`, and
+  the message says to write `./` before it (it names `./~name`, not the typed text). A package genuinely called `~something` cannot be installed
+  by name, `npm:` or not (the prefix is taken off first and the check is on what
+  is left); none is known and the alternative is a typo that installs the wrong
+  thing.
+- **`npm:foo@1` is `foo@1`; `alias@npm:foo@1` is refused.** The prefix was caught by
+  the scheme rule and reported as an unsupported git source. A leading `npm:` is
+  now taken off, which is what npm does for an argument with no alias, and the
+  record's `spec` holds the text **without** it (`foo@1`), so `list` shows what
+  was resolved. A spec with a `:` in it -- an alias, `name@github:u/r` -- is refused
+  where it is parsed: a version, a tag and a range have no colon, so it was a
+  guaranteed "No version matches" after a network round trip. An alias is not
+  supported because the mount is the package's own name; `--name` is the way to
+  another, and the message says so.

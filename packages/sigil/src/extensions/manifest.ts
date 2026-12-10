@@ -9,6 +9,7 @@ import { CLIError } from '../util/cli-error.js';
 import { diagnostic } from '../util/diagnostic.js';
 import { errorMessage } from '../util/error-message.js';
 import { escapeControls } from '../util/escape-controls.js';
+import { redactUrl } from './install/download.js';
 import { parseSource } from './install/source.js';
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, extname, join, resolve } from 'node:path';
@@ -245,7 +246,7 @@ interface Manifest {
  * @throws {ExtensionError} If there is nothing here that can be mounted.
  */
 export function inspectExtension(path: string, baseDir?: string): ExtensionProgram {
-  return inspect(locate(path, baseDir), escapeControls(path));
+  return inspect(locate(path, baseDir), shownValue(path));
 }
 
 /**
@@ -263,7 +264,7 @@ export function readExtension(
   declaration: ExtensionEntry,
   baseDir?: string
 ): ExtensionInfo {
-  const program = inspect(locate(declaration.path, baseDir), escapeControls(declaration.path));
+  const program = inspect(locate(declaration.path, baseDir), shownValue(declaration.path));
 
   return {
     ...program,
@@ -272,6 +273,17 @@ export function readExtension(
     hidden: declaration.hidden,
     name,
   };
+}
+
+/**
+ * A declared value as a message shows it: inert, and with a URL's credentials and query hidden.
+ *
+ * Only text with a scheme in it (`https://`, or one a path was resolved around) is read as an
+ * address. `redactUrl()` also drops whatever follows a `?` or a `#`, and a file path may hold
+ * either, so a path is shown whole. Two letters at least, so that `C:\` is a drive.
+ */
+function shownValue(value: string): string {
+  return escapeControls(/[a-z][a-z0-9+.-]+:[/\\]/iu.test(value) ? redactUrl(value) : value);
 }
 
 /**
@@ -290,7 +302,7 @@ export function readExtension(
  * @throws {ExtensionError} If it is neither, names a URL or a version, or is not installed.
  */
 function locate(declared: string, baseDir?: string): string {
-  const shown = escapeControls(declared);
+  const shown = shownValue(declared);
 
   let source;
   try {
@@ -376,7 +388,7 @@ function inspect(path: string, shown: string): ExtensionProgram {
   try {
     stats = statSync(path);
   } catch (cause) {
-    throw new ExtensionError(`The extension "${shown}" was not found at ${escapeControls(path)}`, {
+    throw new ExtensionError(`The extension "${shown}" was not found at ${shownValue(path)}`, {
       cause,
     });
   }

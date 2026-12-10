@@ -62,7 +62,8 @@ vi.mock('node:fs', async (original) => {
   };
 });
 
-vi.mock('@ttylabs/sigil/paths', () => ({
+vi.mock('@ttylabs/sigil/paths', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@ttylabs/sigil/paths')>()),
   cache: (...paths: string[]) => join(box, 'cache', ...paths),
 }));
 

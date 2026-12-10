@@ -259,6 +259,11 @@ command, wired beside `registerHelp()` and `registerVersion()`.
   argv named -- two routes claiming one name, three directories down -- which is
   `sigil check`'s finding arriving through a door nobody expected.
 
+  **A mounted sigil extension is the exception, and is listed without being imported
+  (SIG-1002):** it is whatever happens to be installed, so importing it would bake one
+  machine's installation into the script and let a broken one throw. See "A broken or
+  colliding extension never breaks the app" in `packages/sigil/src/extensions/AGENTS.md`.
+
 - **`hidden` falls out, and eager loading makes it _better_ than the catalog's
   answer.** Asked twice and the two are not the same question. Before the import,
   because a `!` name prefix on a declaration, a `hidden` in a routed directory's `commands.json`, or a lifted `hidden` is on the placeholder and there
