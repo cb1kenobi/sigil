@@ -562,6 +562,12 @@ describe('what importing the package costs', () => {
     // `loadCatalog()` and `setLocale()` keep, the context the mount builds, and the
     // call an extension's own function makes -- all of it in `i18n.mjs`, which the
     // entry already reaches, so no module was added.
+    //
+    // 31,281 B over twenty-three modules as of SIG-1037, from 31,000, under the ceiling
+    // SIG-1009 set. The 281 B is the brand `loadCommand()` asks of a failed import -- a
+    // `WeakSet`, `markAsyncModuleError()` and `isAsyncModuleError()` in
+    // `import-module.ts` -- which cannot sit in the chunk a single executable loads,
+    // because it is asked on every app's path.
     expect(bytes, `${[...graph].join(', ')}`).toBeLessThan(32 * 1024);
   });
 
