@@ -59,6 +59,57 @@ export interface TimedFetchOptions {
 const MAX_REDIRECTS = 20;
 
 /**
+ * Where an address starts, and what follows it before its userinfo, by kind of scheme.
+ *
+ * What stands between the scheme's colon and the userinfo depends on the scheme, and it is
+ * the WHATWG parser's rule rather than a guess (SIG-1061). For the special ones, which the
+ * parser reads `https:user:pw@host` and `https:\user@host` as an authority for, it is any
+ * run of slashes and backslashes, none included -- a backslash or whitespace ends the
+ * userinfo, and the scheme is not the tail of a word, so `follows: a@b` is prose.
+ * Whitespace because with no slash to anchor it the userinfo could otherwise run across a
+ * sentence (the parser percent-encodes a space in userinfo, so `https:user:p w@host` is
+ * the one spelling given up, and `hasCredentials()` still answers `true` for it). Any
+ * other scheme, one letter included, has one after exactly `//` as a whole word, and a
+ * backslash is part of the userinfo there, as it is to {@link hasCredentials}. The last is a run of slashes after a scheme of two letters
+ * or more (`C:\` is a drive, so a single letter needs two), which is what hides the
+ * userinfo of a scheme that has a run of slashes of any length, as it always did.
+ *
+ * Each starts at the head of a word, a maximal run of scheme characters -- that is what
+ * keeps a search for one linear. A pattern that may start at any offset of a long word with
+ * no colon in it scans to the end of the word from every one of them, which is quadratic
+ * (SIG-1067): `'a'.repeat(100_000)` took seconds. `stop` is what ends the userinfo.
+ */
+const SPECIAL = '(?:https?|wss?|ftp)';
+const HEADS: readonly { readonly head: RegExp; readonly stop: 'any' | 'slash' | 'space' }[] = [
+  { head: new RegExp(`(?<![a-z0-9+/\\\\:-])${SPECIAL}:[/\\\\]*`, 'iy'), stop: 'space' },
+  {
+    head: new RegExp(`(?<![a-z0-9+.-])(?!${SPECIAL}:)[a-z][a-z0-9+.-]*://`, 'iy'),
+    stop: 'slash',
+  },
+  {
+    head: /(?<![a-z0-9+.-])[0-9+.-]*(?:[a-z][a-z0-9+.-]+:[/\\]+|[a-z]:[/\\]{2,})/iy,
+    stop: 'any',
+  },
+];
+
+/** The same, as one pattern, for finding the next place an address could start. */
+const HEAD_SOURCE = HEADS.map(({ head }) => `(?:${head.source})`).join('|');
+
+/**
+ * Whether text holds an address: a scheme, and what comes before an authority.
+ *
+ * The one rule for "is this an address", asked by {@link redactUrl} to find userinfo and by
+ * a caller deciding whether a value is worth passing through it. A bare `https:user@host`
+ * is one, a Windows drive (`C:\x`) is not, and nothing needs an `@` to be.
+ *
+ * @param text - A declared value, a URL, or text that may hold one.
+ * @returns `true` when an address starts somewhere in it.
+ */
+export function isAddress(text: string): boolean {
+  return new RegExp(HEAD_SOURCE, 'i').test(strip(text));
+}
+
+/**
  * A URL as it may be printed or recorded: no credentials, no query, no fragment.
  *
  * A URL is where a token ends up when somebody pastes one -- a signed query
@@ -103,23 +154,71 @@ function withoutUserinfo(url: string): string {
   // anywhere in the text, not only at its start: what is refused may be quoted,
   // bracketed or pasted behind a word. And generous about what userinfo is --
   // a `?` or `#` in it included -- because over-redacting a line of text costs
-  // nothing and a parser's idea of the authority is `hasCredentials()`'s job.
-  // What stands between the scheme's colon and the userinfo, by scheme. The
-  // special ones, which the WHATWG parser reads `https:user:pw@host` and
-  // `https:\user@host` as an authority for: any run of slashes, none included,
-  // and a backslash or whitespace ends the userinfo -- whitespace because with no slash
-  // to anchor it the userinfo could otherwise run across a sentence, which over-redacts
-  // prose and is quadratic over a run of `ws: ` (the parser percent-encodes a space in
-  // userinfo, so only a contrived spelling is given up) -- and the scheme is not the tail of a
-  // word, so `follows: a@b` is prose. Any other scheme with exactly `//`, as a whole word and one letter included: a
-  // backslash is part of the userinfo there, as it is to `hasCredentials()`.
-  // Or a run of slashes, for a scheme of two letters or more (`C:\` is a drive,
-  // so a single letter needs two).
-  return strip(url).replace(
-    /(?:(?<![a-z0-9+/\\:-])((?:https?|wss?|ftp):[/\\]*)[^/\\\s]*|((?<![a-z0-9+.-])(?!(?:https?|wss?|ftp):)[a-z][a-z0-9+.-]*:\/\/)[^/]*|([a-z][a-z0-9+.-]+:[/\\]+|[a-z]:[/\\]{2,})[^/\\]*)@/gi,
-    (_, special: string | undefined, slashes: string | undefined, run: string | undefined) =>
-      `${special ?? slashes ?? run}…@`
-  );
+  // nothing and a parser's idea of the authority is `hasCredentials()`'s job
+  const source = strip(url);
+
+  return source.includes('@') ? hideUserinfo(source) : source;
+}
+
+/**
+ * Replaces the userinfo of every address in the text with `…`, in time linear in its length.
+ *
+ * What a pattern would say is `head[^/\\]*@`, and it is quadratic: each head in a run of
+ * words with no `@` after them scans to the next slash and gives up, so `'https:a '.repeat(n)`
+ * did n scans of up to n. So the heads are found by a pattern and the userinfo by this: the
+ * last `@` before the next slash (or backslash or whitespace, where that ends it), found once for each
+ * stretch of text between slashes and shared by every head that reaches it.
+ */
+function hideUserinfo(text: string): string {
+  const last = text.lastIndexOf('@');
+  // one per kind of stop: where the stretch of text ends, where it was looked at from,
+  // and where its last `@` is (-1 for none)
+  const stretches = {
+    any: { stop: /[/\\]/g, from: -1, end: -1, at: -1 },
+    slash: { stop: /\//g, from: -1, end: -1, at: -1 },
+    space: { stop: /[/\\\s]/g, from: -1, end: -1, at: -1 },
+  };
+  const find = new RegExp(HEAD_SOURCE, 'gi');
+  let out = '';
+  let done = 0;
+
+  for (let found = find.exec(text); found && found.index <= last; found = find.exec(text)) {
+    const start = found.index;
+    // a head that hides nothing is tried again one character on, as a pattern would
+    find.lastIndex = start + 1;
+
+    for (const { head, stop } of HEADS) {
+      head.lastIndex = start;
+      const matched = head.exec(text);
+      if (!matched) {
+        continue;
+      }
+      const from = start + matched[0].length;
+      const stretch = stretches[stop];
+
+      if (from < stretch.from || from > stretch.end) {
+        stretch.stop.lastIndex = from;
+        stretch.from = from;
+        stretch.end = stretch.stop.exec(text)?.index ?? text.length;
+        // not `lastIndexOf()`, which keeps looking back past `from` when there is none
+        stretch.at = -1;
+        for (let i = stretch.end - 1; i >= from; i--) {
+          if (text.charCodeAt(i) === 64) {
+            stretch.at = i;
+            break;
+          }
+        }
+      }
+      if (stretch.at >= from) {
+        out += `${text.slice(done, start)}${matched[0]}…@`;
+        done = stretch.at + 1;
+        find.lastIndex = done;
+        break;
+      }
+    }
+  }
+
+  return out + text.slice(done);
 }
 
 /** The most of an archive that is accepted, as it comes over the wire or out of `git archive`. */
@@ -144,7 +243,21 @@ export function redactGitUrl(url: string): string {
 
 /** What the WHATWG parser removes before it reads anything: tab, LF and CR anywhere, and controls and spaces at either end. */
 function strip(url: string): string {
-  return url.replace(/^[\p{Cc}\s]+|[\p{Cc}\s]+$/gu, '').replace(/[\t\n\r]/g, '');
+  // the two ends by a loop and not a pattern: an alternative anchored at the end is tried
+  // from every start inside a long run of spaces or controls and scans to the end of the
+  // run from each, which is quadratic (SIG-1067)
+  const trimmed = /[\p{Cc}\s]/u;
+  let start = 0;
+  let end = url.length;
+
+  while (start < end && trimmed.test(url[start]!)) {
+    start++;
+  }
+  while (end > start && trimmed.test(url[end - 1]!)) {
+    end--;
+  }
+
+  return url.slice(start, end).replace(/[\t\n\r]/g, '');
 }
 
 /**

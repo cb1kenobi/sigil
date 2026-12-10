@@ -318,11 +318,32 @@ rules, and they differ on purpose.
   in a query with no path before it, `https://host?mail=a@b`, prints as
   `https://…@b` -- a password may hold a `?` or a `#` and what is printed errs
   towards hiding it, at the price of that host. `https://host/p?mail=a@b` is
-  `https://host/p?…` as before. Still quadratic, and not new: a very long token
-  with no colon (`'a'.repeat(100_000)` is seconds), which the unanchored scheme
-  pattern retries from each offset. `manifest.ts`'s `shownValue()` decides whether a
-  declared value is an address with its own test that wants a slash, so a
-  slashless one there is shown whole, which is a follow-up.
+  `https://host/p?…` as before. **One rule for "is this an address", and a search that is linear
+  (SIG-1067).** `isAddress()` asks the same heads `redactUrl()` finds userinfo
+  after, so `manifest.ts`'s `shownValue()` no longer has a test of its own: it used to
+  want a slash after the colon, and a declared `https:user:pw@host` was printed whole
+  in an error. A bare `https:` is an address to it, a drive (`C:\x`) and a path are not, and
+  a path is shown whole, `?` and `#` included, except where it reads as an address: a drive written with two separators (`C://x`, `C:\\x`, which is how a scheme of one letter is written) and a word that starts like a special scheme (`ftp:notes#1`) are cut at the `?` or `#`, which is what the rule says and a rare thing to name a file. The old pattern was quadratic
+  twice over, which is not what the `ws:` fix reached: a scheme that may start at any
+  offset of a word scans to the end of it from every one (`'a'.repeat(100_000)` was
+  four seconds, twenty-two on `main`), and a head with no `@` after it scans to the
+  next slash, so `'https:a '.repeat(n)` did a scan per word. So a head starts only
+  at the start of a word -- a maximal run of scheme characters, with leading digits
+  and `+.-` allowed, so that `1https://@h` is read as it always was -- and the userinfo is the last `@` before the
+  next slash, found **once** for each stretch of text between slashes and shared by
+  every head that reaches it (a stretch ends at a slash, at a backslash too for a special
+  scheme or a run of slashes, and at whitespace as well for a special scheme, which is
+  SIG-1061's rule carried over). It is a loop and not a pattern
+  because a pattern has nowhere to put that sharing. The output is the old
+  pattern's on every input that was tried -- a throwaway run of 1.5 million random
+  strings of schemes, slashes, `@`, `?`, spaces and digits, which found no
+  difference -- and a test builds every spelling of an authority the parser reads
+  from its parts and asserts that none of its secret survives. `strip()` was the third: the pattern for the two ends of the text is tried from
+  every start inside a long run of spaces or controls, so it is a loop now, and
+  `isAddress()` would otherwise have put it in front of every declared value. The timing tests are
+  sized to what the old pattern spent seconds on, and a regression costs a suite
+  that long: the million characters the ticket asked for would be ten minutes
+  of a failing run, so it is a quarter of that.
 - **The record keeps the redacted form, so a URL with a query is not fetched again.**
   `source.url` is `https://host/x.tgz?…`, which is no longer a URL that can be
   fetched. `extensions upgrade` (SIG-1035, below) skips such a record and says to
