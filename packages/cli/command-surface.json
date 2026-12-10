@@ -235,6 +235,19 @@
           "env": [],
           "hidden": false,
           "long": [
+            "--bin"
+          ],
+          "multiple": false,
+          "required": false,
+          "short": [],
+          "takesValue": true,
+          "type": "string"
+        },
+        {
+          "choices": [],
+          "env": [],
+          "hidden": false,
+          "long": [
             "--commands"
           ],
           "multiple": false,

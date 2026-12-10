@@ -5,6 +5,8 @@
 import { command } from '../../command.js';
 import { writeOut } from '../../output.js';
 import type { Command } from '../../types.js';
+import { defaultRegistryURL } from '../../updates/registry.js';
+import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import type { ExtensionRecord } from '../record.js';
 import { redactGitUrl, redactUrl } from './download.js';
@@ -18,6 +20,8 @@ interface Row {
   readonly mount: string;
   readonly package: string;
   readonly problem?: string;
+  /** The registry an npm package was resolved from, redacted as an address is. Only an npm record that has one. */
+  readonly registry?: string;
   readonly source: string;
   readonly version: string;
 }
@@ -42,7 +46,7 @@ const mountPath = (): Promise<typeof import('../index.js')> => import('../index.
  *
  * @param options - `dir` is the directory the installs go in, which is the same
  *   one `installedExtensions()` is asked about.
- * @returns A command with `install`, `uninstall`, `list` and `link` under it.
+ * @returns A command with `install`, `uninstall`, `list`, `link` and `upgrade` under it.
  */
 export function extensionsCommand(options: { dir: string }): Command {
   const { dir } = options;
@@ -58,13 +62,17 @@ export function extensionsCommand(options: { dir: string }): Command {
         ],
         desc: 'Install an extension',
         options: {
+          '--allow-scripts': {
+            desc: "Run the install scripts of the extension's dependencies, which are never run otherwise",
+            type: 'bool',
+          },
           '--force': { desc: 'Replace a different extension under the same name', type: 'bool' },
           '--integrity [sri]': {
             desc: 'Check the download against this digest, as sha512-<base64>. A URL without one is installed unverified',
           },
           '--name [name]': { desc: "What to mount it as, instead of the package's name" },
           '--registry [url]': {
-            desc: "The npm registry to look the package up in, an https URL. Only for an npm package. It outranks npm_config_registry and a scope's npm_config_@scope:registry",
+            desc: "The npm registry to look an npm package up in and to install a package's dependencies from, an https URL. It outranks npm_config_registry, and for the package itself a scope's npm_config_@scope:registry; that scope's dependencies still follow its own setting",
           },
         },
 
@@ -72,6 +80,28 @@ export function extensionsCommand(options: { dir: string }): Command {
           const { installExtension } = await installer();
           const installed = await installExtension(argv.source, {
             dir,
+            // the spinner is for a person at a terminal, and the library draws nothing unasked
+            progress: true,
+            ...(argv.allowScripts
+              ? {
+                  allowScripts: true,
+                  onScripts: (packages: readonly string[], incomplete?: string) => {
+                    // a scan that was cut short names what it found and says it is not all
+                    const named =
+                      packages.length === 0
+                        ? 'none named'
+                        : packages.map(escapeControls).join(', ');
+                    const limit =
+                      incomplete === undefined
+                        ? ''
+                        : ` (the list is incomplete: ${incomplete}, so scripts of other packages may run)`;
+
+                    process.stderr.write(
+                      `running install scripts (--allow-scripts): ${named}${limit}\n`
+                    );
+                  },
+                }
+              : {}),
             ...(argv.force ? { force: true } : {}),
             ...(argv.integrity !== undefined ? { integrity: argv.integrity } : {}),
             ...(argv.name !== undefined ? { name: argv.name } : {}),
@@ -117,7 +147,8 @@ export function extensionsCommand(options: { dir: string }): Command {
         async run(state) {
           const { format } = state;
           const [{ listMounts }, { skippedExtensions }] = await Promise.all([store(), mountPath()]);
-          const rows: Row[] = listMounts(dir).map(({ mount, problem, record }) => ({
+          const mounts = listMounts(dir);
+          const rows: Row[] = mounts.map(({ mount, problem, record }) => ({
             kind: record?.kind ?? 'unknown',
             linked: record?.linked ?? false,
             mount,
@@ -125,6 +156,7 @@ export function extensionsCommand(options: { dir: string }): Command {
             source: record ? where(record) : '',
             version: record?.version ?? '',
             ...(record?.desc ? { desc: record.desc } : {}),
+            ...(record ? registryField(record) : {}),
             ...(problem ? { problem } : {}),
           }));
 
@@ -156,10 +188,100 @@ export function extensionsCommand(options: { dir: string }): Command {
           // every command that opts in: stdout belongs to the serializer once
           // one is selected
           if (format === undefined) {
-            writeOut(table(rows));
+            writeOut(
+              table(
+                rows,
+                new Map(
+                  mounts.flatMap(({ mount, record }) =>
+                    record?.source.type === 'git' ? [[mount, shortCommit(record.version)]] : []
+                  )
+                )
+              )
+            );
           }
 
           return { extensions: rows };
+        },
+      }),
+
+      upgrade: command({
+        args: [
+          {
+            desc: 'The names they are mounted under; every installed extension when none is given',
+            name: '[names...]',
+          },
+        ],
+        desc: 'Install the newest version of installed extensions',
+        options: {},
+
+        async run({ argv }) {
+          const { upgradeExtension } = await installer();
+          const listed = argv.names?.length ? [] : (await store()).listMounts(dir);
+          const names: string[] = argv.names?.length
+            ? [...new Set<string>(argv.names)]
+            : listed.flatMap(({ mount, problem, record }) => {
+                // a record that cannot be read is listed, and says so there: it has nothing
+                // to be upgraded from
+                if (record === undefined || problem !== undefined) {
+                  writeOut(
+                    `Skipped ${escapeControls(mount)}: ${escapeControls(problem ?? 'its record is unusable')}.\n`
+                  );
+
+                  return [];
+                }
+
+                return [mount];
+              });
+
+          if (listed.length === 0 && !argv.names?.length) {
+            writeOut('No extensions are installed.\n');
+          }
+
+          let failed = 0;
+
+          // one at a time, and one failure does not stop the rest: each is its own install, and
+          // what failed is left as it was
+          for (const mount of names) {
+            try {
+              const result = await upgradeExtension(mount, { dir });
+              const shown = escapeControls(mount);
+
+              switch (result.status) {
+                case 'current':
+                  writeOut(`${shown} is up to date (${escapeControls(result.version)}).\n`);
+                  break;
+
+                case 'skipped':
+                  writeOut(`Skipped ${shown}: ${escapeControls(result.reason)}\n`);
+                  break;
+
+                case 'upgraded':
+                  for (const warning of result.installed.warnings ?? []) {
+                    process.stderr.write(`warning: ${warning}\n`);
+                  }
+
+                  writeOut(
+                    `Upgraded ${shown} ${escapeControls(result.from)} -> ${escapeControls(result.installed.record.version)} (${result.installed.record.kind}) from ${escapeControls(where(result.installed.record))}\n`
+                  );
+                  break;
+              }
+            } catch (error) {
+              if (!(error instanceof CLIError)) {
+                throw error;
+              }
+
+              failed++;
+              process.stderr.write(
+                `Could not upgrade ${escapeControls(mount)}: ${error.message}\n`
+              );
+            }
+          }
+
+          if (failed > 0) {
+            throw new CLIError(
+              `${failed} of ${names.length} extensions could not be upgraded, and each is left as it was.`
+            );
+          }
         },
       }),
 
@@ -178,7 +300,7 @@ export function extensionsCommand(options: { dir: string }): Command {
         },
       }),
     },
-    desc: 'Install, link, list and remove extensions',
+    desc: 'Install, link, list, upgrade and remove extensions',
   };
 }
 
@@ -190,8 +312,12 @@ function announce({ mount, record }: InstalledExtension): string {
 /** Where a record's package came from, as one phrase. */
 function where({ source }: ExtensionRecord): string {
   switch (source.type) {
-    case 'npm':
-      return `npm ${source.spec}`;
+    case 'npm': {
+      const registry = registryOf({ source });
+
+      // the default is the case nobody needs told; any other is where it is from
+      return `npm ${source.spec}${registry !== undefined && !isDefault(registry) ? ` (${registry})` : ''}`;
+    }
     case 'url':
       // redacted again here: a record is a file somebody may have written, or
       // an older installer did, with a token in it
@@ -206,14 +332,80 @@ function where({ source }: ExtensionRecord): string {
   }
 }
 
-/** The rows as aligned columns, and what was skipped under them. */
-function table(rows: readonly Row[]): string {
+/** The registry a record kept, redacted again: it is a file somebody may have written. */
+function registryOf({ source }: Pick<ExtensionRecord, 'source'>): string | undefined {
+  if (source.type !== 'npm' || typeof source.registry !== 'string' || source.registry === '') {
+    return undefined;
+  }
+
+  // what a URL parser makes of it is what a fetch would reach, and `redactUrl()`
+  // reads only the `scheme://` spelling: `https:me:pw@host` is the same credential
+  try {
+    const url = new URL(source.registry);
+
+    if (url.host !== '') {
+      return `${url.protocol}//${url.username || url.password ? '…@' : ''}${url.host}${url.pathname === '/' ? '' : url.pathname}${url.search ? '?…' : ''}${url.hash ? '#…' : ''}`;
+    }
+  } catch {
+    // not a URL: redacted as text
+  }
+
+  return redactUrl(source.registry);
+}
+
+/** `{ registry }` for a row, when the record kept one. */
+function registryField(record: ExtensionRecord): { registry?: string } {
+  const registry = registryOf(record);
+
+  return registry === undefined ? {} : { registry };
+}
+
+/** Whether a registry is npm's own, however many slashes the record ended in. */
+function isDefault(registry: string): boolean {
+  let end = registry.length;
+
+  // not `replace(/\/+$/)`, which backtracks quadratically on a long run of slashes
+  while (end > 0 && registry[end - 1] === '/') {
+    end--;
+  }
+
+  return registry.slice(0, end) === defaultRegistryURL;
+}
+
+/**
+ * A git record's version as the table shows it: the commit's first 12 digits.
+ *
+ * Forty digits make a column wider than anything else in the table, and nobody
+ * reads them to the end. `--json` keeps all of them, which is
+ * where a program asks for the commit, and so does the record. A version that is not a
+ * full commit of lowercase digits -- a record another version wrote -- is shown
+ * as it is. (A reinstall of one commit is `<commit>.1` as a **directory**, in the
+ * record's `path`; its `version` is still the commit.)
+ */
+function shortCommit(version: string): string {
+  return version.replace(/^([0-9a-f]{12})(?:[0-9a-f]{28}|[0-9a-f]{52})$/, '$1');
+}
+
+/**
+ * The rows as aligned columns, and what was skipped under them.
+ *
+ * @param rows - What `list` answers.
+ * @param versions - A shorter spelling of a row's version, by mount, for the table
+ *   alone: the rows are what `--json` serializes and are not touched.
+ */
+function table(rows: readonly Row[], versions: ReadonlyMap<string, string>): string {
   if (rows.length === 0) {
     return 'No extensions are installed.\n';
   }
 
   const head = ['NAME', 'PACKAGE', 'VERSION', 'KIND', 'SOURCE'];
-  const body = rows.map((row) => [row.mount, row.package, row.version, row.kind, row.source]);
+  const body = rows.map((row) => [
+    row.mount,
+    row.package,
+    versions.get(row.mount) ?? row.version,
+    row.kind,
+    row.source,
+  ]);
   const all = [head, ...body].map((line) => line.map(escapeControls));
   const widths = head.map((_, at) => Math.max(...all.map((line) => line[at]!.length)));
   const lines = all.map((line) =>

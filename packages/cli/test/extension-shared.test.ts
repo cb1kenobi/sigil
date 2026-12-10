@@ -152,12 +152,13 @@ describe('the shared form of an extension', () => {
 
   describe('bundled into a host', () => {
     /**
-     * A host whose schema mounts each of `mounts` by key, with a copy of the built extension
-     * under each as a directory of the host, and the host built.
+     * A host that mounts each of `mounts` by key, in its schema or (with `at`) in a command
+     * module, with a copy of the built extension under each as a directory of the host, and
+     * the host built.
      */
     async function host(
       mounts: Record<string, { peer?: string | null; shared?: boolean }>,
-      options: { link?: boolean } = {}
+      options: { at?: 'command' | 'inline'; link?: boolean } = {}
     ): Promise<{ app: string; built: Awaited<ReturnType<typeof run>>; dirs: string[] }> {
       const app = linkedFixture(resolve(here, 'fixtures', 'extension-host'), 'sigil-shared-host-');
       // outside the app, as an installed extension is: beside it, `@ttylabs/sigil` would be
@@ -191,27 +192,38 @@ describe('the shared form of an extension', () => {
         entries.push(`${JSON.stringify(key)}: ${JSON.stringify(dir)}`);
       }
 
+      // the schema's own `extensions`, or a command module's (SIG-1033), or one inline in it
+      const at = options.at;
       writeFileSync(
         join(app, 'index.js'),
         `export default {
   baseDir: import.meta.dirname,
   commands: './commands',
   desc: 'An app that mounts others',
-  extensions: { ${entries.join(', ')} },
+  ${at === undefined ? `extensions: { ${entries.join(', ')} },` : ''}
   name: 'exthost',
 };
 `
       );
+      if (at !== undefined) {
+        const own = `desc: 'a command that mounts', extensions: { ${entries.join(', ')} }`;
+        writeFileSync(
+          join(app, 'commands', 'mounts.js'),
+          at === 'command'
+            ? `export default { ${own} };\n`
+            : `export default { desc: 'a command', commands: { inner: { ${own} } } };\n`
+        );
+      }
 
       return { app, built: await run(cli, app, ['build', '--quiet']), dirs };
     }
 
     /** What running the mounted extension's command printed, with its directory gone. */
-    async function ran(app: string, dirs: readonly string[], key: string) {
+    async function ran(app: string, dirs: readonly string[], key: string, prefix: string[] = []) {
       for (const dir of dirs) {
         rmSync(dir, { force: true, recursive: true });
       }
-      return run(join(app, 'dist', 'extension-host.mjs'), app, [key, 'hello']);
+      return run(join(app, 'dist', 'extension-host.mjs'), app, [...prefix, key, 'hello']);
     }
 
     it('should hold one runtime where the self-contained form held two', async () => {
@@ -278,11 +290,86 @@ describe('the shared form of an extension', () => {
       }
     }, 180_000);
 
+    // SIG-1076: a command declares `extensions` too, and the shared form met that in
+    // `planExtensions()` and `bundle()`, where the command's sites join the scopes the plugin
+    // answers for. The schema's case above says nothing about them
+    describe("declared on a command's own extensions", () => {
+      it.each([
+        ['a command module', 'command', ['mounts']],
+        ['an inline command in one', 'inline', ['mounts', 'inner']],
+      ] as const)(
+        'should hold one runtime where the self-contained form held two, in %s',
+        async (_, at, prefix) => {
+          const alone = await host({ ext: { shared: false } }, { at });
+          expect(alone.built.code, alone.built.stderr).toBe(0);
+          const sharing = await host({ ext: {} }, { at });
+          expect(sharing.built.code, sharing.built.stderr).toBe(0);
+          expect(sharing.built.stderr).toBe('');
+
+          expect(copies(join(alone.app, 'dist'))).toBe(2);
+          expect(copies(join(sharing.app, 'dist'))).toBe(1);
+
+          // it works with the extension's directory gone, and prints what the other form did
+          const out = await ran(sharing.app, sharing.dirs, 'ext', [...prefix]);
+          expect(out.stderr).toBe('');
+          expect(out.stdout).toContain('hello');
+          expect(out.stdout).toMatch(/a\s+b/u);
+          const before = await ran(alone.app, alone.dirs, 'ext', [...prefix]);
+          expect(out.stdout).toBe(before.stdout);
+        },
+        180_000
+      );
+
+      it('should say nothing and fall back to its own runtime when the range is not satisfied', async () => {
+        const apart = await host({ ext: { peer: '>=99.0.0' } }, { at: 'command' });
+
+        expect(apart.built.code, apart.built.stderr).toBe(0);
+        expect(apart.built.stderr).toBe('');
+        expect(copies(join(apart.app, 'dist'))).toBe(2);
+
+        const out = await ran(apart.app, apart.dirs, 'ext', ['mounts']);
+        expect(out.stderr).toBe('');
+        expect(out.stdout).toContain('hello');
+      }, 120_000);
+
+      it('should share with the extensions that can and leave the ones that cannot', async () => {
+        const both = await host({ near: {}, far: { peer: '>=99.0.0' } }, { at: 'command' });
+
+        expect(both.built.code, both.built.stderr).toBe(0);
+        expect(copies(join(both.app, 'dist'))).toBe(2);
+
+        for (const key of ['near', 'far']) {
+          const out = await ran(both.app, both.dirs, key, ['mounts']);
+          expect(out.stdout, key).toContain('hello');
+        }
+      }, 180_000);
+
+      it('should share an extension that is a symbolic link to where it was built', async () => {
+        const linked = await host({ ext: {} }, { at: 'command', link: true });
+
+        expect(linked.built.code, linked.built.stderr).toBe(0);
+        expect(copies(join(linked.app, 'dist'))).toBe(1);
+
+        // one copy is also what a host holds when the extension was not bundled at all, so it
+        // is run with its directory gone
+        const out = await ran(linked.app, linked.dirs, 'ext', ['mounts']);
+        expect(out.stderr).toBe('');
+        expect(out.stdout).toContain('hello');
+      }, 120_000);
+    });
+
     it('should share an extension that is a symbolic link to where it was built', async () => {
       const linked = await host({ ext: {} }, { link: true });
 
       expect(linked.built.code, linked.built.stderr).toBe(0);
       expect(copies(join(linked.app, 'dist'))).toBe(1);
+
+      // one copy is also what a host holds when the extension was not bundled at all, so it
+      // is run with its directory gone
+      const out = await ran(linked.app, linked.dirs, 'ext');
+      expect(out.stderr).toBe('');
+      expect(out.stdout).toContain('hello');
+      expect(out.stdout).toMatch(/a\s+b/u);
     }, 120_000);
   });
 });

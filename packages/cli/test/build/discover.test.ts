@@ -921,6 +921,50 @@ export default {
       });
     });
 
+    it('should not tell an inline command about a module it does not have', async () => {
+      // SIG-1054. `passthrough` and `default` warn with a sentence about "the command's
+      // own module", which is vacuously true of a command that has none -- harmless, and
+      // odd to read. Only a command that certainly has no module is spared it: one a
+      // spread may carry a `path` for keeps the sentence, since it may have one
+      const source = `const flag = process.argv.length > 0;
+let base = { path: './commands/a.js' };
+export default {
+  baseDir: import.meta.dirname,
+  commands: {
+    inline: { default: flag, passthrough: flag },
+    moduled: { default: flag, passthrough: flag, path: './commands/a.js' },
+    spread: { default: flag, passthrough: flag, ...base },
+  },
+};\n`;
+
+      await withSchema(source, async (dir) => {
+        const { diagnostics } = readAppCommands(discoverApp(dir));
+        const said = (name: string) =>
+          diagnostics
+            // the two keys this is about, which a spread names as one it may carry
+            .filter(
+              (d) =>
+                d.severity === 'warning' &&
+                d.message.startsWith(`the "${name}" command`) &&
+                /"(?:default|passthrough)"/.test(d.message)
+            )
+            .map((d) => d.message.slice(d.message.indexOf('; ') + 2));
+        const hasModule = [
+          'a "default" is read from the placeholder before its module loads, so the built app will not run it when argv names no command',
+          "if the command's own module does not declare it, the built app will parse everything after its name as the host's own arguments",
+        ];
+
+        expect(said('inline').sort()).toStrictEqual(
+          [
+            'the built app will not run it when argv names no command',
+            "the built app will parse everything after its name as the host's own arguments",
+          ].sort()
+        );
+        expect(said('moduled').sort()).toStrictEqual([...hasModule].sort());
+        expect(said('spread').sort()).toStrictEqual([...hasModule].sort());
+      });
+    });
+
     it('warned that a command hidden by a `!` would be listed because its `hidden` is computed', async () => {
       // SIG-421. A `!` and `hidden` are additive, so whatever `flag` holds the
       // built app hides the command -- the warning was false. A `hidden` of the
@@ -1802,6 +1846,25 @@ export default {
         expect(errors('method')).toEqual([
           'Expected command name to be a non-empty string in the "method" command',
         ]);
+      });
+    });
+
+    it('should say which module is the one a load imports (SIG-1033)', async () => {
+      // a module imported by `load` has no file to be beside, which a map in it needs to know
+      const source = `export default {
+  baseDir: import.meta.dirname,
+  commands: {
+    pathed: { path: './commands/a.js' },
+    loaded: { load: () => import('./commands/a.js') },
+  },
+};\n`;
+
+      await withSchema(source, (dir) => {
+        const { commands } = readAppCommands(discoverApp(dir));
+        const list = commands?.kind === 'inline' ? commands.commands : [];
+
+        expect(at(list, 'pathed').loaded).toBeUndefined();
+        expect(at(list, 'loaded').loaded).toBe(true);
       });
     });
 

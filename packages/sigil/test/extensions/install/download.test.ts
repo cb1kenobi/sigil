@@ -116,6 +116,7 @@ describe('redactUrl()', () => {
   it.each([
     ['ssh://SECRET:P\\W@example.com/r', 'ssh://…@example.com/r'],
     ['foo://us\\er:SECRET@example.com/r', 'foo://…@example.com/r'],
+    ['c://SECRET\\x:pw@example.com/r', 'c://…@example.com/r'],
   ])('should hide the userinfo of %s, a backslash in it included', (url, shown) => {
     expect(decodeURIComponent(new URL(url).username + new URL(url).password)).toContain('SECRET');
     expect(hasCredentials(url)).toBe(true);
@@ -180,6 +181,9 @@ describe('redactUrl()', () => {
     ['a run of non-special schemes with no @', (n: number) => 'ssh://a\\'.repeat(n * 5)],
     ['a run of words led by digits', (n: number) => 'a1'.repeat(n * 3)],
     ['a long run of spaces inside', (n: number) => `x${' '.repeat(n * 5)}x`],
+    // a space after each lets every one start a match, and the userinfo stops at it
+    ['a run of slashless schemes, each followed by a space', (n: number) => 'ws: '.repeat(n * 3)],
+    ['a run of https: with a space after each', (n: number) => 'https: '.repeat(n * 2)],
     ['a long run of controls inside', (n: number) => `x${'\u0001'.repeat(n * 5)}x`],
     ['a long run of spaces at the start', (n: number) => `${' '.repeat(n * 5)}x`],
     ['a long run of spaces at the end', (n: number) => `x${' '.repeat(n * 5)}`],
@@ -258,6 +262,12 @@ describe('redactUrl()', () => {
     const line = `${'x '.repeat(200_000)}https:user:pw@example.com/a`;
 
     expect(redactUrl(line)).toBe(`${'x '.repeat(200_000)}https:…@example.com/a`);
+  });
+
+  it('should not run the userinfo of a scheme with no slash across a space', () => {
+    expect(redactUrl('use https: or mail a@b')).toBe('use https: or mail a@b');
+    // a slash still anchors it, as it did before
+    expect(redactUrl('https://a b@example.com/x')).toBe('https://…@example.com/x');
   });
 
   it('should take the userinfo to its last @, as the URL parser does', () => {
@@ -503,6 +513,94 @@ describe('timedFetch()', () => {
     await expect(
       timedFetch('https://example.com/a', { redirect: 'error', timeout: 1000 })
     ).rejects.toThrow('fetch failed');
+  });
+});
+
+describe('timedFetch() with a bearer', () => {
+  const redirectTo = (location: string, status = 302): Response =>
+    answer('', { headers: { location }, status });
+
+  it('should ask for the token of every address, and send it as the one header of that request', async () => {
+    const seen: [string, unknown, unknown][] = [];
+
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      seen.push([url, init.redirect, new Headers(init.headers).get('authorization')]);
+
+      return url === 'https://a.test/x' ? redirectTo('https://b.test/y') : answer('ok');
+    });
+
+    const asked: string[] = [];
+
+    await timedFetch('https://a.test/x', {
+      bearer: (url) => {
+        asked.push(url);
+
+        return new URL(url).host === 'a.test' ? 'token-a' : undefined;
+      },
+      headers: { accept: 'x' },
+      redirect: 'follow',
+      timeout: 1000,
+    });
+
+    expect(asked).toEqual(['https://a.test/x', 'https://b.test/y']);
+    // followed here, a hop at a time, so no hop can carry what the one before it had
+    expect(seen).toEqual([
+      ['https://a.test/x', 'manual', 'Bearer token-a'],
+      ['https://b.test/y', 'manual', null],
+    ]);
+  });
+
+  it('should send the token to the first address only when the policy is error', async () => {
+    const fetch = vi.fn(async () => answer('ok'));
+
+    vi.stubGlobal('fetch', fetch);
+    await timedFetch('https://a.test/x', {
+      bearer: () => 'token-a',
+      redirect: 'error',
+      timeout: 1000,
+    });
+
+    const init = (fetch.mock.calls[0] as unknown as [string, RequestInit])[1];
+
+    expect(init.redirect).toBe('error');
+    expect(new Headers(init.headers).get('authorization')).toBe('Bearer token-a');
+  });
+
+  it('should refuse a redirect to http, to credentials and to a loop, and print none of the query', async () => {
+    for (const [location, why] of [
+      ['http://b.test/y?sig=hunter2', /redirected to http:\/\/b\.test\/y\?…, which is not https/],
+      ['https://u:hunter2@b.test/y', /an address with credentials in it/],
+    ] as const) {
+      vi.stubGlobal('fetch', async () => redirectTo(location));
+
+      const failure = await timedFetch('https://a.test/x', {
+        bearer: () => 'token-a',
+        redirect: 'follow',
+        timeout: 1000,
+      }).catch((error: Error) => error);
+
+      expect((failure as Error).message).toMatch(why);
+      expect((failure as Error).message).not.toMatch(/hunter2|token-a/);
+    }
+
+    let hops = 0;
+
+    vi.stubGlobal('fetch', async () => redirectTo(`https://a.test/${hops++}`));
+    await expect(
+      timedFetch('https://a.test/x', { bearer: () => 'token-a', redirect: 'follow', timeout: 1000 })
+    ).rejects.toThrow(/redirected more than 20 times/);
+  });
+
+  it('should return a redirect that names no address as it is', async () => {
+    vi.stubGlobal('fetch', async () => answer('', { status: 302 }));
+
+    const response = await timedFetch('https://a.test/x', {
+      bearer: () => 'token-a',
+      redirect: 'follow',
+      timeout: 1000,
+    });
+
+    expect(response.status).toBe(302);
   });
 });
 
