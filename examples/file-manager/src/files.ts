@@ -329,7 +329,7 @@ export function isWithin(child: string, parent: string): boolean {
   const fold = process.platform === 'win32' || process.platform === 'darwin';
   const a = fold ? child.toLowerCase() : child;
   const b = fold ? parent.toLowerCase() : parent;
-  return a === b || isInside(b, a);
+  return resolve(a) === resolve(b) || isInside(b, a);
 }
 
 /**

@@ -314,8 +314,9 @@ export function categoryOf(name: string): Category {
 
 /**
  * Whether `child` is `parent` or somewhere under it, read off the paths alone.
- * Both are paths the scan built, so they are spelled alike and case is not set
- * aside. The question is `isInside()`'s from `@ttylabs/sigil/paths`, which counts a
+ * Both are paths the scan built, so they are spelled alike and this sets no case
+ * aside of its own (on Windows `isInside()` already compares the way that file
+ * system does, so a descendant is found whatever its case). The question is `isInside()`'s from `@ttylabs/sigil/paths`, which counts a
  * directory as outside itself; this counts it as inside.
  *
  * @param child - The path that may be inside.
@@ -323,7 +324,7 @@ export function categoryOf(name: string): Category {
  * @returns Whether it is.
  */
 export function isWithin(child: string, parent: string): boolean {
-  return child === parent || isInside(parent, child);
+  return resolve(child) === resolve(parent) || isInside(parent, child);
 }
 
 /**

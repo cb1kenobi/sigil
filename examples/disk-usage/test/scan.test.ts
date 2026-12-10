@@ -66,6 +66,7 @@ describe('isWithin()', () => {
     const base = join(sep, 'work');
     expect(isWithin(base, base)).toBe(true);
     expect(isWithin(join(base, 'a', 'b'), base)).toBe(true);
+    expect(isWithin(`${base}${sep}`, base)).toBe(true);
     // a name that starts with two dots is a name, not the way up
     expect(isWithin(join(base, '..a'), base)).toBe(true);
     // a sibling whose name starts with the directory's is not under it

@@ -13,7 +13,7 @@ import {
 } from '../src/files.ts';
 import { ignoresCase, removeTempDirs, tempDir, write } from './fixture.ts';
 import { existsSync, linkSync, readdirSync, readFileSync, symlinkSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -111,6 +111,8 @@ describe('inside', () => {
     const root = tempDir();
     expect(isWithin(root, root)).toBe(true);
     expect(isWithin(join(root, 'a', 'b'), root)).toBe(true);
+    // the same directory spelled with a trailing separator is the same directory
+    expect(isWithin(`${root}${sep}`, root)).toBe(true);
     expect(isWithin(root, join(root, 'a'))).toBe(false);
     // a sibling whose name starts with the directory's is not inside it
     expect(isWithin(`${root}-other`, root)).toBe(false);

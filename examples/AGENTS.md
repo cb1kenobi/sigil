@@ -470,11 +470,11 @@ the `ui` tag run by plain `node`.
   (SIG-1040).** An example is code people copy, and a copy of the answer is a copy
   of the rule SIG-1008 made one definition. `isInside(dir, target)` in
   `@ttylabs/sigil/paths` is _strictly_ inside, directory first, with no case
-  folding; the file manager's and the disk usage's own question is the other way
+  folding of its own (Windows' `relative()` ignores case, macOS's does not); the file manager's and the disk usage's own question is the other way
   round and counts a directory as inside itself, so each keeps a function named
   `isWithin(child, parent)` rather than `isInside` -- the same name with the
   arguments swapped and the equal case flipped is the one thing a reader would
-  take for a bug -- and its body is `a === b || isInside(b, a)`. The file
+  take for a bug -- and its body is `resolve(a) === resolve(b) || isInside(b, a)`, so a trailing separator is still the same directory. The file
   manager folds case first, on Windows and macOS, which the published helper does
   not on POSIX and which is that example's own decision about its volumes. The
   editor's `shownPath()` used the question inline and asks `isInside()` directly,
