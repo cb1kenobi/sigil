@@ -369,14 +369,17 @@ whatever `SIGIL_LOCALE` said, and the `locales` on its schema were dropped by
   mounts it each of the three ways and spawns the host with `SIGIL_LOCALE` set, also for a
   host that ships no catalog of its own; `test/extensions/locale.test.ts` holds the
   module's half, with a second copy under `vi.resetModules()`.
-- **Not covered, and decided so rather than left (SIG-1048).** Each of the four needs a way
-  into the extension's copy of the runtime that the one call does not give, and a second
-  way in is the mechanism the first bullet refuses.
+- **Not covered, and decided so rather than left (SIG-1048).** Three of the four need a way
+  into the extension's copy of the runtime that the one call does not give, and a second way
+  in is the mechanism the first bullet refuses; the fourth is the extension's to do.
   - An extension whose `run()` calls its own copy's `main()` has nothing in flight there to
-    put the host's locale back, so what it loads is the environment's. That is the host's too,
-    unless the host got its locale from `main({ locale })`, which is the one place it would
-    not reach. The extension could keep the context it was called with and pass it to
-    its `main()` as `locale`, which is a line in the extension and none in the host.
+    put the host's locale back, so what it loads is the environment's, plus that schema's
+    `defaultLocale`. That is the host's locale only where the host got it from the same
+    environment: not where it came from `main({ locale })`, `setLocale()` or the host's own
+    `defaultLocale`. A **hand-written** extension that exports a function could keep the
+    `context.locale` it was called with and pass it to its `main()` as `locale`. A **built**
+    one cannot: `sigil build` calls the app's schema function with no argument, so the
+    context never reaches the app's code, and that stays a limit.
   - A nested `main()` of the **host**: `saveLocale()` puts the host's copy back and cannot
     reach the extension's, which stays on what the nested call loaded until the next load.
     Putting it back means the host holding a handle on every mounted copy and calling into

@@ -247,7 +247,7 @@ const SHARED_DE = 'Servus, you!\nHallo vom Host\n2 files changed\n';
  * are in their own catalog's when the range is not satisfied.
  */
 describe('a mounted extension that shares its host’s runtime', () => {
-  /** The extension's directory, built, with no `node_modules` left in it. */
+  /** The extension's directory, built, copied without any `node_modules`. */
   let extension: string;
 
   /** The host, run from source over `EXT_DIR`, which reports whether the runtimes are one. */
@@ -281,8 +281,12 @@ describe('a mounted extension that shares its host’s runtime', () => {
     expect(existsSync(join(extension, 'dist', 'extension.shared.mjs'))).toBe(true);
 
     // the build needed a runtime to build against; the extension that is mounted must not
-    // have one beside it, or a shared `@ttylabs/sigil` could be the extension's own
-    rmSync(join(extension, 'node_modules'), { force: true, recursive: true });
+    // have one beside it, or a shared `@ttylabs/sigil` could be the extension's own. A copy
+    // leaves every `node_modules` behind, which is why it is a copy and not a removal: the
+    // one in the built directory is a junction to the workspace's own package
+    const bare = tempDir('sigil-ext-shared-lang-built-');
+    copyFixture(extension, bare);
+    extension = bare;
 
     app = linkedFixture(resolve(here, 'fixtures', 'extension-lang-host'), 'sigil-ext-shared-host-');
     writeFileSync(
