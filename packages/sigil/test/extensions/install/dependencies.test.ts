@@ -11,6 +11,7 @@ import {
 import type { OutputStream } from '../../../src/terminal/index.js';
 import { runCommand } from '../../../src/testing/command.js';
 import { whichSync } from '../../../src/which.js';
+import { bunPty } from '../../bun-pty.js';
 import { writeExecutable } from '../../executable.js';
 import { tempDir } from '../../temp.js';
 import { readRecords, sigilPkg, tgz, type Member } from './helpers.js';
@@ -22,10 +23,12 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { basename, delimiter, join } from 'node:path';
+import { createServer, type Server, type Socket } from 'node:net';
+import { basename, delimiter, dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -70,6 +73,11 @@ appendFileSync(env.STUB_LOG, JSON.stringify({
   modules: existsSync('node_modules') ? require('node:fs').readdirSync('node_modules').sort() : null,
   registry: Object.fromEntries(Object.entries(env).filter(([key]) => /^(npm|pnpm|bun)_config_registry$/i.test(key))),
 }) + '\\n');
+if (env.STUB_TTY) {
+  let result = 'opened';
+  try { require('node:fs').closeSync(require('node:fs').openSync('/dev/tty', 'r+')); } catch (error) { result = error.code; }
+  writeFileSync(env.STUB_TTY, result);
+}
 if (process.argv[2] === '--version') { process.stdout.write((env.STUB_VERSION ?? '1.22.22') + '\\n'); process.exit(0); }
 if (process.argv[2] === 'config') { if (env.STUB_CONFIG === 'fail') process.exit(2); process.stdout.write((env.STUB_CONFIG ?? 'undefined') + '\\n'); process.exit(0); }
 if (env.STUB_IGNORE_TERM) process.on('SIGTERM', () => {});
@@ -2254,6 +2262,222 @@ describe('the real bun', () => {
       // the packages are in the store, and the top level is links to it
       expect(existsSync(join(app, 'node_modules', '.bun'))).toBe(true);
       expect(installScripts(app)).toEqual(['@sc/left@1.2.3', 'right@2.0.0']);
+    },
+    60_000
+  );
+
+  /** Every process there is: its pid, its parent's, and what it was started as. */
+  function processes(): Promise<{ command: string; pid: number; ppid: number }[]> {
+    // `ps` has no path for a program and a command line is as good; Windows has no `ps`
+    // and `tasklist` has no parent, so PowerShell is asked, by its full path since `PATH`
+    // is a test's own
+    const windows = process.platform === 'win32';
+    const [program, args] = windows
+      ? [
+          join(
+            process.env.SystemRoot ?? process.env.SYSTEMROOT ?? 'C:\\Windows',
+            'System32',
+            'WindowsPowerShell',
+            'v1.0',
+            'powershell.exe'
+          ),
+          [
+            '-NoProfile',
+            '-NonInteractive',
+            '-Command',
+            '$ProgressPreference = "SilentlyContinue"; Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $($_.ExecutablePath)" }',
+          ],
+        ]
+      : [PS ?? 'ps', ['-axo', 'pid=,ppid=,command=']];
+
+    return new Promise((done, fail) => {
+      let out = '';
+      const child = spawn(program!, args, { stdio: ['ignore', 'pipe', 'inherit'] });
+
+      child.stdout.on('data', (chunk: Buffer) => void (out += chunk.toString()));
+      child.on('error', fail);
+      child.on('close', () =>
+        done(
+          out
+            .split(/\r?\n/)
+            .map((line) => /^\s*(\d+)\s+(\d+)\s*(.*)$/.exec(line))
+            .filter((found) => found !== null)
+            .map((found) => ({ command: found[3]!, pid: Number(found[1]), ppid: Number(found[2]) }))
+        )
+      );
+    });
+  }
+
+  // on CI a missing bun or git fails rather than skips, as `bunPty()` does for the pty tests
+  // (SIG-865): a gate that only skips is how this went quiet before
+  const realGit = whichSync('git');
+
+  it.skipIf((bun === undefined || realGit === undefined) && process.env.CI === undefined)(
+    'should stop a real bun that takes too long, and the git it started, and say so',
+    async () => {
+      // a real manager, a program of its own that is started with no shell: on Windows that
+      // is `taskkill /T /F` against something that is not a stand-in (SIG-1071). Its
+      // dependency is a git repository on a server that accepts the connection and never
+      // answers, so bun starts `git clone` and waits on it for ever, which is a tree of
+      // three real programs. It is a copy of bun in the box, so that a path says which
+      // process is this test's and no other bun on the machine is looked at
+      expect(bun, 'no bun on PATH').toBeDefined();
+      expect(realGit, 'no git on PATH').toBeDefined();
+
+      const bin = join(box, 'bin-bun');
+      const exe = join(bin, process.platform === 'win32' ? 'bun.exe' : 'bun');
+      const sockets = new Set<Socket>();
+      let tree: Promise<{ command: string; pid: number }[]> | undefined;
+      const server: Server = createServer((socket) => {
+        sockets.add(socket);
+        socket.on('error', () => undefined);
+        socket.once('data', () => {
+          // the request is there, so bun and git are running: read the tree now, which is
+          // when it is known to exist, and not after the timeout has ended it
+          tree ??= processes().then((all) => {
+            // spelled as it was started, or as the system spells it (Windows has a short
+            // form for a temporary directory and macOS `/private` in front of one)
+            const spellings = [exe, realpathSync.native(exe)].map((path) => path.toLowerCase());
+            const top = all.find((one) =>
+              spellings.some((path) => one.command.toLowerCase().startsWith(path))
+            );
+            const found = top === undefined ? [] : [top];
+
+            for (let at = 0; at < found.length; at++) {
+              found.push(...all.filter((one) => one.ppid === found[at]!.pid));
+            }
+
+            return found.map(({ command, pid }) => ({ command, pid }));
+          });
+          // awaited after the install, which is later than a failure here would be reported
+          tree.catch(() => undefined);
+        });
+      });
+
+      mkdirSync(bin);
+      copyFileSync(bun!, exe, constants.COPYFILE_FICLONE);
+      await new Promise<void>((listening) => server.listen(0, '127.0.0.1', listening));
+
+      try {
+        const { port } = server.address() as { port: number };
+        let git = dirname(realGit!);
+
+        if (process.platform !== 'win32') {
+          // git's own directory may hold an npm or a pnpm, which are asked for first, so
+          // what is on `PATH` is a launcher in a directory of this test's own. Windows' is
+          // `Git\cmd`, which holds git and nothing else
+          git = join(box, 'bin-git');
+          mkdirSync(git);
+          writeExecutable(join(git, 'git'), `#!/bin/sh\nexec "${realGit}" "$@"\n`);
+        }
+
+        // bun and the git it runs, and nothing else: a `PATH` of the real one would find npm
+        onPath(bin, git);
+        vi.stubEnv('BUN_INSTALL_CACHE_DIR', join(box, 'bun-cache'));
+        vi.stubEnv('XDG_CACHE_HOME', join(box, 'xdg-cache'));
+        const manifest = { dependencies: { left: `git+http://127.0.0.1:${port}/left.git` } };
+
+        mkdirSync(join(box, 'slow'));
+        writeFileSync(join(box, 'slow', 'package.json'), JSON.stringify(manifest));
+
+        // a Windows runner starts bun, then git, then reads the process table with
+        // PowerShell, and the tree has to be read before the stop
+        const timeout = process.platform === 'win32' ? 30_000 : 8000;
+        const started = Date.now();
+
+        await expect(installDependencies(join(box, 'slow'), manifest, { timeout })).rejects.toThrow(
+          new RegExp(
+            `^bun took longer than ${timeout / 1000} seconds to install the package's dependencies and was stopped\\.(?!.*did not end)`,
+            's'
+          )
+        );
+        expect(Date.now() - started).toBeLessThan(timeout + 8000);
+
+        // it was a real tree: bun, and git under it, which are what was ended
+        expect(tree, 'git was never asked for the repository').toBeDefined();
+
+        const found = await tree!;
+        const said = found.map((one) => `${one.pid} ${one.command}`).join('\n');
+
+        expect(found[0]?.pid, `bun was not in the process table: ${said}`).toBeDefined();
+        expect(
+          found.slice(1).some((one) => /git/i.test(one.command)),
+          `git was not under bun when the request came:\n${said}`
+        ).toBe(true);
+
+        for (const one of found) {
+          await expectGone(
+            one.pid,
+            `${one === found[0] ? 'bun' : 'a process bun started'}: ${one.command}`
+          );
+        }
+      } finally {
+        for (const socket of sockets) {
+          socket.destroy();
+        }
+
+        server.close();
+      }
+    },
+    90_000
+  );
+});
+
+describe('a package manager started the way the installer starts one', () => {
+  // Bun's `terminal` is the pty, because nothing in node opens one (see `bun-pty.ts`)
+  const { available, bun, skip } = bunPty(whichSync('bun'));
+
+  it.skipIf(skip)(
+    'should have no controlling terminal, though the process that installs has one',
+    async () => {
+      // a git dependency's `ssh` reads a passphrase through `/dev/tty`, so what a manager
+      // can ask of the terminal is what such a key can ask (SIG-1063, measured on macOS;
+      // this is the same read on every platform with a pty, which is Linux's CI too). The
+      // host runs on a pty as its own session's terminal and says it can open `/dev/tty`,
+      // which is what makes the manager's answer mean something
+      expect(available, 'no bun here, so a pty cannot be opened').toBe(true);
+
+      const out = join(box, 'tty');
+      const outside = join(box, 'host-tty');
+      const script = join(box, 'host.mjs');
+      const harness = join(box, 'pty.mjs');
+      const built = pathToFileURL(
+        join(import.meta.dirname, '..', '..', '..', 'dist', 'extensions', 'install.mjs')
+      ).href;
+
+      writeFileSync(
+        script,
+        `import { closeSync, openSync, writeFileSync } from 'node:fs';
+let own = 'opened';
+try { closeSync(openSync('/dev/tty', 'r+')); } catch (error) { own = error.code; }
+writeFileSync(${JSON.stringify(outside)}, own);
+import { installExtension } from ${JSON.stringify(built)};
+await installExtension(${JSON.stringify(pack())}, { dir: ${JSON.stringify(dir)} });
+`
+      );
+      writeFileSync(
+        harness,
+        `const child = Bun.spawn([process.argv[2], process.argv[3]], {
+  cwd: process.argv[4],
+  terminal: { cols: 80, rows: 24, data() {} },
+});
+const code = await child.exited;
+child.terminal.close();
+process.exit(code);
+`
+      );
+      onPath(manager('npm', { STUB_TTY: out }));
+
+      const ended = spawnSync(bun!, [harness, process.execPath, script, box], {
+        encoding: 'utf-8',
+        env: process.env,
+        timeout: 50_000,
+      });
+
+      expect(ended.status, `${ended.stdout}${ended.stderr}`).toBe(0);
+      expect(readFileSync(outside, 'utf-8'), 'the host opens /dev/tty').toBe('opened');
+      // no controlling terminal, so ssh cannot ask for a passphrase
+      expect(readFileSync(out, 'utf-8'), 'the manager opens /dev/tty').toBe('ENXIO');
     },
     60_000
   );
