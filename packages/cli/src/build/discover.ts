@@ -95,7 +95,7 @@ import {
   readPackage,
 } from '@ttylabs/sigil/internal/routes';
 import { readFileSync, statSync } from 'node:fs';
-import nodePath, { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import type { Expression, ObjectExpression, SpreadElement } from 'oxc-parser';
 
 /**
@@ -409,51 +409,6 @@ export function isFile(path: string): boolean {
 }
 
 /**
- * Whether a path lies strictly inside a directory, by path arithmetic alone.
- *
- * The one definition of a question four places were asking. `undo()` and
- * `isAppsOwn()` had each written it out, and `sigil package`'s runtime cache and
- * `sigil add`'s registry paths needed it a third and fourth time -- for input
- * that came from somebody else's data, where a `..` is how a write lands
- * outside the directory it was meant for.
- *
- * **Strictly** inside: the directory is not inside itself, because every caller
- * is asking about a file or a subdirectory below it. `holds()` in
- * `commands/_inspect.ts` is the one caller that wants the path itself counted
- * too, and it says so beside this rather than with a path rule of its own.
- *
- * Asked of `relative()` rather than of a string prefix, for the reasons SIG-246
- * found in the copy of this that the clean guard used to carry. A prefix needs a
- * separator appended, so that `dist-old` is not read as inside `dist`, and the
- * root is the one directory `resolve()` already ends in one -- every caller had
- * to remember that, and the clean guard did not. A prefix is also
- * case-sensitive where Windows is not, so `c:\users\me\app\x` was outside
- * `C:\Users\me\app`; `win32.relative()` compares the way that filesystem
- * does. What `relative()` answers is the way down from `dir` to `target`, and
- * `target` is inside when that is not empty (the directory itself), does not
- * climb (`..` as a whole segment, so a child called `..foo` is a child), and
- * is not absolute (another drive). This is one copy of that question instead of
- * two that agree today.
- *
- * Lexical rather than through `realpath`, for the reason `undo()` records: a
- * symlink somebody put inside the directory is a layout they chose, and what
- * this guards against is a path that *says* it goes elsewhere.
- *
- * The path module is a parameter so both platforms' semantics can be asked on
- * one machine; everything that is not a test takes the host's.
- *
- * @param dir - The directory.
- * @param target - The path, relative to the working directory or absolute.
- * @param path - The path semantics to ask with.
- * @returns Whether `target` resolves to something under `dir`.
- */
-export function isInside(dir: string, target: string, path: typeof nodePath = nodePath): boolean {
-  const rel = path.relative(path.resolve(dir), path.resolve(target));
-
-  return rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
-}
-
-/**
  * Where the kernel would put a write to `path`, as `physicalPath()` in
  * `@ttylabs/sigil/config` answers it -- every symlink on the way followed, a
  * `..` after one read the way the kernel reads it, for a path that need not
@@ -468,7 +423,7 @@ export function isInside(dir: string, target: string, path: typeof nodePath = no
  * the guards ask is whether a path lands on a file the build reads, every one of
  * which exists, so a link that points at nothing cannot point at one.
  *
- * `isInside()` is lexical on purpose (see `undo()`), and this is the one place
+ * `isInside()` (in `@ttylabs/sigil/paths`) is lexical on purpose (see `undo()`), and this is the one place
  * the build asks the file system instead: the clean guard and the bundle's own
  * write guard, both of which are about what is on disk at the end of a path.
  *

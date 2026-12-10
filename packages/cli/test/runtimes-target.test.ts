@@ -32,7 +32,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const box = tempDir('sigil-target-');
 
-vi.mock('@ttylabs/sigil/paths', () => ({
+vi.mock('@ttylabs/sigil/paths', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@ttylabs/sigil/paths')>()),
   cache: (...paths: string[]) => join(box, 'cache', ...paths),
 }));
 

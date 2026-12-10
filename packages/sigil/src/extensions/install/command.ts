@@ -7,6 +7,7 @@ import { writeOut } from '../../output.js';
 import type { Command } from '../../types.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import type { ExtensionRecord } from '../record.js';
+import { redactUrl } from './download.js';
 import type { InstalledExtension } from './types.js';
 
 /** What `list` answers for each extension, and what `--json` says. */
@@ -79,6 +80,10 @@ export function extensionsCommand(options: { dir: string }): Command {
             process.stderr.write(
               'warning: nothing verified this download. Pass --integrity sha512-<base64> to check it against a digest you trust.\n'
             );
+          }
+
+          for (const warning of installed.warnings ?? []) {
+            process.stderr.write(`warning: ${warning}\n`);
           }
 
           writeOut(`${announce(installed)}\n`);
@@ -184,7 +189,9 @@ function where({ source }: ExtensionRecord): string {
     case 'npm':
       return `npm ${source.spec}`;
     case 'url':
-      return `${source.url}${source.integrity ? '' : ' (unverified)'}`;
+      // redacted again here: a record is a file somebody may have written, or
+      // an older installer did, with a token in it
+      return `${redactUrl(source.url)}${source.integrity ? '' : ' (unverified)'}`;
     case 'file':
       return source.path;
     case 'link':

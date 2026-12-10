@@ -57,8 +57,35 @@ describe('maxSatisfying()', () => {
     ['^1.0.0 || ^2.0.0', '2.1.0'],
     ['0.0.3 || 1.2.3', '1.2.3'],
     ['~>1.2.3', '1.2.4'],
+    ['v1.2.3', '1.2.3'],
+    ['=v1.2.3', '1.2.3'],
+    ['^v1.2.3', '1.9.9'],
+    ['>=v1.2 <v2', '1.9.9'],
   ])('should pick for %j the version %s', (range, expected) => {
     expect(maxSatisfying(ALL, range), range).toBe(expected);
+  });
+
+  it.each(['>*', '> *', '<*', '>x', '<x', '>*.*.*', '>*  || <*'])(
+    'should match nothing for %j, which is a bound past everything',
+    (range) => {
+      expect(isRange(range), range).toBe(true);
+      expect(maxSatisfying(ALL, range), range).toBeUndefined();
+    }
+  );
+
+  it.each(['>=*', '<=*', '^*', '~*', '=*'])('should match anything for %j', (range) => {
+    expect(maxSatisfying(ALL, range), range).toBe('2.1.0');
+  });
+
+  it('should keep a 0.0.0 pre-release out of a bound that matches nothing, even beside one that wrote it', () => {
+    const zeros = ['0.0.0-0', '0.0.0-alpha', '0.0.0'];
+
+    expect(maxSatisfying(zeros, '>* 0.0.0-alpha')).toBeUndefined();
+    expect(maxSatisfying(zeros, '<* 0.0.0-0')).toBeUndefined();
+  });
+
+  it('should let a bound that matches nothing sit beside one that does', () => {
+    expect(maxSatisfying(ALL, '>* || 1.2.3')).toBe('1.2.3');
   });
 
   it('should leave a pre-release alone unless the range wrote one on the same version', () => {

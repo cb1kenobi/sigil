@@ -65,6 +65,7 @@ import { appRuns } from './_inspect.ts';
 import { command, type AnyCommand } from '@ttylabs/sigil';
 import { CLIError, errorMessage, escapeControls } from '@ttylabs/sigil/error-handler';
 import { writeOut } from '@ttylabs/sigil/output';
+import { isInside } from '@ttylabs/sigil/paths';
 import { commandSurface, inputSchemasJson } from '@ttylabs/sigil/reference';
 import { readFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -192,10 +193,16 @@ function said(kind: Change['kind'], refresh: string): string {
  * @param dest - Where the skill was written.
  */
 function warnUnpublished(manifest: string, root: string, dest: string): void {
-  const rel = relative(root, dest).split(sep).join('/');
-  if (rel.startsWith('..') || isAbsolute(rel)) {
+  // a destination outside the app is the author's to place; `isInside()` reads a
+  // child called `..skills` as a child, which a `startsWith('..')` did not. The
+  // app root is not inside itself and is still the app: a skill written there
+  // is `SKILL.md` at the top of the package, which is the path `files` has to
+  // name -- the message used to print an empty one
+  const atRoot = relative(root, dest) === '';
+  if (!atRoot && !isInside(root, dest)) {
     return;
   }
+  const rel = atRoot ? 'SKILL.md' : relative(root, dest).split(sep).join('/');
 
   let files: unknown;
   try {
