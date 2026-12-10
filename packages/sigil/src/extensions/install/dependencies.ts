@@ -11,6 +11,7 @@ import type { OutputStream } from '../../terminal/index.js';
 import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import { which } from '../../which.js';
+import { redactGitUrl } from './download.js';
 import type { Manifest } from './package.js';
 import { registryFor } from './registry.js';
 import type { ChildProcess } from 'node:child_process';
@@ -33,10 +34,20 @@ interface Manager {
   /** What it is asked, which is the same things in each one's own spelling. */
   readonly args: readonly string[];
   /**
-   * What lets the install scripts run once `--ignore-scripts` is taken away, for a manager
-   * that does not run them by default. pnpm refuses an install that ignored a build.
+   * What lets the install scripts run once `--ignore-scripts` is taken away: what a manager
+   * needs that does not run them by default (pnpm refuses an install that ignored a build),
+   * and what overrides a setting of the user's that says not to (SIG-1059).
    */
   readonly allow?: readonly string[];
+  /** Files the second install is given, for a manager whose override is a file. */
+  readonly allowFiles?: Readonly<Record<string, string>>;
+  /** What the second install's environment says instead of the user's. */
+  readonly allowEnv?: Readonly<Record<string, string>>;
+  /**
+   * What it is asked to say whether the user's own configuration turns scripts off, for a
+   * manager with no override to give: the answer is `true` when it does.
+   */
+  readonly asksScripts?: readonly string[];
 }
 
 /**
@@ -80,16 +91,28 @@ const MANAGERS: readonly Manager[] = [
       '--ignore-pnpmfile',
       '--config.manage-package-manager-versions=false',
     ],
-    // pnpm 10 and later builds nothing it was not told to, and fails the install over it
-    allow: ['--config.dangerously-allow-all-builds=true'],
+    allow: [
+      // pnpm 10 and later builds nothing it was not told to, and fails the install over it
+      '--config.dangerously-allow-all-builds=true',
+      // and a user's own `ignoreScripts` -- pnpm 12 reads it from `config.yaml` and from
+      // `pnpm_config_ignore_scripts`, and not from `.npmrc` -- is beaten by the command line
+      '--config.ignore-scripts=false',
+    ],
     name: 'pnpm',
   },
   {
+    // the project's `bunfig.toml` beats the user's `bunfig.toml` and `.npmrc`, and the
+    // environment beats the project's; there is no flag that turns scripts back on
+    allowEnv: { npm_config_ignore_scripts: 'false' },
+    allowFiles: { 'bunfig.toml': '[install]\nignoreScripts = false\n' },
     args: ['install', '--production', '--omit=peer', '--ignore-scripts', '--no-save'],
     name: 'bun',
   },
   {
+    // Yarn 1 reads `ignore-scripts` from `.yarnrc` and `.npmrc` and the environment and was
+    // not run here: no override is known, so what is asked is whether it is set
     args: ['install', '--production', '--ignore-scripts', '--no-lockfile', '--non-interactive'],
+    asksScripts: ['config', 'get', 'ignore-scripts'],
     name: 'yarn',
   },
 ];
@@ -122,6 +145,20 @@ const NAMED = 8;
 
 /** The most packages looked at for an install script, so a pathological tree ends. */
 const SCANNED_MAX = 20_000;
+
+/** How many `node_modules` below one another the scan goes. */
+const DEPTH_MAX = 12;
+
+/**
+ * A dependency that is not a version of a published package: a git repository, in any of
+ * the spellings a manager reads, or an address. A manager runs a git dependency's
+ * `prepare` -- after installing its `devDependencies`, whose scripts run too -- and a
+ * host's archive of a repository (`https://github.com/.../tarball/...`) is a URL that may be
+ * one, which the address does not say. A `file:` spec is not here: a directory is refused as a link, and a tarball is
+ * unpacked and not prepared.
+ */
+const REMOTE_SPEC =
+  /^(?:git(?:\+[a-z]+)?:|ssh:|github:|gitlab:|bitbucket:|gist:|sourcehut:|https?:|[^\s@/]+@[^\s/:]+:|[A-Za-z0-9_-][\w.-]*\/[\w.-]+(?:#.*)?$)/iu;
 
 /** A package name as a directory under `node_modules`, scoped or not, and never a path. */
 const DEPENDENCY_NAME = /^(?:@[^/\\]+\/)?[^/\\.][^/\\]*$/;
@@ -199,46 +236,70 @@ export async function installDependencies(
       await assertClassicYarn(manager, dir, timeout, progress);
     }
 
-    await run(
-      manager,
-      manager.args,
-      dir,
-      timeout,
-      "install the package's dependencies",
-      progress,
-      registry
-    );
+    await run(manager, manager.args, dir, timeout, "install the package's dependencies", progress, {
+      registry,
+    });
     verify(dir, names, manager.name);
 
-    const found = scan(dir);
+    const { found, incomplete, remote } = scan(dir, options.scanLimits);
+    const named = [...found.keys()].sort();
 
     if (options.allowScripts !== true) {
-      return warn([...found.keys()].sort());
+      return warn(named, incomplete);
     }
 
-    if (found.size === 0) {
+    // nothing is known to run, and nothing is unknown: the second install would be a copy
+    // of the first
+    if (found.size === 0 && incomplete === undefined) {
       return [];
+    }
+
+    // a git dependency's `prepare` runs whether or not anything else declares a script, and
+    // is not one the scan can name: it is in the checkout, which is not installed yet
+    if (remote.length > 0) {
+      throw refuseRemote(remote);
+    }
+
+    // a manager with no override to give is asked whether the user's setting stands in the way
+    if (manager.asksScripts !== undefined) {
+      // a manager that cannot say is the install as it was: no override was claimed
+      const said = await run(
+        manager,
+        manager.asksScripts,
+        dir,
+        Math.min(timeout, 60_000),
+        'report whether it runs scripts',
+        progress
+      ).catch(() => '');
+
+      if (/^\s*true\s*$/mu.test(said)) {
+        return [noOverride(manager.name, named, incomplete)];
+      }
     }
 
     // named before it runs: the line is the user's one chance to see what they opted into,
     // and a spinner that went on drawing would write over it
     progress?.pause();
-    options.onScripts?.([...found.keys()].sort());
+    options.onScripts?.(named, incomplete);
     removeAddedModules(dir, shipped);
     progress?.begin("Running the dependencies' install scripts");
 
     const trusted = [...found.values()].filter((name): name is string => name !== undefined);
 
-    await withDependenciesOnly(dir, manager.name === 'bun' ? trusted : [], () =>
-      run(
-        manager,
-        [...manager.args.filter((arg) => arg !== '--ignore-scripts'), ...(manager.allow ?? [])],
-        dir,
-        timeout,
-        "run the dependencies' install scripts",
-        progress,
-        registry
-      )
+    await withDependenciesOnly(
+      dir,
+      manager.name === 'bun' ? trusted : [],
+      Object.keys(manager.allowFiles ?? {}),
+      () =>
+        run(
+          manager,
+          [...manager.args.filter((arg) => arg !== '--ignore-scripts'), ...(manager.allow ?? [])],
+          dir,
+          timeout,
+          "run the dependencies' install scripts",
+          progress,
+          { env: manager.allowEnv, files: manager.allowFiles, registry }
+        )
     );
     // a script can leave anything behind, links included
     verify(dir, names, manager.name);
@@ -311,8 +372,14 @@ export interface DependencyOptions {
   readonly registry?: string | undefined;
   /** Run the dependencies' install scripts, which are otherwise never run. */
   readonly allowScripts?: boolean;
-  /** Told, once, which packages' scripts are about to run, before any of them does. */
-  readonly onScripts?: (packages: readonly string[]) => void;
+  /**
+   * Told, once, which packages' scripts are about to run, before any of them does. The
+   * second argument says what the list leaves out when the scan was cut short, as a phrase
+   * that finishes "the list is incomplete:", and is absent when it did not.
+   */
+  readonly onScripts?: (packages: readonly string[], incomplete?: string) => void;
+  /** How far the scan goes, which is only ever narrowed by a test. */
+  readonly scanLimits?: ScanLimits;
   /** Where a spinner may be drawn. A stream that is not a terminal gets nothing. */
   readonly progress?: OutputStream;
   /** How long each package manager has, in milliseconds. */
@@ -384,11 +451,13 @@ function verify(dir: string, names: readonly string[], manager: string): void {
  *
  * The scripts that may run are the dependencies', and a manager running an install in a
  * directory runs the root package's own too, and those of its workspaces. `trusted` is bun's spelling of the opt-in: it
- * runs a dependency's scripts only if the root manifest names it.
+ * runs a dependency's scripts only if the root manifest names it. `files` are the names of
+ * what `run()` is given to write beside it, which are taken away again.
  */
 async function withDependenciesOnly(
   dir: string,
   trusted: readonly string[],
+  files: readonly string[],
   fn: () => Promise<unknown>
 ): Promise<void> {
   const at = join(dir, 'package.json');
@@ -426,6 +495,11 @@ async function withDependenciesOnly(
     await fn();
   } finally {
     writeFileSync(at, original);
+
+    // what the second install was given besides, which is not part of the package
+    for (const file of files) {
+      rmSync(join(dir, file), { force: true });
+    }
   }
 }
 
@@ -483,24 +557,36 @@ async function findManager(): Promise<Manager & { readonly path: string }> {
  * which of `npm_config_registry` and `NPM_CONFIG_REGISTRY` wins is npm's to say and the
  * caller said where to look.
  */
-function childEnv(registry?: string): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env, NoDefaultCurrentDirectoryInExePath: '1' };
+function childEnv(
+  registry: string | undefined,
+  set: Readonly<Record<string, string>> = {}
+): NodeJS.ProcessEnv {
+  // a name in `set` is matched without regard to case, on every platform: Windows has
+  // none, and a manager that reads `NPM_CONFIG_IGNORE_SCRIPTS` as well as the lower-case
+  // spelling would otherwise be left the user's value beside ours
+  const wanted = new Set(Object.keys(set).map((key) => key.toLowerCase()));
+  const env: NodeJS.ProcessEnv = {};
+
+  for (const [key, value] of Object.entries(process.env)) {
+    const replaced =
+      wanted.has(key.toLowerCase()) ||
+      (registry !== undefined &&
+        /^(?:(?:npm|pnpm|bun)_config_registry|yarn_registry|yarn_npm_registry_server)$/i.test(key));
+
+    if (!replaced) {
+      env[key] = value;
+    }
+  }
 
   if (registry !== undefined) {
-    for (const key of Object.keys(env)) {
-      if (
-        /^(?:(?:npm|pnpm|bun)_config_registry|yarn_registry|yarn_npm_registry_server)$/i.test(key)
-      ) {
-        delete env[key];
-      }
-    }
-
     // npm writes its own with a trailing slash, and a path is a prefix
     env.npm_config_registry = `${registry}/`;
     env.pnpm_config_registry = `${registry}/`;
   }
 
-  return env;
+  // cmd.exe's: without it a bare `node` in a shim is looked for in the package's directory
+  // before `PATH`
+  return { ...env, ...set, NoDefaultCurrentDirectoryInExePath: '1' };
 }
 
 /**
@@ -545,7 +631,9 @@ async function assertClassicYarn(
  * @param doing - What it is for, as a verb phrase the messages finish: "install the
  *   package's dependencies".
  * @param progress - The spinner, which is ended if a signal or `exit` ends the run.
- * @param registry - A registry the caller named, put in the environment by `childEnv()`.
+ * @param given - What it is given besides: environment variables that replace the user's,
+ *   files written beside the package after the publisher's configuration is removed, and
+ *   a registry the caller named, put in the environment by `childEnv()`.
  * @returns Everything it printed that is still kept: the end of stdout and stderr.
  */
 async function run(
@@ -555,12 +643,20 @@ async function run(
   timeout: number,
   doing: string,
   progress?: Progress,
-  registry?: string
+  given: {
+    env?: Readonly<Record<string, string>>;
+    files?: Readonly<Record<string, string>>;
+    registry?: string | undefined;
+  } = {}
 ): Promise<string> {
   const { spawn } = await import('node:child_process');
 
   for (const file of PROJECT_CONFIG) {
     rmSync(join(dir, file), { force: true, recursive: true });
+  }
+
+  for (const [file, content] of Object.entries(given.files ?? {})) {
+    writeFileSync(join(dir, file), content);
   }
 
   // a `.cmd` is not something Windows can start without a shell, and node refuses
@@ -593,7 +689,7 @@ async function run(
           {
             cwd: dir,
             detached: grouped,
-            env: childEnv(registry),
+            env: childEnv(given.registry, given.env),
             shell: shell ? comspec() : false,
             stdio: ['ignore', 'pipe', 'pipe'],
             windowsHide: true,
@@ -888,18 +984,79 @@ function safeEntries(at: string): Dirent[] {
   }
 }
 
-/** One warning for the packages that declared an install script, or none. */
-function warn(found: readonly string[]): readonly string[] {
+/**
+ * One warning for the packages that declared an install script, or none.
+ *
+ * A scan that was cut short says so, which is the case where the list is the whole of what
+ * could be said and is not the whole of what there is.
+ */
+function warn(found: readonly string[], incomplete: string | undefined): readonly string[] {
+  const limit = incompleteNote(incomplete);
+
   if (found.length === 0) {
-    return [];
+    return incomplete === undefined
+      ? []
+      : [
+          `install scripts were not run, and the scan for dependencies that declare one was cut short: ${incomplete}. Some may not be named.`,
+        ];
   }
 
   const shown = found.slice(0, NAMED).map(escapeControls).join(', ');
   const more = found.length > NAMED ? ` and ${found.length - NAMED} more` : '';
 
   return [
-    `install scripts were not run, and ${found.length === 1 ? 'this dependency declares one' : 'these dependencies declare one'}: ${shown}${more}. The extension may not load. Install it again with --allow-scripts to run ${found.length === 1 ? 'it' : 'them'}.`,
+    `install scripts were not run, and ${found.length === 1 ? 'this dependency declares one' : 'these dependencies declare one'}: ${shown}${more}. The extension may not load. Install it again with --allow-scripts to run ${found.length === 1 ? 'it' : 'them'}.${limit}`,
   ];
+}
+
+/** The sentence that says a list of packages is not all of them, when the scan was cut short. */
+function incompleteNote(incomplete: string | undefined): string {
+  return incomplete === undefined ? '' : ` The list is incomplete: ${incomplete}.`;
+}
+
+/**
+ * A spec as it may be printed: `redactGitUrl()`'s, and nothing past the scheme when it has a
+ * credential in a form that function does not read -- `github:user:token@owner/repo`,
+ * `https:token@host/x`, which npm reads as a repository and an address and which have no `//`.
+ */
+function shownSpec(spec: string): string {
+  const at = spec.indexOf('@');
+  const colon = spec.indexOf(':');
+
+  return !spec.includes('://') && colon !== -1 && at > colon
+    ? `${spec.slice(0, colon)}:…`
+    : redactGitUrl(spec);
+}
+
+/** The refusal for a tree with a git or URL dependency in it, naming them. */
+function refuseRemote(remote: readonly Remote[]): CLIError {
+  const shown = remote
+    .slice(0, NAMED)
+    .map(
+      ({ by, name, spec }) =>
+        `${escapeControls(name)} from ${escapeControls(shownSpec(spec))}, listed by ${escapeControls(by)}`
+    )
+    .join('; ');
+  const more = remote.length > NAMED ? ` and ${remote.length - NAMED} more` : '';
+
+  return new CLIError(
+    `--allow-scripts cannot be used here: ${shown}${more}. npm, pnpm and yarn run a dependency from git through its \`prepare\` script, after installing its devDependencies and running theirs, and none of that can be named before it runs. Install without --allow-scripts, or depend on published versions.\n  Nothing was installed.`
+  );
+}
+
+/** What is said when a manager's own setting turns scripts off and nothing can turn them on. */
+function noOverride(
+  manager: string,
+  found: readonly string[],
+  incomplete: string | undefined
+): string {
+  const named =
+    found.length === 0
+      ? ''
+      : ` These declare one: ${found.slice(0, NAMED).map(escapeControls).join(', ')}${found.length > NAMED ? ` and ${found.length - NAMED} more` : ''}.`;
+  const limit = incompleteNote(incomplete);
+
+  return `install scripts were not run: ${manager} is set to ignore them (ignore-scripts, in a .yarnrc, a .npmrc or the environment), and --allow-scripts has no way to turn that off for ${manager}. Remove the setting for this install, or use npm, pnpm or bun.${named}${limit}`;
 }
 
 /**
@@ -917,31 +1074,117 @@ function warn(found: readonly string[]): readonly string[] {
  * @returns `name@version`, sorted, once each.
  */
 export function installScripts(dir: string): string[] {
-  return [...scan(dir).keys()].sort();
+  return [...scan(dir).found.keys()].sort();
 }
 
-/** What `installScripts()` found, as `name@version` and the package's own name, when it has one. */
-function scan(dir: string): Map<string, string | undefined> {
+/** A dependency that comes from git or an address, and who listed it. */
+interface Remote {
+  /** Who lists it: a package as `name@version`, or the extension. */
+  readonly by: string;
+  readonly name: string;
+  readonly spec: string;
+}
+
+/** How far `scan()` goes before it stops, and says so. */
+export interface ScanLimits {
+  /** The deepest `node_modules` below another that is read. */
+  readonly depth?: number;
+  /** The most packages read. */
+  readonly packages?: number;
+}
+
+/** What `scan()` found. */
+interface Scanned {
+  /** `name@version` of each package with something that was not run, and its own name when it has one. */
+  readonly found: Map<string, string | undefined>;
+  /** What was not read, as a phrase, when a limit was reached; absent when everything was. */
+  readonly incomplete: string | undefined;
+  /** The dependencies in the tree that come from git or an address. */
+  readonly remote: readonly Remote[];
+}
+
+/**
+ * The dependencies a manifest lists that are not published packages.
+ *
+ * `dependencies` and `optionalDependencies` are what a manager installs for a package that is
+ * itself a dependency; the extension's own are also asked about `overrides`, `resolutions`
+ * and `pnpm.overrides`, which can swap a published package for a repository.
+ */
+function remoteIn(manifest: Record<string, unknown>, by: string, root: boolean): Remote[] {
+  const found: Remote[] = [];
+  const read = (from: unknown, owner: string, name: string | undefined): void => {
+    if (typeof from === 'string') {
+      if (name !== undefined && REMOTE_SPEC.test(from.trim())) {
+        found.push({ by: owner, name, spec: from.trim() });
+      }
+    } else if (from !== null && typeof from === 'object' && !Array.isArray(from)) {
+      for (const [key, value] of Object.entries(from)) {
+        // an override's `.` key is the package that holds the object
+        read(value, owner, key === '.' ? name : key);
+      }
+    }
+  };
+
+  read(manifest.dependencies, by, undefined);
+  read(manifest.optionalDependencies, by, undefined);
+
+  if (root) {
+    read(manifest.overrides, `${by}'s overrides`, undefined);
+    read(manifest.resolutions, `${by}'s resolutions`, undefined);
+
+    const pnpm = manifest.pnpm;
+
+    if (pnpm !== null && typeof pnpm === 'object') {
+      read((pnpm as Record<string, unknown>).overrides, `${by}'s pnpm overrides`, undefined);
+    }
+  }
+
+  return found;
+}
+
+/** The manifest at `at`, or nothing when it is not one. */
+function readPackage(at: string): Record<string, unknown> | undefined {
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(join(at, 'package.json'), 'utf-8'));
+
+    return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : undefined;
+  } catch {
+    // not a package: a directory somebody put in node_modules
+    return undefined;
+  }
+}
+
+/**
+ * What `installScripts()` found, and what else the walk learned: the git and address
+ * dependencies in the tree, and whether a limit ended it early.
+ */
+function scan(dir: string, limits: ScanLimits = {}): Scanned {
+  const maxPackages = limits.packages ?? SCANNED_MAX;
+  const maxDepth = limits.depth ?? DEPTH_MAX;
   const found = new Map<string, string | undefined>();
+  const remote: Remote[] = [];
   let scanned = 0;
+  let cutPackages = false;
+  let cutDepth = false;
+
+  const own = readPackage(dir);
+
+  if (own !== undefined) {
+    remote.push(...remoteIn(own, 'the extension', true));
+  }
 
   const check = (at: string, depth: number): void => {
-    if (++scanned > SCANNED_MAX) {
+    if (++scanned > maxPackages) {
+      cutPackages = true;
+
       return;
     }
 
-    let manifest: Record<string, unknown> | undefined;
+    const manifest = readPackage(at);
 
-    try {
-      manifest = JSON.parse(readFileSync(join(at, 'package.json'), 'utf-8')) as Record<
-        string,
-        unknown
-      >;
-    } catch {
-      // not a package: a directory somebody put in node_modules
-    }
-
-    if (manifest !== undefined && typeof manifest === 'object' && manifest !== null) {
+    if (manifest !== undefined) {
       const scripts = manifest.scripts;
       const declared =
         scripts !== null &&
@@ -949,16 +1192,17 @@ function scan(dir: string): Map<string, string | undefined> {
         ['preinstall', 'install', 'postinstall'].some(
           (key) => typeof (scripts as Record<string, unknown>)[key] === 'string'
         );
+      const name = typeof manifest.name === 'string' ? manifest.name : relative(dir, at);
+      const version = typeof manifest.version === 'string' ? `@${manifest.version}` : '';
 
       if (declared || (manifest.gypfile !== false && existsSync(join(at, 'binding.gyp')))) {
-        const name = typeof manifest.name === 'string' ? manifest.name : relative(dir, at);
-        const version = typeof manifest.version === 'string' ? `@${manifest.version}` : '';
-
         found.set(
           `${name}${version}`,
           typeof manifest.name === 'string' ? manifest.name : undefined
         );
       }
+
+      remote.push(...remoteIn(manifest, `${name}${version}`, false));
     }
 
     walk(join(at, 'node_modules'), depth + 1);
@@ -966,7 +1210,7 @@ function scan(dir: string): Map<string, string | undefined> {
 
   const walk = (modules: string, depth: number): void => {
     // a `node_modules` that is a link is not followed either
-    if (depth > 12 || !isRealDirectory(modules)) {
+    if (cutPackages || !isRealDirectory(modules)) {
       return;
     }
 
@@ -975,6 +1219,12 @@ function scan(dir: string): Map<string, string | undefined> {
     try {
       entries = readdirSync(modules, { withFileTypes: true });
     } catch {
+      return;
+    }
+
+    if (depth > maxDepth) {
+      cutDepth ||= entries.some((entry) => entry.isDirectory() && !entry.name.startsWith('.'));
+
       return;
     }
 
@@ -1007,7 +1257,12 @@ function scan(dir: string): Map<string, string | undefined> {
 
   walk(join(dir, 'node_modules'), 0);
 
-  return found;
+  const cut = [
+    ...(cutPackages ? [`only the first ${maxPackages} packages were read`] : []),
+    ...(cutDepth ? [`packages more than ${maxDepth} levels deep were not read`] : []),
+  ];
+
+  return { found, incomplete: cut.length === 0 ? undefined : cut.join(' and '), remote };
 }
 
 /** The names in a directory, or none when it cannot be read. */

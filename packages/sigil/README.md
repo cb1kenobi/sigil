@@ -10557,7 +10557,7 @@ begin `npm:`. A bare `foo` is an npm name and never a relative directory --
 directory of that shape is written `./owner/repo`. Plain `http://` and an alias
 (`name@npm:other`) are refused. An npm name is looked up in `registry` when
 given, else `npm_config_@scope:registry`, else `npm_config_registry`, else
-`https://registry.npmjs.org`; `.npmrc` files and auth tokens are not read.
+`https://registry.npmjs.org`. The project's, the user's and (when `NPM_CONFIG_GLOBALCONFIG` names one) the global `.npmrc` are read too, for `registry`, `@scope:registry` and `//host/path/:_authToken`, with the environment above them; a token is sent as a bearer header to the address its key covers and never recorded, printed or forwarded across a redirect. See [installing extensions](./docs/installing-extensions.md#private-registries).
 `isRange(range)` and `satisfies(version, range)` are the semver subset a spec is read
 with, exported for asking a version against a range.
 
@@ -10589,7 +10589,11 @@ because it was not built and the extension may not load. `allowScripts: true` (t
 command's `--allow-scripts`) runs them: the package manager is run twice, the first
 time with scripts off, then `onScripts(packages)` is told which packages declare one --
 that is where the line naming them is written -- and then it installs again with scripts
-on. `progress: true` draws a spinner on stderr while it installs, when stderr is a
+on, over an `ignore-scripts` of the user's own for npm, pnpm and bun (Yarn 1 is asked, and
+the scripts are not run when it says it ignores them). `onScripts`'s second argument says,
+when the scan of the installed packages was cut short, what it did not read. A package
+whose tree holds a git or URL dependency is refused `allowScripts`: its `prepare` runs
+and cannot be named first. `progress: true` draws a spinner on stderr while it installs, when stderr is a
 terminal, and nothing otherwise. A built extension
 (`sigil build`) has no dependencies and runs nothing.
 

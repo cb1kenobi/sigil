@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
@@ -175,6 +176,11 @@ export function withoutNpmConfig(): void {
       vi.stubEnv(key, undefined);
     }
   }
+
+  // the user's own `.npmrc` is read too (SIG-1019), and a test never reads the
+  // developer's: this names a file that is not there. A test that wants one
+  // stubs `NPM_CONFIG_USERCONFIG` over it
+  vi.stubEnv('NPM_CONFIG_USERCONFIG', join(tmpdir(), 'sigil-test-no-npmrc', '.npmrc'));
 }
 
 /** Runs `git` in a repository, with an identity and nothing from the machine's own config. */
