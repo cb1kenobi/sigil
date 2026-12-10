@@ -296,6 +296,29 @@ export class Recorder {
     };
   }
 
+  /**
+   * Makes `idle` wait until no file system request is outstanding.
+   *
+   * For an app that reads the disk through `node:fs/promises` and has nothing to
+   * be asked whether it has finished -- a directory tree reads a branch when it is
+   * opened, and its answer lands in real time on a thread pool the virtual clock
+   * knows nothing of. Without it a slow disk is a script that has run a second of
+   * virtual time before the first listing arrived, and the key it presses next is
+   * pressed on a tree with nothing in it. The node process is asked rather than
+   * the app: `process.getActiveResourcesInfo()` names a request while the thread
+   * pool has it and until its promise has settled, which is what an app that is
+   * not instrumented has to be asked.
+   *
+   * Not for a script that is also waiting on something else: it replaces `idle`,
+   * as `waitsFor()` does.
+   */
+  waitsForDisk(): void {
+    this.waitsFor(
+      () => process.getActiveResourcesInfo().some((resource) => resource.startsWith('FSReq')),
+      'a file system read'
+    );
+  }
+
   /** Fails, with the screen, unless `text` is on it. A script that stopped doing what it says. */
   expect(text: string | RegExp): void {
     const screen = this.screen();

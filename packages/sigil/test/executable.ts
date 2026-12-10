@@ -7,7 +7,7 @@ import { chmodSync, writeFileSync } from 'node:fs';
  *
  * `writeFileSync(path, script, { mode: 0o755 })` followed by a spawn of `path`
  * fails now and then on Linux with `ETXTBSY`, and the cause is not the test
- * that wrote it. This package runs its tests in vitest's `threads` pool, so
+ * that wrote it. Both packages run their tests in vitest's `threads` pool, so
  * several test files share one process, and a `fork()` copies every descriptor
  * the process holds -- including one another thread opened a microsecond ago
  * to write a stub. The copy is close-on-exec, so it lasts only until the forked
