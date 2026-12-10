@@ -2,6 +2,7 @@ import { fetchGit, gitEnvironment } from '../../../src/extensions/install/git.js
 import { extensionsCommand, installExtension } from '../../../src/extensions/install/index.js';
 import { parseSource, type ParsedSource } from '../../../src/extensions/install/source.js';
 import { runCommand } from '../../../src/testing/command.js';
+import { CLIError } from '../../../src/util/cli-error.js';
 import { whichSync } from '../../../src/which.js';
 import { tempDir } from '../../temp.js';
 import { answer, readRecords, sigilPkg, tgz, writeStub, type Member } from './helpers.js';
@@ -307,6 +308,41 @@ describe('installExtension() from GitHub', () => {
 
       expect(asked.map(({ url }) => url).at(-1)).toBe(location);
       expect(sent()).toEqual([`Bearer ${TOKEN}`, `Bearer ${TOKEN}`, '-']);
+      // every hop is asked for by itself, so the runtime follows nothing with a header on it
+      expect(asked.map(({ redirect }) => redirect)).toEqual(['manual', 'manual', 'manual']);
+    });
+
+    it('should not put the token back when a redirect that left the API comes back to it', async () => {
+      repository('HEAD', SHA);
+      vi.stubEnv('GITHUB_TOKEN', TOKEN);
+
+      const tarball = routes.get(`https://api.github.com/repos/acme/ext/tarball/${SHA}`)!;
+
+      routes.set(`https://api.github.com/repos/acme/ext/tarball/${SHA}`, () =>
+        answer('', { headers: { location: 'https://objects.example/hop' }, status: 302 })
+      );
+      routes.set('https://objects.example/hop', () =>
+        answer('', { headers: { location: 'https://api.github.com/back' }, status: 302 })
+      );
+      routes.set('https://api.github.com/back', tarball);
+      await installExtension('github:acme/ext', { dir });
+
+      expect(asked.map(({ url }) => url).at(-1)).toBe('https://api.github.com/back');
+      expect(sent()).toEqual([`Bearer ${TOKEN}`, `Bearer ${TOKEN}`, '-', '-']);
+    });
+
+    it('should refuse a redirect to something that is not an address, without quoting it', async () => {
+      repository('HEAD', SHA);
+      vi.stubEnv('GITHUB_TOKEN', TOKEN);
+      routes.set(`https://api.github.com/repos/acme/ext/tarball/${SHA}`, () =>
+        answer('', { headers: { location: 'https://[bad/?sig=SIGNEDSECRET' }, status: 302 })
+      );
+
+      const error = await installExtension('github:acme/ext', { dir }).catch((e: Error) => e);
+
+      expect(error).toBeInstanceOf(CLIError);
+      expect((error as Error).message).toMatch(/redirect to something that is not an address/);
+      expect((error as Error).message).not.toContain('SIGNEDSECRET');
     });
 
     it('should keep the token across a redirect that stays on the API, as a renamed repository answers with', async () => {
@@ -359,12 +395,34 @@ describe('installExtension() from GitHub', () => {
       expect(readFileSync(join(dir, 'ext', 'extension.json'), 'utf-8')).not.toContain('ghp_');
     });
 
+    it('should not blame the token for an answer from the address a redirect led to', async () => {
+      repository('HEAD', SHA);
+      vi.stubEnv('GITHUB_TOKEN', TOKEN);
+      routes.set(`https://api.github.com/repos/acme/ext/tarball/${SHA}`, () =>
+        answer('', { headers: { location: 'https://objects.example/signed' }, status: 302 })
+      );
+      routes.set('https://objects.example/signed', () => answer('expired', { status: 401 }));
+
+      const error = await installExtension('github:acme/ext', { dir }).catch((e: Error) => e);
+
+      expect((error as Error).message).toBe('GitHub answered 401 for github:acme/ext.');
+    });
+
+    it('should say a 401 with no token was not about one', async () => {
+      routes.set('https://api.github.com/repos/acme/ext/commits/HEAD', () =>
+        answer('', { status: 401 })
+      );
+
+      await expect(installExtension('github:acme/ext', { dir })).rejects.toThrow(
+        /^GitHub answered 401 for github:acme\/ext\.$/
+      );
+    });
+
     it.each([
       [401, /did not accept the token in GITHUB_TOKEN \(401\)/],
       [404, /or it is private and the token in GITHUB_TOKEN cannot read it/],
       [403, /refused the request with the token in GITHUB_TOKEN \(403\)/],
       [429, /refused the request with the token in GITHUB_TOKEN \(429\)/],
-      [500, /GitHub answered 500/],
     ])(
       'should say %d in words that name the variable and never what it holds',
       async (status, pattern) => {
@@ -382,20 +440,64 @@ describe('installExtension() from GitHub', () => {
       }
     );
 
-    it('should not leak the token through a network failure either', async () => {
+    it('should say a 500 as it would without a token', async () => {
       vi.stubEnv('GITHUB_TOKEN', TOKEN);
-      vi.stubGlobal('fetch', async (_url: string, init?: RequestInit) => {
-        throw new TypeError(`fetch failed: ${JSON.stringify(init?.headers)}`, {
+      routes.set('https://api.github.com/repos/acme/ext/commits/HEAD', () =>
+        answer(`oops ${TOKEN}`, { status: 500 })
+      );
+
+      await expect(installExtension('github:acme/ext', { dir })).rejects.toThrow(
+        /^GitHub answered 500 for github:acme\/ext\.$/
+      );
+    });
+
+    it('should not leak the token through a network failure that quotes it, in the message or the cause', async () => {
+      vi.stubEnv('GITHUB_TOKEN', TOKEN);
+      vi.stubGlobal('fetch', async () => {
+        throw new TypeError(`fetch failed: ${TOKEN}`, {
           cause: new Error(`connect ECONNREFUSED sent ${TOKEN}`),
         });
       });
 
-      // what an engine says about its own failure is not ours to rewrite, so
-      // this pins what the message is made of: the address and the cause, which
-      // the installer never builds from a request's headers
-      const error = await installExtension('github:acme/ext', { dir }).catch((e: Error) => e);
+      const error = (await installExtension('github:acme/ext', { dir }).catch(
+        (e: Error) => e
+      )) as Error;
 
-      expect((error as Error).message).toMatch(/Could not reach https:\/\/api\.github\.com/);
+      expect(error.message).toMatch(
+        /^Could not reach https:\/\/api\.github\.com\/repos\/acme\/ext\/commits\/HEAD \(/
+      );
+      expect(error.cause).toBeUndefined();
+      expect(error.message).not.toContain(TOKEN);
+      expect(String(error.stack)).not.toContain(TOKEN);
+    });
+
+    it('should say which address was unreachable, without its query', async () => {
+      repository('HEAD', SHA);
+      vi.stubEnv('GITHUB_TOKEN', TOKEN);
+
+      const signed = 'https://codeload.github.com/acme/ext/legacy.tar.gz/abc?token=SIGNEDSECRET';
+
+      routes.set(`https://api.github.com/repos/acme/ext/tarball/${SHA}`, () =>
+        answer('', { headers: { location: signed }, status: 302 })
+      );
+      vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+        asked.push({ headers: {}, redirect: init?.redirect, url });
+
+        if (url === signed) {
+          throw new TypeError('fetch failed', { cause: new Error(`getaddrinfo ENOTFOUND ${url}`) });
+        }
+
+        return routes.get(url)?.() ?? answer(SHA);
+      });
+
+      const error = (await installExtension('github:acme/ext', { dir }).catch(
+        (e: Error) => e
+      )) as Error;
+
+      expect(error.message).toMatch(
+        /^Could not reach https:\/\/codeload\.github\.com\/acme\/ext\/legacy\.tar\.gz\/abc\?…/
+      );
+      expect(error.message).not.toContain('SIGNEDSECRET');
     });
 
     it.each([
@@ -756,6 +858,28 @@ describe.skipIf(whichSync('git') === undefined)('installExtension() through git'
       },
       30_000
     );
+
+    it.skipIf(process.platform === 'win32')(
+      'should not call a git that fills its standard error a tree that is too large',
+      async () => {
+        const bin = join(box, 'bin');
+        const real = whichSync('git')!;
+
+        mkdirSync(bin);
+        writeStub(
+          join(bin, 'git'),
+          `#!/bin/sh\nfor a in "$@"; do\n  if [ "$a" = archive ]; then exec yes noise 1>&2; fi\ndone\nexec '${real}' "$@"\n`
+        );
+        vi.stubEnv('PATH', `${bin}${delimiter}${process.env.PATH ?? ''}`);
+
+        const { address } = repo('noisy', built('ext', '1.0.0'));
+
+        await expect(fetchGit(sourceOf(address), dir, 1024 * 1024)).rejects.not.toThrow(
+          /larger than/
+        );
+      },
+      30_000
+    );
   });
 });
 
@@ -982,7 +1106,6 @@ describe('the extensions command, for a git source', () => {
   it('should show a commit as its first 12 digits in the table, and all of them in --json', async () => {
     const commits = {
       a: '0123456789abcdef0123456789abcdef01234567',
-      b: '0123456789abcdef0123456789abcdef01234567.1',
       c: 'fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210',
       d: 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef',
     };
@@ -1008,7 +1131,6 @@ describe('the extensions command, for a git source', () => {
     const table = (await run('list')).out;
 
     expect(table).toContain('0123456789ab  ');
-    expect(table).toContain('0123456789ab.1  ');
     expect(table).toContain('fedcba987654  ');
     expect(table).not.toContain(commits.a.slice(0, 13));
     expect(table).not.toContain(commits.c.slice(0, 13));

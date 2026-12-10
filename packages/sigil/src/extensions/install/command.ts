@@ -217,13 +217,13 @@ function where({ source }: ExtensionRecord): string {
  *
  * Forty digits make a column wider than anything else in the table, and nobody
  * reads them to the end. `--json` keeps all of them, which is
- * where a program asks for the commit, and so does the record. A reinstall of the
- * same commit is `<commit>.1`, and the suffix is kept: it is what tells the two
- * directories apart. A version that is not a full commit -- a record another
- * version wrote -- is shown as it is.
+ * where a program asks for the commit, and so does the record. A version that is not a
+ * full commit of lowercase digits -- a record another version wrote -- is shown
+ * as it is. (A reinstall of one commit is `<commit>.1` as a **directory**, in the
+ * record's `path`; its `version` is still the commit.)
  */
 function shortCommit(version: string): string {
-  return version.replace(/^([0-9a-f]{12})(?:[0-9a-f]{28}|[0-9a-f]{52})(?=\.\d+$|$)/, '$1');
+  return version.replace(/^([0-9a-f]{12})(?:[0-9a-f]{28}|[0-9a-f]{52})$/, '$1');
 }
 
 /**

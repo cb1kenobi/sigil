@@ -667,9 +667,11 @@ fetched. `git.ts` is the fetch, `source.ts` the reading.
   private repository and what lifts the limit, and it is read from the environment
   when a fetch is made: nothing is recorded, so the record is the one an
   unauthenticated install writes, and `upgrade` finds the token again in the same
-  place. A blank variable is none. A value with a space, a line break or a
-  non-ASCII character in it is refused **by the variable's name** before anything
-  is sent, because what an engine says about a bad header can quote it. **Where it
+  place. A blank variable is none, and space or a line break around a value is
+  trimmed, as a token read from a file has one. A value with a space, a control
+  character or a non-ASCII character **inside** it is refused **by the variable's
+  name** before anything is sent, because what an engine says about a bad header can
+  quote it. **Where it
   may go is decided per address and not per request:** with a token the redirects
   are followed by `githubRequest()` one hop at a time (`redirect: 'manual'`, a
   policy `timedFetch()` gained for this), and the header is built from each hop's
@@ -680,13 +682,25 @@ fetched. `git.ts` is the fetch, `source.ts` the reading.
   https before anything is sent. The alternative was `redirect: 'follow'` and the
   runtime's rule about stripping `Authorization` across an origin, which is the
   standard's and undici's today and is the one thing in the path of a secret this
-  would then not have said itself. Six hops, then an error. Every message that
+  would then not have said itself. **Once a hop has left the API's origin the token is
+  not put back** -- `api.github.com`, then elsewhere, then `api.github.com` again
+  is an unauthenticated request, so a host that is not GitHub cannot steer an
+  authenticated one. Six requests (five redirects) and then an error, under one
+  deadline for the chain and not one per hop. A failure is said of the address that
+  failed, redacted as any URL is, and its message has the token replaced and **no
+  `cause`**: what an engine says about a request is its own text, and `unreachable()`
+  prints it. The messages below follow the request that was **answered**, so a 401
+  from the signed address a redirect led to is not blamed on the token. Every message that
   can follow a token names the variable (`the token in GITHUB_TOKEN`): 401 is "not
   accepted", 404 "private and the token cannot read it", 403 and 429 either the
   token's reach or its rate limit. Without a token the 404 and the rate limit say to
   set `GITHUB_TOKEN`. A `git+https://` address is still the caller's credential
   helper's to answer and is not given this token: it is GitHub's API token and
-  `git` never sees it. GitHub Enterprise is not a `github:` host, so there is no
+  the installer does not hand it to `git`. The environment is another matter
+  and is left alone on purpose: `gitEnvironment()` starts from the caller's, so
+  `git`, a credential helper (`gh auth git-credential` reads exactly these) and a
+  package manager's install all inherit both variables, which is what a caller who
+  set them for a helper expects. GitHub Enterprise is not a `github:` host, so there is no
   second origin to name. The tests assert the header on every request made and
   stub `GITHUB_TOKEN` and `GH_TOKEN` away first, so a developer's own token is
   neither sent by nor needed by the suite, and the one token in them is a fake.
@@ -786,15 +800,17 @@ fetched. `git.ts` is the fetch, `source.ts` the reading.
 - **The size limit is held while `git archive` writes (SIG-1047).** The archive is
   read from `git`'s standard output and not from a file: `execFile()` counts the
   bytes as they arrive (`encoding: 'buffer'`, `maxBuffer` the limit) and kills the
-  child at the first byte over, so a repository of any size costs `limit` bytes of
-  memory and the time to write them. It used to be `--output=<file>` and a
+  child at the first byte over, so a repository of any size costs at most about twice
+  `limit` bytes of memory (the chunks, and the buffer they are joined into) and the
+  time to write them. It used to be `--output=<file>` and a
   `statSync()` afterwards, which is a disk as large as the tree and 180 seconds
   of waiting for a repository that would be refused. The limit is
   `DOWNLOAD_MAX`, exactly as for a download -- a tree of that many bytes is taken and one more is
   refused, tested at both -- and `fetchGit()` takes it as a third parameter
   so that a test need not write 128 MiB; `installExtension()` never passes one. Only
-  `archive` turns `ERR_CHILD_PROCESS_STDIO_MAXBUFFER` into the size message: the
-  one-megabyte cap on every other command's output is not a statement about a tree.
+  an `archive` whose **standard output** overflowed is the size message: the same
+  error code is raised for standard error, which is not the tree, and the cap on
+  every other command's output is not a statement about one.
   One thing is **known and left:** `github:` resolves a short hash (GitHub's commits
   endpoint does) where `git` cannot.
 - **The version is the full commit, and the package's own is not kept.** The
@@ -802,8 +818,9 @@ fetched. `git.ts` is the fetch, `source.ts` the reading.
   what ticket SIG-996 asked for and what makes the same commit the same install.
   `list`'s table shows its first 12 digits and `--json` all of them (SIG-1047) -- the
   forty in a column were wider than the rest of the table, and a program asks for
-  the commit in the JSON. The `<sha>.1` of a reinstall keeps its suffix, and a
-  record that is not git's is shown as it is. What is typed after the `#` is the record's
+  the commit in the JSON. A reinstall's `.1` is in the record's `path` and not its
+  `version`, so the table shows the same commit for both; a record that is not
+  git's, or whose version is not lowercase hex of a full commit, is shown as it is. What is typed after the `#` is the record's
   `source.ref`, so the record says both what was asked for and what it was. A
   reinstall of the same commit is `<sha>.1`, as for any version.
 - **`--integrity` is refused for a git source.** A digest of an archive that `git`

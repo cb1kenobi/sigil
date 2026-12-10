@@ -92,7 +92,8 @@ address and the ref you typed.
 - **It is installed as committed.** Nothing is built or run, so the repository has
   to commit the files the extension runs (for a sigil extension, the built
   `dist/extension.mjs` its `package.json` names, and the `dist/chunks/` beside it),
-  or it is refused, saying so. A project that ignores `dist/`, as `sigil new` writes
+  or it is refused, saying so; the entry is what is checked, so a chunk left out of
+  the commit fails when the extension is loaded. A project that ignores `dist/`, as `sigil new` writes
   it to, has to stop doing so for a repository meant to be installed this way, or
   publish to npm instead. Its `dependencies` are installed as for any package
   ([Dependencies](#dependencies)).
@@ -101,7 +102,7 @@ address and the ref you typed.
   private repository works through a credential helper or an ssh agent that is set
   up, and fails rather than waits when it is not.
 - **`github:` sends a token if you have one.** `GITHUB_TOKEN`, or `GH_TOKEN` when that is
-  not set, goes to `api.github.com` -- never to the host a download is redirected to,
+  not set, goes to `api.github.com` -- never to another origin, the host a download is redirected to included,
   and never over anything but https -- which is what reads a private repository and what
   lifts the limit of 60 requests an hour. It is not recorded, printed or put in an error;
   a message names the variable and not its value. The commit it installed is shown as
