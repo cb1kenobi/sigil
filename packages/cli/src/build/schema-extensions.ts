@@ -64,6 +64,7 @@ import {
   literalString,
   objectLiteral,
   propertyKey,
+  spelledKey,
   unwrapShallow,
   type Lacks,
   type Member,
@@ -452,17 +453,14 @@ export function isFullyQualified(
  * @returns The member, rewritten when its key is a number.
  */
 function numbered(member: Member): Member {
-  if (member.type === 'SpreadElement' || member.computed || member.key.type !== 'Literal') {
+  if (member.type === 'SpreadElement' || propertyKey(member) !== undefined) {
     return member;
   }
 
-  const { value } = member.key;
-  return typeof value === 'number' || typeof value === 'bigint'
-    ? ({
-        ...member,
-        key: { ...member.key, raw: JSON.stringify(String(value)), value: String(value) },
-      } as Property)
-    : member;
+  const key = spelledKey(member);
+  return key === undefined
+    ? member
+    : ({ ...member, key: { ...member.key, raw: JSON.stringify(key), value: key } } as Property);
 }
 
 /** Whether an export's name is `default`, spelled as an identifier or as a string. */

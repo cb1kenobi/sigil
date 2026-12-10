@@ -580,7 +580,9 @@ loader resolves relative today.
   was followed**, and the reader reads that export and no other -- so `export { schema as default }
   from` reads the file's `schema` and not its default, and a `schema` export is read in any file the walk
   leads to and never beside a default that wins. `schemaModule()` is still `findSchema().file`, and
-  unchanged for the passes that ask only where the schema is. A numeric key is its string in a spread too (`...(on ? { 1: x } : {})`):
+  unchanged for the passes that ask only where the schema is -- except that two exports of one file
+  handed to `main()` are now two schemas this cannot choose between, so that file is the entry, as two
+  files always were. A numeric key is its string in a spread too (`...(on ? { 1: x } : {})`):
   `carries()` and `lacksKey()` ask `spelledKey()`, which is `propertyKey()` and a number, and
   `propertyKey()` is unchanged for everything else that asks it. What is still not read is a schema
   written in the entry's own `main()` call and exported by nothing, or a local `const` of one --
