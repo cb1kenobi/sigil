@@ -13,6 +13,17 @@
         "tsconfig*.json",
         "package.json"
       ]
+    },
+    "type-check": {
+      "inputs": [
+        "src/**",
+        "test/**",
+        "scripts/**",
+        "tsconfig*.json",
+        "tsdown.config.ts",
+        "vitest.config.ts",
+        "package.json"
+      ]
     }
   }
 }

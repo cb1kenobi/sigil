@@ -403,9 +403,18 @@ whatever `SIGIL_LOCALE` said, and the `locales` on its schema were dropped by
   makes for itself, and `loadMountedCatalog()` does nothing where the host's equals its
   own: that is one module state, and loading the extension's catalog would take the host's
   out of effect for the whole process. An extension that shares the host's runtime is
-  translated by what the host's catalog holds. Not a case this repository has yet -- a
-  built extension carries its own copy, a bundled one too -- and written so that SIG-1013's
-  shared form cannot silently turn the host's strings English.
+  translated by what the host's catalog holds. A case this repository has now (SIG-1013's
+  shared form, loaded at run time by SIG-1049), and the guard exists so that it cannot
+  silently turn the host's strings English. It is proved end to end rather than by the
+  unit test alone (SIG-1048): `extension-locales.test.ts` builds an extension with a German
+  catalog and a shared form, deletes its `node_modules` so that only the host can answer its
+  `@ttylabs/sigil`, and spawns a host run from source. The extension comes out in the
+  **host's** German (`Servus`, not the extension's `Hallo`), and its own plural, which the
+  host's catalog lacks, stays English; `globalThis.__runtime === runtime` in the host says the
+  two are one module object. The same files under an unsatisfied range say `Hallo` and the
+  namespaces differ. What it costs is stated rather than hidden: an extension that shares
+  its host's runtime ships a catalog nothing loads, and says in English every sentence
+  the host's catalog does not hold.
 - **A call with no context loads nothing, and an extension with no `locales` loads English.**
   The first is the extension run as the program it also is, whose own `main()` loads its
   catalog. The second puts English in effect in its own copy, which is **not** the host's
@@ -421,14 +430,30 @@ whatever `SIGIL_LOCALE` said, and the `locales` on its schema were dropped by
   mounts it each of the three ways and spawns the host with `SIGIL_LOCALE` set, also for a
   host that ships no catalog of its own; `test/extensions/locale.test.ts` holds the
   module's half, with a second copy under `vi.resetModules()`.
-- **Not covered:** an extension whose `run()` calls its own copy's `main()` has nothing in
-  flight there to put the host's locale back, so what it loads is the environment's. Nothing
-  asks for it, and it is where a locale the host got from `main({ locale })` would not reach.
-  Nor is a nested `main()` of the **host**: `saveLocale()` puts the host's copy back and cannot
-  reach the extension's, which stays on what the nested call loaded until the next load. And
-  two unbuilt extensions that resolve one copy of the runtime that is not the host's share its
-  one catalog slot, so the later load wins for both until the next. Built extensions each carry
-  a copy and are neither.
+- **Not covered, and decided so rather than left (SIG-1048).** Three of the four need a way
+  into the extension's copy of the runtime that the one call does not give, and a second way
+  in is the mechanism the first bullet refuses; the fourth is the extension's to do.
+  - An extension whose `run()` calls its own copy's `main()` has nothing in flight there to
+    put the host's locale back, so what it loads is the environment's, plus that schema's
+    `defaultLocale`. That is the host's locale only where the host got it from the same
+    environment: not where it came from `main({ locale })`, `setLocale()` or the host's own
+    `defaultLocale`. A **hand-written** extension that exports a function could keep the
+    `context.locale` it was called with and pass it to its `main()` as `locale`. A **built**
+    one cannot: `sigil build` calls the app's schema function with no argument, so the
+    context never reaches the app's code, and that stays a limit.
+  - A nested `main()` of the **host**: `saveLocale()` puts the host's copy back and cannot
+    reach the extension's, which stays on what the nested call loaded until the next load.
+    Putting it back means the host holding a handle on every mounted copy and calling into
+    each one, which is a registry of extension copies and a second call into code the host
+    already called once.
+  - Two unbuilt extensions that resolve one copy of the runtime that is not the host's share
+    its one catalog slot, so the later load wins for both until the next. Built extensions each
+    carry a copy and are neither; a slot per extension is state per extension in a module
+    that has one.
+  - An extension that exports a plain object, or was built before SIG-1009, has no call to
+    hang the load on, so its strings stay English. A shim in the host that loaded a catalog
+    for it would have to find the extension's copy of the runtime, which is the thing the
+    argument exists to avoid; `sigil build` writes the call into every extension it builds.
 - **`asked` is the environment as `loadCatalog()` saw it**, four values copied, and not the live
   object: a hook that changes `SIGIL_LOCALE` after the host's catalog was chosen must not hand
   an extension a different locale from the one the host is speaking.
@@ -761,10 +786,36 @@ build in three, and none of the decisions is the obvious one.
   drive-less rooted path is resolved like a relative one, against `baseDir` or not at all, and
   with no `baseDir` it is left a run-time mount **without a warning**: SIG-1015 pins that an
   absolute path is never warned about, and a Windows-only exception to it was tried and
-  failed that suite on Windows. A bare word is a package name under
-  SIG-999's rule and is left alone; it is not this change's to resolve. A computed entry,
+  failed that suite on Windows. A bare package name is bundled too, with a `baseDir` the
+  source states (the next entry, SIG-1042). A computed entry,
   and one a later spread may have replaced, is not literal and is not bundled. A `node` or
   `executable` entry is run from disk and is never bundled, whatever its path.
+- **A package name is found when the build runs, by the runtime's own rule, and a base the
+  source states is what it is looked for from (SIG-1042).** `'@acme/cli-auth'` is what SIG-999
+  looks for in `node_modules` from `baseDir` and up, and the build does that and decides nothing
+  of its own about it. Whether a value is a package name is `extensionPackageName()`, exported
+  from `@ttylabs/sigil/extensions` beside `inspectExtension()` and written over the same
+  `parseSource()` that `locate()` asks, so `extensions install` and a mount and the build read
+  one value one way; `package-names.test.ts` holds the two to each other by asking `locate()`'s
+  message for each of a list of values and comparing it with the answer. Where it is, and
+  whether it is a sigil extension, is `inspectExtension(name, baseDir)`: the lookup is not copied
+  into `resolution()`, which now answers `{ value, from? }` -- an absolute path, or the name and
+  the directory to look from -- instead of a path. The rest are as for a relative path. **No
+  `baseDir` the source states is a mount left to the app, without a warning:** the runtime looks
+  from the working directory, which is the person's and not the build's, and nothing in the
+  advice for a relative path applies (a package name is the same from source and built, which is
+  why it never warned). A package that is not installed here, or whose manifest cannot be read,
+  is the "not bundled, because it cannot be read here" warning a path gets, since an author who
+  wrote a `baseDir` has said where the build should look; one that is a Node program is run
+  from disk, silently. Every other spelling that is not a path the build can know -- `~/x`, a
+  `file:` URL, a `.tgz`, a URL, a git source, `name@1.0.0` -- is left as it was, and
+  `NODE_PATH` and Plug'n'Play are no more read at build time than at run time. A command's map
+  (SIG-1033) finds one from the directory of its module, or from the `baseDir` a `load`-imported
+  module sets. It is bundled as its built `extension.mjs`, like a path, so the app that ships an
+  extension as a dependency runs in a packaged binary with no `node_modules`. Sabotaged by
+  taking the `baseDir` test, then the classifier, out of `resolution()` (the no-base case and
+  the eight spellings the runtime does not read as a package) and by returning `undefined`
+  for a package (eleven cases, the end-to-end ones included).
 - **A relative path is resolved against the schema's `baseDir` when the build can read it,
   and the build does not guess otherwise.** `baseDir: import.meta.dirname` is the directory
   the schema's module is in, which is where the path pointed from source; an absolute
@@ -822,8 +873,11 @@ build in three, and none of the decisions is the obvious one.
 - **Not bundled: `--bin`, which does not generate the entry.** An app that brings its own
   executable calls `main()` itself with the schema it exports, so there is no `compose()`
   to write the table in. `sigil build --bin` therefore does not settle its entries, and
-  warns as it did before; `sigil check` has no `--bin` and cannot know, so it reports an
-  app as it would be built without one.
+  warns as it did before. `sigil check --bin <file>` is the same view (SIG-1043): it passes
+  `ownBin` to the same `inspect()` and asks the same `assertBuildable()`, which moved to
+  `commands/_inspect.ts` for the purpose, so a check says what the build will with the flag.
+  Without it, a check reports an app as it would be built without one. The file is not read
+  by a check; only whether there is one.
 - **Pinned by** `test/extension-bundled.test.ts` in `packages/cli`, which builds an
   extension and a host, **deletes the extension's directory**, and runs the built app, and
   with Bun installed, or Node 25.5 or later, packages the host for this machine with each
@@ -836,8 +890,20 @@ build in three, and none of the decisions is the obvious one.
   `bundle()` (the `Map` case), `real()` out of the id (the two-spellings case), the
   `bundled:<id>` guard out of `mountExtension()` (the nested-bundle case), `ownBin` out of
   `inspect()` (the `--bin` case, which plans nothing under it), and `isFullyQualified()` back to
-  `isAbsolute()` in `resolution()`, which takes the platform for that reason (`baseDirIn()` does
-  not, and its Windows wiring is checked by reading only).
+  `isAbsolute()` in `resolution()`, which takes the platform for that reason, and so does
+  `baseDirIn()` now (SIG-1043: `extensionsIn()` and `commandExtensionsIn()` take `windows`, and
+  `test/build/schema-extensions-basedir.test.ts` asks both answers on every OS).
+- **A module the bundler imports from another drive or a UNC share is a `file:` URL (SIG-1043).**
+  `moduleSpecifier()` wrote `D:/ext/index.js` when `relative()` came back absolute, which nobody
+  had checked a bundler reads (and is a URL with the scheme `d:` to Node's loader, which does not
+  read it: the generated entry is only the bundler's input, so the bundler is the one reader). It writes
+  `file:///D:/ext/index.js`, or `file://host/share/ext/index.js`, through `pathToFileURL()` with
+  `windows` set from the path functions it was given, which are a parameter so that the Windows
+  answers are tested on every OS with `path.win32` (the cases are in
+  `test/build/bundled-extensions.test.ts`). Unverified, and said so: rolldown resolving a `file:`
+  specifier was measured on POSIX only (it does, to the same chunk as the path), and no Windows
+  job builds an app whose extension is on another drive. A POSIX path never reaches the branch,
+  since `relative()` is always relative there.
 
 ### A command's own `extensions` is read, and bundled, like the schema's (SIG-1033)
 
@@ -995,6 +1061,10 @@ of it left as an import, and a host that can supply a compatible runtime bundles
   (SIG-1033 met this entry in `planExtensions()` and `bundle()`; SIG-1076 pinned it). Taking the
   command sites out of `scopes` fails the one-runtime cases for a command and an inline command,
   the mixed case and the link case, and leaves every schema case passing.
+  Both link cases, the schema's and the command's, run the built app with the extension's
+  directory gone, because one copy is also what a host holds when nothing was bundled
+  (SIG-1081): a build that bundles nothing for a linked extension passes the count and fails
+  on the run, with the extension reported as not found.
 - **One runtime, measured.** A string only the runtime holds (`FORCE_COLOR`) is counted in the
   host's output: two with the self-contained form, one with the shared form, two again with a
   range that is not satisfied, and two with one extension that shares and one that cannot.
