@@ -305,6 +305,29 @@ function running(pid: number): boolean {
   }
 }
 
+/** Where `ps` is, found before a test puts a `PATH` of its own in place of the real one. */
+const PS = whichSync('ps');
+
+/** A process's state as `ps` reads it: `T` is stopped, and undefined is not there. */
+function stateOf(pid: number): string | undefined {
+  const said = spawnSync(PS ?? 'ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf-8' });
+
+  return said.stdout.trim() === '' ? undefined : said.stdout.trim();
+}
+
+/** Waits for a process to be stopped, or not, which is later than a signal's being sent. */
+async function untilStopped(pid: number, stopped: boolean): Promise<boolean> {
+  for (let i = 0; i < 200; i++) {
+    if (stateOf(pid)?.startsWith('T') === stopped) {
+      return true;
+    }
+
+    await new Promise((done) => setTimeout(done, 25));
+  }
+
+  return false;
+}
+
 /** Waits for a process to be gone, which is later than a signal's being sent. */
 async function expectGone(pid: number, what: string): Promise<void> {
   expect(Number.isInteger(pid) && pid > 1, `${what} has a pid (${pid})`).toBe(true);
@@ -806,6 +829,117 @@ describe('a package whose dependencies are not inside it', () => {
   );
 
   it.skipIf(process.platform === 'win32')(
+    'should stop the package manager and what it started when the installer is stopped with Ctrl-Z, and continue them with it',
+    async () => {
+      // the manager is in a group of its own, which a terminal's Ctrl-Z does not reach: the
+      // installer stopped and the manager ran on, and `fg` resumed an installer whose manager
+      // had never paused (SIG-1070)
+      const { host, pids } = await hostInstalling('');
+      const [manager, grandchild] = pids as [number, number];
+
+      try {
+        expect(stateOf(manager), 'the manager is running').not.toMatch(/^T/u);
+
+        host.kill('SIGTSTP');
+
+        // all three, each read from the process table rather than assumed from a signal
+        expect(await untilStopped(host.pid!, true), 'the installer is stopped').toBe(true);
+        expect(await untilStopped(manager, true), 'the manager is stopped').toBe(true);
+        expect(await untilStopped(grandchild, true), 'what it started is stopped').toBe(true);
+
+        // what `fg` sends: it reaches the installer's group, and the installer passes it on
+        process.kill(host.pid!, 'SIGCONT');
+
+        expect(await untilStopped(host.pid!, false), 'the installer is running').toBe(true);
+        expect(await untilStopped(manager, false), 'the manager is running again').toBe(true);
+        expect(await untilStopped(grandchild, false), 'what it started is running').toBe(true);
+      } finally {
+        host.kill('SIGCONT');
+        host.kill('SIGKILL');
+
+        for (const pid of pids) {
+          if (running(pid)) {
+            process.kill(pid, 'SIGCONT');
+            process.kill(pid, 'SIGKILL');
+          }
+        }
+      }
+    },
+    60_000
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'should end a stopped package manager when the installer is told to stop while it is stopped',
+    async () => {
+      // a shell's `kill %1` on a stopped job sends the signal and then `SIGCONT`: the signal
+      // was passed to a group that could not act on it, and the installer was gone before it
+      // continued that group, which stayed stopped for good (found in review)
+      const { ended, host, pids } = await hostInstalling('');
+      const [manager, grandchild] = pids as [number, number];
+
+      try {
+        host.kill('SIGTSTP');
+
+        expect(await untilStopped(manager, true), 'the manager is stopped').toBe(true);
+        expect(await untilStopped(host.pid!, true), 'the installer is stopped').toBe(true);
+
+        host.kill('SIGTERM');
+        host.kill('SIGCONT');
+
+        expect((await ended).signal).toBe('SIGTERM');
+        await expectGone(manager, 'manager');
+        await expectGone(grandchild, 'grandchild');
+      } finally {
+        host.kill('SIGCONT');
+        host.kill('SIGKILL');
+
+        for (const pid of pids) {
+          if (running(pid)) {
+            process.kill(pid, 'SIGCONT');
+            process.kill(pid, 'SIGKILL');
+          }
+        }
+      }
+    },
+    60_000
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'should leave Ctrl-Z to a host that handles it itself, and not stop a manager it may carry on without',
+    async () => {
+      // a host that listens has its own idea of what Ctrl-Z does, and a stopped manager under
+      // a host that carried on would never be continued (SIG-1070)
+      const { host, pids } = await hostInstalling(
+        `import { appendFileSync } from 'node:fs';\nprocess.on('SIGTSTP', () => appendFileSync(${JSON.stringify(join(box, 'handled'))}, 'x'));`
+      );
+
+      try {
+        host.kill('SIGTSTP');
+
+        const handled = (): string =>
+          existsSync(join(box, 'handled')) ? readFileSync(join(box, 'handled'), 'utf-8') : '';
+
+        for (let i = 0; i < 200 && handled() !== 'x'; i++) {
+          await new Promise((done) => setTimeout(done, 25));
+        }
+
+        expect(handled()).toBe('x');
+        expect(stateOf(host.pid!)).not.toMatch(/^T/u);
+        expect(stateOf(pids[0]!)).not.toMatch(/^T/u);
+      } finally {
+        host.kill('SIGKILL');
+
+        for (const pid of pids) {
+          if (running(pid)) {
+            process.kill(pid, 'SIGKILL');
+          }
+        }
+      }
+    },
+    60_000
+  );
+
+  it.skipIf(process.platform === 'win32')(
     'should leave a process that handles the signal itself to stop, and still end the manager when it does',
     async () => {
       // a host with its own listener is not killed by the install's: it cleans up and exits
@@ -1197,7 +1331,7 @@ describe('what --allow-scripts cannot name, which is said rather than run', () =
         onScripts: (packages) => named.push([...packages]),
       })
     ).rejects.toThrow(
-      /--allow-scripts cannot be used here: right from github:acme\/right#…, listed by left@1\.0\.0\..*prepare.*Nothing was installed/su
+      /--allow-scripts cannot be used here: right from github:acme\/right#v1, listed by left@1\.0\.0\..*prepare.*Nothing was installed/su
     );
     // the first install ran, with the scripts off; nothing was announced and nothing ran
     expect(runs()).toHaveLength(1);
@@ -1222,6 +1356,58 @@ describe('what --allow-scripts cannot name, which is said rather than run', () =
     expect(failure).not.toContain('hunter2');
     expect(failure).not.toContain('user:');
   });
+
+  it.each([
+    // the branch, tag or commit is what says which, and is kept; a secret is nowhere in it
+    ['github:acme/right#v1', 'github:acme/right#v1'],
+    [
+      'git+https://example.test/acme/right.git#0123abc',
+      'git+https://example.test/acme/right.git#0123abc',
+    ],
+    [
+      'git+ssh://git@example.test/acme/right.git#main',
+      'git+ssh://git@example.test/acme/right.git#main',
+    ],
+    // a `#` in the password is not where the fragment starts
+    [
+      'git+https://user:pa#ss@example.test/acme/right.git#v2',
+      'git+https://…@example.test/acme/right.git#v2',
+    ],
+    // the query is still not shown
+    [
+      'git+https://example.test/acme/right.git?token=s3cr3t#v2',
+      'git+https://example.test/acme/right.git?…#v2',
+    ],
+    // a ref is text a person did not write for a terminal
+    ['github:acme/right#a\u001b[31mb', 'github:acme/right#a\\x1B[31mb'],
+    // a query written after the `#` is cut as well
+    [
+      'git+https://example.test/acme/right.git#v1?token=s3cr3t',
+      'git+https://example.test/acme/right.git#v1?…',
+    ],
+    // a `://` in the ref does not make a credential before it an authority's
+    ['github:user:SEC#RET@acme/right#x://y', 'github:…'],
+    // no `//`: there is no telling which `#` is the fragment's, so nothing past the scheme
+    ['github:user:to#ken@acme/right#v1', 'github:…'],
+  ])(
+    'should show the ref of a refused git dependency, and no credential: %s',
+    async (spec, shown) => {
+      onPath(manager('npm', NESTED(spec)));
+
+      const failure = await installExtension(pack(), { allowScripts: true, dir }).then(
+        () => '',
+        (error: unknown) => (error as Error).message
+      );
+
+      expect(failure).toContain(`right from ${shown}, listed by left@1.0.0.`);
+      expect(failure).not.toContain('hunter2');
+      expect(failure).not.toContain('pa#ss');
+      expect(failure).not.toContain('s3cr3t');
+      expect(failure).not.toContain('to#ken');
+      expect(failure).not.toContain('SEC');
+      expect(failure).not.toContain('\u001b');
+    }
+  );
 
   it('should refuse an override that swaps a published package for a repository', async () => {
     onPath(manager('npm', SCRIPT));
@@ -1588,6 +1774,33 @@ describe('progress while the dependencies install', () => {
 
     expect(out.lastIndexOf(SHOW_CURSOR)).toBeGreaterThan(out.lastIndexOf(HIDE_CURSOR));
   });
+
+  it.skipIf(process.platform === 'win32').each([
+    ['succeeds', {}, 30_000],
+    ['fails', { STUB_EXIT: '1' }, 30_000],
+    ['times out', { STUB_WAIT: 'never' }, 500],
+  ] as const)(
+    'should take the Ctrl-Z listeners off again when the package manager %s',
+    async (_how, env, timeout) => {
+      // a listener for the signal is the default taken away, so one left behind is a process
+      // that no longer stops for Ctrl-Z (SIG-1070)
+      const count = (): number[] =>
+        (['SIGTSTP', 'SIGCONT', 'SIGINT'] as const).map((signal) => process.listenerCount(signal));
+      const before = count();
+
+      onPath(
+        manager('npm', {
+          ...env,
+          ...('STUB_WAIT' in env ? { STUB_WAIT: join(box, env.STUB_WAIT) } : {}),
+        })
+      );
+      await installDependencies(bare(), { dependencies: { left: '1' } }, { timeout }).catch(
+        () => undefined
+      );
+
+      expect(count()).toEqual(before);
+    }
+  );
 
   it('should leave nothing drawn over the line that names what is about to run', async () => {
     onPath(manager('npm', { STUB_DEP: JSON.stringify({ scripts: { postinstall: 'x' } }) }));

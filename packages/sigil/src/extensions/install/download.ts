@@ -124,16 +124,40 @@ export function isAddress(text: string): boolean {
  * @returns The same address with what may carry a secret taken out.
  */
 export function redactUrl(url: string): string {
+  const text = withoutUserinfo(url);
+  const end = text.search(/[?#]/);
+  const tail = end === -1 ? '' : text.slice(end);
+
+  return `${end === -1 ? text : text.slice(0, end)}${tail.startsWith('?') ? '?…' : ''}${tail.includes('#') ? '#…' : ''}`;
+}
+
+/**
+ * What follows the first `#` of a URL, read after its userinfo is taken out.
+ *
+ * {@link redactUrl} prints a fragment as `#…`, and a git address's fragment is a branch, a
+ * tag or a commit -- the one part of it that says which, and not a place a secret goes. The
+ * userinfo is taken out first, by the same rule, because a password may hold a `#`: the
+ * first one in the raw text is not always the fragment's.
+ *
+ * @param url - A URL, or text that may be one.
+ * @returns The fragment as written, or `undefined` when there is none.
+ */
+export function urlFragment(url: string): string | undefined {
+  const text = withoutUserinfo(url);
+  const at = text.indexOf('#');
+
+  return at === -1 ? undefined : text.slice(at + 1);
+}
+
+/** The text with every `scheme://userinfo@` read as `scheme://…@`. */
+function withoutUserinfo(url: string): string {
   // anywhere in the text, not only at its start: what is refused may be quoted,
   // bracketed or pasted behind a word. And generous about what userinfo is --
   // a `?` or `#` in it included -- because over-redacting a line of text costs
   // nothing and a parser's idea of the authority is `hasCredentials()`'s job
   const source = strip(url);
-  const text = source.includes('@') ? hideUserinfo(source) : source;
-  const end = text.search(/[?#]/);
-  const tail = end === -1 ? '' : text.slice(end);
 
-  return `${end === -1 ? text : text.slice(0, end)}${tail.startsWith('?') ? '?…' : ''}${tail.includes('#') ? '#…' : ''}`;
+  return source.includes('@') ? hideUserinfo(source) : source;
 }
 
 /**
