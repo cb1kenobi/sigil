@@ -163,8 +163,7 @@ export async function fetchGitHub(
  * from that address's origin -- and **once a hop has left that origin the token
  * is not put back**, so a chain that goes elsewhere and returns is no way to have
  * an authenticated request steered by a host that is not GitHub. A failure is
- * said of the address that failed, with the token taken out of whatever the
- * engine said.
+ * said of the address that failed, and in no words of the engine's own.
  */
 async function githubRequest(
   url: string,
@@ -566,7 +565,12 @@ function runGit(
   // given: a `file:` URL comes back as a path. So the query is taken out of
   // whatever git printed as well as the address being put back as it is shown
   const decoded = query.length > 1 ? safeDecode(query) : '';
-  const tokens = TOKEN_VARIABLES.map((name) => env[name]?.trim()).filter(Boolean) as string[];
+  // by name without regard to case, as the environment is read on Windows, and
+  // only a value long enough to be one: a one-letter value would mangle every word
+  const tokens = Object.keys(env)
+    .filter((key) => /^(?:GITHUB|GH)_TOKEN$/i.test(key))
+    .map((key) => env[key]?.trim() ?? '')
+    .filter((value) => value.length >= 8);
   const scrub = (text: string): string => {
     let shown = text.split(source.url).join(source.shown);
 
@@ -576,7 +580,7 @@ function runGit(
 
     // git also prints addresses it was **sent** to -- where a redirect ended --
     // and those are not the one that was typed
-    shown = shown.replace(/\b(?:https?|ssh|git|ftp)s?:\/\/\S+/gi, (url) => redactGitUrl(url));
+    shown = shown.replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, (url) => redactGitUrl(url));
 
     // a credential helper that fails may say what it was given
     for (const token of tokens) {

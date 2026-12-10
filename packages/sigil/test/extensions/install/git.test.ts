@@ -749,7 +749,7 @@ describe.skipIf(whichSync('git') === undefined)('installExtension() through git'
       mkdirSync(bin);
       writeStub(
         join(bin, 'git'),
-        `#!/bin/sh\nfor a in "$@"; do\n  if [ "$a" = fetch ]; then\n    echo "redirect: https://objects.example/download?sig=SIGNED" >&2\n    echo "credential rejected: $GITHUB_TOKEN" >&2\n    exit 128\n  fi\ndone\nexec '${real}' "$@"\n`
+        `#!/bin/sh\nfor a in "$@"; do\n  if [ "$a" = fetch ]; then\n    echo "redirect: https://objects.example/download?sig=SIGNED" >&2\n    echo "proxy socks5h://puser:ppass@proxy.example:1080" >&2\n    echo "credential rejected: $GITHUB_TOKEN" >&2\n    exit 128\n  fi\ndone\nexec '${real}' "$@"\n`
       );
       vi.stubEnv('PATH', `${bin}${delimiter}${process.env.PATH ?? ''}`);
       vi.stubEnv('GITHUB_TOKEN', 'ghp_FAKE_helper_token_0123456789');
@@ -761,6 +761,7 @@ describe.skipIf(whichSync('git') === undefined)('installExtension() through git'
       expect(error.message).toContain('https://objects.example/download?…');
       expect(error.message).not.toContain('SIGNED');
       expect(error.message).not.toContain('ghp_FAKE');
+      expect(error.message).not.toContain('ppass');
     }
   );
 
