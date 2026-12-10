@@ -312,7 +312,23 @@ describe('the scaffold', () => {
   });
 });
 
-describe('the command, end to end', () => {
+/**
+ * What a case that spawns the CLI is given, where vitest's default is 10 s.
+ *
+ * Every case in the next `describe` starts a node process on the CLI's source
+ * and scaffolds into a temporary directory, which is 0.7 s on an idle runner
+ * and took 11.7 s on a Windows one under load (SIG-1085) -- the same test
+ * 710 ms and 1,521 ms on the other two Windows jobs of that run. What they
+ * answer is what the scaffold wrote, which a slow runner does not change, so
+ * the limit is only there to end a hang. It is the 60 s the other files that
+ * spawn this package's CLI give a case (`build-command.test.ts`,
+ * `extension-build.test.ts`, `package-command.test.ts`), set on the
+ * `describe` as `repl-history.test.ts` does rather than on twenty cases
+ * one by one, where the next one added would be the one that was missed.
+ */
+const SPAWNED_CASE = 60_000;
+
+describe('the command, end to end', { timeout: SPAWNED_CASE }, () => {
   let dir: string;
 
   beforeEach(() => {
