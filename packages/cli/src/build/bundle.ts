@@ -46,7 +46,7 @@ import {
 } from './diagnostic.ts';
 import { landsAt, RUNTIME, type DiscoveredApp } from './discover.ts';
 import { escapeChunks } from './escape-chunks.ts';
-import { EXTENSION_FILE } from './extension.ts';
+import { EXTENSION_FILE, SHARED_EXTENSION_FILE } from './extension.ts';
 import { generateBin, generateExtension, specifier, type GenerateBinOptions } from './generate.ts';
 import { nameRestorer } from './keep-names.ts';
 import { MODULE_RE, parses, parseTree } from './parse-module.ts';
@@ -160,6 +160,19 @@ export interface BundleOptions {
    * is not: extensions stay outside packaged binaries.
    */
   readonly extension?: boolean;
+  /**
+   * Build the shared form of the extension and nothing else: `extension.shared.mjs`, the
+   * same schema with `@ttylabs/sigil` left as an import for a host to resolve to its own
+   * copy (SIG-1013).
+   *
+   * A second pass over the same app rather than a third entry of the first, because an
+   * `external` is the whole bundle's: one graph cannot hold the runtime inlined for the
+   * executable and left out for the module. It writes beside what the first pass wrote and
+   * so is given no `beforeWrite` -- that is where the output directory is emptied -- and
+   * its `bin` in the result is the shared module, which is not an executable. Needs
+   * `extension`, and is refused with `bin` and `form: 'cjs'` for the reasons it is.
+   */
+  readonly shared?: boolean;
   /**
    * What a crash prints in the built app, from `"crashes"` in `sigil.json`.
    *
@@ -446,6 +459,7 @@ export async function bundleApp(options: BundleOptions): Promise<BundleResult> {
     outputs = [],
     safelist,
     shake = true,
+    shared = false,
     sourcemap = true,
     tree,
     updateCheck,
@@ -467,16 +481,22 @@ export async function bundleApp(options: BundleOptions): Promise<BundleResult> {
   // what a mountable build cannot be, said by the function that would otherwise
   // produce a bundle with no second entry. The command refuses these first with a
   // sentence about the manifest; this is for a caller that is not the command
-  if (
-    extension &&
-    (bin !== undefined || cjs || `${binName}.mjs`.toLowerCase() === EXTENSION_FILE)
-  ) {
+  if (shared && !extension) {
+    throw new CLIError('Cannot build the shared form of an extension without the extension.');
+  }
+
+  // the executable's name against the two files an extension build writes beside it
+  const reserved = [EXTENSION_FILE, SHARED_EXTENSION_FILE].find(
+    (file) => `${binName}.mjs`.toLowerCase() === file
+  );
+
+  if (extension && (bin !== undefined || cjs || reserved !== undefined)) {
     throw new CLIError(
       bin !== undefined
         ? 'Cannot build an extension from an executable of its own: it calls main() itself, so there is no schema for a host to mount.'
         : cjs
           ? 'Cannot build an extension as CommonJS: a mountable extension is an ES module, and extensions stay outside packaged binaries.'
-          : `Cannot build an extension named "${escapeValue(binName)}": the executable would be written over the extension, which is always ${EXTENSION_FILE}. Give the executable another name with --name.`
+          : `Cannot build an extension named "${escapeValue(binName)}": the executable would be written over the extension, whose files are always ${EXTENSION_FILE} and ${SHARED_EXTENSION_FILE}. Give the executable another name with --name.`
     );
   }
 
@@ -506,9 +526,20 @@ export async function bundleApp(options: BundleOptions): Promise<BundleResult> {
   const input = bin ?? generated!.file;
   // every module rolldown is pointed at, named. One entry is a path; two are a
   // record, so that each is written under the name it is asked for
-  const inputs: Record<string, string> | string = generated?.extension
-    ? { [EXTENSION_ENTRY]: generated.extension, bin: generated.file }
-    : input;
+  const inputs: Record<string, string> | string = shared
+    ? { [EXTENSION_ENTRY]: generated!.extension! }
+    : generated?.extension
+      ? { [EXTENSION_ENTRY]: generated.extension, bin: generated.file }
+      : input;
+
+  // the sigil extensions the schema and its commands declare with a literal path, which the
+  // entry imports so that they are chunks of the app rather than a directory to find.
+  // Planned before the bundle because a shared one changes how the bundle resolves
+  const plan = generated ? planExtensions(app, tree.commands) : undefined;
+  const scopes = [
+    ...(plan?.bundled ?? []),
+    ...(plan?.commands ?? []).flatMap((it) => it.sites.flatMap((site) => site.bundled)),
+  ].flatMap((it) => (it.scope === undefined ? [] : [it.scope]));
 
   const unresolved: RolldownLog[] = [];
   // a template that cannot be compiled, collected rather than thrown out of the
@@ -544,7 +575,12 @@ export async function bundleApp(options: BundleOptions): Promise<BundleResult> {
     // left as imports rather than inlined. Rolldown does not report these as
     // unresolved, which is the point: an external is a deliberate answer to
     // "this cannot be inlined" and an unresolved import is the absence of one
-    external: external.flatMap((name) => [name, new RegExp(`^${escapeRegExp(name)}/`)]),
+    // a conditional rather than a spread, which reads a string as its letters: `flatMap()` on
+    // what is not an array throws, and a test holds that to be a build that leaves nothing
+    external: (shared ? [...external, RUNTIME] : external).flatMap((name) => [
+      name,
+      new RegExp(`^${escapeRegExp(name)}/`),
+    ]),
     input: inputs,
     // an import a bundler cannot resolve is left as an import, so the bundle
     // reaches for it at run time -- which is the zero-dependency promise
@@ -608,6 +644,7 @@ export async function bundleApp(options: BundleOptions): Promise<BundleResult> {
     },
     platform: 'node',
     plugins: [
+      ...(scopes.length && generated ? [sharedRuntime(scopes, generated.file)] : []),
       {
         name: 'sigil:update-check',
         /**
@@ -924,16 +961,15 @@ export async function bundleApp(options: BundleOptions): Promise<BundleResult> {
     if (generated) {
       // the sigil extensions the schema declares with a literal path, which the entry
       // imports so that they are chunks of the app rather than a directory to find
-      const planned = planExtensions(app, tree.commands);
       writeEntry(
         generated,
         app,
         tree,
         {
-          commandExtensions: planned.commands,
+          commandExtensions: plan!.commands,
           crashes,
           defaultLocale,
-          extensions: planned.bundled,
+          extensions: plan!.bundled,
         },
         cjs
       );
@@ -949,10 +985,12 @@ export async function bundleApp(options: BundleOptions): Promise<BundleResult> {
         dir: out,
         // one name for one entry, and the two names for two: the extension is
         // written as `EXTENSION_FILE` whatever the executable is called
-        entryFileNames: generated?.extension
-          ? (chunk: { name: string }) =>
-              chunk.name === EXTENSION_ENTRY ? EXTENSION_FILE : entryFile
-          : entryFile,
+        entryFileNames: shared
+          ? SHARED_EXTENSION_FILE
+          : generated?.extension
+            ? (chunk: { name: string }) =>
+                chunk.name === EXTENSION_ENTRY ? EXTENSION_FILE : entryFile
+            : entryFile,
         format: cjs ? 'cjs' : 'esm',
         // the framework's components keep their names, so that an owner path on
         // a coded error says `<For>` and not what the minifier called it
@@ -1069,22 +1107,28 @@ export async function bundleApp(options: BundleOptions): Promise<BundleResult> {
       }))
       .sort((one, other) => other.size - one.size);
 
-    const executable = join(out, entryFile);
+    const executable = join(out, shared ? SHARED_EXTENSION_FILE : entryFile);
 
     // the bit, because a shebang without it is a file nobody can run. `0o755`
     // rather than a mask off the umask: what a bin needs is the same everywhere
     // and an umask that happened to be 077 would produce one only its owner
-    // could execute
-    chmodSync(executable, 0o755);
+    // could execute. The shared form is a module and not run
+    if (!shared) {
+      chmodSync(executable, 0o755);
+    }
 
     return {
       bin: executable,
       chunks,
-      ...(generated?.extension && { extension: join(out, EXTENSION_FILE) }),
+      ...(generated?.extension && !shared && { extension: join(out, EXTENSION_FILE) }),
       external: [...external],
       inlined: inlinedPackages(
         app.root,
-        generated?.extension ? [input, generated.extension] : input,
+        shared
+          ? generated!.extension!
+          : generated?.extension
+            ? [input, generated.extension]
+            : input,
         written.output
       ),
       styles: styleReport(shaker),
@@ -1956,6 +2000,64 @@ export function undo(out: string, output: readonly { fileName: string }[]): void
       dir = dirname(dir);
     }
   }
+}
+
+/** `@ttylabs/sigil` and every subpath of it, which is what an extension's shared form imports. */
+const RUNTIME_IMPORT = new RegExp(`^${escapeRegExp(RUNTIME)}(?:/|$)`);
+
+/**
+ * Resolves the runtime a shared extension imports to the app's own copy (SIG-1013).
+ *
+ * An extension's shared form leaves `@ttylabs/sigil` as an import, and left to the
+ * bundler it would be found from the extension's own directory -- an installed copy of
+ * the package beside it, or none. Asked from the generated entry instead, it is the copy
+ * the app itself inlines, so the app holds one runtime where the self-contained form
+ * would have made two.
+ *
+ * **Scoped to modules under the extension's directory**, which is what it is asked about
+ * and all it should answer: the app's own modules resolve as they always did, and an
+ * extension that did not qualify for sharing is not in `scopes` and keeps its own copy.
+ * The directory is asked both as it was written and as the file system resolves it,
+ * because the bundler names a module by its real path and an extension linked from
+ * somewhere else is under a symbolic link -- and the importer is asked both ways as well,
+ * since the bundler's spelling of that real path is not always the file system's.
+ *
+ * @param scopes - The extensions' package directories.
+ * @param from - A module of the app's own, which the specifier is resolved from.
+ * @returns The plugin.
+ */
+function sharedRuntime(scopes: readonly string[], from: string): Plugin {
+  const roots = scopes.flatMap((dir) => {
+    const real = landsAt(dir);
+    return real === dir ? [dir] : [dir, real];
+  });
+
+  // the importer as the file system names it, asked once per module: the bundler may spell
+  // a module's path as a link stored it (on Windows a junction keeps the target's 8.3
+  // short name, `RUNNER~1`), which is not the spelling `landsAt()` gives the directory
+  const landed = new Map<string, string>();
+  const within = (importer: string): boolean => {
+    if (roots.some((root) => isInside(root, importer))) {
+      return true;
+    }
+    let real = landed.get(importer);
+    if (real === undefined) {
+      real = landsAt(importer);
+      landed.set(importer, real);
+    }
+    return roots.some((root) => isInside(root, real));
+  };
+
+  return {
+    name: 'sigil:shared-runtime',
+    async resolveId(source, importer, options) {
+      if (importer === undefined || !RUNTIME_IMPORT.test(source) || !within(importer)) {
+        return null;
+      }
+
+      return this.resolve(source, from, { ...options, skipSelf: true });
+    },
+  };
 }
 
 /**
