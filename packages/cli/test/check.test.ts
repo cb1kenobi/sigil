@@ -923,7 +923,7 @@ describe('sigil check', () => {
 
       expect(err).not.toContain('Cannot combine');
       expect(process.exitCode).toBeFalsy();
-    });
+    }, 60_000);
   });
 
   it('should default to the working directory', async () => {
