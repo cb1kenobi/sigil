@@ -11,8 +11,7 @@ import {
 import { runCommand } from '../../../src/testing/command.js';
 import { whichSync } from '../../../src/which.js';
 import { tempDir } from '../../temp.js';
-import { readRecords, sigilPkg, tgz, type Member } from './helpers.js';
-import { spawnSync } from 'node:child_process';
+import { readRecords, sigilPkg, tgz, writeStub, type Member } from './helpers.js';
 import {
   existsSync,
   mkdirSync,
@@ -91,24 +90,6 @@ for (const name of Object.keys(manifest.dependencies ?? {})) {
   if (env.STUB_GYP) writeFileSync(join(at, 'binding.gyp'), '{}');
 }
 `;
-
-/**
- * Writes a script the test is about to run, without this process ever holding the file
- * open for writing: `packages/cli/test/executable.ts`'s `writeExecutable()`, which is
- * why (SIG-482, `ETXTBSY` on Linux), and which is not imported because it is another
- * package's test helper and is imported there with a `.ts` extension this package's
- * tsconfig refuses. The mode is set by the shell for the same reason.
- */
-function writeStub(path: string, contents: string): void {
-  const wrote = spawnSync('/bin/sh', ['-c', 'cat > "$1" && chmod 755 "$1"', 'sh', path], {
-    encoding: 'utf-8',
-    input: contents,
-  });
-
-  if (wrote.status !== 0) {
-    throw new Error(`Could not write ${path}: ${wrote.stderr}`);
-  }
-}
 
 /**
  * Puts a package manager called `name` on a `PATH` of its own, which is that
