@@ -181,31 +181,29 @@ describe('verifying a runtime against its own origin', () => {
   });
 
   describe('node', () => {
+    const COLD = { timeout: 30_000 };
+
     // The first test of the file, and the one that pays for every spawn being cold
     // (SIG-1069): it runs `tar` twice and `node --version` once, and on Windows it
     // took 10.7 s on one run where the next test, doing the same three spawns, took
     // 0.36 s, and 0.2 s on a run that was not slow. Slow rather than stuck, and there
     // is nothing to share: the other tests are already the warm case. 30 s is about
     // three times the worst measured.
-    it(
-      'should extract and cache an archive that matches SHASUMS256.txt',
-      { timeout: 30_000 },
-      async () => {
-        const bytes = archive('node', 'REAL');
-        const calls = origin({ bytes, digest: sha256(bytes) });
+    it('should extract and cache an archive that matches SHASUMS256.txt', COLD, async () => {
+      const bytes = archive('node', 'REAL');
+      const calls = origin({ bytes, digest: sha256(bytes) });
 
-        const path = await resolve('node', VERSION, TARGET);
+      const path = await resolve('node', VERSION, TARGET);
 
-        expect(path).toBe(join(cached('node'), NAME('node')));
-        expect(readFileSync(path, 'utf-8')).toBe('REAL');
-        expect(existsSync(join(cached('node'), 'sigil-verified.json'))).toBe(true);
-        // the digest document and the archive, both from nodejs.org
-        expect(calls.map((one) => one.url.split('/').slice(0, 5).join('/'))).toEqual([
-          'https://nodejs.org/dist/v9.9.9',
-          'https://nodejs.org/dist/v9.9.9',
-        ]);
-      }
-    );
+      expect(path).toBe(join(cached('node'), NAME('node')));
+      expect(readFileSync(path, 'utf-8')).toBe('REAL');
+      expect(existsSync(join(cached('node'), 'sigil-verified.json'))).toBe(true);
+      // the digest document and the archive, both from nodejs.org
+      expect(calls.map((one) => one.url.split('/').slice(0, 5).join('/'))).toEqual([
+        'https://nodejs.org/dist/v9.9.9',
+        'https://nodejs.org/dist/v9.9.9',
+      ]);
+    });
 
     it('should follow no redirect on any request it makes', async () => {
       const bytes = archive('node', 'REAL');
