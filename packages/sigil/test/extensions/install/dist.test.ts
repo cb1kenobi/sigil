@@ -64,6 +64,8 @@ describe('the extensions/install entry', () => {
   });
 
   it('should stay small, since it is only the commands and the kernel', () => {
-    expect(graphBytes(staticGraph(entry))).toBeLessThan(17 * 1024);
+    // 17,416 B as of SIG-1013, which exports the range reader here for the build; the installer
+    // behind the `import()` is 79,913 B, so 24 KiB still fails the day it is pulled on
+    expect(graphBytes(staticGraph(entry))).toBeLessThan(24 * 1024);
   });
 });

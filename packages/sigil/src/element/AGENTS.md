@@ -339,7 +339,7 @@ the entry it belongs to.
   | U+E0001                | marked: the deprecated language tag                                        |
   | U+00AD                 | marked: the soft hyphen                                                    |
   | U+3164, U+FFA0         | marked: the Hangul fillers of the compatibility block, which draw as blank |
-  | U+E0020 to U+E007F     | marked **outside a subdivision flag**, left inside one                     |
+  | U+E0020 to U+E007F     | marked **outside the England, Scotland and Wales flags**, left inside them |
   | U+034F, U+115F, U+1160 | marked only when nothing that draws shares their grapheme cluster          |
 
   **Tag characters** are marked except in the sequence they exist for: U+1F3F4, then
@@ -351,13 +351,8 @@ the entry it belongs to.
   is hidden inside an emoji, and no sequence the Unicode data lists has another
   base. An unterminated run, a stray run, a cancel tag alone and a run behind
   anything else are marked. A flag that is followed by more tags keeps the flag
-  and marks them. The body is **three to six** characters, a region and a
-  subdivision code, so a long hidden message in flag clothing is marked (review
-  found the first version, an open `+`, passed any length). What this does not do
-  is judge the letters: `gbxyz` is a flag as far as this pattern goes, since which
-  subdivisions exist is data that moves, and the hiding it still allows is up to
-  six lowercase letters or digits inside a flag, which is the limit rather than
-  something to widen the pattern around.
+  and marks them. The body was checked by shape, three to six characters, and is
+  **a list of the three** since SIG-1050: see the entry after this one.
 
   **Two code units, so two replacements.** The tag characters and U+E0001 are
   astral, and `printable()` promises one replacement per code unit so that an
@@ -385,20 +380,20 @@ the entry it belongs to.
   engine does not join leaves the filler marked, which is the safe direction.
   U+3164 and U+FFA0 have no sequence they belong to and are marked everywhere,
   and U+115F and U+1160 in a cluster with only fillers are marked. **The limit
-  is deliberate:** a cluster with any base keeps the character, so U+034F inside
-  `file` is left and `fi<U+034F>le` draws like `file`, and a filler after a complete
-  syllable is left too. Telling a joiner that does work from one that does none
-  needs the script's rules, not the cluster's, which is more than this check, and
-  the principle was to leave one that is in a cluster with a visible base. A
+  is deliberate, and SIG-1050 decided to keep it:** a cluster with any base keeps
+  the character, so U+034F inside `file` is left and `fi<U+034F>le` draws like
+  `file`, and a filler after a complete syllable is left too. Telling a joiner that
+  does work from one that does none needs the script's rules, not the cluster's,
+  and the rules are not there to be had: the combining grapheme joiner is how a
+  collation contraction is broken between **two letters** (the Slovak `ch`), so
+  `c<U+034F>h` is a legitimate use that no script table says is wrong, and the one
+  thing that separates it from `fi<U+034F>le` is the language. The principle was
+  to leave one that is in a cluster with a visible base. A
   private use character counts as a base (a Nerd Font glyph draws); an unassigned
   one does not.
 
-  **Considered and left, for a follow-up:** the other default-ignorable code points
-  that nothing assigns or uses, U+FFF0 to U+FFF8, U+E0000, U+E0002 to U+E001F and
-  U+E0080 and up, the musical and shorthand format controls (U+1D173 to U+1D17A,
-  U+1BCA0 to U+1BCA3), the Khmer inherent vowels U+17B4 and U+17B5, and the braille
-  blank U+2800. Each draws as nothing or blank, so each fits the principle; the
-  ticket named the set above and these were not in it.
+  **The rest of the default-ignorable code points were decided by SIG-1050**, in the
+  entry after this one.
 
   **The soft hyphen is marked, and prose shows it.** A terminal draws nothing for
   U+00AD in most fonts, which is the classic invisible difference between two
@@ -413,6 +408,76 @@ the entry it belongs to.
   filler's place in the base exclusion each fails a named test. `the one set of
   control characters` still walks every code point and now expects exactly this
   set, so a character joins it by an edit to the test too.
+
+- **What SIG-901 left, decided (SIG-1050): the other default-ignorable code
+  points, a flag's body, and a joiner beside a base.** Decided by the planner's
+  reading of the ticket, open to Chris's review. The principle is SIG-901's, a
+  character that draws as nothing on its own is marked unless a script is spelled
+  with it, and each of the three questions it left is answered by it.
+
+  | characters                                                          | decision                                                                     |
+  | ------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+  | U+FFF0 to U+FFF8                                                    | marked: unassigned, below the annotation characters, which are marked        |
+  | U+E0000, U+E0002 to U+E001F, U+E0080 to U+E00FF, U+E01F0 to U+E0FFF | marked: unassigned, in the tag block and either side of the selectors        |
+  | U+1D173 to U+1D17A                                                  | marked: the musical beams, ties, slurs and phrases, which only notation uses |
+  | U+17B4, U+17B5                                                      | marked: the Khmer inherent vowels, which Unicode discourages                 |
+  | U+1BCA0 to U+1BCA3                                                  | **left**: a Duployan word is spelled with them, which makes them a joiner    |
+  | U+2800                                                              | **left**: a cell of braille art                                              |
+  | U+E0100 to U+E01EF                                                  | left: the variation selectors supplement, as the others are                  |
+
+  The unassigned ones are marked for the reason U+2065 is: they are unassigned
+  **and** default-ignorable, so they draw as nothing and a name has no use for them
+  (an unassigned character that is not default-ignorable, U+0378, is drawn and is
+  not marked). The range goes
+  past the ticket's list, which stopped at U+E001F, to U+E0080 and up: the
+  ticket's list was the part of the default-ignorable set that SIG-901 had
+  named, and leaving the rest of the same unassigned block would be a rule with a
+  hole in it. The Khmer vowels are marks and are marked on a consonant too, since
+  they draw nothing there either. **The musical controls are marked** on the
+  invisible operators' reasoning, that only one trade uses them and a terminal draws
+  none of the beam. **The shorthand controls are left** on U+180E's: a letter overlap
+  is spelled into a Duployan word, so it is the shape of the case the list exists to
+  protect and no name needs one to look different. What is kept is the string:
+  the canvas stores no cell for a zero-width cluster, so the controls are not
+  drawn by a terminal here either way, and `text(printable(s))` draws a Duployan
+  word without them, as it did before this entry. The controls stay in the name so
+  that it is the name on disk.
+
+  **U+2800 is left, and that parts company with `escapeControls()`**, which escapes
+  it (it also escapes U+1BCA0 and the variation selectors supplement, which are left
+  too, for the same reason: it echoes a value and this one previews a name or a file). That function echoes a value, which is
+  not art, and the blank pattern is a lookalike for a space there. Here a file's
+  contents go through `printable()`, and a file of braille art written elsewhere
+  holds U+2800 for every empty cell, so marking it would turn each into `�`. (Sigil's
+  own charts and sub-cell canvas never write one: an empty cell is a space or
+  nothing there.) A lone U+2800 in a name remains a lookalike for a space, and
+  U+3164 is marked for being that very thing, which is the inconsistency this
+  accepts and the cost of it, taken because the
+  alternative is a rule about what stands next to it, which is more than a one for
+  one replacement should carry.
+
+  **A joiner beside a base stays as it is,** and the reason is in the cluster
+  paragraph above: it needs the language, and `c<U+034F>h` is a use. The test
+  `should leave U+034F inside a cluster with a base` pins it, so widening it is a
+  decision made against that test.
+
+  **A flag's body is a list: `gbeng`, `gbsct` or `gbwls`.** The Unicode emoji data
+  lists exactly three subdivision flags, and they have been the same three since
+  Emoji 5.0, so the list costs a constant of three alternatives and closes the hole
+  the shape check left: a body of the right length and any letters, so `gbxyz`
+  passed, and so did up to six letters of hidden text. What it costs is a valid
+  tag sequence that is valid but not in the emoji set (RGI), such as `usca` for
+  California, being marked; a terminal draws the emoji set, and the rest as a
+  black flag with nothing after it. This is a policy about the emoji data and
+  not a check of what a font can draw. A subdivision the data adds later is an edit to `FLAG` and to the test,
+  and `printable.test.ts` names one that is not on the list for each of the
+  length, the shape and the letters.
+
+  The test's `ASTRAL` and `INVISIBLE` lists were widened to match and `the one set of
+  control characters` still holds the set to them, for every code point. Each of
+  the above was sabotaged: the flag back to a pattern, the Khmer vowels, the
+  musical range, the E0080 range and the FFF0 end of the list each out of the
+  set, and U+2800 into it.
 
 - **A `nowrap` text's minimum is its widest line, not its whole string.**
   `stringWidth()` reads a newline as nothing, so a label broken over two lines

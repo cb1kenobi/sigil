@@ -140,6 +140,18 @@ const DRAIN_MS = 250;
 const DRAIN_CAP_MS = 2000;
 
 /**
+ * How long after the first read that finds the cap past the reads wait for the timer before
+ * they end the wait themselves.
+ *
+ * A loop that is working reaches the cap's timer, and its yield, within a turn of the first
+ * such read, and a host that was stalled wakes to its timer first and then reads what is
+ * waiting on both pipes. One whose reads starve its timers and its immediates -- Bun's, and
+ * Node's too for a pipe that is never empty -- never reaches them, and this is the bound for
+ * that one.
+ */
+const STARVED_MS = 500;
+
+/**
  * What `spawnInEmulator()` takes: where the child runs, its environment, and whether the command
  * is a line for the shell.
  */
@@ -266,6 +278,8 @@ export function spawnInEmulator(
   // a pty gives that this cannot: the interleaving is whatever the kernel read first
   /** Told by each read of a pipe, so a child that has exited is not reported mid-output. */
   let reading: (() => void) | undefined;
+  /** Told by each read, so a pipe that never goes quiet can end the wait that no timer will. */
+  let overdue: (() => void) | undefined;
   // each pipe is decoded on its own: they share an emulator and not a byte stream, so
   // a character half-written to one must not be finished by what the other sends
   for (const stream of [child.stdout, child.stderr]) {
@@ -273,6 +287,7 @@ export function spawnInEmulator(
     const decoder = new TextDecoder();
     stream?.on('data', (chunk: Uint8Array) => {
       emulator.write(decoder.decode(map(chunk), { stream: true }));
+      overdue?.();
       reading?.();
     });
   }
@@ -288,27 +303,68 @@ export function spawnInEmulator(
     // at the most, and then reported
     let grace: ReturnType<typeof setTimeout> | undefined;
     let exitedAt = 0;
+    /** When a read first found the cap past, or 0 before one did. */
+    let lateAt = 0;
+    let finished = false;
     const finish = (code: number | null, signal: NodeJS.Signals | null): void => {
       clearTimeout(grace);
+      // nothing is waiting on the grace any more, which is also what tells a yield that is
+      // still on its way that `close` got there first
+      grace = undefined;
       reading = undefined;
+      overdue = undefined;
+      finished = true;
       stopReplying();
       resolve(ended ?? { code, signal });
+    };
+    const giveUp = (): void => {
+      // the pipes are given up: what the grandchild writes from here on still
+      // reaches the screen, unless the read that ended the wait closed them, but no longer
+      // keeps this process alive for it
+      for (const stream of [child.stdout, child.stderr, child.stdin]) {
+        (stream as { unref?: () => void } | null)?.unref?.();
+      }
+      finish(ended?.code ?? null, ended?.signal ?? null);
+    };
+    // Node reads in the poll phase, which is between the timers and the first immediate;
+    // Bun was measured to run the first immediate before it reads and the second after, so
+    // there are two, which costs Node one more turn of a loop that has nothing waiting
+    const yieldToPipes = (then: () => void): void => {
+      setImmediate(() => setImmediate(then));
     };
     const settle = (): void => {
       clearTimeout(grace);
       const left = Math.min(DRAIN_MS, exitedAt + DRAIN_CAP_MS - Date.now());
-      grace = setTimeout(
+      const timer = setTimeout(
         () => {
-          // the pipes are given up: what the grandchild writes from here on still
-          // reaches the screen, but no longer keeps this process alive for it
-          for (const stream of [child.stdout, child.stderr, child.stdin]) {
-            (stream as { unref?: () => void } | null)?.unref?.();
+          // a loop that was held past the grace wakes to its timers before it polls its
+          // pipes, so what was written meanwhile may be waiting unread. Yielding lets
+          // the loop reach its pipes, and a read there starts the grace again, which is
+          // what `grace === timer` asks about
+          if (exitedAt + DRAIN_CAP_MS - Date.now() <= 0) {
+            // the cap is the bound, and a pipe that never goes quiet would find something
+            // to read at every yield, so there is one last yield here -- a host stalled
+            // past the cap woke to its timers first as well -- and then it is given up
+            // whatever the yield found. What was read meanwhile is on the screen. A read in
+            // the yield may start the grace again, and it does no harm: the give-up below
+            // is not conditional on one
+            yieldToPipes(() => {
+              if (!finished) {
+                giveUp();
+              }
+            });
+            return;
           }
-          finish(ended?.code ?? null, ended?.signal ?? null);
+          yieldToPipes(() => {
+            if (grace === timer) {
+              giveUp();
+            }
+          });
         },
         Math.max(0, left)
       );
-      grace.unref();
+      grace = timer;
+      timer.unref();
     };
     child.on('error', (error) => {
       emulator.write(`${error.message}\r\n`);
@@ -318,6 +374,30 @@ export function spawnInEmulator(
       ended = { code, signal };
       exitedAt = Date.now();
       reading = settle;
+      // Bun reads a pipe that keeps producing in a loop that serves neither a timer nor an
+      // immediate, and does not run what `await exited` is waiting to do until the reads
+      // stop: measured at 5 to 44 s after the cap on 1.4.4. So a read that finds the cap
+      // `STARVED_MS` past the first read that found it so, with nothing having ended the wait, ends it itself and closes the
+      // pipes, which is what lets the loop get to the rest. They are closed and not paused: a
+      // paused pipe never reads its end, so `close` never comes and the group and the
+      // process's hooks are never let go. What the grandchild writes from here on is not
+      // shown, and it may find its pipe closed; that is what a bound that does not depend on
+      // reading costs. A loop that gets to its timer ends the wait there and this is not reached,
+      // and a pipe that is never empty gets here under Node as well
+      overdue = () => {
+        const now = Date.now();
+        if (now < exitedAt + DRAIN_CAP_MS) {
+          return;
+        }
+        // not the first late read: a host that was stalled past the cap reads a chunk of one
+        // pipe before the other's, and the timer's yield is what delivers the rest
+        lateAt ||= now;
+        if (now - lateAt >= STARVED_MS) {
+          giveUp();
+          child.stdout?.destroy();
+          child.stderr?.destroy();
+        }
+      };
       settle();
     });
     child.once('close', finish);

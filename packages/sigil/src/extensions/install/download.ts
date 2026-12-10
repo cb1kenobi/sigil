@@ -26,8 +26,12 @@ import { createHash } from 'node:crypto';
  * - `follow` follows it, and refuses an answer that ended somewhere that is not
  *   https. For an origin that redirects as a matter of course -- a GitHub
  *   release URL always does.
+ * - `manual` hands the redirect back, status and `Location` and all, for a
+ *   caller that has to decide what to send to the next address: a credential
+ *   must not follow a redirect to another origin, and what `follow` does with
+ *   one is the runtime's rule and not this module's.
  */
-export type RedirectPolicy = 'error' | 'follow';
+export type RedirectPolicy = 'error' | 'follow' | 'manual';
 
 /** What {@link timedFetch} is told. */
 export interface TimedFetchOptions {
@@ -37,7 +41,22 @@ export interface TimedFetchOptions {
   readonly redirect: RedirectPolicy;
   /** How long the whole exchange may take, body included, in milliseconds. */
   readonly timeout: number;
+  /**
+   * The bearer token for a URL, or `undefined` for one that has none (SIG-1019).
+   *
+   * Asked **for every request** the exchange makes -- the first, and each address a
+   * redirect names -- and never carried from one to the next, so a token meant for
+   * one host cannot reach another by being redirected there: the other host is
+   * asked for its own. A redirect is followed here and not by `fetch` for that
+   * reason, since `fetch` decides for itself what to do with a header at a hop.
+   * The token goes in the `Authorization` header of that one request, and this
+   * function never prints, records or logs it.
+   */
+  readonly bearer?: (url: string) => string | undefined;
 }
+
+/** The most redirects an exchange with a bearer token follows. `fetch`'s own limit is 20. */
+const MAX_REDIRECTS = 20;
 
 /**
  * A URL as it may be printed or recorded: no credentials, no query, no fragment.
@@ -84,8 +103,23 @@ function withoutUserinfo(url: string): string {
   // anywhere in the text, not only at its start: what is refused may be quoted,
   // bracketed or pasted behind a word. And generous about what userinfo is --
   // a `?` or `#` in it included -- because over-redacting a line of text costs
-  // nothing and a parser's idea of the authority is `hasCredentials()`'s job
-  return strip(url).replace(/([a-z][a-z0-9+.-]*:[/\\]+)[^/\\]*@/gi, '$1…@');
+  // nothing and a parser's idea of the authority is `hasCredentials()`'s job.
+  // What stands between the scheme's colon and the userinfo, by scheme. The
+  // special ones, which the WHATWG parser reads `https:user:pw@host` and
+  // `https:\user@host` as an authority for: any run of slashes, none included,
+  // and a backslash or whitespace ends the userinfo -- whitespace because with no slash
+  // to anchor it the userinfo could otherwise run across a sentence, which over-redacts
+  // prose and is quadratic over a run of `ws: ` (the parser percent-encodes a space in
+  // userinfo, so only a contrived spelling is given up) -- and the scheme is not the tail of a
+  // word, so `follows: a@b` is prose. Any other scheme with exactly `//`, as a whole word and one letter included: a
+  // backslash is part of the userinfo there, as it is to `hasCredentials()`.
+  // Or a run of slashes, for a scheme of two letters or more (`C:\` is a drive,
+  // so a single letter needs two).
+  return strip(url).replace(
+    /(?:(?<![a-z0-9+/\\:-])((?:https?|wss?|ftp):[/\\]*)[^/\\\s]*|((?<![a-z0-9+.-])(?!(?:https?|wss?|ftp):)[a-z][a-z0-9+.-]*:\/\/)[^/]*|([a-z][a-z0-9+.-]+:[/\\]+|[a-z]:[/\\]{2,})[^/\\]*)@/gi,
+    (_, special: string | undefined, slashes: string | undefined, run: string | undefined) =>
+      `${special ?? slashes ?? run}…@`
+  );
 }
 
 /** The most of an archive that is accepted, as it comes over the wire or out of `git archive`. */
@@ -124,10 +158,13 @@ function strip(url: string): string {
  * @returns `true` when the authority has userinfo.
  */
 export function hasCredentials(url: string): boolean {
-  // after `strip()`, which is what the parser does first; then the authority
-  // follows any run of slashes or backslashes after the scheme and ends at the
-  // next one or a `?` or `#`
-  return /^[a-z][a-z0-9+.-]*:[/\\]*[^/\\?#]*@/i.test(strip(url));
+  // after `strip()`, which is what the parser does first. For the special
+  // schemes the authority follows any run of slashes or backslashes, none
+  // included, and ends at the next one or a `?` or `#`. Any other scheme has one
+  // only after exactly `//`, and a backslash does not end it
+  return /^(?:(?:https?|wss?|ftp):[/\\]*[^/\\?#]*|(?!(?:https?|wss?|ftp):)[a-z][a-z0-9+.-]*:\/\/[^/?#]*)@/i.test(
+    strip(url)
+  );
 }
 
 /**
@@ -156,11 +193,67 @@ export async function timedFetch(url: string, options: TimedFetchOptions): Promi
     );
   }
 
-  const response = await fetch(url, {
-    ...(options.headers ? { headers: options.headers } : {}),
-    redirect: options.redirect,
-    signal: AbortSignal.timeout(options.timeout),
-  });
+  const signal = AbortSignal.timeout(options.timeout);
+  // a token is why the redirects are followed here: each hop is a request of its
+  // own, which asks for its own credential
+  const manual = options.bearer !== undefined && options.redirect === 'follow';
+  let target = url;
+  let response: Response;
+  const sent = new Set<string>();
+
+  for (let hops = 0; ; hops++) {
+    const token = options.bearer?.(target);
+    const headers = token
+      ? { ...options.headers, authorization: `Bearer ${token}` }
+      : options.headers;
+
+    if (token) {
+      sent.add(token);
+    }
+
+    try {
+      response = await fetch(target, {
+        ...(headers ? { headers } : {}),
+        redirect: manual ? 'manual' : options.redirect,
+        signal,
+      });
+    } catch (error) {
+      throw sent.size ? withoutTokens(error, sent) : error;
+    }
+
+    const location =
+      manual && isRedirect(response.status) ? response.headers.get('location') : null;
+
+    if (location === null) {
+      break;
+    }
+
+    void response.body?.cancel().catch(() => undefined);
+
+    if (hops >= MAX_REDIRECTS) {
+      throw new CLIError(
+        `Refusing ${escapeControls(redactUrl(url))}: it redirected more than ${MAX_REDIRECTS} times.`
+      );
+    }
+
+    let next: URL;
+
+    try {
+      next = new URL(location, target);
+    } catch {
+      throw new CLIError(
+        `Refusing ${escapeControls(redactUrl(url))}: it redirected to an address that is not a URL.`
+      );
+    }
+
+    if (next.protocol !== 'https:' || next.username || next.password) {
+      throw new CLIError(
+        `Refusing ${escapeControls(redactUrl(url))}: it redirected to ${escapeControls(redactUrl(next.href))}, which is ${next.protocol === 'https:' ? 'an address with credentials in it' : 'not https'}.`
+      );
+    }
+
+    target = next.href;
+  }
 
   // the final address, which `fetch` reports after following. A stub that has
   // none is not asked: nothing was followed
@@ -173,6 +266,44 @@ export async function timedFetch(url: string, options: TimedFetchOptions): Promi
   }
 
   return response;
+}
+
+/**
+ * An error from `fetch` with every token taken out of its message and its cause's.
+ *
+ * An engine's error is free to quote what it was asked with, a header among it, and
+ * the message is printed and the cause is kept: so when a token was sent, a failure is
+ * rebuilt from its words with the token replaced, and the original -- which still holds
+ * them -- is not attached.
+ */
+function withoutTokens(error: unknown, tokens: ReadonlySet<string>): unknown {
+  if (error instanceof CLIError) {
+    return error;
+  }
+
+  const clean = (value: unknown): string => {
+    let text = String((value as { message?: unknown })?.message ?? value);
+
+    for (const token of tokens) {
+      text = text.split(token).join('…');
+    }
+
+    return text;
+  };
+  const cause = (error as { cause?: unknown } | undefined)?.cause;
+  const code = (cause as { code?: unknown } | undefined)?.code;
+  const rebuilt = new Error(clean(error), {
+    cause: cause === undefined ? undefined : Object.assign(new Error(clean(cause)), { code }),
+  });
+
+  rebuilt.name = (error as Error | undefined)?.name ?? 'Error';
+
+  return rebuilt;
+}
+
+/** A status that names another address to ask. */
+function isRedirect(status: number): boolean {
+  return status === 301 || status === 302 || status === 303 || status === 307 || status === 308;
 }
 
 /**

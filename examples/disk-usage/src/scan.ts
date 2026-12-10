@@ -8,7 +8,7 @@
  * thrown away half done has changed nothing anybody can see.
  */
 
-import { type Category, CATEGORIES, categoryOf, type Disk, isInside, type Kind } from './disk.ts';
+import { type Category, CATEGORIES, categoryOf, type Disk, isWithin, type Kind } from './disk.ts';
 import { basename, join, relative, sep } from 'node:path';
 
 /** One name under the root, as the scan found it. */
@@ -327,7 +327,7 @@ function directory(
 
 /** The names from the root down to `path`, or `undefined` for a path not under it. */
 function stepsTo(root: DiskNode, path: string): string[] | undefined {
-  if (!isInside(path, root.path)) {
+  if (!isWithin(path, root.path)) {
     return undefined;
   }
   const rel = relative(root.path, path);
@@ -429,7 +429,7 @@ export function removePath(scan: Scan, path: string): Scan {
   }
   const links = new Map(scan.links);
   for (const [key, paths] of scan.links) {
-    const kept = paths.filter((p) => !isInside(p, path));
+    const kept = paths.filter((p) => !isWithin(p, path));
     if (kept.length === paths.length) {
       continue;
     }

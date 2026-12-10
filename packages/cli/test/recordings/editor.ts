@@ -51,6 +51,9 @@ export const editor: Script = {
     });
     const workspace = createWorkspace(dir);
 
+    // the file tree reads each directory on the disk's own time, in real time, and a
+    // key pressed on a tree that has not heard back from it opens nothing
+    rec.waitsForDisk();
     await rec.start(() => provideContext(WorkspaceContext, workspace, App), {
       sheets: [stylesheet],
     });

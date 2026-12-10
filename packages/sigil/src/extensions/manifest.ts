@@ -1,4 +1,5 @@
 import { moduleName, routeNameProblem, unscoped } from '../parser/command/routes.js';
+import { isInside } from '../paths.js';
 import {
   Internal,
   type ExtensionDeclaration,
@@ -12,7 +13,8 @@ import { escapeControls } from '../util/escape-controls.js';
 import { redactUrl } from './install/download.js';
 import { parseSource } from './install/source.js';
 import { readFileSync, realpathSync, statSync } from 'node:fs';
-import { basename, dirname, extname, join, resolve } from 'node:path';
+import { createRequire } from 'node:module';
+import { basename, delimiter, dirname, extname, join, resolve, sep } from 'node:path';
 
 /**
  * What a path is, read off disk: the kind of extension, and what it runs.
@@ -36,6 +38,23 @@ export interface ExtensionProgram {
   path: string;
   /** What a node or executable extension runs, absolute. */
   program?: string;
+  /**
+   * The range of `@ttylabs/sigil` the extension says a host may share: its
+   * `peerDependencies["@ttylabs/sigil"]`, as written, and nothing else (SIG-1013).
+   * Absent when there is none, and not checked here: whoever shares asks `isRange()`.
+   */
+  peer?: string;
+  /**
+   * The form of a sigil extension that leaves `@ttylabs/sigil` as an import, absolute:
+   * `"sigil": { "shared": "<module>" }`. A host that can supply a compatible runtime
+   * mounts it in place of {@link module}, and every other host never reads it.
+   *
+   * Present only for a **file** that is there. One that is not is left out and not an
+   * error, because the form is an optimisation with a fallback that always exists, and a
+   * mismatch is meant to cost a second runtime and never a failure. `sigil check` is what
+   * tells the author.
+   */
+  shared?: string;
 }
 
 /** What a declaration came to: {@link ExtensionProgram}, under the name it is mounted as. */
@@ -226,6 +245,7 @@ interface Manifest {
   bin?: unknown;
   description?: unknown;
   name?: unknown;
+  peerDependencies?: unknown;
   sigil?: unknown;
 }
 
@@ -276,6 +296,29 @@ export function readExtension(
 }
 
 /**
+ * Whether a declared value is a package name, and which.
+ *
+ * It is the rule `locate()` follows, asked of the same `parseSource()`: a value that is a
+ * path, a URL, a git source or a name with a version is not one, and neither is one the
+ * classifier refuses. It answers instead of throwing, for a caller that has to tell "a
+ * package to look for" from "something it does not resolve" -- `sigil build`, which finds a
+ * package when it is built and leaves every other spelling to the app when it runs. Where the
+ * package is, and what it is, is `inspectExtension()`'s answer for the same value and the
+ * same `baseDir`.
+ *
+ * @param declared - An entry of `extensions` as written.
+ * @returns The package's name, or `undefined` when the value is not one.
+ */
+export function extensionPackageName(declared: string): string | undefined {
+  try {
+    const source = parseSource(declared);
+    return source.kind === 'npm' && source.spec === '' ? source.name : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * A declared value as a message shows it: inert, and with a URL's credentials and query hidden.
  *
  * Only text with a scheme in it (`https://`, or one a path was resolved around) is read as an
@@ -293,9 +336,11 @@ function shownValue(value: string): string {
  * `parseSource()`, so `extensions install` and a hand-written `extensions` read one value
  * one way: a drive letter, a UNC path, anything starting with `.`, `/`, `\`, `~`, a `file:`
  * URL or a name ending in `.tgz` is a path, and what is left that is an npm package name is
- * one. A path is resolved against `baseDir` (the working directory when there is none)
- * and a name is looked for in the `node_modules` of `baseDir` and of every directory above
- * it, as `require()` would -- by `stat`, and not by `require.resolve()`, which refuses a
+ * one. It is asked as a declaration, which words its refusals without the installing and keeps
+ * a space at the end of a path. A path is resolved against `baseDir` (the working directory when there is none)
+ * and a name is looked for as `require()` would: through Yarn Plug'n'Play when it is running,
+ * then in the `node_modules` of `baseDir` and of every directory above it, then in `NODE_PATH`
+ * -- by `stat`, and not by `require.resolve()`, which refuses a
  * package whose `exports` leaves out `./package.json`, and an extension need not export
  * a thing for a mount to read it.
  *
@@ -306,7 +351,7 @@ function locate(declared: string, baseDir?: string): string {
 
   let source;
   try {
-    source = parseSource(declared);
+    source = parseSource(declared, { context: 'declaration' });
   } catch (cause) {
     throw new ExtensionError(
       `The extension "${shown}" is neither a path nor a package name (${escapeControls(errorMessage(cause))}). A path is written ./name or an absolute path, and a package is written as it is in node_modules`,
@@ -339,10 +384,11 @@ function locate(declared: string, baseDir?: string): string {
   }
 
   const from = realDirectory(baseDir ? resolve(baseDir) : resolve('.'));
-  const found = findPackage(source.name, from);
+  const { found, why } = findPackage(source.name, from);
   if (found === undefined) {
+    const pnp = why === undefined ? '' : ` (Yarn Plug'n'Play: ${why})`;
     throw new ExtensionError(
-      `The extension "${shown}" is a package name and is not in any node_modules from ${escapeControls(from)}. Install it as a dependency, or write a path as ./${shown}`
+      `The extension "${shown}" is a package name and is not in any node_modules from ${escapeControls(from)}${pnp}. Install it as a dependency, or write a path as ./${shown}`
     );
   }
   return found;
@@ -358,37 +404,113 @@ function realDirectory(dir: string): string {
 }
 
 /**
- * A package's directory as `require()` finds it: `node_modules/<name>` in `from` and each
- * directory above it, skipping one that is itself a `node_modules`. Its real path, so the
+ * A package's directory as `require()` finds it, in the order it looks: Yarn Plug'n'Play when it
+ * is running, then `node_modules/<name>` in `from` and each directory above it (skipping one
+ * that is itself a `node_modules`), then each directory of `NODE_PATH`. Its real path, so the
  * package's own dependencies are looked for where a package manager that links put them.
+ *
+ * `why` is what Yarn said when it refused the name, for the message that says nothing was found.
  */
-function findPackage(name: string, from: string): string | undefined {
+function findPackage(name: string, from: string): { found?: string; why?: string } {
+  const pnp = findThroughPnp(name, from);
+  if (pnp.found !== undefined) {
+    return pnp;
+  }
+
   for (let dir = from; ; dir = dirname(dir)) {
     // Windows compares the segment without regard to case, as it does every name
     const segment = process.platform === 'win32' ? basename(dir).toLowerCase() : basename(dir);
     if (segment !== 'node_modules') {
-      const candidate = join(dir, 'node_modules', ...name.split('/'));
-      try {
-        if (statSync(candidate).isDirectory()) {
-          return realpathSync(candidate);
-        }
-      } catch (cause) {
-        // absent is the next directory up; anything else (EACCES, ELOOP) is an entry that is
-        // there and cannot be read, which a parent's copy must not quietly stand in for
-        const code = (cause as NodeJS.ErrnoException).code;
-        if (code !== 'ENOENT' && code !== 'ENOTDIR') {
-          throw new ExtensionError(
-            `The extension "${escapeControls(name)}" is in ${escapeControls(candidate)}, which cannot be read: ${escapeControls(errorMessage(cause))}`,
-            { cause }
-          );
-        }
+      const found = packageIn(join(dir, 'node_modules'), name);
+      if (found !== undefined) {
+        return { found };
       }
     }
 
     if (dirname(dir) === dir) {
-      return undefined;
+      break;
     }
   }
+
+  // `require()` reads it after the walk, and a relative entry is the working directory's
+  for (const entry of (process.env['NODE_PATH'] ?? '').split(delimiter)) {
+    const found = entry === '' ? undefined : packageIn(resolve(entry), name);
+    if (found !== undefined) {
+      return { found };
+    }
+  }
+
+  return { why: pnp.why };
+}
+
+/**
+ * `<modules>/<name>` as a real path if it is a directory. Only `ENOENT` and `ENOTDIR` mean "not
+ * here": an entry that is there and cannot be read is an error, where going on to the next
+ * place would mount a different package and say nothing.
+ */
+function packageIn(modules: string, name: string): string | undefined {
+  return directoryAt(join(modules, ...name.split('/')), name);
+}
+
+/** `candidate` as a real path if it is a directory, by the rule of {@link packageIn}. */
+function directoryAt(candidate: string, name: string): string | undefined {
+  try {
+    if (statSync(candidate).isDirectory()) {
+      return realpathSync(candidate);
+    }
+  } catch (cause) {
+    const code = (cause as NodeJS.ErrnoException).code;
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+      throw new ExtensionError(
+        `The extension "${escapeControls(name)}" is in ${escapeControls(candidate)}, which cannot be read: ${escapeControls(errorMessage(cause))}`,
+        { cause }
+      );
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Where Yarn Plug'n'Play says a package is, when it is what is running: `process.versions.pnp`
+ * is set by it and by nothing else, and `pnpapi` is a module its runtime answers to and no
+ * installed package provides. Nothing is imported until that is so, and nothing of Yarn is
+ * depended on: a run without it never asks.
+ *
+ * `resolveToUnqualified()` is the call that does not need the package to export a file, which
+ * is the reason `require.resolve()` is not used. A name Yarn refuses -- one the app does not
+ * declare as a dependency, which is how PnP keeps a package from reaching one it did not ask
+ * for -- is a name not found here, with Yarn's own words kept for the message; the walk
+ * still runs, so a project whose `.pnp.cjs` does not cover `from` loses nothing it had.
+ */
+function findThroughPnp(name: string, from: string): { found?: string; why?: string } {
+  if (!process.versions['pnp']) {
+    return {};
+  }
+
+  let api: {
+    resolveToUnqualified(request: string, issuer: string | null): string | null;
+  };
+  try {
+    api = createRequire(join(from, 'noop.js'))('pnpapi');
+  } catch {
+    // Yarn's runtime answers for a directory its `.pnp.cjs` covers and not for any other, so
+    // this is a base directory outside the project: nothing was asked, and nothing was refused
+    return {};
+  }
+
+  let location;
+  try {
+    // an issuer that is a directory ends in a separator, or Yarn reads its last segment as a file
+    location = api.resolveToUnqualified(name, `${from}${sep}`);
+  } catch (cause) {
+    // its message runs on for paragraphs naming the issuer and the fix, and the first is the reason
+    const [reason = ''] = errorMessage(cause).split(/\r?\n/u);
+    return { why: escapeControls(reason) };
+  }
+
+  // what Yarn names is read by the rule the walk follows, so an entry that is there and cannot
+  // be read stops the lookup, and a file (Yarn answers a main file outside the tree) is not one
+  return typeof location === 'string' ? { found: directoryAt(resolve(location), name) } : {};
 }
 
 function inspect(path: string, shown: string): ExtensionProgram {
@@ -406,6 +528,8 @@ function inspect(path: string, shown: string): ExtensionProgram {
   let program: string | undefined;
   let desc: string | undefined;
   let name: string | undefined;
+  let peer: string | undefined;
+  let shared: string | undefined;
 
   if (stats.isDirectory()) {
     const manifest = readManifest(path, shown);
@@ -431,6 +555,30 @@ function inspect(path: string, shown: string): ExtensionProgram {
       module = resolve(path, entry);
       requireFile(module, shown, `its "sigil.extension" module`);
       kind = 'sigil';
+
+      // the shared form is read here and nowhere else, so that what an installer
+      // recorded and what a host builds with are one answer
+      const other = (sigil as { shared?: unknown }).shared;
+      // inside the package, because the host shares a runtime with the modules under that
+      // directory and no others: one outside it would be imported with nothing to share
+      // and **really** inside it: a `dist` that is a link to somewhere else holds modules the host
+      // reaches by their real paths, which are outside the directory it shares a runtime with
+      if (
+        typeof other === 'string' &&
+        other &&
+        isInside(path, resolve(path, other)) &&
+        isFile(resolve(path, other)) &&
+        isInside(realOf(path), realOf(resolve(path, other)))
+      ) {
+        shared = resolve(path, other);
+      }
+
+      const peers = manifest.peerDependencies;
+      const range =
+        peers && typeof peers === 'object' && !Array.isArray(peers)
+          ? (peers as Record<string, unknown>)['@ttylabs/sigil']
+          : undefined;
+      peer = typeof range === 'string' && range ? range : undefined;
     } else {
       program = resolve(path, binOf(manifest, shown));
       requireFile(program, shown, 'its "bin"');
@@ -443,7 +591,16 @@ function inspect(path: string, shown: string): ExtensionProgram {
     throw new ExtensionError(`The extension "${shown}" is neither a directory nor a file`);
   }
 
-  return { desc, kind, module, name: name ?? fileName(path), path, program };
+  return {
+    desc,
+    kind,
+    module,
+    name: name ?? fileName(path),
+    ...(peer !== undefined && { peer }),
+    path,
+    program,
+    ...(shared !== undefined && { shared }),
+  };
 }
 
 /** The kind of a program, or an error saying why it cannot be spawned. */
@@ -457,16 +614,27 @@ function programOf(file: string, shown: string): 'executable' | 'node' {
   return kind;
 }
 
+/** A path with its links followed, or as it is where that cannot be said. */
+function realOf(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
+}
+
+/** Whether a path is a file, which a path that is not there is not. */
+function isFile(file: string): boolean {
+  try {
+    return statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
+
 /** Refuses a path that is not a file, naming what pointed at it. */
 function requireFile(file: string, shown: string, what: string): void {
-  let isFile = false;
-  try {
-    isFile = statSync(file).isFile();
-  } catch {
-    // not there, and the message below says so
-  }
-
-  if (!isFile) {
+  if (!isFile(file)) {
     throw new ExtensionError(
       `The extension "${shown}" names ${what} as ${escapeControls(file)}, which is not a file`
     );

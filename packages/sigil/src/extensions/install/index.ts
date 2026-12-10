@@ -9,7 +9,7 @@
  * see. `AGENTS.md` beside this file has the decisions.
  */
 
-import type { InstalledExtension, InstallOptions } from './types.js';
+import type { InstalledExtension, InstallOptions, UpgradedExtension } from './types.js';
 
 export { extensionsCommand } from './command.js';
 export {
@@ -19,6 +19,7 @@ export {
   matches,
   parseIntegrity,
   readBody,
+  redactUrl,
   timedFetch,
 } from './download.js';
 export type {
@@ -27,8 +28,9 @@ export type {
   RedirectPolicy,
   TimedFetchOptions,
 } from './download.js';
+export { isRange, satisfies } from './range.js';
 // the record's own types are `@ttylabs/sigil/extensions`', which reads it back
-export type { InstalledExtension, InstallOptions } from './types.js';
+export type { InstalledExtension, InstallOptions, UpgradedExtension } from './types.js';
 
 /**
  * Installs an extension under `dir`, and writes its record. The package's
@@ -74,4 +76,24 @@ export async function linkExtension(
   opts: { dir: string; name?: string }
 ): Promise<InstalledExtension> {
   return (await import('./install.js')).linkExtension(path, opts);
+}
+
+/**
+ * Installs the newest version an installed extension's source has, in the same mount.
+ *
+ * An npm record resolves its recorded spec again; a URL, a git repository and a file are fetched
+ * again, when the record holds the whole address. A linked extension, one installed with an
+ * `--integrity`, and an address whose query was never kept have nothing to upgrade and come back
+ * as `skipped` with the reason. A failure throws and leaves what is installed as it was.
+ *
+ * @param mount - The name it is mounted under.
+ * @param opts - The directory.
+ * @returns `upgraded` with the install, `current`, or `skipped` with why.
+ * @throws A `CLIError` when nothing is installed under the name, or the new version cannot be installed.
+ */
+export async function upgradeExtension(
+  mount: string,
+  opts: { dir: string }
+): Promise<UpgradedExtension> {
+  return (await import('./install.js')).upgradeExtension(mount, opts);
 }

@@ -41,6 +41,12 @@ export interface InstallOptions {
    * installed with nothing verified; an npm install is verified against the registry's.
    */
   readonly integrity?: string;
+  /**
+   * Where the project's `.npmrc` is looked for from: the nearest directory at or above
+   * it with a `package.json`. Defaults to the working directory. Only an npm install
+   * reads a `.npmrc`.
+   */
+  readonly cwd?: string;
   /** The mount name, when it is not the package's name with its scope removed. */
   readonly name?: string;
   /**
@@ -56,9 +62,26 @@ export interface InstallOptions {
    */
   readonly progress?: boolean;
   /**
-   * The npm registry to resolve a package against, an https URL. It applies to every npm
-   * package and outranks the environment; without it, `npm_config_@scope:registry`
-   * and then `npm_config_registry` are read, and then `https://registry.npmjs.org`.
+   * The npm registry to resolve a package against, an https URL, and to install its
+   * dependencies from, for a package from any source. It applies to every npm
+   * package and outranks the environment; without it, a scoped package reads
+   * `npm_config_@scope:registry` and then `@scope:registry` in the `.npmrc` files, and
+   * then every package reads `npm_config_registry`, then `registry` in the `.npmrc`
+   * files, and then `https://registry.npmjs.org`.
    */
   readonly registry?: string;
 }
+
+/** What an upgrade of one extension came to. */
+export type UpgradedExtension =
+  /** Nothing newer: the version installed is the one the source gives now. */
+  | { readonly mount: string; readonly status: 'current'; readonly version: string }
+  /** Not an upgrade this can do, and why: written for the person who asked. */
+  | { readonly mount: string; readonly reason: string; readonly status: 'skipped' }
+  /** A newer version is installed, and `from` is the one it replaced. */
+  | {
+      readonly from: string;
+      readonly installed: InstalledExtension;
+      readonly mount: string;
+      readonly status: 'upgraded';
+    };

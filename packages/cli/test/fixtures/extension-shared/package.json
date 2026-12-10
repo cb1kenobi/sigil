@@ -1,0 +1,16 @@
+{
+  "name": "extension-shared",
+  "version": "1.2.3",
+  "description": "An app another one mounts, which can share its host's runtime",
+  "type": "module",
+  "dependencies": {
+    "@ttylabs/sigil": "*"
+  },
+  "peerDependencies": {
+    "@ttylabs/sigil": "*"
+  },
+  "sigil": {
+    "extension": "./dist/extension.mjs",
+    "shared": "./dist/extension.shared.mjs"
+  }
+}
