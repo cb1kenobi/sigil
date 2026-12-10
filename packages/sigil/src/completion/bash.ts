@@ -209,6 +209,14 @@ function liveArgPatterns(spec: CompletionSpec): string {
     .join('|');
 }
 
+/** The paths of a mounted sigil extension, which the app answers for whole (SIG-1026). */
+function extensionPatterns(spec: CompletionSpec): string {
+  return spec.commands
+    .filter((cmd) => cmd.extension === true)
+    .map((cmd) => pathPattern(cmd.path))
+    .join('|');
+}
+
 /**
  * The bash completion script for a spec.
  *
@@ -221,6 +229,7 @@ export function bashScript(spec: CompletionSpec): string {
   const fn = completionFunction(program);
   const q = bashQuote(program);
   const asks = asksApp(spec);
+  const extensions = spec.commands.some((cmd) => cmd.extension === true);
 
   // only where something has a source, so a script for an app with none is what it was
   const askFunctions = asks
@@ -231,8 +240,17 @@ ${liveArgPatterns(spec) ? `    ${liveArgPatterns(spec)}) return 0 ;;\n` : ''}  e
   return 1
 }
 
+# whether this path is a mounted sigil extension, which the app answers for: every
+# word at it and below it, because the script holds nothing of what it declares
+${pre}_extension() {
+  case "$1" in
+${extensionPatterns(spec) ? `    ${extensionPatterns(spec)}) return 0 ;;\n` : ''}  esac
+  return 1
+}
+
 ${liveQuery(pre, q)}# asks the app what the word under the cursor takes, for a slot whose values
-# come from its own data (a \`complete\` source), and adds what it says. The words
+# come from its own data (a \`complete\` source) or for a mounted extension, and adds
+# what it says. The words
 # go as typed and as one line, so the app reads it the way it reads a REPL's.
 # Anything but a clean answer -- the program not found, a source that threw or
 # was slow, a slot with no source at the cursor -- is a non-zero status, and
@@ -281,9 +299,11 @@ ${installComment('bash', program)}
 ${
   asks
     ? `# Every candidate was baked in when this file was written, so a tab costs no
-# process at all -- except where a value comes from the app's own data, which
+# process at all -- except where a value comes from the app's own data${
+        extensions ? ', and inside a mounted extension,' : ''
+      }, which
 # is the one place a tab runs \`${program}\`, to ask it. Where it cannot answer,
-# what was baked in is offered. Regenerate this file when the commands,
+# what was baked in is offered${extensions ? ' (inside an extension, files)' : ''}. Regenerate this file when the commands,
 # options or choices change.`
     : `# Nothing in here runs \`${program}\`: every candidate was baked in when this
 # file was written, so a tab costs no process at all. Regenerate it when the
@@ -618,7 +638,23 @@ ${asks ? `  local ${pre}_live=0\n` : ''}  # declared rather than assigned, becau
     if [ -n "$${pre}_next" ]; then ${pre}_path="$${pre}_next"; fi
   done
 
-  # \`--opt=<TAB>\`, which is one word now however the shell split it. The
+${
+  asks && extensionPatterns(spec)
+    ? `  # inside a mounted sigil extension the app answers for everything -- its
+  # commands, its options, their values -- since nothing of it is in this file.
+  # Where it cannot, nothing is offered but files, as for any slot nothing declared:
+  # \`-o default\` turns an empty \`COMPREPLY\` into them, and bash 3.2 cannot say otherwise
+  if ${pre}_extension "$${pre}_path"; then
+    case "$cur" in
+      -*=*) ${pre}_ask "\${cur%%=*}=" "$cur" "$${pre}_kept" ;;
+      *) ${pre}_ask '' "$cur" "$${pre}_kept" ;;
+    esac
+    return 0
+  fi
+
+`
+    : ''
+}  # \`--opt=<TAB>\`, which is one word now however the shell split it. The
   # candidates are values rather than words, so each one is offered as
   # \`--opt=\` plus the value -- which is what \`cur\` has to be filtered
   # against -- and \`_keep\` decides how much of that comes back off

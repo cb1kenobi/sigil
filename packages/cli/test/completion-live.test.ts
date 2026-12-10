@@ -40,6 +40,60 @@ afterAll(() => {
   rmSync(dir, { force: true, recursive: true });
 });
 
+/**
+ * Three mounted extensions (SIG-1026): a sigil app, one that cannot be loaded, and a node
+ * program, as the JSON the fixture reads from `LIVE_EXTENSIONS`. Every spawn here has it, the app's
+ * own and the shell scripts' calls to it, so a script printed here knows the extensions are there.
+ */
+function mountExtensions(): string {
+  const deploy = join(dir, 'ext-deploy');
+  const broken = join(dir, 'ext-broken');
+  mkdirSync(deploy);
+  mkdirSync(broken);
+  writeFileSync(
+    join(deploy, 'package.json'),
+    JSON.stringify({
+      description: 'Deploy things',
+      name: '@acme/deploy',
+      sigil: { extension: './extension.mjs' },
+      version: '1.0.0',
+    })
+  );
+  writeFileSync(
+    join(deploy, 'extension.mjs'),
+    `export default {
+  options: { '--target [t]': { choices: ['alpha', 'beta'], desc: 'Where to' } },
+  commands: {
+    up: {
+      desc: 'Bring it up',
+      args: [{ name: '<env>', choices: ['prod', 'stage'] }],
+      options: { '--force': { desc: 'Do it anyway' } },
+      run() {},
+    },
+    down: { args: [{ name: '<n>', complete: () => ['n1', 'n2'] }], run() {} },
+  },
+};
+`
+  );
+  writeFileSync(
+    join(broken, 'package.json'),
+    JSON.stringify({
+      name: '@acme/broken',
+      sigil: { extension: './extension.mjs' },
+      version: '1.0.0',
+    })
+  );
+  writeFileSync(join(broken, 'extension.mjs'), "throw new Error('boom');\n");
+  writeFileSync(join(dir, 'tool.mjs'), 'process.exit(0);\n');
+  return JSON.stringify({
+    broken,
+    deploy,
+    tool: { desc: 'A node program', path: join(dir, 'tool.mjs') },
+  });
+}
+
+const EXTENSIONS = mountExtensions();
+
 const bash = whichSync('bash');
 const zsh = whichSync('zsh');
 
@@ -55,6 +109,7 @@ function app(...args: string[]): Ran {
   try {
     const stdout = execFileSync(process.execPath, [cli, ...args], {
       encoding: 'utf8',
+      env: ENV,
       stdio: ['ignore', 'pipe', 'pipe'],
       // a process that will not exit is a failure here and not a hung worker
       timeout: 30_000,
@@ -193,6 +248,7 @@ const ENV = {
   ...process.env,
   LIVE_GRANDCHILD: GRANDCHILD,
   LIVE_CLI: cli,
+  LIVE_EXTENSIONS: EXTENSIONS,
   LIVE_FOREIGN: resolve(here, 'fixtures/live-completion/foreign.mjs'),
   LIVE_NODE: process.execPath,
 };
@@ -445,6 +501,63 @@ describe.skipIf(!bash)('in bash', () => {
   it('should offer what was baked in at a slot with no source', () => {
     expect(tab([['liveapp', 'get', '--plain', '']])).toEqual([['x', 'y']]);
   });
+
+  it('should list a mounted extension at the root from the script alone (SIG-1026)', () => {
+    // the program is not run: an extension's name is baked in, as it was before
+    expect(tab([['liveapp', 'dep']], ':')).toEqual([['deploy']]);
+  });
+
+  it('should ask the app for every level under a mounted sigil extension (SIG-1026)', () => {
+    expect(
+      tab([
+        ['liveapp', 'deploy', ''],
+        ['liveapp', 'deploy', 'u'],
+        ['liveapp', 'deploy', 'up', ''],
+        ['liveapp', 'deploy', 'up', '--f'],
+        ['liveapp', 'deploy', 'down', ''],
+      ])
+    ).toEqual([['down', 'up'], ['up'], ['prod', 'stage'], ['--force'], ['n1', 'n2']]);
+  });
+
+  it("should ask the app for an extension's option values, after the option and after its =", () => {
+    expect(
+      tab([
+        ['liveapp', 'deploy', '--target', ''],
+        ['liveapp', 'deploy', 'up', '--target', 'b'],
+        ['liveapp', 'deploy', '--target=b'],
+        ['liveapp', 'deploy', 'up', '--target='],
+      ])
+    ).toEqual([['alpha', 'beta'], ['beta'], ['beta'], ['alpha', 'beta']]);
+  });
+
+  it('should offer nothing from the script inside an extension the app cannot answer for (SIG-1026)', () => {
+    // the app cannot be run, so nothing of the extension is known: what is left is
+    // an empty COMPREPLY, which -o default makes files, and not the host's own
+    expect(
+      tab(
+        [
+          ['liveapp', 'deploy', ''],
+          ['liveapp', 'deploy', '--'],
+          ['liveapp', 'deploy', 'up', ''],
+        ],
+        ':'
+      )
+    ).toEqual([[], [], []]);
+  });
+
+  it('should complete nothing inside an extension that cannot be loaded, and a node program has nothing below its name', () => {
+    expect(
+      tab([
+        ['liveapp', 'broken', ''],
+        ['liveapp', 'broken', '--'],
+        ['liveapp', 'tool', ''],
+      ])
+    ).toEqual([[], [], []]);
+  });
+
+  it("should leave the app's own commands to the script, with an extension mounted beside them", () => {
+    expect(tab([['liveapp', 'plain', '']], ':')).toEqual([['x', 'y']]);
+  });
 });
 
 describe.skipIf(!zsh)('in zsh', () => {
@@ -620,5 +733,38 @@ describe.skipIf(!zsh)('in zsh', () => {
 
   it('should offer files where the app cannot be run', () => {
     expect(tab(['liveapp', 'get', ''], ':')).toEqual(['call:files']);
+  });
+
+  it('should list a mounted extension at the root from the script alone (SIG-1026)', () => {
+    expect(tab(['liveapp', 'dep'], ':')).toEqual(['cand[commands]:deploy:Deploy things']);
+  });
+
+  it('should ask the app for every level under a mounted sigil extension (SIG-1026)', () => {
+    expect(tab(['liveapp', 'deploy', ''])).toEqual(['cand:down', 'cand:up:Bring it up']);
+    expect(tab(['liveapp', 'deploy', 'u'])).toEqual(['cand:up:Bring it up']);
+    expect(tab(['liveapp', 'deploy', 'up', ''])).toEqual(['cand:prod', 'cand:stage']);
+    expect(tab(['liveapp', 'deploy', 'up', '--f'])).toEqual(['cand:--force:Do it anyway']);
+    expect(tab(['liveapp', 'deploy', 'down', ''])).toEqual(['cand:n1', 'cand:n2']);
+  });
+
+  it("should ask the app for an extension's option values, after the option and after its =", () => {
+    expect(tab(['liveapp', 'deploy', '--target', ''])).toEqual(['cand:alpha', 'cand:beta']);
+    expect(tab(['liveapp', 'deploy', 'up', '--target', 'b'])).toEqual(['cand:beta']);
+    expect(tab(['liveapp', 'deploy', '--target=b'])).toEqual(['call:compset -p 9', 'cand:beta']);
+  });
+
+  it("should offer files, and none of the host's own, inside an extension the app cannot answer for (SIG-1026)", () => {
+    expect(tab(['liveapp', 'deploy', ''], ':')).toEqual(['call:files']);
+    expect(tab(['liveapp', 'deploy', '--'], ':')).toEqual(['call:files']);
+    expect(tab(['liveapp', 'deploy', 'up', ''], ':')).toEqual(['call:files']);
+  });
+
+  it('should complete nothing inside an extension that cannot be loaded, and a node program has nothing below its name', () => {
+    expect(tab(['liveapp', 'broken', ''])).toEqual(['call:files']);
+    expect(tab(['liveapp', 'tool', ''])).toEqual(['call:files']);
+  });
+
+  it("should leave the app's own commands to the script, with an extension mounted beside them", () => {
+    expect(tab(['liveapp', 'plain', ''], ':')).toEqual(['cand:x', 'cand:y']);
   });
 });

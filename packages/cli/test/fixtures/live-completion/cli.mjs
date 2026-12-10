@@ -9,6 +9,8 @@ await main({
   argv: process.argv.slice(2),
   schema: {
     name: 'liveapp',
+    // mounted extensions (SIG-1026), when the test made some: the app's own tree is the rest
+    extensions: process.env.LIVE_EXTENSIONS ? JSON.parse(process.env.LIVE_EXTENSIONS) : undefined,
     commands: {
       // values from the data, and handed what was typed
       get: {

@@ -233,6 +233,14 @@ function liveArgPatterns(spec: CompletionSpec): string {
     .join('|');
 }
 
+/** The paths of a mounted sigil extension, which the app answers for whole (SIG-1026). */
+function extensionPatterns(spec: CompletionSpec): string {
+  return spec.commands
+    .filter((cmd) => cmd.extension === true)
+    .map((cmd) => pathPattern(cmd.path))
+    .join('|');
+}
+
 /**
  * The zsh completion script for a spec.
  *
@@ -250,6 +258,7 @@ export function zshScript(spec: CompletionSpec): string {
   const takes = `${pre}_takes`;
   const live = `${pre}_live`;
   const asks = asksApp(spec);
+  const extensions = spec.commands.some((cmd) => cmd.extension === true);
 
   // only where something has a source, so a script for an app with none is what it was
   const askFunctions = asks
@@ -260,8 +269,17 @@ ${liveArgPatterns(spec) ? `    ${liveArgPatterns(spec)}) return 0 ;;\n` : ''}  e
   return 1
 }
 
+# whether this path is a mounted sigil extension, which the app answers for: every
+# word at it and below it, because the script holds nothing of what it declares
+${pre}_extension() {
+  case "$1" in
+${extensionPatterns(spec) ? `    ${extensionPatterns(spec)}) return 0 ;;\n` : ''}  esac
+  return 1
+}
+
 ${liveQuery(pre, q, '    # zsh runs a background job at a lower priority unless told not to\n    unsetopt bg_nice\n')}# asks the app what the word under the cursor takes, for a slot whose values come
-# from its own data (a \`complete\` source), and adds what it says. $1 is the word
+# from its own data (a \`complete\` source) or for a mounted extension, and adds what
+# it says. $1 is the word
 # as typed. The words go as typed and as one line, so the app reads it the way it
 # reads a REPL's. The status says what the caller does next: 0 is values offered,
 # 1 is no answer -- the program not found, a source that threw or was slow, a
@@ -315,9 +333,11 @@ ${installComment('zsh', program)}
 ${
   asks
     ? `# Every candidate was baked in when this file was written, so a tab costs no
-# process at all -- except where a value comes from the app's own data, which
+# process at all -- except where a value comes from the app's own data${
+        extensions ? ', and inside a mounted extension,' : ''
+      }, which
 # is the one place a tab runs \`${program}\`, to ask it. Where it cannot answer,
-# what was baked in is offered. Regenerate this file when the commands,
+# what was baked in is offered${extensions ? ' (inside an extension, files)' : ''}. Regenerate this file when the commands,
 # options or choices change.`
     : `# Nothing in here runs \`${program}\`: every candidate was baked in when this
 # file was written, so a tab costs no process at all. Regenerate it when the
@@ -414,6 +434,23 @@ ${asks ? `  local ${live}=0\n` : ''}  local ${next}=''
   prev=''
   (( CURRENT > 1 )) && prev=$words[CURRENT-1]
 
+${
+  asks && extensionPatterns(spec)
+    ? `  # inside a mounted sigil extension the app answers for everything -- its
+  # commands, its options, their values -- since nothing of it is in this file.
+  # Where it cannot, or has nothing, the answer is files, as for any slot nothing
+  # declared. The prefix of an \`--opt=value\` is taken off first, so what the app
+  # says is matched against the value
+  if ${pre}_extension "$${path}"; then
+    if [[ $cur == -*=* ]]; then compset -p $(( \${#\${cur%%=*}} + 1 )); fi
+    ${pre}_ask "$cur" && return 0
+    _files
+    return
+  fi
+
+`
+    : ''
+}
   # \`--opt=<TAB>\`: zsh keeps that as one word, so the option is the part before
   # the \`=\` and \`compset\` is what takes the prefix off the match
   if [[ $cur == -*=* ]]; then

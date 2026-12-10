@@ -1,4 +1,8 @@
+import { bashScript } from '../../src/completion/bash.js';
+import { openCommandLine } from '../../src/completion/command-line.js';
+import type { answerLive } from '../../src/completion/live.js';
 import { completionSpec, type CompletionSpec } from '../../src/completion/spec.js';
+import { zshScript } from '../../src/completion/zsh.js';
 import { parse } from '../../src/parser/parse.js';
 import type { Schema } from '../../src/types.js';
 import { recorded, sigilPackage, tree } from './fixtures.js';
@@ -110,5 +114,125 @@ describe('the completion script and mounted extensions', () => {
     const found = await spec({ tool: { desc: 'A tool', path: join(dir, 'tool.mjs') } });
 
     expect(offered(found)).toContain('tool');
+  });
+});
+
+/** What the app answers at the end of a line, the way a script's query asks it. */
+async function asked(
+  extensions: Schema['extensions'],
+  line: string
+): Promise<Awaited<ReturnType<typeof answerLive>>> {
+  const reader = await openCommandLine({
+    pause: 0,
+    schema: {
+      commands: { build: { desc: 'The host’s own', run() {} } },
+      extensions,
+      name: 'host',
+    },
+  });
+  return await reader.values(line, line.length, new AbortController().signal);
+}
+
+/** The values of an answer, without their descriptions. */
+function values(answer: Awaited<ReturnType<typeof answerLive>>): string[] | undefined {
+  return answer?.map((entry) => entry.value);
+}
+
+const deployModule = `export default {
+  options: { '--target [t]': { choices: ['alpha', 'beta'], desc: 'Where to' } },
+  commands: {
+    up: {
+      desc: 'Bring it up',
+      args: [{ name: '<env>', choices: ['prod', 'stage'] }],
+      options: { '--force': { desc: 'Do it anyway' } },
+      run() {},
+    },
+    down: { args: [{ name: '<n>', complete: () => ['n1', 'n2'] }], run() {} },
+    hidden: { desc: 'Not listed', hidden: true, run() {} },
+  },
+};`;
+
+describe('the completion script asks the app inside a mounted sigil extension (SIG-1026)', () => {
+  it('should mark a sigil extension, and no other command, for the script to ask about', async () => {
+    const dir = sigilPackage('marked', { module: deployModule });
+    const tool = tree('marked-node', { 'tool.mjs': 'process.exit(0);\n' });
+
+    const found = await spec({ deploy: dir, tool: join(tool, 'tool.mjs') });
+
+    expect(
+      found.commands.filter((cmd) => cmd.extension === true).map((cmd) => cmd.path.join(' '))
+    ).toStrictEqual(['deploy']);
+  });
+
+  it('should print the question into both scripts only when an extension is mounted', async () => {
+    const dir = sigilPackage('script', { module: deployModule });
+
+    const mounted = await spec({ deploy: dir });
+    const bare = await spec(undefined);
+
+    for (const script of [bashScript(mounted), zshScript(mounted)]) {
+      expect(script).toContain('_extension() {');
+      expect(script).toMatch(/'deploy'\)\)? return 0 ;;/);
+      expect(script).toContain('inside a mounted extension');
+    }
+    for (const script of [bashScript(bare), zshScript(bare)]) {
+      expect(script).not.toContain('_extension');
+      expect(script).toContain('Nothing in here runs');
+    }
+  });
+
+  it('should answer the commands of an extension, with what they are for', async () => {
+    const dir = sigilPackage('commands', { module: deployModule });
+
+    expect(await asked({ deploy: dir }, 'deploy ')).toStrictEqual([
+      { value: 'down' },
+      { description: 'Bring it up', value: 'up' },
+    ]);
+  });
+
+  it('should answer every level, with the options and values declared there', async () => {
+    const dir = sigilPackage('levels', { module: deployModule });
+    const ext = { deploy: dir };
+
+    expect(values(await asked(ext, 'deploy up --'))).toStrictEqual(
+      expect.arrayContaining(['--force', '--target', '--help'])
+    );
+    expect(values(await asked(ext, 'deploy up '))).toStrictEqual(['prod', 'stage']);
+    expect(values(await asked(ext, 'deploy --target '))).toStrictEqual(['alpha', 'beta']);
+    expect(values(await asked(ext, 'deploy up --target='))).toStrictEqual(['alpha', 'beta']);
+    // a `complete` source of the extension's own is asked here, in the app's process
+    expect(values(await asked(ext, 'deploy down '))).toStrictEqual(['n1', 'n2']);
+  });
+
+  it('should leave out what an extension hides', async () => {
+    const dir = sigilPackage('hides', { module: deployModule });
+
+    expect(values(await asked({ deploy: dir }, 'deploy '))).not.toContain('hidden');
+  });
+
+  it('should offer nothing after the terminator', async () => {
+    const dir = sigilPackage('terminator', { module: deployModule });
+
+    expect(await asked({ deploy: dir }, 'deploy up -- ')).toStrictEqual([]);
+  });
+
+  it('should have no answer where the extension cannot be loaded, so the script offers files', async () => {
+    const dir = sigilPackage('breaks', { module: "throw new Error('boom');" });
+
+    expect(await asked({ deploy: dir }, 'deploy ')).toBeUndefined();
+    expect(await asked({ deploy: dir }, 'deploy up ')).toBeUndefined();
+  });
+
+  it('should have no answer for a node extension, which has no schema to read', async () => {
+    const tool = tree('node-ext', { 'tool.mjs': 'process.exit(0);\n' });
+
+    expect(await asked({ tool: join(tool, 'tool.mjs') }, 'tool ')).toBeUndefined();
+  });
+
+  it("should still answer only a source's slot outside an extension", async () => {
+    const dir = sigilPackage('outside', { module: deployModule });
+
+    expect(await asked({ deploy: dir }, 'build ')).toBeUndefined();
+    expect(await asked({ deploy: dir }, '')).toBeUndefined();
   });
 });

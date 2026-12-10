@@ -517,9 +517,11 @@ same process tries again -- every process starts afresh anyway -- and the app's 
 installed.
 
 The shell completion script does not import one either: it lists each mounted sigil app by
-name and description, which the declaration and the manifest already say, and offers nothing
-under it, so a broken one cannot break the script. Its name and description are still written
-into the script, so print it again after installing or removing one.
+name and description, which the declaration and the manifest already say, so a broken one cannot
+break the script. Below the name a tab runs your app, which loads the extension and answers for it
+-- its commands, options and values, at every level -- and one that cannot be loaded completes
+nothing. A node program or an executable offers nothing below its name. The name and description
+are still written into the script, so print it again after installing or removing one.
 
 ## Asking from code
 
