@@ -24,7 +24,7 @@ interface Version {
 }
 
 const VERSION =
-  /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z.-]+)?$/;
+  /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
 /**
  * Reads a complete version.
@@ -66,7 +66,7 @@ interface Partial {
 }
 
 const PARTIAL =
-  /^(\d+|[xX*])(?:\.(\d+|[xX*]))?(?:\.(\d+|[xX*]))?(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z.-]+)?$/;
+  /^(\d+|[xX*])(?:\.(\d+|[xX*]))?(?:\.(\d+|[xX*]))?(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
 /**
  * Reads the version a term applies to.
@@ -88,19 +88,16 @@ function readPartial(text: string): Partial | undefined {
     return undefined;
   }
 
-  const complete = [match[1], match[2], match[3]].every(
-    (one) => one !== undefined && /^\d+$/.test(one)
-  );
-
-  if (!complete && match[4] !== undefined) {
+  // a patch that was written -- `1.2.x-beta` -- takes a pre-release, and one left out does not
+  if (match[3] === undefined && match[4] !== undefined) {
     return undefined;
   }
 
   const part = (value: string | undefined): number | undefined =>
     value === undefined || /^[xX*]$/.test(value) ? undefined : Number(value);
 
-  const major = part(match[1]);
   // a wildcard hides everything after it: `1.x.3` is `1.x`
+  const major = part(match[1]);
   const minor = major === undefined ? undefined : part(match[2]);
   const patch = minor === undefined ? undefined : part(match[3]);
 

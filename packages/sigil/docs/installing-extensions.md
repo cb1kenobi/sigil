@@ -59,7 +59,7 @@ The text after `install` is read in this order, and the first match decides.
 | ---------------------------------------------------- | ------------------------------------------------------ |
 | `C:\x`, `\\server\share`, `./x`, `../x`, `/x`, `~/x` | a path                                                 |
 | `file:///opt/x`, `file:///C:/x`                      | a path, through `fileURLToPath()`                      |
-| `x.tgz`                                              | a file                                                 |
+| `x.tgz`, not `@acme/x.tgz` (a scoped package)        | a file                                                 |
 | `https://example.com/x.tgz`                          | a download                                             |
 | `deploy`, `@acme/deploy@^1.2`, `deploy@next`         | an npm package, with an optional version, tag or range |
 

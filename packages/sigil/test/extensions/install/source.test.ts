@@ -351,6 +351,13 @@ describe('parseSource()', () => {
       });
     });
 
+    it.each(['@archive.tgz', '@local/sub/art.tgz', '@acme\\release.tgz'])(
+      'should still read %j, which is no scoped package name, as a file',
+      (text) => {
+        expect(parseSource(text)).toEqual({ kind: 'path', path: text });
+      }
+    );
+
     it('should still read a bare name ending in .tgz as a file', () => {
       expect(parseSource('foo.tgz')).toEqual({ kind: 'path', path: 'foo.tgz' });
     });

@@ -33,6 +33,9 @@ const DRIVE = /^[A-Za-z]:/;
  */
 const NPM = /^((?:@[a-z0-9~-][a-z0-9._~-]*\/)?[A-Za-z0-9~-][A-Za-z0-9._~-]*)(?:@(.+))?$/;
 
+/** `@scope/name` and nothing else: no spec, no second slash, no backslash. */
+const SCOPED = /^@[^/\\@]+\/[^/\\@]+$/;
+
 /** A scheme, which a package name cannot contain: it has a colon. */
 const SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/;
 
@@ -148,9 +151,9 @@ export function parseSource(
   }
 
   // after the schemes, so `https://host/ext.tgz` is the URL it looks like; a
-  // name that ends in `.tgz` and has none is a file -- unless it is scoped, which
-  // npm reads as a registry package whatever it ends in
-  if (/\.tgz$/i.test(text) && !SCHEME.test(text) && !text.startsWith('@')) {
+  // name that ends in `.tgz` and has none is a file -- unless it is a scoped
+  // package name, which npm reads as a registry package whatever it ends in
+  if (/\.tgz$/i.test(text) && !SCHEME.test(text) && !SCOPED.test(text)) {
     return { kind: 'path', path: text };
   }
 
