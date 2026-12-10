@@ -40,6 +40,74 @@ export interface TimedFetchOptions {
 }
 
 /**
+ * A URL as it may be printed or recorded: no credentials, no query, no fragment.
+ *
+ * A URL is where a token ends up when somebody pastes one -- a signed query
+ * string, an access key, `user:password@` -- and then it is in a terminal's
+ * scrollback and in a file on disk. The query is still **used** to fetch, which
+ * is what it is for; what is never done is to show it, so it reads `?…` and the
+ * reader can still tell there was one. Userinfo reads `…@`. Written over the
+ * string rather than `new URL()` because this is also asked of text that is not
+ * a URL yet -- a source being refused -- and of a record somebody else wrote.
+ *
+ * @param url - A URL, or text that may be one.
+ * @returns The same address with what may carry a secret taken out.
+ */
+export function redactUrl(url: string): string {
+  // anywhere in the text, not only at its start: what is refused may be quoted,
+  // bracketed or pasted behind a word. And generous about what userinfo is --
+  // a `?` or `#` in it included -- because over-redacting a line of text costs
+  // nothing and a parser's idea of the authority is `hasCredentials()`'s job
+  const text = strip(url).replace(/([a-z][a-z0-9+.-]*:[/\\]+)[^/\\]*@/gi, '$1…@');
+  const end = text.search(/[?#]/);
+  const tail = end === -1 ? '' : text.slice(end);
+
+  return `${end === -1 ? text : text.slice(0, end)}${tail.startsWith('?') ? '?…' : ''}${tail.includes('#') ? '#…' : ''}`;
+}
+
+/** The most of an archive that is accepted, as it comes over the wire or out of `git archive`. */
+export const DOWNLOAD_MAX: number = 128 * 1024 * 1024;
+
+/**
+ * A git address as it may be printed or recorded.
+ *
+ * What {@link redactUrl} does, except that the user of an `ssh://` address is
+ * kept when it has no password: `git@` is how every host is reached, not a
+ * secret, and `…@` over it would hide the one thing that says which. A password
+ * is still `…@`, and so is anything else with a scheme and an `@`.
+ *
+ * @param url - A git address, or text that may be one.
+ * @returns The address with what may carry a secret taken out.
+ */
+export function redactGitUrl(url: string): string {
+  const ssh = /^((?:git\+)?ssh:\/\/)([^/\\?#:@]+@)([^@]*)$/i.exec(strip(url));
+
+  return ssh ? `${ssh[1]}${ssh[2]}${redactUrl(ssh[3]!)}` : redactUrl(url);
+}
+
+/** What the WHATWG parser removes before it reads anything: tab, LF and CR anywhere, and controls and spaces at either end. */
+function strip(url: string): string {
+  return url.replace(/^[\p{Cc}\s]+|[\p{Cc}\s]+$/gu, '').replace(/[\t\n\r]/g, '');
+}
+
+/**
+ * Whether a URL has credentials in it: anything before an `@` in its authority.
+ *
+ * Read off the text, because that is what a person typed and what would be
+ * recorded, and checked the way the WHATWG parser finds the authority -- so `https:////user@host/` and `https://host\\@x` are each what the
+ * parser says they are. An empty `https://@host/` counts: there is nothing to keep it for.
+ *
+ * @param url - An absolute URL.
+ * @returns `true` when the authority has userinfo.
+ */
+export function hasCredentials(url: string): boolean {
+  // after `strip()`, which is what the parser does first; then the authority
+  // follows any run of slashes or backslashes after the scheme and ends at the
+  // next one or a `?` or `#`
+  return /^[a-z][a-z0-9+.-]*:[/\\]*[^/\\?#]*@/i.test(strip(url));
+}
+
+/**
  * `fetch` over https with a deadline and a redirect policy.
  *
  * Https only, and the check is here rather than at each caller because it is
@@ -61,7 +129,7 @@ export interface TimedFetchOptions {
 export async function timedFetch(url: string, options: TimedFetchOptions): Promise<Response> {
   if (!/^https:\/\//i.test(url)) {
     throw new CLIError(
-      `Refusing to fetch ${escapeControls(url)}: only https URLs are fetched, because what is verified is read over the same connection as what it verifies.`
+      `Refusing to fetch ${escapeControls(redactUrl(url))}: only https URLs are fetched, because what is verified is read over the same connection as what it verifies.`
     );
   }
 
@@ -77,7 +145,7 @@ export async function timedFetch(url: string, options: TimedFetchOptions): Promi
     void response.body?.cancel().catch(() => undefined);
 
     throw new CLIError(
-      `Refusing ${escapeControls(url)}: it redirected to ${escapeControls(response.url)}, which is not https.`
+      `Refusing ${escapeControls(redactUrl(url))}: it redirected to ${escapeControls(redactUrl(response.url))}, which is not https.`
     );
   }
 

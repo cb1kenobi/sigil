@@ -9,8 +9,10 @@ import { CLIError } from '../util/cli-error.js';
 import { diagnostic } from '../util/diagnostic.js';
 import { errorMessage } from '../util/error-message.js';
 import { escapeControls } from '../util/escape-controls.js';
-import { readFileSync, statSync } from 'node:fs';
-import { basename, extname, join, resolve } from 'node:path';
+import { redactUrl } from './install/download.js';
+import { parseSource } from './install/source.js';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
+import { basename, dirname, extname, join, resolve } from 'node:path';
 
 /**
  * What a path is, read off disk: the kind of extension, and what it runs.
@@ -122,7 +124,7 @@ export function normalizeDeclaration(decl: unknown, where = 'extensions'): Exten
     throw diagnostic(
       TypeError,
       'SIGIL_DECLARATION_TYPE',
-      `Expected each value of ${where} to be a path or an object with a path`
+      `Expected each value of ${where} to be a path, a package name or an object with one`
     );
   }
 
@@ -244,7 +246,7 @@ interface Manifest {
  * @throws {ExtensionError} If there is nothing here that can be mounted.
  */
 export function inspectExtension(path: string, baseDir?: string): ExtensionProgram {
-  return inspect(baseDir ? resolve(baseDir, path) : resolve(path), escapeControls(path));
+  return inspect(locate(path, baseDir), shownValue(path));
 }
 
 /**
@@ -262,10 +264,7 @@ export function readExtension(
   declaration: ExtensionEntry,
   baseDir?: string
 ): ExtensionInfo {
-  const program = inspect(
-    baseDir ? resolve(baseDir, declaration.path) : resolve(declaration.path),
-    escapeControls(declaration.path)
-  );
+  const program = inspect(locate(declaration.path, baseDir), shownValue(declaration.path));
 
   return {
     ...program,
@@ -276,12 +275,128 @@ export function readExtension(
   };
 }
 
+/**
+ * A declared value as a message shows it: inert, and with a URL's credentials and query hidden.
+ *
+ * Only text with a scheme in it (`https://`, or one a path was resolved around) is read as an
+ * address. `redactUrl()` also drops whatever follows a `?` or a `#`, and a file path may hold
+ * either, so a path is shown whole. Two letters at least, so that `C:\` is a drive.
+ */
+function shownValue(value: string): string {
+  return escapeControls(/[a-z][a-z0-9+.-]+:[/\\]/iu.test(value) ? redactUrl(value) : value);
+}
+
+/**
+ * Where a declared value is on disk: a path, or a package name found through `node_modules`.
+ *
+ * Which of the two it is, is the installer's rule and is asked of the installer's own
+ * `parseSource()`, so `extensions install` and a hand-written `extensions` read one value
+ * one way: a drive letter, a UNC path, anything starting with `.`, `/`, `\`, `~`, a `file:`
+ * URL or a name ending in `.tgz` is a path, and what is left that is an npm package name is
+ * one. A path is resolved against `baseDir` (the working directory when there is none)
+ * and a name is looked for in the `node_modules` of `baseDir` and of every directory above
+ * it, as `require()` would -- by `stat`, and not by `require.resolve()`, which refuses a
+ * package whose `exports` leaves out `./package.json`, and an extension need not export
+ * a thing for a mount to read it.
+ *
+ * @throws {ExtensionError} If it is neither, names a URL or a version, or is not installed.
+ */
+function locate(declared: string, baseDir?: string): string {
+  const shown = shownValue(declared);
+
+  let source;
+  try {
+    source = parseSource(declared);
+  } catch (cause) {
+    throw new ExtensionError(
+      `The extension "${shown}" is neither a path nor a package name (${escapeControls(errorMessage(cause))}). A path is written ./name or an absolute path, and a package is written as it is in node_modules`,
+      { cause }
+    );
+  }
+
+  if (source.kind === 'path') {
+    return baseDir ? resolve(baseDir, source.path) : resolve(source.path);
+  }
+
+  if (source.kind === 'url') {
+    throw new ExtensionError(
+      `The extension "${shown}" is a URL, and a mount reads what is on disk. Install it with an extensions command, and mount the directory it was installed to`
+    );
+  }
+
+  // `extensions install` reads a bare `owner/repo` as GitHub, which is also what a
+  // relative path looks like with no ./ on it, so the message says how to write both
+  if (source.kind === 'github' || source.kind === 'git') {
+    throw new ExtensionError(
+      `The extension "${shown}" is neither a path nor a package name: it reads as a git repository, and git sources are installed rather than mounted. A path is written ./name or an absolute path, and a repository is installed with an extensions command and the directory it was installed to mounted`
+    );
+  }
+
+  if (source.spec !== '') {
+    throw new ExtensionError(
+      `The extension "${shown}" has a version in it, and a mount takes a package name only: the version in node_modules is the one mounted`
+    );
+  }
+
+  const from = realDirectory(baseDir ? resolve(baseDir) : resolve('.'));
+  const found = findPackage(source.name, from);
+  if (found === undefined) {
+    throw new ExtensionError(
+      `The extension "${shown}" is a package name and is not in any node_modules from ${escapeControls(from)}. Install it as a dependency, or write a path as ./${shown}`
+    );
+  }
+  return found;
+}
+
+/** A directory by its real path, as `require()` reads the directory it walks from; as given when it has none. */
+function realDirectory(dir: string): string {
+  try {
+    return realpathSync(dir);
+  } catch {
+    return dir;
+  }
+}
+
+/**
+ * A package's directory as `require()` finds it: `node_modules/<name>` in `from` and each
+ * directory above it, skipping one that is itself a `node_modules`. Its real path, so the
+ * package's own dependencies are looked for where a package manager that links put them.
+ */
+function findPackage(name: string, from: string): string | undefined {
+  for (let dir = from; ; dir = dirname(dir)) {
+    // Windows compares the segment without regard to case, as it does every name
+    const segment = process.platform === 'win32' ? basename(dir).toLowerCase() : basename(dir);
+    if (segment !== 'node_modules') {
+      const candidate = join(dir, 'node_modules', ...name.split('/'));
+      try {
+        if (statSync(candidate).isDirectory()) {
+          return realpathSync(candidate);
+        }
+      } catch (cause) {
+        // absent is the next directory up; anything else (EACCES, ELOOP) is an entry that is
+        // there and cannot be read, which a parent's copy must not quietly stand in for
+        const code = (cause as NodeJS.ErrnoException).code;
+        if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+          throw new ExtensionError(
+            `The extension "${escapeControls(name)}" is in ${escapeControls(candidate)}, which cannot be read: ${escapeControls(errorMessage(cause))}`,
+            { cause }
+          );
+        }
+      }
+    }
+
+    if (dirname(dir) === dir) {
+      return undefined;
+    }
+  }
+}
+
 function inspect(path: string, shown: string): ExtensionProgram {
   let stats;
   try {
     stats = statSync(path);
   } catch (cause) {
-    throw new ExtensionError(`The extension "${shown}" was not found at ${escapeControls(path)}`, {
+    throw new ExtensionError(`The extension "${shown}" was not found at ${shownValue(path)}`, {
       cause,
     });
   }

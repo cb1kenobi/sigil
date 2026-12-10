@@ -201,7 +201,7 @@ export default { ...base };`)
   });
 
   it('should read what each key the build reads is, so a key added to one is added to the other', () => {
-    // the placeholder's seven keys and `commands` are asked by name in
+    // the placeholder's eight keys and `commands` are asked by name in
     // `holdsReadObject()`; a key the build starts reading is a key it has to ask
     // about, and this is the list a reviewer is shown
     expect([...PLACEHOLDER_KEYS].sort()).toEqual([
@@ -211,6 +211,7 @@ export default { ...base };`)
       'hidden',
       'load',
       'name',
+      'passthrough',
       'path',
     ]);
   });

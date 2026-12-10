@@ -101,8 +101,94 @@ for a tool that mounts the extensions of the project it is run in and is the sam
 from source and built. An app installed once for a user keeps its extensions somewhere
 that belongs to it, and reads them with `installedExtensions(dir)`, which holds an
 absolute path for each; [Letting users install extensions](installing-extensions.md) is
-that. Bundling an extension declared with a literal path into the build is not done yet
-(SIG-1012).
+that, except a sigil extension with a literal path, which is
+[bundled](#a-sigil-extension-with-a-literal-path-is-bundled).
+
+**`sigil check`, `sigil build` and `sigil package` warn about it.** They read the schema's `extensions`
+without running it, as they read `commands`, and say so for each entry whose path is
+written down and starts with `./` or `../` (or is `.` or `..`), as a string or as the
+`path` of an object, unless it is bundled (below):
+
+```console
+src/index.ts:12:5: warning: the "shout" extension is the relative path "./extensions/shout.mjs", which is resolved when the app runs ...
+```
+
+A path the app computes is never reported -- `resolve(...)`, a variable, a template with a
+substitution -- since writing one is saying you meant it. Neither is a bare word such as
+`extensions/shout.mjs`, which is not a path and not a package name, and is refused when the
+app runs (see [A package name](#a-package-name)). It is a warning and not an error:
+a tool that really is run beside its extensions is right to use a relative path.
+
+### A sigil extension with a literal path is bundled
+
+`sigil build` bundles one whose path is absolute or relative beside `baseDir:
+import.meta.dirname`. The rest, and `--bin`, mount when the app runs.
+
+### A package name
+
+A value that is not a path is a **package name**, and is looked for in `node_modules`:
+in the one beside `baseDir` (the working directory when there is none) and in every
+directory above it, the way `require()` looks. An app that ships an extension as a
+dependency names it and needs no path, and the name means the same from source and built,
+since `dist/chunks/` is inside the app that has the dependency:
+
+```ts
+export default {
+  name: 'my-cli',
+  baseDir: import.meta.dirname,
+  extensions: {
+    auth: '@acme/cli-auth',
+  },
+};
+```
+
+What is a path is what `extensions install` says is one, because the two read one value one
+way: a drive letter or a UNC path, anything starting with `.`, `/`, `\` or `~`, a `file:` URL,
+or a name ending in `.tgz`. **`./extensions/shout.mjs` is a path and `extensions/shout.mjs`
+is neither**: a slash in a name that is not scoped cannot be a package name (`extensions
+install` reads it as a GitHub repository), so it is refused with a message that says to
+write `./`. A name with a version (`cli-auth@1.0.0`), a git source and an `https://` URL
+are refused too -- the version mounted is the one that is installed, and a mount
+reads what is on disk.
+
+The package is read like any directory: its `"sigil"` key, or its `bin`. It is found by
+looking at `node_modules` and not by `require.resolve()`, so a package whose `exports`
+leaves out `./package.json` is still one. What the mount holds is the package's real
+directory, so what a package manager links is followed to where its own dependencies are.
+A package that is not found is skipped like any other that cannot be mounted, with the
+directory it was looked for from in the reason.
+
+### A dependency's directory, from `import.meta.resolve()`
+
+Naming the package, as above, is the way to mount one of the app's own npm dependencies.
+The other is to ask node for the directory, which is what resolved the import in the
+first place:
+
+```js
+import { dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export default {
+  name: 'my-cli',
+  extensions: {
+    greeter: dirname(fileURLToPath(import.meta.resolve('@acme/greeter/package.json'))),
+  },
+};
+```
+
+That is the directory of the package, which is what a `sigil` extension is, and it is the
+same path from source and built: the build leaves `import.meta.resolve()` alone, and node
+resolves it from `dist/` up to the app's own `node_modules`. So `@acme/greeter` has to
+stay in the app's `dependencies`, and the app has to be installed with them -- a bundle
+is not a place to find one. Two limits, because the expression runs when the schema module loads and not when
+the extension is named:
+
+- A dependency that is not installed, or whose `exports` map does not list
+  `./package.json`, throws (`ERR_MODULE_NOT_FOUND`, `ERR_PACKAGE_PATH_NOT_EXPORTED`) as the
+  app starts, and that takes every command down with it, `--help` included. This is the one
+  way an extension can break the app that mounts it, and it is the app's own line that does.
+- A packaged binary cannot use it. `sigil package` bundles the schema into a file with no
+  `node_modules` beside it, so the call fails at startup whatever the extension is.
 
 ## The three kinds
 
@@ -123,9 +209,10 @@ with neither is an error, since picking the first would be picking by key order.
 `.cmd` or `.bat` file is refused on every platform: Windows cannot start one without a
 shell, and a shell would read the arguments again.
 
-A **bare word is not looked up** on `PATH`. `process.execPath` is a path and `node` is
-a word, and where a program is is the app's to say: a mount that depended on whichever
-`node` came first would be a different mount on every machine.
+A **bare word is not looked up** on `PATH`: it is a package name, and is looked for in
+`node_modules`. `process.execPath` is a path and `node` is a word, and where a program is
+is the app's to say: a mount that depended on whichever `node` came first would be a
+different mount on every machine.
 
 A native binary is the third kind. `process.execPath` is one every machine has, so it
 makes a short example:
@@ -279,7 +366,7 @@ still needs the `sigil.extension` key to be found. It also has no `main()` call 
 above, `extensions/greeter/extension.mjs`.
 
 The build bundles what the module needs, the runtime included, so an extension
-**depends on nothing** and an installer has no install step to run. That is also why it
+**depends on nothing** and an installer has no dependency step to run. That is also why it
 is a directory and not a single file: `dist/extension.mjs` imports the chunks beside it
 in `dist/chunks/`, so what is published is the directory, and a host mounts the package
 that holds it.
@@ -342,10 +429,8 @@ A host packaged with `sigil package` can mount a **Node program** and an **execu
 as it can anywhere: a Node program needs a `node` on `PATH`, since `process.execPath`
 is the app and not an interpreter there.
 
-It cannot mount a **sigil app**. There is no module loader for a file outside the
-binary, so naming one prints that and exits `1`; it is still listed in help. Mount the
-extension's built executable, `dist/<name>.mjs`, as a Node program instead, or build the
-app into the host.
+It can mount a **sigil app**, [bundled](#a-sigil-extension-with-a-literal-path-is-bundled) or
+loaded from disk. A Node binary loads it with `require()`, so it can have no top-level `await`.
 
 ## When one is missing or broken
 
@@ -431,8 +516,10 @@ An extension that fails while it is loading is not recorded as done, so a later 
 same process tries again -- every process starts afresh anyway -- and the app's own `--help` never imports one, so it works whatever is
 installed.
 
-The one place a broken extension can still reach the host is the shell completion
-script, which walks the tree and imports every sigil extension when it is printed.
+The shell completion script does not import one either: it lists each mounted sigil app by
+name and description, which the declaration and the manifest already say, and offers nothing
+under it, so a broken one cannot break the script. Its name and description are still written
+into the script, so print it again after installing or removing one.
 
 ## Asking from code
 

@@ -84,6 +84,7 @@ import {
 } from '@ttylabs/sigil/error-handler';
 import {
   defaultTypeMessage,
+  passthroughTypeMessage,
   descReturnMessage,
   descTypeMessage,
   hiddenTypeMessage,
@@ -94,7 +95,7 @@ import {
   readPackage,
 } from '@ttylabs/sigil/internal/routes';
 import { readFileSync, statSync } from 'node:fs';
-import nodePath, { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import type { Expression, ObjectExpression, SpreadElement } from 'oxc-parser';
 
 /**
@@ -408,51 +409,6 @@ export function isFile(path: string): boolean {
 }
 
 /**
- * Whether a path lies strictly inside a directory, by path arithmetic alone.
- *
- * The one definition of a question four places were asking. `undo()` and
- * `isAppsOwn()` had each written it out, and `sigil package`'s runtime cache and
- * `sigil add`'s registry paths needed it a third and fourth time -- for input
- * that came from somebody else's data, where a `..` is how a write lands
- * outside the directory it was meant for.
- *
- * **Strictly** inside: the directory is not inside itself, because every caller
- * is asking about a file or a subdirectory below it. `holds()` in
- * `commands/_inspect.ts` is the one caller that wants the path itself counted
- * too, and it says so beside this rather than with a path rule of its own.
- *
- * Asked of `relative()` rather than of a string prefix, for the reasons SIG-246
- * found in the copy of this that the clean guard used to carry. A prefix needs a
- * separator appended, so that `dist-old` is not read as inside `dist`, and the
- * root is the one directory `resolve()` already ends in one -- every caller had
- * to remember that, and the clean guard did not. A prefix is also
- * case-sensitive where Windows is not, so `c:\users\me\app\x` was outside
- * `C:\Users\me\app`; `win32.relative()` compares the way that filesystem
- * does. What `relative()` answers is the way down from `dir` to `target`, and
- * `target` is inside when that is not empty (the directory itself), does not
- * climb (`..` as a whole segment, so a child called `..foo` is a child), and
- * is not absolute (another drive). This is one copy of that question instead of
- * two that agree today.
- *
- * Lexical rather than through `realpath`, for the reason `undo()` records: a
- * symlink somebody put inside the directory is a layout they chose, and what
- * this guards against is a path that *says* it goes elsewhere.
- *
- * The path module is a parameter so both platforms' semantics can be asked on
- * one machine; everything that is not a test takes the host's.
- *
- * @param dir - The directory.
- * @param target - The path, relative to the working directory or absolute.
- * @param path - The path semantics to ask with.
- * @returns Whether `target` resolves to something under `dir`.
- */
-export function isInside(dir: string, target: string, path: typeof nodePath = nodePath): boolean {
-  const rel = path.relative(path.resolve(dir), path.resolve(target));
-
-  return rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
-}
-
-/**
  * Where the kernel would put a write to `path`, as `physicalPath()` in
  * `@ttylabs/sigil/config` answers it -- every symlink on the way followed, a
  * `..` after one read the way the kernel reads it, for a path that need not
@@ -467,7 +423,7 @@ export function isInside(dir: string, target: string, path: typeof nodePath = no
  * the guards ask is whether a path lands on a file the build reads, every one of
  * which exists, so a link that points at nothing cannot point at one.
  *
- * `isInside()` is lexical on purpose (see `undo()`), and this is the one place
+ * `isInside()` (in `@ttylabs/sigil/paths`) is lexical on purpose (see `undo()`), and this is the one place
  * the build asks the file system instead: the clean guard and the bundle's own
  * write guard, both of which are about what is on disk at the end of a path.
  *
@@ -880,6 +836,7 @@ function readCommand(
   });
   const own = placeholderFacts(object, parsed, diagnostics, named);
   const routing = placeholderRouting(object, parsed, diagnostics, named);
+  const passthrough = placeholderPassthrough(object, parsed, diagnostics, named);
   warnUnbaked(object, parsed, diagnostics, named);
 
   // what the *placeholder* declares is what help shows before the module loads,
@@ -927,6 +884,7 @@ function readCommand(
     kind: 'inline',
     module: facts.module,
     name: named,
+    ...(passthrough !== undefined ? { passthrough } : {}),
   };
 }
 
@@ -1095,7 +1053,7 @@ function placeholderFacts(
  * `undefined`, and never reads a module's `alias` or `default` for routing --
  * so it is unknown, and nothing else is baked in its place.
  *
- * One function for the seven keys the baked tree takes off a placeholder, so
+ * One function for the eight keys the baked tree takes off a placeholder, so
  * what help lists, what routes and which module is bundled cannot come to
  * disagree about which spelling runs (SIG-430, SIG-433, SIG-434). It reads
  * `flatten()`'s list rather than the source's: a spread of an object literal is
@@ -1472,6 +1430,79 @@ function placeholderRouting(
 }
 
 /**
+ * Whether a placeholder claims the rest of argv, which a module cannot say for
+ * it once it is merged.
+ *
+ * The parser asks the **loaded** command (SIG-991), and `loadCommand()` fills a
+ * module's `passthrough` in from the placeholder only where the module left it
+ * `undefined` -- so a module that says it itself needs nothing here, and a
+ * placeholder that says it is the only declaration a built app has. Left out,
+ * `tool: { path: './tool.js', passthrough: true }` claimed argv from source and
+ * parsed it as the host's after a build, the build saying only that the key was one it
+ * does not carry (SIG-320).
+ *
+ * Read as `default` is, through `readSpelled()`: the last spelling, a computed
+ * value and a spelling a later spread may replace bake nothing and warn, and a
+ * literal that is not a boolean fails the build in the runtime's own words,
+ * since the app would throw at every start.
+ *
+ * @param object - The command literal.
+ * @param parsed - The module, for positions.
+ * @param diagnostics - Where to report.
+ * @param nameString - The name string it is registered under, for the messages.
+ * @returns The flag, or `undefined` where the placeholder declares none or the
+ *   build cannot read it.
+ */
+function placeholderPassthrough(
+  object: ObjectExpression,
+  parsed: ParsedModule,
+  diagnostics: Diagnostic[],
+  nameString: string
+): boolean | undefined {
+  const { name } = commandName(nameString);
+  const consequence =
+    "the built app will parse everything after its name as the host's own arguments";
+  const spelled = readSpelled(object, 'passthrough', {
+    consequence,
+    diagnostics,
+    name,
+    parsed,
+    severity: 'warning',
+  });
+  if (!spelled) {
+    return undefined;
+  }
+
+  // an accessor's value is whatever it returns when the runtime reads it, and a
+  // method is a function, which a boolean is not
+  const read = spelled.kind === 'init' && !spelled.method ? spelled.value : undefined;
+  if (read && isUndefined(read)) {
+    return undefined;
+  }
+
+  const flag = read ? literalBoolean(read) : undefined;
+  if (flag !== undefined) {
+    return flag;
+  }
+
+  if (spelled.method || (read && isWrongType(read, 'boolean'))) {
+    diagnostics.push({
+      ...locate(parsed, (read ?? spelled).start),
+      message: passthroughTypeMessage(escapeControls(nameString)),
+      severity: 'error',
+    });
+  } else {
+    diagnostics.push({
+      ...locate(parsed, (read ?? spelled).start),
+      message: `the "${name}" command's "passthrough" is computed rather than a boolean literal, so it cannot be read at build time; ${consequence}`,
+      severity: 'warning',
+    });
+  }
+
+  return undefined;
+}
+
+/**
  * The name string a placeholder is registered under, and the module it is
  * reached by: the two things a build has to read exactly, because a built app
  * that guessed is a different app.
@@ -1698,11 +1729,12 @@ const NAME_UNREADABLE =
  *
  * What is carried is exactly what `readCommand()` reads: `desc` and `hidden`
  * (the lift), `alias`, `default` and `name` (routing), `path` and `load` (the
- * module), and `commands` when it is an object literal.
+ * module), `passthrough` (whether it claims argv, SIG-1003), and `commands` when it is
+ * an object literal.
  *
  * Properties only, of what the literal spells (`flatten()`). A spread or a
  * computed key that is not a literal can carry anything, and is reported here for nothing -- the reads above report it only for the `desc`,
- * `hidden`, `alias`, `default`, `name`, `path`, `load` and `commands` it may carry, the
+ * `hidden`, `alias`, `default`, `passthrough`, `name`, `path`, `load` and `commands` it may carry, the
  * `name`, `path` and `load` as errors.
  *
  * @param object - The command literal.

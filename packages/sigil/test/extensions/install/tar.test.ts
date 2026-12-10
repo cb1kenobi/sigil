@@ -300,6 +300,13 @@ describe('extractTo()', () => {
     expect(existsSync(join(into, 'bin', 'tool'))).toBe(true);
   });
 
+  it('should write a file whose name starts with two dots, which is inside the directory', () => {
+    const into = tempDir('sigil-extract-dots-');
+
+    extractTo(readTar(tar([{ data: 'x', path: '..foo' }])), into);
+    expect(readFileSync(join(into, '..foo'), 'utf-8')).toBe('x');
+  });
+
   it('should say what could not be written, naming the entry', () => {
     const into = tempDir('sigil-extract-clash-');
 

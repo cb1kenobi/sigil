@@ -326,7 +326,7 @@ export function sealedResolver(
  * holds no `key` is not a spread that may carry it.
  *
  * The one place the two resolvers are handed to `spellingOf()`, so the schema's
- * `commands`, `locales` and `baseDir`, a placeholder's seven keys and its nested
+ * `commands`, `locales` and `baseDir`, a placeholder's eight keys and its nested
  * `commands`, and what a routed module declares cannot come to read a spread
  * differently (SIG-730).
  *
@@ -698,7 +698,7 @@ function spreadsOf(inside: Node, name: string): number {
 
 /**
  * The keys whose **value** the build reads, which is what a shared array or
- * object can change under it: the seven a placeholder is read for, and the
+ * object can change under it: the eight a placeholder is read for, and the
  * `commands` it walks into. Nothing else's value is read -- `options`, `args`,
  * `examples`, `hooks`, `run` and custom data are named by `warnUnbaked()` and
  * their contents never looked at (SIG-725).

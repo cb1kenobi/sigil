@@ -331,16 +331,9 @@ describe('what kind it is', () => {
   });
 });
 
+// a package whose dependencies are not inside it is `dependencies.test.ts`'s, which gives
+// it a package manager of its own: a test here that reached `PATH` would run the real one
 describe('dependencies', () => {
-  it('should refuse a package whose dependencies are not inside it, saying why', async () => {
-    const file = pack('d.tgz', sigilPkg('d', '1.0.0', { dependencies: { left: '^1' } }));
-
-    await expect(installExtension(file, { dir })).rejects.toThrow(
-      /depends on left, which is not inside it.*needs no install step/
-    );
-    expect(listing()).toEqual([]);
-  });
-
   it('should accept one whose dependencies it carries', async () => {
     const file = pack('d.tgz', [
       ...sigilPkg('d', '1.0.0', { dependencies: { left: '^1', '@s/scoped': '^1' } }),
@@ -355,7 +348,9 @@ describe('dependencies', () => {
   it('should refuse a dependency whose name is a path', async () => {
     const file = pack('d.tgz', sigilPkg('d', '1.0.0', { dependencies: { '../x': '1' } }));
 
-    await expect(installExtension(file, { dir })).rejects.toThrow(/depends on \.\.\/x/);
+    await expect(installExtension(file, { dir })).rejects.toThrow(
+      /depends on \.\.\/x, which is not a name/
+    );
   });
 });
 
@@ -554,6 +549,21 @@ describe('linking a directory that is in the store', () => {
       /is inside the directory "inside"/
     );
     expect(existsSync(join(inside, 'cli.js'))).toBe(true);
+  });
+});
+
+describe('linking the directory the store keeps a mount in', () => {
+  it('should refuse the mount directory itself, which is swept as well as what is under it', async () => {
+    const mount = join(dir, 'itself');
+
+    mkdirSync(mount, { recursive: true });
+    writeFileSync(join(mount, 'package.json'), JSON.stringify({ bin: 'cli.js', name: 'itself' }));
+    writeFileSync(join(mount, 'cli.js'), '');
+
+    await expect(linkExtension(mount, { dir, name: 'itself' })).rejects.toThrow(
+      /is inside the directory "itself"/
+    );
+    expect(existsSync(join(mount, 'cli.js'))).toBe(true);
   });
 });
 
