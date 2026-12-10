@@ -1217,6 +1217,7 @@ asserted by reading the record and the mount's directory back.
 - **Not done.** `upgrade` has no `--json`, no `--registry` and no `--dry-run`; a
   record whose files are gone is skipped rather than repaired; and a git record is fetched with `fetchGitHub()` and `fetchGit()` as the
   install does, so it has the limits an install has.
+
 ### A `--registry` flag on `extensions install` is the API option, and nothing more (SIG-1018)
 
 `--registry [url]` on `install` passes straight to `installExtension({ registry })`.
