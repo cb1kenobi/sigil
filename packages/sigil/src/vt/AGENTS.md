@@ -504,6 +504,95 @@ interface rather than inventing one. They are written for the surface
   the second test fails if that moves to `exit`), and load (eight busy loops did not
   produce it; the race is a few microtasks wide).
 
+- **A test of the grace drives the grandchild and fakes the clock, because a stall in
+  the host is what broke it** (SIG-1055). `should wait for a child that has exited while
+  its pipes are still producing output` once had a grandchild write a letter every
+  100 ms against the 250 ms grace, and failed on macOS CI as `expected 'go' to be
+  'go abcd'` and `expected 'go abc' to be 'go abcd'`. A cause, and one that is
+  reproduced rather than only argued, is the host's event loop being held for longer
+  than the grace after the child exits (a grandchild descheduled between its own timers
+  would read the same, and CI does not say which happened). A loop that wakes late runs its **timers before it polls its pipes**, so
+  the grace fires with the letters still unread and `exited` is reported without them.
+  Reproduced exactly, with no load at all, by blocking the test's own loop for 300 ms
+  from an `exit` listener (`Atomics.wait`): `expected 'go' to be 'go abcd'`. Eight to
+  twenty-four busy loops and sixty copies of the file at once did **not** produce it
+  on a quiet machine, so a count under load is weak evidence either way. The test now
+  has the grandchild put on its stdout what the test sends it over a loopback socket
+  (the parent's own stdin is destroyed at its `exit`, so it cannot be the channel), and
+  fakes `setTimeout`, `clearTimeout` and `Date` with `vi.useFakeTimers()`: each letter
+  is waited for on the screen with a real timer, then the fake clock moves 200 ms and
+  `exited` must still be pending, four times over -- 800 ms against a 250 ms grace,
+  which only holds if every read restarted it -- and one more 250 ms ends it (the test brackets the grace between 200 and 450 ms after the last read -- 200 still pending, 200 + 250 over -- and
+  does not pin the figure). The
+  restart is still what is pinned: with `reading = settle` removed the test fails on the
+  second letter, and a stalled loop no longer changes the answer. The product behaviour
+  behind the flake is the next entry's.
+
+- **The grace looks at the pipes before it gives up, so a host that was stalled does not
+  lose what the child wrote meanwhile** (SIG-1065). A loop held for longer than the
+  grace wakes to its **timers before its pipes**, so a grace that simply ended there
+  reported `exited` with a grandchild's last output still unread in the pipe. It now
+  yields first: the timer's callback queues `setImmediate` twice, and gives up only if
+  no read restarted the grace in between (`grace === timer`; `finish()` clears it, so
+  a `close` that got there first has nothing left to give up -- tidiness, since a second
+  `finish()` would resolve nothing new). A read starts the grace again
+  for another 250 ms, so a pipe that is still producing is waited for as before. The
+  cap is yielded to **once** and never waited past (SIG-1072): once `DRAIN_CAP_MS` has
+  gone from the exit the callback stops a read from starting the grace again
+  (`reading = undefined`), yields, and gives up whatever the yield found, with
+  `finished` rather than `grace === timer` as the guard, because the first is all that
+  is left to ask once nothing restarts the grace. Under Node a grandchild that writes for
+  ever therefore still ends at the cap -- it finds something to read at that one yield and
+  no other -- while a host stalled past the cap itself (2 s) no longer gives up with the
+  pipe unread, which it did when the cap check came before the yield. Reproduced
+  first, with the stall made longer than the cap, on a Bun host: `text` was `''`
+  where the 400 ms stall gave `tail`. The Node case holds the loop for 2.2 s for real
+  and not on a faked clock, since a faked one never makes the timer overdue. Sabotaged:
+  giving up at the cap without the yield fails both runtimes' cap test, and a
+  conditional give-up at the cap fails `should report the exit at the cap although the
+  pipes never go quiet`. Reproduced originally, on the code before the
+  change, with `Atomics.wait` in an `exit` listener that does not return until the
+  grandchild has written (the parent leaves only once the grandchild is up, and the grandchild
+  waits for the listener to say it is stalled, writes, and says it has, through files in
+  a directory of its own) and then holds the loop 400 ms
+  more: `expected '' to be 'tail'`, failing in all twenty copies of the file run at once, and in none after.
+  Two further tests pin the figures with the clock faked: `exited` is not reported at
+  249 ms and is at 250, and a grandchild that never stops writing is reported at
+  the cap with its pipe full, at 2000 ms and not at 1999 (the host is held first and the clock moved by a synchronous
+  advance, so no turn of the real loop reads in between; a grandchild that was not
+  scheduled meanwhile weakens that run and never fails it). Sabotaged: no yield, no cap check, a `DRAIN_MS` of 240
+  and of 260, and a `DRAIN_CAP_MS` of 300, 1999 and 2001, each fail one of them.
+
+  **Two immediates, because Bun reads later than Node does.** Node's poll phase is
+  between the timers and the first `setImmediate`, so one yield reaches the pipe. Bun
+  was measured with the same stalled-loop probe: output is still unread at the first
+  immediate and read by the second (fifteen runs in fifteen), and a `setTimeout` of 0
+  or 1 works in both but is on the clock a test fakes. So nothing here is Node-only,
+  but the ordering is an event-loop detail and not a promise of either runtime: a
+  runtime that reads later still would need a third yield. Bun is a test now
+  (SIG-1072): `test/vt/stall-host.ts` is the stall scenario, one definition, run by
+  `spawn.test.ts` under Node and by `test/vt/bun-stall-host.ts` as a Bun process,
+  for the grace's stall and the cap's. The Bun tests are gated by `bunPty()` like every
+  Bun-gated test (skipped without a `bun`, except on CI, where the missing one fails
+  them), run on the POSIX CI jobs where `test.yml` installs Bun 1.4.4, and
+  skip on Windows, which has no Bun step. The host script reports its own runtime, and
+  the test asserts `bun`, so a script that fell through to Node cannot pass for one.
+  The children are run with the test's node, passed in, and not with the host's
+  `process.execPath`, which under Bun is Bun.
+
+  **A limit, measured and not fixed: under Bun the cap is not a bound for a pipe that never
+  goes quiet** (SIG-1072, found in review; it predates the final yield). A Bun host with the
+  never-quiet grandchild of `should report the exit at the cap although the pipes never go
+  quiet`, on a real clock, reported `exited` 5 s to 40 s after the exit on 1.4.4 (and some
+  runs past 20 s) where Node reports it at about 2.2 s: the reads keep Bun's loop busy
+  enough that the grace's timer fires seconds late and the two immediates of the last yield
+  land late too, the same on the code before this change. A real child that writes for ever
+  is the unusual case -- `npm test` leaves a runner that goes quiet -- and a bound that holds on
+  a runtime we do not control would be a second mechanism (checking the cap in the read
+  handler, then giving up without a yield, which loses what a stalled host left behind).
+  The Bun tests above are therefore the two **stalls**, which are bounded, and not that
+  case, and the faked-clock cap test runs under Node only.
+
 ### Follow-ups, and what is deliberately not here
 
 - **The Kitty keyboard protocol's event types and alternate keys (flags 2 and 4)**, which

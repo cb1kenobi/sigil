@@ -67,6 +67,8 @@ appendFileSync(env.STUB_LOG, JSON.stringify({
   manifest: existsSync('package.json') ? JSON.parse(readFileSync('package.json', 'utf8')) : null,
   bunfig: existsSync('bunfig.toml') ? readFileSync('bunfig.toml', 'utf8') : null,
   scriptEnv: Object.entries(env).filter(([key]) => key.toLowerCase() === 'npm_config_ignore_scripts'),
+  modules: existsSync('node_modules') ? require('node:fs').readdirSync('node_modules').sort() : null,
+  registry: Object.fromEntries(Object.entries(env).filter(([key]) => /^(npm|pnpm|bun)_config_registry$/i.test(key))),
 }) + '\\n');
 if (process.argv[2] === '--version') { process.stdout.write((env.STUB_VERSION ?? '1.22.22') + '\\n'); process.exit(0); }
 if (process.argv[2] === 'config') { if (env.STUB_CONFIG === 'fail') process.exit(2); process.stdout.write((env.STUB_CONFIG ?? 'undefined') + '\\n'); process.exit(0); }
@@ -102,6 +104,8 @@ if (env.STUB_LAYOUT === 'pnpm') {
 const manifest = JSON.parse(readFileSync('package.json', 'utf8'));
 for (const name of Object.keys(manifest.dependencies ?? {})) {
   const at = join('node_modules', name);
+  // what is already there is left alone, as a manager leaves a bundled dependency
+  if (existsSync(join(at, 'package.json'))) continue;
   mkdirSync(at, { recursive: true });
   const dep = { name, version: '1.0.0', ...JSON.parse(env.STUB_DEP ?? '{}') };
   writeFileSync(join(at, 'package.json'), JSON.stringify(dep));
@@ -226,9 +230,12 @@ interface Run {
   cwd: string;
   /** The package.json as the stub found it. */
   manifest: Record<string, unknown> | null;
+  /** What `node_modules` held when the stub started, or `null` when there was none. */
+  modules: string[] | null;
   nodeDefault?: string;
   /** Every spelling of `npm_config_ignore_scripts` the manager's environment held, with its value. */
   scriptEnv: [string, string][];
+  registry: Record<string, string>;
 }
 
 /** Every time the stub was run, `--version` included. */
@@ -1130,6 +1137,55 @@ describe('running the install scripts, which is an opt-in', () => {
     expect(leftovers()).toEqual([]);
   });
 
+  it('should keep what the package shipped in node_modules, and remove only what the first install added', async () => {
+    onPath(manager('npm', SCRIPT));
+
+    const patched = JSON.stringify({ name: 'bundled', version: '1.0.0-patched' });
+    const installed = await installExtension(
+      pack(
+        {
+          bundleDependencies: ['bundled', '@acme/kept'],
+          dependencies: { '@acme/kept': '1', '@acme/added': '1', bundled: '1', left: '^1' },
+        },
+        [
+          { data: patched, path: 'package/node_modules/bundled/package.json' },
+          { data: '{"name":"@acme/kept"}', path: 'package/node_modules/@acme/kept/package.json' },
+        ]
+      ),
+      { allowScripts: true, dir }
+    );
+
+    expect(runs()).toHaveLength(2);
+    expect(runs()[0]?.modules).toEqual(['@acme', 'bundled']);
+    // the first install's `left` and `@acme/added` are gone, and what was shipped is not
+    expect(runs()[1]?.modules).toEqual(['@acme', 'bundled']);
+    expect(readdirSync(join(installed.dir, 'node_modules', '@acme')).sort()).toEqual([
+      'added',
+      'kept',
+    ]);
+    expect(
+      readFileSync(join(installed.dir, 'node_modules', 'bundled', 'package.json'), 'utf-8')
+    ).toBe(patched);
+  });
+
+  it("should not let the second install build the package's own binding.gyp, which the line never names", async () => {
+    onPath(manager('npm', SCRIPT));
+
+    const installed = await installExtension(
+      pack({}, [{ data: '{}', path: 'package/binding.gyp' }]),
+      {
+        allowScripts: true,
+        dir,
+      }
+    );
+
+    expect(runs()[0]?.manifest?.gypfile).toBeUndefined();
+    expect(runs()[1]?.manifest?.gypfile).toBe(false);
+    expect(
+      JSON.parse(readFileSync(join(installed.dir, 'package.json'), 'utf-8')).gypfile
+    ).toBeUndefined();
+  });
+
   it('should take the workspaces out of the second manifest, whose scripts the scan cannot name', async () => {
     onPath(manager('npm', SCRIPT));
 
@@ -1765,6 +1821,110 @@ describe('progress while the dependencies install', () => {
 
     expect(before.lastIndexOf(SHOW_CURSOR)).toBeGreaterThan(before.lastIndexOf(HIDE_CURSOR));
     expect(after).toContain('Running the dependencies');
+  });
+});
+
+describe('the registry an install was given', () => {
+  const ACME = 'https://acme.test/npm';
+
+  it('should tell the package manager the registry that was named, in both spellings it is read by', async () => {
+    onPath(manager('npm'));
+
+    await installExtension(pack(), { dir, registry: ACME });
+
+    expect(runs()[0]?.registry).toEqual({
+      npm_config_registry: `${ACME}/`,
+      pnpm_config_registry: `${ACME}/`,
+    });
+  });
+
+  it('should pass on what `--registry` was given', async () => {
+    onPath(manager('npm'));
+
+    const ran = await runCommand({
+      argv: ['extensions', 'install', pack(), '--registry', ACME],
+      schema: { commands: { extensions: extensionsCommand({ dir }) }, name: 'host' },
+    });
+
+    expect(ran.code).toBe(0);
+    expect(runs()[0]?.registry.npm_config_registry).toBe(`${ACME}/`);
+  });
+
+  it('should replace the registry the environment holds, whatever its name, and not leave two', async () => {
+    onPath(manager('npm'));
+    vi.stubEnv('npm_config_registry', 'https://env.test/lower');
+    vi.stubEnv('NPM_CONFIG_REGISTRY', 'https://env.test/upper');
+    vi.stubEnv('PNPM_CONFIG_REGISTRY', 'https://env.test/pnpm');
+    // bun reads this one, and it beat the explicit registry while it was left in place
+    vi.stubEnv('BUN_CONFIG_REGISTRY', 'https://env.test/bun');
+
+    await installExtension(pack(), { dir, registry: ACME });
+
+    // the case of what is left is the platform's: Windows has one variable per name
+    expect(
+      Object.entries(runs()[0]?.registry ?? {}).map(([key, value]) => [key.toLowerCase(), value])
+    ).toEqual(
+      expect.arrayContaining([
+        ['npm_config_registry', `${ACME}/`],
+        ['pnpm_config_registry', `${ACME}/`],
+      ])
+    );
+    expect(Object.keys(runs()[0]?.registry ?? {})).toHaveLength(2);
+  });
+
+  it('should leave the environment alone when no registry was given, because the manager reads it', async () => {
+    onPath(manager('npm'));
+    vi.stubEnv('NPM_CONFIG_REGISTRY', undefined);
+    vi.stubEnv('PNPM_CONFIG_REGISTRY', undefined);
+    vi.stubEnv('npm_config_registry', 'https://env.test/lower');
+    vi.stubEnv('pnpm_config_registry', 'https://env.test/pnpm');
+
+    await installExtension(pack(), { dir });
+
+    expect(runs()[0]?.registry).toEqual({
+      npm_config_registry: 'https://env.test/lower',
+      pnpm_config_registry: 'https://env.test/pnpm',
+    });
+  });
+
+  it('should tell the second install, the one that runs the scripts, the same registry', async () => {
+    onPath(manager('npm', { STUB_DEP: JSON.stringify({ scripts: { postinstall: 'x' } }) }));
+
+    await installExtension(pack(), { allowScripts: true, dir, registry: ACME });
+
+    expect(runs()).toHaveLength(2);
+    expect(runs()[1]?.registry.npm_config_registry).toBe(`${ACME}/`);
+  });
+
+  it('should hand a path with a shell metacharacter in it over whole', async () => {
+    onPath(manager('npm'));
+
+    await installExtension(pack(), { dir, registry: 'https://acme.test/a&b;c' });
+
+    expect(runs()[0]?.registry.npm_config_registry).toBe('https://acme.test/a&b;c/');
+  });
+
+  it('should refuse one that is not a registry before it runs the package manager', async () => {
+    onPath(manager('npm'));
+
+    await expect(
+      installExtension(pack(), { dir, registry: 'http://acme.test/npm' })
+    ).rejects.toThrow(/the registry option \(--registry\) is an http:\/\/ URL/);
+    expect(runs()).toEqual([]);
+    expect(leftovers()).toEqual([]);
+  });
+
+  it('should not read it for a package with no dependencies to install', async () => {
+    onPath(manager('npm'));
+
+    const none = join(box, 'none.tgz');
+
+    writeFileSync(none, tgz(sigilPkg('none', '1.0.0')));
+
+    await installExtension(none, { dir, registry: 'http://acme.test/npm' });
+
+    expect(runs()).toEqual([]);
+    expect(Object.keys(readRecords(dir))).toEqual(['none']);
   });
 });
 

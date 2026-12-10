@@ -312,7 +312,28 @@ describe('the scaffold', () => {
   });
 });
 
-describe('the command, end to end', () => {
+/**
+ * What a case that spawns the CLI is given, where vitest's default is 10 s.
+ *
+ * Every case in the two `describe`s that run `sigil new` ("the command, end to
+ * end" and "the pnpm sigil new reads off the machine") starts a node process on
+ * the CLI's source and scaffolds into a temporary directory, which is 0.7 s on
+ * an idle runner and took 11.7 s on a Windows one under load (SIG-1085) -- the
+ * same test 710 ms and 1,521 ms on the other two Windows jobs of that run. What
+ * they answer is what the scaffold wrote, which a slow runner does not change.
+ * It bounds how slow a case may be
+ * and nothing more: `spawnSync()` blocks the worker, so vitest cannot fire the
+ * timer until the child has exited and a hung child still hangs the file. It is
+ * the 60 s the other files that spawn this package's CLI give a case
+ * (`build-command.test.ts`, `extension-build.test.ts`,
+ * `package-command.test.ts`), set on each `describe` as
+ * `repl-history.test.ts` does rather than on the cases one by one, where the
+ * next one added would be the one that was missed. A `describe` option does
+ * not reach `beforeEach` and `afterEach`, which keep `hookTimeout`.
+ */
+const SPAWNED_CASE = 60_000;
+
+describe('the command, end to end', { timeout: SPAWNED_CASE }, () => {
   let dir: string;
 
   beforeEach(() => {
@@ -830,68 +851,72 @@ describe('the release workflow', () => {
     });
   });
 
-  describe('the pnpm `sigil new` reads off the machine (SIG-418)', () => {
-    let dir: string;
+  describe(
+    'the pnpm `sigil new` reads off the machine (SIG-418)',
+    { timeout: SPAWNED_CASE },
+    () => {
+      let dir: string;
 
-    beforeEach(() => {
-      dir = mkdtempSync(join(tmpdir(), 'sigil-new-pnpm-'));
-    });
+      beforeEach(() => {
+        dir = mkdtempSync(join(tmpdir(), 'sigil-new-pnpm-'));
+      });
 
-    afterEach(() => {
-      rmSync(dir, { force: true, recursive: true });
-    });
+      afterEach(() => {
+        rmSync(dir, { force: true, recursive: true });
+      });
 
-    /**
-     * Scaffolds a pnpm app with a `pnpm` on `PATH` that prints `output`.
-     *
-     * The directory the command is run from holds a `package.json`, and the
-     * stand-in answers `1.0.0` -- the pinned pnpm of a project -- wherever it
-     * finds one in its working directory. Real pnpm does the same with a
-     * `packageManager` field (11.9.0 outside and 12.21.0 inside this repository
-     * on the machine that found it), so a `pnpm --version` run from the wrong
-     * directory is a test failure rather than a quiet wrong answer.
-     */
-    function scaffoldedWith(output: string, status = 0): Record<string, string> {
-      const bin = join(dir, 'bin');
-      mkdirSync(bin);
-      const win = process.platform === 'win32';
-      writeFileSync(join(dir, 'package.json'), '{}\n');
-      writeExecutable(
-        join(bin, win ? 'pnpm.cmd' : 'pnpm'),
-        win
-          ? `@if exist package.json (echo 1.0.0) else (echo ${output})\r\n@exit /b ${status}\r\n`
-          : `#!/bin/sh\nif [ -f package.json ]; then echo 1.0.0; else echo '${output}'; fi\nexit ${status}\n`
-      );
-      const env = { ...process.env };
-      for (const key of Object.keys(env)) {
-        if (key.toLowerCase() === 'path') delete env[key];
+      /**
+       * Scaffolds a pnpm app with a `pnpm` on `PATH` that prints `output`.
+       *
+       * The directory the command is run from holds a `package.json`, and the
+       * stand-in answers `1.0.0` -- the pinned pnpm of a project -- wherever it
+       * finds one in its working directory. Real pnpm does the same with a
+       * `packageManager` field (11.9.0 outside and 12.21.0 inside this repository
+       * on the machine that found it), so a `pnpm --version` run from the wrong
+       * directory is a test failure rather than a quiet wrong answer.
+       */
+      function scaffoldedWith(output: string, status = 0): Record<string, string> {
+        const bin = join(dir, 'bin');
+        mkdirSync(bin);
+        const win = process.platform === 'win32';
+        writeFileSync(join(dir, 'package.json'), '{}\n');
+        writeExecutable(
+          join(bin, win ? 'pnpm.cmd' : 'pnpm'),
+          win
+            ? `@if exist package.json (echo 1.0.0) else (echo ${output})\r\n@exit /b ${status}\r\n`
+            : `#!/bin/sh\nif [ -f package.json ]; then echo 1.0.0; else echo '${output}'; fi\nexit ${status}\n`
+        );
+        const env = { ...process.env };
+        for (const key of Object.keys(env)) {
+          if (key.toLowerCase() === 'path') delete env[key];
+        }
+        spawnSync(
+          process.execPath,
+          [cli, 'new', 'demo', '--pm', 'pnpm', '--yes', '--no-install', '--no-git'],
+          { cwd: dir, encoding: 'utf-8', env: { ...env, PATH: bin } }
+        );
+        return JSON.parse(readFileSync(join(dir, 'demo', 'package.json'), 'utf-8')) as Record<
+          string,
+          string
+        >;
       }
-      spawnSync(
-        process.execPath,
-        [cli, 'new', 'demo', '--pm', 'pnpm', '--yes', '--no-install', '--no-git'],
-        { cwd: dir, encoding: 'utf-8', env: { ...env, PATH: bin } }
-      );
-      return JSON.parse(readFileSync(join(dir, 'demo', 'package.json'), 'utf-8')) as Record<
-        string,
-        string
-      >;
+
+      it('should write what pnpm --version printed', () => {
+        expect(scaffoldedWith('9.15.4').packageManager).toBe('pnpm@9.15.4');
+        expect(
+          readFileSync(join(dir, 'demo', '.github', 'workflows', 'release.yml'), 'utf-8')
+        ).toContain('pnpm@9.15.4\n');
+      });
+
+      it('should write nothing when pnpm answers with something that is not a version', () => {
+        expect(scaffoldedWith('Corepack is not enabled').packageManager).toBeUndefined();
+      });
+
+      it('should write nothing when pnpm fails', () => {
+        expect(scaffoldedWith('9.15.4', 1).packageManager).toBeUndefined();
+      });
     }
-
-    it('should write what pnpm --version printed', () => {
-      expect(scaffoldedWith('9.15.4').packageManager).toBe('pnpm@9.15.4');
-      expect(
-        readFileSync(join(dir, 'demo', '.github', 'workflows', 'release.yml'), 'utf-8')
-      ).toContain('pnpm@9.15.4\n');
-    });
-
-    it('should write nothing when pnpm answers with something that is not a version', () => {
-      expect(scaffoldedWith('Corepack is not enabled').packageManager).toBeUndefined();
-    });
-
-    it('should write nothing when pnpm fails', () => {
-      expect(scaffoldedWith('9.15.4', 1).packageManager).toBeUndefined();
-    });
-  });
+  );
 
   describe('the Dependabot config (SIG-418)', () => {
     it('should be written, and keep the workflow pins moving', () => {

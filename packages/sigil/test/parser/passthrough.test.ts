@@ -1,6 +1,6 @@
 import { openCommandLine } from '../../src/completion/command-line.js';
 import { completionSpec } from '../../src/completion/spec.js';
-import { resolveHelp } from '../../src/help/index.js';
+import { defaultPassthroughNote, resolveHelp, usageTakesOptions } from '../../src/help/index.js';
 import { main } from '../../src/index.js';
 import { parse } from '../../src/parser/parse.js';
 import type { Schema } from '../../src/types.js';
@@ -362,6 +362,83 @@ describe('passthrough', () => {
         expect(text).not.toContain('--help');
       }
     );
+
+    it('should say the host options still apply under a default passthrough command, once', async () => {
+      // a default command is dispatched when argv never named it, so `--verbose` is read
+      // there: the screen lists none (nothing after the name reaches the host) and says
+      // so in one sentence rather than in a second list (SIG-1052)
+      const state = await parse({
+        argv: ['--help', 'tool'],
+        schema: host({
+          commands: { tool: { default: true, desc: 'A different program', passthrough: true } },
+          completion: false,
+        }),
+      });
+      const text = await resolveHelp(state, { width: 200 });
+
+      expect(text).not.toContain('--verbose');
+      expect(text).not.toContain('Global options');
+      expect(text.match(/still apply/g)).toHaveLength(1);
+      expect(text).toContain(defaultPassthroughNote());
+    });
+
+    it("should promise no [options] on a passthrough command's usage line for a help hook's section", async () => {
+      // a hook is the command's own words about itself, so its section is still printed
+      // -- but the markdown page cannot see a hook and prints no `[options]`, and help
+      // printing one was the two disagreeing about the same line (SIG-1054)
+      // no option on the host, so that the hook's section is the only thing that could put
+      // `[options]` on the line of the command that does not claim argv
+      const hooked = (flag: boolean) =>
+        host({
+          completion: false,
+          help: false,
+          options: {},
+          quiet: false,
+          schema: false,
+          commands: {
+            tool: {
+              desc: 'A different program',
+              hooks: {
+                help: async ({ sections }) => {
+                  await sections.add({
+                    options: { '--device <id>': 'Which device' },
+                    title: 'Tool',
+                  });
+                },
+              },
+              passthrough: flag,
+            },
+          },
+        });
+      const usage = async (flag: boolean) => {
+        const state = await parse({ argv: ['--help', 'tool'], schema: hooked(flag) });
+        return resolveHelp(state, { width: 72 });
+      };
+
+      const claimed = await usage(true);
+      expect(claimed.split('\n')[0]).toBe('Usage: mycli tool');
+      expect(claimed).toContain('--device <id>');
+      // and without the claim the same hook does promise them
+      expect((await usage(false)).split('\n')[0]).toBe('Usage: mycli tool [options]');
+    });
+
+    it('should answer usageTakesOptions() as help and the page both need it', () => {
+      const none = { contributed: false, inherited: false, own: false, passthrough: false };
+
+      expect(usageTakesOptions(none)).toBe(false);
+      expect(usageTakesOptions({ ...none, own: true })).toBe(true);
+      expect(usageTakesOptions({ ...none, inherited: true })).toBe(true);
+      expect(usageTakesOptions({ ...none, contributed: true })).toBe(true);
+      // a command that claims argv promises nothing it inherits or is contributed...
+      expect(usageTakesOptions({ ...none, inherited: true, passthrough: true })).toBe(false);
+      expect(usageTakesOptions({ ...none, contributed: true, passthrough: true })).toBe(false);
+      // ...but its own options still are
+      expect(usageTakesOptions({ ...none, own: true, passthrough: true })).toBe(true);
+    });
+
+    it('should say nothing of the sort under a named-only passthrough command', async () => {
+      expect(await screen('--help', 'tool')).not.toContain('still apply');
+    });
 
     it("should still list the host's options under a command that does not", async () => {
       const text = await screen('--help', 'build');
