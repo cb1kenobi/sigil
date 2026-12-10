@@ -540,8 +540,8 @@ interface rather than inventing one. They are written for the surface
   gone from the exit the callback stops a read from starting the grace again
   (`reading = undefined`), yields, and gives up whatever the yield found, with
   `finished` rather than `grace === timer` as the guard, because the first is all that
-  is left to ask once nothing restarts the grace. A grandchild that writes for ever
-  therefore still ends at the cap -- it finds something to read at that one yield and
+  is left to ask once nothing restarts the grace. Under Node a grandchild that writes for
+  ever therefore still ends at the cap -- it finds something to read at that one yield and
   no other -- while a host stalled past the cap itself (2 s) no longer gives up with the
   pipe unread, which it did when the cap check came before the yield. Reproduced
   first, with the stall made longer than the cap, on a Bun host: `text` was `''`
@@ -578,6 +578,19 @@ interface rather than inventing one. They are written for the surface
   the test asserts `bun`, so a script that fell through to Node cannot pass for one.
   The children are run with the test's node, passed in, and not with the host's
   `process.execPath`, which under Bun is Bun.
+
+  **A limit, measured and not fixed: under Bun the cap is not a bound for a pipe that never
+  goes quiet** (SIG-1072, found in review; it predates the final yield). A Bun host with the
+  never-quiet grandchild of `should report the exit at the cap although the pipes never go
+  quiet`, on a real clock, reported `exited` 5 s to 40 s after the exit on 1.4.4 (and some
+  runs past 20 s) where Node reports it at about 2.2 s: the reads keep Bun's loop busy
+  enough that the grace's timer fires seconds late and the two immediates of the last yield
+  land late too, the same on the code before this change. A real child that writes for ever
+  is the unusual case -- `npm test` leaves a runner that goes quiet -- and a bound that holds on
+  a runtime we do not control would be a second mechanism (checking the cap in the read
+  handler, then giving up without a yield, which loses what a stalled host left behind).
+  The Bun tests above are therefore the two **stalls**, which are bounded, and not that
+  case, and the faked-clock cap test runs under Node only.
 
 ### Follow-ups, and what is deliberately not here
 
