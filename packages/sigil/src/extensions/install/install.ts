@@ -623,6 +623,9 @@ async function fromTarball(
     // is for the rename and the record, which are bounded). A failure leaves
     // nothing but the scratch directory, which the `finally` removes
     const warnings = await installDependencies(staging, manifest, {
+      ...(options.allowScripts && { allowScripts: true }),
+      ...(options.onScripts && { onScripts: options.onScripts }),
+      ...(options.progress && { progress: process.stderr }),
       registry: options.registry,
     }).catch((error: unknown) => {
       throw hideStaging(error, staging);
