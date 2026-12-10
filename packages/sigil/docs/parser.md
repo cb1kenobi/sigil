@@ -351,7 +351,14 @@ separate program needs, and it is not an implicit `--`:
   one that declares it;
 - tokens **before** the name are still the app's, and the app's own required
   options are still validated. A bare positional before the name is an
-  unexpected argument, since the command declares no arguments.
+  unexpected argument, since the command declares no arguments;
+- its help lists none of the app's options: there is no `Global options:` block
+  and no `[options]` on the usage line for them, and the generated reference
+  pages say the same -- an option of the app's cannot be given after the command
+  name, where the name was typed with its parents (see below). It
+  can still be set before the name, through the environment, through a
+  `default`, or through the `input` of an MCP call, so `inputSchemas()` still
+  lists it.
 
 The name has to be typed with its parents: a passthrough command under a
 `default` command that argv reached without naming it (`mycli tool` for
@@ -662,8 +669,8 @@ export default { name: 'list, ls', run() {} };
 answers to `list` and to nothing else: `mycli ls` is `Unexpected argument "ls"`,
 in a directory walk, behind a `path`, behind a `load` and in a directory's
 `index` module alike, from source and after `sigil build`. A module's `default`
-is read after the module loads, by which time the command was already matched
-by name, so `default: true` there does nothing either. The exception is a
+never decides which command is the default -- the command was already matched by
+name by the time the module loads -- so `default: true` there does nothing either. The exception is a
 **package** a key's value is the path of (`foo: './pkg'`, and not `foo: { path: './pkg' }`): it is imported when the schema is
 built and names itself, so from source its own `name` and `alias` do route.
 

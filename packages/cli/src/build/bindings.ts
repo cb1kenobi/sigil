@@ -31,6 +31,7 @@ import {
   PLACEHOLDER_KEYS,
   propertyKey,
   spellingOf,
+  spelledKey,
   unwrapShallow,
   type Lacks,
   type Property,
@@ -477,7 +478,7 @@ function lacksKey(parsed: ParsedModule, name: string, key: string): boolean {
       ? mayCarry(member, key)
       : // a getter runs when the object is spread, and what a function does is not
         // read here: it is given up on whatever key it is called
-        member.kind !== 'init' || propertyKey(member) === key || propertyKey(member) === '__proto__'
+        member.kind !== 'init' || spelledKey(member) === key || propertyKey(member) === '__proto__'
   );
   return !spells && onlySpread(parsed, name, declared.declarator, key);
 }

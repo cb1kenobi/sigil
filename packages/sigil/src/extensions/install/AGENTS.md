@@ -273,7 +273,14 @@ rules, and they differ on purpose.
   and every refusal of what was typed in `parseSource()` -- a stray space included --
   and the engine's own message, which quotes the address it was given. A fragment is `#…` and userinfo `…@`. That is
   `redactUrl()` in `download.ts`, which is also what `timedFetch()` uses, so
-  `sigil package` gets it for the same messages.
+  `sigil package` gets it for the same messages -- and it is exported from
+  `@ttylabs/sigil/extensions/install` beside `timedFetch()`, so the toolchain calls
+  that one rather than a copy: every address `runtimes.ts` prints (SIG-1036) goes through
+  it, though none holds a secret today, because the toolchain builds those addresses
+  itself and the day a mirror or a credentialed URL is configurable they must already
+  follow the one rule. Its status lines (`fetchNote()`) carry no address at all; it is
+  the errors that do. `packages/cli/test/runtimes-redact.test.ts` mocks `redactUrl()` to a marker, as
+  serving a secret would need a seam on production code. The file name in a message is read off the redacted address too; the verification record on disk still keeps the raw `file` and `source`, which nothing prints, so a configurable mirror with a credentialed address would have to settle that before it records one.
   What cannot be told from text and is left alone: a password holding a raw `/`
   (`https://tok/en@host/x` is a host `tok` and a path), which a parser reads the same
   way, and anything with a space or control character that is **not** an https
@@ -429,9 +436,9 @@ scripts it will not run are something a caller has to be told; they arrive as
   `--omit=peer` (accepted by bun 1.4.4; that it omits peers was not measured offline), because
   a `.pnpmfile.cjs` is code pnpm runs on install whatever `--ignore-scripts` says
   (found in review, by running it) and a `packageManager` field would have pnpm
-  fetch another pnpm. `yarn` is the classic CLI's spelling, which Berry rejects; its error is
-  shown as it came. The flags were each run against npm 11, pnpm 12 and bun 1.4
-  and nothing else.
+  fetch another pnpm. `yarn` is the classic CLI's spelling, which Berry rejects, so
+  Yarn 2 and later is refused before it is asked to install (below). The flags were
+  each run against npm 11, pnpm 12 and bun 1.4 and nothing else.
 - **A `.npmrc`, `.pnpmfile.cjs` and `.mjs`, `.yarnrc`, `.yarnrc.yml`, `bunfig.toml` and
   `pnpm-workspace.yaml` the package carries is deleted before it runs.** They are the publisher's
   repository's and not the user's: a `registry` that sends the dependencies
@@ -461,7 +468,12 @@ scripts it will not run are something a caller has to be told; they arrive as
   whichever one ran, and it walks nested `node_modules` and pnpm's `.pnpm` store and
   never follows a symbolic link, so a package is read once. A package with no name is
   named by its path inside the package, never the scratch directory. bun's isolated
-  linker store (`.bun`) is not walked: the default layout is. **The scan is of what the manager
+  linker store is walked like pnpm's (SIG-1046): the packages are in
+  `node_modules/.bun/<name>@<version>+<hash>/node_modules/<name>` and the top level holds
+  links to them, measured with `bun install --linker isolated` on bun 1.4.4, and
+  `should have its isolated store read...` runs that real layout through the scan. The
+  default (hoisted) layout is the one the flags above produce; the isolated one is
+  what a user's own `bunfig.toml` can ask for, since the package's is deleted. **The scan is of what the manager
   installed**: a package that already carries every dependency it names runs
   nothing, so nothing is scanned and nothing is warned about, and its configuration
   files are kept (nothing reads them). A warning names up to eight packages and
@@ -492,17 +504,69 @@ scripts it will not run are something a caller has to be told; they arrive as
   each line escaped -- it is text from a registry -- with the scratch directory's
   name taken out like every other refusal about a package, and "Nothing was
   installed". Its output is not shown when it succeeds. It has ten minutes; a
-  process that is slower is stopped (through a shell, on Windows, `taskkill /T`, since
-  the child is `cmd.exe` and the manager its child; not verified there), with what it
+  process that is slower is stopped, with what it
   had printed, **and waited for** before the install says so,
-  because the scratch directory is removed next and must not be written to (it is
-  given up on 10 s after the stop if a grandchild holds its pipes, and then that
-  grandchild is left running: a process group would end it, and is not done; the
-  message still says "was stopped"). One that cannot
+  because the scratch directory is removed next and must not be written to. **Stopped
+  means the whole tree** (SIG-1046): on POSIX the manager is spawned `detached`, which
+  makes it the leader of a process group of its own, and a timeout signals the group
+  (`kill(-pid)`: `SIGTERM`, then `SIGKILL` five seconds on, and a `SIGKILL` of whatever is
+  left once the manager has closed), so a build a package manager started goes with it
+  and the message is true. Through a shell, on Windows, it is `taskkill /T /F` of the
+  `cmd.exe`, since the child is that and the manager its child. The timeout test is not
+  skipped there any more and asserts that the manager **and** a child that holds its
+  pipes are gone, by pid; it is the only proof, since the `taskkill` was never seen to
+  work before. A group of its own costs a terminal's `^C` and a hangup, which no longer
+  reach the manager by themselves, so while it runs the process listens for `SIGINT`,
+  `SIGTERM` and `SIGHUP` and signals the group with the same one. If another listener
+  exists the host handles the signal: every listener stays, so a later signal is passed on
+  too (a host that reloads on `SIGHUP` is still forwarded the `SIGTERM` after it), and
+  the host is not sent the signal again. If none does, the listeners come off and the
+  signal is sent to the process itself so that the default happens. An `exit` listener ends
+  the group with `SIGKILL` for `process.exit()`, and a signal never takes it off (found in
+  review: a host that handled the signal and then exited left a manager that ignored it
+  running). **A host that dies of the signal by default does not run `exit` listeners**, so
+  a manager that ignores the one signal it was passed outlives it: a limit, not a bug the
+  listener can fix. A group whose number answered `ESRCH` is not signalled again, since a
+  pipe held by something that left the group keeps the install waiting after the group
+  is empty, and a free number can be somebody else's.
+  Two tests run a process of their own, from what was built, with a real `SIGTERM`: one
+  asserts both pids are gone and that it died of the signal, the other that a host with its
+  own listener exits normally and the pids are gone anyway. **Limits, not oversights:**
+  a host's listener registered with `once()` **before** the install has already removed
+  itself when the check is made, so it reads as "nothing else listens" and the signal is
+  re-raised; a listener in a Node worker thread is not run for a signal at all, so a worker
+  that installs has no `^C` forwarding; `SIGQUIT` (`^\\`) and `SIGTSTP` are not forwarded; and
+  `detached` is `setsid()`, so the manager has **no controlling terminal** -- a
+  `git+ssh` dependency that wants a passphrase on `/dev/tty` fails, as it does in
+  `vt/spawn.ts`'s children. Windows, where there is no group, runs `taskkill /T /F` on the
+  child of whatever manager it is (a program as well as a `.cmd`; only the `.cmd` is
+  exercised by a test); if `taskkill` fails the message says something it started may not
+  have ended, and the helper has no deadline of its own. A grandchild that left the group (its own `setsid`) is not
+  reached: the install is given up on 10 s after the stop if one holds the pipes, that
+  message says "was stopped, but something it started did not end" rather than only "was
+  stopped", and the group's number is not signalled again after that, since it may be
+  somebody else's by then. One that cannot
   be started says why. The mount is also asked once, unlocked, before the manager runs, so
   a name held by another extension is refused before the minutes, and again under the lock.
   On Windows a `.cmd` is started through a shell, with the path quoted and the
   arguments the fixed ones above, because node will not start one without.
+- **Yarn 2 and later is refused, not supported (SIG-1046).** The flags are the classic
+  CLI's -- `--production` and `--non-interactive` mean nothing to Berry, which also
+  links packages by default with Plug'n'Play rather than writing `node_modules`, which
+  this step and the loader both read. A Berry install would be a different set of flags
+  (`--mode=skip-build`, `nodeLinker: node-modules`, a workspaces plugin for production
+  only) that nothing here could run, because no yarn is installed in the repository's CI or
+  on this machine, so it is a `CLIError` instead. When `yarn` is the manager found --
+  which is only when npm, pnpm and bun are all absent -- it is asked `--version` first,
+  in the package's directory with the project configuration already deleted, which is
+  the state the install would run in and where a `packageManager` field makes a
+  corepack shim answer as the version it names. A major of 2 or more is refused with
+  the managers that work (npm, pnpm, bun), before anything is installed. A version that
+  output it cannot read a version from (exit 0) is let through, and the install says what
+  it says; a `yarn --version` that fails or times out is the install's refusal as it
+  stands, "yarn could not report its version". The question has its own timeout of at
+  most a minute. The version is the first line of stdout and stderr together that starts
+  with one, so a wrapper that prints another number first is read as that number.
 - **A dependency name that is a path is refused before anything is run**, as
   `assertComplete()` did: the names are keys of `dependencies` and become
   directories under `node_modules`.
@@ -511,8 +575,26 @@ scripts it will not run are something a caller has to be told; they arrive as
   are the manager's and are not checked by the no-op test, which asks about
   `dependencies` alone; pinning the manager's version; running an install script
   the user opts into (`--allow-scripts`).
+- **Known gaps found in review of SIG-1046 and left, as follow-ups:** an **absolute** link
+  that stays inside the scratch directory passes the containment check and dangles once
+  the directory is renamed (a relative one survives; Windows junctions are absolute, which
+  is why it is not simply refused); an unreadable directory under `node_modules` is read as
+  empty by the containment check; the install-script scan stops at depth 12 and 20,000
+  packages without saying so; a directory called `package.json` counts as a manifest; a
+  `yarn --version` that prints more than 16 KiB loses the version.
 - **Decisions to confirm:** the return type above; peers are not installed;
   project configuration files in the package are deleted; the order of managers.
+  SIG-1046's: Yarn 2 and later is refused rather than mapped to flags; a process told
+  to stop passes that on to the manager's group and then stops; a yarn whose version
+  cannot be read is let through.
+- **The stubs the tests run are written by `writeExecutable()`, which is one
+  definition (SIG-1046).** `writeStub()` here was a copy of it, because
+  `packages/cli/test/executable.ts` could not be imported from a package whose tsconfig
+  refuses a `.ts` specifier. It is in `packages/sigil/test/executable.ts` now, with its own
+  test, and `@ttylabs/cli`'s tests import it by relative path -- the arrangement
+  `bunPty()` already has, recorded under "Shell completion, printed from the tree the parser already holds" in
+  `packages/sigil/src/completion/AGENTS.md`, with its reasons (`rootDir`, and a build
+  input in `packages/cli/turbo.json`, which is there for this file as well).
 
 ### The download kernel, shared with `sigil package`
 
@@ -587,8 +669,8 @@ and `resolvePackage()` is handed the answer rather than reading anything itself.
   said exactly where has said where. That differs from npm, where a scoped
   setting outranks `--registry` whatever layer it came from; an app's own code
   being overruled by a variable in somebody's shell is the worse surprise of the
-  two. (A decision to confirm.) There is no `--registry` flag on the commands,
-  since the ticket asked for the API; the environment is how a person says it.
+  two. (A decision to confirm.) (`--registry` on `install` is that
+  option, see "A `--registry` flag" below.)
 - **The variable is read the way npm reads it.** The prefix is matched in either
   case, an empty value is **unset** (which is npm's rule and this file's rule for
   every environment variable), and the name after the prefix is lower-cased with
@@ -610,13 +692,13 @@ and `resolvePackage()` is handed the answer rather than reading anything itself.
   written `env 'npm_config_@acme:registry=https://...' mycli ...` there (a plain
   `VAR=x cmd` and `export` both fail), or set by the parent process that spawns
   the app; the `registry` option is the way that needs no shell. That is a real
-  limit and the reason `--registry` is the first follow-up.
+  limit and the reason `--registry` exists (SIG-1018).
 - **A value is https, with no credentials, no query and no fragment, and is
   never printed.** `http://` is refused for the reason `parseSource()` gives an
   `http://` URL: the registry says what a tarball hashes to, so one read in the
   clear verifies nothing. Userinfo is refused by SIG-1004's rule -- credentials
   do not belong in a URL -- and the message names **where the value came from**
-  (`npm_config_registry`, `the registry option`) and never what it was, because
+  (`npm_config_registry`, `the registry option (--registry)`) and never what it was, because
   what is wrong with it may be a password and an error is printed, logged and
   pasted. A path is kept (`https://host/artifactory/api/npm/npm`) and trailing
   slashes are dropped, since `pnpm` exports the default with one. A bad value is
@@ -631,7 +713,7 @@ and `resolvePackage()` is handed the answer rather than reading anything itself.
   of a URL; it wants an answer of its own rather than one made up here. So a
   registry that answers `401` or `403` is told, in the message, that credentials
   are not read and that a downloaded file can be installed instead, which is
-  the thing that works. Follow-ups: a `--registry` flag on the commands, `.npmrc` (user, project and global, and the
+  the thing that works. Follow-ups: `.npmrc` (user, project and global, and the
   `${VAR}` expansion in it), `//host/:_authToken`, and whether the record should
   remember the registry an upgrade has to go back to -- it does not today: a
   record keeps the spec and the integrity, and an install reads the environment
@@ -794,10 +876,55 @@ fetched. `git.ts` is the fetch, `source.ts` the reading.
   header, which carries the commit (`git get-tar-commit-id` reads it) and is one
   request fewer; it rests on how GitHub builds an archive and this rests on a
   documented API, and the tar reader skips a global header on purpose. The cost is
-  two of an unauthenticated 60 an hour. No token is sent: credentials are the
-  follow-up SIG-1004 and SIG-1005 name, and a **private** repository goes over
-  `git+https://` or `git+ssh://`, which is what the 404 and the rate-limit
-  message say.
+  two of an unauthenticated 60 an hour, which a token lifts (the next entry).
+- **`github:` sends `GITHUB_TOKEN`, then `GH_TOKEN`, to `api.github.com` and nowhere
+  else, and says its name and never its value (SIG-1047).** It is what reads a
+  private repository and what lifts the limit, and it is read from the environment
+  when a fetch is made: nothing is recorded, so the record is the one an
+  unauthenticated install writes, and `upgrade` finds the token again in the same
+  place. A blank variable is none, and space or a line break around a value is
+  trimmed, as a token read from a file has one. A value with a space, a control
+  character or a non-ASCII character **inside** it is refused **by the variable's
+  name** before anything is sent, because what an engine says about a bad header can
+  quote it. **Where it
+  may go is decided per address and not per request:** with a token the redirects
+  are followed by `githubRequest()` one hop at a time (`redirect: 'manual'`, a
+  policy `timedFetch()` gained for this), and the header is built from each hop's
+  `origin`, which must be exactly `https://api.github.com`. So the tarball's redirect to
+  `codeload.github.com`, which is a signed address that needs none, and a lookalike
+  host or a port, get nothing; a same-origin redirect, which a renamed repository
+  answers with, keeps it; and `timedFetch()` already refuses a hop that is not
+  https before anything is sent. The alternative was `redirect: 'follow'` and the
+  runtime's rule about stripping `Authorization` across an origin, which is the
+  standard's and undici's today and is the one thing in the path of a secret this
+  would then not have said itself. **Once a hop has left the API's origin the token is
+  not put back** -- `api.github.com`, then elsewhere, then `api.github.com` again
+  is an unauthenticated request, so a host that is not GitHub cannot steer an
+  authenticated one. Six requests (five redirects) and then an error, under one
+  deadline for the chain (on `performance.now()`) and not one per hop. A failure is said of the address that
+  failed, redacted as any URL is, with a reason from a closed vocabulary -- the
+  error's `code` (`ENOTFOUND`), a timeout, or only that it failed -- and **no
+  `cause`**, with or without a token: what an engine says about a request is its
+  own text, and it quoted a header, a signed query and a path in spellings no
+  replacement of one address finds, which is why `githubRequest()` does not use
+  `unreachable()` as the npm and URL downloads do. The messages below follow the
+  request that was **answered**: an answer from the address a redirect led to is
+  `GitHub answered <status> for <repo>` and nothing more, since a CDN's 404 says
+  nothing about the repository and its 401 nothing about the token. An empty
+  `Location` is a redirect to the same address, as it is to `fetch`. Every message that
+  can follow a token names the variable (`the token in GITHUB_TOKEN`): 401 is "not
+  accepted", 404 "private and the token cannot read it", 403 and 429 either the
+  token's reach or its rate limit. Without a token the 404 and the rate limit say to
+  set `GITHUB_TOKEN`. A `git+https://` address is still the caller's credential
+  helper's to answer and is not given this token: it is GitHub's API token and
+  the installer does not hand it to `git`. The environment is another matter
+  and is left alone on purpose: `gitEnvironment()` starts from the caller's, so
+  `git`, a credential helper (`gh auth git-credential` reads exactly these) and a
+  package manager's install all inherit both variables, which is what a caller who
+  set them for a helper expects. GitHub Enterprise is not a `github:` host, so there is no
+  second origin to name. The tests assert the header on every request made and
+  stub `GITHUB_TOKEN` and `GH_TOKEN` away first, so a developer's own token is
+  neither sent by nor needed by the suite, and the one token in them is a fake.
 - **Everything else is `git init`, `git fetch --depth=1` and `git archive`, not
   `git clone`.** `git` is found by `which()`, and no `git` is a `CLIError` that
   says GitHub does not need it. Nothing is checked out, so nothing a repository
@@ -883,16 +1010,38 @@ fetched. `git.ts` is the fetch, `source.ts` the reading.
   is a shell command that `upload-pack` runs instead of `pack-objects`, and a local
   fetch is served by the source repository's `upload-pack`. Git reads it from
   protected configuration only (the system, the user's and the command line, not
-  the repository's `.git/config`): measured with git 2.54, a hook in the source
-  repository did not fire. An older git is outside what this has tested.
-- **Known and left:** the size limit is checked after `git` has written the archive,
-  so a very large repository is bounded by the 180-second deadline and not by
-  `DOWNLOAD_MAX`; and `github:` resolves a short hash (GitHub's commits endpoint
-  does) where `git` cannot.
+  the repository's `.git/config`): measured with **git 2.54.0** (Apple Git-157), a hook
+  in the source repository did not fire, and `should not run a hook in the source
+  repository's own config` asserts it. That version is the limit of the claim and not
+  a minimum the installer checks: an older git is untested and nothing here says it is
+  safe. A machine whose git reads the key from a repository's own
+  config would run that hook as the installing user, so the test is the thing to
+  rerun on a git this has not seen. The test is skipped on Windows, where the hook is
+  a shell command it cannot write.
+- **The size limit is held while `git archive` writes (SIG-1047).** The archive is
+  read from `git`'s standard output and not from a file: `execFile()` counts the
+  bytes as they arrive (`encoding: 'buffer'`, `maxBuffer` the limit) and kills the
+  child at the first byte over, so a repository of any size costs a small multiple of
+  `limit` bytes of memory (the chunks, the buffer they are joined into, and the same
+  for standard error) and the time to write them. It used to be `--output=<file>` and a
+  `statSync()` afterwards, which is a disk as large as the tree and 180 seconds
+  of waiting for a repository that would be refused. The limit is
+  `DOWNLOAD_MAX`, exactly as for a download -- a tree of that many bytes is taken and one more is
+  refused, tested at both -- and `fetchGit()` takes it as a third parameter
+  so that a test need not write 128 MiB; `installExtension()` never passes one. Only
+  an `archive` whose **standard output** overflowed is the size message: the same
+  error code is raised for standard error, which is not the tree, and the cap on
+  every other command's output is not a statement about one.
+  One thing is **known and left:** `github:` resolves a short hash (GitHub's commits
+  endpoint does) where `git` cannot.
 - **The version is the full commit, and the package's own is not kept.** The
   record's `version` and its directory are the 40 (or 64) hex digits, which is
   what ticket SIG-996 asked for and what makes the same commit the same install.
-  `list` shows all of it. What is typed after the `#` is the record's
+  `list`'s table shows its first 12 digits and `--json` all of them (SIG-1047) -- the
+  forty in a column were wider than the rest of the table, and a program asks for
+  the commit in the JSON. A reinstall's `.1` is in the record's `path` and not its
+  `version`, so the table shows the same commit for both; a record that is not
+  git's, or whose version is not lowercase hex of a full commit, is shown as it is. What is typed after the `#` is the record's
   `source.ref`, so the record says both what was asked for and what it was. A
   reinstall of the same commit is `<sha>.1`, as for any version.
 - **`--integrity` is refused for a git source.** A digest of an archive that `git`
@@ -909,6 +1058,12 @@ fetched. `git.ts` is the fetch, `source.ts` the reading.
   `git` prints is scrubbed too: it quotes the address, and for a `file:` URL it
   quotes the _path_, so the query is taken out of its output as text rather than
   by matching the address, which a test found leaking before this was written.
+  It is taken out in the spelling git decodes it to as well, **every address in
+  the output is redacted** (git prints where a redirect ended, and that is not
+  what was typed), a line is cut at 500 characters, and a `GITHUB_TOKEN` or
+  `GH_TOKEN` value a credential helper repeats is replaced (SIG-1047). **Not
+  done:** `dependencies.ts` republishes a package manager's output the same way
+  and does not take a token out of it; that is its own change.
 - **A repository that needs a build is refused, with a sentence that says why.**
   A clone is unbuilt source, nothing in it is run, and there is no build step: a
   package whose manifest names `./dist/extension.mjs` that the repository does not
@@ -916,8 +1071,14 @@ fetched. `git.ts` is the fetch, `source.ts` the reading.
   is committed: nothing in it is built or run, so the repository has to commit the
   files the extension runs." (`UNBUILT`, said of that failure only.) A repository
   whose `dependencies` are not in it has them installed by SIG-997's dependency
-  step, as any package does, with install scripts still off. Not decided here: whether `sigil build` should be told to commit
-  `dist/`.
+  step, as any package does, with install scripts still off. **The docs recommend it, and the scaffold works against it
+  (SIG-1047):** `docs/extensions.md` says to commit `dist/` for a repository meant to be
+  installed from git, and `sigil new`'s own `.gitignore` lists `dist`, for an extension
+  as for any app, so a scaffolded extension is refused from git until that line is
+  taken out. Left alone, as the ticket said to unless it ignored `dist/`: it is
+  a follow-up whether the `--extension` scaffold should leave `dist` out of its
+  `.gitignore`, which weighs a committed build against a repository that
+  is also an app.
 - **Tested with `fetch` stubbed and `git` for real.** `timedFetch()` is https
   only, so a local HTTP server would have been a test of the stub rather than of
   the fetch; the GitHub half stubs `fetch` as the npm tests do. The `git` half runs
@@ -1011,3 +1172,34 @@ asserted by reading the record and the mount's directory back.
 - **Not done.** `upgrade` has no `--json`, no `--registry` and no `--dry-run`; a
   record whose files are gone is skipped rather than repaired; and a git record is fetched with `fetchGitHub()` and `fetchGit()` as the
   install does, so it has the limits an install has.
+### A `--registry` flag on `extensions install` is the API option, and nothing more (SIG-1018)
+
+`--registry [url]` on `install` passes straight to `installExtension({ registry })`.
+Nothing about it is the flag's own: the ranking, the validation and the refusal text
+are `registryFor()`'s, so the command has no second rule to keep in step.
+
+- **It outranks the scoped variable, as the option does.** npm lets a scoped setting
+  beat `--registry`; SIG-1005 put the option first and a flag is the option said at
+  a prompt. Somebody who typed where to look has said where, and a variable left in
+  their shell by something else is the worse surprise. (A decision to confirm.)
+- **It applies to the package being installed and to nothing else**, which is a
+  property of the installer rather than of the flag: one package per run. The package
+  manager SIG-997 runs for a package's own dependencies is not given it, and reads its
+  own `.npmrc` and environment. Whether the flag should reach that child -- as
+  `--registry` on its command line or `npm_config_registry` in its environment -- is a
+  follow-up.
+- **A path or a URL is never asked of a registry, so the flag is accepted and
+  ignored for one**, the rule a bad `npm_config_registry` already follows: it is
+  not read where nothing would use it. Refusing it there would make `--registry` a
+  flag whose validity depends on a source the user may not have classified.
+- **A value the flag was given is validated by the same function as the option**,
+  and the message names `the registry option (--registry)` -- one label for both,
+  since a code caller and a person at a prompt reach the same line, and a label per
+  caller would need the installer to be told who is asking. It never echoes the
+  value. `--registry=` is a value (`''`) and is refused as not a URL, where an
+  empty **variable** is read as unset: a flag somebody typed is not a variable left
+  blank. A bare `--registry` is `Missing value for option --registry`, as for every
+  option that takes one.
+- **Completion and help need nothing**: both are generated from the command's
+  options. The surface snapshot (`packages/cli/command-surface.json`) describes the
+  toolchain and holds no `extensions` command, so there is nothing to refresh.
