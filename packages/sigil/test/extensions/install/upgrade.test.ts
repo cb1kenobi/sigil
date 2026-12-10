@@ -3,6 +3,7 @@ import {
   installExtension,
   upgradeExtension,
 } from '../../../src/extensions/install/index.js';
+import { withMountLock } from '../../../src/extensions/install/lock.js';
 import { runCommand } from '../../../src/testing/command.js';
 import { tempDir } from '../../temp.js';
 import {
@@ -237,6 +238,69 @@ describe('extensions upgrade, an npm record', () => {
 
     await expect(result).rejects.toThrow(/was removed or changed while it was being upgraded/);
     expect(existsSync(join(dir, 'deploy', 'extension.json'))).toBe(false);
+  });
+
+  it('should check the record again under the lock, after the first check has passed', async () => {
+    publish('deploy', { '1.0.0': sigilPkg('deploy', '1.0.0') });
+    await installExtension('deploy', { dir });
+    publish('deploy', {
+      '1.0.0': sigilPkg('deploy', '1.0.0'),
+      '1.1.0': sigilPkg('deploy', '1.1.0'),
+    });
+    asked.length = 0;
+
+    let upgrade!: Promise<unknown>;
+
+    // this holds the mount's lock, as another process finishing an install or an uninstall
+    // would: the upgrade downloads and checks, and then waits here
+    await withMountLock(dir, 'deploy', async () => {
+      upgrade = upgradeExtension('deploy', { dir }).catch((error: unknown) => error);
+
+      await vi.waitFor(() => expect(downloads()).not.toEqual([]));
+      // past its first check, which comes after the bytes are read, and into the wait
+      await new Promise((done) => setTimeout(done, 150));
+      rmSync(join(dir, 'deploy', 'extension.json'));
+    });
+
+    expect(String(await upgrade)).toMatch(/was removed or changed while it was being upgraded/);
+    expect(existsSync(join(dir, 'deploy', 'extension.json'))).toBe(false);
+  });
+
+  it('should read a spec that starts with a ~ as the package it was installed as', async () => {
+    publish('~tilde', { '1.0.0': sigilPkg('~tilde', '1.0.0') });
+    await installExtension('npm:~tilde', { dir, name: 'word' });
+    publish('~tilde', {
+      '1.0.0': sigilPkg('~tilde', '1.0.0'),
+      '1.1.0': sigilPkg('~tilde', '1.1.0'),
+    });
+
+    const ran = await run('upgrade', 'word');
+
+    expect(ran.out).toMatch(/^Upgraded word 1.0.0 -> 1.1.0/);
+    expect(ran.code).toBe(0);
+  });
+
+  it('should skip an extension whose files are gone, named or not', async () => {
+    publish('deploy', { '1.0.0': sigilPkg('deploy', '1.0.0') });
+    await installExtension('deploy', { dir });
+    rmSync(join(dir, 'deploy', '1.0.0'), { recursive: true });
+
+    const named = await run('upgrade', 'deploy');
+
+    expect(named.out).toMatch(
+      /^Skipped deploy: its files .* are missing\. Remove it and install it again\.\n/
+    );
+    expect(named.code).toBe(0);
+  });
+
+  it('should not say nothing is installed when every record was unusable', async () => {
+    mkdirSync(join(dir, 'bad'), { recursive: true });
+    writeFileSync(join(dir, 'bad', 'extension.json'), '{');
+
+    const ran = await run('upgrade');
+
+    expect(ran.out).toMatch(/^Skipped bad: /);
+    expect(ran.out).not.toMatch(/No extensions are installed/);
   });
 
   it('should name an extension that is not installed, and still upgrade the others', async () => {

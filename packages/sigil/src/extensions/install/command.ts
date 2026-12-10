@@ -172,9 +172,10 @@ export function extensionsCommand(options: { dir: string }): Command {
 
         async run({ argv }) {
           const { upgradeExtension } = await installer();
+          const listed = argv.names?.length ? [] : (await store()).listMounts(dir);
           const names: string[] = argv.names?.length
             ? [...new Set<string>(argv.names)]
-            : (await store()).listMounts(dir).flatMap(({ mount, problem, record }) => {
+            : listed.flatMap(({ mount, problem, record }) => {
                 // a record that cannot be read is listed, and says so there: it has nothing
                 // to be upgraded from
                 if (record === undefined || problem !== undefined) {
@@ -188,7 +189,7 @@ export function extensionsCommand(options: { dir: string }): Command {
                 return [mount];
               });
 
-          if (names.length === 0 && !argv.names?.length) {
+          if (listed.length === 0 && !argv.names?.length) {
             writeOut('No extensions are installed.\n');
           }
 

@@ -49,6 +49,7 @@ import {
 import { readTar } from './tar.js';
 import type { InstallOptions, InstalledExtension, UpgradedExtension } from './types.js';
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -256,6 +257,14 @@ export async function upgradeExtension(
   const skipped = (reason: string): UpgradedExtension => ({ mount, reason, status: 'skipped' });
   const current: UpgradedExtension = { mount, status: 'current', version: held.version };
   const { source } = held;
+
+  // nothing is installed to be current with: a skip, so a named upgrade says what `list` does
+  if (source.type !== 'link' && !existsSync(recordDir(dir, mount, held))) {
+    return skipped(
+      `its files ${escapeControls(recordDir(dir, mount, held))} are missing. Remove it and install it again.`
+    );
+  }
+
   let parsed: ParsedSource;
 
   switch (source.type) {
@@ -312,7 +321,8 @@ export async function upgradeExtension(
       break;
 
     case 'npm': {
-      parsed = parseSource(source.spec);
+      // `npm:` is always legal for an npm record, and keeps `~tilde` from being read as a path
+      parsed = parseSource(`npm:${source.spec}`);
 
       if (parsed.kind !== 'npm') {
         throw new CLIError(
