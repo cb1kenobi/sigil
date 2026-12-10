@@ -7121,12 +7121,6 @@ about what a valid app is would be the worse half of the feature.
   `PATH`, sigil's cache or **Bun's own `~/.bun/install/cache`** (`bunCached()`
   lists host-platform entries there) gave it.
 
-  Its first test has a timeout of its own (SIG-1069): it is the first test of the
-  file, so it is the one that runs `tar` and `node --version` cold, and on Windows
-  that took 10.7 s on one CI run where the next test, doing the same three spawns,
-  took 0.36 s. The reason is beside the number. It is not shared work to
-  remove -- every test after it is already the warm case.
-
   Tested in `test/runtimes-integrity.test.ts` with no network: `fetch` is
   stubbed, the archives are real `tar` archives so a passing download goes
   through the real extraction, and `cache()` is mocked for the reason
@@ -7140,6 +7134,12 @@ about what a valid app is would be the worse half of the feature.
   unreadable record and the escaping -- and each fails a named test. The order is observed
   through a wrapped `renameSync`, so the test sees what existed beside the
   target at the moment of the move.
+
+  The first test of that file has a timeout of its own (SIG-1069): it is the one that
+  runs `tar` and `node --version` cold, and on Windows it took 10.7 s on one CI run where
+  the next test, doing the same three spawns, took 0.36 s. The reason is written beside
+  the number in the test. There is no shared work to remove, since every test after it is
+  already the warm case.
 
   The cross-target half (SIG-442) is `test/runtimes-target.test.ts` (the fetch,
   the cache and the record), `test/compile-embed.test.ts` (the refusal, the shape

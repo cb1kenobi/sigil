@@ -677,16 +677,16 @@ describe.skipIf(whichSync('git') === undefined)('installExtension() through git'
     expect(files).toContain('package.json');
   });
 
-  // Ten `git` spawns, and the slowest Windows runner measured spent about 0.7 s on each
-  // (SIG-1069) -- 7 s, which is too near the 10 s a hook is given by default. Eight
-  // times what it needs there, because a hook that is slow is not one that is stuck.
-  const SETUP_TIMEOUT = 60_000;
+  // Ten `git` spawns. The slowest test measured on Windows that spawns that many (a
+  // repository and one install, 7.1 s) is the longest the setup could take, which is
+  // too near the 10 s a hook is given by default; four times that, because a hook that
+  // is slow is not one that is stuck (SIG-1069).
+  const SETUP_TIMEOUT = 30_000;
 
   // One repository, made once, and one install per case. These were one test of five
-  // installs over a repository of its own, and on a slow Windows runner each of its
-  // forty-odd `git` spawns cost the better part of a second (SIG-1069): the test
-  // then ran past vitest's 10 s, though every spawn in it had finished. A case that
-  // fails is also now the ref that failed rather than the first of five.
+  // installs, thirty-five `git` spawns in all, and on a slow Windows runner it ran
+  // past vitest's 10 s though no spawn in it had hung (SIG-1069). A case that fails
+  // is also now the ref that failed rather than the first of five.
   describe('a ref', () => {
     let refs: { address: string; first: string; second: string };
 
@@ -699,19 +699,19 @@ describe.skipIf(whichSync('git') === undefined)('installExtension() through git'
       refs = { address, first, second: commit(at, built('ext', '2.0.0'), 'second') };
     }, SETUP_TIMEOUT);
 
+    // a commit hash is only known once the repository is made, so a case names its ref and
+    // its commit as functions of it
     it.each([
-      ['a tag', 'v1', 'first'],
-      ['a branch', 'next', 'second'],
-      ['a full commit hash', 'first', 'first'],
-      ['the default branch, named', 'main', 'first'],
-    ] as const)('should install %s at its own commit', async (_what, name, which) => {
-      // `first` is a commit hash, which is only known once the repository is made
-      const ref = name === 'first' ? refs.first : name;
-      const expected = refs[which];
+      ['a tag', () => 'v1', (r: typeof refs) => r.first],
+      ['a branch', () => 'next', (r: typeof refs) => r.second],
+      ['a full commit hash', (r: typeof refs) => r.first, (r: typeof refs) => r.first],
+      ['a ref that is the default branch', () => 'main', (r: typeof refs) => r.first],
+    ])('should install %s at its own commit', async (_what, refOf, commitOf) => {
+      const ref = refOf(refs);
 
       await installExtension(`${refs.address}#${ref}`, { dir });
 
-      expect(record('ext').version).toBe(expected);
+      expect(record('ext').version).toBe(commitOf(refs));
       expect(record('ext').source).toEqual({ ref, type: 'git', url: refs.address });
     });
 
