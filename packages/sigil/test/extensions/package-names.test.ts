@@ -1,4 +1,8 @@
-import { inspectExtension, installedExtensions } from '../../src/extensions/index.js';
+import {
+  extensionPackageName,
+  inspectExtension,
+  installedExtensions,
+} from '../../src/extensions/index.js';
 import { ExtensionError, readExtension } from '../../src/extensions/manifest.js';
 import main from '../../src/index.js';
 import { recorded, sigilPackage, tree } from './fixtures.js';
@@ -278,6 +282,53 @@ describe('a package name, found the way require() finds one', () => {
     // `extensions install` reads these as a repository, and a mount still reads only what is on disk
     expect(refusal('github:acme/ext').message).toContain('git sources');
     expect(refusal('git@example.com:acme/ext.git').message).toContain('git sources');
+  });
+});
+
+// SIG-1042: `sigil build` resolves a package name when it builds, and asks this instead of deciding
+describe('extensionPackageName()', () => {
+  it.each([
+    ['sigil-1042-nope', 'sigil-1042-nope'],
+    ['@acme/sigil-1042-nope', '@acme/sigil-1042-nope'],
+    ['npm:sigil-1042-nope', 'sigil-1042-nope'],
+    ['./sigil-1042-nope', undefined],
+    ['/opt/sigil-1042-nope', undefined],
+    ['~/sigil-1042-nope', undefined],
+    ['sigil-1042-nope@1.0.0', undefined],
+    ['sigil-1042-nope.tgz', undefined],
+    ['acme/sigil-1042-nope', undefined],
+    ['github:acme/sigil-1042-nope', undefined],
+    ['https://example.com/sigil-1042-nope.tgz', undefined],
+    ['http://example.com/sigil-1042-nope.tgz', undefined],
+    ['file:///sigil-1042-nope', undefined],
+    ['file:./sigil-1042-nope', undefined],
+    ['~acme', undefined],
+    ['', undefined],
+    [' sigil-1042-nope', undefined],
+  ])('should read %j as the package %j', (declared, name) => {
+    expect(extensionPackageName(declared)).toBe(name);
+  });
+
+  // the rule has one definition, and this is what keeps it so: whatever `locate()` looks for as a
+  // package this calls one, and whatever it refuses or reads as a path this does not
+  it.each([
+    'sigil-1042-nope',
+    '@acme/sigil-1042-nope',
+    'npm:sigil-1042-nope',
+    './sigil-1042-nope',
+    'sigil-1042-nope@1.0.0',
+    'sigil-1042-nope.tgz',
+    'acme/sigil-1042-nope',
+    'github:acme/sigil-1042-nope',
+    'https://example.com/sigil-1042-nope.tgz',
+    '~acme',
+  ])('should agree with what a mount looks for in node_modules: %s', (declared) => {
+    const dir = tree('agree', { 'keep.txt': '' });
+    const looksForPackage = refusal(declared, dir).message.includes(
+      'is a package name and is not in any node_modules'
+    );
+
+    expect(extensionPackageName(declared) !== undefined).toBe(looksForPackage);
   });
 });
 

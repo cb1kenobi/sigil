@@ -820,7 +820,7 @@ A `.cmd` or `.bat` is refused: Windows cannot start one without a shell, and a
 shell reads the arguments again. A bare word is a **package name**, looked for in
 `node_modules` (or `NODE_PATH`, or Yarn Plug'n'Play) and never on `PATH`: `extensions: { auth: '@acme/cli-auth' }` mounts an
 installed dependency (set `baseDir: import.meta.dirname`, or it is looked for from the working
-directory), and a program is given as a path, as `process.execPath` is.
+directory; with one, `sigil build` bundles a sigil extension named this way), and a program is given as a path, as `process.execPath` is.
 A value is a path when it starts with `.`, `/`, `\` or `~`, is a drive letter, a UNC
 path, a `file:` URL or a name ending in `.tgz` (but not a scoped package name, `@acme/x.tgz`), which is the rule `extensions install` reads a source by --
 `./tools/greeter` is a path and `tools/greeter` is refused.
@@ -3505,15 +3505,17 @@ renderHelp(state, { width: 100 }); // renders a context chain directly
 `HelpOptions` takes `ansi`, `gap`, `indent`, `maxLabel`, `name`, `sections`,
 and `width`.
 
-Three of help's own rules are published for anything else that lists a command:
+Four of help's own rules are published for anything else that lists a command:
 `formatValue(value)` is how a default or a choice reads in help -- a string as it
 stands unless that would show nothing or hide where it ends, anything else as
 JSON, and what JSON cannot write as itself -- and `listedSpellings(opt)` is the
 spellings a row shows, short before long, leaving off the positive spelling a
 negated flag also answers to. `defaultPassthroughNote()` is the one sentence a
 `default` command that claims argv owes its reader, that the app's options still apply
-when it runs without being named. The toolchain's markdown reference prints with all
-three, so a page and a help screen cannot come to disagree about the words.
+when it runs without being named, and `usageTakesOptions({ contributed, inherited, own,
+passthrough })` is whether a usage line says `[options]`: a command that claims argv promises
+none it inherits or a hook contributes. The toolchain's markdown reference prints with all
+of them, so a page and a help screen cannot come to disagree about the words or the line.
 
 ### `sigil/error-handler`
 
@@ -10396,6 +10398,7 @@ API an app or a tool reaches for.
 
 ```js
 import {
+  extensionPackageName,
   inspectExtension,
   installedExtensions,
   programKind,
@@ -10405,11 +10408,14 @@ import {
 installedExtensions('/path/to/installed'); // { greeter: { path, desc? }, ... }, for `extensions`
 skippedExtensions(state); // what a command left out, and why
 inspectExtension('./tools/greeter'); // { kind: 'sigil', module, shared?, peer?, name, desc, path }
+extensionPackageName('@acme/cli-auth'); // '@acme/cli-auth'; undefined for a path, a URL, a version...
 programKind('./scripts/lint.mjs'); // 'node'; 'executable', or undefined for a .cmd or .bat
 ```
 
 `inspectExtension()` and `programKind()` are the rule that decides a kind, for an
 installer that records one; the `ExtensionRecord` type is the record it writes.
+`extensionPackageName()` says whether a declared value is a package name by the rule a mount
+reads it with, which is how `sigil build` knows to look one up.
 
 ### `sigil/which`
 
@@ -10552,6 +10558,8 @@ given, else `npm_config_@scope:registry`, else `npm_config_registry`, else
 `isRange(range)` and `satisfies(version, range)` are the semver subset a spec is read
 with, exported for asking a version against a range.
 
+**The flags.** `extensions install <source>` takes `--force`, `--integrity <sri>` and `--name <name>`, which are those options, and `--registry <url>`, which is `registry`: an https URL with no credentials or query, and it outranks `npm_config_registry` and a scope's `npm_config_@scope:registry`. It is also what the package manager is told to install the extension's **dependencies** from -- as `npm_config_registry` and `pnpm_config_registry` in its environment, whatever the source of the package, when it has dependencies to install -- and only when one was given: without it the manager reads its own configuration, which is how a registry from `npm_config_registry` or a `.npmrc` reaches it. A scope's own registry setting still decides that scope's dependencies where the manager reads one (npm does, from the environment).
+
 **From git.** `github:` is GitHub's tarball and needs no `git`; every other address is fetched with `git`, never allowed to ask a question. The record's `version` is the full commit. A repository is installed **as committed** (nothing is built or run; its `dependencies` are installed as for any package), credentials in an address and `integrity` are refused, and a private repository is read with `GITHUB_TOKEN` (or `GH_TOKEN`) for `github:`, sent to `api.github.com` only and never recorded or shown, or goes over `git+https://` or `git+ssh://`. See [installing extensions](./docs/installing-extensions.md).
 
 **Verified.** An npm install is checked against the registry's `dist.integrity`
@@ -10570,7 +10578,7 @@ them installed by a package manager found on `PATH` -- npm, then pnpm, bun,
 Yarn 1 (Yarn 2 and later is refused) -- run in the extension's own directory, for production dependencies only
 and with install scripts off, so each extension keeps a `node_modules` of its
 own. None on `PATH` is an error that names npm. Your `.npmrc` and registry
-settings are the manager's to read. A dependency it installed that declares an install script
+settings are the manager's to read, except a `--registry` you gave. A dependency it installed that declares an install script
 or a `binding.gyp` is named in `warnings` on what `installExtension()` returns,
 because it was not built and the extension may not load. A built extension
 (`sigil build`) has no dependencies and runs nothing.
