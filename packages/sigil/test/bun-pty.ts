@@ -6,8 +6,9 @@
  * repository has to drive a real terminal, and a test that needs one is gated on
  * there being a `bun`. A gate that only skips is a gate that goes quiet: CI lost
  * its `bun` and the real-bash half of `completion.test.ts` skipped and reported
- * green. So the one rule lives here, for both of the files that need it
- * (`packages/cli/test/hung-up-terminal.test.ts` and `completion.test.ts` beside this file):
+ * green. So the one rule lives here, for the files that need it
+ * (`packages/cli/test/hung-up-terminal.test.ts` and `completion.test.ts` beside this file,
+ * and `vt/spawn.test.ts`, which runs a Bun *host* and opens no pty):
  * Windows has no pty of this kind and always skips, and anywhere else a missing
  * `bun` skips **except on CI**, where the test has to run and so fails.
  *
