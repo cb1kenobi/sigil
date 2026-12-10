@@ -36,7 +36,7 @@ await main({
 That gives the app four commands:
 
 ```
-mycli extensions install <source> [--name <name>] [--integrity <sri>] [--force]
+mycli extensions install <source> [--name <name>] [--integrity <sri>] [--registry <url>] [--force]
 mycli extensions link <path> [--name <name>]
 mycli extensions list [--json]
 mycli extensions uninstall <name>
@@ -59,7 +59,7 @@ The text after `install` is read in this order, and the first match decides.
 | ---------------------------------------------------------------------------- | ------------------------------------------------------ |
 | `C:\x`, `\\server\share`, `./x`, `../x`, `/x`, `~/x`                         | a path                                                 |
 | `file:///opt/x`, `file:///C:/x`                                              | a path, through `fileURLToPath()`                      |
-| `x.tgz`                                                                      | a file                                                 |
+| `x.tgz`, not `@acme/x.tgz` (a scoped package)                                | a file                                                 |
 | `https://example.com/x.tgz`                                                  | a download                                             |
 | `github:acme/deploy#v1`, `acme/deploy`                                       | a GitHub repository, as a tarball, with no `git`       |
 | `git+https://host/a/b.git`, `git+ssh://git@host/a/b.git`, `git@host:a/b.git` | a git repository, fetched with `git`                   |
@@ -70,7 +70,9 @@ mount reads it from there, with no copy and no symbolic link, so an edit is live
 A path to a **file** is read as a tarball, gzipped or not. Bare `foo` is always
 an npm name and never a relative directory; `./foo` is how one is named, which is
 npm's rule. `npm:deploy@1` is `deploy@1`. `http://`, `~user` (write `~/x` for your
-own home), and an alias such as `name@npm:other@1` are refused.
+own home, or `npm:~user --name word` for a package called that, since a mount cannot
+start with a `~`), an alias such as `name@npm:other@1`, and an unscoped name ending in
+`.tgz` that carries an `npm:` or a version (it is a file) are refused.
 
 ## Installing from git
 
@@ -91,13 +93,22 @@ address and the ref you typed.
 
 - **It is installed as committed.** Nothing is built or run, so the repository has
   to commit the files the extension runs (for a sigil extension, the built
-  `dist/extension.mjs` its `package.json` names), or it is refused, saying so.
-  Its `dependencies` are installed as for any package ([Dependencies](#dependencies)).
+  `dist/extension.mjs` its `package.json` names, and the `dist/chunks/` beside it),
+  or it is refused, saying so; the entry is what is checked, so a chunk left out of
+  the commit fails when it is first imported. A project that ignores `dist/`, as `sigil new` writes
+  it to, has to stop doing so for a repository meant to be installed this way, or
+  publish to npm instead. Its `dependencies` are installed as for any package
+  ([Dependencies](#dependencies)).
 - **`git` never asks.** It has no terminal prompt and ssh runs in batch mode (after your
   `core.sshCommand`, if you set one), so a
   private repository works through a credential helper or an ssh agent that is set
-  up, and fails rather than waits when it is not. `github:` sends no token, and
-  its API allows 60 requests an hour without one.
+  up, and fails rather than waits when it is not.
+- **`github:` sends a token if you have one.** `GITHUB_TOKEN`, or `GH_TOKEN` when that is
+  not set, goes to `api.github.com` -- never to another origin, the host a download is redirected to included,
+  and never over anything but https -- which is what reads a private repository and what
+  lifts the limit of 60 requests an hour. It is not recorded, printed or put in an error;
+  a message names the variable and not its value. The commit it installed is shown as
+  its first 12 digits by `extensions list`, and whole by `list --json`.
 - **No credentials in the address** (a `user:password@`, a token before an `@`, a
   password in an ssh address, a backslash). The `git@` of ssh is a name. A query is
   used and shown as `?…`.
@@ -109,21 +120,30 @@ address and the ref you typed.
 
 `https://registry.npmjs.org`, unless something says otherwise. In this order:
 
-| Where                                 | What it says                                                     |
-| ------------------------------------- | ---------------------------------------------------------------- |
-| `installExtension(..., { registry })` | One registry for every npm package the call installs             |
-| `npm_config_@acme:registry`           | The registry for packages in the `@acme` scope                   |
-| `npm_config_registry`                 | The registry for every other package (`NPM_CONFIG_REGISTRY` too) |
+| Where                                                        | What it says                                                     |
+| ------------------------------------------------------------ | ---------------------------------------------------------------- |
+| `--registry <url>`, or `installExtension(..., { registry })` | The registry for the package being installed                     |
+| `npm_config_@acme:registry`                                  | The registry for packages in the `@acme` scope                   |
+| `npm_config_registry`                                        | The registry for every other package (`NPM_CONFIG_REGISTRY` too) |
 
-So a company's private extensions can be installed by name with the scope's
-variable set. `@` and `:` are not legal in a shell's variable names, so in bash or zsh
-it is set with `env`:
+So a company's private extensions can be installed by name by saying where they are:
+
+`mycli extensions install @acme/deploy --registry https://npm.acme.example`
+
+The flag is the `registry` option, so it applies to the package being installed -- not
+to its [dependencies](#dependencies), whose package manager reads its own settings -- and
+**outranks** the variables below it, a scoped one included. That is the reverse of
+npm, where a scoped setting beats `--registry`: a person who typed where to look has
+said where. It is for an npm package, and a path or a URL is never asked of a
+registry, so the flag does nothing for one. A scope's variable is the way to set it
+once for every install. `@` and `:` are not legal in a shell's variable names, so in
+bash or zsh that one is set with `env`:
 
 `env 'npm_config_@acme:registry=https://npm.acme.example' mycli extensions install @acme/deploy`
 
 `npm run` passes on the general `registry` of a `.npmrc` but never a scoped one, and
 `pnpm run` passes neither, so do not count on a `.npmrc` reaching an app this way.
-From code, the `registry` option needs no shell. An empty variable is the same as none.
+From code, the `registry` option needs no shell, and neither does the flag. An empty variable is the same as none.
 Whatever registry is in use is named in the errors about it, path included, so keep a
 token out of it.
 

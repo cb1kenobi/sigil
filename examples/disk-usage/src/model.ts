@@ -8,7 +8,7 @@
  * a screen: what the panes show is a handful of signals over one immutable tree.
  */
 
-import { DiskContext, formatCount, formatSize, isInside, reason } from './disk.ts';
+import { DiskContext, formatCount, formatSize, isWithin, reason } from './disk.ts';
 import {
   chainTo,
   type DiskNode,
@@ -210,11 +210,11 @@ export function createModel(): Model {
   createEffect(() => {
     const path = current.get();
     const top = mapRoot.get();
-    if (path === undefined || top === undefined || isInside(path, top.path)) {
+    if (path === undefined || top === undefined || isWithin(path, top.path)) {
       return;
     }
     let up = top.path;
-    while (!isInside(path, up)) {
+    while (!isWithin(path, up)) {
       const next = dirname(up);
       if (next === up) {
         break;
@@ -568,7 +568,7 @@ export function createModel(): Model {
     // tree: that is read rather than worked out. So is an empty answer, which is
     // Windows not saying where; and Windows compares paths without case
     const fold = (p: string): string => (process.platform === 'win32' ? p.toLowerCase() : p);
-    if (trashing && (where === '' || isInside(fold(where), fold(found.root.path)))) {
+    if (trashing && (where === '' || isWithin(fold(where), fold(found.root.path)))) {
       rescan(true);
       toast(movedLine(node.name), 'success');
       return;

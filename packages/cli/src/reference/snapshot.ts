@@ -198,6 +198,11 @@ function commandOf(cmd: SurfaceCommand): Json {
     // so the snapshot could not see either move
     default: cmd.default,
     runnable: cmd.runnable,
+    // only where it is `true`, so that an app which claims no argv has a snapshot that
+    // does not move when it upgrades -- a key on every command would fail every
+    // committed snapshot once for a fact none of them has. Flipping it is still
+    // a change the snapshot sees: the key appears or goes (SIG-1031)
+    ...(cmd.passthrough ? { passthrough: true } : {}),
     // never sorted: an argument's order is its position, so sorting them would
     // hide the one change a reader most needs to see
     args: cmd.args.map((arg) => ({
