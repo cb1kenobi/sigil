@@ -629,7 +629,7 @@ describe.skipIf(process.platform === 'win32' || whichSync('git') === undefined)(
 
       vi.stubEnv('GIT_CONFIG_COUNT', '1');
       vi.stubEnv('GIT_CONFIG_KEY_0', 'core.sshCommand');
-      vi.stubEnv('GIT_CONFIG_VALUE_0', `${command} -i /work_key`);
+      vi.stubEnv('GIT_CONFIG_VALUE_0', `"${command}" -i /work_key`);
 
       await expect(
         installExtension('git+ssh://git@host.invalid/acme/private.git', { dir })

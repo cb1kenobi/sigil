@@ -441,7 +441,10 @@ fetched. `git.ts` is the fetch, `source.ts` the reading.
   passed on verbatim, as a wrapper may not take `-o`. Appending beats leaving it
   alone, since an ssh that prompts is the hang this exists to stop; and beats
   rewriting it, since git appends its own arguments after the string the same
-  way. An ssh that was already told `-o BatchMode=no` keeps it, as the first
+  way. What is not reached is passed on as written and may prompt, which is the
+  caller's own command: a first word that is not `ssh` (`FOO=1 ssh`, `env ssh`,
+  `exec ssh`), a `;`, `&`, `|` or `#` anywhere in it, quoted or not, and an
+  `ssh.variant` that says the program takes no `-o`, which is not read. An ssh that was already told `-o BatchMode=no` keeps it, as the first
   value ssh reads wins. The lookup failing is "none configured". **The HTTPS side
   has no such shape**: `GIT_TERMINAL_PROMPT=0` only ends the terminal prompt,
   and a credential helper from `credential.helper` still answers; `GCM_INTERACTIVE` is
