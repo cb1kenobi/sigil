@@ -366,6 +366,18 @@ compiler rather than a list kept by hand, so the next directory an `include` nam
 fails it; `should let no type-check override drop a root type-check input` is
 widened from the cli's task to every task that runs `tsc`.
 
+**That guard refuses what it cannot read rather than skipping it (SIG-1074).** It
+picked its tasks by `command.includes('tsc')` and read each `tsc` it found, so a
+`type-check` of `tsc -b`, or of another checker, dropped out of the check
+unnoticed. Now every task with a script is asked, and `should be able to list the
+files of every type-check script` fails naming the task and the command when one
+is `tsc -b` (`--listFilesOnly` may not be used with `--build`, TS5094 on
+TypeScript 7.0.2, and the files are the references' as well, so there is no cheap
+list to read instead), is a checker other than plain `tsc`, or runs no `tsc`.
+Only `<NONEXISTENT>` is still skipped. Sabotaged by giving `@ttylabs/mcp` a
+`tsc -b` and `@ttylabs/screenshot` a `node check.mjs`: both tests failed, the
+first naming the task. Nothing uses either shape today.
+
 One cosmetic surprise comes with workspace membership: `turbo run build
 --dry-run` now lists an `@ttylabs/demos#build` whose command is `<NONEXISTENT>`,
 because `demos` has no `build` script. Turbo skips it, `pnpm build` is three tasks
