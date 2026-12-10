@@ -29,9 +29,10 @@
  * cascade cannot reach.
  */
 
-import { displayPath, isFile, isInside } from '../build/index.ts';
+import { displayPath, isFile } from '../build/index.ts';
 import { readSigilConfig } from '../config.ts';
 import { CLIError, errorMessage, escapeControls } from '@ttylabs/sigil/error-handler';
+import { isInside } from '@ttylabs/sigil/paths';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, isAbsolute, join, resolve } from 'node:path';

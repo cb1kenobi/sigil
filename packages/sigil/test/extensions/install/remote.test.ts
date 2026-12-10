@@ -1,7 +1,15 @@
 import { installExtension } from '../../../src/extensions/install/index.js';
 import { tempDir } from '../../temp.js';
-import { answer, readRecords, sigilPkg, sri, tgz, type Member } from './helpers.js';
-import { existsSync, readdirSync } from 'node:fs';
+import {
+  answer,
+  readRecords,
+  sigilPkg,
+  sri,
+  tgz,
+  withoutNpmConfig,
+  type Member,
+} from './helpers.js';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -24,6 +32,7 @@ beforeEach(() => {
   dir = join(tempDir('sigil-ext-remote-'), 'extensions');
   asked = [];
   routes = new Map();
+  withoutNpmConfig();
 
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
     asked.push({
@@ -40,6 +49,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 /** What the registry says about one version of a package. */
@@ -111,6 +121,31 @@ describe('installExtension() from npm', () => {
       },
       version: '1.4.0',
     });
+  });
+
+  it('should install npm:~name with a --name, and refuse a mount that starts with a ~ without one', async () => {
+    publish('~tilde', { '1.0.0': sigilPkg('~tilde', '1.0.0') });
+
+    await expect(installExtension('npm:~tilde', { dir })).rejects.toThrow(
+      /cannot be the name of an extension.*--name/
+    );
+
+    const installed = await installExtension('npm:~tilde', { dir, name: 'tilde' });
+
+    expect(installed.mount).toBe('tilde');
+    expect(record('tilde')).toMatchObject({ name: '~tilde', source: { spec: '~tilde' } });
+  });
+
+  it('should install the newest 1.x for a spec npm reads loosely, vv1', async () => {
+    publish('thing', {
+      '1.0.0': sigilPkg('thing', '1.0.0'),
+      '1.9.0': sigilPkg('thing', '1.9.0'),
+      '2.0.0': sigilPkg('thing', '2.0.0'),
+    });
+
+    await installExtension('thing@vv1', { dir });
+
+    expect(record('thing')).toMatchObject({ version: '1.9.0' });
   });
 
   it('should install an exact version, a range, and a tag', async () => {
@@ -302,6 +337,79 @@ describe('installExtension() from an https URL', () => {
     await installExtension(URL_, { dir });
 
     expect(record('ext').source).toEqual({ type: 'url', url: URL_ });
+  });
+
+  describe('an address that carries a token in its query', () => {
+    const SIGNED = `${URL_}?sig=hunter2&exp=1`;
+
+    it('should fetch with the query and record and print it without', async () => {
+      routes.set(SIGNED, () => answer(tgz(sigilPkg('@acme/ext', '1.0.0'))));
+
+      const installed = await installExtension(SIGNED, { dir });
+
+      expect(asked.map((a) => a.url)).toEqual([SIGNED]);
+      expect(record('ext').source).toEqual({ type: 'url', url: `${URL_}?…` });
+      expect(JSON.stringify(installed)).not.toContain('hunter2');
+      expect(readFileSync(join(dir, 'ext', 'extension.json'), 'utf-8')).not.toContain('hunter2');
+    });
+
+    it('should not print it when the server says no', async () => {
+      routes.set(SIGNED, () => answer('gone', { status: 403 }));
+
+      await expect(installExtension(SIGNED, { dir })).rejects.toThrow(`${URL_}?… answered 403`);
+    });
+
+    it('should not print it when the server cannot be reached', async () => {
+      vi.stubGlobal('fetch', async () => {
+        throw new TypeError('fetch failed', { cause: new Error('getaddrinfo ENOTFOUND') });
+      });
+
+      const failure = await installExtension(SIGNED, { dir }).catch((error: Error) => error);
+
+      expect((failure as Error).message).toContain(`Could not reach ${URL_}?…`);
+      expect((failure as Error).message).not.toContain('hunter2');
+    });
+
+    it('should not print it when the engine quotes the address in its own message', async () => {
+      vi.stubGlobal('fetch', async (url: string) => {
+        throw new TypeError(`Failed to parse URL from ${url}`);
+      });
+
+      const failure = await installExtension(SIGNED, { dir }).catch((error: Error) => error);
+
+      expect((failure as Error).message).toContain(`Could not reach ${URL_}?…`);
+      expect((failure as Error).message).not.toContain('hunter2');
+    });
+
+    it('should not print it when the body is too large', async () => {
+      routes.set(SIGNED, () =>
+        answer('x', { headers: { 'content-length': String(500 * 1024 * 1024) } })
+      );
+
+      const failure = await installExtension(SIGNED, { dir }).catch((error: Error) => error);
+
+      expect((failure as Error).message).toMatch(/larger than 128 MiB/);
+      expect((failure as Error).message).not.toContain('hunter2');
+    });
+  });
+
+  it('should not echo a URL given as a package version, which is refused as a spec', async () => {
+    const failure = await installExtension('thing@https://user:hunter2@example.com/x?sig=hunter2', {
+      dir,
+    }).catch((error: Error) => error);
+
+    // refused as not a spec before the registry is asked, and without the credential
+    expect((failure as Error).message).toMatch(/is not a version, a tag or a range/);
+    expect((failure as Error).message).not.toContain('hunter2');
+    expect(asked).toEqual([]);
+  });
+
+  it('should refuse credentials in the address before asking the network', async () => {
+    await expect(
+      installExtension('https://user:hunter2@downloads.example/ext.tgz', { dir })
+    ).rejects.toThrow(/credentials/);
+    expect(asked).toEqual([]);
+    expect(existsSync(dir)).toBe(false);
   });
 
   it('should refuse a download that is not what it was told, before parsing it', async () => {

@@ -100,7 +100,6 @@ export {
 export {
   discoverApp,
   isFile,
-  isInside,
   landsAt,
   readAppCommands,
   readManifest,
@@ -110,8 +109,31 @@ export {
   type DiscoveredApp,
   type DiscoverOptions,
 } from './discover.ts';
-export { checkExtension, EXTENSION_FILE, wantsExtension } from './extension.ts';
+export {
+  planExtensions,
+  type BundledCommand,
+  type BundledExtension,
+  type ExtensionPlan,
+} from './bundled-extensions.ts';
+export {
+  checkExtension,
+  EXTENSION_FILE,
+  SHARED_EXTENSION_FILE,
+  wantsExtension,
+  wantsShared,
+} from './extension.ts';
 export { checkMainSettings, mainSettingsIn, type MainSettingsCall } from './main-settings.ts';
+export {
+  checkRelativeExtensions,
+  commandExtensionsIn,
+  extensionsIn,
+  isRelativeExtensionPath,
+  readCommandExtensions,
+  readSchemaExtensions,
+  settledKey,
+  type SchemaExtension,
+  type SchemaExtensions,
+} from './schema-extensions.ts';
 export { extractCommand, factsOf, type CommandFacts, type Extracted } from './extract.ts';
 export {
   generateBin,

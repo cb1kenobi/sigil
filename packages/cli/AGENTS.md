@@ -4851,7 +4851,7 @@ other is refused with numbers.
   That fixes a second hole in the same line: a prefix is case-sensitive and
   Windows is not, so `--out c:\users` was not read as above `C:\Users\me\app`,
   and `win32.relative()` already compares the way that filesystem does. That
-  rule is `isInside()`'s now, in `src/build/discover.ts`, and `holdsApp()` is
+  rule is `isInside()`'s now, in `@ttylabs/sigil/paths` (SIG-1008), and `holdsApp()` is
   `isInside()` plus the directory itself (SIG-274): `isInside()` was a second
   copy of the question still answered with a prefix, guarding the bundle
   unwind, the runtime cache and the registry's paths, so it had the
@@ -6832,10 +6832,11 @@ about what a valid app is would be the worse half of the feature.
   somebody loosening the pattern without knowing what it was for. The tests stub
   `fetch` and mock `cache()`, and nothing is downloaded.
 
-  `isInside()` lives in `discover.ts` beside `isFile()`, and it is one definition
-  of a question that was written out twice before this needed it twice more:
-  `undo()` and `isAppsOwn()` in `bundle.ts` ask it now instead of spelling the
-  separator rule themselves. `assertCleanable()` asks the opposite question --
+  `isInside()` lives in `@ttylabs/sigil/paths` (SIG-1008; it was in `discover.ts`
+  beside `isFile()` until the installer wrote a second copy of it, with a
+  different answer for `..foo`), and it is one definition of a question that was
+  written out twice before this needed it twice more: `undo()` and `isAppsOwn()`
+  in `bundle.ts` ask it now instead of spelling the separator rule themselves. `assertCleanable()` asks the opposite question --
   whether the output directory is or holds the app, or anything the build
   reads, not whether a path is under a directory -- through `holds()`, which is
   `isInside()` plus the path itself, and by identity on disk; see "...and it
@@ -8936,8 +8937,11 @@ measurements are in
 
 ### A stub a test runs is written by a child process
 
-SIG-482. `test/executable.ts` has `writeExecutable()`, and every executable a
-test in this package writes for something to run -- a fake `bun`, a fake
+SIG-482. `writeExecutable()` is in `packages/sigil/test/executable.ts` -- it moved
+there from this package's `test/` in SIG-1046, so that `@ttylabs/sigil`'s own tests
+can use it and there is one definition; this package imports it by relative path,
+as it does `bun-pty.ts`, and names it in `turbo.json`'s `build.inputs` -- and every
+executable a test in this package writes for something to run -- a fake `bun`, a fake
 `node`, a package manager on a stub `PATH` -- is written with it. Seen once as
 `spawnSync /tmp/sigil-target-.../bun-1fe089fb... ETXTBSY` from
 `runtimes-target.test.ts`, on one of nine CI jobs.
@@ -8971,8 +8975,9 @@ test in this package writes for something to run -- a fake `bun`, a fake
 - **Only a file something runs needs it.** `which.test.ts` and
   `editor.test.ts` in `@ttylabs/sigil` write executables that are only
   looked up and never run, and the fake editor runs through `node`. That is why
-  the helper is this package's and not a published one: nothing outside it
-  needs it.
+  the helper is a test's and not a published one: nothing outside the tests
+  needs it. (It was this package's until SIG-1046, when `@ttylabs/sigil`'s installer
+  tests needed it and had a copy.)
 - **There is no regression test of the race itself, because it cannot be
   provoked on demand.** A temporary probe on CI's three Linux jobs wrote 32 MB
   stubs, a size that holds the write open long enough to be hit, and spawned

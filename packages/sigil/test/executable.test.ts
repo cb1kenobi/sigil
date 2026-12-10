@@ -1,5 +1,5 @@
-import { writeExecutable } from './executable.ts';
-import { tempDir } from './temp.ts';
+import { writeExecutable } from './executable.js';
+import { tempDir } from './temp.js';
 import { spawnSync } from 'node:child_process';
 import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -117,7 +117,7 @@ describe('writing an executable', () => {
       count: 1,
       why: 'gives a directory back the mode it took away',
     },
-    'packages/cli/test/executable.ts': {
+    'packages/sigil/test/executable.ts': {
       count: 1,
       why: 'the helper itself, in the comment that says what it replaces',
     },
@@ -134,6 +134,10 @@ describe('writing an executable', () => {
     'packages/sigil/test/extensions/install/install.test.ts': {
       count: 2,
       why: 'a directory made unremovable so that an uninstall fails, and given its mode back',
+    },
+    'packages/sigil/test/extensions/install/lock.test.ts': {
+      count: 2,
+      why: 'a directory made unwritable so that taking a lock fails at once, and given its mode back',
     },
     'packages/sigil/test/extensions/install/tar.test.ts': {
       count: 2,

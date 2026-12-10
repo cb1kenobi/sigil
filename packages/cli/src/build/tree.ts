@@ -107,6 +107,11 @@ export interface ResolvedCommand {
    */
   readonly kind: CommandKind;
   /**
+   * Whether its module is the one its placeholder's `load` imports, which has no file for a
+   * relative path to be beside, and not one its `path` or a walk named (SIG-1033).
+   */
+  readonly loaded?: boolean;
+  /**
    * The module that *is* this command, if any.
    *
    * Absent for a directory with no `index` module, which is a namespace: it

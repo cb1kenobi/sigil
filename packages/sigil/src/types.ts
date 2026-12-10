@@ -578,7 +578,10 @@ export interface InternalCommandBase extends InternalBase {
 /** What marks a command as a mounted extension. */
 export interface MountedExtension {
   kind: ExtensionKind;
-  /** The package directory, or the file, as resolved when it was mounted. */
+  /**
+   * The package directory, or the file, as resolved when it was mounted -- or, for one
+   * `sigil build` bundled, the path as the schema declared it.
+   */
   path: string;
 }
 
@@ -1044,8 +1047,18 @@ export type TopicSeparator = ' ' | ':';
 export type ExtensionKind = 'executable' | 'node' | 'sigil';
 
 /**
- * One value of `Schema.extensions`: a path to a package directory or to a file, or an
- * object with the path and what to say about the mount.
+ * One value of `Schema.extensions`: a path to a package directory or to a file, a package
+ * name, or an object with either and what to say about the mount.
+ *
+ * A value starting with `.`, `/`, `\` or `~`, a drive letter, a UNC path, a `file:` URL or a
+ * name ending in `.tgz` is a path, relative to `baseDir`; one that is a package name is looked for in `node_modules`
+ * from `baseDir` up, so an extension that is a dependency is named and not located.
+ *
+ * The object's `path` holds either: `{ path: '@acme/cli-auth' }` is a package name in a field
+ * with an older name, and there is no second property for it. A value is read exactly as written,
+ * so a path written with a leading `.`, `/`, `\`, `~/` or a drive letter may end in whitespace, which is
+ * part of its name (Windows drops it); any other value with whitespace at one end, and any with a
+ * control character at one, is refused.
  *
  * It does not name the mount: **the key it is declared under does**, always. That is
  * the opposite of `commands`, where a key over a package registers the package's own

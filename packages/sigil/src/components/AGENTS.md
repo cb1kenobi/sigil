@@ -19357,7 +19357,8 @@ here" functions both it and the shell scripts ask are `src/completion/typed.ts`.
   run's hooks did, which is the same isolation from the other side.
 - **Only the commands a line names are imported, after a pause, once each.** That
   is the rule argv parsing follows, and the opposite of `completionSpec()`'s, which
-  imports every module because it runs once at install time. A word is looked up only
+  imports every module, except a mounted sigil extension's, because it runs once at
+  install time. A word is looked up only
   once a space follows it, its module is imported once the line has rested on it for
   `PAUSE_MS` (80 ms) with the completer's signal live, and the load is shared by every
   ask that waits on it. A sibling in the popup is listed by what its placeholder knows,

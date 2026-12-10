@@ -1,9 +1,11 @@
 import {
   digestOf,
   formatIntegrity,
+  hasCredentials,
   matches,
   parseIntegrity,
   readBody,
+  redactUrl,
   timedFetch,
 } from '../../../src/extensions/install/download.js';
 import { answer, sri } from './helpers.js';
@@ -12,6 +14,54 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+describe('redactUrl()', () => {
+  it.each([
+    ['https://example.com/a/ext.tgz', 'https://example.com/a/ext.tgz'],
+    ['https://example.com/a/ext.tgz?sig=abc', 'https://example.com/a/ext.tgz?…'],
+    ['https://example.com/a?', 'https://example.com/a?…'],
+    ['https://example.com/a#frag', 'https://example.com/a#…'],
+    ['https://example.com/a?x=1#frag', 'https://example.com/a?…#…'],
+    ['https://example.com?sig=abc', 'https://example.com?…'],
+    ['https://user:pw@example.com/a', 'https://…@example.com/a'],
+    ['https://token@example.com:8443/a?k=v', 'https://…@example.com:8443/a?…'],
+    ['https://example.com/@scope/a', 'https://example.com/@scope/a'],
+    ['https://example.com/a?email=x@y', 'https://example.com/a?…'],
+    ['git+ssh://git@github.com/a/b.git', 'git+ssh://…@github.com/a/b.git'],
+    ["'https://user:pw@example.com/a?k=v'", "'https://…@example.com/a?…"],
+    ['see https://user:pw@example.com/a', 'see https://…@example.com/a'],
+    ['https://user:p?ss#x@example.com/a', 'https://…@example.com/a'],
+    ['npm:foo@1', 'npm:foo@1'],
+  ])('should print %s as %s', (url, shown) => {
+    expect(redactUrl(url)).toBe(shown);
+  });
+
+  it('should read the authority with tabs and newlines removed, as the URL parser does', () => {
+    expect(redactUrl('https://\t/user:pw@example.com/a')).toBe('https:///…@example.com/a');
+    expect(hasCredentials('https://\n\\user:pw@example.com/a')).toBe(true);
+  });
+
+  it('should read the authority past a control character or a space at either end', () => {
+    expect(redactUrl('\u0000https://user:pw@example.com/a')).toBe('https://…@example.com/a');
+    expect(hasCredentials(' https://user:pw@example.com/a ')).toBe(true);
+  });
+
+  it('should leave text that is not a URL alone but for what follows a ? or #', () => {
+    expect(redactUrl('deploy@^1')).toBe('deploy@^1');
+    expect(redactUrl('a?b')).toBe('a?…');
+  });
+});
+
+describe('hasCredentials()', () => {
+  it('should read the authority the way a URL parser does', () => {
+    expect(hasCredentials('https://example.com/a@b')).toBe(false);
+    expect(hasCredentials('https://example.com?a@b')).toBe(false);
+    expect(hasCredentials('https://example.com#a@b')).toBe(false);
+    expect(hasCredentials('https://a@example.com')).toBe(true);
+    expect(hasCredentials('https:\\\\a@example.com')).toBe(true);
+    expect(new URL('https:\\\\a@example.com').username).toBe('a');
+  });
 });
 
 /**
@@ -119,6 +169,20 @@ describe('timedFetch()', () => {
     await expect(
       timedFetch('https://example.com/a', { redirect: 'follow', timeout: 1000 })
     ).rejects.toThrow(/redirected to http:\/\/elsewhere.example\/a, which is not https/);
+  });
+
+  it('should not print the query of a redirect it refuses, which is where a signed address is', async () => {
+    vi.stubGlobal('fetch', async () =>
+      answer('ok', { url: 'http://elsewhere.example/a?sig=hunter2' })
+    );
+
+    const failure = await timedFetch('https://example.com/a?token=hunter2', {
+      redirect: 'follow',
+      timeout: 1000,
+    }).catch((error: Error) => error);
+
+    expect((failure as Error).message).toMatch(/which is not https/);
+    expect((failure as Error).message).not.toContain('hunter2');
   });
 
   it('should allow a followed redirect that stayed on https', async () => {

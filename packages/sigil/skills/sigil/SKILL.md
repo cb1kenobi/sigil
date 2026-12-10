@@ -264,7 +264,8 @@ not "fix" them. The full list is
   yourself.
 - **Draw names from outside the app through `printable()`** from
   `@ttylabs/sigil/element`, which shows each control character, and each
-  invisible bidi control or zero-width space, as `�` instead of dropping it.
+  invisible bidi control, zero-width space, soft hyphen or stray tag character, as `�`
+  instead of dropping it.
 
 ## Prompts and progress
 
