@@ -6,7 +6,8 @@ import { isCLIError } from '../../util/cli-error.js';
 import { diagnostic, splitDiagnostic } from '../../util/diagnostic.js';
 import { errorMessage } from '../../util/error-message.js';
 import { escapeControls } from '../../util/escape-controls.js';
-import { importModule } from './import-module.js';
+import { isSystemError } from '../../util/system-error.js';
+import { importModule, isAsyncModuleError } from './import-module.js';
 import { initCommand, loadCommandDir } from './init-command.js';
 import { existsSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -142,6 +143,14 @@ async function fetchModule(
         .default;
       return { def, entryFile: internal.path };
     } catch (e: unknown) {
+      // a module with a top-level `await`, in a packaged binary, is told as it is: the report
+      // names the file and the reason, where the wrap below is a crash line with the reason
+      // under `DEBUG`. Only that one, and by a brand only `requireModule()` can set -- a `CLIError` the module threw while
+      // it evaluated is still a crash in that module
+      if (isAsyncModuleError(e)) {
+        throw e;
+      }
+
       throw diagnostic(
         Error,
         'SIGIL_COMMAND_MODULE_UNUSABLE',
@@ -386,8 +395,11 @@ async function loadInChain(
       // an import that threw is: wrapped in a crash it would be a stack. A `CLIError`
       // is a report somebody made on purpose -- an `init` hook of the extension's own
       // runs inside this build and may throw one, with its own exit code -- and is
-      // not rewritten into a different report
-      if (internal.extension && !isCLIError(e)) {
+      // not rewritten into a different report. Nor is a Node system error, which the
+      // error handler prints as one: an unreadable `commands.json` in the extension's
+      // routed directory is the person's to fix, and its own message names the path
+      // (SIG-1017)
+      if (internal.extension && !isCLIError(e) && !isSystemError(e)) {
         // one line, always: a coded diagnostic is two or three, and escaping the breaks
         // between them printed `\x0A`, while keeping them let a message with a newline in
         // it start a line of its own that reads as an error the framework raised. So the

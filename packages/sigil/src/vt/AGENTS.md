@@ -522,7 +522,8 @@ interface rather than inventing one. They are written for the surface
   fakes `setTimeout`, `clearTimeout` and `Date` with `vi.useFakeTimers()`: each letter
   is waited for on the screen with a real timer, then the fake clock moves 200 ms and
   `exited` must still be pending, four times over -- 800 ms against a 250 ms grace,
-  which only holds if every read restarted it -- and one more 250 ms ends it. The
+  which only holds if every read restarted it -- and one more 250 ms ends it (the test brackets the grace between 200 and 450 ms after the last read -- 200 still pending, 200 + 250 over -- and
+  does not pin the figure). The
   restart is still what is pinned: with `reading = settle` removed the test fails on the
   second letter, and a stalled loop no longer changes the answer. The product behaviour
   behind the flake is the next entry's.

@@ -304,6 +304,16 @@ describe('filePicker()', () => {
       await until(() => expect(listed(ui)).toEqual(ROOT_ROWS));
     });
 
+    it('should start inside a directory whose name begins with two dots when confined', async () => {
+      // `..x` is a name, not the way up: a start value in it is under the root
+      await mkdir(join(root, '..x'));
+      await writeFile(join(root, '..x', 'f.txt'), '');
+      const { ui } = open({ confine: true, value: join(root, '..x', 'f.txt') });
+
+      await until(() => expect(highlighted(ui)).toBe('f.txt'));
+      expect(ui.log[0]).toContain(join(root, '..x'));
+    });
+
     it('should say so when a directory has nothing in it, and only once it has been read', async () => {
       let release: () => void = () => {};
       const held = new Promise<void>((done) => {
