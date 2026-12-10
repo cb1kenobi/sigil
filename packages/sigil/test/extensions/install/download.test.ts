@@ -2,6 +2,7 @@ import {
   digestOf,
   formatIntegrity,
   hasCredentials,
+  redactGitUrl,
   matches,
   parseIntegrity,
   readBody,
@@ -105,6 +106,50 @@ describe('redactUrl()', () => {
     );
     expect(redactUrl('a://user:pw@example.com/r')).toBe('a://…@example.com/r');
     expect(redactUrl('file://user@example.com/r')).toBe('file://…@example.com/r');
+  });
+
+  // a backslash ends the authority of a special scheme and is part of the
+  // userinfo of any other, which is what \`new URL()\` says and what
+  // \`hasCredentials()\` follows
+  it.each([
+    ['ssh://SECRET:P\\W@example.com/r', 'ssh://…@example.com/r'],
+    ['foo://us\\er:SECRET@example.com/r', 'foo://…@example.com/r'],
+  ])('should hide the userinfo of %s, a backslash in it included', (url, shown) => {
+    expect(decodeURIComponent(new URL(url).username + new URL(url).password)).toContain('SECRET');
+    expect(hasCredentials(url)).toBe(true);
+    expect(redactUrl(url)).toBe(shown);
+  });
+
+  it('should not read an authority past the backslash that ends it, for a special scheme', () => {
+    expect(new URL('https://example.com\\x@y').username).toBe('');
+    expect(redactUrl('https://example.com\\x@y')).toBe('https://example.com\\x@y');
+    expect(hasCredentials('https://example.com\\x@y')).toBe(false);
+  });
+
+  it.each([
+    'The registry follows: use name@1.2.3',
+    'Windows: a@example.com',
+    'allows:foo@bar',
+    'news:alice@example.com',
+    'sftp-ish ftp-like:a@b',
+    'https://example.com/ws:a@b',
+  ])('should leave a scheme that ends a word alone: %s', (text) => {
+    expect(redactUrl(text)).toBe(text);
+  });
+
+  it('should keep the git rule for an address with no slashes', () => {
+    expect(redactGitUrl('ssh://git@example.com/r?x=1')).toBe('ssh://git@example.com/r?…');
+    expect(redactGitUrl('ssh://git:pw@example.com/r')).toBe('ssh://…@example.com/r');
+    expect(redactGitUrl('https:user:pw@example.com/r')).toBe('https:…@example.com/r');
+  });
+
+  it('should take no time over a long run of schemes with nothing to hide', () => {
+    const started = performance.now();
+
+    redactUrl('ws:'.repeat(60_000));
+    redactUrl('https:'.repeat(30_000));
+
+    expect(performance.now() - started).toBeLessThan(1000);
   });
 
   it('should take the userinfo to its last @, as the URL parser does', () => {
