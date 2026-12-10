@@ -820,7 +820,7 @@ A `.cmd` or `.bat` is refused: Windows cannot start one without a shell, and a
 shell reads the arguments again. A bare word is a **package name**, looked for in
 `node_modules` (or `NODE_PATH`, or Yarn Plug'n'Play) and never on `PATH`: `extensions: { auth: '@acme/cli-auth' }` mounts an
 installed dependency (set `baseDir: import.meta.dirname`, or it is looked for from the working
-directory), and a program is given as a path, as `process.execPath` is.
+directory; with one, `sigil build` bundles a sigil extension named this way), and a program is given as a path, as `process.execPath` is.
 A value is a path when it starts with `.`, `/`, `\` or `~`, is a drive letter, a UNC
 path, a `file:` URL or a name ending in `.tgz` (but not a scoped package name, `@acme/x.tgz`), which is the rule `extensions install` reads a source by --
 `./tools/greeter` is a path and `tools/greeter` is refused.
@@ -10396,6 +10396,7 @@ API an app or a tool reaches for.
 
 ```js
 import {
+  extensionPackageName,
   inspectExtension,
   installedExtensions,
   programKind,
@@ -10405,11 +10406,14 @@ import {
 installedExtensions('/path/to/installed'); // { greeter: { path, desc? }, ... }, for `extensions`
 skippedExtensions(state); // what a command left out, and why
 inspectExtension('./tools/greeter'); // { kind: 'sigil', module, shared?, peer?, name, desc, path }
+extensionPackageName('@acme/cli-auth'); // '@acme/cli-auth'; undefined for a path, a URL, a version...
 programKind('./scripts/lint.mjs'); // 'node'; 'executable', or undefined for a .cmd or .bat
 ```
 
 `inspectExtension()` and `programKind()` are the rule that decides a kind, for an
 installer that records one; the `ExtensionRecord` type is the record it writes.
+`extensionPackageName()` says whether a declared value is a package name by the rule a mount
+reads it with, which is how `sigil build` knows to look one up.
 
 ### `sigil/which`
 

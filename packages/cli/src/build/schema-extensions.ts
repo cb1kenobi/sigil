@@ -144,10 +144,9 @@ export interface SchemaExtensions {
  *
  * It starts with `./` or `../` (or the backslash spellings, which a Windows path
  * is written with), or is exactly `.` or `..`. A bare word such as
- * `extensions/shout.mjs` is **not** called relative here, though the loader today
- * resolves it like one: an `extensions` string that is a bare word is read as a
- * package name by the rule SIG-999 gives it, and a warning that has to be right
- * under both rules says nothing about the ambiguous spelling.
+ * `extensions/shout.mjs` is **not** called relative here: an `extensions` string that is
+ * a bare word is read as a package name by the rule SIG-999 gives it (and bundled as one,
+ * SIG-1042), or refused, and a relative path is never a spelling it can be.
  *
  * @param path - The path as written.
  * @returns Whether it is.
