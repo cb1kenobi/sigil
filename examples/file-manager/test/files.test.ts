@@ -3,7 +3,7 @@ import {
   createFiles,
   type Entry,
   formatSize,
-  isInside,
+  isWithin,
   nameProblem,
   planPaste,
   READ_CHUNK,
@@ -109,12 +109,12 @@ describe('a name', () => {
 describe('inside', () => {
   it('should say a directory is inside itself and its descendants are inside it', () => {
     const root = tempDir();
-    expect(isInside(root, root)).toBe(true);
-    expect(isInside(join(root, 'a', 'b'), root)).toBe(true);
-    expect(isInside(root, join(root, 'a'))).toBe(false);
+    expect(isWithin(root, root)).toBe(true);
+    expect(isWithin(join(root, 'a', 'b'), root)).toBe(true);
+    expect(isWithin(root, join(root, 'a'))).toBe(false);
     // a sibling whose name starts with the directory's is not inside it
-    expect(isInside(`${root}-other`, root)).toBe(false);
-    expect(isInside(join(root, '..a'), root)).toBe(true);
+    expect(isWithin(`${root}-other`, root)).toBe(false);
+    expect(isWithin(join(root, '..a'), root)).toBe(true);
   });
 });
 
