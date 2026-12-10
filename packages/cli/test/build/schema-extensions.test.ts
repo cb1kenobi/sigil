@@ -10,7 +10,7 @@ import {
 import { resolveCommandTree } from '../../src/build/tree.ts';
 import { tempDir } from '../temp.ts';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 /**
@@ -617,7 +617,7 @@ describe("a command's own extensions (SIG-1033)", () => {
   it('should resolve against the directory the module is in, whatever else it says', () => {
     const [map] = commandExtensionsIn(
       parseModule(
-        join(dirname(join('app', 'commands', 'deploy.ts')), 'deploy.ts'),
+        join('app', 'commands', 'deploy.ts'),
         "export default { baseDir: '/elsewhere', extensions: { a: './x' } };"
       )
     );

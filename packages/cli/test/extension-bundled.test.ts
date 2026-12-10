@@ -206,7 +206,7 @@ describe('a sigil extension declared with a literal path', () => {
     const checked = await run(cli, app, ['check']);
     expect(checked.stderr).toContain('the "tool" extension is the relative path "../tool.mjs"');
     expect(checked.stderr).toContain("the directory the command's module is in");
-    expect(checked.stderr).toContain('commands/mounts.js:1:');
+    expect(checked.stderr).toMatch(/mounts\.js:1:/);
   }, 120_000);
 
   it('should stay a mount made when the app runs for a relative path with no `baseDir`', async () => {

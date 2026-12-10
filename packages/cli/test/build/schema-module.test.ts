@@ -13,7 +13,7 @@ import { exportsNoSchema, findSchema, schemaModule } from '../../src/build/schem
 import { buildReads, inspect } from '../../src/commands/_inspect.ts';
 import { tempDir } from '../temp.ts';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 /**
@@ -229,21 +229,29 @@ describe('which module holds the schema', () => {
 
   describe('which export of that module is the schema (SIG-1034)', () => {
     /** What `findSchema()` says of an entry, with the root's prefix taken off the file. */
-    function found(root: string, entry = 'src/index.js'): unknown {
-      const { file, ...rest } = findSchema(join(root, ...entry.split('/')));
-      return { ...rest, file: file.slice(root.length + 1).replaceAll('\\', '/') };
+    function found(root: string, entry = join('src', 'index.js')): unknown {
+      const { file, ...rest } = findSchema(join(root, entry));
+      return { ...rest, file: relative(root, file) };
     }
 
     it('should be `default` for the default export, and where the entry writes it', () => {
       const root = appOf({ 'src/index.js': 'export default { commands: "./commands" };\n' });
 
-      expect(found(root)).toEqual({ export: 'default', file: 'src/index.js', viaMain: false });
+      expect(found(root)).toEqual({
+        export: 'default',
+        file: join('src', 'index.js'),
+        viaMain: false,
+      });
     });
 
     it('should be `schema` for the schema export of an entry with no default', () => {
       const root = appOf({ 'src/index.js': 'export const schema = { commands: "./commands" };\n' });
 
-      expect(found(root)).toEqual({ export: 'schema', file: 'src/index.js', viaMain: false });
+      expect(found(root)).toEqual({
+        export: 'schema',
+        file: join('src', 'index.js'),
+        viaMain: false,
+      });
     });
 
     it('should be the name the last file wrote it under, through a rename on the way', () => {
@@ -254,7 +262,11 @@ describe('which module holds the schema', () => {
           'export default { name: "other" };\nexport const schema = { commands: "./c" };\n',
       });
 
-      expect(found(root)).toEqual({ export: 'schema', file: 'src/schema.js', viaMain: false });
+      expect(found(root)).toEqual({
+        export: 'schema',
+        file: join('src', 'schema.js'),
+        viaMain: false,
+      });
     });
 
     it('should be `schema` of a file a schema export was followed into', () => {
@@ -263,7 +275,11 @@ describe('which module holds the schema', () => {
         'src/schema.js': 'export const schema = { commands: "./c" };\n',
       });
 
-      expect(found(root)).toEqual({ export: 'schema', file: 'src/schema.js', viaMain: false });
+      expect(found(root)).toEqual({
+        export: 'schema',
+        file: join('src', 'schema.js'),
+        viaMain: false,
+      });
     });
 
     it('should be the name a main() call imported the schema as', () => {
@@ -272,7 +288,11 @@ describe('which module holds the schema', () => {
         'src/schema.js': 'export const real = { commands: "./c" };\n',
       });
 
-      expect(found(root)).toEqual({ export: 'real', file: 'src/schema.js', viaMain: true });
+      expect(found(root)).toEqual({
+        export: 'real',
+        file: join('src', 'schema.js'),
+        viaMain: true,
+      });
     });
 
     it('should have none where the schema is written in the entry and not exported', () => {
@@ -280,7 +300,7 @@ describe('which module holds the schema', () => {
         'src/index.js': `${RUNTIME}await main({ schema: { commands: './c' } });\n`,
       });
 
-      expect(found(root)).toEqual({ file: 'src/index.js', viaMain: false });
+      expect(found(root)).toEqual({ file: join('src', 'index.js'), viaMain: false });
     });
 
     it('should have none where two exports of one file are handed to main()', () => {
@@ -290,7 +310,7 @@ describe('which module holds the schema', () => {
         'src/schema.js': 'export const a = {};\nexport const b = {};\n',
       });
 
-      expect(found(root)).toEqual({ file: 'src/index.js', viaMain: false });
+      expect(found(root)).toEqual({ file: join('src', 'index.js'), viaMain: false });
     });
   });
 
