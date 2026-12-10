@@ -49,7 +49,7 @@ describe('an extension whose schema the host cannot build, through main()', () =
 
     expect(lines(err)).toHaveLength(1);
     expect(err).toMatch(
-      /^Error: The "deploy" extension has a schema the host cannot build: \[SIGIL_DECLARATION_TYPE\] [^\n]* \(see [^\n]*#sigil_declaration_type\)\n$/u
+      /^Error: The "deploy" extension has a schema the host cannot build: \[SIGIL_DECLARATION_TYPE\] Expected extensions to be an object[^\n]* \(see [^\n]*errors\.md#sigil_declaration_type\)\n$/u
     );
     expect(err).not.toMatch(/\\x0A/u);
     expect(code).toBe(1);
@@ -67,8 +67,15 @@ describe('an extension whose schema the host cannot build, through main()', () =
   });
 
   it('should print a crashing init hook as that line and not as a stack (SIG-1017)', async () => {
-    const { code, err } = await seen('export default { hooks: { init() { null.crash; } } };');
+    const { code, err, error } = await seen(
+      "export default { hooks: { init() { throw new TypeError('init sentinel'); } } };"
+    );
 
+    // the hook ran, and what it threw is what was wrapped
+    expect(error).toMatchObject({
+      cause: { message: 'init sentinel', name: 'TypeError' },
+      name: 'ExtensionError',
+    });
     expect(lines(err)).toHaveLength(1);
     expect(err).toMatch(/^Error: The "deploy" extension has a schema the host cannot build: /u);
     expect(err).not.toMatch(/^\s+at /mu);
@@ -87,14 +94,17 @@ describe('an extension whose schema the host cannot build, through main()', () =
   });
 
   it('should leave a Node system error from a hook as one, with no mention of the extension (SIG-1017)', async () => {
-    const { code, err } = await seen(
+    const { code, err, error } = await seen(
       `export default { hooks: { init() {
-        throw Object.assign(new Error("EACCES: permission denied, open '/etc/secret'"), { code: 'EACCES', syscall: 'open' });
+        throw Object.assign(new Error("EACCES: permission denied, open '/etc/secret'"), { code: 'EACCES', exitCode: 23, syscall: 'open' });
       } } };`
     );
 
+    // the thrown object itself, with what a caller keys on, and the exit code it carried
+    expect(error).toMatchObject({ code: 'EACCES', exitCode: 23, syscall: 'open' });
+    expect(error).not.toMatchObject({ name: 'ExtensionError' });
     expect(lines(err)).toStrictEqual(["Error: EACCES: permission denied, open '/etc/secret'"]);
-    expect(code).toBe(1);
+    expect(code).toBe(23);
   });
 
   // a link that points at nothing is not a directory, so it is read as a file: the one way to
@@ -109,11 +119,13 @@ describe('an extension whose schema the host cannot build, through main()', () =
       });
       symlinkSync(join(dir, 'nowhere'), join(dir, 'commands', 'commands.json'));
 
-      const { code, err } = await runCommand({
+      const { code, err, error } = await runCommand({
         argv: ['deploy', 'hello'],
         schema: host({ deploy: dir }),
       });
 
+      expect(error).toMatchObject({ code: 'ENOENT', syscall: 'open' });
+      expect((error as { path?: string }).path).toBe(join(dir, 'commands', 'commands.json'));
       expect(lines(err)).toHaveLength(1);
       expect(err).toMatch(/^Error: ENOENT: no such file or directory, open /u);
       expect(code).toBe(1);
