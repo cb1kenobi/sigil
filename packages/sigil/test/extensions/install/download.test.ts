@@ -145,7 +145,10 @@ describe('redactUrl()', () => {
     expect(redactGitUrl('https:user:pw@example.com/r')).toBe('https:…@example.com/r');
   });
 
-  // the first five of these were quadratic, and so were the last two, which are `strip()`'s: a
+  // the first five of these were quadratic, and so were the last seven, which are `strip()`'s
+  // (a run inside the text, at the start, at the end and at both: a loop that rescans from an
+  // edge each time it trims a character is quadratic in that edge's run only, which a run in the
+  // middle never reaches, SIG-1082): a
   // pattern that may start at any offset of a word scans to the end of it from every one, and a
   // head with no `@` after it scans to the next slash. What is asked is how the cost GROWS and not
   // how long it takes (SIG-1077): each shape is read at a size and at four times it, in one
@@ -177,6 +180,14 @@ describe('redactUrl()', () => {
     ['a run of words led by digits', (n: number) => 'a1'.repeat(n * 3)],
     ['a long run of spaces inside', (n: number) => `x${' '.repeat(n * 5)}x`],
     ['a long run of controls inside', (n: number) => `x${'\u0001'.repeat(n * 5)}x`],
+    ['a long run of spaces at the start', (n: number) => `${' '.repeat(n * 5)}x`],
+    ['a long run of spaces at the end', (n: number) => `x${' '.repeat(n * 5)}`],
+    ['a long run of controls at the start', (n: number) => `${'\u0001'.repeat(n * 5)}x`],
+    ['a long run of controls at the end', (n: number) => `x${'\u0001'.repeat(n * 5)}`],
+    [
+      'a long run of spaces at both ends',
+      (n: number) => `${' '.repeat(n * 5)}x${' '.repeat(n * 5)}`,
+    ],
   ])(
     'should grow no faster than its input over %s',
     (name, shape) => {
