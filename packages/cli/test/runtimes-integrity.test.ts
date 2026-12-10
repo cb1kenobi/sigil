@@ -182,10 +182,14 @@ describe('verifying a runtime against its own origin', () => {
 
   describe('node', () => {
     it('should extract and cache an archive that matches SHASUMS256.txt', async () => {
+      const T0 = performance.now();
       const bytes = archive('node', 'REAL');
+      console.log(`SIG1069 archive ${(performance.now() - T0).toFixed(0)}ms`);
       const calls = origin({ bytes, digest: sha256(bytes) });
 
+      const T1 = performance.now();
       const path = await resolve('node', VERSION, TARGET);
+      console.log(`SIG1069 resolve ${(performance.now() - T1).toFixed(0)}ms`);
 
       expect(path).toBe(join(cached('node'), NAME('node')));
       expect(readFileSync(path, 'utf-8')).toBe('REAL');

@@ -592,6 +592,15 @@ describe('installExtension() from GitHub', () => {
 
 /** Runs `git` in a repository, with an identity and nothing from the machine's own config. */
 function git(cwd: string, ...args: string[]): string {
+  const t0 = performance.now();
+  try {
+    return git0(cwd, ...args);
+  } finally {
+    console.log(`SIG1069 git ${args[0]} ${(performance.now() - t0).toFixed(0)}ms`);
+  }
+}
+
+function git0(cwd: string, ...args: string[]): string {
   return execFileSync(
     'git',
     ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args],
@@ -677,6 +686,7 @@ describe.skipIf(whichSync('git') === undefined)('installExtension() through git'
   });
 
   it('should install a branch, a tag and a full commit hash, each at its own commit', async () => {
+    const T0 = performance.now();
     const { address, at, first } = repo('refs', built('ext', '1.0.0'));
 
     git(at, 'tag', 'v1');
@@ -690,7 +700,9 @@ describe.skipIf(whichSync('git') === undefined)('installExtension() through git'
       [first, first],
       ['main', first],
     ] as const) {
+      const t1 = performance.now();
       await installExtension(`${address}#${ref}`, { dir });
+      console.log(`SIG1069 install ${ref.slice(0, 8)} ${(performance.now() - t1).toFixed(0)}ms`);
 
       expect(record('ext').version, ref).toBe(expected);
       expect(record('ext').source, ref).toEqual({ ref, type: 'git', url: address });
@@ -700,6 +712,7 @@ describe.skipIf(whichSync('git') === undefined)('installExtension() through git'
     await installExtension(address, { dir });
 
     expect(record('ext').version).toBe(second);
+    console.log(`SIG1069 whole test ${(performance.now() - T0).toFixed(0)}ms`);
   });
 
   it('should leave nothing, scratch directory included, when the ref is not there, and say what a ref is', async () => {
@@ -748,7 +761,7 @@ describe.skipIf(whichSync('git') === undefined)('installExtension() through git'
       const real = whichSync('git')!;
 
       mkdirSync(bin);
-      writeStub(
+      writeExecutable(
         join(bin, 'git'),
         `#!/bin/sh\nfor a in "$@"; do\n  if [ "$a" = fetch ]; then\n    echo "redirect: https://objects.example/download?sig=SIGNED" >&2\n    echo "proxy socks5h://puser:ppass@proxy.example:1080" >&2\n    echo "credential rejected: $GITHUB_TOKEN" >&2\n    exit 128\n  fi\ndone\nexec '${real}' "$@"\n`
       );
@@ -929,7 +942,7 @@ describe.skipIf(whichSync('git') === undefined)('installExtension() through git'
         const real = whichSync('git')!;
 
         mkdirSync(bin);
-        writeStub(
+        writeExecutable(
           join(bin, 'git'),
           `#!/bin/sh\nfor a in "$@"; do\n  if [ "$a" = archive ]; then exec yes; fi\ndone\nexec '${real}' "$@"\n`
         );
@@ -954,7 +967,7 @@ describe.skipIf(whichSync('git') === undefined)('installExtension() through git'
         const real = whichSync('git')!;
 
         mkdirSync(bin);
-        writeStub(
+        writeExecutable(
           join(bin, 'git'),
           `#!/bin/sh\nfor a in "$@"; do\n  if [ "$a" = archive ]; then exec yes noise 1>&2; fi\ndone\nexec '${real}' "$@"\n`
         );
