@@ -364,7 +364,9 @@ describe('spawnInEmulator', () => {
       };
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
       try {
-        const chatter = `const b = 'x'.repeat(4096); const go = () => { while (process.stdout.write(b)); }; process.stdout.on('drain', go); go();`;
+        // a lifetime, like the other grandchildren: once the cap gives up the pipes are still read,
+        // so nothing slows it, and left alone it would write at full speed through every later test
+        const chatter = `const b = 'x'.repeat(4096); const go = () => { while (process.stdout.write(b)); }; process.stdout.on('drain', go); go(); setTimeout(() => process.exit(0), 3000);`;
         const child = spawnInEmulator(vt, process.execPath, [
           '-e',
           `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(chatter)}], { stdio: 'inherit' }).unref()`,
