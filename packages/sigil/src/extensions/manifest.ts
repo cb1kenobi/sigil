@@ -13,7 +13,8 @@ import { escapeControls } from '../util/escape-controls.js';
 import { redactUrl } from './install/download.js';
 import { parseSource } from './install/source.js';
 import { readFileSync, realpathSync, statSync } from 'node:fs';
-import { basename, dirname, extname, join, resolve } from 'node:path';
+import { createRequire } from 'node:module';
+import { basename, delimiter, dirname, extname, join, resolve, sep } from 'node:path';
 
 /**
  * What a path is, read off disk: the kind of extension, and what it runs.
@@ -314,8 +315,9 @@ function shownValue(value: string): string {
  * URL or a name ending in `.tgz` is a path, and what is left that is an npm package name is
  * one. It is asked as a declaration, which words its refusals without the installing and keeps
  * a space at the end of a path. A path is resolved against `baseDir` (the working directory when there is none)
- * and a name is looked for in the `node_modules` of `baseDir` and of every directory above
- * it, as `require()` would -- by `stat`, and not by `require.resolve()`, which refuses a
+ * and a name is looked for as `require()` would: through Yarn Plug'n'Play when it is running,
+ * then in the `node_modules` of `baseDir` and of every directory above it, then in `NODE_PATH`
+ * -- by `stat`, and not by `require.resolve()`, which refuses a
  * package whose `exports` leaves out `./package.json`, and an extension need not export
  * a thing for a mount to read it.
  *
@@ -359,10 +361,11 @@ function locate(declared: string, baseDir?: string): string {
   }
 
   const from = realDirectory(baseDir ? resolve(baseDir) : resolve('.'));
-  const found = findPackage(source.name, from);
+  const { found, why } = findPackage(source.name, from);
   if (found === undefined) {
+    const pnp = why === undefined ? '' : ` (Yarn Plug'n'Play: ${why})`;
     throw new ExtensionError(
-      `The extension "${shown}" is a package name and is not in any node_modules from ${escapeControls(from)}. Install it as a dependency, or write a path as ./${shown}`
+      `The extension "${shown}" is a package name and is not in any node_modules from ${escapeControls(from)}${pnp}. Install it as a dependency, or write a path as ./${shown}`
     );
   }
   return found;
@@ -378,37 +381,113 @@ function realDirectory(dir: string): string {
 }
 
 /**
- * A package's directory as `require()` finds it: `node_modules/<name>` in `from` and each
- * directory above it, skipping one that is itself a `node_modules`. Its real path, so the
+ * A package's directory as `require()` finds it, in the order it looks: Yarn Plug'n'Play when it
+ * is running, then `node_modules/<name>` in `from` and each directory above it (skipping one
+ * that is itself a `node_modules`), then each directory of `NODE_PATH`. Its real path, so the
  * package's own dependencies are looked for where a package manager that links put them.
+ *
+ * `why` is what Yarn said when it refused the name, for the message that says nothing was found.
  */
-function findPackage(name: string, from: string): string | undefined {
+function findPackage(name: string, from: string): { found?: string; why?: string } {
+  const pnp = findThroughPnp(name, from);
+  if (pnp.found !== undefined) {
+    return pnp;
+  }
+
   for (let dir = from; ; dir = dirname(dir)) {
     // Windows compares the segment without regard to case, as it does every name
     const segment = process.platform === 'win32' ? basename(dir).toLowerCase() : basename(dir);
     if (segment !== 'node_modules') {
-      const candidate = join(dir, 'node_modules', ...name.split('/'));
-      try {
-        if (statSync(candidate).isDirectory()) {
-          return realpathSync(candidate);
-        }
-      } catch (cause) {
-        // absent is the next directory up; anything else (EACCES, ELOOP) is an entry that is
-        // there and cannot be read, which a parent's copy must not quietly stand in for
-        const code = (cause as NodeJS.ErrnoException).code;
-        if (code !== 'ENOENT' && code !== 'ENOTDIR') {
-          throw new ExtensionError(
-            `The extension "${escapeControls(name)}" is in ${escapeControls(candidate)}, which cannot be read: ${escapeControls(errorMessage(cause))}`,
-            { cause }
-          );
-        }
+      const found = packageIn(join(dir, 'node_modules'), name);
+      if (found !== undefined) {
+        return { found };
       }
     }
 
     if (dirname(dir) === dir) {
-      return undefined;
+      break;
     }
   }
+
+  // `require()` reads it after the walk, and a relative entry is the working directory's
+  for (const entry of (process.env['NODE_PATH'] ?? '').split(delimiter)) {
+    const found = entry === '' ? undefined : packageIn(resolve(entry), name);
+    if (found !== undefined) {
+      return { found };
+    }
+  }
+
+  return { why: pnp.why };
+}
+
+/**
+ * `<modules>/<name>` as a real path if it is a directory. Only `ENOENT` and `ENOTDIR` mean "not
+ * here": an entry that is there and cannot be read is an error, where going on to the next
+ * place would mount a different package and say nothing.
+ */
+function packageIn(modules: string, name: string): string | undefined {
+  return directoryAt(join(modules, ...name.split('/')), name);
+}
+
+/** `candidate` as a real path if it is a directory, by the rule of {@link packageIn}. */
+function directoryAt(candidate: string, name: string): string | undefined {
+  try {
+    if (statSync(candidate).isDirectory()) {
+      return realpathSync(candidate);
+    }
+  } catch (cause) {
+    const code = (cause as NodeJS.ErrnoException).code;
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+      throw new ExtensionError(
+        `The extension "${escapeControls(name)}" is in ${escapeControls(candidate)}, which cannot be read: ${escapeControls(errorMessage(cause))}`,
+        { cause }
+      );
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Where Yarn Plug'n'Play says a package is, when it is what is running: `process.versions.pnp`
+ * is set by it and by nothing else, and `pnpapi` is a module its runtime answers to and no
+ * installed package provides. Nothing is imported until that is so, and nothing of Yarn is
+ * depended on: a run without it never asks.
+ *
+ * `resolveToUnqualified()` is the call that does not need the package to export a file, which
+ * is the reason `require.resolve()` is not used. A name Yarn refuses -- one the app does not
+ * declare as a dependency, which is how PnP keeps a package from reaching one it did not ask
+ * for -- is a name not found here, with Yarn's own words kept for the message; the walk
+ * still runs, so a project whose `.pnp.cjs` does not cover `from` loses nothing it had.
+ */
+function findThroughPnp(name: string, from: string): { found?: string; why?: string } {
+  if (!process.versions['pnp']) {
+    return {};
+  }
+
+  let api: {
+    resolveToUnqualified(request: string, issuer: string | null): string | null;
+  };
+  try {
+    api = createRequire(join(from, 'noop.js'))('pnpapi');
+  } catch {
+    // Yarn's runtime answers for a directory its `.pnp.cjs` covers and not for any other, so
+    // this is a base directory outside the project: nothing was asked, and nothing was refused
+    return {};
+  }
+
+  let location;
+  try {
+    // an issuer that is a directory ends in a separator, or Yarn reads its last segment as a file
+    location = api.resolveToUnqualified(name, `${from}${sep}`);
+  } catch (cause) {
+    // its message runs on for paragraphs naming the issuer and the fix, and the first is the reason
+    const [reason = ''] = errorMessage(cause).split(/\r?\n/u);
+    return { why: escapeControls(reason) };
+  }
+
+  // what Yarn names is read by the rule the walk follows, so an entry that is there and cannot
+  // be read stops the lookup, and a file (Yarn answers a main file outside the tree) is not one
+  return typeof location === 'string' ? { found: directoryAt(resolve(location), name) } : {};
 }
 
 function inspect(path: string, shown: string): ExtensionProgram {
