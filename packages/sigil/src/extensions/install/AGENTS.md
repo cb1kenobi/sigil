@@ -726,6 +726,26 @@ scripts it will not run are something a caller has to be told; they arrive as
     necessary**: libuv may put a child in a job object that ends with its parent, so killing bun
     alone could end git too, and only the POSIX sabotage proves the tree kill is what does it. It
     is one manager, one version, and `git` is the one child it was shown to start.
+    **The tree is walked by creation time on Windows, and a pid in use is not a process still
+    running (SIG-1087).** One run failed with `a process bun started:  (6356) is still running`:
+    a row with an empty path, in the tree read before the stop, with bun and git both gone.
+    The log could not say what it was, so what is recorded is the mechanism that fits and
+    what the next failure will say. Windows never rewrites a parent pid and gives a pid out
+    again, so a process an earlier one of bun's number started still names it, and looks like a
+    child for as long as it lives; and a pid read as a child may be another process's by the
+    time it is asked about. The read now carries the creation time and the name
+    (`$_.CreationDate.ToFileTimeUtc()`, `$_.Name`); `descendants()` takes a child only if it is
+    not older than its parent, and `expectProcessGone()` reads the table again when a pid is still
+    in use and counts it gone if it was created at another time. Both are by identity, never by
+    "has no command line", since a process the test cannot name is exactly what it must not
+    skip, and bun and git are still asserted gone. The failure message gives pid, parent,
+    creation time, name and path of the row, and what the pid is now. **Not done:** the 5 s wait
+    is not longer (nothing says the stop was slow) and `conhost.exe` is not excluded by name,
+    since nothing says it was one; if the next failure names one that is still alive and was
+    created after bun, it is a child the stop missed or a console host to exclude by name,
+    with the evidence. The creation-time rule is proven by `descendants()` over a table, on
+    every platform (sabotaged by dropping the comparison); the PowerShell read is proven by
+    the Windows jobs only.
   - **A manager has no controlling terminal, and a git dependency's ssh passphrase cannot
     be typed.** Measured on macOS (Darwin 27, node 24) under a pty from `Bun.spawn({
     terminal })`: a child in the host's session opens `/dev/tty`; a child spawned

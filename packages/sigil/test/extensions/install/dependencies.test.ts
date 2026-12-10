@@ -348,6 +348,48 @@ async function expectGone(pid: number, what: string): Promise<void> {
   expect(running(pid), `${what} (${pid}) is still running`).toBe(false);
 }
 
+/** A row of the process table. */
+interface Proc {
+  command: string;
+  name: string;
+  pid: number;
+  ppid: number;
+  started: number;
+}
+
+function row(one: Proc | undefined): string {
+  return one === undefined
+    ? 'gone'
+    : `${one.pid} (parent ${one.ppid}, created ${one.started}) ${one.name} ${one.command}`;
+}
+
+/**
+ * What a process started: itself first, then everything under it. Windows never rewrites a
+ * parent pid, and a pid is given out again, so a row naming the parent's pid may be a process
+ * that was started under another one of that number long before. A child is never older than
+ * its parent, which is what tells the two apart (`started` is 0 where it is not known, and then
+ * nothing is excluded).
+ */
+function descendants(all: readonly Proc[], top: Proc): Proc[] {
+  const found = [top];
+
+  for (let at = 0; at < found.length; at++) {
+    const parent = found[at]!;
+
+    found.push(
+      ...all.filter(
+        (one) =>
+          one.ppid === parent.pid &&
+          one.pid !== parent.pid &&
+          !found.includes(one) &&
+          one.started >= parent.started
+      )
+    );
+  }
+
+  return found;
+}
+
 /** A tarball in the box, holding an extension that depends on `left`. */
 function pack(extra: Manifest = {}, files: readonly Member[] = []): string {
   const at = join(box, 'ext.tgz');
@@ -2543,8 +2585,12 @@ describe('the real bun', () => {
     60_000
   );
 
-  /** Every process there is: its pid, its parent's, and what it was started as. */
-  function processes(): Promise<{ command: string; pid: number; ppid: number }[]> {
+  /**
+   * Every process there is: its pid, its parent's, when it was created, what it is called and
+   * what it was started as. `started` is 0 where `ps` was asked, which has no use for it: it is
+   * Windows' answer to a pid that is given out again.
+   */
+  function processes(): Promise<Proc[]> {
     // `ps` has no path for a program and a command line is as good; Windows has no `ps`
     // and `tasklist` has no parent, so PowerShell is asked, by its full path since `PATH`
     // is a test's own
@@ -2562,7 +2608,7 @@ describe('the real bun', () => {
             '-NoProfile',
             '-NonInteractive',
             '-Command',
-            '$ProgressPreference = "SilentlyContinue"; Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $($_.ExecutablePath)" }',
+            '$ProgressPreference = "SilentlyContinue"; Get-CimInstance Win32_Process | ForEach-Object { $made = 0; if ($_.CreationDate) { $made = $_.CreationDate.ToFileTimeUtc() }; "$($_.ProcessId) $($_.ParentProcessId) $made $($_.Name) $($_.ExecutablePath)" }',
           ],
         ]
       : [PS ?? 'ps', ['-axo', 'pid=,ppid=,command=']];
@@ -2577,12 +2623,56 @@ describe('the real bun', () => {
         done(
           out
             .split(/\r?\n/)
-            .map((line) => /^\s*(\d+)\s+(\d+)\s*(.*)$/.exec(line))
+            .map((line) =>
+              windows
+                ? /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s*(.*)$/.exec(line)
+                : /^\s*(\d+)\s+(\d+)\s*(.*)$/.exec(line)
+            )
             .filter((found) => found !== null)
-            .map((found) => ({ command: found[3]!, pid: Number(found[1]), ppid: Number(found[2]) }))
+            .map((found) =>
+              windows
+                ? {
+                    command: found[5]!,
+                    name: found[4]!,
+                    pid: Number(found[1]),
+                    ppid: Number(found[2]),
+                    started: Number(found[3]),
+                  }
+                : {
+                    command: found[3]!,
+                    name: '',
+                    pid: Number(found[1]),
+                    ppid: Number(found[2]),
+                    started: 0,
+                  }
+            )
         )
       );
     });
+  }
+
+  /**
+   * Waits for a process that was read from the table to be gone. A pid in use is not enough to
+   * say it is not: Windows gives one out again, so what is running under it is read, and it is
+   * only the process that was asked about if it was created when that one was.
+   */
+  async function expectProcessGone(one: Proc, what: string): Promise<void> {
+    expect(Number.isInteger(one.pid) && one.pid > 1, `${what} has a pid (${one.pid})`).toBe(true);
+
+    for (let i = 0; i < 200 && running(one.pid); i++) {
+      await new Promise((done) => setTimeout(done, 25));
+    }
+
+    if (!running(one.pid)) {
+      return;
+    }
+
+    const now = (await processes()).find((other) => other.pid === one.pid);
+
+    expect(
+      now !== undefined && now.started === one.started,
+      `${what} is still running: ${row(one)}; the pid is now ${row(now)}`
+    ).toBe(false);
   }
 
   // on CI a missing bun or git fails rather than skips, as `bunPty()` does for the pty tests
@@ -2604,7 +2694,7 @@ describe('the real bun', () => {
       const bin = join(box, 'bin-bun');
       const exe = join(bin, process.platform === 'win32' ? 'bun.exe' : 'bun');
       const sockets = new Set<Socket>();
-      let tree: Promise<{ command: string; pid: number }[]> | undefined;
+      let tree: Promise<Proc[]> | undefined;
       const server: Server = createServer((socket) => {
         sockets.add(socket);
         socket.on('error', () => undefined);
@@ -2618,13 +2708,8 @@ describe('the real bun', () => {
             const top = all.find((one) =>
               spellings.some((path) => one.command.toLowerCase().startsWith(path))
             );
-            const found = top === undefined ? [] : [top];
 
-            for (let at = 0; at < found.length; at++) {
-              found.push(...all.filter((one) => one.ppid === found[at]!.pid));
-            }
-
-            return found.map(({ command, pid }) => ({ command, pid }));
+            return top === undefined ? [] : descendants(all, top);
           });
           // awaited after the install, which is later than a failure here would be reported
           tree.catch(() => undefined);
@@ -2681,7 +2766,7 @@ describe('the real bun', () => {
         expect(tree, 'git was never asked for the repository').toBeDefined();
 
         const found = await tree!;
-        const said = found.map((one) => `${one.pid} ${one.command}`).join('\n');
+        const said = found.map((one) => row(one)).join('\n');
 
         expect(found[0]?.pid, `bun was not in the process table: ${said}`).toBeDefined();
         expect(
@@ -2690,10 +2775,7 @@ describe('the real bun', () => {
         ).toBe(true);
 
         for (const one of found) {
-          await expectGone(
-            one.pid,
-            `${one === found[0] ? 'bun' : 'a process bun started'}: ${one.command}`
-          );
+          await expectProcessGone(one, one === found[0] ? 'bun' : 'a process bun started');
         }
       } finally {
         for (const socket of sockets) {
@@ -2765,4 +2847,32 @@ process.exit(code);
     },
     60_000
   );
+});
+
+describe('the process tree a test reads from the table', () => {
+  const proc = (pid: number, ppid: number, started: number, name = 'p.exe'): Proc => ({
+    command: '',
+    name,
+    pid,
+    ppid,
+    started,
+  });
+
+  it('should leave out a process that only names the parent’s pid, which Windows gives out again', () => {
+    // 6356 was started under another process that had bun's pid, long before bun was: a
+    // parent pid is never rewritten, so the table still says it is bun's child (SIG-1087)
+    const bun = proc(100, 1, 5000, 'bun.exe');
+    const git = proc(200, 100, 5100, 'git.exe');
+    const remote = proc(300, 200, 5200, 'git-remote-http.exe');
+    const stale = proc(6356, 100, 900, 'conhost.exe');
+
+    expect(descendants([stale, remote, git, bun], bun)).toEqual([bun, git, remote]);
+  });
+
+  it('should keep every child where the table has no creation time', () => {
+    const bun = proc(100, 1, 0);
+    const git = proc(200, 100, 0);
+
+    expect(descendants([git, bun], bun)).toEqual([bun, git]);
+  });
 });
