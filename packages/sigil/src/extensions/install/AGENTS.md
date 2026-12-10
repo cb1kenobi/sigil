@@ -296,8 +296,10 @@ rules, and they differ on purpose.
   refused, not fetched.) It is checked against `new URL()` for each spelling
   rather than assumed, and the rule is the parser's. For `http`, `https`, `ws`,
   `wss` and `ftp` any run of slashes and backslashes, none included, comes
-  before the userinfo and a backslash ends it. Any other scheme has an authority
-  only after exactly `//`, and there a backslash is part of the userinfo
+  before the userinfo and a backslash ends it. In `redactUrl()` whitespace ends it
+  too, so that with no slash to anchor it a userinfo cannot run across a sentence
+  (and a run of `ws: ` stays linear). Any other scheme, one letter included, has
+  an authority only after exactly `//`, and there a backslash is part of the userinfo
   (`ssh://SECRET:P\W@host` is the user `SECRET` to the parser), so
   `git:u@host` and `git+https:u@host` are paths and `hasCredentials()` leaves them
   alone, while `redactUrl()` still hides one with a run of slashes of any length
@@ -306,8 +308,11 @@ rules, and they differ on purpose.
   a scheme; that also keeps it linear on a long run of `ws:`, which was
   quadratic without it. `file:` is not in the special list because it has no
   userinfo (`file://u@h` does not parse), but `file://u@h` is still hidden by the
-  slashed pattern. `hasCredentials()` and `redactUrl()` agree on each spelling,
-  and the tests assert both. Left readable on purpose: `C:\Users\x` and
+  slashed pattern. `hasCredentials()` and `redactUrl()` agree on each spelling
+  but one, and the tests assert both: `https:user:p w@host` is a credential to the
+  parser, which percent-encodes the space, and to `hasCredentials()`, while
+  `redactUrl()` stops at the space and prints it, a spelling nobody writes given
+  up for readable prose. Left readable on purpose: `C:\Users\x` and
   `C:foo@bar`, where a one-letter scheme is a drive and needs two slashes to be
   read as a scheme, and `mailto:a@b.c`. Left over-redacted on purpose: an `@`
   in a query with no path before it, `https://host?mail=a@b`, prints as

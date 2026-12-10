@@ -114,6 +114,7 @@ describe('redactUrl()', () => {
   it.each([
     ['ssh://SECRET:P\\W@example.com/r', 'ssh://…@example.com/r'],
     ['foo://us\\er:SECRET@example.com/r', 'foo://…@example.com/r'],
+    ['c://SECRET\\x:pw@example.com/r', 'c://…@example.com/r'],
   ])('should hide the userinfo of %s, a backslash in it included', (url, shown) => {
     expect(decodeURIComponent(new URL(url).username + new URL(url).password)).toContain('SECRET');
     expect(hasCredentials(url)).toBe(true);
