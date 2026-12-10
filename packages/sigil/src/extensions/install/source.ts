@@ -152,7 +152,7 @@ export function parseSource(
   // rather than read as a package or a relative path called `~user`
   if (text.startsWith('~')) {
     throw new CLIError(
-      `Cannot install ${escapeControls(text)}: \`~user\` is a shell's way to another user's home directory, which is not looked up here. Write ~/name for your own home directory, or ./~name for a directory called that.`
+      `Cannot install ${escapeControls(redactUrl(text))}: \`~user\` is a shell's way to another user's home directory, which is not looked up here. Write ~/name for your own home directory, or ./~name for a directory called that.`
     );
   }
 
@@ -226,7 +226,7 @@ export function parseSource(
 
   if (bare.startsWith('~')) {
     throw new CLIError(
-      `Cannot install ${escapeControls(text)}: a package name does not start with a ~ here, and \`~user\` is a shell's way to another user's home directory.`
+      `Cannot install ${escapeControls(redactUrl(text))}: a package name does not start with a ~ here, and \`~user\` is a shell's way to another user's home directory.`
     );
   }
 

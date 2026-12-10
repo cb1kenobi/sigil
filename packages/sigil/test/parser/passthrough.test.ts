@@ -1,5 +1,6 @@
 import { openCommandLine } from '../../src/completion/command-line.js';
 import { completionSpec } from '../../src/completion/spec.js';
+import { resolveHelp } from '../../src/help/index.js';
 import { main } from '../../src/index.js';
 import { parse } from '../../src/parser/parse.js';
 import type { Schema } from '../../src/types.js';
@@ -339,6 +340,39 @@ describe('passthrough', () => {
 
       expect(state.argv.x).toBe('1');
       expect(state.passthrough).toBeUndefined();
+    });
+  });
+
+  describe('helping', () => {
+    // `--help` and `help` before the name are the host's, so this is how help for
+    // the command is asked for at all: after the name it is the command's own
+    async function screen(...argv: string[]): Promise<string> {
+      const state = await parse({ argv, schema: host({ completion: false }) });
+      return resolveHelp(state, { width: 72 });
+    }
+
+    it.each([[['--help', 'tool']], [['help', 'tool']]])(
+      "should list none of the host's options under a command that claims argv: %j",
+      async (argv) => {
+        const text = await screen(...argv);
+
+        expect(text.split('\n')[0]).toBe('Usage: mycli tool');
+        expect(text).not.toContain('--verbose');
+        expect(text).not.toContain('Global options');
+        expect(text).not.toContain('--help');
+      }
+    );
+
+    it("should still list the host's options under a command that does not", async () => {
+      const text = await screen('--help', 'build');
+
+      expect(text.split('\n')[0]).toBe('Usage: mycli build [options]');
+      expect(text).toContain('Global options:');
+      expect(text).toContain('--verbose');
+    });
+
+    it("should list the host's options on the host's own screen", async () => {
+      expect(await screen('--help')).toContain('--verbose');
     });
   });
 

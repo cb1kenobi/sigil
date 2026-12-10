@@ -135,6 +135,10 @@ describe('writing an executable', () => {
       count: 2,
       why: 'a directory made unremovable so that an uninstall fails, and given its mode back',
     },
+    'packages/sigil/test/extensions/install/lock.test.ts': {
+      count: 2,
+      why: 'a directory made unwritable so that taking a lock fails at once, and given its mode back',
+    },
     'packages/sigil/test/extensions/install/tar.test.ts': {
       count: 2,
       why: 'the mode field of archive members a reader is asked to normalize, never written to disk as such or run',

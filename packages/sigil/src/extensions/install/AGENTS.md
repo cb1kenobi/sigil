@@ -83,7 +83,13 @@ declares as `ExtensionRecord` and reads with `installedExtensions()`. Nothing is
   ending in a dot or a space). The last two are refused **on every platform**:
   an extension installed on a Mac and copied to a PC is the same extension.
   `isInside()` is asked again of every path written, which is the claim about
-  where a write lands rather than about what a path can say.
+  where a write lands rather than about what a path can say. It is the one in
+  `@ttylabs/sigil/paths` that `sigil build` asks too (SIG-1008), which is
+  strict -- the directory is not inside itself, so extraction no longer adds
+  `target === into` -- and which reads `..foo` as a child where the installer's
+  own copy took it for a climb. `link()` is the one caller that wants the mount
+  directory counted as well, since it is swept as a whole, and it says so with
+  a `relative()` of its own beside the call.
 
   What it reads: the ustar name and prefix, the pax `path` and `size` for the
   entry that follows, and GNU's long-name record. A pax **global** header is
@@ -116,9 +122,7 @@ declares as `ExtensionRecord` and reads with `installedExtensions()`. Nothing is
   by the next install **under that name**, on the precedent of `runtimes.ts`'s
   `sweep()`; a `.partial-*` directory an hour old is swept by any install, since
   Ctrl-C ends node without running a `finally`. Two installs of the **same**
-  mount at once are not locked: the last record wins and the other's directory is
-  swept by the next install. Recorded rather than fixed, because a lock file is
-  the shared state the layout exists to avoid.
+  mount at once take a lock first (SIG-1007, below).
 
 - **A name taken by the same package is an upgrade; by another is refused.**
   "A name already taken is refused, unless `--force`" is read as being about a
@@ -142,13 +146,12 @@ declares as `ExtensionRecord` and reads with `installedExtensions()`. Nothing is
   records `unknown` when the package has no version, because the field is always
   a string.
 
-- **v1 installs only what needs no install step.** A package whose
-  `dependencies` are not already inside it (`node_modules/<name>/package.json`)
-  is refused with a message saying why; a built extension has none, since
-  `sigil build` bundles them in. Install scripts are never run, because nothing
-  is. Dependencies (SIG-997) are a follow-up; git sources (SIG-996) are below. A **link**
-  is not checked: it is used where it is, and a workspace package's dependencies
-  legitimately live in a parent's `node_modules`.
+- **Dependencies are installed by a package manager, and only when they are not
+  already there** (SIG-997, below). It used to refuse a package whose
+  `dependencies` were not inside it; that refusal is gone and `dependencies.ts`
+  replaced it. Install scripts are still never run. Git sources (SIG-996) are
+  below. A **link** is not checked: it is used where it is, and a
+  workspace package's dependencies legitimately live in a parent's `node_modules`.
 
 - **The kind is the mount's answer, asked rather than decided again.**
   `package.ts`'s `kindOf()` calls `inspectExtension()` from
@@ -187,8 +190,8 @@ declares as `ExtensionRecord` and reads with `installedExtensions()`. Nothing is
   `^`, `~`, `x`, `*`, a leading `v`, `>= > <= < =`, whitespace for "and", `||` and a hyphen
   range, with npm's pre-release rule (only where the range wrote one on the same
   `major.minor.patch`) and the update check's `isNewer()` for ordering. Anything
-  else is "no version matches", not a guess. The registry is `registry.npmjs.org`:
-  `npm_config_registry` and scoped registries are not read in v1.
+  else is "no version matches", not a guess. Which registry is asked is
+  "Which npm registry an install asks" below.
 
 - **What a review round found, and what is deliberate in it.** An archive's
   `._*` members -- the AppleDouble files bsdtar writes beside anything with an
@@ -261,6 +264,192 @@ rules, and they differ on purpose.
   `source.url` when it prints as well, so a record an earlier version wrote, or
   somebody edited, does not print its token either.
 
+### A lock per mount, held while its directory is changed (SIG-1007)
+
+`lock.ts`'s `withMountLock(dir, mount, run)` is what two installs, an upgrade, a
+link and an uninstall of **one** mount take turns through. It exists because the
+layout's promise -- that the record names a directory that is whole -- held for
+one install at a time and not for two: each moved its own version in, each wrote
+its record, and the sweep after the first write removed the directory the second
+record named. Measured by sabotage: five `installExtension()`s of one mount at
+once through `Promise.all`, with the lock removed, leave a record whose directory
+is gone or an install that fails outright (its record's temporary file swept by
+the other's sweep).
+
+- **What it holds is the mount's own part, and not the download.** The lock is
+  taken after the tarball is verified, read and extracted into its `.partial-*`
+  directory and the manifest and mount name are known, and released after
+  `sweepMount()`. Fetching and extracting touch nothing shared and take minutes;
+  what is under the lock is `assertFree`, the move, the record and the sweep, which
+  is bounded -- so a waiter waits for a rename and a write, and not for somebody
+  else's network. (The ticket said "for the duration of an install"; this is that
+  read as the part of it that needs excluding. A decision to confirm.) The mount
+  name is not known any earlier than the extraction, so there is nothing to lock
+  before it.
+- **It is a file beside the mount, and not in it.** `<dir>/.lock-<mount>`, made
+  with an exclusive create and holding a token (`<pid>:<random>`). An uninstall
+  removes the mount's directory, so a lock inside it would be removed by its own
+  holder; the dot is what `listMounts()` and `installedExtensions()` already read
+  past, and no mount can start with one. It is the one shared file the store has,
+  and it is not an index: it holds no state and is gone when nobody is changing
+  that mount. A different mount's lock is a different file, so installs of
+  different extensions still never wait for each other.
+- **Stale by age, taken over inside the wait.** A lock older than 30 s is taken for
+  a dead process's and removed; a caller waits up to 45 s, so a lock that was left
+  behind is always one a waiter takes over rather than gives up on. That is
+  `repl-history.ts`'s ordering and its token rule, and not its mechanism: that
+  one is synchronous and hard-links a staged file, and this is asynchronous, where
+  a wait is a `setTimeout` and not a block. The age is the lock file's `mtime`,
+  which is never renewed, so it rests on what is under the lock finishing in far
+  less than 30 s; an uninstall's `rmSync()` with its retries is the longest
+  part, about a second and a half per entry that stays busy. A lock this process cannot read (a mode, a second user) is taken over by age
+  alone, and a takeover that cleared the way asks for the lock again at once
+  rather than being judged by the deadline; a lock whose token could not be
+  written is removed by the call that made it. Except for a lock that
+  cannot be read, nobody deletes one without reading its token back first,
+  both when taking one over and when releasing: a holder that was taken over
+  leaves the new holder's lock alone. The age is the file system's `mtime` against this machine's clock, so a store on
+  a network share whose server clock is more than 30 s off is read wrongly in
+  either direction; the store is expected to be local, as the config stores are.
+  A window of a few microseconds remains
+  between that read and the unlink, in which two waiters both finding one lock
+  stale could remove a lock the first of them had just made; it needs a lock that
+  stood 30 s and two waiters in the same instant, and the result is two installs
+  that were already serialized only by age running together, which is what the
+  store was before this.
+- **Windows.** `EEXIST` is "held" everywhere; `EPERM`, `EBUSY` and `EACCES` are
+  too, **on Windows only**, where they are what a lock that is mid-delete or held
+  by a scanner answers, and the deadline ends them. Elsewhere they mean the
+  directory cannot be written -- a store installed with sudo -- and are thrown at
+  once: read as "held", a permission failure waited 45 s and then blamed another
+  install (found in review). Anything else is thrown, since it is not an answer
+  about the lock. Release retries those three for about a second, re-reading the
+  token each time, as `repl-history.ts` does; what still cannot be deleted goes
+  stale. The lock file is created with the umask's mode, not `0o600`: the token
+  is not a secret, and a second user of a shared store has to read it to take a
+  stale lock over.
+- **A timeout is a `CLIError` that names the file**, because the one way to be
+  stuck is a lock a crash left that is not yet 30 s old, and the fix is to wait
+  or remove it. `withMountLock()` takes its timings as a fourth argument so that
+  a test is not a 45-second one.
+- **An uninstall asks twice.** Whether the record is there is asked before the
+  lock, which needs the directory to exist and would otherwise be made for a
+  mount nothing is installed under, and again inside it, because the answer may
+  have changed while it waited.
+
+### Installing an extension's dependencies (SIG-997)
+
+`dependencies.ts`'s `installDependencies(dir, manifest)` is the one step between
+"the package is extracted and its manifest read" and "it is moved into the store",
+for every source that extracts one: a tarball, a URL, an npm package. It is a
+no-op when every entry of `dependencies` is already in `node_modules` -- a built
+sigil extension has none, and `bundleDependencies` ships them -- and otherwise runs
+a package manager. It returns the warnings for the caller to show, which is
+`Promise<readonly string[]>` rather than `Promise<void>` because the install
+scripts it will not run are something a caller has to be told; they arrive as
+`InstalledExtension.warnings`, and `extensions install` prints each on stderr.
+
+- **The manager is found with `which()`, in the order npm, pnpm, bun, yarn.** npm
+  first because it ships with Node. None on `PATH` is a `CLIError` that names npm
+  as the thing to install. A packaged binary has no npm of its own and `PATH` is
+  still what answers. It is run in the **extension's own directory**, so each
+  extension has its own `node_modules` and A's C 1.x never meets B's C 2.x.
+- **What it is asked** is the same things in each manager's spelling:
+  production dependencies, no install script (`--ignore-scripts`), no lockfile
+  written back, no peer dependencies (`--legacy-peer-deps`, `auto-install-peers=false`: a
+  peer is the host's to provide, and npm would install a second `@ttylabs/sigil`
+  beside an extension that peers on it -- measured: `--omit=peer` does **not** do
+  this, npm 11 still resolves them), and for pnpm `--ignore-workspace`, because the
+  extensions directory may sit inside a workspace and the install would go to its
+  root, and `--ignore-pnpmfile` and `manage-package-manager-versions=false`, and for bun
+  `--omit=peer` (accepted by bun 1.4.4; that it omits peers was not measured offline), because
+  a `.pnpmfile.cjs` is code pnpm runs on install whatever `--ignore-scripts` says
+  (found in review, by running it) and a `packageManager` field would have pnpm
+  fetch another pnpm. `yarn` is the classic CLI's spelling, which Berry rejects; its error is
+  shown as it came. The flags were each run against npm 11, pnpm 12 and bun 1.4
+  and nothing else.
+- **A `.npmrc`, `.pnpmfile.cjs` and `.mjs`, `.yarnrc`, `.yarnrc.yml`, `bunfig.toml` and
+  `pnpm-workspace.yaml` the package carries is deleted before it runs.** They are the publisher's
+  repository's and not the user's: a `registry` that sends the dependencies
+  elsewhere, a `yarnPath` that is a script the manager will run. The user's own
+  `.npmrc`, in their home directory and in the environment, is untouched. The
+  manifest is the package's own and is left as it is, which is the limit: its
+  `overrides`, `resolutions` and `workspaces` are read by the manager, and a
+  `packageManager` is read by a corepack shim. The child's environment sets
+  `NoDefaultCurrentDirectoryInExePath`, so that on Windows a shim's bare `node` is not
+  looked for in the package's directory first (not verified on Windows).
+- **Private registries and `.npmrc` are the manager's to read, which is a reason
+  to use one.** An install that needs a token for a scoped registry works because
+  `npm install` would have worked in that directory. SIG-1005's direct registry
+  fetch -- of the **package itself**, before this step -- reads the environment
+  only (`npm_config_registry` and scoped registries) and no `.npmrc` and no token, so
+  a private package cannot be installed by name and its **dependencies** can; the
+  two are different code reading different things, and unifying them is a follow-up
+  with the credential question SIG-1004 raised.
+- **Install scripts are never run, and the extension is told.** After the install
+  `node_modules` is read for a `preinstall`, `install` or `postinstall` script and
+  for a `binding.gyp` (which npm would build with `node-gyp` when there is no
+  `install` script, unless `"gypfile": false`), and the packages are named in one
+  warning saying the extension may not load. Named, not refused, because a package
+  often lists a script for a part its extension never loads (`esbuild` has one that
+  only verifies its binary); and not run, which is the whole of the safety. It reads
+  `node_modules` itself rather than asking the manager, so the answer is the same
+  whichever one ran, and it walks nested `node_modules` and pnpm's `.pnpm` store and
+  never follows a symbolic link, so a package is read once. A package with no name is
+  named by its path inside the package, never the scratch directory. bun's isolated
+  linker store (`.bun`) is not walked: the default layout is. **The scan is of what the manager
+  installed**: a package that already carries every dependency it names runs
+  nothing, so nothing is scanned and nothing is warned about, and its configuration
+  files are kept (nothing reads them). A warning names up to eight packages and
+  counts the rest.
+- **A link to somewhere outside the package, anywhere in `node_modules`, is
+  refused.** `file:../x` is a symbolic link to a path relative to where it was
+  installed, and the install is then **moved** into the store: the link would
+  dangle, and `present()` would not notice, since it asks whether the package is
+  there and not where. A link that stays inside -- all of pnpm's layout -- is fine,
+  so what is asked is where it ends (`realpath`), and a link to nothing is the
+  same answer. The names `dependencies` lists are asked first, for the clearer
+  message; then the whole tree is read once, with no limit on its size, without following a link, because a
+  manager links more than that (found in review): an `optionalDependencies` entry
+  written `file:/x`, an `overrides` entry, and npm's own `workspaces` linking a
+  directory a `../*` pattern matches. A `file:` **tarball** is copied
+  and is allowed, which is what the real-npm test uses.
+- **It runs in the scratch directory, before the mount's lock is taken.** The
+  dependencies are installed into `.partial-*`, where nothing is shared, after the
+  manifest, the kind, the mount name and the version have been checked -- so a bad
+  `--name` is refused before minutes are spent -- and before `withMountLock()`,
+  because the lock is for a rename and a record write (SIG-1007), and a waiter must
+  not wait on somebody else's package manager.
+  `should not hold the mount's lock while the package manager runs` parks the stub
+  and uninstalls the same mount meanwhile, and was sabotaged by moving the call
+  inside the lock. A failed install leaves nothing but the scratch directory, which
+  the `finally` removes.
+- **What is shown when it fails** is the end of what the manager printed (16 KiB),
+  each line escaped -- it is text from a registry -- with the scratch directory's
+  name taken out like every other refusal about a package, and "Nothing was
+  installed". Its output is not shown when it succeeds. It has ten minutes; a
+  process that is slower is stopped (through a shell, on Windows, `taskkill /T`, since
+  the child is `cmd.exe` and the manager its child; not verified there), with what it
+  had printed, **and waited for** before the install says so,
+  because the scratch directory is removed next and must not be written to (it is
+  given up on 10 s after the stop if a grandchild holds its pipes, and then that
+  grandchild is left running: a process group would end it, and is not done; the
+  message still says "was stopped"). One that cannot
+  be started says why. The mount is also asked once, unlocked, before the manager runs, so
+  a name held by another extension is refused before the minutes, and again under the lock.
+  On Windows a `.cmd` is started through a shell, with the path quoted and the
+  arguments the fixed ones above, because node will not start one without.
+- **A dependency name that is a path is refused before anything is run**, as
+  `assertComplete()` did: the names are keys of `dependencies` and become
+  directories under `node_modules`.
+- **Not done, and not an oversight:** progress while the manager runs (the install
+  is silent until it ends); `optionalDependencies` and `bundledDependencies`
+  are the manager's and are not checked by the no-op test, which asks about
+  `dependencies` alone; pinning the manager's version; running an install script
+  the user opts into (`--allow-scripts`).
+- **Decisions to confirm:** the return type above; peers are not installed;
+  project configuration files in the package are deleted; the order of managers.
+
 ### The download kernel, shared with `sigil package`
 
 `download.ts` is what `packages/cli/src/build/runtimes.ts` and the installer both
@@ -320,6 +509,86 @@ about; where it is, is the app's.
 - **`options: {}` on `uninstall` is not decoration.** A command declared with
   `command()` and no `options` infers its `argv` wide, so `argv.mount` is
   `unknown`; spelling the empty options out is what narrows it.
+
+### Which npm registry an install asks: the environment and an option, and nothing that authenticates (SIG-1005)
+
+`registry.ts`'s `registryFor(name, registry?, env?)` is the one place that decides,
+and `resolvePackage()` is handed the answer rather than reading anything itself.
+
+- **The order is the option, the scope, the general variable, npm's.** The
+  `registry` an install was given (`InstallOptions.registry`); then
+  `npm_config_@scope:registry` for a scoped package; then `npm_config_registry`
+  (or `NPM_CONFIG_REGISTRY`); then `https://registry.npmjs.org`. The option is
+  first and applies to **every** npm package, scoped or not, because a caller who
+  said exactly where has said where. That differs from npm, where a scoped
+  setting outranks `--registry` whatever layer it came from; an app's own code
+  being overruled by a variable in somebody's shell is the worse surprise of the
+  two. (A decision to confirm.) There is no `--registry` flag on the commands,
+  since the ticket asked for the API; the environment is how a person says it.
+- **The variable is read the way npm reads it.** The prefix is matched in either
+  case, an empty value is **unset** (which is npm's rule and this file's rule for
+  every environment variable), and the name after the prefix is lower-cased with
+  an underscore past the first character read as a dash -- so
+  `npm_config_@my_scope:registry` is the setting `@my-scope:registry`. Only the
+  variable goes through that, as in npm; the package's scope is looked up as
+  written, so that variable applies to `@my-scope/x` and **not** to `@my_scope/x`
+  (which cannot be set from the environment at all, which is npm's limit too).
+  A scope is never a prefix of another (`@acme` and `@acme-corp`). When `npm_config_registry` and
+  `NPM_CONFIG_REGISTRY` are both set the lower-case one wins, which is the one
+  npm itself writes. (npm's own reader keeps whichever `Object.entries` yields
+  last; a rule that does not depend on insertion order was preferred, and both
+  spellings being set is a mistake either way.) What launches the app decides what it has, and
+  it was measured rather than assumed: `npm run` (npm 11) exports the general
+  `registry` from a `.npmrc` as `npm_config_registry` but **never a scoped one**
+  (`@npmcli/config` drops any key that starts with `@`), and `pnpm run` (pnpm 12)
+  exports no registry at all. So the scoped variable is one somebody sets on
+  purpose. `@` and `:` are not legal in a POSIX shell variable name, so it is
+  written `env 'npm_config_@acme:registry=https://...' mycli ...` there (a plain
+  `VAR=x cmd` and `export` both fail), or set by the parent process that spawns
+  the app; the `registry` option is the way that needs no shell. That is a real
+  limit and the reason `--registry` is the first follow-up.
+- **A value is https, with no credentials, no query and no fragment, and is
+  never printed.** `http://` is refused for the reason `parseSource()` gives an
+  `http://` URL: the registry says what a tarball hashes to, so one read in the
+  clear verifies nothing. Userinfo is refused by SIG-1004's rule -- credentials
+  do not belong in a URL -- and the message names **where the value came from**
+  (`npm_config_registry`, `the registry option`) and never what it was, because
+  what is wrong with it may be a password and an error is printed, logged and
+  pasted. A path is kept (`https://host/artifactory/api/npm/npm`) and trailing
+  slashes are dropped, since `pnpm` exports the default with one. A bad value is
+  refused when an npm package is installed and **not** for a path or a URL, which
+  no registry is asked about, so a stale variable cannot break `install ./x`.
+- **A scope's variable for another scope is not this install's to read.** Only
+  the setting that applies is looked at, so a broken `npm_config_@other:registry`
+  does not refuse an install of `@acme/x`.
+- **`.npmrc` files and auth tokens are not read. Not done, and not an oversight.**
+  A token is a credential, and where one ends up -- the request header, the
+  record, a message, a redirect to another host -- is the question SIG-1004 asks
+  of a URL; it wants an answer of its own rather than one made up here. So a
+  registry that answers `401` or `403` is told, in the message, that credentials
+  are not read and that a downloaded file can be installed instead, which is
+  the thing that works. Follow-ups: a `--registry` flag on the commands, `.npmrc` (user, project and global, and the
+  `${VAR}` expansion in it), `//host/:_authToken`, and whether the record should
+  remember the registry an upgrade has to go back to -- it does not today: a
+  record keeps the spec and the integrity, and an install reads the environment
+  afresh.
+- **The tarball URL is whatever the packument says.** npm's own
+  `replace-registry-host` rewrites a `registry.npmjs.org` tarball URL to the
+  configured registry's host, for a mirror that returns the upstream addresses
+  unchanged; that is not done, so such a mirror's tarballs are fetched from npm
+  directly. The integrity is the registry's either way. A follow-up.
+- **An accepted registry is printed.** The refused value is never echoed, but an
+  accepted one is named in the messages that need it (a 404, a 401, "could not
+  reach"). Userinfo is refused, so what is left to leak is a token written into
+  the **path**, which is uncommon and which the same rule cannot catch.
+- **`new URL()`'s normalisation is accepted.** `https:host.test`, `https://0x7f.1`
+  and `..` segments are read as the URL parser reads them; https and a host are
+  enforced on the parsed result, which is the claim that matters.
+- **Tests start from no `npm_config_*` at all** (`withoutNpmConfig()` in the
+  helpers): a variable set in a shell, or exported by `npm`, would otherwise be
+  asked by a test that asserts the address of the default registry. The message for a registry that is not npm
+  names it (`The registry https://acme.test/npm has no package called x.`); the
+  default's wording is unchanged.
 
 ### What a spec may say, and the four forms that were read wrongly (SIG-1006)
 
@@ -513,9 +782,8 @@ fetched. `git.ts` is the fetch, `source.ts` the reading.
   commit fails `kindOf()`, and the refusal ends "This is a git source, installed as it
   is committed: nothing in it is built or run, so the repository has to commit the
   files the extension runs." (`UNBUILT`, said of that failure only.) A repository
-  whose `dependencies` are not in it is refused by the existing check until
-  SIG-997's dependency step replaces it, which is where a clone gets it without
-  calling it. Not decided here: whether `sigil build` should be told to commit
+  whose `dependencies` are not in it has them installed by SIG-997's dependency
+  step, as any package does, with install scripts still off. Not decided here: whether `sigil build` should be told to commit
   `dist/`.
 - **Tested with `fetch` stubbed and `git` for real.** `timedFetch()` is https
   only, so a local HTTP server would have been a test of the stub rather than of

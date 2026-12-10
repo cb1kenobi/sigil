@@ -850,18 +850,19 @@ makes it testable with a fixture directory and no bundler at all.
   carrying `options`, was refused for a danger it cannot have. A shared array or
   object matters only where the build **read what it held**, since that is the
   only way a mutation through a copy makes a baked value wrong. What is read as a
-  value is the seven keys of a placeholder, `PLACEHOLDER_KEYS` in `literals.ts`,
+  value is the keys of a placeholder, `PLACEHOLDER_KEYS` in `literals.ts` (seven when
+  this was written, eight since `passthrough`, SIG-1003),
   and `commands`, which is walked into; `options`, `args`, `examples`, `hooks`,
   `run` and custom data are named by `warnUnbaked()` and never looked inside, so
-  `holdsReadObject()` in `bindings.ts` asks only the eight. That the list is
+  `holdsReadObject()` in `bindings.ts` asks only those and `commands`. That the list is
   complete was checked rather than assumed, by reading every consumer of a
-  resolved list -- the seven placeholder reads, `factsOf()`'s `desc` and `hidden`,
+  resolved list -- the placeholder reads, `factsOf()`'s `desc` and `hidden`,
   `unroutable()`, `warnUnbaked()` and the nested read, which are the only callers
   handed a resolver -- for a value they follow: `warnUnbaked()` reads a key's
   presence, which a copy fixes at the spread and no mutation of a nested value
   changes, and none of the others reads inside an `options` or an `args`. A key
   the build starts reading is a key added to that set, and the test that lists
-  the seven is what says so. `desc: []` and `name: {}` are refused as well though
+  the keys is what says so. `desc: []` and `name: {}` are refused as well though
   a runtime refuses them too, since the question asked is what the build reads and
   not what is plausible. A schema module could not hold a `commands` object in a
   const at all -- it was read as a second schema -- so that refusal was asserted
@@ -4358,6 +4359,36 @@ other is refused with numbers.
   the direction this file records everywhere. Covered by `an entry that exports no
   schema, however it reaches main()` in `test/build/schema-module.test.ts`.
 
+- **A placeholder's `passthrough` is baked, and a module's is not lifted
+  (SIG-1003).** `PLACEHOLDER_KEYS` is eight keys now, and `passthrough` is the one
+  that is neither description nor routing: the parser asks the **loaded** command
+  whether it claims argv (SIG-991), and `loadCommand()` fills a module's
+  `passthrough` in from the placeholder only where the module left it `undefined`.
+  So `tool: { path: './tool.js', passthrough: true }` claimed argv from source and,
+  built, parsed `tool --verbose` as the host's own option -- the key was in no
+  list, so `warnUnbaked()` reported it as one more property a built app does not carry
+  (SIG-320) -- a warning about a key that is a claim on argv rather than a feature
+  the app could do without. It is read by
+  `placeholderPassthrough()` as `default` is, through `readSpelled()`: the last
+  spelling, a computed value or a spelling a later spread may replace bakes nothing
+  and warns, and a literal that is not a boolean **fails the build** in the
+  runtime's own words (`passthroughTypeMessage()`, now one definition shared with
+  `initCommand()`), since the app would throw at every start. It is read for an
+  inline placeholder only and not through `placeholderRouting()`, which a package a
+  schema key points at also goes through: that module is bundled and says its own.
+  What is **not** done is lifting a module's own `passthrough` the way `desc` and
+  `hidden` are, because nothing before the load reads it -- the completion walk and
+  help both load the module first, so the module's declaration reaches them as it
+  reaches the parse. The build does not refuse `passthrough` beside `options`,
+  `args` or `commands` on a placeholder: the runtime does, from source, and a built
+  app is told that those are not carried (SIG-320) while the claim is. A spread that
+  may carry the key now adds a third warning beside `alias` and `default`, for the
+  same reason: a mixin that claims argv is the case where silence is wrong. Covered
+  by `baked the passthrough a placeholder declared` in `test/build/discover.test.ts`,
+  the emitter case in `test/build/tree.test.ts`, and `a placeholder's passthrough was
+  dropped` in `test/build-command.test.ts`, which builds and runs
+  `fixtures/discover/placeholder-passthrough` beside the source.
+
 ### Writing the CLI in sigil
 
 - **The toolchain routes its own commands, and that is what the acceptance test
@@ -4792,7 +4823,7 @@ other is refused with numbers.
   That fixes a second hole in the same line: a prefix is case-sensitive and
   Windows is not, so `--out c:\users` was not read as above `C:\Users\me\app`,
   and `win32.relative()` already compares the way that filesystem does. That
-  rule is `isInside()`'s now, in `src/build/discover.ts`, and `holdsApp()` is
+  rule is `isInside()`'s now, in `@ttylabs/sigil/paths` (SIG-1008), and `holdsApp()` is
   `isInside()` plus the directory itself (SIG-274): `isInside()` was a second
   copy of the question still answered with a prefix, guarding the bundle
   unwind, the runtime cache and the registry's paths, so it had the
@@ -6773,10 +6804,11 @@ about what a valid app is would be the worse half of the feature.
   somebody loosening the pattern without knowing what it was for. The tests stub
   `fetch` and mock `cache()`, and nothing is downloaded.
 
-  `isInside()` lives in `discover.ts` beside `isFile()`, and it is one definition
-  of a question that was written out twice before this needed it twice more:
-  `undo()` and `isAppsOwn()` in `bundle.ts` ask it now instead of spelling the
-  separator rule themselves. `assertCleanable()` asks the opposite question --
+  `isInside()` lives in `@ttylabs/sigil/paths` (SIG-1008; it was in `discover.ts`
+  beside `isFile()` until the installer wrote a second copy of it, with a
+  different answer for `..foo`), and it is one definition of a question that was
+  written out twice before this needed it twice more: `undo()` and `isAppsOwn()`
+  in `bundle.ts` ask it now instead of spelling the separator rule themselves. `assertCleanable()` asks the opposite question --
   whether the output directory is or holds the app, or anything the build
   reads, not whether a path is under a directory -- through `holds()`, which is
   `isInside()` plus the path itself, and by identity on disk; see "...and it

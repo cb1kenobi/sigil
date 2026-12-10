@@ -154,7 +154,7 @@ export function mainSettingsIn(parsed: ParsedModule): readonly MainSettingsCall[
  * @param property - The property.
  * @returns Whether it is the prototype setter.
  */
-function isProtoSetter(property: Property | SpreadElement): boolean {
+export function isProtoSetter(property: Property | SpreadElement): boolean {
   return (
     property.type !== 'SpreadElement' &&
     property.kind === 'init' &&
@@ -299,7 +299,7 @@ function schemaSettingsKeys(app: DiscoveredApp): ReadonlySet<string> | undefined
  * @param name - The name.
  * @returns The count.
  */
-function mentions(parsed: ParsedModule, name: string): number {
+export function mentions(parsed: ParsedModule, name: string): number {
   let count = 0;
 
   walk(parsed.program, (node) => {

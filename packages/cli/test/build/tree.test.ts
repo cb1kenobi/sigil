@@ -365,6 +365,35 @@ describe('generating a command tree', () => {
     expect(source).to.match(/empty: \{\},/);
   });
 
+  it('should emit the passthrough a placeholder declared, true or false, and nothing for one that did not', () => {
+    const source = generateCommands(
+      {
+        commands: [
+          {
+            commands: [],
+            kind: 'inline',
+            module: join(app, 'commands', 'tool.js'),
+            name: 'tool',
+            passthrough: true,
+          },
+          { commands: [], kind: 'inline', name: 'off', passthrough: false },
+          {
+            commands: [],
+            kind: 'inline',
+            module: join(app, 'commands', 'plain.js'),
+            name: 'plain',
+          },
+        ],
+        diagnostics: [],
+      },
+      { from: app }
+    );
+
+    expect(source).to.match(/tool: \{\n    passthrough: true,\n    load:/);
+    expect(source).to.contain('off: {\n    passthrough: false,\n  },');
+    expect(source).to.match(/plain: \{\n    load:/);
+  });
+
   it('should emit no name, because the key is the name', () => {
     const tree = resolveCommandTree(commandsDir, { facts: false });
     expect(generateCommands(tree, { from: app })).to.not.contain('name:');

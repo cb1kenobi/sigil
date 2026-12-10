@@ -1,6 +1,14 @@
 import { installExtension } from '../../../src/extensions/install/index.js';
 import { tempDir } from '../../temp.js';
-import { answer, readRecords, sigilPkg, sri, tgz, type Member } from './helpers.js';
+import {
+  answer,
+  readRecords,
+  sigilPkg,
+  sri,
+  tgz,
+  withoutNpmConfig,
+  type Member,
+} from './helpers.js';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -24,6 +32,7 @@ beforeEach(() => {
   dir = join(tempDir('sigil-ext-remote-'), 'extensions');
   asked = [];
   routes = new Map();
+  withoutNpmConfig();
 
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
     asked.push({
@@ -40,6 +49,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 /** What the registry says about one version of a package. */
@@ -358,9 +368,7 @@ describe('installExtension() from an https URL', () => {
     });
   });
 
-  it('should not echo a URL given as a package version, which is read as a spec', async () => {
-    publish('thing', { '1.0.0': sigilPkg('thing', '1.0.0') });
-
+  it('should not echo a URL given as a package version, which is refused as a spec', async () => {
     const failure = await installExtension('thing@https://user:hunter2@example.com/x?sig=hunter2', {
       dir,
     }).catch((error: Error) => error);
@@ -368,6 +376,7 @@ describe('installExtension() from an https URL', () => {
     // refused as not a spec before the registry is asked, and without the credential
     expect((failure as Error).message).toMatch(/is not a version, a tag or a range/);
     expect((failure as Error).message).not.toContain('hunter2');
+    expect(asked).toEqual([]);
   });
 
   it('should refuse credentials in the address before asking the network', async () => {

@@ -2,7 +2,8 @@
 // it writes. Both turn a package name into a location, and a scoped name --
 // which is what this framework publishes under -- was wrong in both.
 
-const defaultRegistryURL = 'https://registry.npmjs.org';
+/** The registry an update check and an extension install ask when nothing says otherwise. */
+export const defaultRegistryURL = 'https://registry.npmjs.org';
 
 /**
  * Builds the npm registry endpoint that serves a package's dist-tags.

@@ -156,6 +156,8 @@ describe('parseSource()', () => {
       'h\tttps://user:hunter2@example.com/ext.tgz?sig=hunter2',
       'ext.tgz?sig=hunter2 ',
       'file://user:hunter2@example.com/ext.tgz?sig=hunter2',
+      'ext@https://user:hunter2@example.com/ext.tgz?sig=hunter2',
+      '@scope/ext@git+https://user:hunter2@example.com/ext.git',
     ])('should not echo a secret in any refusal of what was typed: %j', (text) => {
       let message = '';
 

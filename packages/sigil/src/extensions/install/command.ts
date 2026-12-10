@@ -82,6 +82,10 @@ export function extensionsCommand(options: { dir: string }): Command {
             );
           }
 
+          for (const warning of installed.warnings ?? []) {
+            process.stderr.write(`warning: ${warning}\n`);
+          }
+
           writeOut(`${announce(installed)}\n`);
         },
       }),
