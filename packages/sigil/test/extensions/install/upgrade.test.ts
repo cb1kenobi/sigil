@@ -129,7 +129,11 @@ describe('extensions upgrade, an npm record', () => {
 
       routes.set(`${registry}/deploy`, () =>
         answer(
-          JSON.stringify({ 'dist-tags': { latest: versions.at(-1) }, name: 'deploy', versions: listed })
+          JSON.stringify({
+            'dist-tags': { latest: versions.at(-1) },
+            name: 'deploy',
+            versions: listed,
+          })
         )
       );
     };

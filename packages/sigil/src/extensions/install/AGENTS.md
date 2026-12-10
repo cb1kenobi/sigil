@@ -955,7 +955,10 @@ and `resolvePackage()` is handed the answer rather than reading anything itself.
   the text: a placeholder is not a credential. `${VAR?}` is empty when the variable
   is not set, as in npm. An **empty value is kept** and replaces what a lower file
   said, as in npm -- a project file can blank the user's token -- and whatever reads
-  it takes empty as unset. (A decision to confirm.)
+  it takes empty as unset. (A decision to confirm.) An empty **token** is passed over
+  for a broader key, as npm passes it over: `//acme.test/npm/:_authToken=${NPM_TOKEN?}`
+  with the variable unset leaves `//acme.test/:_authToken` to be sent, where returning
+  at the first key sent nothing and blamed the empty one (found in #988's review).
 - **A project `.npmrc` is trusted as npm trusts it, and that is a risk this
   records rather than removes.** The working directory had no say in an install
   before; now a checkout's `.npmrc` can name a registry and a token, and `${VAR}` in
@@ -1017,7 +1020,12 @@ and `resolvePackage()` is handed the answer rather than reading anything itself.
   sent, it says the token under that key was not accepted, so a wrong or expired token
   is not mistaken for a missing one; with one configured as `${VAR}` for a variable
   that is not set -- the usual cause of a `401` in CI -- it names the key, the file and
-  the variable. For a tarball on another host the key it names is that host's. The same words follow a tarball host's refusal.
+  the variable. The key it names is the registry's only when the refused address is
+  under the registry's path, and the host's otherwise: `//acme.test/npm/` does not cover
+  a tarball at `//acme.test/blobs/`, so naming it was advice that could not work. And it is
+  said of the address that **answered**, after any redirect, so a CDN's `403` for an
+  expired signed link is not reported as the registry refusing the token the CDN was
+  never sent (both found in #988's review). The same words follow a tarball host's refusal.
   Not done: a token from the environment as `npm_config_//host/:_authToken`, which
   npm reads through a rule that turns the `_` in `_authToken` into a dash, so a
   variable named that way is not the setting it looks like; a token is written in a
@@ -1119,8 +1127,8 @@ and `resolvePackage()` is handed the answer rather than reading anything itself.
   and the `.npmrc` files exactly as `--registry` does, and the token lookup keys
   on the address that is fetched, so a recorded registry is sent the credential
   `.npmrc` has for it **today**. The record never holds one. Whatever upgrades a
-  record must call this function and not read `source.registry` itself
-  (SIG-1035, which is in another change, is told). It is not exported from the
+  record must call this function and not read `source.registry` itself, and
+  `upgradeRegistry()` (SIG-1035) is the one that does. It is not exported from the
   subpath: the callers are in this directory, and a public name is a promise.
 - **`list` shows a registry only when it is not npm's.** The table's source column
   reads `npm thing@^1` for the default and `npm thing@^1 (https://acme.test/npm)`
@@ -1508,10 +1516,9 @@ asserted by reading the record and the mount's directory back.
   follows from what was kept:
   - **npm**: the recorded `spec` is resolved again -- `foo@^1` finds the newest 1.x,
     `foo` the newest `latest`, `foo@1.2.3` finds itself. Which registry is asked is
-    `upgradeRegistry()`'s, and it is the **one place** that chooses: today it answers
-    `undefined`, which is "today's configuration", because a record does not yet
-    say where its package came from. A record that remembers its registry is read
-    there and passed as `registry`, and nowhere else.
+    `upgradeRegistry()`'s, and it is the **one place** that chooses: it passes
+    `recordedRegistry()`'s answer as `registry` (SIG-1021), and a record an older
+    installer wrote, which names none, is `undefined` -- "today's configuration".
   - **url**: fetched again **only when the recorded address is the whole one**. A
     query is recorded as `?…` and a fragment as `#…`, and either (or any `…`) means
     the address that was fetched is not the one in the record, so it is **skipped
@@ -1554,12 +1561,13 @@ asserted by reading the record and the mount's directory back.
   record's and the new `package.json`'s `name` has to be the record's `name`; one
   that is not is refused with the instruction to remove the old one and install the
   new one, where an install would offer `--force`, which an upgrade has no flag for.
-- **An npm upgrade asks today's registry, and that is a known limit.** A record does not
-  say which registry it was resolved from, so a package installed with `--registry` or
-  `registry` is upgraded from the configuration of the environment the upgrade runs in --
-  and a public package of the same name could take the place of a private one. SIG-1021
-  records the registry, and its call goes in `upgradeRegistry()` and nowhere else.
-  `docs/installing-extensions.md` says the same.
+- **An npm upgrade asks the registry the record names.** A package installed with
+  `--registry` or `registry` is upgraded from that registry and not from the configuration
+  of the environment the upgrade runs in, so a public package of the same name cannot take
+  the place of a private one. It was a known limit until SIG-1021 recorded the registry;
+  the call is in `upgradeRegistry()` and nowhere else. A record whose registry fails the
+  check is refused without the value. `should ask the registry the record names, and not
+  the one the environment names now` in `upgrade.test.ts` holds it.
 - **The recorded spec is read as `npm:<spec>`.** The prefix is always legal for an npm
   record and keeps a spec such as `~tilde` (installed as `npm:~tilde --name word`) from
   being read as a home directory on the way back in.

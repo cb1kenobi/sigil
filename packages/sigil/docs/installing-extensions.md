@@ -121,12 +121,13 @@ address and the ref you typed.
 
 `https://registry.npmjs.org`, unless something says otherwise. In this order:
 
-| Where                                                                | What it says                                                                  |
-| -------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| `--registry <url>`, or `installExtension(..., { registry })`         | The registry for the package being installed, and its dependencies            |
-| `npm_config_@acme:registry`                                          | The registry for packages in the `@acme` scope                                |
-| `npm_config_registry`                                                | The registry for every other package (`NPM_CONFIG_REGISTRY` too)              |
-| `@acme:registry` and `registry` in a [`.npmrc`](#private-registries) | The same two settings, from the project's file, then yours, then a global one |
+| Where                                                        | What it says                                                       |
+| ------------------------------------------------------------ | ------------------------------------------------------------------ |
+| `--registry <url>`, or `installExtension(..., { registry })` | The registry for the package being installed, and its dependencies |
+| `npm_config_@acme:registry`                                  | The registry for packages in the `@acme` scope                     |
+| `@acme:registry` in a [`.npmrc`](#private-registries)        | The same, from the project's file, then yours, then a global one   |
+| `npm_config_registry`                                        | The registry for every other package (`NPM_CONFIG_REGISTRY` too)   |
+| `registry` in a [`.npmrc`](#private-registries)              | The same, from the project's file, then yours, then a global one   |
 
 So a company's private extensions can be installed by name by saying where they are:
 
@@ -181,8 +182,10 @@ never in the record: it is looked up again, by the registry's address, when it i
 An npm install reads `.npmrc` files itself, since a package manager may not be installed
 to ask. In npm's order, highest first: this project's (the nearest directory at or above
 the working directory that has a `package.json`), your user file (`NPM_CONFIG_USERCONFIG`,
-else `~/.npmrc`), and a global file only when `NPM_CONFIG_GLOBALCONFIG` names one. The
-`npm_config_` variables outrank every file, and the `registry` option outranks both. Three
+else `~/.npmrc`), and a global file only when `NPM_CONFIG_GLOBALCONFIG` names one. A
+variable outranks the same setting in every file, and a scope's setting outranks the general
+one wherever each is, as in npm: `@acme:registry` in a `.npmrc` beats `npm_config_registry`
+for a package in `@acme`. The `registry` option outranks them all. Three
 settings are read: `registry`, `@scope:registry` and a token, written
 `//host/path/:_authToken=<token>`. `${NPM_TOKEN}` in a file is the variable's value, as in npm,
 so the token itself need not be in the file.
@@ -345,9 +348,9 @@ that no longer installs -- is reported and left as it was, and the rest still go
 A package that has renamed itself is a different extension and is refused; remove the
 old one and install the new one.
 
-An npm record does not say which registry it came from, so an upgrade asks the registry
-the environment names **now**, which is not the one `--registry` named at install. Upgrade a
-package from a private registry with the same `npm_config_registry` it was installed with.
+An npm extension is upgraded from the registry its record names -- the one it was installed
+from, `--registry` included -- and not from whatever the environment names by then. A record
+an older version wrote names none, and is upgraded from the configuration of the moment.
 
 ## From code
 
