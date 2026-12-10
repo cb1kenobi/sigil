@@ -71,6 +71,37 @@ npm's rule. `npm:deploy@1` is `deploy@1`. `http://`, git sources
 (`git+https://`, `github:user/repo`), `~user` (write `~/x` for your own home), and
 an alias such as `name@npm:other@1` are refused.
 
+## Which registry an npm name is looked up in
+
+`https://registry.npmjs.org`, unless something says otherwise. In this order:
+
+| Where                                 | What it says                                                     |
+| ------------------------------------- | ---------------------------------------------------------------- |
+| `installExtension(..., { registry })` | One registry for every npm package the call installs             |
+| `npm_config_@acme:registry`           | The registry for packages in the `@acme` scope                   |
+| `npm_config_registry`                 | The registry for every other package (`NPM_CONFIG_REGISTRY` too) |
+
+So a company's private extensions can be installed by name with the scope's
+variable set. `@` and `:` are not legal in a shell's variable names, so in bash or zsh
+it is set with `env`:
+
+`env 'npm_config_@acme:registry=https://npm.acme.example' mycli extensions install @acme/deploy`
+
+`npm run` passes on the general `registry` of a `.npmrc` but never a scoped one, and
+`pnpm run` passes neither, so do not count on a `.npmrc` reaching an app this way.
+From code, the `registry` option needs no shell. An empty variable is the same as none.
+Whatever registry is in use is named in the errors about it, path included, so keep a
+token out of it.
+
+A registry is an `https://` URL, which may have a path
+(`https://acme.example/artifactory/api/npm/npm`) and may not have a user name, a
+password, a query or a fragment. An error about one names where it was set and never
+what it was.
+
+`.npmrc` files are **not** read, and neither is anything that authenticates: no auth
+token is sent, so a registry that wants one answers `401` and the install says so.
+Download the package and install the file instead.
+
 ## What is checked
 
 An **npm** install is verified against the registry's `dist.integrity` every

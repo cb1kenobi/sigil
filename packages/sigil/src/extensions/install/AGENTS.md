@@ -188,8 +188,8 @@ declares as `ExtensionRecord` and reads with `installedExtensions()`. Nothing is
   `^`, `~`, `x`, `*`, a leading `v`, `>= > <= < =`, whitespace for "and", `||` and a hyphen
   range, with npm's pre-release rule (only where the range wrote one on the same
   `major.minor.patch`) and the update check's `isNewer()` for ordering. Anything
-  else is "no version matches", not a guess. The registry is `registry.npmjs.org`:
-  `npm_config_registry` and scoped registries are not read in v1.
+  else is "no version matches", not a guess. Which registry is asked is
+  "Which npm registry an install asks" below.
 
 - **What a review round found, and what is deliberate in it.** An archive's
   `._*` members -- the AppleDouble files bsdtar writes beside anything with an
@@ -394,6 +394,86 @@ about; where it is, is the app's.
 - **`options: {}` on `uninstall` is not decoration.** A command declared with
   `command()` and no `options` infers its `argv` wide, so `argv.mount` is
   `unknown`; spelling the empty options out is what narrows it.
+
+### Which npm registry an install asks: the environment and an option, and nothing that authenticates (SIG-1005)
+
+`registry.ts`'s `registryFor(name, registry?, env?)` is the one place that decides,
+and `resolvePackage()` is handed the answer rather than reading anything itself.
+
+- **The order is the option, the scope, the general variable, npm's.** The
+  `registry` an install was given (`InstallOptions.registry`); then
+  `npm_config_@scope:registry` for a scoped package; then `npm_config_registry`
+  (or `NPM_CONFIG_REGISTRY`); then `https://registry.npmjs.org`. The option is
+  first and applies to **every** npm package, scoped or not, because a caller who
+  said exactly where has said where. That differs from npm, where a scoped
+  setting outranks `--registry` whatever layer it came from; an app's own code
+  being overruled by a variable in somebody's shell is the worse surprise of the
+  two. (A decision to confirm.) There is no `--registry` flag on the commands,
+  since the ticket asked for the API; the environment is how a person says it.
+- **The variable is read the way npm reads it.** The prefix is matched in either
+  case, an empty value is **unset** (which is npm's rule and this file's rule for
+  every environment variable), and the name after the prefix is lower-cased with
+  an underscore past the first character read as a dash -- so
+  `npm_config_@my_scope:registry` is the setting `@my-scope:registry`. Only the
+  variable goes through that, as in npm; the package's scope is looked up as
+  written, so that variable applies to `@my-scope/x` and **not** to `@my_scope/x`
+  (which cannot be set from the environment at all, which is npm's limit too).
+  A scope is never a prefix of another (`@acme` and `@acme-corp`). When `npm_config_registry` and
+  `NPM_CONFIG_REGISTRY` are both set the lower-case one wins, which is the one
+  npm itself writes. (npm's own reader keeps whichever `Object.entries` yields
+  last; a rule that does not depend on insertion order was preferred, and both
+  spellings being set is a mistake either way.) What launches the app decides what it has, and
+  it was measured rather than assumed: `npm run` (npm 11) exports the general
+  `registry` from a `.npmrc` as `npm_config_registry` but **never a scoped one**
+  (`@npmcli/config` drops any key that starts with `@`), and `pnpm run` (pnpm 12)
+  exports no registry at all. So the scoped variable is one somebody sets on
+  purpose. `@` and `:` are not legal in a POSIX shell variable name, so it is
+  written `env 'npm_config_@acme:registry=https://...' mycli ...` there (a plain
+  `VAR=x cmd` and `export` both fail), or set by the parent process that spawns
+  the app; the `registry` option is the way that needs no shell. That is a real
+  limit and the reason `--registry` is the first follow-up.
+- **A value is https, with no credentials, no query and no fragment, and is
+  never printed.** `http://` is refused for the reason `parseSource()` gives an
+  `http://` URL: the registry says what a tarball hashes to, so one read in the
+  clear verifies nothing. Userinfo is refused by SIG-1004's rule -- credentials
+  do not belong in a URL -- and the message names **where the value came from**
+  (`npm_config_registry`, `the registry option`) and never what it was, because
+  what is wrong with it may be a password and an error is printed, logged and
+  pasted. A path is kept (`https://host/artifactory/api/npm/npm`) and trailing
+  slashes are dropped, since `pnpm` exports the default with one. A bad value is
+  refused when an npm package is installed and **not** for a path or a URL, which
+  no registry is asked about, so a stale variable cannot break `install ./x`.
+- **A scope's variable for another scope is not this install's to read.** Only
+  the setting that applies is looked at, so a broken `npm_config_@other:registry`
+  does not refuse an install of `@acme/x`.
+- **`.npmrc` files and auth tokens are not read. Not done, and not an oversight.**
+  A token is a credential, and where one ends up -- the request header, the
+  record, a message, a redirect to another host -- is the question SIG-1004 asks
+  of a URL; it wants an answer of its own rather than one made up here. So a
+  registry that answers `401` or `403` is told, in the message, that credentials
+  are not read and that a downloaded file can be installed instead, which is
+  the thing that works. Follow-ups: a `--registry` flag on the commands, `.npmrc` (user, project and global, and the
+  `${VAR}` expansion in it), `//host/:_authToken`, and whether the record should
+  remember the registry an upgrade has to go back to -- it does not today: a
+  record keeps the spec and the integrity, and an install reads the environment
+  afresh.
+- **The tarball URL is whatever the packument says.** npm's own
+  `replace-registry-host` rewrites a `registry.npmjs.org` tarball URL to the
+  configured registry's host, for a mirror that returns the upstream addresses
+  unchanged; that is not done, so such a mirror's tarballs are fetched from npm
+  directly. The integrity is the registry's either way. A follow-up.
+- **An accepted registry is printed.** The refused value is never echoed, but an
+  accepted one is named in the messages that need it (a 404, a 401, "could not
+  reach"). Userinfo is refused, so what is left to leak is a token written into
+  the **path**, which is uncommon and which the same rule cannot catch.
+- **`new URL()`'s normalisation is accepted.** `https:host.test`, `https://0x7f.1`
+  and `..` segments are read as the URL parser reads them; https and a host are
+  enforced on the parsed result, which is the claim that matters.
+- **Tests start from no `npm_config_*` at all** (`withoutNpmConfig()` in the
+  helpers): a variable set in a shell, or exported by `npm`, would otherwise be
+  asked by a test that asserts the address of the default registry. The message for a registry that is not npm
+  names it (`The registry https://acme.test/npm has no package called x.`); the
+  default's wording is unchanged.
 
 ### What a spec may say, and the four forms that were read wrongly (SIG-1006)
 

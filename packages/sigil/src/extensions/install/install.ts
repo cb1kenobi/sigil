@@ -26,6 +26,7 @@ import { extractTo } from './extract.js';
 import { withMountLock } from './lock.js';
 import { resolvePackage, unreachable } from './npm.js';
 import { assertComplete, kindOf, readManifest, type Manifest } from './package.js';
+import { registryFor } from './registry.js';
 import { parseSource } from './source.js';
 import {
   assertMount,
@@ -116,7 +117,11 @@ export async function installExtension(
     );
   }
 
-  const resolved = await resolvePackage(parsed.name, parsed.spec);
+  const resolved = await resolvePackage(
+    parsed.name,
+    parsed.spec,
+    registryFor(parsed.name, options.registry)
+  );
 
   // a caller who passed an integrity and gets a package the registry says is
   // something else has been told something worth stopping for
