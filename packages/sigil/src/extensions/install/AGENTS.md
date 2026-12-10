@@ -449,12 +449,24 @@ scripts it will not run are something a caller has to be told; they arrive as
   `SIGTERM` and `SIGHUP`, signals the group with the same one, takes its listeners off
   and, if nothing else listens, sends the signal to itself so that the default happens
   (a host that handles the signal itself keeps handling it); an `exit` listener ends the
-  group for `process.exit()`. The test sends a real `SIGTERM` to a process of its own,
-  running what was built, and asserts both pids are gone and that it died of the signal.
-  A grandchild that left the group (its own `setsid`) is not reached: the install is
-  given up on 10 s after the stop if one holds the pipes, and that message says
-  "was stopped, but something it started did not end" rather than only "was stopped".
-  One that cannot
+  group for `process.exit()`, and the signal **does not take it off** (found in review: a
+  host that handled the signal and then exited left a manager that ignored it running).
+  Two tests run a process of their own, from what was built, with a real `SIGTERM`: one
+  asserts both pids are gone and that it died of the signal, the other that a host with its
+  own listener exits normally and the pids are gone anyway. **Limits, not oversights:**
+  a host's listener registered with `once()` **before** the install has already removed
+  itself when the check is made, so it reads as "nothing else listens" and the signal is
+  re-raised; a listener in a Node worker thread is not run for a signal at all, so a worker
+  that installs has no `^C` forwarding; `SIGQUIT` (`^\\`) and `SIGTSTP` are not forwarded; and
+  `detached` is `setsid()`, so the manager has **no controlling terminal** -- a
+  `git+ssh` dependency that wants a passphrase on `/dev/tty` fails, as it does in
+  `vt/spawn.ts`'s children. Windows, where there is no group, runs `taskkill /T /F` on the
+  child of whatever manager it is (a program as well as a `.cmd`; only the `.cmd` is
+  exercised by a test). A grandchild that left the group (its own `setsid`) is not
+  reached: the install is given up on 10 s after the stop if one holds the pipes, that
+  message says "was stopped, but something it started did not end" rather than only "was
+  stopped", and the group's number is not signalled again after that, since it may be
+  somebody else's by then. One that cannot
   be started says why. The mount is also asked once, unlocked, before the manager runs, so
   a name held by another extension is refused before the minutes, and again under the lock.
   On Windows a `.cmd` is started through a shell, with the path quoted and the
@@ -471,8 +483,11 @@ scripts it will not run are something a caller has to be told; they arrive as
   the state the install would run in and where a `packageManager` field makes a
   corepack shim answer as the version it names. A major of 2 or more is refused with
   the managers that work (npm, pnpm, bun), before anything is installed. A version that
-  cannot be read is let through, and the install says what it says. The question has
-  its own timeout of at most a minute.
+  output it cannot read a version from (exit 0) is let through, and the install says what
+  it says; a `yarn --version` that fails or times out is the install's refusal as it
+  stands, "yarn could not report its version". The question has its own timeout of at
+  most a minute. The version is the first line of stdout and stderr together that starts
+  with one, so a wrapper that prints another number first is read as that number.
 - **A dependency name that is a path is refused before anything is run**, as
   `assertComplete()` did: the names are keys of `dependencies` and become
   directories under `node_modules`.

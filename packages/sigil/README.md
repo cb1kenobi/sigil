@@ -10542,7 +10542,7 @@ to disk. Install scripts are never run.
 
 **Dependencies.** A package whose `dependencies` are not already inside it has
 them installed by a package manager found on `PATH` -- npm, then pnpm, bun,
-yarn -- run in the extension's own directory, for production dependencies only
+Yarn 1 (Yarn 2 and later is refused) -- run in the extension's own directory, for production dependencies only
 and with install scripts off, so each extension keeps a `node_modules` of its
 own. None on `PATH` is an error that names npm. Your `.npmrc` and registry
 settings are the manager's to read. A dependency it installed that declares an install script

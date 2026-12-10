@@ -13,7 +13,7 @@ import { whichSync } from '../../../src/which.js';
 import { writeExecutable } from '../../executable.js';
 import { tempDir } from '../../temp.js';
 import { readRecords, sigilPkg, tgz, type Member } from './helpers.js';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import {
   existsSync,
   mkdirSync,
@@ -22,7 +22,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { delimiter, join } from 'node:path';
+import { basename, delimiter, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -67,6 +67,7 @@ if (env.STUB_PIDS) {
   // a child that holds the pipes, as a build a package manager started would
   if (env.STUB_CHILD) require('node:child_process').spawn(process.execPath, [env.STUB_CHILD], { stdio: ['ignore', 'inherit', 'inherit'] });
 }
+if (env.STUB_IGNORE_TERM) process.on('SIGTERM', () => {});
 if (env.STUB_SAY) process.stderr.write(env.STUB_SAY.replace('<cwd>', process.cwd()) + '\\n');
 if (env.STUB_WAIT) { const until = Date.now() + 30000; while (!existsSync(env.STUB_WAIT) && Date.now() < until) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20); } }
 if (env.STUB_EXIT && env.STUB_EXIT !== '0') process.exit(Number(env.STUB_EXIT));
@@ -162,23 +163,54 @@ function versions(): Run[] {
 /** A child the stub starts: it writes its pid down and stays, holding the pipes it was given. */
 const CHILD = `
 require('node:fs').writeFileSync(require('node:path').join(process.env.STUB_PIDS, 'grandchild'), String(process.pid));
+// a minute and no more: a test that fails must not leave this running for good
+setTimeout(() => process.exit(0), 60000);
 setInterval(() => {}, 1000);
 `;
 
-/** Waits for a process to be gone, which is later than a signal's being sent. */
-async function expectGone(pid: number, what: string): Promise<void> {
-  let alive = true;
+/** The pid a stub wrote down, once it has written all of it. */
+async function pidOf(pids: string, name: string, stop: () => string | undefined): Promise<number> {
+  for (let i = 0; i < 800; i++) {
+    const at = join(pids, name);
+    const text = existsSync(at) ? readFileSync(at, 'utf-8') : '';
 
-  for (let i = 0; i < 200 && alive; i++) {
-    try {
-      process.kill(pid, 0);
-      await new Promise((done) => setTimeout(done, 25));
-    } catch {
-      alive = false;
+    if (/^\d+$/.test(text)) {
+      return Number(text);
     }
+
+    const why = stop();
+
+    if (why !== undefined) {
+      throw new Error(`${name} never wrote its pid: ${why}`);
+    }
+
+    await new Promise((done) => setTimeout(done, 25));
   }
 
-  expect(alive, `${what} (${pid}) is still running`).toBe(false);
+  throw new Error(`${name} never wrote its pid`);
+}
+
+/** Whether a process is there, which a signal of 0 asks without sending anything. */
+function running(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+
+    return true;
+  } catch (error) {
+    // `EPERM` is a process that is there and is somebody else's
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+/** Waits for a process to be gone, which is later than a signal's being sent. */
+async function expectGone(pid: number, what: string): Promise<void> {
+  expect(Number.isInteger(pid) && pid > 1, `${what} has a pid (${pid})`).toBe(true);
+
+  for (let i = 0; i < 200 && running(pid); i++) {
+    await new Promise((done) => setTimeout(done, 25));
+  }
+
+  expect(running(pid), `${what} (${pid}) is still running`).toBe(false);
 }
 
 /** A tarball in the box, holding an extension that depends on `left`. */
@@ -304,8 +336,13 @@ describe('a package whose dependencies are not inside it', () => {
     // asked its version and nothing else: never told to install, and nothing left behind
     expect(runs()).toEqual([]);
     expect(versions()).toHaveLength(3);
-    // in the package's own directory, with what the package carries already gone
+    // in the package's own scratch directory, with what the package carries already gone
     expect(versions().map(({ config }) => config)).toEqual([[], [], []]);
+    expect(versions().map(({ cwd }) => basename(cwd).startsWith('.partial-'))).toEqual([
+      true,
+      true,
+      true,
+    ]);
     expect(readdirSync(dir)).toEqual([]);
   });
 
@@ -501,61 +538,134 @@ describe('a package whose dependencies are not inside it', () => {
     expect(Date.now() - started).toBeLessThan(timeout + 5000);
 
     for (const name of ['manager', 'grandchild']) {
-      await expectGone(Number(readFileSync(join(pids, name), 'utf-8')), name);
+      await expectGone(await pidOf(pids, name, () => undefined), name);
     }
   });
+
+  /**
+   * A process of its own that installs, from what was built, because the signal has to
+   * be real. `before` is the host's own code, run first. The manager ignores `SIGTERM`
+   * when `ignore` is set. Its pids are written down once it and its child are running.
+   */
+  async function hostInstalling(
+    before: string,
+    ignore = false
+  ): Promise<{
+    ended: Promise<{ code: number | null; signal: NodeJS.Signals | null }>;
+    host: ChildProcess;
+    pids: number[];
+  }> {
+    const pids = join(box, 'pids');
+    const child = join(box, 'child.cjs');
+    const script = join(box, 'install.mjs');
+    const built = pathToFileURL(
+      join(import.meta.dirname, '..', '..', '..', 'dist', 'extensions', 'install.mjs')
+    ).href;
+
+    mkdirSync(pids);
+    writeFileSync(child, CHILD);
+    writeFileSync(
+      script,
+      `${before}\nimport { installExtension } from ${JSON.stringify(built)};\nawait installExtension(${JSON.stringify(pack())}, { dir: ${JSON.stringify(dir)} });\n`
+    );
+    onPath(
+      manager('npm', {
+        STUB_CHILD: child,
+        STUB_PIDS: pids,
+        STUB_WAIT: join(box, 'never'),
+        ...(ignore ? { STUB_IGNORE_TERM: '1' } : {}),
+      })
+    );
+
+    const host = spawn(process.execPath, [script], {
+      env: process.env,
+      stdio: ['ignore', 'ignore', 'pipe'],
+    });
+    let said = '';
+    let gone: string | undefined;
+
+    host.stderr?.on('data', (chunk: Buffer) => {
+      said += chunk.toString();
+    });
+
+    const ended = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((done) => {
+      host.once('exit', (code, signal) => {
+        gone = `it exited (${code ?? signal}) ${said.trim().split('\n').at(-1) ?? ''}`;
+        done({ code, signal });
+      });
+    });
+
+    try {
+      return {
+        ended,
+        host,
+        pids: [
+          await pidOf(pids, 'manager', () => gone),
+          await pidOf(pids, 'grandchild', () => gone),
+        ],
+      };
+    } catch (error) {
+      host.kill('SIGKILL');
+
+      throw error;
+    }
+  }
 
   it.skipIf(process.platform === 'win32')(
     'should end the package manager and what it started when the process is stopped, and then stop',
     async () => {
       // the manager is in a group of its own, so a terminal's ^C and a closed terminal's
       // hangup no longer reach it by themselves: a process that is told to stop passes
-      // that on, and then stops as it would have (SIG-1046). Run in a process of its own,
-      // from what was built, because the signal has to be real
-      const pids = join(box, 'pids');
-      const child = join(box, 'child.cjs');
-      const script = join(box, 'install.mjs');
-      const built = pathToFileURL(
-        join(import.meta.dirname, '..', '..', '..', 'dist', 'extensions', 'install.mjs')
-      ).href;
+      // that on, and then stops as it would have (SIG-1046)
+      const { ended, host, pids } = await hostInstalling('');
 
-      mkdirSync(pids);
-      writeFileSync(child, CHILD);
-      writeFileSync(
-        script,
-        `import { installExtension } from ${JSON.stringify(built)};\nawait installExtension(${JSON.stringify(pack())}, { dir: ${JSON.stringify(dir)} });\n`
-      );
-      onPath(
-        manager('npm', {
-          STUB_CHILD: child,
-          STUB_PIDS: pids,
-          STUB_WAIT: join(box, 'never'),
-        })
-      );
+      try {
+        host.kill('SIGTERM');
 
-      const installing = spawn(process.execPath, [script], { env: process.env, stdio: 'ignore' });
-      const ended = new Promise<NodeJS.Signals | null>((done) => {
-        installing.once('exit', (_code, signal) => done(signal));
-      });
+        // the default for the signal, put back after it was passed on
+        expect((await ended).signal).toBe('SIGTERM');
 
-      for (
-        let i = 0;
-        i < 800 && !(existsSync(join(pids, 'manager')) && existsSync(join(pids, 'grandchild')));
-        i++
-      ) {
-        await new Promise((done) => setTimeout(done, 25));
+        await expectGone(pids[0]!, 'manager');
+        await expectGone(pids[1]!, 'grandchild');
+      } finally {
+        host.kill('SIGKILL');
+
+        for (const pid of pids) {
+          if (running(pid)) {
+            process.kill(pid, 'SIGKILL');
+          }
+        }
       }
+    },
+    60_000
+  );
 
-      const pidOf = (name: string): number => Number(readFileSync(join(pids, name), 'utf-8'));
-      const alive = [pidOf('manager'), pidOf('grandchild')];
+  it.skipIf(process.platform === 'win32')(
+    'should leave a process that handles the signal itself to stop, and still end the manager when it does',
+    async () => {
+      // a host with its own listener is not killed by the install's: it cleans up and exits
+      // when it chooses, and the manager -- which ignores the one signal it was sent -- is
+      // ended by the `exit` listener, which the signal must not have taken off (found in review)
+      const { ended, host, pids } = await hostInstalling(
+        "process.on('SIGTERM', () => setTimeout(() => process.exit(0), 300));",
+        true
+      );
 
-      installing.kill('SIGTERM');
+      try {
+        host.kill('SIGTERM');
 
-      // the default for the signal, put back after it was passed on
-      expect(await ended).toBe('SIGTERM');
+        expect(await ended).toEqual({ code: 0, signal: null });
 
-      for (const [i, pid] of alive.entries()) {
-        await expectGone(pid, ['manager', 'grandchild'][i]!);
+        await expectGone(pids[0]!, 'manager');
+        await expectGone(pids[1]!, 'grandchild');
+      } finally {
+        host.kill('SIGKILL');
+
+        for (const pid of pids) {
+          if (running(pid)) {
+            process.kill(pid, 'SIGKILL');
+          }
+        }
       }
     },
     60_000
@@ -839,6 +949,7 @@ describe('the real bun', () => {
         {
           cwd: app,
           encoding: 'utf-8',
+          timeout: 50_000,
           env: {
             ...process.env,
             BUN_INSTALL_CACHE_DIR: join(box, 'bun-cache'),

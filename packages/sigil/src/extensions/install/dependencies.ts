@@ -325,7 +325,9 @@ async function run(
       const handlers = signals.map((signal) => {
         const handler = (): void => {
           end(signal);
-          release();
+          // the signal listeners only: `exiting` stays until the manager has closed, since a
+          // host that handles the signal and then calls `process.exit()` is the case it is for
+          releaseSignals();
 
           if (process.listenerCount(signal) === 0) {
             process.kill(process.pid, signal);
@@ -334,11 +336,13 @@ async function run(
 
         return [signal, handler] as const;
       });
-      const release = (): void => {
+      const releaseSignals = (): void => {
         for (const [signal, handler] of handlers) {
           process.off(signal, handler);
         }
-
+      };
+      const release = (): void => {
+        releaseSignals();
         process.off('exit', exiting);
       };
 
@@ -356,18 +360,26 @@ async function run(
           printed
         );
       let stopped = false;
+      // after this the group's number is no longer ours to signal: nothing waits on it, and
+      // a number that is free can be somebody else's
+      let gaveUp = false;
       let escalate: NodeJS.Timeout | undefined;
       let giveUp: NodeJS.Timeout | undefined;
       const timer = setTimeout(() => {
         stopped = true;
-        // through a shell the child is `cmd.exe` and the manager is its child, which
-        // a kill of the first leaves running: Windows ends the tree
-        // by its full path, since a bare name is looked for in the working directory and
-        // `PATH`; and only then is the `cmd.exe` itself killed, because taskkill finds the
-        // tree through it
-        if (shell && child.pid !== undefined) {
+        // on Windows the tree is ended with `taskkill`, since there is no group: through a
+        // shell the child is `cmd.exe` and the manager is its child, which a kill of the
+        // first leaves running, and a manager that is a program of its own has children
+        // too. It is run by its full path, since a bare name is looked for in the working
+        // directory and `PATH`; and only then is the child itself killed, because taskkill
+        // finds the tree through it
+        if (process.platform === 'win32' && child.pid !== undefined) {
           spawn(
-            join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe'),
+            join(
+              process.env.SystemRoot ?? process.env.SYSTEMROOT ?? 'C:\\Windows',
+              'System32',
+              'taskkill.exe'
+            ),
             ['/pid', String(child.pid), '/T', '/F'],
             { stdio: 'ignore', windowsHide: true }
           )
@@ -384,6 +396,7 @@ async function run(
         escalate = setTimeout(() => end('SIGKILL'), 5000);
         escalate.unref();
         giveUp = setTimeout(() => {
+          gaveUp = true;
           child.stdout?.destroy();
           child.stderr?.destroy();
           release();
@@ -416,7 +429,7 @@ async function run(
         if (stopped) {
           // whatever in the group ignored the first signal, which is no longer anything
           // to wait for: the manager has gone, and so has the pipe
-          if (grouped) {
+          if (grouped && !gaveUp) {
             end('SIGKILL');
           }
 
@@ -634,7 +647,10 @@ export function installScripts(dir: string): string[] {
 
       if (entry.name === '.pnpm' || entry.name === '.bun') {
         for (const store of safeList(at)) {
-          walk(join(at, store, 'node_modules'), depth + 1);
+          // a link in a store is not followed, here as everywhere in this scan
+          if (isRealDirectory(join(at, store))) {
+            walk(join(at, store, 'node_modules'), depth + 1);
+          }
         }
       } else if (entry.name.startsWith('@')) {
         for (const child of safeList(at)) {
