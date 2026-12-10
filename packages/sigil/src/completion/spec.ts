@@ -44,8 +44,11 @@
  * script and would let a broken one take the script with it. So a mounted sigil
  * extension is listed by name and description, both of which are known from the
  * declaration and the manifest -- and are still written into the script, which is
- * regenerated after one is installed or removed -- and nothing under it is read. A node or executable
- * extension has no module to import and is walked like any other command.
+ * regenerated after one is installed or removed -- and nothing under it is read.
+ * What is under it is the app's to say at the tab (SIG-1026): the entry is marked
+ * `extension`, and the script asks the app for every word at it and below it.
+ * A node or executable extension has no module to import and is walked like any
+ * other command; it has no schema to read, so it offers nothing below its name.
  */
 
 import { loadCommand } from '../parser/command/load-command.js';
@@ -113,6 +116,16 @@ export interface CompletionCommand {
    * them.
    */
   readonly argValues: readonly string[];
+  /**
+   * Whether this is a mounted sigil extension, which the script asks the app about
+   * at the tab for every word at it and below it (SIG-1026).
+   *
+   * Absent for every other command, so a spec with no extension in it is what it
+   * was. The entry is a leaf in the spec -- nothing under it is read here, for the
+   * reason the module comment gives -- and `options` are the host's own, which
+   * still resolve inside it.
+   */
+  readonly extension?: true;
   /**
    * Every option reachable here: its own first, then each ancestor's outward.
    *
@@ -266,13 +279,15 @@ function argValuesOf(cmd: InternalCommand, fallback?: InternalCommand): string[]
 
 /**
  * Whether the script has anything to ask the app, which is whether any slot has a
- * `complete` source.
+ * `complete` source or a mounted sigil extension is in the tree.
  *
  * @param spec - What to complete.
  * @returns Whether a tab can run the program.
  */
 export function asksApp(spec: CompletionSpec): boolean {
-  return spec.commands.some((cmd) => cmd.argLive || cmd.options.some((opt) => opt.live));
+  return spec.commands.some(
+    (cmd) => cmd.argLive || cmd.extension === true || cmd.options.some((opt) => opt.live)
+  );
 }
 
 /**
@@ -291,7 +306,7 @@ function argLiveOf(cmd: InternalCommand, fallback?: InternalCommand): boolean {
  * Reads a whole command tree into the data a script is printed from.
  *
  * Every module is imported, for the reason the module comment gives, except a
- * mounted sigil extension's. The root
+ * mounted sigil extension's, which the script asks the app about at the tab. The root
  * is read as it was handed over: it is the schema's own command, which `parse()`
  * built and whose own level a `commands: './dir'` declaration has already
  * expanded, so there is nothing left for it to wait for.
@@ -407,7 +422,8 @@ export async function completionSpec(target: CompletionTarget): Promise<Completi
       // manifest's, and what it declares is not read, so a broken one cannot break
       // the script. The name and description are still written into it, so it is
       // regenerated after one is installed or removed. Its own options are not
-      // offered, since they are among what is not read
+      // offered, since they are among what is not read: the script asks the app
+      // for everything at and below it, which is what `extension` says
       if (child[Internal].extension?.kind === 'sigil') {
         subcommands.push({
           desc: oneLine(child.desc),
@@ -418,6 +434,7 @@ export async function completionSpec(target: CompletionTarget): Promise<Completi
         commands.push({
           argLive: false,
           argValues: [],
+          extension: true,
           options: optionsOf(chain),
           path: [...path, segment],
           subcommands: [],

@@ -26,8 +26,12 @@ import { createHash } from 'node:crypto';
  * - `follow` follows it, and refuses an answer that ended somewhere that is not
  *   https. For an origin that redirects as a matter of course -- a GitHub
  *   release URL always does.
+ * - `manual` hands the redirect back, status and `Location` and all, for a
+ *   caller that has to decide what to send to the next address: a credential
+ *   must not follow a redirect to another origin, and what `follow` does with
+ *   one is the runtime's rule and not this module's.
  */
-export type RedirectPolicy = 'error' | 'follow';
+export type RedirectPolicy = 'error' | 'follow' | 'manual';
 
 /** What {@link timedFetch} is told. */
 export interface TimedFetchOptions {

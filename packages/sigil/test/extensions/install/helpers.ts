@@ -1,4 +1,3 @@
-import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -173,23 +172,5 @@ export function withoutNpmConfig(): void {
     if (/^npm_config_/i.test(key)) {
       vi.stubEnv(key, undefined);
     }
-  }
-}
-
-/**
- * Writes a script the test is about to run, without this process ever holding the file
- * open for writing: `packages/cli/test/executable.ts`'s `writeExecutable()`, which is
- * why (SIG-482, `ETXTBSY` on Linux), and which is not imported because it is another
- * package's test helper and is imported there with a `.ts` extension this package's
- * tsconfig refuses. The mode is set by the shell for the same reason.
- */
-export function writeStub(path: string, contents: string): void {
-  const wrote = spawnSync('/bin/sh', ['-c', 'cat > "$1" && chmod 755 "$1"', 'sh', path], {
-    encoding: 'utf-8',
-    input: contents,
-  });
-
-  if (wrote.status !== 0) {
-    throw new Error(`Could not write ${path}: ${wrote.stderr}`);
   }
 }

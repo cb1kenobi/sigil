@@ -6,11 +6,12 @@ import {
 } from '../../src/parser/command/import-module.js';
 import { runCommand } from '../../src/testing/command.js';
 import type { Schema } from '../../src/types.js';
-import { isCLIError } from '../../src/util/cli-error.js';
+import { CLIError, isCLIError } from '../../src/util/cli-error.js';
+import { escapeControls } from '../../src/util/escape-controls.js';
 import { tempDir } from '../temp.js';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -338,6 +339,55 @@ describe('importModule in a single executable', () => {
     expect((thrown as Error).message).toMatch(/top-level `await`/u);
     expect((thrown as Error).message).toMatch(/packaged binary cannot load/u);
     expect(((thrown as Error).cause as { code?: string }).code).toBe('ERR_REQUIRE_ASYNC_MODULE');
+  });
+
+  it('should tell a routed module with a top-level await as a report, not as a crash (SIG-1037)', async () => {
+    const dir = tempDir('sigil-import-module-sea-');
+    const file = join(dir, 'commands', 'awaits.mjs');
+    write(
+      file,
+      "await Promise.resolve();\nexport default { run() { process.stdout.write('ran\\n'); } };\n"
+    );
+    asSea(true);
+
+    const ran = await runCommand({
+      argv: ['awaits'],
+      schema: { commands: join(dir, 'commands'), name: 'demo' },
+    });
+
+    expect(ran.code).toBe(1);
+    // the path as the report spells it, which is the URL's round trip
+    expect(ran.err).toContain(escapeControls(fileURLToPath(pathToFileURL(file))));
+    expect(ran.err).toMatch(/top-level `await`/u);
+    expect(ran.err).not.toContain('Failed to load command module');
+    // a report is one line and not a stack
+    expect(ran.err).not.toMatch(/^\s+at /mu);
+  });
+
+  it('should still wrap a CLIError a routed module threw while it evaluated, whatever it says', async () => {
+    const dir = tempDir('sigil-import-module-sea-');
+    const file = join(dir, 'commands', 'throws.mjs');
+    // the module exists, and what evaluating it throws is a `CLIError` that says the same
+    // words as the real one with Node's own code on it: a module's own report is a
+    // crash in that module, which is what the wrap says
+    write(file, 'export default {};\n');
+    asSea(true, {
+      'node:module': {
+        createRequire: () => () => {
+          throw new CLIError('a packaged binary cannot load a module that has a top-level await', {
+            code: 'ERR_REQUIRE_ASYNC_MODULE',
+          });
+        },
+      },
+    });
+
+    const ran = await runCommand({
+      argv: ['throws'],
+      schema: { commands: join(dir, 'commands'), name: 'demo' },
+    });
+
+    expect(ran.code).toBe(1);
+    expect(ran.err).toContain('Failed to load command module');
   });
 
   it('should let any other failure through as it was', async () => {
