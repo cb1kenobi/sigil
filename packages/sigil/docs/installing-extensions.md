@@ -93,7 +93,7 @@ address and the ref you typed.
   to commit the files the extension runs (for a sigil extension, the built
   `dist/extension.mjs` its `package.json` names, and the `dist/chunks/` beside it),
   or it is refused, saying so; the entry is what is checked, so a chunk left out of
-  the commit fails when the extension is loaded. A project that ignores `dist/`, as `sigil new` writes
+  the commit fails when it is first imported. A project that ignores `dist/`, as `sigil new` writes
   it to, has to stop doing so for a repository meant to be installed this way, or
   publish to npm instead. Its `dependencies` are installed as for any package
   ([Dependencies](#dependencies)).

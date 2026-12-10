@@ -402,7 +402,7 @@ CommonJS, since a mountable extension is an ES module. `sigil package` ignores t
 `extensions install github:you/my-cli` and `git+https://` install the repository **as
 committed**: nothing is built or run, so `dist/extension.mjs` and the `dist/chunks/`
 beside it have to be in it. A repository without the entry is refused with a sentence
-that says so; a chunk left out is not looked for, and fails when the extension loads. If the extension is meant to be installed from git, commit `dist/` --
+that says so; a chunk left out is not looked for, and fails when it is first imported. If the extension is meant to be installed from git, commit `dist/` --
 the `.gitignore` that `sigil new` writes lists it, so take that line out and rebuild
 before each tag -- or publish it to npm and install it from there. See
 [installing extensions](./installing-extensions.md#installing-from-git).

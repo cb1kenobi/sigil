@@ -686,11 +686,17 @@ fetched. `git.ts` is the fetch, `source.ts` the reading.
   not put back** -- `api.github.com`, then elsewhere, then `api.github.com` again
   is an unauthenticated request, so a host that is not GitHub cannot steer an
   authenticated one. Six requests (five redirects) and then an error, under one
-  deadline for the chain and not one per hop. A failure is said of the address that
-  failed, redacted as any URL is, and its message has the token replaced and **no
-  `cause`**: what an engine says about a request is its own text, and `unreachable()`
-  prints it. The messages below follow the request that was **answered**, so a 401
-  from the signed address a redirect led to is not blamed on the token. Every message that
+  deadline for the chain (on `performance.now()`) and not one per hop. A failure is said of the address that
+  failed, redacted as any URL is, with a reason from a closed vocabulary -- the
+  error's `code` (`ENOTFOUND`), a timeout, or only that it failed -- and **no
+  `cause`**, with or without a token: what an engine says about a request is its
+  own text, and it quoted a header, a signed query and a path in spellings no
+  replacement of one address finds, which is why `githubRequest()` does not use
+  `unreachable()` as the npm and URL downloads do. The messages below follow the
+  request that was **answered**: an answer from the address a redirect led to is
+  `GitHub answered <status> for <repo>` and nothing more, since a CDN's 404 says
+  nothing about the repository and its 401 nothing about the token. An empty
+  `Location` is a redirect to the same address, as it is to `fetch`. Every message that
   can follow a token names the variable (`the token in GITHUB_TOKEN`): 401 is "not
   accepted", 404 "private and the token cannot read it", 403 and 429 either the
   token's reach or its rate limit. Without a token the 404 and the rate limit say to
@@ -800,9 +806,9 @@ fetched. `git.ts` is the fetch, `source.ts` the reading.
 - **The size limit is held while `git archive` writes (SIG-1047).** The archive is
   read from `git`'s standard output and not from a file: `execFile()` counts the
   bytes as they arrive (`encoding: 'buffer'`, `maxBuffer` the limit) and kills the
-  child at the first byte over, so a repository of any size costs at most about twice
-  `limit` bytes of memory (the chunks, and the buffer they are joined into) and the
-  time to write them. It used to be `--output=<file>` and a
+  child at the first byte over, so a repository of any size costs a small multiple of
+  `limit` bytes of memory (the chunks, the buffer they are joined into, and the same
+  for standard error) and the time to write them. It used to be `--output=<file>` and a
   `statSync()` afterwards, which is a disk as large as the tree and 180 seconds
   of waiting for a repository that would be refused. The limit is
   `DOWNLOAD_MAX`, exactly as for a download -- a tree of that many bytes is taken and one more is
@@ -837,6 +843,12 @@ fetched. `git.ts` is the fetch, `source.ts` the reading.
   `git` prints is scrubbed too: it quotes the address, and for a `file:` URL it
   quotes the _path_, so the query is taken out of its output as text rather than
   by matching the address, which a test found leaking before this was written.
+  It is taken out in the spelling git decodes it to as well, **every address in
+  the output is redacted** (git prints where a redirect ended, and that is not
+  what was typed), a line is cut at 500 characters, and a `GITHUB_TOKEN` or
+  `GH_TOKEN` value a credential helper repeats is replaced (SIG-1047). **Not
+  done:** `dependencies.ts` republishes a package manager's output the same way
+  and does not take a token out of it; that is its own change.
 - **A repository that needs a build is refused, with a sentence that says why.**
   A clone is unbuilt source, nothing in it is run, and there is no build step: a
   package whose manifest names `./dist/extension.mjs` that the repository does not

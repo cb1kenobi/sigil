@@ -471,6 +471,60 @@ describe('installExtension() from GitHub', () => {
       expect(String(error.stack)).not.toContain(TOKEN);
     });
 
+    it.each([
+      ['with a token', TOKEN],
+      ['with none', undefined],
+    ])(
+      'should keep what an engine wrote about a redirect out of the message and the cause, %s',
+      async (_name, token) => {
+        vi.stubEnv('GITHUB_TOKEN', token);
+        vi.stubGlobal('fetch', async () => {
+          throw new TypeError('fetch failed', {
+            cause: Object.assign(
+              new Error('read failed for /file?sig=SIGNED by alice:hunter2@objects.example'),
+              {
+                code: 'ECONNRESET',
+                input: 'https://[bad/?sig=SIGNED',
+              }
+            ),
+          });
+        });
+
+        const error = (await installExtension('github:acme/ext', { dir }).catch(
+          (e: Error) => e
+        )) as Error;
+
+        expect(error.message).toBe(
+          'Could not reach https://api.github.com/repos/acme/ext/commits/HEAD (ECONNRESET). Installing from GitHub needs the network.'
+        );
+        expect(error.cause).toBeUndefined();
+      }
+    );
+
+    it('should say a redirect with an empty Location is a redirect to the same address, and stop it', async () => {
+      vi.stubEnv('GITHUB_TOKEN', TOKEN);
+      routes.set('https://api.github.com/repos/acme/ext/commits/HEAD', () =>
+        answer('', { headers: { location: '' }, status: 302 })
+      );
+
+      await expect(installExtension('github:acme/ext', { dir })).rejects.toThrow(
+        /more than 5 times/
+      );
+    });
+
+    it('should not read an answer from a redirect target as one about the repository', async () => {
+      repository('HEAD', SHA);
+      vi.stubEnv('GITHUB_TOKEN', TOKEN);
+      routes.set(`https://api.github.com/repos/acme/ext/tarball/${SHA}`, () =>
+        answer('', { headers: { location: 'https://objects.example/signed' }, status: 302 })
+      );
+      routes.set('https://objects.example/signed', () => answer('gone', { status: 404 }));
+
+      await expect(installExtension('github:acme/ext', { dir })).rejects.toThrow(
+        /^GitHub answered 404 for github:acme\/ext\.$/
+      );
+    });
+
     it('should say which address was unreachable, without its query', async () => {
       repository('HEAD', SHA);
       vi.stubEnv('GITHUB_TOKEN', TOKEN);
@@ -678,6 +732,38 @@ describe.skipIf(whichSync('git') === undefined)('installExtension() through git'
     expect(message).not.toContain('hunter2');
   });
 
+  it('should not print a query git decoded, which is not the spelling it was typed in', async () => {
+    const missing = `git+${pathToFileURL(join(box, 'nothing-here')).href}?sig=alpha%2Fbeta`;
+    const error = (await installExtension(missing, { dir }).catch((e: Error) => e)) as Error;
+
+    expect(error.message).toMatch(/^git fetch failed/);
+    expect(error.message).not.toContain('alpha');
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'should not print an address git was sent to, or a token a helper repeats',
+    async () => {
+      const bin = join(box, 'bin');
+      const real = whichSync('git')!;
+
+      mkdirSync(bin);
+      writeStub(
+        join(bin, 'git'),
+        `#!/bin/sh\nfor a in "$@"; do\n  if [ "$a" = fetch ]; then\n    echo "redirect: https://objects.example/download?sig=SIGNED" >&2\n    echo "credential rejected: $GITHUB_TOKEN" >&2\n    exit 128\n  fi\ndone\nexec '${real}' "$@"\n`
+      );
+      vi.stubEnv('PATH', `${bin}${delimiter}${process.env.PATH ?? ''}`);
+      vi.stubEnv('GITHUB_TOKEN', 'ghp_FAKE_helper_token_0123456789');
+
+      const { address } = repo('redirected', built('ext', '1.0.0'));
+      const error = (await installExtension(address, { dir }).catch((e: Error) => e)) as Error;
+
+      expect(error.message).toMatch(/^git fetch failed/);
+      expect(error.message).toContain('https://objects.example/download?…');
+      expect(error.message).not.toContain('SIGNED');
+      expect(error.message).not.toContain('ghp_FAKE');
+    }
+  );
+
   it('should refuse a repository that commits no built output, saying so', async () => {
     const { address } = repo('unbuilt', {
       'package.json': JSON.stringify({ name: 'ext', sigil: { extension: './dist/extension.mjs' } }),
@@ -874,9 +960,12 @@ describe.skipIf(whichSync('git') === undefined)('installExtension() through git'
 
         const { address } = repo('noisy', built('ext', '1.0.0'));
 
-        await expect(fetchGit(sourceOf(address), dir, 1024 * 1024)).rejects.not.toThrow(
-          /larger than/
-        );
+        const error = (await fetchGit(sourceOf(address), dir, 1024 * 1024).catch(
+          (e: Error) => e
+        )) as Error;
+
+        expect(error.message).toMatch(/^git archive failed for .*noise/);
+        expect(error.message).not.toMatch(/larger than/);
       },
       30_000
     );
@@ -1108,6 +1197,8 @@ describe('the extensions command, for a git source', () => {
       a: '0123456789abcdef0123456789abcdef01234567',
       c: 'fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210',
       d: 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef',
+      // not a commit as sigil writes one, so it is shown as it is
+      e: 'cafebabecafebabecafebabecafebabecafebabe.1',
     };
 
     for (const [mount, version] of Object.entries(commits)) {
@@ -1136,6 +1227,7 @@ describe('the extensions command, for a git source', () => {
     expect(table).not.toContain(commits.c.slice(0, 13));
     // not a git record, so what it says is what it is
     expect(table).toContain(commits.d);
+    expect(table).toContain(commits.e);
 
     const json = JSON.parse((await run('list', '--json')).out) as {
       extensions: { mount: string; version: string }[];

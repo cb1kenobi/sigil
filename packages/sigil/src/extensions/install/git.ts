@@ -10,8 +10,7 @@
 import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import { which } from '../../which.js';
-import { DOWNLOAD_MAX, readBody, redactUrl, timedFetch } from './download.js';
-import { unreachable } from './npm.js';
+import { DOWNLOAD_MAX, readBody, redactGitUrl, redactUrl, timedFetch } from './download.js';
 import type { ParsedSource } from './source.js';
 import { PARTIAL_PREFIX } from './store.js';
 import { execFile } from 'node:child_process';
@@ -171,15 +170,29 @@ async function githubRequest(
   url: string,
   accept: string,
   token: Token | undefined
-): Promise<{ readonly response: Response; readonly sent: Token | undefined }> {
+): Promise<{
+  /** The address that answered, as far as it is known. */
+  readonly at: string;
+  readonly response: Response;
+  readonly sent: Token | undefined;
+}> {
   let at = url;
   let carried = token;
-  // one deadline for the chain, as `follow` has one signal for it
-  const deadline = Date.now() + GITHUB_TIMEOUT;
+  // one deadline for the chain, as `follow` has one signal for it, on a clock
+  // that does not move when the machine's does
+  const started = performance.now();
 
   for (let hop = 0; hop <= MAX_HOPS; hop++) {
     if (new URL(at).origin !== TOKEN_ORIGIN) {
       carried = undefined;
+    }
+
+    const left = GITHUB_TIMEOUT - (performance.now() - started);
+
+    if (left <= 0) {
+      throw new CLIError(
+        `GitHub took too long to answer ${escapeControls(redactUrl(url))}: it redirected until its time was up.`
+      );
     }
 
     let response: Response;
@@ -193,16 +206,22 @@ async function githubRequest(
           'x-github-api-version': '2022-11-28',
         },
         redirect: token === undefined ? 'follow' : 'manual',
-        timeout: Math.max(1, deadline - Date.now()),
+        timeout: Math.max(1, Math.floor(left)),
       });
     } catch (error) {
-      throw unreached(at, error, token);
+      throw unreached(at, error);
     }
 
     const location = response.headers?.get('location');
 
-    if (token === undefined || !REDIRECTS.has(response.status) || !location) {
-      return { response, sent: carried };
+    // an empty `Location` is a reference to the same address, as it is to `fetch`
+    if (token === undefined || !REDIRECTS.has(response.status) || location == null) {
+      // with no token `fetch` followed them, and says where it ended
+      return {
+        at: token === undefined && response.url ? response.url : at,
+        response,
+        sent: carried,
+      };
     }
 
     void response.body?.cancel().catch(() => undefined);
@@ -212,7 +231,7 @@ async function githubRequest(
     } catch {
       // not echoed: it is whatever the server sent, and may hold a query
       throw new CLIError(
-        `GitHub answered ${escapeControls(redactUrl(url))} with a redirect to something that is not an address.`
+        `GitHub answered ${escapeControls(redactUrl(at))} with a redirect to something that is not an address.`
       );
     }
   }
@@ -223,16 +242,36 @@ async function githubRequest(
 }
 
 /**
- * `unreachable()`, with the token taken out and no `cause` to carry it.
+ * What a failed GitHub request says: the address that failed, redacted, and a
+ * reason from a short closed vocabulary.
  *
- * What an engine says about a failed request is its own text, and nothing says it
- * will never quote a header: the message has the token replaced and the original
- * error is not kept, since a `cause` is printed by anything that prints an error.
+ * Not `unreachable()`, which prints an engine's own words and keeps its error as
+ * the `cause`. For a request that may carry a token, and that follows redirects to
+ * addresses a server chose, what an engine writes about a failure can quote a
+ * header, a signed query, or a path, in a spelling no replacement of the one
+ * address would find -- and a `cause` is printed by anything that prints an error.
+ * So the reason is the error's `code` when it has one (`ENOTFOUND`,
+ * `ECONNREFUSED`, `CERT_HAS_EXPIRED`), a timeout when it was one, and otherwise
+ * nothing more than that it failed. A `CLIError`, which this module and
+ * `timedFetch()` wrote, passes through.
  */
-function unreached(url: string, error: unknown, token: Token | undefined): CLIError {
-  const said = unreachable(url, error);
+function unreached(url: string, error: unknown): CLIError {
+  if (error instanceof CLIError) {
+    return error;
+  }
 
-  return token === undefined ? said : new CLIError(said.message.split(token.value).join('…'));
+  const code =
+    (error as { cause?: { code?: unknown } }).cause?.code ?? (error as { code?: unknown }).code;
+  const timedOut = (error as { name?: unknown }).name === 'TimeoutError';
+  const reason = timedOut
+    ? 'it took too long'
+    : typeof code === 'string' && /^[A-Z0-9_]{1,64}$/.test(code)
+      ? code
+      : 'the request failed';
+
+  return new CLIError(
+    `Could not reach ${escapeControls(redactUrl(url))} (${reason}). Installing from GitHub needs the network.`
+  );
 }
 
 /** One GitHub request, and what each way it can fail means for the person who typed the source. */
@@ -243,13 +282,13 @@ async function githubGet(
   token: Token | undefined
 ): Promise<Buffer> {
   // not caught here: `githubRequest()` says which address failed
-  const { response, sent } = await githubRequest(url, accept, token);
+  const { at, response, sent } = await githubRequest(url, accept, token);
 
   if (response.ok) {
     try {
-      return await readBody(response, DOWNLOAD_MAX, url);
+      return await readBody(response, DOWNLOAD_MAX, redactUrl(at));
     } catch (error) {
-      throw unreached(response.url || url, error, token);
+      throw unreached(at, error);
     }
   }
 
@@ -262,7 +301,11 @@ async function githubGet(
   // redirect led to is not the token's
   const withToken = sent ? ` with the token in ${sent.name}` : '';
 
-  switch (response.status) {
+  // an answer from the address a redirect led to says nothing about the
+  // repository, or about the API's limit: it is that address's own
+  const fromApi = new URL(at).origin === TOKEN_ORIGIN;
+
+  switch (fromApi ? response.status : 0) {
     case 401:
       if (sent === undefined) {
         throw new CLIError(`GitHub answered 401 for ${escapeControls(shown)}.`);
@@ -333,8 +376,9 @@ async function githubGet(
  *
  * The archive is read **from `git`'s standard output as it is written**, with the
  * limit on how much of it is kept: the child is stopped the moment it has written
- * one byte more than `limit`, so a repository of any size costs about twice `limit` bytes of
- * memory at the most (the chunks, and the buffer they are joined into) and the time to write them, and not a file of whatever size its tree is.
+ * one byte more than `limit`, so a repository of any size costs a small multiple of `limit`
+ * bytes of memory (the chunks, and the buffer they are joined into) and the time to
+ * write them, and not a file of whatever size its tree is.
  *
  * @param source - The address, and a ref when one was typed.
  * @param root - A directory to make a scratch directory in, which is removed.
@@ -485,6 +529,15 @@ function batchSsh(command: string): string {
     : command;
 }
 
+/** `decodeURIComponent()`, or the text as it was when it is not valid. */
+function safeDecode(text: string): string {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+}
+
 /**
  * Runs one `git` command, with no shell, and says what failed in a `CLIError`.
  *
@@ -512,10 +565,25 @@ function runGit(
   // what git says quotes the address it was given, and not always as it was
   // given: a `file:` URL comes back as a path. So the query is taken out of
   // whatever git printed as well as the address being put back as it is shown
+  const decoded = query.length > 1 ? safeDecode(query) : '';
+  const tokens = TOKEN_VARIABLES.map((name) => env[name]?.trim()).filter(Boolean) as string[];
   const scrub = (text: string): string => {
-    const shown = text.split(source.url).join(source.shown);
+    let shown = text.split(source.url).join(source.shown);
 
-    return query.length > 1 ? shown.split(query).join('?…') : shown;
+    for (const spelling of [query, decoded]) {
+      shown = spelling.length > 1 ? shown.split(spelling).join('?…') : shown;
+    }
+
+    // git also prints addresses it was **sent** to -- where a redirect ended --
+    // and those are not the one that was typed
+    shown = shown.replace(/\b(?:https?|ssh|git|ftp)s?:\/\/\S+/gi, (url) => redactGitUrl(url));
+
+    // a credential helper that fails may say what it was given
+    for (const token of tokens) {
+      shown = shown.split(token).join('…');
+    }
+
+    return shown;
   };
 
   return new Promise((resolve, reject) => {
@@ -561,7 +629,7 @@ function runGit(
             .map((line) => line.trim())
             .filter(Boolean)
             .slice(-6)
-            .map((line) => escapeControls(line))
+            .map((line) => escapeControls(line.length > 500 ? `${line.slice(0, 500)}…` : line))
             .join(' | ');
           // a `git.cmd` shim, which Windows refuses to run without a shell, can
           // arrive here as well as be thrown
