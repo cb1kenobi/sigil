@@ -122,10 +122,43 @@ symbolic link, a hard link, a device or a pipe, an absolute path, a `..`, a
 backslash, a `:` in a name, a control character, and a name Windows will not
 write (`con`, `nul`, a trailing dot). Install scripts are never run.
 
-A package whose `dependencies` are not already inside it is refused, with a
-message that says so: version 1 installs only what needs no install step.
+## Dependencies
+
+A package whose `dependencies` are not already inside it has them installed.
 `sigil build` bundles an app's dependencies in, which is why a built extension
-has none.
+has none and installs nothing; an ordinary npm package with a `bin` has some.
+
+The installer finds a package manager on `PATH` -- npm first, because it ships
+with Node, then pnpm, bun and yarn -- and runs it in the extension's own
+directory, asking for production dependencies only, with install scripts off and
+no lockfile written. Every extension keeps its own `node_modules`, so two
+extensions that need different versions of one package never meet. With none on
+`PATH` the install stops and says to install npm. If the manager fails, you see
+what it printed, and nothing is installed.
+
+Your `.npmrc` is the manager's to read, so a private registry or a token you
+already use for `npm install` works for an extension's dependencies. (The
+extension **itself**, installed by name, is fetched by sigil directly, which reads
+no `.npmrc`.)
+
+**Install scripts are never run.** A dependency that needs one -- a native
+addon, say -- is installed unbuilt, and the command prints a warning on stderr
+naming (up to eight of) the packages it installed that declare a `preinstall`, `install` or `postinstall`
+script or a `binding.gyp`:
+
+```
+warning: install scripts are never run, and this dependency declares one: sharp@0.33.5. The extension may not load.
+```
+
+The warning is a warning because a package often lists a script for a part the
+extension never loads. If it does not load, the extension has to bundle that
+dependency, or avoid it.
+
+A `.npmrc`, `.pnpmfile.cjs`, `.pnpmfile.mjs`, `.yarnrc`, `.yarnrc.yml`, `bunfig.toml` or
+`pnpm-workspace.yaml` inside the package is removed before the manager runs: it is the publisher's configuration,
+not yours. A link to a directory outside the package, in `node_modules` -- `file:../x`, or a
+workspace -- is refused, since the installed copy is moved and the link would not
+follow it.
 
 ## Where it goes
 

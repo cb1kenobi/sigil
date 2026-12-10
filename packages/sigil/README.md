@@ -10524,9 +10524,17 @@ the archive is read.
 **The archive.** It is read by a tar reader of the package's own, which refuses a
 symbolic link, a hard link, a device, an absolute path, a `..`, a backslash, a
 `:` in a name and a name Windows will not write, **before** anything is written
-to disk. Install scripts are never run, and a package whose `dependencies` are
-not already inside it is refused: bundle them in (`sigil build` does) or ship
-them in its `node_modules`.
+to disk. Install scripts are never run.
+
+**Dependencies.** A package whose `dependencies` are not already inside it has
+them installed by a package manager found on `PATH` -- npm, then pnpm, bun,
+yarn -- run in the extension's own directory, for production dependencies only
+and with install scripts off, so each extension keeps a `node_modules` of its
+own. None on `PATH` is an error that names npm. Your `.npmrc` and registry
+settings are the manager's to read. A dependency it installed that declares an install script
+or a `binding.gyp` is named in `warnings` on what `installExtension()` returns,
+because it was not built and the extension may not load. A built extension
+(`sigil build`) has no dependencies and runs nothing.
 
 **On disk**, under `dir`: `<mount>/extension.json` is the record and
 `<mount>/<version>/` is one complete install. There is no shared index, so two

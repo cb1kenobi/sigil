@@ -12,6 +12,7 @@ import { expand, isInside } from '../../paths.js';
 import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import type { ExtensionRecord, ExtensionSource } from '../record.js';
+import { installDependencies } from './dependencies.js';
 import {
   digestOf,
   formatIntegrity,
@@ -25,7 +26,7 @@ import {
 import { extractTo } from './extract.js';
 import { withMountLock } from './lock.js';
 import { resolvePackage, unreachable } from './npm.js';
-import { assertComplete, kindOf, readManifest, type Manifest } from './package.js';
+import { kindOf, readManifest, type Manifest } from './package.js';
 import { registryFor } from './registry.js';
 import { parseSource } from './source.js';
 import {
@@ -44,7 +45,15 @@ import {
 } from './store.js';
 import { readTar } from './tar.js';
 import type { InstallOptions, InstalledExtension } from './types.js';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, type Stats } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  type Stats,
+} from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 
 /** How long a tarball has to arrive. Long, because the alternative to waiting is failing an install that was going to work. */
@@ -65,8 +74,9 @@ const UNKNOWN = 'unknown';
  * anything else is an npm package name, resolved against the registry and
  * **always** verified against what the registry says it hashes to.
  *
- * Nothing in the package is run, and nothing is fetched beyond it: an extension
- * whose `dependencies` are not already inside it is refused.
+ * Nothing in the package is run. Its `dependencies`, when they are not already
+ * inside it, are installed by a package manager found on `PATH`, in the package's
+ * own directory and with install scripts off: see `installDependencies()`.
  *
  * @param source - What to install.
  * @param options - Where, and under what name.
@@ -310,22 +320,18 @@ async function fromTarball(
       try {
         return read();
       } catch (error) {
-        if (error instanceof CLIError) {
-          error.message = error.message.split(escapeControls(staging)).join('the package');
-        }
-
-        throw error;
+        throw hideStaging(error, staging);
       }
     };
 
     const manifest = inArchive(() => readManifest(staging));
     const kind = inArchive(() => kindOf(staging));
 
-    inArchive(() => assertComplete(staging, manifest));
-
+    // what is refused about the name comes before what takes minutes
     const name = packageName(manifest, options.name);
     const mount = assertMount(options.name ?? unscoped(name));
     const version = versionOf(manifest, bytes);
+
     const record: ExtensionRecord = {
       ...describe(manifest),
       format: 1,
@@ -336,6 +342,20 @@ async function fromTarball(
       source: sourceRecord(origin, given),
       version,
     };
+
+    // the mount is asked about once before the minutes are spent, and again under the
+    // lock, which is the answer that counts: a name held by another extension is refused
+    // here rather than after the package manager has run
+    await assertFree(dir, mount, record, options.force);
+
+    // the dependencies are installed here: in the package's own scratch directory,
+    // where nothing is shared, and **before** the mount's lock is taken, so that a
+    // waiter is never waiting on somebody else's package manager (SIG-1007's lock
+    // is for the rename and the record, which are bounded). A failure leaves
+    // nothing but the scratch directory, which the `finally` removes
+    const warnings = await installDependencies(staging, manifest).catch((error: unknown) => {
+      throw hideStaging(error, staging);
+    });
 
     // everything above is the package's own and shared with nobody; from here
     // on the mount's directory is read and written, so it is taken in turn
@@ -361,10 +381,37 @@ async function fromTarball(
 
       sweepMount(dir, mount, committed);
 
-      return { dir: recordDir(dir, mount, committed), mount, record: committed };
+      return {
+        dir: recordDir(dir, mount, committed),
+        mount,
+        record: committed,
+        ...(warnings.length > 0 && { warnings }),
+      };
     });
   } finally {
     rmSync(staging, { force: true, recursive: true });
+  }
+}
+
+/** An error about a package with the scratch directory it was unpacked in taken out of its message. */
+function hideStaging(error: unknown, staging: string): unknown {
+  if (error instanceof CLIError) {
+    // the real path is what a package manager prints (a store reached through a link, /var on
+    // a Mac), and it is asked first because the made one can be the end of it
+    for (const name of new Set([realpathOrSelf(staging), staging])) {
+      error.message = error.message.split(escapeControls(name)).join('the package');
+    }
+  }
+
+  return error;
+}
+
+/** A path with its links resolved, or as it was when it cannot be. */
+function realpathOrSelf(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
   }
 }
 
