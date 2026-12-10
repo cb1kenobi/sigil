@@ -748,7 +748,7 @@ describe.skipIf(whichSync('git') === undefined)('installExtension() through git'
       const real = whichSync('git')!;
 
       mkdirSync(bin);
-      writeStub(
+      writeExecutable(
         join(bin, 'git'),
         `#!/bin/sh\nfor a in "$@"; do\n  if [ "$a" = fetch ]; then\n    echo "redirect: https://objects.example/download?sig=SIGNED" >&2\n    echo "proxy socks5h://puser:ppass@proxy.example:1080" >&2\n    echo "credential rejected: $GITHUB_TOKEN" >&2\n    exit 128\n  fi\ndone\nexec '${real}' "$@"\n`
       );
@@ -929,7 +929,7 @@ describe.skipIf(whichSync('git') === undefined)('installExtension() through git'
         const real = whichSync('git')!;
 
         mkdirSync(bin);
-        writeStub(
+        writeExecutable(
           join(bin, 'git'),
           `#!/bin/sh\nfor a in "$@"; do\n  if [ "$a" = archive ]; then exec yes; fi\ndone\nexec '${real}' "$@"\n`
         );
@@ -954,7 +954,7 @@ describe.skipIf(whichSync('git') === undefined)('installExtension() through git'
         const real = whichSync('git')!;
 
         mkdirSync(bin);
-        writeStub(
+        writeExecutable(
           join(bin, 'git'),
           `#!/bin/sh\nfor a in "$@"; do\n  if [ "$a" = archive ]; then exec yes noise 1>&2; fi\ndone\nexec '${real}' "$@"\n`
         );
