@@ -2551,9 +2551,10 @@ live region, and what a line prints goes into the scrollback above them.
   Node 26 and once on Node 22, with `SyntaxError: Unexpected end of JSON input` at the
   `JSON.parse` and a run time of 60,071 ms: `spawnSync`'s own kill, so stdout and stderr were
   both empty and the script had said nothing. Every wait in it but one had a 20 s deadline
-  that writes to stderr, so the one that can hang silently is `await child.exited` after
-  Ctrl-D. What keeps the process there is where Ctrl-D was typed: as soon as `42` was on the
-  screen, and `repl()` gives the terminal back between lines, so the moments after the line
+  that writes to stderr, so the one that can hang with no word is `await child.exited` after
+  Ctrl-D (three of those and the pause could also add up to more than 60 s, but that takes
+  every one of them near its limit). What keeps the process there is where Ctrl-D was typed:
+  as soon as `42` was on the screen, and `repl()` gives the terminal back between lines, so the moments after the line
   printed `42` and before the next prompt's router set raw mode are a cooked terminal. On
   Linux a Ctrl-D the line discipline takes in canonical mode is an end-of-file mark and not
   the byte `0x04`, which is read back as NUL once raw mode is set, so `repl()` never hears
@@ -2566,19 +2567,26 @@ live region, and what a line prints goes into the scrollback above them.
   So the script no longer guesses when to type. A prompt is `ESC [ ? 2004 h`, the bracketed
   paste a router turns on **after** `setRawMode(true)` (`createInput()` in
   `packages/sigil/src/input/index.ts`); the REPL writes it once per prompt and `?2004l` as
-  each line leaves. The script waits for the next one before each write, which is ordering
-  and not a time: raw mode is set before that sequence is written, so a key written after it
-  is one the REPL reads. `Interrupted` and `42` are looked for in what was drawn **between**
-  two prompts, with the escape sequences taken out, so a colour parameter of `42` is not the
-  answer. What is still a time is the 1,500 ms pause the process is alive across, which is
-  the claim -- the old defect was a process that ended a moment after the line began -- and
-  a Ctrl-C sent before the line's `SIGINT` listener exists would kill the entry with `130`,
-  which fails loudly and does not hang. Each wait is 10 s, four of them and the pause stay
-  under `interrupt.test.ts`'s 60 s, and `child.exited` has a deadline of its own, so a stuck
-  run ends with the screen it was stuck on and not with a kill; the test asserts `ran.error`
-  first for the same reason. Sabotaged: the answer delayed by 300 ms passes the new script,
-  and Ctrl-D replaced by another key fails after 10 s with `still running after Ctrl-D` and
-  the screen.
+  each line leaves. The script waits for the next one before each line of input and before
+  Ctrl-D, which is ordering and not a time: raw mode is set before that sequence is written,
+  so a key written after it is one the REPL reads. Ctrl-C is the one key typed into a
+  cooked terminal on purpose, and it waits for the `?2004l` of the line it interrupts, so it
+  is never read as type-ahead for a prompt that will not come. `Interrupted` and the answer
+  are looked for in what was drawn **between** two prompts, with the escape sequences taken
+  out by `strip()` from `@ttylabs/sigil/ansi`, and the answer has to be a line of its own,
+  so neither a colour parameter of `42` nor `-42` nor an error that says 42 is it.
+  What is still a time is the 1,500 ms pause the process is alive across, which is the claim
+  -- the old defect was a process that ended a moment after the line began. A Ctrl-C landing
+  before the line's `SIGINT` listener exists, a sliver of one tick after `?2004l`, would end
+  the entry by signal; a signalled child has a `signalCode` and no `exitCode`, so the script
+  asks for both, and it fails loudly rather than passing. Each wait is 10 s, four of them and
+  the pause stay under `interrupt.test.ts`'s 60 s, and `child.exited` has a deadline of its
+  own, so a stuck run ends with the screen it was stuck on and not with a kill; the test
+  asserts `ran.error` first for the same reason, and the script ends its child with
+  `SIGKILL` since a `SIGTERM` can be sat in. `SIGIL_ACCESSIBLE` is taken out of the child's
+  environment: set, the entry reads lines and no prompt, so no marker, ever. Sabotaged: the
+  answer delayed by 300 ms passes the new script; Ctrl-D replaced by another key fails after
+  10 s with `still running after Ctrl-D` and the screen; `-7` for `7` fails on the answer.
 
 - **`.save` writes what the session was given and `.load` runs it through the same path
   (SIG-812).** `.save <file>` writes every line run in this session -- as typed, types and
