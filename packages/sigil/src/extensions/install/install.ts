@@ -26,7 +26,7 @@ import {
   type Integrity,
 } from './download.js';
 import { extractTo } from './extract.js';
-import { fetchGit, fetchGitHub, UNBUILT } from './git.js';
+import { fetchGit, fetchGitHub, resolveGit, resolveGitHub, UNBUILT } from './git.js';
 import { withMountLock } from './lock.js';
 import { resolvePackage, unreachable, wantsToken } from './npm.js';
 import { bearerFor, readNpmrc, type Npmrc } from './npmrc.js';
@@ -48,7 +48,12 @@ import {
   writeRecord,
 } from './store.js';
 import { readTar } from './tar.js';
-import type { InstallOptions, InstalledExtension, UpgradedExtension } from './types.js';
+import type {
+  InstallOptions,
+  InstalledExtension,
+  UpgradedExtension,
+  UpgradeOptions,
+} from './types.js';
 import {
   existsSync,
   mkdirSync,
@@ -240,14 +245,20 @@ async function fetchAndInstall(
  * until the new version is whole, and then under the mount's lock, which is also where the
  * record is checked to be the one the upgrade started from.
  *
+ * With `dryRun` it stops where the answer is known and the package is not: the record's source is
+ * asked which version it names now (a registry's packument, GitHub's commit, a shallow `git fetch`
+ * into a scratch directory) and that is compared with the one installed. Nothing is downloaded
+ * into the store, no lock is taken and no record is written. A URL or a file cannot say what version
+ * it holds without being read, so those are skipped with that reason.
+ *
  * @param mount - The name it is mounted under.
- * @param options - The extensions directory.
- * @returns What happened to it.
+ * @param options - The extensions directory, and `dryRun`.
+ * @returns What happened to it, or what would.
  * @throws A `CLIError` when nothing is installed under the name, or the new version cannot be installed.
  */
 export async function upgradeExtension(
   mount: string,
-  options: { dir: string }
+  options: UpgradeOptions
 ): Promise<UpgradedExtension> {
   const dir = resolve(options.dir);
   const held = readRecord(dir, mount);
@@ -343,6 +354,21 @@ export async function upgradeExtension(
   }
 
   const registry = source.type === 'npm' ? upgradeRegistry(held) : undefined;
+
+  if (options.dryRun) {
+    if (parsed.kind === 'path' || parsed.kind === 'url') {
+      return skipped(
+        `${parsed.kind === 'url' ? 'its package' : 'the file'} would have to be read to know its version, which a dry run does not do.`
+      );
+    }
+
+    const to = await nextVersion(parsed, dir, registry);
+
+    return to === held.version
+      ? current
+      : { from: held.version, mount, status: 'would-upgrade', to };
+  }
+
   const installed = await fetchAndInstall(
     parsed,
     { dir, name: mount, ...(registry === undefined ? {} : { registry }) },
@@ -352,6 +378,37 @@ export async function upgradeExtension(
   return installed === undefined
     ? current
     : { from: held.version, installed, mount, status: 'upgraded' };
+}
+
+/**
+ * The version a source names now, without fetching its package: the answer {@link upgradeExtension}
+ * gives under `dryRun`, and the same resolution the real upgrade makes first.
+ */
+async function nextVersion(
+  parsed: Exclude<ParsedSource, { kind: 'path' | 'url' }>,
+  dir: string,
+  registry: string | undefined
+): Promise<string> {
+  switch (parsed.kind) {
+    case 'github':
+      return resolveGitHub(parsed);
+    case 'git':
+      return resolveGit(parsed, dir);
+    case 'npm': {
+      // the .npmrc files as the real upgrade reads them, for the registry a record without one
+      // is asked of and for the token it is sent: a different reading is a different answer
+      const npmrc = readNpmrc();
+
+      return (
+        await resolvePackage(
+          parsed.name,
+          parsed.spec,
+          registryFor(parsed.name, registry, process.env, npmrc),
+          npmrc
+        )
+      ).version;
+    }
+  }
 }
 
 /**
