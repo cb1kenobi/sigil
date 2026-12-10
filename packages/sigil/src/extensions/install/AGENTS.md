@@ -348,9 +348,48 @@ the other's sweep).
   A window of a few microseconds remains
   between that read and the unlink, in which two waiters both finding one lock
   stale could remove a lock the first of them had just made; it needs a lock that
-  stood 30 s and two waiters in the same instant, and the result is two installs
+  stood 30 s, or whose holder is gone, and two waiters in the same instant, and the result is two installs
   that were already serialized only by age running together, which is what the
   store was before this.
+- **A holder whose process is gone is taken over at once, and not when its lock is
+  30 s old (SIG-1041).** The token is `<pid>:<random>`, and a waiter that finds a
+  lock held asks `process.kill(pid, 0)`, which sends nothing: `ESRCH` is no such
+  process, and the lock is removed the way a stale one is (the token read back first,
+  and deleted only if it still holds that token). `EPERM` is a process that is there
+  and belongs to somebody else, which is alive, as is any other answer. A killed
+  install used to cost the next caller up to 30 s, and a caller whose `wait` is
+  shorter than that a refusal naming a lock nothing held. Three things it does not
+  do. It does not trust the answer when the lock is **old**: an old lock is taken over
+  whoever it names, so a pid the system has reused for something else holds nothing for
+  ever, and a live holder that has stood 30 s is the case the age rule already
+  accepts. It does not read a token that is not a plain positive pid and a colon --
+  `0` and a negative number name a process **group**, and `kill(0, 0)` succeeds -- so
+  an empty token (a lock made and not yet written to), a token written by a version
+  of this that had another shape, and one somebody edited are judged by age alone. And
+  it is a statement about **this machine's** process table, so it holds as the
+  clock rule above does, for a store that is local: a store shared by two containers
+  with their own pid namespaces would read a live holder in the other one as gone. A
+  store like that is not a supported one. It runs on Windows too, where `process.kill(pid, 0)`
+  answers the same two ways. Proved across real processes in
+  `lock-processes.test.ts`, where a child takes the lock and is killed with
+  `SIGKILL` while holding it, and the next caller, with a `wait` of 5 s, runs at
+  once; the unit cases are in `lock.test.ts`.
+- **The lock is not renewed, and that is a limit on what runs under it.** A holder
+  that is **alive** and runs longer than 30 s has its lock taken over, since nothing
+  touches the file's `mtime` again. What runs under the lock today is a rename, a
+  record write and a sweep, and an uninstall's `rmSync()` -- seconds at the worst. If
+  anything slower is ever put under it (an upgrade must not be: download and extract
+  first, as an install does), the lock needs a heartbeat that rewrites the token or
+  sets the `mtime` on an interval, and that has to be settled before the code goes in.
+- **Two processes of one mount are tested as two processes, and a platform branch is
+  tested on every platform.** `lock-processes.test.ts` starts `node` once per
+  install from the built `@ttylabs/sigil/extensions/install` and holds them at a gate
+  -- a child writes a file when it is ready and the parent writes another when all of
+  them have -- so they leave it together and nothing is synchronized by a sleep. Run
+  against a build with the lock taken out, the record names a directory that is gone.
+  `lock-platform.test.ts` forces `process.platform` and has `node:fs` answer
+  `EBUSY`, `EPERM` and `EACCES` on create and on release, which is how the Windows
+  half is reached from a Mac and the other half from Windows.
 - **Windows.** `EEXIST` is "held" everywhere; `EPERM`, `EBUSY` and `EACCES` are
   too, **on Windows only**, where they are what a lock that is mid-delete or held
   by a scanner answers, and the deadline ends them. Elsewhere they mean the
