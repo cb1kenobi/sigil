@@ -778,6 +778,11 @@ in `state._` and `allowExtraArguments` is not asked. Tokens before the name are
 the app's, and its required options are still checked. A command that is the
 `default` of its parent was never named, so its `state.passthrough` is `[]`.
 
+Help lists none of the app's options under such a command, and neither do the
+generated reference pages: they cannot be given after the command name. They
+can still be set before it, through the environment or a `default`, or through
+the `input` of an MCP call.
+
 `passthrough` beside `args`, `options`, `commands` or `format` throws, as
 `path` beside `run` does. Completion offers nothing after the name.
 
