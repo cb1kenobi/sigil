@@ -391,7 +391,9 @@ import at, so it loads `extension.mjs`, as a runtime without `module.registerHoo
 does. A shared form that fails to load falls back to `extension.mjs` rather than failing the
 extension. One runtime
 also means one catalog: an extension mounted this way is translated by the host's catalog
-alone, as one run from source that shares the host's copy is. `sigil check` warns when
+alone, as one run from source that shares the host's copy is, so a catalog the extension ships
+is never loaded beside it and a sentence the host's catalog lacks stays in English. `sigil build`
+and `sigil check` warn when a schema that declares `locales` has a `shared` form, and when
 `shared` names a file the build does not write or has no peer range.
 
 ### The description
@@ -454,7 +456,8 @@ extension's the host's -- where the extension carries its own runtime, as `exten
 does. A hand-written extension run from source that resolves the host's own copy of the
 package shares one runtime with it, and is translated by the host's catalog alone. The
 extension's own `defaultLocale` is ignored; the host's locale decides. An extension that exports a function (the built module does) is
-called with `{ copy, locale }`; one that writes its own module passes it to
+called with `{ copy, locale }`, and the built module hands that same context to the app's own
+schema function, so `export default (context) => ...` reads the host's locale; one that writes its own module passes it to
 `loadMountedCatalog(context, locales)` from `@ttylabs/sigil/i18n`, and one that exports
 an object keeps its strings in English. The catalog is chosen each time the extension loads, so a
 locale an app sets after that does not reach it until the next parse.
