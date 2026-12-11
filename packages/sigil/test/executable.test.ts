@@ -1,13 +1,57 @@
-import { writeExecutable } from './executable.js';
+import { copyExecutable, writeExecutable } from './executable.js';
 import { tempDir } from './temp.js';
 import { spawnSync } from 'node:child_process';
 import { readFileSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
- * `writeExecutable()`, which every stub a test runs is written with (SIG-482).
+ * What this process asked `node:fs` to open for writing, by path. The wrappers
+ * pass straight through; they only note the target of a call that could leave a
+ * write descriptor on it, which is what `copyExecutable()` exists to avoid.
+ */
+const opened = vi.hoisted(() => ({ writes: [] as string[] }));
+
+vi.mock('node:fs', async (importOriginal) => {
+  const real = await importOriginal<typeof import('node:fs')>();
+  /** Wraps `name`, noting the argument that is its target path. */
+  const noting =
+    <Name extends keyof typeof real>(name: Name, at: number) =>
+    (...args: unknown[]): unknown => {
+      opened.writes.push(String(args[at]));
+      return (real[name] as (...rest: unknown[]) => unknown)(...args);
+    };
+  const flagged = (flags: unknown): boolean =>
+    typeof flags === 'string'
+      ? /[wa+]/.test(flags)
+      : typeof flags === 'number' &&
+        (flags & (real.constants.O_WRONLY | real.constants.O_RDWR)) !== 0;
+
+  const wrapped = {
+    ...real,
+    appendFileSync: noting('appendFileSync', 0),
+    copyFileSync: noting('copyFileSync', 1),
+    cpSync: noting('cpSync', 1),
+    createWriteStream: noting('createWriteStream', 0),
+    openSync: (...args: Parameters<typeof real.openSync>) => {
+      if (flagged(args[1])) opened.writes.push(String(args[0]));
+      return real.openSync(...args);
+    },
+    writeFileSync: noting('writeFileSync', 0),
+  };
+
+  // `default` too: `import fs from "node:fs"` reaches the same functions by another name
+  return { ...wrapped, default: wrapped };
+});
+
+beforeEach(() => {
+  opened.writes.length = 0;
+});
+
+/**
+ * `writeExecutable()`, which every stub a test runs is written with (SIG-482), and
+ * `copyExecutable()`, which every executable a test copies and runs is (SIG-1089).
  *
  * The stubs are shell scripts, so running one is POSIX only; what it writes is
  * checked everywhere.
@@ -68,6 +112,88 @@ describe('writeExecutable()', () => {
     expect(statSync(join(dir, 'owner')).mode & 0o777).toBe(0o700);
     expect(spawnSync(join(dir, 'default'), { encoding: 'utf-8' }).stdout).toBe('default\n');
     expect(spawnSync(join(dir, 'owner'), { encoding: 'utf-8' }).stdout).toBe('owner\n');
+  });
+});
+
+describe('copyExecutable()', () => {
+  /** A stub that says it ran, copied under another name. */
+  function source(dir: string): string {
+    const from = join(dir, 'source');
+    writeFileSync(from, SAYS('copied'));
+    return from;
+  }
+
+  it('should copy the bytes it was given and nothing else', () => {
+    const dir = tempDir('sigil-executable-');
+    const from = join(dir, 'binary');
+    const bytes = Buffer.from(Array.from({ length: 256 }, (_, i) => i));
+    writeFileSync(from, bytes);
+
+    copyExecutable(from, join(dir, 'copy'));
+
+    expect(readFileSync(join(dir, 'copy')).equals(bytes)).toBe(true);
+    expect(readFileSync(from).equals(bytes)).toBe(true);
+  });
+
+  it('should replace a file that is already there', () => {
+    const dir = tempDir('sigil-executable-');
+    const to = join(dir, 'copy');
+    writeFileSync(to, 'a much longer file than the one that replaces it');
+
+    copyExecutable(source(dir), to);
+
+    expect(readFileSync(to, 'utf-8')).toBe(SAYS('copied'));
+  });
+
+  it('should name both files when it could not copy', () => {
+    const dir = tempDir('sigil-executable-');
+    const missing = join(dir, 'no-such-source');
+
+    expect(() => copyExecutable(missing, join(dir, 'copy'))).toThrow(
+      new RegExp(`${basename(missing)}.*${basename(join(dir, 'copy'))}`)
+    );
+    expect(() => copyExecutable(source(dir), join(dir, 'no-such-dir', 'copy'))).toThrow(
+      /no-such-dir/
+    );
+  });
+
+  it.skipIf(!POSIX)('should end with the mode it was asked for, and run', () => {
+    const dir = tempDir('sigil-executable-');
+    const from = source(dir);
+
+    copyExecutable(from, join(dir, 'default'));
+    copyExecutable(from, join(dir, 'owner'), 0o700);
+
+    expect(statSync(join(dir, 'default')).mode & 0o777).toBe(0o755);
+    expect(statSync(join(dir, 'owner')).mode & 0o777).toBe(0o700);
+    expect(spawnSync(join(dir, 'default'), { encoding: 'utf-8' }).stdout).toBe('copied\n');
+  });
+
+  it('should see a write through this process, so that the test below can mean something', () => {
+    // the spy on `node:fs` is what that test asserts through, and a spy that
+    // saw nothing would let it pass over any implementation
+    const dir = tempDir('sigil-executable-');
+
+    writeFileSync(join(dir, 'written'), 'x');
+
+    expect(opened.writes).toContain(join(dir, 'written'));
+  });
+
+  it.skipIf(!POSIX)('should open no write descriptor on the copy in this process', () => {
+    // the whole of the fix: a copy this process opened for writing can be
+    // carried into a sibling thread's fork, and Linux refuses to run it until
+    // that child has exec'd (SIG-1089). The race itself cannot be had on demand
+    // -- only Linux refuses -- so this asserts the cause rather than the symptom
+    const dir = tempDir('sigil-executable-');
+    const to = join(dir, 'copy');
+
+    copyExecutable(source(dir), to);
+    writeExecutable(join(dir, 'written'), SAYS('written'));
+
+    expect(readFileSync(to, 'utf-8')).toBe(SAYS('copied'));
+    expect(opened.writes.filter((path) => path === to || path === join(dir, 'written'))).toEqual(
+      []
+    );
   });
 });
 
