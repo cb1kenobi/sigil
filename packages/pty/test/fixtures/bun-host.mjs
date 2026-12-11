@@ -73,6 +73,27 @@ try {
   result.refused = { code: e.code, syscall: e.syscall };
 }
 
+// a write and a resize on every turn of the loop while a child exits, which Bun can answer
+// with `Terminal is closed` before `exited` resolves
+result.exiting = [];
+for (let run = 0; run < 10; run++) {
+  const pty = spawn(node, [fixture('flood.mjs'), '10']);
+  let done = false;
+  const exited = pty.exited.then(() => {
+    done = true;
+  });
+  try {
+    while (!done) {
+      pty.write('x');
+      pty.resize(81, 25);
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  } catch (e) {
+    result.exiting.push(String(e));
+  }
+  await exited;
+}
+
 // node-pty has no business being loaded under Bun, and the require cache says whether it was
 result.nodePty = Object.keys(createRequire(import.meta.url).cache).filter((path) =>
   path.includes('node-pty')

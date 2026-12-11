@@ -3,7 +3,7 @@ import { nodeExit } from '../src/node.js';
 import { events, fixture, read } from './helpers.js';
 import { spawnSync } from 'node:child_process';
 import { dirname } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 const windows = process.platform === 'win32';
 
@@ -66,6 +66,25 @@ describe('spawn() under Node', () => {
       }
     }
   });
+
+  it('should keep TERM when the caller removes it, as node-pty does whatever it is given', async () => {
+    const pty = spawn(process.execPath, [fixture('report.mjs')], { env: { TERM: undefined } });
+    const out = read(pty);
+    await out.until('"term"');
+
+    expect(events(out.text())[0]).toMatchObject({ term: 'xterm-256color' });
+    pty.write('q');
+    await pty.exited;
+  });
+
+  it.skipIf(windows)(
+    'should look a command up where exec would when the child has no PATH',
+    async () => {
+      const pty = spawn('sh', ['-c', 'exit 4'], { env: { PATH: undefined } });
+
+      expect(await pty.exited).toStrictEqual({ code: 4, signal: null });
+    }
+  );
 
   it('should tell the child about a resize, which it hears as one', async () => {
     const pty = spawn(process.execPath, [fixture('report.mjs')], { cols: 80, rows: 24 });
@@ -164,15 +183,55 @@ describe('spawn() under Node', () => {
     }
   );
 
-  it('should ignore a write, a resize and a kill once the child has ended', async () => {
+  it('should not signal a pid once the child has ended, since the pid may belong to another process by then', async () => {
     const pty = spawn(process.execPath, [fixture('flood.mjs'), '10']);
     await pty.exited;
-
-    expect(() => {
+    // node-pty's own kill() is `process.kill(pid)` whether or not the child is alive
+    const kill = vi.spyOn(process, 'kill');
+    try {
+      pty.kill();
+      pty.kill('SIGTERM');
       pty.write('x');
       pty.resize(10, 10);
-      pty.kill();
-    }).not.toThrow();
+
+      expect(kill.mock.calls.filter(([pid]) => pid === pty.pid)).toStrictEqual([]);
+      expect([pty.cols, pty.rows]).toStrictEqual([80, 24]);
+    } finally {
+      kill.mockRestore();
+    }
+  });
+
+  it('should not throw from a write or a resize while the child is exiting', async () => {
+    // a key or an emulator reply arriving as the child exits is the ordinary case: write and
+    // resize on every turn of the loop until the exit is reported. node-pty may print
+    // `Unhandled pty write error` from inside its own writer for one, which nothing outside
+    // it can catch, so its console is quietened here rather than asserted on
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      for (let run = 0; run < 5; run++) {
+        const pty = spawn(process.execPath, [fixture('flood.mjs'), '10']);
+        let done = false;
+        const exited = pty.exited.then(() => {
+          done = true;
+        });
+        while (!done) {
+          pty.write('x');
+          pty.resize(81, 25);
+          await new Promise((resolve) => setImmediate(resolve));
+        }
+        await exited;
+      }
+    } finally {
+      quiet.mockRestore();
+    }
+  });
+
+  it('should hold a size to what a terminal can be told', async () => {
+    const pty = spawn(process.execPath, [fixture('wait.mjs')], { cols: 70000, rows: 1e9 });
+
+    expect([pty.cols, pty.rows]).toStrictEqual([65535, 65535]);
+    pty.kill();
+    await pty.exited;
   });
 
   it('should make a size below one cell one cell', async () => {
@@ -211,10 +270,10 @@ describe('spawn() under Node', () => {
     // the child's PATH decides, as it does for the program that runs it, so a PATH
     // holding only node's own directory finds node and nothing else
     const dir = dirname(process.execPath);
-    const pty = spawn('node', [fixture('flood.mjs'), '1'], { env: { PATH: dir, Path: undefined } });
+    const pty = spawn('node', [fixture('flood.mjs'), '1'], { env: { PATH: dir } });
 
     expect(await pty.exited).toStrictEqual({ code: 3, signal: null });
-    expect(() => spawn('node', [], { env: { PATH: '', Path: undefined } })).toThrow(/ENOENT/);
+    expect(() => spawn('node', [], { env: { PATH: '' } })).toThrow(/ENOENT/);
   });
 
   it('should hang up the session when the host exits without ending the child', async () => {

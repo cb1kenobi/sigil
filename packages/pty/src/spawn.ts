@@ -29,37 +29,75 @@ export function underBun(): boolean {
   return process.versions.bun !== undefined;
 }
 
-/** A size in whole cells, never below one: a collapsed box is still a terminal of one cell. */
+/**
+ * The largest size a terminal can be told: the kernel's `winsize` holds each side in 16
+ * bits, so node-pty wrapped 70000 columns round to 4464 while Bun ignored the size whole.
+ */
+const MAX_CELLS = 0xffff;
+
+/** A size in whole cells, from one to `MAX_CELLS`: a collapsed box is still a terminal of one cell. */
 function cells(value: number | undefined, fallback: number): number {
   if (value === undefined || !Number.isFinite(value)) {
     return fallback;
   }
-  return Math.max(1, Math.floor(value));
+  return Math.min(MAX_CELLS, Math.max(1, Math.floor(value)));
 }
 
-/** The variable `name` in `env`, asked the way the platform asks: case-insensitively on Windows. */
+/** Whether two variable names are one, asked the way the platform asks: case-insensitively on Windows. */
+function same(a: string, b: string): boolean {
+  return process.platform === 'win32' ? a.toUpperCase() === b.toUpperCase() : a === b;
+}
+
+/** The variable `name` in `env`, asked the way the platform asks. */
 function variable(env: Record<string, string>, name: string): string | undefined {
-  if (process.platform !== 'win32') {
-    return env[name];
-  }
-  const key = Object.keys(env).find((k) => k.toUpperCase() === name);
+  const key = Object.keys(env).find((k) => same(k, name));
   return key === undefined ? undefined : env[key];
 }
 
 /**
- * The child's environment: the parent's, without the size it may have exported,
- * then `TERM`, then the caller's.
+ * Sets a variable, replacing it under any spelling the platform reads as the same name,
+ * so that a caller's `PATH` on Windows replaces the inherited `Path` rather than sitting
+ * beside it. `undefined` removes it.
+ */
+function assign(
+  env: Record<string, string | undefined>,
+  name: string,
+  value: string | undefined
+): void {
+  for (const key of Object.keys(env)) {
+    if (same(key, name)) {
+      delete env[key];
+    }
+  }
+  if (value !== undefined) {
+    env[name] = value;
+  }
+}
+
+/**
+ * Where a command is looked up when the child has no `PATH`: the default `execvp()` and
+ * `posix_spawnp()` fall back to, which is what both backends run the command with.
+ */
+const DEFAULT_PATH = '/usr/bin:/bin';
+
+/**
+ * The child's environment: the parent's, without the size it may have exported, then
+ * `TERM`, then the caller's.
+ *
+ * `TERM` cannot be removed: node-pty puts one back whatever it is given, so `undefined`
+ * there leaves `xterm-256color`, on both runtimes, rather than letting them disagree.
  */
 function environment(extra: Record<string, string | undefined> = {}): Record<string, string> {
   const merged: Record<string, string | undefined> = { ...process.env };
-  for (const key of Object.keys(merged)) {
-    const upper = key.toUpperCase();
-    if (upper === 'COLUMNS' || upper === 'LINES') {
-      delete merged[key];
-    }
+  assign(merged, 'COLUMNS', undefined);
+  assign(merged, 'LINES', undefined);
+  assign(merged, 'TERM', 'xterm-256color');
+  for (const [name, value] of Object.entries(extra)) {
+    assign(merged, name, value);
   }
-  merged.TERM = 'xterm-256color';
-  Object.assign(merged, extra);
+  if (variable(merged as Record<string, string>, 'TERM') === undefined) {
+    merged.TERM = 'xterm-256color';
+  }
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(merged)) {
     if (value !== undefined) {
@@ -119,7 +157,7 @@ export function spawn(
   }
   const found = whichSync(command, {
     cwd,
-    path: variable(env, 'PATH') ?? '',
+    path: variable(env, 'PATH') ?? (process.platform === 'win32' ? '' : DEFAULT_PATH),
     pathExt: variable(env, 'PATHEXT'),
   });
   if (found === undefined) {

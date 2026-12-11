@@ -17,6 +17,7 @@ interface Measured {
   flood: { atExit: number; exit: unknown };
   kill: unknown;
   afterExit: string;
+  exiting: string[];
   refused: unknown;
   nodePty: string[];
   windows: boolean;
@@ -75,6 +76,10 @@ describe.skipIf(skip)('spawn() under Bun', () => {
   it('should hang the child up with SIGHUP by default, and ignore what comes after', () => {
     expect(m.kill).toStrictEqual({ code: null, signal: 'SIGHUP' });
     expect(m.afterExit).toBe('ignored');
+  });
+
+  it('should not throw from a write or a resize while the child is exiting', () => {
+    expect(m.exiting).toStrictEqual([]);
   });
 
   it('should refuse a command that is not there with the error Node raises for one', () => {

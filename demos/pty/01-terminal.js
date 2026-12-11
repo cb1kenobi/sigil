@@ -4,7 +4,7 @@
  *   node demos/pty/01-terminal.js          <- your shell, in a box, in a terminal
  *   node demos/pty/01-terminal.js | cat    <- a child that needs a terminal, typed to
  *
- * `spawnInEmulator()` from `@ttylabs/pty` is the drop-in for the one in
+ * `spawnInEmulator()` from `@ttylabs/pty` takes the place of the one in
  * `@ttylabs/sigil/vt`, which runs a child over pipes. Here the child reads `isTTY` as
  * true, learns its size from the terminal and hears a resize, and the terminal's line
  * discipline does what a pipe cannot: it echoes what is typed and hands the child a

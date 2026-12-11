@@ -34,6 +34,22 @@ interface BunGlobal {
   ): BunSubprocess;
 }
 
+/**
+ * Runs a call on the terminal that may find it closed.
+ *
+ * Bun can close the terminal itself once the child has gone and before `exited`
+ * resolves, and then `write()` throws `Terminal is closed`: a key or an emulator reply
+ * that arrives as a shell exits is the ordinary case, not an error. Measured as 7 throws
+ * in 15 runs of a write loop over a child exiting at once (SIG-336's review).
+ */
+function settle(call: () => unknown): void {
+  try {
+    call();
+  } catch {
+    // the terminal or the child has already gone, which is what was being ended
+  }
+}
+
 /** Starts a child under Bun's own pty, which needs nothing installed. */
 export function spawnBun(launch: Launch, deliver: (data: Uint8Array) => void): Backend {
   const bun = (globalThis as { Bun?: BunGlobal }).Bun as BunGlobal;
@@ -53,30 +69,24 @@ export function spawnBun(launch: Launch, deliver: (data: Uint8Array) => void): B
       `Bun ${process.versions.bun} gives a spawned child no terminal on ${process.platform}.`
     );
   }
-  let closed = false;
   const exited = child.exited.then((): PtyExit => {
-    // Bun leaves the terminal open after its child exits, and closing it is what hangs up
-    // anything the child left running on it, as a terminal window closing would. Bun hands
-    // over the last of the output before `exited` resolves, so nothing is lost by it
-    closed = true;
-    terminal.close();
+    // Bun can leave the terminal open after its child exits, and closing it is what hangs
+    // up anything the child left running on it, as a terminal window closing would. Bun
+    // hands over the last of the output before `exited` resolves, so nothing is lost by it
+    settle(() => terminal.close());
     return { code: child.exitCode, signal: child.signalCode };
   });
   return {
     exited,
     kill(signal) {
-      child.kill(process.platform === 'win32' ? undefined : signal);
+      settle(() => child.kill(process.platform === 'win32' ? undefined : signal));
     },
     pid: child.pid,
     resize(cols, rows) {
-      if (!closed) {
-        terminal.resize(cols, rows);
-      }
+      settle(() => terminal.resize(cols, rows));
     },
     write(data) {
-      if (!closed) {
-        terminal.write(data);
-      }
+      settle(() => terminal.write(data));
     },
   };
 }

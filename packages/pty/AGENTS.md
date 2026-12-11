@@ -31,7 +31,7 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   `process.versions.bun`, per spawn.
 - **node-pty is loaded through `createRequire()`, on the first spawn, and never
   under Bun.** Synchronously, so that `spawn()` is synchronous as
-  `node:child_process`'s is and `spawnInEmulator()` can be a drop-in for the pipes
+  `node:child_process`'s is and `spawnInEmulator()` can take the place of the pipes
   version. Not at import, so that a Bun program never reaches for it. And not as an
   `import` a bundler can follow, which is the half that matters for a single
   binary: `bun build --compile`, and rolldown under `sigil build`, both leave a
@@ -70,8 +70,14 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   error is the one Node's `spawn()` raises: a string `code` and a `syscall`, which
   sigil's error handler reads as a report. The command is passed on as given rather
   than as the path `whichSync()` found, so a program's `argv[0]` is what was typed.
+  A child given no `PATH` is looked up on `/usr/bin:/bin`, the default `execvp()` and
+  `posix_spawnp()` fall back to, rather than on nothing.
 - **The environment: `TERM`, and no stale size.** `TERM` is `xterm-256color` unless
-  the caller names one. An inherited `COLUMNS` or `LINES` is dropped, because a
+  the caller names one, and cannot be removed: node-pty puts one back whatever it is
+  given, so `TERM: undefined` leaves the default on both runtimes rather than letting
+  them disagree. A caller's variable replaces the inherited one under any spelling the
+  platform reads as the same name, so a `PATH` passed on Windows replaces the parent's
+  `Path` rather than sitting beside it, and the lookup reads the one the child gets. An inherited `COLUMNS` or `LINES` is dropped, because a
   program that reads them first would ignore the terminal's size and never hear a
   resize; one the caller passes is kept, since that was asked for.
   `spawnInEmulator()` adds `COLORTERM=truecolor`, because the emulator draws 24-bit
@@ -80,15 +86,38 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
 - **After the child has ended, `write()`, `resize()` and `kill()` do nothing.**
   node-pty throws `EBADF` from a resize after the exit and Bun throws `Terminal is
   closed` from both, and a view that resizes as the child exits is the ordinary
-  case rather than an error. A size below one cell is one cell, for the same
-  reason: a collapsed box is still a terminal.
-- **`spawnInEmulator()` is the pipes version's shape with nothing faked.** No line
+  case rather than an error. There are two guards for it, and both are needed. One is
+  `spawn()`'s, once `exited` has resolved: node-pty's `kill()` is `process.kill(pid)`
+  whether the child is alive or not, so without it a late `kill()` signals whatever
+  process has the pid by then. The other is each backend's, for the window between the
+  child going and `exited` resolving: Bun can close the terminal itself in that window,
+  and `write()` threw `Terminal is closed` in 7 of 15 runs of a write loop over a child
+  exiting at once. A size below one cell is one cell, for the same reason, and a size
+  above 65,535 is 65,535, which is what the kernel's `winsize` holds: node-pty wrapped
+  70,000 columns round to 4,464 and Bun ignored the size whole.
+- **A write as the child exits can print `Unhandled pty write error` under Node, and
+  that is node-pty's.** Its writer is `fs.write()` on the terminal's descriptor, and an
+  error other than `EAGAIN` is `console.error()`ed from inside it, where nothing outside
+  can catch it: `EIO` once the child has gone, `EBADF` once node-pty has closed the
+  descriptor, both before node-pty reports the exit. Measured in most of 15 runs of a
+  write loop, and once in 10 runs of an emulator answering a child that queried the
+  terminal and exited. The public interface has no descriptor and no earlier signal of
+  the exit, so the alternative is writing around node-pty through its private members,
+  which an exact pin would make stable and an upgrade would break silently. It stays
+  as node-pty's, and the test for that window quietens the console rather than
+  asserting on it.
+- **`spawnInEmulator()` is the pipes version's four methods with nothing faked.** No line
   feed mapping, since the line discipline does it; one byte stream, so stdout and
   stderr arrive in the order they were written; and no hooks on the host's `exit`
   and signals, because a host that ends closes the terminal and the kernel hangs up
   the session. Measured on both runtimes: a host that started a child under a pty
   and exited without ending it left nothing running. It returns the pty where the
-  pipes version returns the `ChildProcess`, and its `write()` takes bytes as well.
+  pipes version returns the `ChildProcess`, and its `write()` takes bytes as well. Two
+  more differences are deliberate. There is no `shell` option, because a pty runs a
+  program and a shell is one: `spawnInEmulator(vt, 'sh', ['-c', line])`. And a command
+  that cannot start throws, where the pipes version writes the error to the emulator
+  and resolves `exited`: the pipes version cannot know until `spawn()` reports it
+  asynchronously, and this one knows before anything has started.
 
 ### Building and packaging an app that uses it (SIG-336)
 
@@ -105,8 +134,8 @@ command runs a shell line under `spawn()`:
 
 The first row is the build-reported-success-and-the-binary-dies shape the root
 `AGENTS.md` refuses everywhere, and it stays open because closing it is a change to
-what `sigil build` promises every app, which belongs to a ticket of its own rather
-than to this one. What a reader can do about it is in the README, and the failure
+what `sigil build` promises every app, which belongs to a ticket of its own (SIG-1090)
+rather than to this one. What a reader can do about it is in the README, and the failure
 names the fix: under `DEBUG=sigil:error`, or from source, the message says
 `@ttylabs/pty` has to be installed and external. The fourth row cannot be fixed by
 the app at all, since a single executable's `require` reaches builtins only, which

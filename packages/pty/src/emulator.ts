@@ -33,7 +33,7 @@ export interface EmulatorPty {
 /**
  * Starts a program under a pty, with its screen drawn by an emulator.
  *
- * The drop-in for `spawnInEmulator()` from `@ttylabs/sigil/vt`, for a program that
+ * What `spawnInEmulator()` from `@ttylabs/sigil/vt` is, for a program that
  * will not draw over pipes: a shell, an editor, `top`. The terminal starts at the
  * emulator's size, what the child writes goes to the emulator as the bytes it was, and
  * what the emulator says back -- a cursor position report, a device report -- is written

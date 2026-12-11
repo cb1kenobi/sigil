@@ -14,7 +14,8 @@ export interface PtyOptions {
   /**
    * The child's environment, over the parent's own. `undefined` removes a variable.
    *
-   * `TERM` is `xterm-256color` unless this names one, and `COLUMNS` and `LINES` are
+   * `TERM` is `xterm-256color` unless this names one, and is never removed: node-pty
+   * sets one whatever it is given, so both runtimes keep it. `COLUMNS` and `LINES` are
    * dropped from what is inherited: the size is the terminal's to say, and a stale
    * pair in the environment outranks it for a program that reads them first.
    */
