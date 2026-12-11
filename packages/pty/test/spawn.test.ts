@@ -286,14 +286,16 @@ describe('spawn() under Node', () => {
         expect(() => spawn('sigil-pty-batch2', [], { env })).toThrow(
           expect.objectContaining({ code: 'EINVAL' })
         );
-        // Windows drops trailing dots and spaces from a name, so these start the same file
-        for (const name of [
-          'sigil-pty-batch.cmd',
-          'sigil-pty-batch.cmd.',
-          'sigil-pty-batch.cmd. .',
-        ]) {
+        expect(() => spawn(join(dir, 'sigil-pty-batch.cmd'), ['x&calc'], { env })).toThrow(
+          expect.objectContaining({ code: 'EINVAL' })
+        );
+        // CreateProcess drops trailing dots and spaces from a name, so these would start the
+        // same file. The lookup refuses them first, as not there -- Node's fs asks Windows
+        // with a \\?\ path, which is not normalized, and `.` is no extension PATHEXT
+        // names -- and the batch-file pattern allows for them in case it ever does not
+        for (const name of ['sigil-pty-batch.cmd.', 'sigil-pty-batch.cmd. .']) {
           expect(() => spawn(join(dir, name), ['x&calc'], { env })).toThrow(
-            expect.objectContaining({ code: 'EINVAL' })
+            expect.objectContaining({ code: expect.stringMatching(/^(?:EINVAL|ENOENT)$/) })
           );
         }
       } finally {
@@ -317,12 +319,13 @@ describe('spawn() under Node', () => {
       expect(strip(out.text())).toContain('"C:\\My Dir\\pkg"');
       expect(strip(out.text())).not.toContain('\\"');
 
-      // and the option is what does it: quoted for the C runtime, each " gains a backslash
+      // and the option is what does it: quoted for the C runtime, each " gains a backslash,
+      // and cmd.exe cannot read the line at all
       const quoted = spawn('cmd.exe', ['/d', '/s', '/c', line]);
       const mangled = read(quoted);
       await quoted.exited;
 
-      expect(strip(mangled.text())).toContain('\\"');
+      expect(strip(mangled.text())).not.toContain('"C:\\My Dir\\pkg"');
     }
   );
 

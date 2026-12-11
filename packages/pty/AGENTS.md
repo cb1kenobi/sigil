@@ -98,10 +98,14 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   are the ones Node and Rust both declined to get right on a caller's behalf, and
   `cmd.exe /d /s /c` with a line the caller quoted is the explicit way to ask for a
   shell. Off Windows a `.cmd` is a file like any other and is not looked at.
-- **Trailing dots and spaces are part of the batch-file check.** Windows drops them from
-  the last part of a path, so `run.cmd.` and `run.cmd ` start `run.cmd` -- the way round
-  Node's first fix, CVE-2024-36138 -- and `whichSync()` finds them, since `stat` is
-  asked the same normalized name. The pattern allows for them, as Node's check does.
+- **Trailing dots and spaces are part of the batch-file check, as a second guard.**
+  `CreateProcess` drops them from the last part of a path, so `run.cmd.` would start
+  `run.cmd` -- the way round Node's first fix, CVE-2024-36138. Here the lookup refuses
+  such a name before the check is reached, measured on CI as `ENOENT`: Node's `fs` asks
+  Windows with a `\\?\` path, which is not normalized, and `.` is no extension
+  `PATHEXT` names, so `whichSync()` finds nothing. The pattern allows for them anyway,
+  as Node's check does, because that is the lookup's behaviour rather than a promise of
+  it; the test asserts only that such a name never starts.
 - **`windowsVerbatimArguments` is what makes the advice above work.** Both backends
   build a Windows command line by the C runtime's rules -- node-pty's
   `argsToCommandLine`, and libuv's quoting under Bun -- which put a backslash before
