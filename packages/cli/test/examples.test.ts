@@ -1,4 +1,5 @@
 import { type Ran, run, STACK } from './spawned.ts';
+import { tempDir } from './temp.ts';
 import { type App, runApp } from '@ttylabs/sigil/app';
 import type { Element } from '@ttylabs/sigil/element';
 import {
@@ -9,8 +10,7 @@ import {
   runOnTerminal,
   type TestTerminal,
 } from '@ttylabs/sigil/testing';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -394,20 +394,15 @@ describe('the examples', () => {
   // history, written when a line is submitted -- writes it here and not into the
   // home of whoever ran the suite. Before anything is mounted, and what a spawned
   // entry inherits: the directory is read once, on first use
-  let state: string | undefined;
   const before = process.env.XDG_STATE_HOME;
   beforeAll(() => {
-    state = mkdtempSync(join(tmpdir(), 'sigil-examples-state-'));
-    process.env.XDG_STATE_HOME = state;
+    process.env.XDG_STATE_HOME = tempDir('sigil-examples-state-');
   });
   afterAll(() => {
     if (before === undefined) {
       delete process.env.XDG_STATE_HOME;
     } else {
       process.env.XDG_STATE_HOME = before;
-    }
-    if (state !== undefined) {
-      rmSync(state, { force: true, maxRetries: 5, recursive: true });
     }
   });
 

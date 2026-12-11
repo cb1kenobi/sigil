@@ -1219,13 +1219,25 @@ pre-commit hook and every local run.
   under a `node_modules` tree a cli fixture builds. With `tempDir()` the
   directory is the same one `mkdtempSync()` made before, with the same prefix.
   The only change is that something removes it.
-- **One copy per package, not one shared helper.** The four packages are
-  separate packages. `@ttylabs/cli` and the config stores reach
+- **One copy per package, not one shared helper.** The packages are
+  separate packages. `@ttylabs/cli`, `@ttylabs/mcp` and the config stores reach
   `@ttylabs/sigil` only through its `exports` map. `@ttylabs/sigil/testing` is
   published API for apps, and a helper that needs vitest's `afterAll` does not
   belong in a module that is runner-agnostic on purpose. A file outside every
   package would sit outside each package's `tsconfig` `include`. The file is
-  about fifty lines, and the four copies are identical so they can be diffed.
+  about fifty lines, and the five copies (cli, the two config stores, mcp and sigil)
+  are identical so they can be diffed.
+  **The examples are not given one, and keep their own removal (SIG-1093).**
+  Twenty-odd tests across ten examples write `rmSync(dir, { force: true,
+  maxRetries: 5, recursive: true })` by hand, and `examples/disk-usage` and
+  `examples/file-manager` each have a `tempDir()` of their own in `fixture.ts`.
+  An example is a workspace member that is not published and has no
+  `test/temp.ts` or `setup.ts`. Ten more copies of a fifty-line file, each with
+  a `setupFiles` entry, costs more than the literal it would replace, and the
+  shared alternative is the file outside every `include` that this entry
+  refuses. So `examples/` was not edited. The two `fixture.ts` copies of
+  `tempDir()` are the one place an example already has a helper, and are a
+  follow-up.
 - **A directory that cannot be removed fails the file.** `rm` gets
   `maxRetries: 5` for Windows, where a directory a child has just let go of can
   answer `EBUSY` or `EPERM` for a moment. After that the error is thrown. A
@@ -1294,6 +1306,57 @@ pre-commit hook and every local run.
   names a real server in code, which is a review's to see, and `auto-declared`,
   whose declaration is now a
   loopback `custom` one because any declaration does for what it asserts.
+
+- **`package-command.test.ts` follows the same rule, and only for what ran
+  (SIG-1092).** Its `out` and every scratch directory in it come from
+  `tempDir()`, so no `afterEach` removes anything. A directory a test wrote and
+  ran nothing in -- an app copy, a `sigil build` output, a stub `node` or `bun`
+  script -- is left to the file's `afterAll`. The three tests that compile a
+  binary of about 100 MB and never run it (`should leave only binaries`, the
+  macOS-only mixed-set signing test, and `should count the same utility rules`)
+  call `removeOutWhenDone()`, which is `removeTempDir()` in `onTestFinished`:
+  the retries are the ones the file always had, and the wait the deferral exists
+  for has nothing to wait for.
+  The binaries left to the end of the file are the ones that **ran**: the Node
+  SEA one in `the bundle it embeds` and one per runtime in `the binary`. That is
+  three at about 100 MB, plus the two `a package after a build into its out`
+  cases that were already deferred and are read, not run -- five, so about
+  500 MB at the file's end. Deferring every `out` would have made it seven or
+  eight on a machine with Bun, which is past the point of removing early
+  instead. A CI runner has no Bun, so it holds three at most, and only on the Node 26
+  jobs: node 22 and 24 cannot build a SEA, skip every compiling test, and hold
+  none.
+  Searched first: of the 60 most recent failed `Test` runs (23 November to 11
+  December), 49 logs name `package-command.test.ts`, every time as passing, and
+  the one `EBUSY` or `EPERM` a removal raised is the `sigil-upd-pkg-` one SIG-1086
+  fixed. So this applies a rule before the race was seen here, and one green run
+  cannot show it removes a risk that never appeared.
+  A test that needs `out` **absent** -- the refusals, which assert
+  `existsSync(out)` is false -- calls `removeTempDir(out)` at its start, which
+  is the removal it always made, with the retries now in one place. A test must
+  not remove `out` and make it again: `removeTempDirs()` fails the file over a
+  directory that exists after it was removed, which is why `should leave a
+  previous release alone` removes nothing and writes into the empty `out` it
+  was given.
+  The three early removals cannot reap a child first, as the entry above asks of
+  `new-tui.test.ts`: `sigil()` runs in this process and its compiler is not a
+  handle the test holds. A test that times out has its hook run while the
+  package is still writing, so the file also fails with `was written to after
+  it was removed` -- on a test that had already failed, and with the directory
+  removed again rather than left.
+- **A hand-written `maxRetries: 5` is a copy of `remove()`'s decision, and the
+  ones in `packages/*/test/` are gone (SIG-1093).** `examples.test.ts`,
+  `diff-lines-patch.test.ts` and `package-command.test.ts` wrote
+  `rmSync(dir, { force: true, maxRetries: 5, recursive: true })`, so a change
+  to how the suite removes a directory was a change in several places and a new
+  test copied whichever one it found. Each directory is a `tempDir()` now.
+  What was **not** moved: `bootstrap.test.ts`'s removal of a directory it makes
+  with `mkdirSync()` inside the package -- there on purpose, since the test is
+  about which files `tsc` reads under the package, so it cannot be under the OS
+  temp directory and is not something `tempDir()` makes; and the roughly 160
+  plain `rmSync()` calls with no `maxRetries`, which copy no decision and are
+  the churn "Not every `mkdtempSync` was converted" says to leave. `cli.test.ts`
+  was out of bounds for this change and holds none of the literal anyway.
 
 Two leaks were not a missing cleanup, and they are the ones worth remembering.
 

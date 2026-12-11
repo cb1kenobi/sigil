@@ -15,13 +15,12 @@ import { CONFIG_FILE } from '../src/config.ts';
 import { run } from '../src/index.js';
 import { REVISIONS, runtimeFor, serveRuntimes, stubBun } from './bun-cross.ts';
 import { copyFixture, linkedFixture } from './copy-fixture.ts';
-import { tempDir } from './temp.ts';
+import { REMOVAL_TIMEOUT, removeTempDir, tempDir } from './temp.ts';
 import { candidates, whichSync } from '@ttylabs/sigil/which';
 import { spawnSync } from 'node:child_process';
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
@@ -29,10 +28,9 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 /**
  * sigil's cache, empty, so that nothing here depends on what this machine has
@@ -196,14 +194,30 @@ describe('sigil package', () => {
 
   beforeEach(() => {
     exitCode = process.exitCode;
-    out = mkdtempSync(join(tmpdir(), 'sigil-pkg-'));
+    out = tempDir('sigil-pkg-');
   });
 
   afterEach(() => {
     process.exitCode = exitCode;
-    rmSync(out, { force: true, maxRetries: 5, recursive: true });
     vi.restoreAllMocks();
   });
+
+  /**
+   * Removes `out` as soon as the test that called this has finished, with the
+   * retries `removeTempDir()` gives `rm` (SIG-1092).
+   *
+   * Every `out` is made by `tempDir()` and so is removed when the file ends,
+   * which is where a directory holding a binary a test **ran** has to go: a
+   * freshly run `.exe` is still open to whatever scans it on Windows, and the
+   * end of the file is long after (see "A directory holding an executable a
+   * test ran is not removed by the test" in `packages/sigil/src/testing/AGENTS.md`).
+   * A test that compiles a binary of about 100 MB and never runs it has no such
+   * wait to give it, and leaving it would put one more on the disk until the
+   * file ends -- so it asks for this, and goes on removing it as it always did.
+   */
+  const removeOutWhenDone = (): void => {
+    onTestFinished(() => removeTempDir(out), REMOVAL_TIMEOUT);
+  };
 
   it('should refuse an entry that exports no schema, before it asks which runtime', async () => {
     // SIG-567. Refused by the same pass `build` runs, so no runtime is needed
@@ -276,104 +290,92 @@ describe('sigil package', () => {
       // `sigil.json` was deciding this silently. A flag is the caller's own
       // immediate act and needs no echo; an answered prompt is on screen
       // already. The file is the one source that was invisible.
-      const app = mkdtempSync(join(tmpdir(), 'sigil-pkg-app-'));
+      const app = tempDir('sigil-pkg-app-');
 
-      try {
-        copyFixture(join(fixtures, 'buildable'), app);
-        writeFileSync(
-          join(app, 'sigil.json'),
-          `${JSON.stringify({ package: { runtime: 'bun' } }, undefined, 2)}\n`,
-          'utf-8'
-        );
+      copyFixture(join(fixtures, 'buildable'), app);
+      writeFileSync(
+        join(app, 'sigil.json'),
+        `${JSON.stringify({ package: { runtime: 'bun' } }, undefined, 2)}\n`,
+        'utf-8'
+      );
 
-        // a target Bun cannot build, so the run refuses in the pre-flight and
-        // this needs no compiler and no download
-        const declared = await sigil(
-          app ? 'package' : 'package',
-          app,
-          '--out',
-          out,
-          '--target',
-          'windows-arm64'
-        );
+      // a target Bun cannot build, so the run refuses in the pre-flight and
+      // this needs no compiler and no download
+      const declared = await sigil(
+        app ? 'package' : 'package',
+        app,
+        '--out',
+        out,
+        '--target',
+        'windows-arm64'
+      );
 
-        expect(declared.err).toContain(`Using bun from ${CONFIG_FILE}`);
-        expect(declared.err).toContain('--runtime');
+      expect(declared.err).toContain(`Using bun from ${CONFIG_FILE}`);
+      expect(declared.err).toContain('--runtime');
 
-        // and nothing is said when the flag supplied it
-        const flagged = await sigil(
-          'package',
-          app,
-          '--out',
-          out,
-          '--runtime',
-          'bun',
-          '--target',
-          'windows-arm64'
-        );
+      // and nothing is said when the flag supplied it
+      const flagged = await sigil(
+        'package',
+        app,
+        '--out',
+        out,
+        '--runtime',
+        'bun',
+        '--target',
+        'windows-arm64'
+      );
 
-        expect(flagged.err).not.toContain('Using bun from');
-      } finally {
-        rmSync(app, { force: true, maxRetries: 5, recursive: true });
-      }
+      expect(flagged.err).not.toContain('Using bun from');
     }, 60_000);
 
     it('should refuse a spelling the config invented', async () => {
-      const app = mkdtempSync(join(tmpdir(), 'sigil-pkg-app-'));
+      const app = tempDir('sigil-pkg-app-');
 
-      try {
-        copyFixture(join(fixtures, 'buildable'), app);
-        writeFileSync(
-          join(app, 'sigil.json'),
-          `${JSON.stringify({ package: { runtime: 'deno' } }, undefined, 2)}\n`,
-          'utf-8'
-        );
+      copyFixture(join(fixtures, 'buildable'), app);
+      writeFileSync(
+        join(app, 'sigil.json'),
+        `${JSON.stringify({ package: { runtime: 'deno' } }, undefined, 2)}\n`,
+        'utf-8'
+      );
 
-        // refused by the config reader's own `choices`, which is the same
-        // vocabulary `--runtime` carries -- so the flag and the file cannot come
-        // to mean two different things
-        const { err } = await sigil('package', app, '--out', out);
+      // refused by the config reader's own `choices`, which is the same
+      // vocabulary `--runtime` carries -- so the flag and the file cannot come
+      // to mean two different things
+      const { err } = await sigil('package', app, '--out', out);
 
-        expect(err).toContain('deno');
-        expect(process.exitCode).toBeTruthy();
-      } finally {
-        rmSync(app, { force: true, maxRetries: 5, recursive: true });
-      }
+      expect(err).toContain('deno');
+      expect(process.exitCode).toBeTruthy();
     }, 60_000);
 
     it('should take the runtime from sigil.json, and let the flag beat it', async () => {
-      const app = mkdtempSync(join(tmpdir(), 'sigil-pkg-app-'));
+      const app = tempDir('sigil-pkg-app-');
 
-      try {
-        copyFixture(join(fixtures, 'buildable'), app);
-        writeFileSync(
-          join(app, 'sigil.json'),
-          `${JSON.stringify({ package: { runtime: 'node' } }, undefined, 2)}\n`,
-          'utf-8'
-        );
+      copyFixture(join(fixtures, 'buildable'), app);
+      writeFileSync(
+        join(app, 'sigil.json'),
+        `${JSON.stringify({ package: { runtime: 'node' } }, undefined, 2)}\n`,
+        'utf-8'
+      );
 
-        // Asserted through the **pre-flight**, which is what makes it cheap
-        // enough to always run: no compiler, no `node_modules`, no 138 MB of
-        // output. The message names which runtime the chooser picked, which is
-        // the thing under test.
-        //
-        // The target has to be one the *node* path refuses on every platform,
-        // and a foreign **platform** is not that: this used `linux-arm64`,
-        // which is foreign on a Mac and the host on a Linux runner, so the
-        // assertion held on the machine it was written on and failed on every
-        // ubuntu job. A pinned Node below the `--build-sea` floor is
-        // platform-independent -- no Node packages 24 anywhere.
-        const declared = await sigil('package', app, '--out', out, '--runtime', 'node@24.22.1');
-        expect(declared.err).toMatch(/cannot package itself/);
+      // Asserted through the **pre-flight**, which is what makes it cheap
+      // enough to always run: no compiler, no `node_modules`, no 138 MB of
+      // output. The message names which runtime the chooser picked, which is
+      // the thing under test.
+      //
+      // The target has to be one the *node* path refuses on every platform,
+      // and a foreign **platform** is not that: this used `linux-arm64`,
+      // which is foreign on a Mac and the host on a Linux runner, so the
+      // assertion held on the machine it was written on and failed on every
+      // ubuntu job. A pinned Node below the `--build-sea` floor is
+      // platform-independent -- no Node packages 24 anywhere.
+      const declared = await sigil('package', app, '--out', out, '--runtime', 'node@24.22.1');
+      expect(declared.err).toMatch(/cannot package itself/);
 
-        // and the file's own `node` is what answers when nothing overrides it,
-        // which is the other half: a target Bun cannot build would be refused
-        // by the *bun* message if the file had been ignored
-        const fromFile = await sigil('package', app, '--out', out, '--target', 'windows-arm64');
-        expect(fromFile.err).not.toContain('Bun cannot build');
-      } finally {
-        rmSync(app, { force: true, maxRetries: 5, recursive: true });
-      }
+      // and the file's own `node` is what answers when nothing overrides it,
+      // which is the other half: a target Bun cannot build would be refused
+      // by the *bun* message if the file had been ignored
+      const fromFile = await sigil('package', app, '--out', out, '--target', 'windows-arm64');
+      expect(fromFile.err).not.toContain('Bun cannot build');
     }, 120_000);
   });
 
@@ -397,7 +399,7 @@ describe('sigil package', () => {
 
     beforeEach(() => {
       path = process.env.PATH;
-      fakebin = mkdtempSync(join(tmpdir(), 'sigil-stubnode-'));
+      fakebin = tempDir('sigil-stubnode-');
 
       const name = [...candidates('node', { path: fakebin })].find((one) =>
         one.startsWith(fakebin)
@@ -413,7 +415,6 @@ describe('sigil package', () => {
 
     afterEach(() => {
       process.env.PATH = path;
-      rmSync(fakebin, { force: true, maxRetries: 5, recursive: true });
     });
 
     it.skipIf(process.platform === 'win32')(
@@ -521,44 +522,40 @@ describe('sigil package', () => {
       // value goes through `parseSpec()` and `resolveExec()` -- which is the path
       // `--runtime bun` takes. A canary is not a release, so a spec naming one is
       // refused; the bare name has to reach the executable instead of a registry
-      const dir = mkdtempSync(join(tmpdir(), 'sigil-canary-'));
+      const dir = tempDir('sigil-canary-');
       const ran = join(dir, 'ran');
       const downloads: string[] = [];
 
-      try {
-        writeExecutable(
-          join(dir, 'bun'),
-          `#!/bin/sh\n[ "$1" = "--version" ] && { echo '1.3.0-canary.5+abc'; exit 0; }\nif [ "$1" = "build" ]; then\n  echo ran > '${ran}'\n  for a in "$@"; do [ "$prev" = "--outfile" ] && out="$a"; prev="$a"; done\n  echo PLACEHOLDER > "$out"; exit 0\nfi\nexit 1\n`
-        );
-        vi.stubGlobal('fetch', (url: string) => {
-          downloads.push(String(url));
-          return Promise.reject(new Error('offline'));
-        });
+      writeExecutable(
+        join(dir, 'bun'),
+        `#!/bin/sh\n[ "$1" = "--version" ] && { echo '1.3.0-canary.5+abc'; exit 0; }\nif [ "$1" = "build" ]; then\n  echo ran > '${ran}'\n  for a in "$@"; do [ "$prev" = "--outfile" ] && out="$a"; prev="$a"; done\n  echo PLACEHOLDER > "$out"; exit 0\nfi\nexit 1\n`
+      );
+      vi.stubGlobal('fetch', (url: string) => {
+        downloads.push(String(url));
+        return Promise.reject(new Error('offline'));
+      });
 
-        expect(parseSpec('bun')).toEqual({ runtime: 'bun' });
-        expect(() => parseSpec('bun@1.3.0-canary.5+abc')).toThrow(/is not a version/);
+      expect(parseSpec('bun')).toEqual({ runtime: 'bun' });
+      expect(() => parseSpec('bun@1.3.0-canary.5+abc')).toThrow(/is not a version/);
 
-        await withBun(dir, () =>
-          sigil(
-            'package',
-            join(fixtures, 'buildable'),
-            '--out',
-            out,
-            '--runtime',
-            parseSpec('bun').runtime,
-            '--target',
-            label(hostTarget())
-          )
-        );
+      await withBun(dir, () =>
+        sigil(
+          'package',
+          join(fixtures, 'buildable'),
+          '--out',
+          out,
+          '--runtime',
+          parseSpec('bun').runtime,
+          '--target',
+          label(hostTarget())
+        )
+      );
 
-        // the stand-in cannot sign what it writes on macOS, so the run may fail
-        // late; what is asked is which executable was used and whether anything
-        // was fetched
-        expect(existsSync(ran)).toBe(true);
-        expect(downloads).toEqual([]);
-      } finally {
-        rmSync(dir, { force: true, maxRetries: 5, recursive: true });
-      }
+      // the stand-in cannot sign what it writes on macOS, so the run may fail
+      // late; what is asked is which executable was used and whether anything
+      // was fetched
+      expect(existsSync(ran)).toBe(true);
+      expect(downloads).toEqual([]);
     }, 60_000);
   });
 
@@ -775,6 +772,7 @@ describe('sigil package', () => {
     it.skipIf(!hasBun)(
       'should leave only binaries in the output directory',
       async () => {
+        removeOutWhenDone();
         // the other half of the same claim, and the user-visible reason the bundle
         // moved: `sigil package` defaulted to `dist/` beside `sigil build`, and
         // `clean()` empties whichever directory it is given -- so each command
@@ -882,7 +880,7 @@ describe('sigil package', () => {
       // the build can see coming is a build error. Asserted as the *absence of
       // output*, because a refusal that arrives after the bundle is a refusal
       // that charged for a type-check and a bundle first
-      rmSync(out, { force: true, maxRetries: 5, recursive: true });
+      await removeTempDir(out);
 
       const { err } = await sigil(
         'package',
@@ -911,7 +909,7 @@ describe('sigil package', () => {
       // thing anybody typed with `No such built-in module`. That is the
       // build-reported-success-executable-dies class three other gates in this
       // package already exist for.
-      rmSync(out, { force: true, maxRetries: 5, recursive: true });
+      await removeTempDir(out);
 
       const { err } = await sigil(
         'package',
@@ -936,34 +934,30 @@ describe('sigil package', () => {
     it('should refuse an app that declared one in sigil.json', async () => {
       // the flag and the file reach the same check, because `build.external`
       // is where an app with a native dependency actually says so
-      const app = mkdtempSync(join(tmpdir(), 'sigil-pkg-app-'));
+      const app = tempDir('sigil-pkg-app-');
 
-      try {
-        copyFixture(join(fixtures, 'buildable'), app);
-        writeFileSync(
-          join(app, 'sigil.json'),
-          `${JSON.stringify(
-            { build: { external: ['oxc-parser'] }, package: { runtime: 'bun' } },
-            undefined,
-            2
-          )}\n`,
-          'utf-8'
-        );
+      copyFixture(join(fixtures, 'buildable'), app);
+      writeFileSync(
+        join(app, 'sigil.json'),
+        `${JSON.stringify(
+          { build: { external: ['oxc-parser'] }, package: { runtime: 'bun' } },
+          undefined,
+          2
+        )}\n`,
+        'utf-8'
+      );
 
-        const { err } = await sigil('package', app, '--out', out);
+      const { err } = await sigil('package', app, '--out', out);
 
-        expect(err).toContain('Cannot package an app with external packages');
-        expect(err).toContain('oxc-parser');
-      } finally {
-        rmSync(app, { force: true, maxRetries: 5, recursive: true });
-      }
+      expect(err).toContain('Cannot package an app with external packages');
+      expect(err).toContain('oxc-parser');
     }, 60_000);
 
     it('should refuse a signing identity nothing could use, before building', async () => {
       // `codesign` is macOS's, so an identity with no darwin target is a
       // request that cannot be honoured -- and it used to be accepted and
       // dropped in silence, which is the half that matters
-      rmSync(out, { force: true, maxRetries: 5, recursive: true });
+      await removeTempDir(out);
 
       const { err } = await sigil(
         'package',
@@ -995,7 +989,7 @@ describe('sigil package', () => {
       // target is one Bun has no runtime for at all -- so the run still refuses,
       // for a reason that is about the target rather than about `PATH`.
       const path = process.env.PATH;
-      rmSync(out, { force: true, maxRetries: 5, recursive: true });
+      await removeTempDir(out);
 
       try {
         process.env.PATH = '';
@@ -1029,7 +1023,7 @@ describe('sigil package', () => {
         const calls = serveRuntimes({ lying: true });
         const [other] = CROSS;
 
-        rmSync(out, { force: true, maxRetries: 5, recursive: true });
+        await removeTempDir(out);
 
         const { err } = await withBun(stubBun(), () =>
           sigil(
@@ -1057,7 +1051,7 @@ describe('sigil package', () => {
       // `--sign=` is how a value gets deliberately emptied, and it used to pass
       // all three checks that read an identity -- reaching `codesign` as
       // `: no identity found` after the bundle and an 85 MB compile had run
-      rmSync(out, { force: true, maxRetries: 5, recursive: true });
+      await removeTempDir(out);
 
       const { err } = await sigil(
         'package',
@@ -1208,20 +1202,16 @@ describe('sigil package', () => {
         // this run's own intermediate: what is claimed is that packaging changed
         // nothing about what the app says, so the comparison should be with the
         // canonical unpackaged output
-        const built = mkdtempSync(join(tmpdir(), 'sigil-pkg-built-'));
+        const built = tempDir('sigil-pkg-built-');
 
-        try {
-          await sigil('build', join(fixtures, 'buildable'), '--out', built);
+        await sigil('build', join(fixtures, 'buildable'), '--out', built);
 
-          const unpackaged = spawnSync(process.execPath, [join(built, 'buildable.mjs'), '--help'], {
-            encoding: 'utf-8',
-          });
+        const unpackaged = spawnSync(process.execPath, [join(built, 'buildable.mjs'), '--help'], {
+          encoding: 'utf-8',
+        });
 
-          expect(unpackaged.status, unpackaged.stderr).toBe(0);
-          expect(help.stdout).toBe(unpackaged.stdout);
-        } finally {
-          rmSync(built, { force: true, maxRetries: 5, recursive: true });
-        }
+        expect(unpackaged.status, unpackaged.stderr).toBe(0);
+        expect(help.stdout).toBe(unpackaged.stdout);
 
         // and a lazily loaded command, which is the thing a flattened or
         // mis-chunked bundle gets wrong while answering `--help` correctly
@@ -1248,7 +1238,7 @@ describe('sigil package', () => {
         expect(process.exitCode).toBeFalsy();
 
         const ran = spawnSync(join(out, binaryName('pty-app', hostTarget())), ['run'], {
-          cwd: tmpdir(),
+          cwd: tempDir('sigil-pkg-pty-cwd-'),
           encoding: 'utf-8',
         });
         expect(ran.stdout, ran.stderr).toBe('{"code":3,"signal":null}\n');
@@ -1304,20 +1294,16 @@ describe('sigil package', () => {
         // against a real `sigil build`, which is the canonical unpackaged
         // output: what is claimed is that wrapping the entry and flattening the
         // chunks changed nothing about what the app says
-        const built = mkdtempSync(join(tmpdir(), 'sigil-pkg-built-'));
+        const built = tempDir('sigil-pkg-built-');
 
-        try {
-          await sigil('build', join(fixtures, 'buildable'), '--out', built);
+        await sigil('build', join(fixtures, 'buildable'), '--out', built);
 
-          const unpackaged = spawnSync(process.execPath, [join(built, 'buildable.mjs'), '--help'], {
-            encoding: 'utf-8',
-          });
+        const unpackaged = spawnSync(process.execPath, [join(built, 'buildable.mjs'), '--help'], {
+          encoding: 'utf-8',
+        });
 
-          expect(unpackaged.status, unpackaged.stderr).toBe(0);
-          expect(help.stdout).toBe(unpackaged.stdout);
-        } finally {
-          rmSync(built, { force: true, maxRetries: 5, recursive: true });
-        }
+        expect(unpackaged.status, unpackaged.stderr).toBe(0);
+        expect(help.stdout).toBe(unpackaged.stdout);
 
         const cmd = spawnSync(binary, ['greet', 'Ada'], { encoding: 'utf-8' });
         expect(cmd.status, cmd.stderr).toBe(0);
@@ -1384,6 +1370,7 @@ describe('sigil package', () => {
     it.skipIf(!hasBun || label(hostTarget()) !== 'darwin-arm64')(
       'should sign the darwin member of a mixed set and build the rest unsigned',
       async () => {
+        removeOutWhenDone();
         // The severe regression round 3 found. Moving the identity refusal down
         // to the per-target compile layer turned a per-SET decision into a
         // per-target one: this invocation built the darwin binary, signed it,
@@ -1435,8 +1422,6 @@ describe('sigil package', () => {
       // refusal leaves the directory as it found it -- and the `stamp()` guard
       // inside the loop is defensive against a race, which its own comment
       // says rather than implying a test covers it.
-      rmSync(out, { force: true, maxRetries: 5, recursive: true });
-      mkdirSync(out, { recursive: true });
       writeFileSync(join(out, 'buildable-linux-x64'), 'PREVIOUS GOOD RELEASE', 'utf-8');
       writeFileSync(join(out, 'keepme.txt'), 'bystander', 'utf-8');
 
@@ -1537,7 +1522,7 @@ describe('sigil package', () => {
 
       beforeEach(() => {
         path = process.env.PATH;
-        fakebin = mkdtempSync(join(tmpdir(), 'sigil-stubnode-deep-'));
+        fakebin = tempDir('sigil-stubnode-deep-');
 
         const name = [...candidates('node', { path: fakebin })].find((one) =>
           one.startsWith(fakebin)
@@ -1553,7 +1538,6 @@ describe('sigil package', () => {
 
       afterEach(() => {
         process.env.PATH = path;
-        rmSync(fakebin, { force: true, maxRetries: 5, recursive: true });
       });
 
       const pack = (app: string, ...rest: string[]) =>
@@ -1657,6 +1641,7 @@ describe('sigil package', () => {
     it.skipIf(!hasBun && !hasBuildSea)(
       'should count the same utility rules with no dist/, a shaken one and an unshaken one',
       async () => {
+        removeOutWhenDone();
         // SIG-354. The package's bundle goes into a staging directory under
         // `node_modules/.sigil`, so the only directory the style shake left out
         // was one it would never have entered -- and the `dist/` an earlier
