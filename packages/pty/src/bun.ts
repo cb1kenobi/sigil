@@ -25,6 +25,7 @@ interface BunGlobal {
     options: {
       cwd?: string;
       env: Record<string, string>;
+      windowsVerbatimArguments?: boolean;
       terminal: {
         cols: number;
         rows: number;
@@ -61,6 +62,7 @@ export function spawnBun(launch: Launch, deliver: (data: Uint8Array) => void): B
       data: (_terminal, data) => deliver(data),
       rows: launch.rows,
     },
+    ...(launch.verbatim ? { windowsVerbatimArguments: true } : {}),
   });
   const terminal = child.terminal;
   if (terminal === undefined) {

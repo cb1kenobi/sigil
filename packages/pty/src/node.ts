@@ -17,7 +17,8 @@ interface NodePtyChild {
 interface NodePty {
   spawn(
     file: string,
-    args: string[],
+    // a string is a command line, used as it is: Windows only, which is the only place it is passed
+    args: string[] | string,
     options: {
       name: string;
       cols: number;
@@ -100,16 +101,20 @@ export function nodeExit(exit: { exitCode: number; signal?: number }): PtyExit {
 /** Starts a child under node-pty. */
 export function spawnNode(launch: Launch, deliver: (data: Uint8Array) => void): Backend {
   const windows = process.platform === 'win32';
-  const child = nodePty().spawn(launch.command, [...launch.args], {
-    cols: launch.cols,
-    cwd: launch.cwd,
-    // bytes, so that nothing here decodes a chunk that may end inside a character.
-    // Windows has strings only and says so if asked otherwise
-    ...(windows ? {} : { encoding: null }),
-    env: launch.env,
-    name: launch.env.TERM ?? 'xterm-256color',
-    rows: launch.rows,
-  });
+  const child = nodePty().spawn(
+    launch.command,
+    launch.verbatim ? launch.args.join(' ') : [...launch.args],
+    {
+      cols: launch.cols,
+      cwd: launch.cwd,
+      // bytes, so that nothing here decodes a chunk that may end inside a character.
+      // Windows has strings only and says so if asked otherwise
+      ...(windows ? {} : { encoding: null }),
+      env: launch.env,
+      name: launch.env.TERM ?? 'xterm-256color',
+      rows: launch.rows,
+    }
+  );
   if (windows) {
     // node-pty writes a key to ConPTY's input pipe through a socket of its own with no
     // `error` listener, and once the child has gone that write fails with `EAGAIN`: an

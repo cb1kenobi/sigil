@@ -77,6 +77,17 @@ try {
   result.afterExit = String(e);
 }
 
+if (windows) {
+  // a line for cmd.exe reaches it with its quotes, rather than each with a backslash before it
+  const verbatim = spawn('cmd.exe', ['/d', '/s', '/c', '"echo "C:\\My Dir\\pkg" & echo second"'], {
+    windowsVerbatimArguments: true,
+  });
+  const text = read(verbatim);
+  await text.until('second');
+  await verbatim.exited;
+  result.verbatim = text.text;
+}
+
 try {
   spawn('sigil-pty-no-such-command');
   result.refused = null;

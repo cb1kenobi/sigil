@@ -1,6 +1,7 @@
 import { spawn } from '../src/index.js';
 import { nodeExit } from '../src/node.js';
 import { events, fixture, read } from './helpers.js';
+import { strip } from '@ttylabs/sigil/ansi';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -281,16 +282,47 @@ describe('spawn() under Node', () => {
         expect(error?.code).toBe('EINVAL');
         expect(error?.syscall).toBe('spawn sigil-pty-batch');
         expect(error?.path?.toLowerCase()).toBe(join(dir, 'sigil-pty-batch.cmd').toLowerCase());
-        expect(error?.message).toContain('cmd.exe /d /s /c');
+        expect(error?.message).toContain('windowsVerbatimArguments: true');
         expect(() => spawn('sigil-pty-batch2', [], { env })).toThrow(
           expect.objectContaining({ code: 'EINVAL' })
         );
-        expect(() => spawn(join(dir, 'sigil-pty-batch.cmd'), [], { env })).toThrow(
-          expect.objectContaining({ code: 'EINVAL' })
-        );
+        // Windows drops trailing dots and spaces from a name, so these start the same file
+        for (const name of [
+          'sigil-pty-batch.cmd',
+          'sigil-pty-batch.cmd.',
+          'sigil-pty-batch.cmd. .',
+        ]) {
+          expect(() => spawn(join(dir, name), ['x&calc'], { env })).toThrow(
+            expect.objectContaining({ code: 'EINVAL' })
+          );
+        }
       } finally {
         rmSync(dir, { force: true, recursive: true });
       }
+    }
+  );
+
+  it.runIf(windows)(
+    'should hand cmd.exe a line it was given whole, with its quotes, when asked to',
+    async () => {
+      // what the batch-file refusal tells a caller to do instead
+      const line = '"echo "C:\\My Dir\\pkg" & echo second"';
+      const verbatim = spawn('cmd.exe', ['/d', '/s', '/c', line], {
+        windowsVerbatimArguments: true,
+      });
+      const out = read(verbatim);
+      await out.until('second');
+      await verbatim.exited;
+
+      expect(strip(out.text())).toContain('"C:\\My Dir\\pkg"');
+      expect(strip(out.text())).not.toContain('\\"');
+
+      // and the option is what does it: quoted for the C runtime, each " gains a backslash
+      const quoted = spawn('cmd.exe', ['/d', '/s', '/c', line]);
+      const mangled = read(quoted);
+      await quoted.exited;
+
+      expect(strip(mangled.text())).toContain('\\"');
     }
   );
 

@@ -20,6 +20,14 @@ export interface PtyOptions {
    * pair in the environment outranks it for a program that reads them first.
    */
   env?: Record<string, string | undefined>;
+  /**
+   * On Windows, hands `args` over as they are, joined with spaces, rather than quoting
+   * each one for the C runtime. Ignored elsewhere. Node's `spawn()` option of the same
+   * name, and for the same use: a line for `cmd.exe /d /s /c`, which the caller has
+   * quoted for `cmd.exe` and which ordinary quoting would mangle by putting a backslash
+   * before each `"` in it.
+   */
+  windowsVerbatimArguments?: boolean;
 }
 
 /** A child running under a pseudo-terminal of its own. */

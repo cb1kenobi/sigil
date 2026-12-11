@@ -93,8 +93,18 @@ no `PATH` is looked up on the parent's, and the path found is what is started. A
 `.bat` or `.cmd` is refused there with `code` `'EINVAL'`, as Node's `spawn()`
 refuses one: Windows runs a batch file through `cmd.exe`, which would read `&`, `|`,
 `^` or `%` in an argument as more commands. So `spawn('npm', ...)` throws on Windows;
-run `spawn('cmd.exe', ['/d', '/s', '/c', 'npm ...'])` and quote the line for
-`cmd.exe` yourself. `write()`, `resize()` and
+run the line through `cmd.exe` yourself, quoted for it, and pass
+`windowsVerbatimArguments`, as Node's `spawn()` takes it, so that the line reaches
+`cmd.exe` as written rather than with a backslash before each `"`:
+
+```js
+spawn('cmd.exe', ['/d', '/s', '/c', '"npm install "C:\\My Dir\\pkg""'], {
+  windowsVerbatimArguments: true,
+});
+```
+
+A name with trailing dots or spaces, such as `run.cmd.`, is the same file to Windows
+and is refused too. `write()`, `resize()` and
 `kill()` do nothing once the child has ended.
 
 ## Platforms

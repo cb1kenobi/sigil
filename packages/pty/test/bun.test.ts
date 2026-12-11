@@ -1,4 +1,5 @@
 import { fixture } from './helpers.js';
+import { strip } from '@ttylabs/sigil/ansi';
 import { whichSync } from '@ttylabs/sigil/which';
 import { spawnSync } from 'node:child_process';
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -18,6 +19,8 @@ interface Measured {
   kill: unknown;
   term: (string | undefined)[];
   afterExit: string;
+  /** Windows only: what cmd.exe printed for a line handed over verbatim. */
+  verbatim: string;
   exiting: string[];
   refused: unknown;
   nodePty: string[];
@@ -89,6 +92,14 @@ describe.skipIf(skip)('spawn() under Bun', () => {
     expect(m.kill).toStrictEqual({ code: null, signal: m.windows ? 'SIGTERM' : 'SIGHUP' });
     expect(m.afterExit).toBe('ignored');
   });
+
+  it.runIf(process.platform === 'win32')(
+    'should hand cmd.exe a line it was given whole, with its quotes, when asked to',
+    () => {
+      expect(strip(m.verbatim)).toContain('"C:\\My Dir\\pkg"');
+      expect(strip(m.verbatim)).not.toContain('\\"');
+    }
+  );
 
   it('should not throw from a write or a resize while the child is exiting', () => {
     expect(m.exiting).toStrictEqual([]);

@@ -12,6 +12,8 @@ export interface Launch {
   readonly rows: number;
   readonly cwd: string | undefined;
   readonly env: Record<string, string>;
+  /** Whether `args` go to Windows as they are, joined with spaces. Only ever true there. */
+  readonly verbatim: boolean;
 }
 
 /** What a backend gives back: the child, as the raw operations `Pty` is made of. */
@@ -136,9 +138,11 @@ function cannotStart(command: string, why: string, code = 'ENOENT', path = comma
 /**
  * A batch file, which Windows starts through `cmd.exe` whatever it is asked: `cmd.exe`
  * parses the command line, and node-pty quotes an argument only for a space, so `&`,
- * `|`, `^` and `%` in one would run as commands (CVE-2024-27980).
+ * `|`, `^` and `%` in one would run as commands (CVE-2024-27980). Trailing dots and
+ * spaces are allowed for, because Windows drops them from a file name: `run.cmd.` is
+ * `run.cmd`, which is how Node's first fix was got round (CVE-2024-36138).
  */
-const BATCH = /\.(?:bat|cmd)$/i;
+const BATCH = /\.(?:bat|cmd)[\s.]*$/i;
 
 /**
  * Starts a program under a pseudo-terminal of its own.
@@ -191,7 +195,7 @@ export function spawn(
     // refused as Node's own spawn() refuses one without `shell`, which this has none of
     throw cannotStart(
       command,
-      `${found} is a batch file, which Windows runs through cmd.exe; run cmd.exe /d /s /c yourself, quoting for it`,
+      `${found} is a batch file, which Windows runs through cmd.exe; run spawn('cmd.exe', ['/d', '/s', '/c', '"<line>"'], { windowsVerbatimArguments: true }) with the line quoted for cmd.exe`,
       'EINVAL',
       found
     );
@@ -208,6 +212,7 @@ export function spawn(
     cwd,
     env,
     rows,
+    verbatim: windows && options.windowsVerbatimArguments === true,
   };
 
   const listeners = new Set<(data: Uint8Array) => void>();

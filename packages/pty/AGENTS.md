@@ -98,6 +98,20 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   are the ones Node and Rust both declined to get right on a caller's behalf, and
   `cmd.exe /d /s /c` with a line the caller quoted is the explicit way to ask for a
   shell. Off Windows a `.cmd` is a file like any other and is not looked at.
+- **Trailing dots and spaces are part of the batch-file check.** Windows drops them from
+  the last part of a path, so `run.cmd.` and `run.cmd ` start `run.cmd` -- the way round
+  Node's first fix, CVE-2024-36138 -- and `whichSync()` finds them, since `stat` is
+  asked the same normalized name. The pattern allows for them, as Node's check does.
+- **`windowsVerbatimArguments` is what makes the advice above work.** Both backends
+  build a Windows command line by the C runtime's rules -- node-pty's
+  `argsToCommandLine`, and libuv's quoting under Bun -- which put a backslash before
+  every `"`. `cmd.exe` does not read that escape, so a line quoted for it, `npm install
+  "C:\My Dir\pkg"`, reached it with stray backslashes and quotes that no longer pair.
+  The option has Node's name and Node's meaning: on Windows the arguments are joined with
+  spaces and handed over as they are -- node-pty takes a string as a command line, Bun
+  has the same option -- and elsewhere it is ignored. It is opt-in rather than inferred
+  from the command being `cmd.exe`, as it is in Node, where only `shell` turns it on:
+  a caller passing ordinary arguments to `cmd.exe` keeps ordinary quoting.
 - **The environment: `TERM`, and no stale size.** `TERM` is `xterm-256color` unless
   the caller names one, and cannot be removed or emptied: node-pty puts one back
   whatever it is given, so `TERM: undefined` or `TERM: ''` leaves the default on both
