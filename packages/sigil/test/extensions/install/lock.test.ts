@@ -5,8 +5,9 @@ import {
 } from '../../../src/extensions/install/index.js';
 import { lockPath, withMountLock } from '../../../src/extensions/install/lock.js';
 import { CLIError } from '../../../src/util/cli-error.js';
+import { tgz } from '../../tar.js';
 import { tempDir } from '../../temp.js';
-import { readRecords, sigilPkg, tgz } from './helpers.js';
+import { readRecords, sigilPkg } from './helpers.js';
 import {
   chmodSync,
   existsSync,

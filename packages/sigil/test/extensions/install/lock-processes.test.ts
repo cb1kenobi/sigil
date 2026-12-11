@@ -1,7 +1,8 @@
 import { lockPath, withMountLock } from '../../../src/extensions/install/lock.js';
 import { dist } from '../../static-graph.js';
+import { tgz } from '../../tar.js';
 import { tempDir } from '../../temp.js';
-import { readRecords, sigilPkg, tgz } from './helpers.js';
+import { readRecords, sigilPkg } from './helpers.js';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';

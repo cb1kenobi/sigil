@@ -1,8 +1,9 @@
 import { installExtension } from '../../../src/extensions/install/index.js';
 import { makeScratch, scratchAdvice } from '../../../src/extensions/install/store.js';
 import { CLIError } from '../../../src/util/cli-error.js';
+import { tgz } from '../../tar.js';
 import { tempDir } from '../../temp.js';
-import { sigilPkg, tgz } from './helpers.js';
+import { sigilPkg } from './helpers.js';
 import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';

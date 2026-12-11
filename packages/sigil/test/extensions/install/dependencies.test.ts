@@ -13,8 +13,9 @@ import { runCommand } from '../../../src/testing/command.js';
 import { whichSync } from '../../../src/which.js';
 import { bunPty } from '../../bun-pty.js';
 import { copyExecutable, writeExecutable } from '../../executable.js';
+import { tgz, type Member } from '../../tar.js';
 import { tempDir } from '../../temp.js';
-import { readRecords, sigilPkg, tgz, type Member } from './helpers.js';
+import { readRecords, sigilPkg } from './helpers.js';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import {
   existsSync,

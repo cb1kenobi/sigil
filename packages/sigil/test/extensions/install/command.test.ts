@@ -1,8 +1,9 @@
 import { installedExtensions } from '../../../src/extensions/index.js';
 import { extensionsCommand } from '../../../src/extensions/install/index.js';
 import { runCommand } from '../../../src/testing/command.js';
+import { tgz } from '../../tar.js';
 import { tempDir } from '../../temp.js';
-import { answer, readRecords, sigilPkg, sri, tgz, withoutNpmConfig } from './helpers.js';
+import { answer, readRecords, sigilPkg, sri, withoutNpmConfig } from './helpers.js';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';

@@ -1,6 +1,6 @@
 import { writeExecutable } from '../../sigil/test/executable.ts';
+import { tgz } from '../../sigil/test/tar.ts';
 import { tempDir } from './temp.js';
-import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   existsSync,
@@ -76,25 +76,23 @@ const NAME = (runtime: string): string => (EXE ? `${runtime}.${EXE}` : runtime);
 
 type Runtime = 'bun' | 'node';
 
-/** A real `.tar.gz` holding one executable where the runtime's archive puts it. */
+/**
+ * A real `.tar.gz` holding one executable where the runtime's archive puts it.
+ *
+ * Built in this process (SIG-1083): it used to spawn `tar -czf` over a directory
+ * it had written, which was one of the three spawns the first test made when it
+ * ran past vitest's timeout on Windows (SIG-1069), and one for every archive a test after it made.
+ * What the code under test spawns is still the real `tar`, over these bytes. A
+ * tar name is spelled with `/` whatever the platform, so these are not file
+ * system paths.
+ */
 function archive(runtime: Runtime, content: string, extra: string[] = []): Buffer {
-  const src = join(box, `src-${runtime}`);
-  const out = join(box, `${runtime}.tgz`);
-  const inside = runtime === 'node' ? join('node-v9.9.9-x', 'bin') : join('package', 'bin');
+  const inside = runtime === 'node' ? 'node-v9.9.9-x/bin' : 'package/bin';
 
-  rmSync(src, { force: true, recursive: true });
-  mkdirSync(join(src, inside), { recursive: true });
-  writeFileSync(join(src, inside, NAME(runtime)), content);
-
-  for (const [at, name] of extra.entries()) {
-    mkdirSync(join(src, `extra-${at}`), { recursive: true });
-    writeFileSync(join(src, `extra-${at}`, NAME(name)), `EXTRA-${at}`);
-  }
-
-  const made = spawnSync('tar', ['-czf', out, '-C', src, '.'], { encoding: 'utf-8' });
-  expect(made.status, made.stderr).toBe(0);
-
-  return readFileSync(out);
+  return tgz([
+    { data: content, path: `./${inside}/${NAME(runtime)}` },
+    ...extra.map((name, at) => ({ data: `EXTRA-${at}`, path: `./extra-${at}/${NAME(name)}` })),
+  ]);
 }
 
 const sha256 = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex');
@@ -184,11 +182,12 @@ describe('verifying a runtime against its own origin', () => {
     const COLD = { timeout: 30_000 };
 
     // The first test of the file, and the one that pays for every spawn being cold
-    // (SIG-1069): it runs `tar` twice and `node --version` once, and on Windows it
+    // (SIG-1069): it ran `tar` twice and `node --version` once, and on Windows it
     // took 10.7 s on one run where the next test, doing the same three spawns, took
-    // 0.36 s, and 0.2 s on a run that was not slow. Slow rather than stuck, and there
-    // is nothing to share: the other tests are already the warm case. 30 s is about
-    // three times the worst measured.
+    // 0.36 s, and 0.2 s on a run that was not slow. Slow rather than stuck, and
+    // there is nothing to share: the other tests are already the warm case. 30 s is
+    // about three times the worst measured. One of the three spawns was the one
+    // that built the archive, and is gone (SIG-1083).
     it('should extract and cache an archive that matches SHASUMS256.txt', COLD, async () => {
       const bytes = archive('node', 'REAL');
       const calls = origin({ bytes, digest: sha256(bytes) });

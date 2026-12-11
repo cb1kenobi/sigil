@@ -4,8 +4,9 @@ import {
   mirrorTarball,
   registryFor,
 } from '../../../src/extensions/install/registry.js';
+import { tgz } from '../../tar.js';
 import { tempDir } from '../../temp.js';
-import { answer, sigilPkg, sri, tgz, withoutNpmConfig } from './helpers.js';
+import { answer, sigilPkg, sri, withoutNpmConfig } from './helpers.js';
 import { writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';

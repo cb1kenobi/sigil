@@ -5,16 +5,9 @@ import {
 } from '../../../src/extensions/install/index.js';
 import { withMountLock } from '../../../src/extensions/install/lock.js';
 import { runCommand } from '../../../src/testing/command.js';
+import { tgz, type Member } from '../../tar.js';
 import { tempDir } from '../../temp.js';
-import {
-  answer,
-  readRecords,
-  sigilPkg,
-  sri,
-  tgz,
-  withoutNpmConfig,
-  type Member,
-} from './helpers.js';
+import { answer, readRecords, sigilPkg, sri, withoutNpmConfig } from './helpers.js';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
