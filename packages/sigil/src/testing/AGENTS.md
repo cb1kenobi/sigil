@@ -1255,6 +1255,45 @@ pre-commit hook and every local run.
   end of the file does not depend on it. The scan itself is an inference from
   the errors, not something observed. A test that runs a binary it built and
   cannot say that for its own retries should defer the same way.
+- **A packaged binary a test runs is given a cache of its own, and is never run
+  against a server that is real (SIG-1091).** `update-check.test.ts` ran two
+  packaged binaries, `wrapped-declared` and `confirmed-declared`, whose
+  `sigil.json` declared a GitHub checker for `acme/mycli`, and read nothing
+  they printed: both only asserted what `sigil package` had said. Measured by
+  running one with `DEBUG=sigil:*` and scratch `XDG_CACHE_HOME` and
+  `UPDATE_CACHE_DIR`: **it did reach the network**. `Checking in process
+  (github)...` and then a 404 from api.github.com, so every run of the suite
+  asked GitHub about a repository that does not exist. **It did not write a
+  cache**, and the reason is luck rather than design: a hand-called `check()`
+  with no `cacheDir` has no cache file, and the automatic check, which does use
+  `cache()`, is skipped before it starts because stderr is not a terminal.
+  `HTTPS_PROXY` does not stop it either (measured: the request still went out), so
+  there is no environment variable that keeps a binary off the network and the
+  only thing that does is the address its checker names. The suite's fetch guard
+  cannot help: it is in this process and the binary is another one.
+
+  So the two cases no longer run the binary (`run: false`), and every case that
+  does is run by `packageApp()`, which is the only call that spawns a packaged
+  binary in that file and replaces the two `packaged()` helpers each `describe`
+  carried. It gives the binary `XDG_CACHE_HOME` and `UPDATE_CACHE_DIR` in a
+  directory of its own, and **refuses to run one whose `sigil.json` names a real
+  server** -- a checker that is not `none` and whose address is not
+  `https://127.0.0.1:1`, which is every `github` one, since `sigil.json` has no `apiURL`. A checker an entry
+  declares in code names `apiURL: 'https://127.0.0.1:1'`, so the three cases
+  that declare one would be refused a connection if a check ever started, and
+  none does today: the automatic check is skipped without a terminal and the
+  hand-called `check()` reads no schema checker. Sabotaged four ways: dropping
+  `run: false` from the two cases throws from `packageApp()`; dropping
+  `XDG_CACHE_HOME` from the environment fails `should point every cache a
+  packaged run could use at a directory of its own` (which asks `cache()` where
+  the binary would keep its file); dropping `env` from the spawn fails `should
+  hand the binary the environment packagedEnv() made`; and a second
+  `spawnSync()` of a binary fails `should run a packaged binary in one place
+  only`, a read of the file's own source because a case that spawns for itself
+  is exactly what this is guarding against. What is not covered: an entry that
+  names a real server in code, which is a review's to see, and `auto-declared`,
+  whose declaration is now a
+  loopback `custom` one because any declaration does for what it asserts.
 
 Two leaks were not a missing cleanup, and they are the ones worth remembering.
 
