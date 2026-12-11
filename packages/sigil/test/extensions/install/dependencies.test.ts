@@ -2819,8 +2819,9 @@ const read = (name) => Number(readFileSync(join(pids, name), 'utf8'));
 const manager = read('manager');
 const grandchild = read('grandchild');
 const nobody = 2000000000;
+const parent = process.env.TASKKILL_PARENT;
 const end = (pid) => { try { process.kill(pid, 'SIGKILL'); } catch {} };
-const say = (text) => process.stdout.write(text.replaceAll('{m}', manager).replaceAll('{g}', grandchild).replaceAll('{n}', nobody) + '\\n');
+const say = (text) => process.stdout.write(text.replaceAll('{m}', manager).replaceAll('{g}', grandchild).replaceAll('{n}', nobody).replaceAll('{p}', parent) + '\\n');
 const mode = process.env.TASKKILL_MODE;
 writeFileSync(join(pids, 'taskkill-argv'), process.argv.slice(2).join(' '));
 if (mode !== 'survivor') end(grandchild);
@@ -2831,24 +2832,25 @@ if (mode === 'raced') {
   say('SUCCESS: The process with PID {g} (child process of PID {m}) has been terminated.');
   say('ERROR: The process with PID {n} (child process of PID {g}) could not be terminated.');
   say('Reason: There is no running instance of the task.');
-  say('SUCCESS: The process with PID {m} (child process of PID 4) has been terminated.');
+  say('SUCCESS: The process with PID {m} (child process of PID {p}) has been terminated.');
   process.exit(128);
 }
 if (mode === 'localized') {
   say('ERREUR : impossible d arreter le processus de PID {n} (processus enfant du PID {g}).');
   say('Raison : aucune instance de la tache en cours.');
   say('REUSSITE : le processus de PID {g} (processus enfant du PID {m}) a ete arrete.');
+  say('REUSSITE : le processus de PID {m} (processus enfant du PID {p}) a ete arrete.');
   process.exit(128);
 }
 if (mode === 'survivor') {
-  say('SUCCESS: The process with PID {m} (child process of PID 4) has been terminated.');
+  say('SUCCESS: The process with PID {m} (child process of PID {p}) has been terminated.');
   say('ERROR: The process with PID {g} (child process of PID {m}) could not be terminated.');
   say('Reason: Access is survivor.');
   process.exit(128);
 }
 if (mode === 'other-code') {
   say('SUCCESS: The process with PID {g} (child process of PID {m}) has been terminated.');
-  say('SUCCESS: The process with PID {m} (child process of PID 4) has been terminated.');
+  say('SUCCESS: The process with PID {m} (child process of PID {p}) has been terminated.');
   say('ERROR: something else went wrong.');
   process.exit(1);
 }
@@ -2893,6 +2895,8 @@ if (mode === 'root-only') {
         STUB_WAIT: join(box, 'never'),
         SystemRoot: root,
         TASKKILL_MODE: mode ?? '',
+        // what the manager's own line names as its parent, which is this process
+        TASKKILL_PARENT: String(process.pid),
       })
     );
     mkdirSync(join(box, 'slow'));

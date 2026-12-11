@@ -960,7 +960,11 @@ function endTree(spawn: typeof spawnProcess, pid: number): Promise<string | unde
           return;
         }
 
-        const named = [...new Set((said.match(/\b[1-9]\d{0,9}\b/gu) ?? []).map(Number))];
+        // the manager's own line names its parent, which is this process and is no part of
+        // the tree: it is running, and asking about it would keep the message for ever
+        const named = [...new Set((said.match(/\b[1-9]\d{0,9}\b/gu) ?? []).map(Number))].filter(
+          (number) => number !== process.pid
+        );
         // it walked a tree, and there is something to say about every process it named
         const walked = code === TASKKILL_NOT_RUNNING && named.some((number) => number !== pid);
 

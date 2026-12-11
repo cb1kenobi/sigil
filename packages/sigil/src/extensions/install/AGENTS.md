@@ -772,7 +772,9 @@ scripts it will not run are something a caller has to be told; they arrive as
       `128`, `taskkill` named a process other than the manager (so it walked a tree, and the
       manager's own number alone is a manager that was already gone, which leaves its children
       where they are), and **every** number in its output is no longer running after up to 2 s.
-      The numbers are read out of the text with a pattern for digits and not for its sentences,
+      The manager's own line names its parent, which is the installer and not in the tree, so
+      this process's number is not asked about (found in review: real output has it, and a stand-in
+      that printed pid 4 hid that). The numbers are read out of the text with a pattern for digits and not for its sentences,
       because the sentences are translated and the numbers are not (a French run is a test). They
       are asked about with `process.kill(pid, 0)`, which is `processIsGone()` in `lock.ts`, the
       one definition the lock's holder check shares; on Windows libuv answers it from
@@ -795,7 +797,7 @@ scripts it will not run are something a caller has to be told; they arrive as
       liveness of the refused ones and not by the code. The next real failure now carries
       `taskkill`'s exit and output in the error, which is what SIG-1084's item 1 was missing.
     - **Proved off Windows, and not on it.** `the stop of a tree on Windows` fakes the
-      platform for the length of the stop (a getter on `process.platform`, put back after) and
+      platform for the length of the stop (`process.platform` redefined as `win32`, put back after) and
       points `SystemRoot` at a `System32/taskkill.exe` that ends what the mode says, prints
       what it is told to and exits as told, over a real manager and a real child holding its pipes.
       Two cases are the `128` over a gone tree (English, and French) and must not say "did not

@@ -222,7 +222,7 @@ function holderIsGone(token: string): boolean {
 /**
  * Whether there is known to be no process with this number, which `process.kill(pid, 0)` asks
  * without sending anything: `ESRCH` is none, and anything else (`EPERM` is somebody else's
- * process, and Windows says `EACCES` for one it will not open) is one that may be there.
+ * process, and Windows has its own refusals for one it will not open) is one that may be there.
  * A number that has been given out again is somebody else's and reads as there, which errs
  * toward the process still running.
  */
