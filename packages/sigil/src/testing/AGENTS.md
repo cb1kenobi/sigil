@@ -1219,13 +1219,14 @@ pre-commit hook and every local run.
   under a `node_modules` tree a cli fixture builds. With `tempDir()` the
   directory is the same one `mkdtempSync()` made before, with the same prefix.
   The only change is that something removes it.
-- **One copy per package, not one shared helper.** The four packages are
-  separate packages. `@ttylabs/cli` and the config stores reach
+- **One copy per package, not one shared helper.** The packages are
+  separate packages. `@ttylabs/cli`, `@ttylabs/mcp` and the config stores reach
   `@ttylabs/sigil` only through its `exports` map. `@ttylabs/sigil/testing` is
   published API for apps, and a helper that needs vitest's `afterAll` does not
   belong in a module that is runner-agnostic on purpose. A file outside every
   package would sit outside each package's `tsconfig` `include`. The file is
-  about fifty lines, and the four copies are identical so they can be diffed.
+  about fifty lines, and the five copies (cli, the two config stores, mcp and sigil)
+  are identical so they can be diffed.
   **The examples are not given one, and keep their own removal (SIG-1093).**
   Twenty-odd tests across ten examples write `rmSync(dir, { force: true,
   maxRetries: 5, recursive: true })` by hand, and `examples/disk-usage` and
@@ -1282,7 +1283,9 @@ pre-commit hook and every local run.
   cases that were already deferred and are read, not run -- five, so about
   500 MB at the file's end. Deferring every `out` would have made it seven or
   eight on a machine with Bun, which is past the point of removing early
-  instead. A CI runner has no Bun, so it holds three.
+  instead. A CI runner has no Bun, so it holds three at most, and only on the Node 26
+  jobs: node 22 and 24 cannot build a SEA, skip every compiling test, and hold
+  none.
   Searched first: of the 60 most recent failed `Test` runs (23 November to 11
   December), 49 logs name `package-command.test.ts`, every time as passing, and
   the one `EBUSY` or `EPERM` a removal raised is the `sigil-upd-pkg-` one SIG-1086
@@ -1295,6 +1298,12 @@ pre-commit hook and every local run.
   directory that exists after it was removed, which is why `should leave a
   previous release alone` removes nothing and writes into the empty `out` it
   was given.
+  The three early removals cannot reap a child first, as the entry above asks of
+  `new-tui.test.ts`: `sigil()` runs in this process and its compiler is not a
+  handle the test holds. A test that times out has its hook run while the
+  package is still writing, so the file also fails with `was written to after
+  it was removed` -- on a test that had already failed, and with the directory
+  removed again rather than left.
 - **A hand-written `maxRetries: 5` is a copy of `remove()`'s decision, and the
   ones in `packages/*/test/` are gone (SIG-1093).** `examples.test.ts`,
   `diff-lines-patch.test.ts` and `package-command.test.ts` wrote

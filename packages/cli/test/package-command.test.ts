@@ -15,7 +15,7 @@ import { CONFIG_FILE } from '../src/config.ts';
 import { run } from '../src/index.js';
 import { REVISIONS, runtimeFor, serveRuntimes, stubBun } from './bun-cross.ts';
 import { copyFixture, linkedFixture } from './copy-fixture.ts';
-import { removeTempDir, tempDir } from './temp.ts';
+import { REMOVAL_TIMEOUT, removeTempDir, tempDir } from './temp.ts';
 import { candidates, whichSync } from '@ttylabs/sigil/which';
 import { spawnSync } from 'node:child_process';
 import {
@@ -216,7 +216,7 @@ describe('sigil package', () => {
    * file ends -- so it asks for this, and goes on removing it as it always did.
    */
   const removeOutWhenDone = (): void => {
-    onTestFinished(() => removeTempDir(out));
+    onTestFinished(() => removeTempDir(out), REMOVAL_TIMEOUT);
   };
 
   it('should refuse an entry that exports no schema, before it asks which runtime', async () => {
