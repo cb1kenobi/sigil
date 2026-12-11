@@ -9,8 +9,11 @@
  * true, learns its size from the terminal and hears a resize, and the terminal's line
  * discipline does what a pipe cannot: it echoes what is typed and hands the child a
  * line when Enter is pressed. So it runs the programs that refuse pipes -- a shell, an
- * editor, `top`. Ctrl-Q ends the demo, being a binding, which is consulted before the
- * focused box.
+ * editor, `top`. The box has the focus from the start, so typing goes to the child.
+ * Ctrl-C is the child's too: the app's own Ctrl-C quit is turned off, because a
+ * terminal hands Ctrl-C to whatever runs in it -- so `node` in the box is interrupted
+ * and the shell carries on. Ctrl-Q ends the demo, being a binding, which is consulted
+ * before the focused box.
  *
  * Piped there is nobody to type, so the demo runs a child that refuses to start without
  * a terminal, plays keys to it through `createTestTerminal()`, and prints the screen
@@ -20,6 +23,7 @@ import { spawnInEmulator } from '@ttylabs/pty';
 import { runApp, useApp } from '@ttylabs/sigil/app';
 import { TerminalView } from '@ttylabs/sigil/components/terminal-view';
 import { box, text } from '@ttylabs/sigil/element';
+import { onMount } from '@ttylabs/sigil/renderer';
 import { createTestTerminal, frame, KEYS } from '@ttylabs/sigil/testing';
 import { createEmulator } from '@ttylabs/sigil/vt';
 
@@ -55,15 +59,19 @@ function TerminalDemo(vt, child, title) {
   const app = useApp();
   // a binding, so the child cannot swallow the one key that leaves the demo
   app.input.bind('ctrl+q', () => app.exit(0));
+  const view = TerminalView({
+    emulator: vt,
+    onInput: (data) => child.write(data),
+    onResize: ({ cols, rows }) => child.resize(cols, rows),
+    props: { 'border-style': 'single', 'flex-grow': 1 },
+  });
+  // the box is the whole point of the app, so it starts with the focus rather than
+  // waiting for a Tab -- which, once it is focused, is the child's key anyway
+  onMount(() => app.input.focus.focus(view));
   return box(
     { 'flex-direction': 'column', 'flex-grow': 1 },
     text(`${title}  ·  Ctrl-Q quits`, { class: 'sigil-muted', height: 1 }),
-    TerminalView({
-      emulator: vt,
-      onInput: (data) => child.write(data),
-      onResize: ({ cols, rows }) => child.resize(cols, rows),
-      props: { 'border-style': 'single', 'flex-grow': 1 },
-    })
+    view
   );
 }
 
@@ -80,6 +88,8 @@ if (live) {
   const child = spawnInEmulator(vt, shell);
   const app = runApp(() => TerminalDemo(vt, child, `${shell}, under a pty, in a TerminalView`), {
     mouse: true,
+    // Ctrl-C belongs to the child, as in any terminal: Ctrl-Q is the way out
+    quit: false,
   });
   child.exited.then(() => app.exit(0));
   process.exitCode = await app.exited;
@@ -91,6 +101,7 @@ if (live) {
   const app = runApp(() => TerminalDemo(vt, child, 'node, under a pty'), {
     console: false,
     detect: false,
+    quit: false,
     terminal: term.terminal,
   });
   await frame(app);
@@ -115,7 +126,6 @@ if (live) {
   };
 
   await until('TERM=');
-  await term.press(KEYS.tab);
   await show('it started, because it has a terminal, and knows the size of the box');
 
   await term.press('h', 'i');

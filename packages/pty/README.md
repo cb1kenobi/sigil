@@ -46,7 +46,12 @@ with `TERM=xterm-256color` and `COLORTERM=truecolor`, under whatever `env` you p
 `kill()` sends `SIGHUP`, which is what closing a terminal sends, and `exited`
 resolves with `{ code, signal }` once everything the child wrote is on the screen.
 
-[`demos/pty/01-terminal.js`](../../demos/pty/01-terminal.js) is a shell in a box.
+`runApp()` ends the app on Ctrl-C before the focused element sees the key, so a
+child in the view never gets it. Where the view is the app, pass `quit: false` and
+bind another key to leave, so that Ctrl-C interrupts the child as it would in any
+terminal, and focus the view in `onMount()` so that typing reaches it from the start.
+
+[`demos/pty/01-terminal.js`](../../demos/pty/01-terminal.js) is a shell in a box. It does both, and Ctrl-Q ends it.
 
 ## On its own
 
