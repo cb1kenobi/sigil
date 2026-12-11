@@ -5,8 +5,9 @@ import {
   uninstallExtension,
 } from '../../../src/extensions/install/index.js';
 import { CLIError } from '../../../src/util/cli-error.js';
+import { tgz, type Member } from '../../tar.js';
 import { tempDir } from '../../temp.js';
-import { answer, pkg, readRecords, sigilPkg, sri, tgz, type Member } from './helpers.js';
+import { answer, pkg, readRecords, sigilPkg, sri } from './helpers.js';
 import {
   chmodSync,
   existsSync,

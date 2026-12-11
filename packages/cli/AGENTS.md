@@ -7146,6 +7146,13 @@ about what a valid app is would be the worse half of the feature.
   the number in the test. There is no shared work to remove, since every test after it is
   already the warm case.
 
+  The archives are built in process (SIG-1083), by `tgz()` from
+  `packages/sigil/test/tar.ts`, which the installer's tests use too -- one tar writer
+  across both packages, imported by relative path like `executable.ts` and named in
+  `turbo.json` beside it. Each test used to spawn `tar -czf` once to make its archive,
+  and the code under test spawns the real `tar` to extract it, so the extraction is still
+  the real one.
+
   The cross-target half (SIG-442) is `test/runtimes-target.test.ts` (the fetch,
   the cache and the record), `test/compile-embed.test.ts` (the refusal, the shape
   of the invocation through a stub `bun`, and a real `bun` embedding a marked

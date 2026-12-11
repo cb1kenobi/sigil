@@ -6,6 +6,7 @@ import {
 import { withMountLock } from '../../../src/extensions/install/lock.js';
 import { runCommand } from '../../../src/testing/command.js';
 import { whichSync } from '../../../src/which.js';
+import { tgz, type Member } from '../../tar.js';
 import { tempDir } from '../../temp.js';
 import {
   answer,
@@ -16,9 +17,7 @@ import {
   repositoryIn,
   sigilPkg,
   sri,
-  tgz,
   withoutNpmConfig,
-  type Member,
 } from './helpers.js';
 import {
   chmodSync,

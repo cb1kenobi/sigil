@@ -1008,8 +1008,26 @@ scripts it will not run are something a caller has to be told; they arrive as
   test stuck: the other tests in the file that spawn `git` took 1 s to 7 s on that run,
   against 0.1 s to 0.4 s on a healthy one. The cases are separate tests over a repository
   made in a `beforeAll`, so each is judged on its own five spawns, and a case that adds a
-  ref adds a test and not another install to one. The rest of the file still makes a
-  repository per test and its slowest, 7.1 s on that run, is the nearest to the limit.
+  ref adds a test and not another install to one.
+
+- **The cases that only read a repository share one, and a case that writes to its own or
+  has files of its own makes its own (SIG-1083).** The rest of the file still made a
+  repository per test, and its slowest, 7.1 s on the slow run above, was the nearest to
+  the limit. Fetching from a repository writes nothing to it, so nine cases that each
+  made the same `built('ext', '1.0.0')` -- five `git` spawns apiece -- read one made in a
+  `beforeAll`, and the GIT_DIR case reads a second, which only it touches. What stays
+  per test is a repository the case changes (a commit, a line of its config), one with
+  files of its own (`export-ignore`, an unbuilt tree, a nested one, a text file for
+  `autocrlf`, a tree past the size limit), and the `@acme/ext` one that asserts a scoped
+  name. A new case that reads `shared` and then writes to it has changed what every case
+  after it reads, so it makes its own.
+
+  The archives the tests hand the installer are built in process by `tgz()`, which is
+  in `packages/sigil/test/tar.ts` and not in `helpers.ts`: `@ttylabs/cli`'s
+  `runtimes-integrity.test.ts` builds its runtime archives with it too, where it used to
+  spawn `tar -czf`, so there is one tar writer for both packages. It is imported by
+  relative path, the arrangement `executable.ts` has and for the same reasons, and is a
+  build and type-check input of `packages/cli` in its `turbo.json`.
 
 ### The download kernel, shared with `sigil package`
 

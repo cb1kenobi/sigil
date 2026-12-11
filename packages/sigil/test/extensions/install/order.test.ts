@@ -1,6 +1,7 @@
 import { installExtension } from '../../../src/extensions/install/index.js';
+import { tgz } from '../../tar.js';
 import { tempDir } from '../../temp.js';
-import { readRecords, sigilPkg, tgz } from './helpers.js';
+import { readRecords, sigilPkg } from './helpers.js';
 import { existsSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';

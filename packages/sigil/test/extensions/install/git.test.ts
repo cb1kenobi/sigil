@@ -5,18 +5,9 @@ import { runCommand } from '../../../src/testing/command.js';
 import { CLIError } from '../../../src/util/cli-error.js';
 import { whichSync } from '../../../src/which.js';
 import { writeExecutable } from '../../executable.js';
+import { tgz, type Member } from '../../tar.js';
 import { tempDir } from '../../temp.js';
-import {
-  answer,
-  built,
-  commit,
-  git,
-  readRecords,
-  repositoryIn,
-  sigilPkg,
-  tgz,
-  type Member,
-} from './helpers.js';
+import { answer, built, commit, git, readRecords, repositoryIn, sigilPkg } from './helpers.js';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
@@ -610,6 +601,28 @@ function repo(
 }
 
 describe.skipIf(whichSync('git') === undefined)('installExtension() through git', () => {
+  // Ten `git` spawns. The slowest test measured on Windows that spawns that many (a
+  // repository and one install, 7.1 s) is the longest the setup could take, which is
+  // too near the 10 s a hook is given by default; four times that, because a hook that
+  // is slow is not one that is stuck (SIG-1069).
+  const SETUP_TIMEOUT = 30_000;
+
+  // The repositories the cases below only read. Each case used to make its own, five
+  // `git` spawns apiece, and a case whose subject is an install paid for them inside
+  // the 10 s a test is given -- which a slow Windows runner stretched to several times
+  // what a healthy one takes (SIG-1083). Fetching from a repository writes nothing to
+  // it, so one is as good as nine; a case that writes to its repository -- a commit, a
+  // line of its config -- or whose repository has files of its own makes one of its own.
+  let shared: { address: string; first: string };
+  let elsewhere: { address: string; at: string; first: string };
+
+  beforeAll(() => {
+    const root = tempDir('sigil-ext-git-shared-');
+
+    shared = repo('shared', built('ext', '1.0.0'), root);
+    elsewhere = repo('elsewhere', built('other', '1.0.0'), root);
+  }, SETUP_TIMEOUT);
+
   it('should install the default branch, with the commit as its version', async () => {
     const { address, first } = repo('plain', built('@acme/ext', '1.0.0'));
 
@@ -642,12 +655,6 @@ describe.skipIf(whichSync('git') === undefined)('installExtension() through git'
     expect(files).not.toContain('notes.md');
     expect(files).toContain('package.json');
   });
-
-  // Ten `git` spawns. The slowest test measured on Windows that spawns that many (a
-  // repository and one install, 7.1 s) is the longest the setup could take, which is
-  // too near the 10 s a hook is given by default; four times that, because a hook that
-  // is slow is not one that is stuck (SIG-1069).
-  const SETUP_TIMEOUT = 30_000;
 
   // One repository, made once, and one install per case. These were one test of five
   // installs, thirty-five `git` spawns in all, and on a slow Windows runner it ran
@@ -689,7 +696,7 @@ describe.skipIf(whichSync('git') === undefined)('installExtension() through git'
   });
 
   it('should leave nothing, scratch directory included, when the ref is not there, and say what a ref is', async () => {
-    const { address } = repo('missing', built('ext', '1.0.0'));
+    const { address } = shared;
 
     await expect(installExtension(`${address}#nope`, { dir })).rejects.toThrow(
       /git fetch failed.*Is "nope" a branch, a tag or a full commit hash/s
@@ -698,7 +705,7 @@ describe.skipIf(whichSync('git') === undefined)('installExtension() through git'
   });
 
   it('should refuse a short hash, which a server is not asked to expand', async () => {
-    const { address, first } = repo('short', built('ext', '1.0.0'));
+    const { address, first } = shared;
 
     await expect(installExtension(`${address}#${first.slice(0, 7)}`, { dir })).rejects.toThrow(
       /A short hash cannot be fetched/
@@ -741,7 +748,7 @@ describe.skipIf(whichSync('git') === undefined)('installExtension() through git'
       vi.stubEnv('PATH', `${bin}${delimiter}${process.env.PATH ?? ''}`);
       vi.stubEnv('GITHUB_TOKEN', 'ghp_FAKE_helper_token_0123456789');
 
-      const { address } = repo('redirected', built('ext', '1.0.0'));
+      const { address } = shared;
       const error = (await installExtension(address, { dir }).catch((e: Error) => e)) as Error;
 
       expect(error.message).toMatch(/^git fetch failed/);
@@ -784,8 +791,8 @@ describe.skipIf(whichSync('git') === undefined)('installExtension() through git'
   });
 
   it('should not follow a GIT_DIR the caller was run with, which a git hook sets', async () => {
-    const { address, first } = repo('hook', built('ext', '1.0.0'));
-    const other = repo('other', built('other', '1.0.0'));
+    const { address, first } = shared;
+    const other = elsewhere;
 
     vi.stubEnv('GIT_DIR', join(other.at, '.git'));
     vi.stubEnv('GIT_WORK_TREE', other.at);
@@ -823,7 +830,7 @@ describe.skipIf(whichSync('git') === undefined)('installExtension() through git'
   });
 
   it('should say a url.<base>.insteadOf may be why a transport is not allowed', async () => {
-    const { address } = repo('rewritten', built('ext', '1.0.0'));
+    const { address } = shared;
 
     vi.stubEnv('GIT_CONFIG_COUNT', '1');
     vi.stubEnv('GIT_CONFIG_KEY_0', `url.https://elsewhere.invalid/.insteadOf`);
@@ -862,7 +869,7 @@ describe.skipIf(whichSync('git') === undefined)('installExtension() through git'
   });
 
   it('should refuse an --integrity for a git source', async () => {
-    const { address } = repo('integrity', built('ext', '1.0.0'));
+    const { address } = shared;
 
     await expect(
       installExtension(address, { dir, integrity: `sha512-${'A'.repeat(86)}==` })
@@ -899,7 +906,7 @@ describe.skipIf(whichSync('git') === undefined)('installExtension() through git'
       'should take a tree that is the limit and no more, as the download does',
       { timeout: 60_000 },
       async () => {
-        const { address } = repo('small', built('ext', '1.0.0'));
+        const { address } = shared;
         const { bytes } = await fetchGit(sourceOf(address), dir);
 
         // the archive is whole, so a limit of exactly its size is enough and one byte less is not
@@ -927,7 +934,7 @@ describe.skipIf(whichSync('git') === undefined)('installExtension() through git'
         );
         vi.stubEnv('PATH', `${bin}${delimiter}${process.env.PATH ?? ''}`);
 
-        const { address } = repo('endless', built('ext', '1.0.0'));
+        const { address } = shared;
         const started = Date.now();
 
         await expect(fetchGit(sourceOf(address), dir, 1024 * 1024)).rejects.toThrow(
@@ -952,7 +959,7 @@ describe.skipIf(whichSync('git') === undefined)('installExtension() through git'
         );
         vi.stubEnv('PATH', `${bin}${delimiter}${process.env.PATH ?? ''}`);
 
-        const { address } = repo('noisy', built('ext', '1.0.0'));
+        const { address } = shared;
 
         const error = (await fetchGit(sourceOf(address), dir, 1024 * 1024).catch(
           (e: Error) => e

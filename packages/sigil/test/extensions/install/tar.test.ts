@@ -1,8 +1,8 @@
 import { extractTo, wrapper } from '../../../src/extensions/install/extract.js';
 import { hideScratch, withoutScratch } from '../../../src/extensions/install/store.js';
 import { readTar, safePath, TAR_LIMITS } from '../../../src/extensions/install/tar.js';
+import { tar, tgz } from '../../tar.js';
 import { tempDir } from '../../temp.js';
-import { tar, tgz } from './helpers.js';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';

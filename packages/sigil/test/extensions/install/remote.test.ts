@@ -1,14 +1,7 @@
 import { installExtension } from '../../../src/extensions/install/index.js';
+import { tgz, type Member } from '../../tar.js';
 import { tempDir } from '../../temp.js';
-import {
-  answer,
-  readRecords,
-  sigilPkg,
-  sri,
-  tgz,
-  withoutNpmConfig,
-  type Member,
-} from './helpers.js';
+import { answer, readRecords, sigilPkg, sri, withoutNpmConfig } from './helpers.js';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
