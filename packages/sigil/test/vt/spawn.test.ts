@@ -62,6 +62,39 @@ async function run(
   return { code, vt };
 }
 
+/** How long a grandchild that holds the pipes lives, which is longer than the wait for the exit. */
+const CHATTER_MS = 15_000;
+
+/** The real time a host is given to report an exit once the clock is at the cap. */
+const REPORT_WAIT_MS = 8000;
+
+/** The real timer, taken before a test fakes the one the host reads its grace by. */
+const realTimeout = globalThis.setTimeout;
+
+/**
+ * Two immediates of the caller's own, queued after the host's two: the queue is first in, first
+ * out, so by the time these have run the host's yield has too, and a give-up it decided on has
+ * resolved `exited`. A count of turns of the loop rather than a length of time, so a slow
+ * runner cannot make a negative assertion come out early.
+ */
+const afterHostYield = (): Promise<void> =>
+  new Promise((resolve) => setImmediate(() => setImmediate(resolve)));
+
+/**
+ * Waits in real time for `exited` to have been reported, up to a cap that is generous because
+ * how long a yield takes is the machine's. A host that never reports fails here by the cap and
+ * does not hang the suite.
+ */
+async function untilReported(reported: () => boolean, what: string): Promise<void> {
+  const limit = performance.now() + REPORT_WAIT_MS;
+  while (!reported()) {
+    if (performance.now() > limit) {
+      throw new Error(`not reported ${REPORT_WAIT_MS} ms after ${what}`);
+    }
+    await new Promise((resolve) => realTimeout(resolve, 5));
+  }
+}
+
 describe('spawnInEmulator', () => {
   it('should show what the child wrote, with a line feed starting a line at the left', async () => {
     // a pipe has no line discipline, so a bare LF would draw a staircase
@@ -420,12 +453,13 @@ describe('spawnInEmulator', () => {
     'should report the exit 250 ms after the pipes went quiet, and not before',
     async () => {
       const vt = createEmulator({ cols: 40, rows: 6 });
-      const realSetTimeout = globalThis.setTimeout;
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
       try {
+        // the grandchild outlives the wait for the report, so it is the grace that ends it and
+        // not the grandchild closing the pipes
         const child = spawnInEmulator(vt, process.execPath, [
           '-e',
-          `require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 3000)'], { stdio: 'inherit' }).unref(); process.stdout.write('done')`,
+          `require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, ${CHATTER_MS})'], { stdio: 'inherit' }).unref(); process.stdout.write('done')`,
         ]);
         track(child);
         let reported = false;
@@ -441,21 +475,23 @@ describe('spawnInEmulator', () => {
           if (performance.now() > giveUp) {
             throw new Error(`never ready: ${JSON.stringify(vt.text()[0])}`);
           }
-          await new Promise((resolve) => realSetTimeout(resolve, 5));
+          await new Promise((resolve) => realTimeout(resolve, 5));
         }
 
         await vi.advanceTimersByTimeAsync(249);
-        // a real moment for a yield to the poll phase, which is not on the fake clock
-        await new Promise((resolve) => realSetTimeout(resolve, 50));
+        // had the host's grace ended early its yield would have been queued by now, and a
+        // give-up from it has landed once the host's turns have run
+        await afterHostYield();
         expect(reported).toBe(false);
 
         await vi.advanceTimersByTimeAsync(1);
-        await new Promise((resolve) => realSetTimeout(resolve, 50));
+        await untilReported(() => reported, '250 ms of quiet');
         expect(reported).toBe(true);
       } finally {
         vi.useRealTimers();
       }
-    }
+    },
+    20_000
   );
 
   // SIG-1065: a pipe that never goes quiet is still given up on, and the yield that reads
@@ -463,7 +499,8 @@ describe('spawnInEmulator', () => {
   // for as long as it lives, as fast as the pipe takes it and no faster, so it costs the
   // machine nothing while it waits; the host is held first so that the pipe is full when the
   // grace ends, which is what a yield would find. A grandchild that was not scheduled
-  // meanwhile leaves the pipe empty and the test weaker for that run, never failing. The emulator is a stub
+  // across the hold leaves the pipe empty, and the host then gives up at that first yield, which
+  // fails the first negative step: rare, and not something a wait can cure. The emulator is a stub
   // that counts what it was written, because what is being measured is the grace
   it.skipIf(process.platform === 'win32')(
     'should report the exit at the cap although the pipes never go quiet',
@@ -487,7 +524,7 @@ describe('spawnInEmulator', () => {
       try {
         // a lifetime, like the other grandchildren: once the cap gives up the pipes are still read,
         // so nothing slows it, and left alone it would write at full speed through every later test
-        const chatter = `const b = 'x'.repeat(4096); const go = () => { while (process.stdout.write(b)); }; process.stdout.on('drain', go); go(); setTimeout(() => process.exit(0), 3000);`;
+        const chatter = `const b = 'x'.repeat(4096); const go = () => { while (process.stdout.write(b)); }; process.stdout.on('drain', go); go(); setTimeout(() => process.exit(0), ${CHATTER_MS});`;
         const child = spawnInEmulator(vt, process.execPath, [
           '-e',
           `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(chatter)}], { stdio: 'inherit' }).unref()`,
@@ -518,10 +555,13 @@ describe('spawnInEmulator', () => {
         // restarts the grace with 1 ms of the cap left -- the cap is 2000 and not anything less
         vi.setSystemTime(Date.now() + 1749);
         vi.advanceTimersByTime(250);
-        await pause(50);
+        await afterHostYield();
         expect(reported).toBe(false);
         vi.advanceTimersByTime(1);
-        await pause(50);
+        // the give-up comes a yield after the timer, and how long that takes is the machine's.
+        // The grandchild outlives the wait, so a host that ignored the cap fails here rather
+        // than being let off by the grandchild ending
+        await untilReported(() => reported, 'the cap');
         expect(reported).toBe(true);
       } finally {
         vi.useRealTimers();
