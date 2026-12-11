@@ -1030,6 +1030,28 @@ scripts it will not run are something a caller has to be told; they arrive as
   relative path, the arrangement `executable.ts` has and for the same reasons, and is a
   build and type-check input of `packages/cli` in its `turbo.json`.
 
+- **The upgrade tests make a repository per case, and there is nothing to share
+  (SIG-1095).** Asked after SIG-1083 whether `upgrade.test.ts` and `upgrade-options.test.ts`
+  could read one repository the way nine cases of `git.test.ts` do. `upgrade.test.ts` makes
+  none: its "GitHub record" cases answer `api.github.com` from an in-process route table
+  and hand the installer a `tgz()` archive, so there is no `git` spawn in the file, and it
+  took 0.97 s to 1.26 s on the three Windows jobs of `main`'s run 48718869146. The only
+  real repository is the last `describe` of `upgrade-options.test.ts`, eight cases of which
+  seven run on Windows (the eighth is `CAN_DENY`). Every one but one **writes** to its
+  repository: a branch moved by `commit()`, a tag moved with `git tag --force`, a ref
+  deleted with `update-ref -d`. A repository shared by writers is the failure the rule
+  above names, so only "should be current under --dry-run when the branch has not moved"
+  could read a shared one, and one case sharing saves the five spawns of `repositoryIn()`
+  once and nothing else.
+  The file as a whole took 8.7 s, 10.7 s and 11.5 s on node 22, 24 and 26 on Windows, 43
+  tests of which the seven git cases are the only ones that spawn anything. A Windows
+  per-test time is not in a default log, so the figure for a case is not known; locally
+  each takes 0.17 s to 0.30 s of a 2.3 s run, and the slowest case in the file would need to
+  be thirty times that to reach vitest's 10 s, which is per test and which nothing here
+  approaches the way SIG-1069's five installs in one test did. So nothing changed. A case
+  added later that only reads should read a repository made in a `beforeAll`; with one such
+  case a second mechanism is more to read than it saves.
+
 ### The download kernel, shared with `sigil package`
 
 `download.ts` is what `packages/cli/src/build/runtimes.ts` and the installer both
