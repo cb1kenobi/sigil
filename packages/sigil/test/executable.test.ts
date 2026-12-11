@@ -28,7 +28,7 @@ vi.mock('node:fs', async (importOriginal) => {
       : typeof flags === 'number' &&
         (flags & (real.constants.O_WRONLY | real.constants.O_RDWR)) !== 0;
 
-  return {
+  const wrapped = {
     ...real,
     appendFileSync: noting('appendFileSync', 0),
     copyFileSync: noting('copyFileSync', 1),
@@ -40,6 +40,9 @@ vi.mock('node:fs', async (importOriginal) => {
     },
     writeFileSync: noting('writeFileSync', 0),
   };
+
+  // `default` too: `import fs from "node:fs"` reaches the same functions by another name
+  return { ...wrapped, default: wrapped };
 });
 
 beforeEach(() => {

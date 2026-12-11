@@ -89,7 +89,8 @@ export function writeExecutable(path: string, contents: string | Uint8Array, mod
  * megabytes and `cp` clones it where the filesystem can. The mode is applied
  * afterwards with `chmod`, as `writeExecutable()` does, so it is exact rather
  * than the source's mode filtered by the umask. Windows has no such rule and no
- * `cp`, so it copies in place, and a mode there only toggles the read-only flag.
+ * `cp`, so it copies in place and the mode is not applied (a mode there only toggles
+ * the read-only flag).
  *
  * @param from - The file to copy. It is only read.
  * @param to - Where the copy goes. Its directory must exist.
@@ -101,7 +102,7 @@ export function copyExecutable(from: string, to: string, mode = 0o755): void {
     return;
   }
 
-  const copied = spawnSync('cp', ['--', from, to], { encoding: 'utf-8' });
+  const copied = spawnSync('/bin/cp', ['--', from, to], { encoding: 'utf-8' });
 
   if (copied.error) {
     throw copied.error;
