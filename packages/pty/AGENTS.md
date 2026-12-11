@@ -84,6 +84,20 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   never on the parent's, which is the one a test of this has to rule out, since that is
   where `whichSync()` looks when it is given none. On Windows it is looked up on the
   parent's, because the absolute path is what runs and there is no default to match.
+- **A batch file is refused on Windows, as Node refuses one.** The lookup honours
+  `PATHEXT`, so `spawn('npm', [arg])` finds `npm.cmd`, and ConPTY's
+  `CreateProcess` starts a batch file through `cmd.exe`, which parses the command
+  line. node-pty's `argsToCommandLine` quotes an argument only for a space or for
+  being empty, so `x&calc` would run `calc`: CVE-2024-27980, "BatBadBut", which is
+  why Node's own `spawn()` throws `EINVAL` for a `.bat` or `.cmd` without `shell`.
+  This package has no `shell` option, so an argument array silently going through a
+  shell is exactly what a caller is told cannot happen. `spawn()` throws the same
+  `EINVAL`, naming the file as `path`, by name and by path alike, and under Bun as well,
+  since the check is made before a backend is chosen. Quoting for `cmd.exe` instead was
+  refused: its rules (`^`, `%` that no escape stops inside quotes, delayed expansion)
+  are the ones Node and Rust both declined to get right on a caller's behalf, and
+  `cmd.exe /d /s /c` with a line the caller quoted is the explicit way to ask for a
+  shell. Off Windows a `.cmd` is a file like any other and is not looked at.
 - **The environment: `TERM`, and no stale size.** `TERM` is `xterm-256color` unless
   the caller names one, and cannot be removed or emptied: node-pty puts one back
   whatever it is given, so `TERM: undefined` or `TERM: ''` leaves the default on both

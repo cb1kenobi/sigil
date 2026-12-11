@@ -84,7 +84,12 @@ A command that cannot start is refused before anything runs, with the error Node
 `spawn()` raises for one: `code` is `'ENOENT'` and `syscall` is `'spawn <command>'`.
 The command is looked up on the `PATH` the child is given, or on `/usr/bin:/bin`
 when it is given none, which is where `exec` would look. On Windows a child given
-no `PATH` is looked up on the parent's, and the path found is what is started. `write()`, `resize()` and
+no `PATH` is looked up on the parent's, and the path found is what is started. A
+`.bat` or `.cmd` is refused there with `code` `'EINVAL'`, as Node's `spawn()`
+refuses one: Windows runs a batch file through `cmd.exe`, which would read `&`, `|`,
+`^` or `%` in an argument as more commands. So `spawn('npm', ...)` throws on Windows;
+run `spawn('cmd.exe', ['/d', '/s', '/c', 'npm ...'])` and quote the line for
+`cmd.exe` yourself. `write()`, `resize()` and
 `kill()` do nothing once the child has ended.
 
 ## Platforms

@@ -125,13 +125,20 @@ function environment(extra: Record<string, string | undefined> = {}): Record<str
  * `spawn()` gives one: a string `code` and a `syscall`, which sigil's error handler
  * reads as a report rather than a crash.
  */
-function cannotStart(command: string, why: string): Error {
-  return Object.assign(new Error(`spawn ${command} ENOENT: ${why}`), {
-    code: 'ENOENT',
-    path: command,
+function cannotStart(command: string, why: string, code = 'ENOENT', path = command): Error {
+  return Object.assign(new Error(`spawn ${command} ${code}: ${why}`), {
+    code,
+    path,
     syscall: `spawn ${command}`,
   });
 }
+
+/**
+ * A batch file, which Windows starts through `cmd.exe` whatever it is asked: `cmd.exe`
+ * parses the command line, and node-pty quotes an argument only for a space, so `&`,
+ * `|`, `^` and `%` in one would run as commands (CVE-2024-27980).
+ */
+const BATCH = /\.(?:bat|cmd)$/i;
 
 /**
  * Starts a program under a pseudo-terminal of its own.
@@ -143,7 +150,9 @@ function cannotStart(command: string, why: string): Error {
  *
  * A command that is not there is refused here, before anything starts, with the
  * error Node's `spawn()` raises for one -- node-pty would otherwise report it only as
- * an exit of `1` with nothing written, and Bun throws an error of its own shape.
+ * an exit of `1` with nothing written, and Bun throws an error of its own shape. On
+ * Windows a `.bat` or `.cmd` is refused with `EINVAL`, as Node refuses one: it would
+ * run through `cmd.exe`, which reads shell characters in an argument as commands.
  *
  * @param command - What to run: a name looked up on the child's `PATH`, or a path.
  * @param args - Its arguments.
@@ -177,6 +186,15 @@ export function spawn(
   });
   if (found === undefined) {
     throw cannotStart(command, 'no such executable on the PATH');
+  }
+  if (windows && BATCH.test(found)) {
+    // refused as Node's own spawn() refuses one without `shell`, which this has none of
+    throw cannotStart(
+      command,
+      `${found} is a batch file, which Windows runs through cmd.exe; run cmd.exe /d /s /c yourself, quoting for it`,
+      'EINVAL',
+      found
+    );
   }
 
   let cols = cells(options.cols, 80);

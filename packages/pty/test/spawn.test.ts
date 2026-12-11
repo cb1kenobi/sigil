@@ -262,6 +262,38 @@ describe('spawn() under Node', () => {
     expect(error?.message).toContain('no such executable on the PATH');
   });
 
+  it.runIf(windows)(
+    'should refuse a batch file on Windows, which cmd.exe would read shell characters in an argument of',
+    () => {
+      // npm is npm.cmd on Windows: found through PATHEXT by name, and refused by path too
+      const dir = mkdtempSync(join(tmpdir(), 'sigil-pty-'));
+      try {
+        writeFileSync(join(dir, 'sigil-pty-batch.cmd'), '@echo off\r\nexit /b 0\r\n');
+        writeFileSync(join(dir, 'sigil-pty-batch2.BAT'), '@echo off\r\nexit /b 0\r\n');
+        const env = { PATH: dir, PATHEXT: '.COM;.EXE;.BAT;.CMD' };
+        let error: (Error & { code?: string; path?: string; syscall?: string }) | undefined;
+        try {
+          spawn('sigil-pty-batch', ['x&calc'], { env });
+        } catch (e: unknown) {
+          error = e as typeof error;
+        }
+
+        expect(error?.code).toBe('EINVAL');
+        expect(error?.syscall).toBe('spawn sigil-pty-batch');
+        expect(error?.path?.toLowerCase()).toBe(join(dir, 'sigil-pty-batch.cmd').toLowerCase());
+        expect(error?.message).toContain('cmd.exe /d /s /c');
+        expect(() => spawn('sigil-pty-batch2', [], { env })).toThrow(
+          expect.objectContaining({ code: 'EINVAL' })
+        );
+        expect(() => spawn(join(dir, 'sigil-pty-batch.cmd'), [], { env })).toThrow(
+          expect.objectContaining({ code: 'EINVAL' })
+        );
+      } finally {
+        rmSync(dir, { force: true, recursive: true });
+      }
+    }
+  );
+
   it('should refuse a working directory that is not one', () => {
     expect(() => spawn(process.execPath, [], { cwd: fixture('nowhere') })).toThrow(
       /is not a directory/
