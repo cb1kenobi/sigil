@@ -62,7 +62,7 @@ async function run(
   return { code, vt };
 }
 
-/** How long the grandchild that never goes quiet lives, which is longer than the wait for the exit. */
+/** How long a grandchild that holds the pipes lives, which is longer than the wait for the exit. */
 const CHATTER_MS = 15_000;
 
 /** The real time a host is given to report an exit once the clock is at the cap. */
@@ -453,12 +453,13 @@ describe('spawnInEmulator', () => {
     'should report the exit 250 ms after the pipes went quiet, and not before',
     async () => {
       const vt = createEmulator({ cols: 40, rows: 6 });
-      const realSetTimeout = globalThis.setTimeout;
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
       try {
+        // the grandchild outlives the wait for the report, so it is the grace that ends it and
+        // not the grandchild closing the pipes
         const child = spawnInEmulator(vt, process.execPath, [
           '-e',
-          `require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 3000)'], { stdio: 'inherit' }).unref(); process.stdout.write('done')`,
+          `require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, ${CHATTER_MS})'], { stdio: 'inherit' }).unref(); process.stdout.write('done')`,
         ]);
         track(child);
         let reported = false;
@@ -474,7 +475,7 @@ describe('spawnInEmulator', () => {
           if (performance.now() > giveUp) {
             throw new Error(`never ready: ${JSON.stringify(vt.text()[0])}`);
           }
-          await new Promise((resolve) => realSetTimeout(resolve, 5));
+          await new Promise((resolve) => realTimeout(resolve, 5));
         }
 
         await vi.advanceTimersByTimeAsync(249);
@@ -489,7 +490,8 @@ describe('spawnInEmulator', () => {
       } finally {
         vi.useRealTimers();
       }
-    }
+    },
+    20_000
   );
 
   // SIG-1065: a pipe that never goes quiet is still given up on, and the yield that reads
@@ -497,7 +499,8 @@ describe('spawnInEmulator', () => {
   // for as long as it lives, as fast as the pipe takes it and no faster, so it costs the
   // machine nothing while it waits; the host is held first so that the pipe is full when the
   // grace ends, which is what a yield would find. A grandchild that was not scheduled
-  // meanwhile leaves the pipe empty and the test weaker for that run, never failing. The emulator is a stub
+  // across the hold leaves the pipe empty, and the host then gives up at that first yield, which
+  // fails the first negative step: rare, and not something a wait can cure. The emulator is a stub
   // that counts what it was written, because what is being measured is the grace
   it.skipIf(process.platform === 'win32')(
     'should report the exit at the cap although the pipes never go quiet',
