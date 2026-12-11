@@ -40,7 +40,24 @@ describe('the command directory', () => {
   });
 });
 
-describe('the built toolchain', () => {
+/**
+ * What a case that spawns the toolchain is given, where vitest's default is 10 s.
+ *
+ * The cases in "the built toolchain" that run anything start a node process on
+ * `dist/sigil.mjs` (or on the source) -- one for `--help`, four for the script
+ * comparison and six for the behaviour one, in sequence under one case's clock. A spawn
+ * is a few hundred milliseconds on an idle runner and took 20.3 s for `--help` and 10.3 s
+ * for a completion script on the node 26 Windows job under load (SIG-1088), the same
+ * tests passing on the rerun. What they answer is what the toolchain printed, which a
+ * slow runner does not change. It is the 120 s the other spawn files give a case that
+ * runs several (`quiet-forms.test.ts`, `guides.test.ts`), set on the `describe` so that
+ * the next case added is not the one that was missed. It bounds how slow a case may be
+ * and nothing more: `spawnSync()` blocks the worker, so vitest cannot fire the timer
+ * until the child has exited.
+ */
+const SPAWNED_CASE = 120_000;
+
+describe('the built toolchain', { timeout: SPAWNED_CASE }, () => {
   it.runIf(existsSync(dist))('should name every command in help', () => {
     // the descriptions live in the command modules, and `sigil build` lifts
     // them into the tree it bakes -- so this screen is drawn without loading

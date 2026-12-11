@@ -47,6 +47,19 @@ interface Answered extends Ran {
 }
 
 /**
+ * What a case that spawns the binary is given, where vitest's default is 10 s.
+ *
+ * Every case in this file starts `dist/sigil.mjs`, some of them two at once, which is
+ * well under a second apiece on an idle runner and took 10.0 s for one build on the node
+ * 26 Windows job under load (SIG-1088), passing on the rerun. It is the 120 s that
+ * `sigil()` and `prompted()` below give the child, so a case is not cut off while
+ * the helper is still willing to wait for it. The case's clock starts first, so on a
+ * real hang it is vitest's timeout that is reported and not the helper's `timed out:`
+ * line. Set on each `describe` rather than on the cases one by one.
+ */
+const SPAWNED_CASE = 120_000;
+
+/**
  * Runs the built binary with both streams piped.
  *
  * @param argv - The arguments.
@@ -176,7 +189,7 @@ if (!existsSync(bin)) {
   throw new Error(`${bin} is missing -- run \`pnpm build\` first`);
 }
 
-describe('a quiet check', () => {
+describe('a quiet check', { timeout: SPAWNED_CASE }, () => {
   /**
    * The strongest form of the claim, and the one a script asked for: an app with
    * nothing to say says nothing at all.
@@ -266,7 +279,7 @@ describe('a quiet check', () => {
   });
 });
 
-describe('a quiet build', () => {
+describe('a quiet build', { timeout: SPAWNED_CASE }, () => {
   /**
    * The README's own example is `mycli build --quiet > out.json`, so the
    * toolchain's own `build` is the one place that promise is checkable. Found by
@@ -291,7 +304,7 @@ describe('a quiet build', () => {
   });
 });
 
-describe('a declined add', () => {
+describe('a declined add', { timeout: SPAWNED_CASE }, () => {
   /**
    * The other outcome of one dialogue, which is the one no in-process test can
    * reach: the declined note sits behind a confirm, so it needs a terminal on
@@ -339,7 +352,7 @@ describe('a declined add', () => {
   });
 });
 
-describe('the flag itself', () => {
+describe('the flag itself', { timeout: SPAWNED_CASE }, () => {
   it('should be on the help screen, in both spellings', async () => {
     const ran = await sigil(['--help']);
     expect(ran.out).toContain('-q, --quiet');

@@ -137,18 +137,30 @@ const BUILDS: Readonly<Record<string, number>> = {
  */
 const NO_TESTS: ReadonlySet<string> = new Set(['extensions.md']);
 
+/**
+ * What a case, and the hook that installs the app, are given, where vitest's default is
+ * 10 s. A guide's `$ my-cli ...` step starts a node process, and `prepare()` copies the
+ * installed runtime, several hundred files, into a fresh directory: both are well under a second
+ * on an idle runner, and the hook outran its 10 s limit on the node 26 Windows job
+ * under load (SIG-1088), passing on the rerun. It is the 120 s the build, bin, check and
+ * test steps below already carry one by one, so the plain steps and the hook stop being
+ * the ones left on the default.
+ */
+const SPAWNED_CASE = 120_000;
+
 for (const guide of GUIDES) {
   const markdown = readGuide(guide.file);
   const { skipped, steps: all } = steps(guide, markdown);
 
-  describe(`the examples in ${guide.file}`, () => {
+  describe(`the examples in ${guide.file}`, { timeout: SPAWNED_CASE }, () => {
     let dir: string;
     let applied = 0;
 
+    // a `describe` option does not reach a hook, which keeps `hookTimeout`
     beforeAll(() => {
       dir = tempDir('sigil-guides-');
       prepare(dir, guide);
-    });
+    }, SPAWNED_CASE);
 
     it('should have found them', () => {
       // a format change that matched nothing would pass every case below
