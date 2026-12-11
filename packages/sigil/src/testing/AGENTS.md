@@ -1277,19 +1277,23 @@ pre-commit hook and every local run.
   binary in that file and replaces the two `packaged()` helpers each `describe`
   carried. It gives the binary `XDG_CACHE_HOME` and `UPDATE_CACHE_DIR` in a
   directory of its own, and **refuses to run one whose `sigil.json` names a real
-  server** -- a checker that is not `none` and has no loopback URL in it, which
-  is every `github` one, since `sigil.json` has no `apiURL`. A checker an entry
+  server** -- a checker that is not `none` and whose address is not
+  `https://127.0.0.1:1`, which is every `github` one, since `sigil.json` has no `apiURL`. A checker an entry
   declares in code names `apiURL: 'https://127.0.0.1:1'`, so the three cases
-  that declare one are refused connections rather than answered. Sabotaged three
-  ways: dropping `run: false` from the two cases throws from `packageApp()`;
-  dropping `XDG_CACHE_HOME` from the environment fails `should point every cache
-  a packaged run could use at a directory of its own` (which asks `cache()`
-  where the binary would keep its file); and a second `spawnSync()` of a binary
-  fails `should run a packaged binary in one place only`, a read of the file's
-  own source because a case that spawns for itself is exactly what this is
-  guarding against. What is not covered: an entry that names a real server in
-  code, which is a review's to see, and `auto-declared`, whose declaration is
-  now a loopback `custom` one because any declaration does for what it asserts.
+  that declare one would be refused a connection if a check ever started, and
+  none does today: the automatic check is skipped without a terminal and the
+  hand-called `check()` reads no schema checker. Sabotaged four ways: dropping
+  `run: false` from the two cases throws from `packageApp()`; dropping
+  `XDG_CACHE_HOME` from the environment fails `should point every cache a
+  packaged run could use at a directory of its own` (which asks `cache()` where
+  the binary would keep its file); dropping `env` from the spawn fails `should
+  hand the binary the environment packagedEnv() made`; and a second
+  `spawnSync()` of a binary fails `should run a packaged binary in one place
+  only`, a read of the file's own source because a case that spawns for itself
+  is exactly what this is guarding against. What is not covered: an entry that
+  names a real server in code, which is a review's to see, and `auto-declared`,
+  whose declaration is now a
+  loopback `custom` one because any declaration does for what it asserts.
 
 Two leaks were not a missing cleanup, and they are the ones worth remembering.
 

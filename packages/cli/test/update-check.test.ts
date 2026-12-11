@@ -33,7 +33,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Expression } from 'oxc-parser';
 import { afterAll, describe, expect, it, vi } from 'vitest';
@@ -211,7 +211,7 @@ function packagedEnv(extra: Record<string, string> = {}): {
 
 /**
  * Whether a `sigil.json` names a server a test must not ask: a checker that is not `none` and
- * does not say, in its own URL, that it is a loopback address nothing listens on.
+ * whose address (`url`, or `registry` for npm) is not `https://127.0.0.1:1`.
  *
  * `github` can never pass, because `sigil.json` has no `apiURL` -- a GitHub checker that
  * is run is one that reaches api.github.com, which is how `wrapped-declared` and
@@ -222,7 +222,9 @@ function asksARealServer(config: unknown): boolean {
   if (!declared || declared.type === 'none') {
     return false;
   }
-  return !/https:\/\/127\.0\.0\.1:/.test(JSON.stringify(declared));
+  // only the field that is the address, and only the port nothing listens on
+  const address = declared.type === 'npm' ? declared.registry : declared.url;
+  return typeof address !== 'string' || !/^https:\/\/127\.0\.0\.1:1(?:\/|$)/.test(address);
 }
 
 /**
@@ -269,7 +271,7 @@ async function packageApp(
 // `acme/mycli`) from a test that asserts nothing about the answer. The cache stayed empty
 // because a hand-called `check()` with no `cacheDir` has no file, and the automatic check is
 // skipped without a terminal -- which is luck rather than a guarantee, so the environment is
-// given anyway
+// given anyway.
 describe('how a packaged binary is run', () => {
   it('should point every cache a packaged run could use at a directory of its own', () => {
     const { cache, env } = packagedEnv();
@@ -287,6 +289,56 @@ describe('how a packaged binary is run', () => {
     expect(result.stderr).toBe('');
     expect(result.stdout).toBe(join(cache, 'probe'));
     expect(env.UPDATE_CACHE_DIR).toBe(cache);
+  });
+
+  it.skipIf(!hasBun)(
+    'should hand the binary the environment packagedEnv() made',
+    async () => {
+      // the binary says where it was told to keep a cache: the case that fails when
+      // `packageApp()` stops passing the environment, which nothing else here reads
+      const { code, err, ran } = await packageApp(
+        'env-probe',
+        undefined,
+        [
+          'export default {',
+          "  name: 'fixture-env',",
+          "  version: '1.0.0',",
+          '  run() { process.stdout.write(`${process.env.XDG_CACHE_HOME}|${process.env.UPDATE_CACHE_DIR}`); },',
+          '};',
+          '',
+        ].join('\n')
+      );
+      expect(code, err).toBeFalsy();
+      const [xdg, dir] = (ran?.stdout ?? '').split('|');
+      expect(xdg).toBeTruthy();
+      expect(xdg).toBe(dir);
+      // not the ambient one, and the one `tempDir()` made
+      expect(xdg).not.toBe(process.env.XDG_CACHE_HOME);
+      expect(basename(xdg ?? '')).toMatch(/^sigil-upd-cache-/);
+    },
+    180000
+  );
+
+  it('should refuse to run a binary against a sigil.json that names a real server', () => {
+    const github = { updateCheck: { repo: 'acme/mycli', type: 'github' } };
+    const loopback = { path: ['version'], type: 'custom', url: 'https://127.0.0.1:1/v.json' };
+    expect(asksARealServer(github)).toBe(true);
+    expect(asksARealServer({ updateCheck: { package: 'x', type: 'npm' } })).toBe(true);
+    expect(
+      asksARealServer({ updateCheck: { ...loopback, url: 'https://localhost:1/v.json' } })
+    ).toBe(true);
+    expect(
+      asksARealServer({ updateCheck: { ...loopback, url: 'https://127.0.0.1:443/v.json' } })
+    ).toBe(true);
+    expect(
+      asksARealServer({ updateCheck: { ...github.updateCheck, note: 'https://127.0.0.1:1' } })
+    ).toBe(true);
+    expect(asksARealServer({ updateCheck: loopback })).toBe(false);
+    expect(asksARealServer({ updateCheck: { type: 'npm', registry: 'https://127.0.0.1:1' } })).toBe(
+      false
+    );
+    expect(asksARealServer({ updateCheck: { type: 'none' } })).toBe(false);
+    expect(asksARealServer(undefined)).toBe(false);
   });
 
   it('should run a packaged binary in one place only, which is where the environment is given', () => {
