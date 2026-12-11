@@ -806,9 +806,9 @@ scripts it will not run are something a caller has to be told; they arrive as
       what it is told to and exits as told, over a real manager and a real child holding its pipes.
       Two cases are the `128` over a gone tree (English, and French) and must not say "did not
       end"; five must (a survivor, an exit of 1, only the manager named, no `taskkill`, and an
-      answer cut past its survivor, `flooded`). Sabotaged five ways, each failing only its own cases: the old rule (any non-zero), ignoring the exit
-      code, not asking whether anything is still running, counting the manager's own number as
-      a tree, and excusing any exit code; and a sixth, the `close` that does not wait for the
+      answer cut past its survivor, `flooded`). Sabotaged five ways, each failing only its own
+      cases: the old rule (any non-zero), ignoring the exit code, not asking whether anything is
+      still running, counting the manager's own number as a tree, and excusing any exit code; and a sixth, the `close` that does not wait for the
       answer, fails five, since the stand-in answers 400 ms after it has ended the manager. What
       is **not** shown is what the real `taskkill` prints and exits with in the race, which is
       what the first failing Windows run will say.
