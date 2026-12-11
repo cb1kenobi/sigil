@@ -1,7 +1,9 @@
 import { spawnInEmulator } from '../src/index.js';
+import type { PtyOptions, SpawnInEmulatorOptions } from '../src/index.js';
 import { fixture } from './helpers.js';
+import { strip } from '@ttylabs/sigil/ansi';
 import { createEmulator } from '@ttylabs/sigil/vt';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 
 /** Waits until the emulator's screen holds `words`. */
 async function until(screen: () => string, words: string, ms = 10_000): Promise<void> {
@@ -15,6 +17,32 @@ async function until(screen: () => string, words: string, ms = 10_000): Promise<
 }
 
 describe('spawnInEmulator()', () => {
+  it("should take every option spawn() does but the size, which is the emulator's", () => {
+    // an option added to spawn() and not here is one a TerminalView app cannot use
+    expectTypeOf<keyof SpawnInEmulatorOptions>().toEqualTypeOf<
+      Exclude<keyof PtyOptions, 'cols' | 'rows'>
+    >();
+  });
+
+  it.runIf(process.platform === 'win32')(
+    'should hand cmd.exe a line it was given whole when asked to, as spawn() does',
+    async () => {
+      // what spawn()'s batch-file refusal tells a caller to do, through a TerminalView's way in
+      const vt = createEmulator({ cols: 60, rows: 8 });
+      const child = spawnInEmulator(
+        vt,
+        'cmd.exe',
+        ['/d', '/s', '/c', '"echo "C:\\My Dir\\pkg" & echo second"'],
+        { windowsVerbatimArguments: true }
+      );
+      await child.exited;
+      const screen = strip(vt.text().join('\n'));
+
+      expect(screen).toContain('"C:\\My Dir\\pkg"');
+      expect(screen).toContain('second');
+    }
+  );
+
   it('should draw what the child drew, answer what it asks the terminal, and keep a split character whole', async () => {
     const vt = createEmulator({ cols: 40, rows: 8 });
     const child = spawnInEmulator(vt, process.execPath, [fixture('draw.mjs')]);

@@ -1,11 +1,14 @@
 import { spawn } from './spawn.js';
-import type { Pty, PtyExit } from './types.js';
+import type { Pty, PtyExit, PtyOptions } from './types.js';
 import type { Emulator } from '@ttylabs/sigil/vt';
 
-/** What `spawnInEmulator()` takes: where the child runs and what it sees. */
-export interface SpawnInEmulatorOptions {
-  /** Where the child runs. Defaults to the working directory. */
-  cwd?: string;
+/**
+ * What `spawnInEmulator()` takes: everything `spawn()` does but the size, which is the
+ * emulator's. Handed on whole, so that an option `spawn()` gains -- as
+ * `windowsVerbatimArguments` was, which its own batch-file refusal tells a caller to
+ * use -- is not one this silently drops.
+ */
+export interface SpawnInEmulatorOptions extends Omit<PtyOptions, 'cols' | 'rows' | 'env'> {
   /**
    * The child's environment, over the defaults below and the parent's own.
    * `undefined` removes a variable.
@@ -57,8 +60,8 @@ export function spawnInEmulator(
   options: SpawnInEmulatorOptions = {}
 ): EmulatorPty {
   const pty = spawn(command, args, {
+    ...options,
     cols: emulator.cols,
-    cwd: options.cwd,
     // the emulator draws a 24-bit colour, which `TERM` alone does not say
     env: { COLORTERM: 'truecolor', ...options.env },
     rows: emulator.rows,

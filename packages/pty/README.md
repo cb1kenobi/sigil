@@ -22,7 +22,9 @@ Under Bun it is Bun's own `terminal`, and node-pty is never loaded.
 `write`, `resize`, `kill` and `exited`, with a terminal behind them where that one
 has pipes. It returns `pty` where that one returns `process`, has no `shell`
 option (run `sh -c` yourself), and throws for a command that cannot start, where
-the pipes version writes the error to the emulator.
+the pipes version writes the error to the emulator. It takes every option `spawn()`
+does but `cols` and `rows`, which are the emulator's, `windowsVerbatimArguments`
+included.
 
 ```js
 import { spawnInEmulator } from '@ttylabs/pty';
