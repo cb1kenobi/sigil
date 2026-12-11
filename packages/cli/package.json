@@ -40,7 +40,7 @@
   },
   "dependencies": {
     "@ttylabs/sigil": "workspace:*",
-    "oxc-parser": "0.161.0",
+    "oxc-parser": "0.162.0",
     "rolldown": "1.4.0"
   },
   "devDependencies": {
