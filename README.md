@@ -34,7 +34,7 @@ They are played back, in a terminal, at
 
 ## Packages
 
-This is a pnpm workspace with six published packages.
+This is a pnpm workspace with seven published packages.
 
 | Package                                        | Name                   | What it is                                                                        |
 | ---------------------------------------------- | ---------------------- | --------------------------------------------------------------------------------- |
@@ -43,6 +43,7 @@ This is a pnpm workspace with six published packages.
 | [`packages/config-xml`](packages/config-xml)   | `@ttylabs/config-xml`  | An XML config store for an app that wants one. Opt-in, and brings its own parser. |
 | [`packages/config-yaml`](packages/config-yaml) | `@ttylabs/config-yaml` | A YAML config store, the same way. Opt-in, and brings its own parser.             |
 | [`packages/mcp`](packages/mcp)                 | `@ttylabs/mcp`         | A sigil app's commands as MCP tools, served over stdio. Opt-in.                   |
+| [`packages/pty`](packages/pty)                 | `@ttylabs/pty`         | A pseudo-terminal for the terminal element, under Node and Bun. Opt-in.           |
 | [`packages/screenshot`](packages/screenshot)   | `@ttylabs/screenshot`  | A canvas as SVG or PNG, with the fonts it needs. Opt-in.                          |
 
 The split exists because the artifacts answer to different constraints. A

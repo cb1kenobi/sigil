@@ -465,8 +465,8 @@ interface rather than inventing one. They are written for the surface
 - **`sigil package`.** Under Node the pty package carries a native module, which
   `sigil package` already refuses (a single-binary app cannot hold an external), and
   that is the pty package's to say. `vt` and `spawnInEmulator()` carry nothing external
-  and package like any other code. Whether the build should report the pty case is
-  SIG-336's decision and was not made here.
+  and package like any other code. What the build and `sigil package` make of the pty
+  package is under "Building and packaging an app that uses it" in `packages/pty/AGENTS.md`.
 
 ### What the tests are made of
 
@@ -653,4 +653,3 @@ interface rather than inventing one. They are written for the surface
   keys. See "The Kitty keyboard protocol" above.
 - **Selection over a program that tracks the mouse**, beyond Shift handing the events
   back, and copying from the history.
-- **`@ttylabs/pty`** (SIG-336), against the surface above.

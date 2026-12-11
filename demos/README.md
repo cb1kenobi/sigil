@@ -885,10 +885,12 @@ to a row and erase it to redraw a progress bar in place, keep a prompt on row fi
 run with `spawnInEmulator()`, so its output is the emulator's input. The box shows
 what a terminal would, where a log of the child's output would show every redraw as
 another line. What is typed into the box is encoded and written to the child's stdin,
-which is how `hello`, Backspace and Enter reach it, and Ctrl-D ends the child. Ctrl-Q
+which is how `hello`, Backspace and Enter reach it, and Ctrl-D ends the child. The box
+has the focus from the start, and the app runs with `quit: false`, so Ctrl-C is the
+child's too, which drops the line it was typing. Ctrl-Q
 ends the demo and is a binding, which is consulted before the focused box. The child
 runs over pipes, which is all Node has, so it is a program that draws without a
-terminal; the pty package will run one that does not. Piped, the keys are played through
+terminal; `pty/01-terminal.js` runs one that does not, under a pty. Piped, the keys are played through
 `createTestTerminal()`, and the screen is printed once the child has drawn what each
 step should produce.
 

@@ -418,6 +418,7 @@ describe('@ttylabs/cli', () => {
       'packages/config-xml/package.json',
       'packages/config-yaml/package.json',
       'packages/mcp/package.json',
+      'packages/pty/package.json',
       'packages/screenshot/package.json',
       'website/package.json',
       ...examples,
@@ -433,7 +434,7 @@ describe('@ttylabs/cli', () => {
       // a path that stopped resolving would pass this suite by checking
       // nothing, which is the failure mode a list of paths has
       expect(examples.length).toBeGreaterThan(0);
-      expect(manifests).toHaveLength(9 + examples.length);
+      expect(manifests).toHaveLength(10 + examples.length);
       for (const { json, path } of manifests) {
         expect(json.name, `${path} has no name`).toBeDefined();
       }
@@ -832,6 +833,7 @@ describe('@ttylabs/cli', () => {
         '@ttylabs/config-xml',
         '@ttylabs/config-yaml',
         '@ttylabs/mcp',
+        '@ttylabs/pty',
         '@ttylabs/screenshot',
         '@ttylabs/sigil',
       ]);
@@ -1097,6 +1099,7 @@ describe('@ttylabs/cli', () => {
         'config-xml',
         'config-yaml',
         'mcp',
+        'pty',
         'screenshot',
         'sigil',
       ]);
@@ -1154,6 +1157,7 @@ describe('@ttylabs/cli', () => {
       '@ttylabs/config-xml#build',
       '@ttylabs/config-yaml#build',
       '@ttylabs/mcp#build',
+      '@ttylabs/pty#build',
       '@ttylabs/screenshot#build',
     ];
 
@@ -1207,6 +1211,14 @@ describe('@ttylabs/cli', () => {
       // the same shape, for the same reason: `tsdown` over
       // `tsconfig.build.json` and nothing else
       '@ttylabs/mcp#build': [
+        'package.json',
+        'tsconfig.build.json',
+        'tsconfig.json',
+        'tsdown.config.ts',
+      ],
+      // the same shape, for the same reason: `tsdown` over `tsconfig.build.json`.
+      // node-pty is an import the build leaves alone, not a file it reads
+      '@ttylabs/pty#build': [
         'package.json',
         'tsconfig.build.json',
         'tsconfig.json',

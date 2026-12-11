@@ -29,8 +29,8 @@
  * changes. And it **encodes** what the person does -- keys, a paste, the mouse --
  * as the bytes a terminal would send, and hands them to `onInput`. It does not
  * start a program or hold a pipe: `spawnInEmulator()` does that over pipes, and
- * the pty package will do it over a terminal. `AGENTS.md` has the reasons, and the
- * answers to what the pty package has to match.
+ * `@ttylabs/pty`'s `spawnInEmulator()` does it over a terminal. `AGENTS.md` has the
+ * reasons, and the answers to what the pty package had to match.
  */
 
 import type { Painter } from '../canvas/index.js';

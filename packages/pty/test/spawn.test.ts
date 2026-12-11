@@ -1,0 +1,437 @@
+import { spawn } from '../src/index.js';
+import { nodeExit } from '../src/node.js';
+import { events, fixture, read } from './helpers.js';
+import { strip } from '@ttylabs/sigil/ansi';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { delimiter, dirname, join } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+
+const windows = process.platform === 'win32';
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Whether a process is still running, asked the way that works on every platform. */
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e: unknown) {
+    return (e as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+describe('spawn() under Node', () => {
+  it('should give the child a terminal of the size asked for, with TERM set and no stale size in its environment', async () => {
+    const pty = spawn(process.execPath, [fixture('report.mjs')], {
+      cols: 70,
+      env: { COLORTERM: 'truecolor' },
+      rows: 20,
+    });
+    const out = read(pty);
+    await out.until('"term"');
+    const [start] = events(out.text());
+
+    expect(start).toMatchObject({
+      colorterm: 'truecolor',
+      cols: 70,
+      rows: 20,
+      stdin: true,
+      stdout: true,
+      term: 'xterm-256color',
+    });
+    pty.write('q');
+    expect(await pty.exited).toStrictEqual({ code: 7, signal: null });
+  });
+
+  it('should drop an inherited COLUMNS and LINES, and keep one the caller passes', async () => {
+    const before = { COLUMNS: process.env.COLUMNS, LINES: process.env.LINES };
+    process.env.COLUMNS = '3';
+    process.env.LINES = '4';
+    try {
+      const inherited = spawn(process.execPath, [fixture('report.mjs')]);
+      const passed = spawn(process.execPath, [fixture('report.mjs')], { env: { COLUMNS: '5' } });
+      const a = read(inherited);
+      const b = read(passed);
+      await Promise.all([a.until('"term"'), b.until('"term"')]);
+
+      expect(events(a.text())[0]).toMatchObject({ cols: 80, columns: null, rows: 24 });
+      expect(events(b.text())[0]).toMatchObject({ columns: '5' });
+      inherited.write('q');
+      passed.write('q');
+      await Promise.all([inherited.exited, passed.exited]);
+    } finally {
+      for (const [key, value] of Object.entries(before)) {
+        if (value === undefined) {
+          delete process.env[key];
+        } else {
+          process.env[key] = value;
+        }
+      }
+    }
+  });
+
+  it.each([undefined, ''])(
+    'should keep TERM when the caller sets it to %j, as node-pty does whatever it is given',
+    async (term) => {
+      const pty = spawn(process.execPath, [fixture('report.mjs')], { env: { TERM: term } });
+      const out = read(pty);
+      await out.until('"term"');
+
+      expect(events(out.text())[0]).toMatchObject({ term: 'xterm-256color' });
+      pty.write('q');
+      await pty.exited;
+    }
+  );
+
+  it.skipIf(windows)(
+    'should look a command up where exec would when the child has no PATH',
+    async () => {
+      const pty = spawn('sh', ['-c', 'exit 4'], { env: { PATH: undefined } });
+
+      expect(await pty.exited).toStrictEqual({ code: 4, signal: null });
+    }
+  );
+
+  it.skipIf(windows)(
+    "should not look a command up on the parent's PATH when the child has none",
+    () => {
+      // a program on the parent's PATH and nowhere exec would look for the child
+      const dir = mkdtempSync(join(tmpdir(), 'sigil-pty-'));
+      const before = process.env.PATH;
+      try {
+        writeFileSync(join(dir, 'sigil-pty-parent-only'), '#!/bin/sh\nexit 0\n');
+        chmodSync(join(dir, 'sigil-pty-parent-only'), 0o755);
+        process.env.PATH = `${dir}${delimiter}${before}`;
+
+        expect(() => spawn('sigil-pty-parent-only', [], { env: { PATH: undefined } })).toThrow(
+          expect.objectContaining({ code: 'ENOENT' })
+        );
+      } finally {
+        process.env.PATH = before;
+        rmSync(dir, { force: true, recursive: true });
+      }
+    }
+  );
+
+  it('should tell the child about a resize, which it hears as one', async () => {
+    const pty = spawn(process.execPath, [fixture('report.mjs')], { cols: 80, rows: 24 });
+    const out = read(pty);
+    await out.until('"term"');
+    pty.resize(100, 40);
+    await out.until('"resized"');
+
+    expect(events(out.text())).toContainEqual({ resized: [100, 40] });
+    expect([pty.cols, pty.rows]).toStrictEqual([100, 40]);
+    pty.write('q');
+    await pty.exited;
+  });
+
+  it('should deliver what is written to the child, and what it writes back, as bytes', async () => {
+    const pty = spawn(process.execPath, [fixture('report.mjs')]);
+    const out = read(pty);
+    await out.until('"term"');
+    pty.write('hé');
+    await out.until('"read"');
+    pty.write(new TextEncoder().encode('q'));
+
+    expect(await pty.exited).toStrictEqual({ code: 7, signal: null });
+    expect(events(out.text())).toContainEqual({ read: 'hé' });
+    // every chunk is bytes, on every platform: Windows has strings only, and they are encoded
+    expect(out.chunks.length).toBeGreaterThan(0);
+    for (const chunk of out.chunks) {
+      expect(chunk).toBeInstanceOf(Uint8Array);
+    }
+  });
+
+  it('should hand over everything the child wrote before saying it ended', async () => {
+    const pty = spawn(process.execPath, [fixture('flood.mjs'), '300000']);
+    let bytes = 0;
+    let atExit = -1;
+    pty.onData((data) => {
+      bytes += data.length;
+    });
+    const exit = await pty.exited.then((e) => {
+      atExit = bytes;
+      return e;
+    });
+
+    expect(exit).toStrictEqual({ code: 3, signal: null });
+    // ConPTY redraws rather than passing bytes through, so on Windows only the end is
+    // the same; elsewhere it is every byte, the line discipline adding nothing to a line
+    // with no line feed in it
+    if (windows) {
+      expect(atExit).toBeGreaterThan(0);
+    } else {
+      expect(atExit).toBe(300003);
+    }
+  });
+
+  it('should stop calling a listener once it has been removed', async () => {
+    const pty = spawn(process.execPath, [fixture('wait.mjs')]);
+    const out = read(pty);
+    let calls = 0;
+    const stop = pty.onData(() => {
+      calls++;
+    });
+    stop();
+    await out.until('ready');
+    pty.kill();
+    await pty.exited;
+
+    expect(calls).toBe(0);
+  });
+
+  it.skipIf(windows)('should hang the child up with SIGHUP by default', async () => {
+    const pty = spawn(process.execPath, [fixture('wait.mjs')]);
+    await read(pty).until('ready');
+    pty.kill();
+
+    expect(await pty.exited).toStrictEqual({ code: null, signal: 'SIGHUP' });
+  });
+
+  it.skipIf(windows)('should send the signal it is given', async () => {
+    const pty = spawn(process.execPath, [fixture('wait.mjs')]);
+    await read(pty).until('ready');
+    pty.kill('SIGTERM');
+
+    expect(await pty.exited).toStrictEqual({ code: null, signal: 'SIGTERM' });
+  });
+
+  it.skipIf(!windows)(
+    'should end the child on Windows, where there is no signal to report',
+    async () => {
+      const pty = spawn(process.execPath, [fixture('wait.mjs')]);
+      await read(pty).until('ready');
+      pty.kill('SIGTERM');
+      const exit = await pty.exited;
+
+      // STATUS_CONTROL_C_EXIT, reported unsigned the way Node's own child reports an exit code
+      expect(exit).toStrictEqual({ code: 0xc000013a, signal: null });
+    }
+  );
+
+  it('should not signal a pid once the child has ended, since the pid may belong to another process by then', async () => {
+    const pty = spawn(process.execPath, [fixture('flood.mjs'), '10']);
+    await pty.exited;
+    // node-pty's own kill() is `process.kill(pid)` whether or not the child is alive
+    const kill = vi.spyOn(process, 'kill');
+    try {
+      pty.kill();
+      pty.kill('SIGTERM');
+      pty.write('x');
+      pty.resize(10, 10);
+
+      expect(kill.mock.calls.filter(([pid]) => pid === pty.pid)).toStrictEqual([]);
+      expect([pty.cols, pty.rows]).toStrictEqual([80, 24]);
+    } finally {
+      kill.mockRestore();
+    }
+  });
+
+  it('should hold a size to what a terminal can be told', async () => {
+    const pty = spawn(process.execPath, [fixture('wait.mjs')], { cols: 70000, rows: 1e9 });
+
+    // ConPTY's size is a signed 16 bits, and a kernel's an unsigned one
+    const most = windows ? 32767 : 65535;
+    expect([pty.cols, pty.rows]).toStrictEqual([most, most]);
+    pty.kill();
+    await pty.exited;
+  });
+
+  it('should make a size below one cell one cell', async () => {
+    const pty = spawn(process.execPath, [fixture('wait.mjs')], { cols: 0, rows: 0.5 });
+
+    expect([pty.cols, pty.rows]).toStrictEqual([1, 1]);
+    pty.resize(-4, Number.NaN);
+    expect([pty.cols, pty.rows]).toStrictEqual([1, 1]);
+    pty.kill();
+    await pty.exited;
+  });
+
+  it('should refuse a command that is not there, with the error spawn() raises for one', () => {
+    let error: (Error & { code?: string; syscall?: string }) | undefined;
+    try {
+      spawn('sigil-pty-no-such-command');
+    } catch (e: unknown) {
+      error = e as Error & { code?: string; syscall?: string };
+    }
+
+    expect(error?.code).toBe('ENOENT');
+    expect(error?.syscall).toBe('spawn sigil-pty-no-such-command');
+    expect(error?.message).toContain('no such executable on the PATH');
+  });
+
+  it.runIf(windows)(
+    'should refuse a batch file on Windows, which cmd.exe would read shell characters in an argument of',
+    () => {
+      // npm is npm.cmd on Windows: found through PATHEXT by name, and refused by path too
+      const dir = mkdtempSync(join(tmpdir(), 'sigil-pty-'));
+      try {
+        writeFileSync(join(dir, 'sigil-pty-batch.cmd'), '@echo off\r\nexit /b 0\r\n');
+        writeFileSync(join(dir, 'sigil-pty-batch2.BAT'), '@echo off\r\nexit /b 0\r\n');
+        const env = { PATH: dir, PATHEXT: '.COM;.EXE;.BAT;.CMD' };
+        let error: (Error & { code?: string; path?: string; syscall?: string }) | undefined;
+        try {
+          spawn('sigil-pty-batch', ['x&calc'], { env });
+        } catch (e: unknown) {
+          error = e as typeof error;
+        }
+
+        expect(error?.code).toBe('EINVAL');
+        expect(error?.syscall).toBe('spawn sigil-pty-batch');
+        expect(error?.path?.toLowerCase()).toBe(join(dir, 'sigil-pty-batch.cmd').toLowerCase());
+        expect(error?.message).toContain('windowsVerbatimArguments: true');
+        expect(() => spawn('sigil-pty-batch2', [], { env })).toThrow(
+          expect.objectContaining({ code: 'EINVAL' })
+        );
+        expect(() => spawn(join(dir, 'sigil-pty-batch.cmd'), ['x&calc'], { env })).toThrow(
+          expect.objectContaining({ code: 'EINVAL' })
+        );
+        // CreateProcess drops trailing dots and spaces from a name, so these would start the
+        // same file. The lookup refuses them first, as not there -- Node's fs asks Windows
+        // with a \\?\ path, which is not normalized, and `.` is no extension PATHEXT
+        // names -- and the batch-file pattern allows for them in case it ever does not
+        for (const name of ['sigil-pty-batch.cmd.', 'sigil-pty-batch.cmd. .']) {
+          expect(() => spawn(join(dir, name), ['x&calc'], { env })).toThrow(
+            expect.objectContaining({ code: expect.stringMatching(/^(?:EINVAL|ENOENT)$/) })
+          );
+        }
+      } finally {
+        rmSync(dir, { force: true, recursive: true });
+      }
+    }
+  );
+
+  it.runIf(windows)(
+    'should hand cmd.exe a line it was given whole, with its quotes, when asked to',
+    async () => {
+      // what the batch-file refusal tells a caller to do instead
+      const line = '"echo "C:\\My Dir\\pkg" & echo second"';
+      const verbatim = spawn('cmd.exe', ['/d', '/s', '/c', line], {
+        windowsVerbatimArguments: true,
+      });
+      const out = read(verbatim);
+      await out.until('second');
+      await verbatim.exited;
+
+      expect(strip(out.text())).toContain('"C:\\My Dir\\pkg"');
+      expect(strip(out.text())).not.toContain('\\"');
+
+      // and the option is what does it: quoted for the C runtime, each " gains a backslash,
+      // and cmd.exe cannot read the line at all
+      const quoted = spawn('cmd.exe', ['/d', '/s', '/c', line]);
+      const mangled = read(quoted);
+      await quoted.exited;
+
+      expect(strip(mangled.text())).not.toContain('"C:\\My Dir\\pkg"');
+    }
+  );
+
+  it('should refuse a working directory that is not one', () => {
+    expect(() => spawn(process.execPath, [], { cwd: fixture('nowhere') })).toThrow(
+      /is not a directory/
+    );
+    expect(() => spawn(process.execPath, [], { cwd: fixture('wait.mjs') })).toThrow(
+      /is not a directory/
+    );
+  });
+
+  it('should look a command up on the PATH it gives the child', async () => {
+    // the child's PATH decides, as it does for the program that runs it, so a PATH
+    // holding only node's own directory finds node and nothing else
+    const dir = dirname(process.execPath);
+    const pty = spawn('node', [fixture('flood.mjs'), '1'], { env: { PATH: dir } });
+
+    expect(await pty.exited).toStrictEqual({ code: 3, signal: null });
+    expect(() => spawn('node', [], { env: { PATH: '' } })).toThrow(/ENOENT/);
+  });
+
+  it('should let the process exit once a child it ran has ended', () => {
+    const host = spawnSync(process.execPath, [fixture('done.mjs')], {
+      encoding: 'utf-8',
+      timeout: 15_000,
+    });
+
+    // a timeout is a status of null: something the pty held was keeping the host alive
+    expect(host.status, host.stderr).toBe(0);
+    expect(host.stdout.trim()).toBe(JSON.stringify({ code: 3, signal: null }));
+  });
+
+  it('should hang up the session when the host exits without ending the child', async () => {
+    const host = spawnSync(process.execPath, [fixture('host.mjs')], {
+      encoding: 'utf-8',
+      timeout: 10_000,
+    });
+    const pid = Number(host.stdout.trim());
+
+    expect(host.status, host.stderr).toBe(0);
+    expect(pid, host.stdout).toBeGreaterThan(0);
+    const deadline = Date.now() + 5000;
+    while (alive(pid) && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    const left = alive(pid);
+    if (left) {
+      process.kill(pid);
+    }
+    expect(left).toBe(false);
+  });
+
+  // last, so that on Windows a child it leaves behind cannot be blamed on another test
+  it('should not throw from a write, a resize or a kill while the child is exiting', async () => {
+    // a key or an emulator reply arriving as the child exits is the ordinary case: write and
+    // resize on every turn of the loop until the exit is reported. node-pty may print
+    // `Unhandled pty write error` from inside its own writer for one, which nothing outside
+    // it can catch, so its console is quietened here rather than asserted on.
+    //
+    // On Windows node-pty reports an exit once the output has been quiet for a second, and a
+    // resize makes ConPTY redraw, so the loop stops after a while rather than at the exit it
+    // would otherwise put off for ever; and it goes at the pace of keys, which is the case
+    // the guard on node-pty's input socket in node.ts is for: without it a write here
+    // after the child has gone is an uncaught `EAGAIN`, which vitest fails the run on
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      for (let run = 0; run < (windows ? 2 : 6); run++) {
+        const pty = spawn(process.execPath, [fixture('flood.mjs'), '10']);
+        let done = false;
+        const exited = pty.exited.then(() => {
+          done = true;
+        });
+        const until = Date.now() + 1500;
+        while (!done && Date.now() < until) {
+          pty.write('x');
+          pty.resize(81, 25);
+          if (run % 2 === 1) {
+            pty.kill();
+          }
+          await (windows ? sleep(20) : new Promise((resolve) => setImmediate(resolve)));
+        }
+        await exited;
+      }
+    } finally {
+      quiet.mockRestore();
+    }
+  });
+});
+
+describe('nodeExit()', () => {
+  it.skipIf(windows)('should name the signal that ended a child, as ChildProcess does', () => {
+    expect(nodeExit({ exitCode: 0, signal: 1 })).toStrictEqual({ code: null, signal: 'SIGHUP' });
+    expect(nodeExit({ exitCode: 0, signal: 15 })).toStrictEqual({ code: null, signal: 'SIGTERM' });
+    expect(nodeExit({ exitCode: 4, signal: 0 })).toStrictEqual({ code: 4, signal: null });
+    expect(nodeExit({ exitCode: 4 })).toStrictEqual({ code: 4, signal: null });
+  });
+
+  it('should report a Windows exit code unsigned', () => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    try {
+      expect(nodeExit({ exitCode: -1073741510 })).toStrictEqual({ code: 0xc000013a, signal: null });
+      expect(nodeExit({ exitCode: 1 })).toStrictEqual({ code: 1, signal: null });
+    } finally {
+      Object.defineProperty(process, 'platform', platform as PropertyDescriptor);
+    }
+  });
+});
