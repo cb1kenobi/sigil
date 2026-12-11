@@ -45,6 +45,17 @@ result.report = {
   text: out.text,
 };
 
+// TERM cannot be removed or emptied, which node-pty does on its own and Bun does not
+result.term = [];
+for (const term of [undefined, '']) {
+  const pty = spawn(node, [fixture('report.mjs')], { env: { TERM: term } });
+  const text = read(pty);
+  await text.until('"term"');
+  pty.write('q');
+  await pty.exited;
+  result.term.push(/"term":("[^"]*"|null)/.exec(text.text)?.[1]);
+}
+
 const flood = spawn(node, [fixture('flood.mjs'), '300000']);
 let bytes = 0;
 flood.onData((data) => {
@@ -73,8 +84,8 @@ try {
   result.refused = { code: e.code, syscall: e.syscall };
 }
 
-// a write and a resize on every turn of the loop while a child exits, which Bun can answer
-// with `Terminal is closed` before `exited` resolves
+// a write and a resize on every turn of the loop while a child exits, and a kill on every
+// other run, which Bun can answer with `Terminal is closed` before `exited` resolves
 result.exiting = [];
 for (let run = 0; run < 10; run++) {
   const pty = spawn(node, [fixture('flood.mjs'), '10']);
@@ -86,6 +97,9 @@ for (let run = 0; run < 10; run++) {
     while (!done) {
       pty.write('x');
       pty.resize(81, 25);
+      if (run % 2 === 1) {
+        pty.kill();
+      }
       await new Promise((resolve) => setImmediate(resolve));
     }
   } catch (e) {

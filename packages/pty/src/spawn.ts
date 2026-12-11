@@ -30,17 +30,20 @@ export function underBun(): boolean {
 }
 
 /**
- * The largest size a terminal can be told: the kernel's `winsize` holds each side in 16
- * bits, so node-pty wrapped 70000 columns round to 4464 while Bun ignored the size whole.
+ * The largest size a terminal can be told: the kernel's `winsize` holds each side in an
+ * unsigned 16 bits, so node-pty wrapped 70000 columns round to 4464 while Bun ignored the
+ * size whole, and ConPTY's `COORD` holds it in a signed 16 bits.
  */
-const MAX_CELLS = 0xffff;
+function maxCells(): number {
+  return process.platform === 'win32' ? 0x7fff : 0xffff;
+}
 
-/** A size in whole cells, from one to `MAX_CELLS`: a collapsed box is still a terminal of one cell. */
+/** A size in whole cells, from one to `maxCells()`: a collapsed box is still a terminal of one cell. */
 function cells(value: number | undefined, fallback: number): number {
   if (value === undefined || !Number.isFinite(value)) {
     return fallback;
   }
-  return Math.min(MAX_CELLS, Math.max(1, Math.floor(value)));
+  return Math.min(maxCells(), Math.max(1, Math.floor(value)));
 }
 
 /** Whether two variable names are one, asked the way the platform asks: case-insensitively on Windows. */
@@ -82,21 +85,31 @@ const DEFAULT_PATH = '/usr/bin:/bin';
 
 /**
  * The child's environment: the parent's, without the size it may have exported, then
- * `TERM`, then the caller's.
+ * `TERM`, then the caller's. The caller's removals go before its values, so that on
+ * Windows `{ PATH: dir, Path: undefined }` sets `PATH` whatever order the keys are in.
  *
- * `TERM` cannot be removed: node-pty puts one back whatever it is given, so `undefined`
- * there leaves `xterm-256color`, on both runtimes, rather than letting them disagree.
+ * `TERM` cannot be removed or emptied: node-pty puts one back whatever it is given, so
+ * `undefined` or `''` there leaves `xterm-256color`, on both runtimes, rather than
+ * letting them disagree.
  */
 function environment(extra: Record<string, string | undefined> = {}): Record<string, string> {
   const merged: Record<string, string | undefined> = { ...process.env };
   assign(merged, 'COLUMNS', undefined);
   assign(merged, 'LINES', undefined);
   assign(merged, 'TERM', 'xterm-256color');
-  for (const [name, value] of Object.entries(extra)) {
-    assign(merged, name, value);
+  const entries = Object.entries(extra);
+  for (const [name, value] of entries) {
+    if (value === undefined) {
+      assign(merged, name, undefined);
+    }
   }
-  if (variable(merged as Record<string, string>, 'TERM') === undefined) {
-    merged.TERM = 'xterm-256color';
+  for (const [name, value] of entries) {
+    if (value !== undefined) {
+      assign(merged, name, value);
+    }
+  }
+  if (!variable(merged as Record<string, string>, 'TERM')) {
+    assign(merged, 'TERM', 'xterm-256color');
   }
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(merged)) {
@@ -155,9 +168,11 @@ export function spawn(
       throw cannotStart(command, `the working directory ${JSON.stringify(cwd)} is not a directory`);
     }
   }
+  const windows = process.platform === 'win32';
   const found = whichSync(command, {
     cwd,
-    path: variable(env, 'PATH') ?? (process.platform === 'win32' ? '' : DEFAULT_PATH),
+    // on Windows a child with no `PATH` is looked up on the parent's, which is undefined here
+    path: variable(env, 'PATH') ?? (windows ? undefined : DEFAULT_PATH),
     pathExt: variable(env, 'PATHEXT'),
   });
   if (found === undefined) {
@@ -166,7 +181,16 @@ export function spawn(
 
   let cols = cells(options.cols, 80);
   let rows = cells(options.rows, 24);
-  const launch: Launch = { args: [...args], command, cols, cwd, env, rows };
+  // on Windows the path found is what is started, so that nothing after this looks the
+  // name up again, on some other PATH or without PATHEXT
+  const launch: Launch = {
+    args: [...args],
+    command: windows ? found : command,
+    cols,
+    cwd,
+    env,
+    rows,
+  };
 
   const listeners = new Set<(data: Uint8Array) => void>();
   const deliver = (data: Uint8Array): void => {

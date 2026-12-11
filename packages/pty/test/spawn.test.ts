@@ -2,7 +2,9 @@ import { spawn } from '../src/index.js';
 import { nodeExit } from '../src/node.js';
 import { events, fixture, read } from './helpers.js';
 import { spawnSync } from 'node:child_process';
-import { dirname } from 'node:path';
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { delimiter, dirname, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
 const windows = process.platform === 'win32';
@@ -67,15 +69,18 @@ describe('spawn() under Node', () => {
     }
   });
 
-  it('should keep TERM when the caller removes it, as node-pty does whatever it is given', async () => {
-    const pty = spawn(process.execPath, [fixture('report.mjs')], { env: { TERM: undefined } });
-    const out = read(pty);
-    await out.until('"term"');
+  it.each([undefined, ''])(
+    'should keep TERM when the caller sets it to %j, as node-pty does whatever it is given',
+    async (term) => {
+      const pty = spawn(process.execPath, [fixture('report.mjs')], { env: { TERM: term } });
+      const out = read(pty);
+      await out.until('"term"');
 
-    expect(events(out.text())[0]).toMatchObject({ term: 'xterm-256color' });
-    pty.write('q');
-    await pty.exited;
-  });
+      expect(events(out.text())[0]).toMatchObject({ term: 'xterm-256color' });
+      pty.write('q');
+      await pty.exited;
+    }
+  );
 
   it.skipIf(windows)(
     'should look a command up where exec would when the child has no PATH',
@@ -83,6 +88,27 @@ describe('spawn() under Node', () => {
       const pty = spawn('sh', ['-c', 'exit 4'], { env: { PATH: undefined } });
 
       expect(await pty.exited).toStrictEqual({ code: 4, signal: null });
+    }
+  );
+
+  it.skipIf(windows)(
+    "should not look a command up on the parent's PATH when the child has none",
+    () => {
+      // a program on the parent's PATH and nowhere exec would look for the child
+      const dir = mkdtempSync(join(tmpdir(), 'sigil-pty-'));
+      const before = process.env.PATH;
+      try {
+        writeFileSync(join(dir, 'sigil-pty-parent-only'), '#!/bin/sh\nexit 0\n');
+        chmodSync(join(dir, 'sigil-pty-parent-only'), 0o755);
+        process.env.PATH = `${dir}${delimiter}${before}`;
+
+        expect(() => spawn('sigil-pty-parent-only', [], { env: { PATH: undefined } })).toThrow(
+          expect.objectContaining({ code: 'ENOENT' })
+        );
+      } finally {
+        process.env.PATH = before;
+        rmSync(dir, { force: true, recursive: true });
+      }
     }
   );
 
@@ -201,14 +227,14 @@ describe('spawn() under Node', () => {
     }
   });
 
-  it('should not throw from a write or a resize while the child is exiting', async () => {
+  it('should not throw from a write, a resize or a kill while the child is exiting', async () => {
     // a key or an emulator reply arriving as the child exits is the ordinary case: write and
     // resize on every turn of the loop until the exit is reported. node-pty may print
     // `Unhandled pty write error` from inside its own writer for one, which nothing outside
     // it can catch, so its console is quietened here rather than asserted on
     const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
-      for (let run = 0; run < 5; run++) {
+      for (let run = 0; run < 6; run++) {
         const pty = spawn(process.execPath, [fixture('flood.mjs'), '10']);
         let done = false;
         const exited = pty.exited.then(() => {
@@ -217,6 +243,9 @@ describe('spawn() under Node', () => {
         while (!done) {
           pty.write('x');
           pty.resize(81, 25);
+          if (run % 2 === 1) {
+            pty.kill();
+          }
           await new Promise((resolve) => setImmediate(resolve));
         }
         await exited;
@@ -229,7 +258,9 @@ describe('spawn() under Node', () => {
   it('should hold a size to what a terminal can be told', async () => {
     const pty = spawn(process.execPath, [fixture('wait.mjs')], { cols: 70000, rows: 1e9 });
 
-    expect([pty.cols, pty.rows]).toStrictEqual([65535, 65535]);
+    // ConPTY's size is a signed 16 bits, and a kernel's an unsigned one
+    const most = windows ? 32767 : 65535;
+    expect([pty.cols, pty.rows]).toStrictEqual([most, most]);
     pty.kill();
     await pty.exited;
   });

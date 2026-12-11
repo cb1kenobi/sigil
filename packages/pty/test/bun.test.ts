@@ -16,6 +16,7 @@ interface Measured {
   report: { bytes: boolean; exit: unknown; text: string };
   flood: { atExit: number; exit: unknown };
   kill: unknown;
+  term: (string | undefined)[];
   afterExit: string;
   exiting: string[];
   refused: unknown;
@@ -60,6 +61,10 @@ describe.skipIf(skip)('spawn() under Bun', () => {
     expect(text).toContain('"rows":20');
     expect(text).toContain('"term":"xterm-256color"');
     expect(text).toContain('{"resized":[100,40]}');
+  });
+
+  it('should keep TERM when the caller removes or empties it, as node-pty does', () => {
+    expect(m.term).toStrictEqual(['"xterm-256color"', '"xterm-256color"']);
   });
 
   it('should deliver what is written to the child, and what it writes back, as bytes', () => {

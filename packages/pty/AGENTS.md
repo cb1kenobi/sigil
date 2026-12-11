@@ -68,16 +68,26 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   Bun throws an `ENOENT` of its own shape, so `spawn()` asks `whichSync()` first,
   against the `PATH` the child is given, and checks that `cwd` is a directory. The
   error is the one Node's `spawn()` raises: a string `code` and a `syscall`, which
-  sigil's error handler reads as a report. The command is passed on as given rather
-  than as the path `whichSync()` found, so a program's `argv[0]` is what was typed.
-  A child given no `PATH` is looked up on `/usr/bin:/bin`, the default `execvp()` and
-  `posix_spawnp()` fall back to, rather than on nothing.
+  sigil's error handler reads as a report. Off Windows the command is passed on as
+  given rather than as the path `whichSync()` found, so a program's `argv[0]` is what
+  was typed, and `execvp()` looks it up on the same `PATH` again. On Windows the path
+  found is what is started: node-pty there resolves a bare name itself, and handing it
+  an absolute one is what keeps that from being a second lookup on another `PATH` or
+  without `PATHEXT`. A child given no `PATH` is looked up on `/usr/bin:/bin`, the
+  default `execvp()` and `posix_spawnp()` fall back to, rather than on nothing -- and
+  never on the parent's, which is the one a test of this has to rule out, since that is
+  where `whichSync()` looks when it is given none. On Windows it is looked up on the
+  parent's, because the absolute path is what runs and there is no default to match.
 - **The environment: `TERM`, and no stale size.** `TERM` is `xterm-256color` unless
-  the caller names one, and cannot be removed: node-pty puts one back whatever it is
-  given, so `TERM: undefined` leaves the default on both runtimes rather than letting
-  them disagree. A caller's variable replaces the inherited one under any spelling the
-  platform reads as the same name, so a `PATH` passed on Windows replaces the parent's
-  `Path` rather than sitting beside it, and the lookup reads the one the child gets. An inherited `COLUMNS` or `LINES` is dropped, because a
+  the caller names one, and cannot be removed or emptied: node-pty puts one back
+  whatever it is given, so `TERM: undefined` or `TERM: ''` leaves the default on both
+  runtimes rather than letting them disagree -- Bun alone left `''` as `''`, while
+  node-pty made it `xterm`. Only the Bun half of that is this package's code, so it is
+  the Bun test that asserts it. A caller's variable replaces the inherited one under any
+  spelling the platform reads as the same name, so a `PATH` passed on Windows replaces
+  the parent's `Path` rather than sitting beside it, and the lookup reads the one the
+  child gets. The caller's removals go before its values, so `{ PATH: dir, Path:
+  undefined }` on Windows is `PATH` set rather than an order-dependent delete. An inherited `COLUMNS` or `LINES` is dropped, because a
   program that reads them first would ignore the terminal's size and never hear a
   resize; one the caller passes is kept, since that was asked for.
   `spawnInEmulator()` adds `COLORTERM=truecolor`, because the emulator draws 24-bit
@@ -94,7 +104,8 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   and `write()` threw `Terminal is closed` in 7 of 15 runs of a write loop over a child
   exiting at once. A size below one cell is one cell, for the same reason, and a size
   above 65,535 is 65,535, which is what the kernel's `winsize` holds: node-pty wrapped
-  70,000 columns round to 4,464 and Bun ignored the size whole.
+  70,000 columns round to 4,464 and Bun ignored the size whole. On Windows it is 32,767,
+  because ConPTY's `COORD` is signed.
 - **A write as the child exits can print `Unhandled pty write error` under Node, and
   that is node-pty's.** Its writer is `fs.write()` on the terminal's descriptor, and an
   error other than `EAGAIN` is `console.error()`ed from inside it, where nothing outside

@@ -73,7 +73,7 @@ const { code, signal } = await pty.exited;
 `spawn()` takes `cols` and `rows` (80 and 24 by default), `cwd`, and `env`, which is
 laid over the parent's environment, with `undefined` removing a variable. `TERM` is
 `xterm-256color` unless `env` names one, and is always set, because node-pty sets
-one whatever it is given. An inherited `COLUMNS` or `LINES` is dropped, because a program that reads those first would ignore the terminal's own
+one whatever it is given: `undefined` and `''` leave the default. An inherited `COLUMNS` or `LINES` is dropped, because a program that reads those first would ignore the terminal's own
 size.
 
 Data is **always bytes**, on both runtimes and every platform. A chunk can end in the
@@ -83,7 +83,8 @@ as above, rather than decoding each chunk on its own.
 A command that cannot start is refused before anything runs, with the error Node's
 `spawn()` raises for one: `code` is `'ENOENT'` and `syscall` is `'spawn <command>'`.
 The command is looked up on the `PATH` the child is given, or on `/usr/bin:/bin`
-when it is given none, which is where `exec` would look. `write()`, `resize()` and
+when it is given none, which is where `exec` would look. On Windows a child given
+no `PATH` is looked up on the parent's, and the path found is what is started. `write()`, `resize()` and
 `kill()` do nothing once the child has ended.
 
 ## Platforms
