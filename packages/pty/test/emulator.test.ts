@@ -24,6 +24,24 @@ describe('spawnInEmulator()', () => {
     >();
   });
 
+  it('should say COLORTERM is truecolor unless the caller removes it, under any spelling of it', async () => {
+    const colorterm = async (env?: Record<string, string | undefined>): Promise<unknown> => {
+      const vt = createEmulator({ cols: 60, rows: 4 });
+      const child = spawnInEmulator(vt, process.execPath, [fixture('colorterm.mjs')], { env });
+      await child.exited;
+      return /"colorterm":("[^"]*"|null)/.exec(vt.text().join(''))?.[1];
+    };
+
+    expect(await colorterm()).toBe('"truecolor"');
+    expect(await colorterm({ COLORTERM: '24bit' })).toBe('"24bit"');
+    expect(await colorterm({ COLORTERM: undefined })).toBe('null');
+    // Windows reads a variable's name without its case, so this is the same removal there
+    // and a different variable elsewhere
+    expect(await colorterm({ colorterm: undefined })).toBe(
+      process.platform === 'win32' ? 'null' : '"truecolor"'
+    );
+  });
+
   it.runIf(process.platform === 'win32')(
     'should hand cmd.exe a line it was given whole when asked to, as spawn() does',
     async () => {

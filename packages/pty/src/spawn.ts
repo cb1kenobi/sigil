@@ -49,7 +49,7 @@ function cells(value: number | undefined, fallback: number): number {
 }
 
 /** Whether two variable names are one, asked the way the platform asks: case-insensitively on Windows. */
-function same(a: string, b: string): boolean {
+export function same(a: string, b: string): boolean {
   return process.platform === 'win32' ? a.toUpperCase() === b.toUpperCase() : a === b;
 }
 

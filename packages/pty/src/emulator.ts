@@ -1,4 +1,4 @@
-import { spawn } from './spawn.js';
+import { same, spawn } from './spawn.js';
 import type { Pty, PtyExit, PtyOptions } from './types.js';
 import type { Emulator } from '@ttylabs/sigil/vt';
 
@@ -59,11 +59,18 @@ export function spawnInEmulator(
   args: readonly string[] = [],
   options: SpawnInEmulatorOptions = {}
 ): EmulatorPty {
+  // the emulator draws a 24-bit colour, which `TERM` alone does not say. Only where the
+  // caller's `env` does not name it under any spelling the platform reads as the same
+  // name: `spawn()` applies removals before values, so on Windows a default beside a
+  // caller's `colorterm: undefined` would be removed and then set again
+  const env = { ...options.env };
+  if (!Object.keys(env).some((key) => same(key, 'COLORTERM'))) {
+    env.COLORTERM = 'truecolor';
+  }
   const pty = spawn(command, args, {
     ...options,
     cols: emulator.cols,
-    // the emulator draws a 24-bit colour, which `TERM` alone does not say
-    env: { COLORTERM: 'truecolor', ...options.env },
+    env,
     rows: emulator.rows,
   });
   // one byte stream into one emulator, so the emulator's own streaming decoder is the

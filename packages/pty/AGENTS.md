@@ -130,7 +130,10 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   resize; one the caller passes is kept, since that was asked for.
   `spawnInEmulator()` adds `COLORTERM=truecolor`, because the emulator draws 24-bit
   colour and `TERM` does not say so. `FORCE_COLOR` is not set, as the pipes version
-  has to: the child has a terminal to ask.
+  has to: the child has a terminal to ask. It is added only where the caller's `env`
+  names no `COLORTERM` under any spelling the platform reads as that name, by the same
+  `same()` `spawn()` uses: on Windows a default sitting beside `colorterm: undefined` was
+  removed with the caller's removals and then set again with the values.
 - **After the child has ended, `write()`, `resize()` and `kill()` do nothing.**
   node-pty throws `EBADF` from a resize after the exit and Bun throws `Terminal is
   closed` from both, and a view that resizes as the child exits is the ordinary
