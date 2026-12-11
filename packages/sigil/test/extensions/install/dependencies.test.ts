@@ -2864,7 +2864,9 @@ if (mode === 'flooded') {
   for (let i = 0; i < 400; i++) say('SUCCESS: The process with PID {n} (child process of PID {m}) has been terminated.');
   say('ERROR: The process with PID {g} (child process of PID {m}) could not be terminated.');
   say('Reason: Access is denied.');
-  process.exit(128);
+  // not process.exit(), which drops what is still queued once the pipe is full: on Ubuntu's CI
+  // the survivor's line never arrived, and what did was too short to have been cut
+  process.exitCode = 128;
 }
 `;
 

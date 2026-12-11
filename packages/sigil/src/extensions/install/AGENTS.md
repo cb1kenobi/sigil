@@ -798,8 +798,11 @@ scripts it will not run are something a caller has to be told; they arrive as
       16 KiB, and an answer longer than that is **never excused**, since its pids past the cut
       were never read and a refusal there would be a survivor reported as ended (found in
       review; `flooded` is the case, 400 lines over a gone pid and the survivor's line after
-      them, and it fails with the cut ignored). The next real failure now carries
-      `taskkill`'s exit and output in the error, which is what SIG-1084's item 1 was missing.
+      them, and it fails with the cut ignored; its stand-in sets `process.exitCode` rather than
+      calling `process.exit()`, which drops what is still queued once the pipe is full, so on
+      Ubuntu's CI the survivor's line never arrived and the case failed there). The next real
+      failure now carries `taskkill`'s exit and output in the error, which is what SIG-1084's
+      item 1 was missing.
     - **Proved off Windows, and not on it.** `the stop of a tree on Windows` fakes the
       platform for the length of the stop (`process.platform` redefined as `win32`, put back after) and
       points `SystemRoot` at a `System32/taskkill.exe` that ends what the mode says, prints
