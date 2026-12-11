@@ -6,11 +6,11 @@ import {
   hunkPatch,
   parsePatch,
 } from '../../src/components/diff.js';
+import { tempDir } from '../temp.js';
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { copyFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 /**
  * `hunkLinesPatch()`: some of a hunk's lines as a patch, which is only right if
@@ -19,14 +19,6 @@ import { afterAll, describe, expect, it } from 'vitest';
  * repository of its own, and what is asserted is `git show :f.txt` -- the same
  * way the git client's tests ask.
  */
-
-/** Every directory this file made, removed when it is done. */
-const made: string[] = [];
-afterAll(() => {
-  for (const dir of made.splice(0)) {
-    rmSync(dir, { force: true, maxRetries: 5, recursive: true });
-  }
-});
 
 /**
  * A repository holding `f.txt` as `committed`, and the git that runs in it.
@@ -38,6 +30,8 @@ afterAll(() => {
  * selection an index of its own, which is a file copied and costs no process.
  */
 interface Repo {
+  /** The working tree, which is where a file the repository has not seen yet goes. */
+  dir: string;
   /** A copy of the index as it is now, for `git()` to be run against. */
   copyIndex(): string;
   /** Runs git in the repository, against `index` where one is given, and hands back what it printed. */
@@ -54,8 +48,7 @@ interface Repo {
  * identity in the environment, and a ceiling at the temp directory.
  */
 function repository(committed: string): Repo {
-  const home = mkdtempSync(join(tmpdir(), 'sigil-lines-patch-'));
-  made.push(home);
+  const home = tempDir('sigil-lines-patch-');
   const dir = join(home, 'repo');
   const config = join(home, 'gitconfig');
   writeFileSync(
@@ -108,7 +101,7 @@ function repository(committed: string): Repo {
   write(committed);
   git(['add', 'f.txt']);
   git(['commit', '-q', '-m', 'first']);
-  return { copyIndex, git, write };
+  return { copyIndex, dir, git, write };
 }
 
 /** Which of `hunk`'s lines are changes, by their text with a sign: `+x` or `-x`. */
@@ -280,7 +273,7 @@ describe('hunkLinesPatch()', () => {
 
     it('should stage some of the lines of a new file under the header that creates it', () => {
       const repo = repository('seed\n');
-      writeFileSync(join(made.at(-1)!, 'repo', 'new.txt'), 'one\ntwo\nthree\n');
+      writeFileSync(join(repo.dir, 'new.txt'), 'one\ntwo\nthree\n');
       repo.git(['add', 'new.txt']);
       const [file] = parsePatch(repo.git(['diff', '--cached', '--', 'new.txt']));
       repo.git(['rm', '-q', '--cached', 'new.txt']);
@@ -534,7 +527,7 @@ describe('hunkLinesPatch()', () => {
 
     it('should refuse unstaging part of a new file', () => {
       const repo = repository('seed\n');
-      writeFileSync(join(made.at(-1)!, 'repo', 'new.txt'), 'one\ntwo\n');
+      writeFileSync(join(repo.dir, 'new.txt'), 'one\ntwo\n');
       repo.git(['add', 'new.txt']);
       const [file] = parsePatch(repo.git(['diff', '--cached', '--', 'new.txt']));
       const hunk = file!.hunks[0]!;
