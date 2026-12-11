@@ -1250,9 +1250,11 @@ pre-commit hook and every local run.
   they go in the file's `afterAll` with the retries `remove()` gives `rm`, long
   after the scan, rather than to add a retry loop of the test's own. The cost is
   the binaries (about 100 MB each) living until the file ends rather than their
-  own test, which is why `removeTempDir()` exists and was not used: it removes
-  at once, which is the moment that fails. Another test that runs a binary it
-  built should do the same.
+  own test. `removeTempDir()` was not used because it removes at once, and
+  whether its five retries outlast the scan was not measured; deferring to the
+  end of the file does not depend on it. The scan itself is an inference from
+  the errors, not something observed. A test that runs a binary it built and
+  cannot say that for its own retries should defer the same way.
 
 Two leaks were not a missing cleanup, and they are the ones worth remembering.
 
