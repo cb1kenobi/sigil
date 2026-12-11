@@ -1,32 +1,43 @@
 /**
- * Measures whether a node process that exits makes a pipe it shares with another process
- * blocking (SIG-1099), on the machine it is run on.
+ * Measures, on the machine it is run on, when a pipe that two processes share is made
+ * blocking by a node process, and what that does to a writer (SIG-1099).
  *
  * A pipe's blocking mode belongs to the open file, which every process holding the pipe
- * shares. A node process records the mode of descriptors 0 to 2 as it starts and puts it
- * back as it exits (`ResetStdio()` in node's `src/node.cc`, run from `atexit`), so a
- * process that opened its stdout -- libuv makes the file non-blocking when it does -- and
- * then sees a node process sharing the file exit finds the file blocking again. Its next
- * write to a full pipe then sits in `write()` and the process does nothing until the
- * reader reads: no timer, no tick, nothing written to a side channel.
+ * shares, and node changes it in two places. Opening `process.stdout` makes the file
+ * non-blocking. And the mode is put back to blocking by
  *
- * Four runs of the same three processes, each in a directory of its own. A tester spawns
- * `outer` with its stdout a pipe it reads 64 KiB of and no more; `outer` spawns `inner`
- * with the same stdout; the writer is `inner`, or `outer` in the last. The writer opens
- * its stdout, writes until `write()` returns `false`, and a timer then says it ran.
+ * - a node process that **exits**: it records the mode of descriptors 0 to 2 as it starts
+ *   and `ResetStdio()` (node's `src/node.cc`, run from `atexit`) restores what it recorded;
+ * - a node process that **spawns** with `stdio: 'inherit'`, whatever it spawns and whether
+ *   or not anything exits: libuv clears `O_NONBLOCK` on an inherited descriptor 0 to 2 in
+ *   the child's setup (`uv__process_child_init`, `src/unix/process.c`), and the file is
+ *   the parent's too.
  *
- * - `stays`: nobody exits first. The writer's `write()` returns `false` and its timer runs.
- * - `outer exits before inner opens stdout`: it returns, which is what SIG-1097's grandchild
- *   waits for.
- * - `outer exits after inner opens stdout`: it blocks.
- * - `inner exits after outer opens stdout`: the other direction. The writer is `outer`,
- *   and it blocks.
+ * A writer that finds its file blocking again sits in `write()` once the pipe is full, and
+ * does nothing until the reader reads: no timer, no tick, nothing written to a side channel.
+ *
+ * Six runs of the same processes, each in a directory of its own. A tester spawns `outer`
+ * with its stdout a pipe it reads the stream's read-ahead of and no more; `outer` spawns
+ * `inner` with the same stdout; the writer is `inner` in the first three and `outer` in the
+ * rest. The writer opens its stdout, writes until `write()` returns `false`, and a timer
+ * then says it ran. The first two are what SIG-1097's grandchild does, and the rest are
+ * the same hazard reached the other way round.
+ *
+ * 1. nobody exits: `write()` returns `false` and the timer runs.
+ * 2. `outer` exits before `inner` opens stdout: it returns.
+ * 3. `outer` exits after `inner` opens stdout: it blocks.
+ * 4. `inner` exits after `outer` opened stdout, `outer` writing: it blocks.
+ * 5. the same as 4 with `inner` still running: it returns, which is the control that says
+ *    it was the exit in 4 and not the spawn.
+ * 6. `outer` opens stdout and **then** spawns `inner` with `stdio: 'inherit'`, which stays
+ *    running, `outer` writing: it blocks, with nobody having exited.
  *
  * Each prints what it saw; none is an assertion, so that it can be run on a platform nobody
  * has measured. Run `node scripts/shared-pipe-mode.mjs` from `packages/sigil`; it takes
- * about twelve seconds and leaves nothing behind.
+ * about eighteen seconds, and what it started is ended, and its directories removed, when it
+ * finishes or is interrupted.
  */
-import { execFileSync, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -42,9 +53,11 @@ const WAIT_MS = 3000;
 /** The path of one of a trial's marker files, as source text. */
 const file = (dir, name) => JSON.stringify(join(dir, name));
 
+/** Says which process is the writer, so that the trial can end it. */
+const says = (dir) => `fs.writeFileSync(${file(dir, 'pid')}, String(process.pid));`;
+
 /** Writes until `write()` returns `false`, and then says so and lets a timer say it runs. */
 const fill = (dir) => `
-  fs.writeFileSync(${file(dir, 'pid')}, String(process.pid));
   const chunk = 'x'.repeat(1024);
   let writes = 0;
   while (process.stdout.write(chunk)) writes++;
@@ -52,20 +65,28 @@ const fill = (dir) => `
   setTimeout(() => { fs.writeFileSync(${file(dir, 'timer')}, ''); process.exit(0); }, 50);
 `;
 
-/** `go` is written, by whoever decides when the writer starts. */
-const goes = (dir) => `fs.existsSync(${file(dir, 'go')})`;
+/** Fills once `go` exists. */
+const whenGo = (dir) => `
+  const wait = setInterval(() => {
+    if (!fs.existsSync(${file(dir, 'go')})) return;
+    clearInterval(wait);
+    ${fill(dir)}
+  }, 5);
+`;
 
 /** A writer that has opened its stdout by the time it says so, and writes once `go` exists. */
 const early = (dir) => `
   const fs = require('node:fs');
+  ${says(dir)}
   process.stdout;
   fs.writeFileSync(${file(dir, 'opened')}, '');
-  const wait = setInterval(() => { if (!${goes(dir)}) return; clearInterval(wait); ${fill(dir)} }, 5);
+  ${whenGo(dir)}
 `;
 
 /** A writer that opens its stdout only when `process.ppid` is no longer the process that started it. */
 const late = (dir) => `
   const fs = require('node:fs');
+  ${says(dir)}
   while (process.ppid === OUTER) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1);
   process.stdout;
   ${fill(dir)}
@@ -74,6 +95,16 @@ const late = (dir) => `
 /** Starts a process from source, with this process's stdout, and not waiting for it. */
 const start = (source) =>
   `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(source)}.replace('OUTER', process.pid)], { stdio: 'inherit' })`;
+
+/** An `outer` that is the writer, with `inner` running `source`; it fills when `go` exists. */
+const writes = (dir, before, source, after) => `
+  const fs = require('node:fs');
+  ${says(dir)}
+  ${before}
+  const inner = ${start(source)};
+  ${after}
+  ${whenGo(dir)}
+`;
 
 const trials = [
   {
@@ -102,46 +133,79 @@ const trials = [
       }, 5);`,
   },
   {
-    // `outer` is the writer: it opens its stdout after `inner` has started and before
-    // `inner` leaves, and writes once `inner` has gone
     name: 'inner exits after outer opens stdout',
-    outer: (dir) => `
-      const fs = require('node:fs');
-      ${start('process.stdout; setTimeout(() => process.exit(0), 900)')}
-        .on('exit', () => fs.writeFileSync(${file(dir, 'go')}, ''));
-      setTimeout(() => process.stdout, 300);
-      const wait = setInterval(() => { if (!${goes(dir)}) return; clearInterval(wait); ${fill(dir)} }, 5);`,
+    outer: (dir) =>
+      writes(
+        dir,
+        '',
+        'process.stdout; setTimeout(() => process.exit(0), 900)',
+        `setTimeout(() => process.stdout, 300);
+         inner.on('exit', () => fs.writeFileSync(${file(dir, 'go')}, ''));`
+      ),
+  },
+  {
+    name: 'inner still running after outer opens stdout',
+    outer: (dir) =>
+      writes(
+        dir,
+        '',
+        'setTimeout(() => {}, 30000)',
+        `setTimeout(() => process.stdout, 300);
+         setTimeout(() => fs.writeFileSync(${file(dir, 'go')}, ''), 1200);
+         inner.unref();`
+      ),
+  },
+  {
+    name: 'outer opens stdout, then spawns inner',
+    outer: (dir) =>
+      writes(
+        dir,
+        'process.stdout;',
+        'setTimeout(() => {}, 30000)',
+        `setTimeout(() => fs.writeFileSync(${file(dir, 'go')}, ''), 1200);
+         inner.unref();`
+      ),
   },
 ];
 
-let trialDir = '';
-for (const trial of trials) {
-  trialDir = mkdtempSync(join(tmpdir(), 'sigil-shared-pipe-'));
-  // the pipe fills because nothing here reads more than the stream's own read-ahead
-  const tester = spawn(process.execPath, ['-e', trial.outer(trialDir)], {
-    stdio: ['ignore', 'pipe', 'inherit'],
-  });
-  tester.stdout.pause();
-  await new Promise((resolve) => setTimeout(resolve, WAIT_MS));
-
-  const seen = new Set(readdirSync(trialDir));
-  const verdict = seen.has('returned')
-    ? `write() returned false after ${readFileSync(join(trialDir, 'returned'), 'utf8')} writes, and the timer ${seen.has('timer') ? 'ran' : 'did not run'}`
-    : seen.has('pid')
-      ? 'write() has not returned: the writer is blocked'
-      : 'the writer never started';
-  console.log(`${trial.name.padEnd(40)} ${verdict}`);
-
-  const pid = existsSync(join(trialDir, 'pid')) ? readFileSync(join(trialDir, 'pid'), 'utf8') : '';
-  for (const target of [pid, String(tester.pid)]) {
-    if (target !== '') {
+const left = [];
+const clean = () => {
+  for (const { dir, pids } of left.splice(0)) {
+    for (const pid of pids()) {
       try {
-        execFileSync('kill', ['-9', target], { stdio: 'ignore' });
+        process.kill(pid, 'SIGKILL');
       } catch {
         // already gone
       }
     }
+    rmSync(dir, { recursive: true, force: true });
   }
-  rmSync(trialDir, { recursive: true, force: true });
+};
+process.on('exit', clean);
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.on(signal, () => process.exit(128));
 }
-process.exit(0);
+
+for (const trial of trials) {
+  const dir = mkdtempSync(join(tmpdir(), 'sigil-shared-pipe-'));
+  const tester = spawn(process.execPath, ['-e', trial.outer(dir)], {
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  const written = () =>
+    existsSync(join(dir, 'pid')) ? [Number(readFileSync(join(dir, 'pid'), 'utf8'))] : [];
+  // the writer, and everything the tester started that it does not name, by the group it is
+  // in: the tester's descendants are killed through the tester's own pid
+  left.push({ dir, pids: () => [tester.pid, ...written()] });
+  // the pipe fills because nothing here reads more than the stream's own read-ahead
+  tester.stdout.pause();
+  await new Promise((resolve) => setTimeout(resolve, WAIT_MS));
+
+  const seen = new Set(readdirSync(dir));
+  const verdict = seen.has('returned')
+    ? `write() returned false after ${readFileSync(join(dir, 'returned'), 'utf8')} writes, and the timer ${seen.has('timer') ? 'ran' : 'did not run'}`
+    : seen.has('pid')
+      ? 'write() has not returned: the writer is blocked'
+      : 'the writer never started';
+  console.log(`${trial.name.padEnd(46)} ${verdict}`);
+  clean();
+}

@@ -587,35 +587,50 @@ interface rather than inventing one. They are written for the surface
   (`expected true to be false`), and a `DRAIN_CAP_MS` of 2001 and of 2,000,000 and no cap
   check fail the cap test by that limit (`not reported 8000 ms after the cap`).
 
-  **A node process that exits makes a pipe it shares blocking, and nothing but SIG-1097's
-  grandchild relies on it not doing so** (SIG-1099). The sentence above says the mechanism
-  in one line, and this is what was measured and what was searched. A pipe's blocking mode
-  belongs to the open file, which every process holding the pipe shares. Node records the
-  mode of descriptors 0 to 2 as it starts and `ResetStdio()` puts back `O_NONBLOCK` as it
-  exits (`src/node.cc` in the 26.x branch: registered with `atexit()` in `PlatformInit()`,
-  and it `fcntl(F_SETFL)`s only when the flag differs from the one recorded). So a process
-  that opened its stdout, which made the shared file non-blocking, finds it blocking again
-  when a node process sharing it leaves, and its next write to a full pipe sits in
-  `write()`: macOS `sample` put the writer in `write` under `uv__try_write`. Measured with
-  `packages/sigil/scripts/shared-pipe-mode.mjs`, which anyone can run on another platform,
-  and repeated: six runs in six, each way, on macOS with node 26.14. A writer returns
-  `false` and its timer runs when nobody exits (4 of 4), and when the other process leaves
-  **before** the writer opens its stdout (6 of 6, which is SIG-1097's wait for `ppid` to
-  change). It blocks when the other leaves **after** it (6 of 6). **The direction is not
-  only grandchild-blocks-after-parent-exits**: a node child that exits while its parent has
-  the pipe open makes the _parent's_ next write block (4 of 4), where the same parent with
-  no child returned (4 of 4). Linux is not measured: `ResetStdio()` is the same code under
-  `__POSIX__` and the flag is the file's on both, so it is expected to behave the same, and
-  the script says so on a machine that can run it.
+  **A node process makes a pipe it shares blocking in two ways, and nothing but SIG-1097's
+  grandchild relies on it not doing so** (SIG-1099). The sentence above says the first in
+  one line, and this is what was measured and what was searched. A pipe's blocking mode
+  belongs to the open file, which every process holding the pipe shares. Opening
+  `process.stdout` makes the file non-blocking, and two things put it back:
+  - **A node process exiting.** Node records the mode of descriptors 0 to 2 as it starts, and
+    `ResetStdio()` puts back `O_NONBLOCK` as it exits (`src/node.cc` in the 26.x branch:
+    registered with `atexit()` in `PlatformInit()`, and it calls `fcntl(F_SETFL)` only when
+    the flag differs from the one recorded; it also runs from the signal exit and from
+    teardown, and a process that is `SIGKILL`ed restores nothing).
+  - **A node process spawning with `stdio: 'inherit'`**, with nothing exiting and the child
+    not even node: libuv clears `O_NONBLOCK` on an inherited descriptor 0 to 2 in the child's
+    setup (`uv__process_child_init` in `src/unix/process.c`), and the file is the parent's
+    too. A parent that opened its stdout and then spawned `/bin/sleep` that way blocks on
+    a full pipe (3 of 3); with `stdio: 'ignore'` it returns (3 of 3), and with no child
+    it returns (3 of 3).
 
-  Only a process that must do something else while a pipe it writes to is full can be hurt,
-  because blocking is what any program does there and the reader is what ends it. Searched
-  over tracked files for `stdio: 'inherit'` and the array form, `.unref()` on a spawned
-  child, `detached` (`vt/spawn.ts` and `dependencies.ts`, whose children have pipes), `writableNeedDrain` and `'drain'` (the SIG-1097 test and the chatter
-  grandchildren), `process.stdout.write` inside `-e` scripts, a spawn with `stdio` naming
-  `process.stdout` or a descriptor number (none), `EAGAIN`, `O_NONBLOCK` and `setBlocking` (none
-  in `src/` or the tests), and every `spawn`, `fork`, `exec*` and `Bun.spawn` in the six
-  packages' `src/`. Not exposed, and why:
+  A writer that finds its file blocking sits in `write()` once the pipe is full (macOS
+  `sample` put it in `write` under `uv__try_write`), and does nothing until the reader
+  reads. `packages/sigil/scripts/shared-pipe-mode.mjs` runs six cases and prints what each
+  did; run on macOS with node 26.14 four times, every case answered the same each time. The
+  writer returns `false` and its timer runs when nobody exits, and when the other process
+  leaves **before** the writer opens its stdout, which is SIG-1097's wait for `ppid` to
+  change. It blocks when the other leaves **after** it. The other direction -- the parent is
+  the writer, and its node child leaves after the parent opened stdout -- blocks too, and the
+  same parent with the child still running returns, which is what separates the exit from
+  the spawn. A parent that opens stdout and then spawns an inheriting child blocks with
+  nobody exiting at all. Linux is not measured: `ResetStdio()` is the same code under
+  `__POSIX__` and the flag is the file's on both, so it is expected to behave the same, and
+  the script is how to find out. (A `stdio: 'pipe'` stream is a socketpair on POSIX, and
+  the probe's pipe is one, so "pipe" here is the file and not a kind.)
+
+  Only a process that must do something else while a pipe it writes is full can be hurt,
+  because blocking is what any program does there and the reader is what ends it. So a site
+  is exposed when it is a node process whose stdout or stderr is a pipe, that makes the
+  pipe blocking by spawning with `inherit` or by a node process sharing it exiting, and
+  that must then act while the pipe is full. Searched over tracked files: `stdio: 'inherit'`
+  and the array form, `.unref()` on a spawned child, `detached` (`vt/spawn.ts` and
+  `dependencies.ts`, whose children have pipes), `writableNeedDrain` and `'drain'` (the
+  SIG-1097 test and the `chatter` writers only), `process.stdout.write` inside `-e`
+  scripts, a `stdio` naming a stream or a descriptor number (one, `cli/test/output.test.ts`,
+  a file it opened), `EAGAIN`, `O_NONBLOCK` and `setBlocking` (none in `src/` or the tests),
+  and every `spawn`, `fork`, `exec*` and `Bun.spawn` in the `src/` of the seven packages.
+  Not exposed, and why:
   - `vt/spawn.ts`, `testing/spawn.ts`, `updates/index.ts`, `mcp/src/server.ts` and
     `extensions/install/dependencies.ts` give a child pipes of their own, so no node
     process of ours shares the file; the host reads them until it gives up and then
@@ -623,21 +638,27 @@ interface rather than inventing one. They are written for the surface
     `dependencies.ts` and its test were read only (SIG-1100 has them open).
   - `packages/pty` runs a child on a pty slave nothing of ours holds, with a reader that
     keeps reading.
-  - `extensions/spawn.ts` and `components/editor.ts` hand a child the terminal and wait for
-    it, so the parent leaves after the child, and write nothing while it runs. The parent
-    would be the writer in the reverse direction, and it is not one while it waits.
-    `cli/src/commands/new.ts` and `scripts/temp-leaks.mjs` are `spawnSync` with the same wait.
-  - In the tests: every other grandchild in `vt/spawn.test.ts`, `stall-host.ts` and
-    `bun-quiet-host.ts` is the plain `chatter` writer (the host's cap, and `destroy()`,
-    end it however it is blocked), a timer (`setTimeout`, `setInterval`) that writes
-    nothing, or a few bytes into an empty pipe (`stall-host.ts`'s `tail`, the `go`
-    letters). `mcp/test/fixtures/app`'s `orphan`, and `dependencies.test.ts`'s `CHILD`,
-    only wait. The `inherit` on stderr in `cli/test` and `vt/spawn.test.ts` is a child that
-    writes a line.
-    Nothing is changed for it. A new test that starts a grandchild and needs it to act while
-    a pipe is full has to make that grandchild wait for its parent to be gone before it
-    opens its stdout, the way SIG-1097's does, and has to take care that no node child of
-    its own leaves after it has.
+  - `extensions/spawn.ts` and `components/editor.ts` spawn with `inherit` and wait, so the
+    parent's own pipe is blocking from the spawn on; nothing is written while the child
+    runs and nothing afterwards needs a timer while it is full (the editor is on a tty,
+    which was not measured). `cli/src/commands/new.ts`, `scripts/temp-leaks.mjs` and
+    `packages/sigil/scripts/base-checkout.mjs` are `spawnSync` or an awaited `close` with
+    the same wait.
+  - The tests that spawn `['ignore', 'pipe', 'inherit']` make the vitest worker's own
+    stderr blocking, which is harmless because its reader keeps reading.
+  - In `vt/spawn.test.ts`, `stall-host.ts` and `bun-quiet-host.ts`, every grandchild but
+    the cap test's is the plain `chatter` writer (the host's cap and `destroy()` end it
+    however it is blocked, and the assertions are about the host), a timer that writes
+    nothing, or a few bytes into a pipe the host is reading (`stall-host.ts`'s `tail`,
+    which is `fs.writeSync(1, ...)` and never opens `process.stdout`, and the `go`
+    letters). `mcp/test/fixtures/app`'s `orphan` and `dependencies.test.ts`'s `CHILD` only
+    wait.
+
+  Nothing is changed for it, and no test pins it: a test of node's `ResetStdio()` would
+  fail when node changed it, with nothing then wrong. A new test that starts a grandchild
+  and needs it to act while a pipe is full has to make that grandchild open its stdout only
+  once nothing else sharing the pipe will leave or spawn with `inherit` after it, the way
+  SIG-1097's does with `ppid`.
 
   **Two immediates, because Bun reads later than Node does.** Node's poll phase is
   between the timers and the first `setImmediate`, so one yield reaches the pipe. Bun
