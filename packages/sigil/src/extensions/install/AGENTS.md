@@ -1026,9 +1026,9 @@ scripts it will not run are something a caller has to be told; they arrive as
   in `packages/sigil/test/tar.ts` and not in `helpers.ts`: `@ttylabs/cli`'s
   `runtimes-integrity.test.ts`, `runtimes-target.test.ts` and `bun-cross.ts` build their runtime
   archives with it too, where each used to spawn `tar -czf` (SIG-1094), so the installer
-  and every archive a cli test serves share one tar writer. The one cli test that still spawns
-  `tar` to write is `unpack-build-output.test.ts`, whose subject is reading what a real
-  `tar --format=ustar` writes. The writer is imported by
+  and every runtime archive a cli test serves share one tar writer. `unpack-build-output.test.ts`
+  keeps its own header writer and its one `tar --format=ustar` spawn, because its subject is
+  reading what a real `tar` writes. The writer is imported by
   relative path, the arrangement `executable.ts` has and for the same reasons, and is a
   build and type-check input of `packages/cli` in its `turbo.json`.
 

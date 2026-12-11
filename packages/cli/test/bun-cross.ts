@@ -37,9 +37,10 @@ export const runtimeFor = (name: string): string => `FAKE-RUNTIME-${name}`;
  * A real `.tgz` holding one executable where Bun's npm package puts it.
  *
  * Built in this process by `tgz()` (SIG-1094), which writes every header's mtime
- * as 0, so two calls give the same bytes and the digest the stub publishes is the
- * digest of what it serves with no cache to hold them still. It used to spawn
- * `tar -czf`, which stamps the time it ran, and so had to be made once per platform.
+ * as 0 and a gzip header with none, so two calls in one process give the same bytes and the
+ * digest the stub publishes is the digest of what it serves, with no cache to hold them
+ * still. It used to spawn `tar -czf` over a directory it rewrote on each call, so two calls
+ * differed, and it had to be made once per platform.
  */
 const archive = (name: string): Buffer =>
   tgz([
