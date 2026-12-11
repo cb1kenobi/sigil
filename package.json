@@ -35,7 +35,7 @@
     "@vitest/coverage-v8": "5.1.2",
     "lefthook": "2.3.2",
     "oxfmt": "0.81.0",
-    "oxlint": "1.96.0",
+    "oxlint": "1.97.0",
     "rimraf": "6.1.4",
     "tsdown": "0.23.8",
     "turbo": "2.11.14",
