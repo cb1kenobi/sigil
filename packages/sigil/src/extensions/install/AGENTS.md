@@ -1069,7 +1069,12 @@ scripts it will not run are something a caller has to be told; they arrive as
   defect and this does not hide it: 30 s is a bound for a stalled one. `git.test.ts` has the
   same exposure and kept vitest's 10 s; its slowest case was 7.1 s in SIG-1083's own
   measurement and 5.1 s on an idle job, so the next stall that lands on it fails the same way.
-  A case added later that only reads should read a repository made in a `beforeAll`.
+  A case added later that only reads should read a repository made in a `beforeAll`, and that
+  hook is given the bound itself, `beforeAll(() => { ... }, GIT_CASE)`, the way `git.test.ts`
+  gives its shared repositories `SETUP_TIMEOUT`: a `describe`'s `timeout` reaches its cases and
+  not its hooks, which run under vitest's `hookTimeout` of 10 s, so a repository built in a hook
+  would meet the same stall with a third of the room. Checked by a hook that outlives a small
+  `hookTimeout` inside a `describe` given 5 s: it times out at the hook's limit either way.
 
 ### The download kernel, shared with `sigil package`
 
