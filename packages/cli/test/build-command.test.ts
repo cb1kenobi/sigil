@@ -655,6 +655,33 @@ describe('sigil build', () => {
     expect(stdout).not.toContain('buildable ');
   }, 60_000);
 
+  it('should say so when it inlines a package that cannot work inlined under Node', async () => {
+    // SIG-1090. @ttylabs/pty reaches node-pty through createRequire() on its first
+    // spawn, which no bundler follows: the app built cleanly and its first spawn()
+    // failed with the generic crash line. The package says so in its manifest, and
+    // the build passes that on with the fix -- and still builds, since the same
+    // bundle under Bun is fine
+    const app = linkedFixture(join(fixtures, 'pty-app'), 'sigil-pty-app-', ['sigil', 'pty']);
+    const { err, out: stdout } = await sigil('build', app, '--out', out);
+
+    expect(process.exitCode).toBeFalsy();
+    expect(stdout).toMatch(/@ttylabs\/pty\s+\d+\.\d+ kB/);
+    expect(err).toContain('@ttylabs/pty is inlined');
+    expect(err).toContain('--external @ttylabs/pty');
+    expect(existsSync(join(out, 'pty-app.mjs'))).toBe(true);
+
+    // and what it says to do is what makes the app work: the child runs under a pty.
+    // Into the app's own dist/, where an external resolves from the app's node_modules
+    const dist = join(app, 'dist');
+    const external = await sigil('build', app, '--out', dist, '--external', '@ttylabs/pty');
+
+    expect(external.err).not.toContain('is inlined');
+    const ran = spawnSync(process.execPath, [join(dist, 'pty-app.mjs'), 'run'], {
+      encoding: 'utf-8',
+    });
+    expect(ran.stdout, ran.stderr).toBe('{"code":3,"signal":null}\n');
+  }, 60_000);
+
   it('should take a name for the executable', async () => {
     await sigil('build', join(fixtures, 'buildable'), '--out', out, '--name', 'renamed');
     expect(existsSync(join(out, 'renamed.mjs'))).toBe(true);

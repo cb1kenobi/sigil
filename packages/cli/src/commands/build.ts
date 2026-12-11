@@ -73,6 +73,7 @@ import {
   resolveOut,
   utilityRules,
   warnEmptyShake,
+  warnInlinedExternal,
   warnUnparsed,
 } from './_inspect.ts';
 import { command, type AnyCommand } from '@ttylabs/sigil';
@@ -230,6 +231,7 @@ const build: AnyCommand = command({
     }
     warnEmptyShake(result.styles);
     warnUnparsed(result.styles, found.app.root);
+    warnInlinedExternal(result.inlined);
 
     writeSummary(
       [
