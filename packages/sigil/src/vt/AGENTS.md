@@ -557,9 +557,14 @@ interface rather than inventing one. They are written for the surface
   more: `expected '' to be 'tail'`, failing in all twenty copies of the file run at once, and in none after.
   Two further tests pin the figures with the clock faked: `exited` is not reported at
   249 ms and is at 250, and a grandchild that never stops writing is reported at
-  the cap with its pipe full, at 2000 ms and not at 1999 (the host is held first and the clock moved by a synchronous
-  advance, so no turn of the real loop reads in between; a grandchild that was not
-  scheduled meanwhile leaves the pipe empty and fails the first negative step: rare, and not something a wait can cure). Sabotaged: no yield, no cap check, a `DRAIN_MS` of 240
+  the cap with its pipe full, at 2000 ms and not at 1999 (the host is held first, with the
+  clock moved afterwards by a synchronous advance, so no turn of the real loop reads in
+  between; the hold is not a length of time but a synchronous wait, capped at 5 s, for the
+  grandchild to say its pipe is full, in a file it writes only once the host is held and
+  `stdout` has still been refusing a write across a turn of its own loop (SIG-1097). A
+  grandchild waits for its parent to be gone before it opens stdout, because a node that exits
+  restores the blocking mode it started with on the shared pipe, and a grandchild blocked in
+  `write()` can never say anything). Sabotaged: no yield, no cap check, a `DRAIN_MS` of 240
   and of 260, and a `DRAIN_CAP_MS` of 300, 1999 and 2001, each fail one of them. So do a
   `DRAIN_MS` of 1500 and a `DRAIN_CAP_MS` of 2,000,000, by the wait's limit named below.
 
