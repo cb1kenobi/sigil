@@ -1,0 +1,81 @@
+import { spawnInEmulator } from '../src/index.js';
+import { fixture } from './helpers.js';
+import { createEmulator } from '@ttylabs/sigil/vt';
+import { describe, expect, it } from 'vitest';
+
+/** Waits until the emulator's screen holds `words`. */
+async function until(screen: () => string, words: string, ms = 10_000): Promise<void> {
+  const deadline = Date.now() + ms;
+  while (!screen().includes(words)) {
+    if (Date.now() > deadline) {
+      throw new Error(`Never drew ${JSON.stringify(words)}: ${JSON.stringify(screen())}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+describe('spawnInEmulator()', () => {
+  it('should draw what the child drew, answer what it asks the terminal, and keep a split character whole', async () => {
+    const vt = createEmulator({ cols: 40, rows: 8 });
+    const child = spawnInEmulator(vt, process.execPath, [fixture('draw.mjs')]);
+    const screen = (): string =>
+      vt
+        .text()
+        .map((line) => line.trimEnd())
+        .join('\n');
+    await until(screen, 'progress 100%');
+
+    const lines = vt.text().map((line) => line.trimEnd());
+    // the emulator's own reply to the cursor position query, written back to the child
+    expect(lines[0]).toBe('answered "\\u001b[1;1R"');
+    expect(lines[1]).toBe('café');
+    // redrawn in place, so only what was drawn last is there
+    expect(lines[2]).toBe('progress 100%');
+    child.write('x');
+    expect(await child.exited).toStrictEqual({ code: 0, signal: null });
+  });
+
+  it('should start the terminal at the emulator size, and resize it', async () => {
+    const vt = createEmulator({ cols: 60, rows: 12 });
+    const child = spawnInEmulator(vt, process.execPath, [fixture('report.mjs')]);
+    const screen = (): string => vt.text().join('\n');
+    await until(screen, '"term"');
+
+    expect(screen()).toContain('"rows":12,"cols":60');
+    expect(screen()).toContain('"colorterm":"truecolor"');
+    expect([child.pty.cols, child.pty.rows]).toStrictEqual([60, 12]);
+    vt.resize(70, 12);
+    child.resize(70, 12);
+    await until(screen, '"resized":[70,12]');
+    child.write('q');
+    expect(await child.exited).toStrictEqual({ code: 7, signal: null });
+  });
+
+  it('should let the caller override the environment it adds', async () => {
+    const vt = createEmulator({ cols: 120, rows: 6 });
+    const child = spawnInEmulator(vt, process.execPath, [fixture('report.mjs')], {
+      env: { COLORTERM: undefined },
+    });
+    await until(() => vt.text().join('\n'), '"term"');
+
+    expect(vt.text().join('\n')).toContain('"colorterm":null');
+    child.kill();
+    await child.exited;
+  });
+
+  it('should stop answering for the child once it has ended', async () => {
+    const vt = createEmulator({ cols: 40, rows: 4 });
+    const child = spawnInEmulator(vt, process.execPath, [fixture('flood.mjs'), '5']);
+    await child.exited;
+    const writes: unknown[] = [];
+    const original = child.pty.write;
+    child.pty.write = (data) => {
+      writes.push(data);
+      original(data);
+    };
+    // a device attributes query, which the emulator answers with a reply
+    vt.write('\x1b[c');
+
+    expect(writes).toStrictEqual([]);
+  });
+});

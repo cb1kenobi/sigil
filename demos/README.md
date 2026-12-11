@@ -888,7 +888,7 @@ another line. What is typed into the box is encoded and written to the child's s
 which is how `hello`, Backspace and Enter reach it, and Ctrl-D ends the child. Ctrl-Q
 ends the demo and is a binding, which is consulted before the focused box. The child
 runs over pipes, which is all Node has, so it is a program that draws without a
-terminal; the pty package will run one that does not. Piped, the keys are played through
+terminal; `pty/01-terminal.js` runs one that does not, under a pty. Piped, the keys are played through
 `createTestTerminal()`, and the screen is printed once the child has drawn what each
 step should produce.
 

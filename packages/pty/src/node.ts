@@ -1,0 +1,144 @@
+import type { Backend, Launch } from './spawn.js';
+import type { PtyExit } from './types.js';
+import { createRequire } from 'node:module';
+import { constants } from 'node:os';
+
+/** The part of `@lydell/node-pty`'s child this reads. */
+interface NodePtyChild {
+  readonly pid: number;
+  onData(listener: (data: string | Uint8Array) => void): unknown;
+  onExit(listener: (exit: { exitCode: number; signal?: number }) => void): unknown;
+  write(data: string | Uint8Array): void;
+  resize(cols: number, rows: number): void;
+  kill(signal?: string): void;
+}
+
+/** The part of `@lydell/node-pty` this calls. */
+interface NodePty {
+  spawn(
+    file: string,
+    args: string[],
+    options: {
+      name: string;
+      cols: number;
+      rows: number;
+      cwd?: string;
+      env: Record<string, string>;
+      encoding?: null;
+    }
+  ): NodePtyChild;
+}
+
+/**
+ * What to do about node-pty not loading, which depends on where this is running.
+ *
+ * A Node single executable's `require` reaches builtins and nothing else, so nothing
+ * installed can fix that one; anywhere else it is a matter of installing it where the app
+ * runs. `node:sea` is asked through `require` rather than imported, because Bun has no
+ * such module and this file is loaded there too.
+ */
+function advice(require: NodeJS.Require): string {
+  let sea = false;
+  try {
+    sea = (require('node:sea') as { isSea(): boolean }).isSea();
+  } catch {
+    // a Node without the module is not a single executable
+  }
+  return sea
+    ? 'A Node single executable cannot carry a native module. Package the app with --runtime bun, whose pty needs nothing installed, or ship what sigil build writes with @ttylabs/pty installed.'
+    : 'It is a dependency of @ttylabs/pty, so @ttylabs/pty has to be installed where the app runs: an app built with sigil build lists it in dependencies and keeps it external. Alpine and other musl systems have no build of it.';
+}
+
+/** node-pty, once it has been asked for: never under Bun, where it does not work. */
+let loaded: NodePty | undefined;
+
+/**
+ * Loads `@lydell/node-pty`, synchronously and only when a child is first spawned.
+ *
+ * Synchronously so that `spawn()` is, as `node:child_process`'s is. Not at import, so that
+ * a program running under Bun -- a `bun build --compile` binary included, which has no
+ * `node_modules` to find it in -- never reaches for a native module it has no use for.
+ */
+function nodePty(): NodePty {
+  if (loaded === undefined) {
+    const require = createRequire(import.meta.url);
+    try {
+      loaded = require('@lydell/node-pty') as NodePty;
+    } catch (e: unknown) {
+      throw new Error(
+        `A pty under Node needs @lydell/node-pty and its build for ${process.platform}-${process.arch}, which could not be loaded: ${e instanceof Error ? e.message : String(e)}\n${advice(require)}`,
+        { cause: e }
+      );
+    }
+  }
+  return loaded;
+}
+
+/** A signal's name from its number, as `ChildProcess` reports one. */
+function signalName(signal: number): NodeJS.Signals | null {
+  for (const [name, value] of Object.entries(constants.signals)) {
+    if (value === signal) {
+      return name as NodeJS.Signals;
+    }
+  }
+  return null;
+}
+
+/** Turns what node-pty says about an exit into what `ChildProcess` would have said. */
+export function nodeExit(exit: { exitCode: number; signal?: number }): PtyExit {
+  if (process.platform === 'win32') {
+    // a Windows exit code is a DWORD, which Node's own child reports unsigned and
+    // node-pty reports signed: `0xC000013A` from a `kill()` arrives as -1073741510
+    return { code: exit.exitCode >>> 0, signal: null };
+  }
+  if (exit.signal !== undefined && exit.signal !== 0) {
+    return { code: null, signal: signalName(exit.signal) };
+  }
+  return { code: exit.exitCode, signal: null };
+}
+
+/** Starts a child under node-pty. */
+export function spawnNode(launch: Launch, deliver: (data: Uint8Array) => void): Backend {
+  const windows = process.platform === 'win32';
+  const child = nodePty().spawn(launch.command, [...launch.args], {
+    cols: launch.cols,
+    cwd: launch.cwd,
+    // bytes, so that nothing here decodes a chunk that may end inside a character.
+    // Windows has strings only and says so if asked otherwise
+    ...(windows ? {} : { encoding: null }),
+    env: launch.env,
+    name: launch.env.TERM ?? 'xterm-256color',
+    rows: launch.rows,
+  });
+  const encoder = new TextEncoder();
+  child.onData((data) => {
+    deliver(typeof data === 'string' ? encoder.encode(data) : data);
+  });
+  const exited = new Promise<PtyExit>((resolve) => {
+    // node-pty reports the exit once the terminal's output has been read to its end,
+    // so nothing the child wrote is still on its way
+    child.onExit((exit) => resolve(nodeExit(exit)));
+  });
+  return {
+    exited,
+    kill(signal) {
+      // node-pty on Windows refuses any signal at all
+      if (windows) {
+        child.kill();
+      } else {
+        child.kill(signal);
+      }
+    },
+    pid: child.pid,
+    resize(cols, rows) {
+      try {
+        child.resize(cols, rows);
+      } catch {
+        // the child ended between the last read and this call, and its terminal with it
+      }
+    },
+    write(data) {
+      child.write(data);
+    },
+  };
+}

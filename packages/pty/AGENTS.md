@@ -1,0 +1,135 @@
+# `packages/pty` — deliberate decisions
+
+These are the decisions about this directory. Claude Code loads this file when it
+works with files here; other agents should read it before changing anything in
+this area. The root [`AGENTS.md`](../../AGENTS.md) holds the rules that apply
+everywhere and still applies in full.
+
+## Deliberate decisions — do not "fix" these
+
+### A pty package, outside the zero-dependency core (SIG-336)
+
+SIG-288 settled how a child gets a pseudo-terminal and deferred building it until
+the terminal element (SIG-287) could say what it needs; the measurements are in
+[`docs/history/a-pty-package-outside-the-zero-dependency-core.md`](../../docs/history/a-pty-package-outside-the-zero-dependency-core.md),
+and what the element needs is under "What a child sees, and what a pty has to match"
+in `packages/sigil/src/vt/AGENTS.md`. This is the build. `src/spawn.ts` is `spawn()`
+and everything both runtimes share, `src/node.ts` and `src/bun.ts` are the two
+backends, and `src/emulator.ts` is `spawnInEmulator()`.
+
+- **A package of its own, because node-pty is native code.** The config stores'
+  reasoning, for the same constraint: an app that never runs a child under a
+  terminal pays nothing, and `@ttylabs/sigil` stays at zero dependencies. It
+  depends on `@ttylabs/sigil` for `whichSync()` and for the emulator's types, and
+  on `@lydell/node-pty`, pinned exactly.
+- **`@lydell/node-pty` under Node, `Bun.spawn({ terminal })` under Bun, and no
+  addon of our own.** Each is the history file's finding: `node-pty` 1.1.0 cannot
+  spawn on macOS and has no Linux prebuild, its beta fails every pnpm install
+  until its build script is approved, `@lydell/node-pty` has no install script and
+  passed on all nine CI jobs, node-pty never worked under Bun, and an addon of our
+  own would be 1,800 lines of C++ and a release pipeline. The backend is chosen by
+  `process.versions.bun`, per spawn.
+- **node-pty is loaded through `createRequire()`, on the first spawn, and never
+  under Bun.** Synchronously, so that `spawn()` is synchronous as
+  `node:child_process`'s is and `spawnInEmulator()` can be a drop-in for the pipes
+  version. Not at import, so that a Bun program never reaches for it. And not as an
+  `import` a bundler can follow, which is the half that matters for a single
+  binary: `bun build --compile`, and rolldown under `sigil build`, both leave a
+  `createRequire()` call alone, so a Bun binary carries no native module and needs
+  nothing installed. Measured: a binary compiled from a script importing `dist/`
+  ran a child under a pty from another directory, and `lydell` appears in it only
+  as the string in that call. A load that fails says what to do about it, and the
+  advice depends on `node:sea`'s `isSea()`, asked through `require` because Bun has
+  no such module.
+- **Data is bytes, always.** `onData` hands over a `Uint8Array` on both runtimes and
+  every platform: Bun's callback has one, node-pty on POSIX gives a `Buffer` with
+  `encoding: null`, and node-pty on Windows gives strings only and warns if asked
+  otherwise, so those are encoded. A union would push the question onto every
+  caller, and a decoded string would need a streaming decoder here as well as the
+  emulator's -- the emulator decodes bytes itself, so `spawnInEmulator()` hands each
+  chunk over as it came, which is what the vt entry asks of this package.
+- **`kill()` sends `SIGHUP`, explicitly, to both backends.** node-pty's default is
+  `SIGHUP` and Bun's is `SIGTERM`; `SIGHUP` is what closing a terminal sends. It goes
+  to the child alone, not to its group as the pipes version does: the child leads
+  its session, and when it ends the kernel hangs up the session's foreground group,
+  which is the behaviour a terminal closing has. Windows has no signals: node-pty
+  there throws if given one, so `kill()` passes none, and the exit is
+  `0xC000013A`, `STATUS_CONTROL_C_EXIT`. node-pty reports that signed
+  (-1073741510), and it is turned unsigned, because a Windows exit code is a
+  `DWORD` and Node's own `ChildProcess` reports it that way.
+- **`exited` follows the output.** Measured on both runtimes with a child that
+  writes 300,003 bytes and exits at once: every byte had been delivered when the
+  exit was reported, by node-pty and by Bun. node-pty on Windows waits a second
+  for ConPTY to drain before it reports, which is why `exited` is late there. Bun
+  leaves the terminal open after the child exits, so it is closed then, which is
+  also what hangs up anything the child left running on it.
+- **A command that cannot start is refused before anything starts.** node-pty
+  reports a command that is not there as an exit of `1` with nothing written, and
+  Bun throws an `ENOENT` of its own shape, so `spawn()` asks `whichSync()` first,
+  against the `PATH` the child is given, and checks that `cwd` is a directory. The
+  error is the one Node's `spawn()` raises: a string `code` and a `syscall`, which
+  sigil's error handler reads as a report. The command is passed on as given rather
+  than as the path `whichSync()` found, so a program's `argv[0]` is what was typed.
+- **The environment: `TERM`, and no stale size.** `TERM` is `xterm-256color` unless
+  the caller names one. An inherited `COLUMNS` or `LINES` is dropped, because a
+  program that reads them first would ignore the terminal's size and never hear a
+  resize; one the caller passes is kept, since that was asked for.
+  `spawnInEmulator()` adds `COLORTERM=truecolor`, because the emulator draws 24-bit
+  colour and `TERM` does not say so. `FORCE_COLOR` is not set, as the pipes version
+  has to: the child has a terminal to ask.
+- **After the child has ended, `write()`, `resize()` and `kill()` do nothing.**
+  node-pty throws `EBADF` from a resize after the exit and Bun throws `Terminal is
+  closed` from both, and a view that resizes as the child exits is the ordinary
+  case rather than an error. A size below one cell is one cell, for the same
+  reason: a collapsed box is still a terminal.
+- **`spawnInEmulator()` is the pipes version's shape with nothing faked.** No line
+  feed mapping, since the line discipline does it; one byte stream, so stdout and
+  stderr arrive in the order they were written; and no hooks on the host's `exit`
+  and signals, because a host that ends closes the terminal and the kernel hangs up
+  the session. Measured on both runtimes: a host that started a child under a pty
+  and exited without ending it left nothing running. It returns the pty where the
+  pipes version returns the `ChildProcess`, and its `write()` takes bytes as well.
+
+### Building and packaging an app that uses it (SIG-336)
+
+The ticket asked whether the build should report this package. It does not, and the
+toolchain is unchanged here. Measured on an app scaffolded by `sigil new` whose
+command runs a shell line under `spawn()`:
+
+| How it was built                        | What happened                                                                   |
+| --------------------------------------- | ------------------------------------------------------------------------------- |
+| `sigil build`, `@ttylabs/pty` inlined   | Built cleanly; the first `spawn()` failed, as the generic crash line            |
+| `sigil build --external @ttylabs/pty`   | The build reported the external; the app ran the child under a pty              |
+| `sigil package --runtime bun`, inlined  | An 85 MB binary that ran the child under a pty, from outside the app            |
+| `sigil package --runtime node`, inlined | A 140 MB binary whose first `spawn()` failed, with the single-executable advice |
+
+The first row is the build-reported-success-and-the-binary-dies shape the root
+`AGENTS.md` refuses everywhere, and it stays open because closing it is a change to
+what `sigil build` promises every app, which belongs to a ticket of its own rather
+than to this one. What a reader can do about it is in the README, and the failure
+names the fix: under `DEBUG=sigil:error`, or from source, the message says
+`@ttylabs/pty` has to be installed and external. The fourth row cannot be fixed by
+the app at all, since a single executable's `require` reaches builtins only, which
+is why its message names `--runtime bun`.
+
+### The tests (SIG-336)
+
+- **A process per file.** `pool: 'forks'`, unlike the siblings' threads: a pty is a
+  native module and a forked child, and an app holds one on its main thread, which
+  is what SIG-288's probe ran in too.
+- **The children are fixtures, not `-e` lines.** node-pty on Windows builds a
+  command line out of the arguments, so a script is a file under `test/fixtures/`
+  and the argument is its path.
+- **Bun is measured from a host of its own.** `bun.test.ts` runs
+  `fixtures/bun-host.mjs` under a real `bun`, which spawns node children through the
+  built package and prints what it saw, so the only thing under Bun is the host --
+  which is what picks the backend. It also reads the require cache for anything
+  named node-pty, which is how "never loaded under Bun" is asserted rather than
+  assumed. It is not gated by `bunPty()` from `packages/sigil/test/bun-pty.ts`,
+  which skips Windows outright: whether Bun gives a child a terminal there is one
+  of the things it measures, on CI, which installs Bun on all nine jobs. A missing
+  `bun` skips everywhere but CI.
+- **ConPTY redraws.** On Windows a child's bytes are not passed through: ConPTY
+  renders them to its own screen and writes that out, with cursor sequences of its
+  own between lines. So the helpers strip escape sequences before reading a child's
+  reports, and the byte count of a flood is asserted exactly only off Windows.

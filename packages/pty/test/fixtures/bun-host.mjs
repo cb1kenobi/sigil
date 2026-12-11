@@ -1,0 +1,82 @@
+// Run by `bun`: what `spawn()` does under Bun, measured and printed as one JSON object for
+// the test to read. The children are run by the node named in the first argument, so the
+// only thing under Bun is the host -- which is what decides the backend.
+import { spawn } from '@ttylabs/pty';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+const node = process.argv[2];
+const fixture = (name) => fileURLToPath(new URL(name, import.meta.url));
+const windows = process.platform === 'win32';
+
+/** Reads a pty's output as text, and waits for a word in it. */
+function read(pty) {
+  const decoder = new TextDecoder();
+  const state = { chunks: [], text: '' };
+  pty.onData((data) => {
+    state.chunks.push(data);
+    state.text += decoder.decode(data, { stream: true });
+  });
+  state.until = async (words) => {
+    const deadline = Date.now() + 10_000;
+    while (!state.text.includes(words)) {
+      if (Date.now() > deadline) {
+        throw new Error(`Never saw ${JSON.stringify(words)} in ${JSON.stringify(state.text)}`);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  };
+  return state;
+}
+
+const result = {};
+
+const report = spawn(node, [fixture('report.mjs')], { cols: 70, rows: 20 });
+const out = read(report);
+await out.until('"term"');
+report.resize(100, 40);
+await out.until('"resized"');
+report.write('hé');
+await out.until('"read"');
+report.write(new TextEncoder().encode('q'));
+result.report = {
+  bytes: out.chunks.every((chunk) => chunk instanceof Uint8Array),
+  exit: await report.exited,
+  text: out.text,
+};
+
+const flood = spawn(node, [fixture('flood.mjs'), '300000']);
+let bytes = 0;
+flood.onData((data) => {
+  bytes += data.length;
+});
+const floodExit = await flood.exited;
+result.flood = { atExit: bytes, exit: floodExit };
+
+const waiting = spawn(node, [fixture('wait.mjs')]);
+await read(waiting).until('ready');
+waiting.kill();
+result.kill = await waiting.exited;
+try {
+  waiting.write('x');
+  waiting.resize(10, 10);
+  waiting.kill();
+  result.afterExit = 'ignored';
+} catch (e) {
+  result.afterExit = String(e);
+}
+
+try {
+  spawn('sigil-pty-no-such-command');
+  result.refused = null;
+} catch (e) {
+  result.refused = { code: e.code, syscall: e.syscall };
+}
+
+// node-pty has no business being loaded under Bun, and the require cache says whether it was
+result.nodePty = Object.keys(createRequire(import.meta.url).cache).filter((path) =>
+  path.includes('node-pty')
+);
+result.windows = windows;
+
+process.stdout.write(`${JSON.stringify(result)}\n`);

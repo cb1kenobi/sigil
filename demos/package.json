@@ -8,6 +8,7 @@
     "@ttylabs/config-xml": "workspace:*",
     "@ttylabs/config-yaml": "workspace:*",
     "@ttylabs/mcp": "workspace:*",
+    "@ttylabs/pty": "workspace:*",
     "@ttylabs/screenshot": "workspace:*",
     "@ttylabs/sigil": "workspace:*"
   }
