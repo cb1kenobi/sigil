@@ -1,10 +1,10 @@
 import { writeExecutable } from '../../sigil/test/executable.ts';
+import { tgz } from '../../sigil/test/tar.ts';
 import { tempDir } from './temp.js';
-import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, vi } from 'vitest';
+import { vi } from 'vitest';
 
 /**
  * What a test needs to package for a Bun target that is not this machine's
@@ -36,37 +36,19 @@ export const runtimeFor = (name: string): string => `FAKE-RUNTIME-${name}`;
 /**
  * A real `.tgz` holding one executable where Bun's npm package puts it.
  *
- * Made once per platform: `tar` stamps the time it ran into the archive, so two
- * calls give two different files, and the one npm vouches for has to be the
- * one it serves.
+ * Built in this process by `tgz()` (SIG-1094), which writes every header's mtime
+ * as 0 and a gzip header with none, so two calls in one process give the same bytes and the
+ * digest the stub publishes is the digest of what it serves, with no cache to hold them
+ * still. It used to spawn `tar -czf` over a directory it rewrote on each call, so two calls
+ * differed, and it had to be made once per platform.
  */
-const archives = new Map<string, Buffer>();
-
-function archive(name: string): Buffer {
-  const known = archives.get(name);
-
-  if (known) {
-    return known;
-  }
-
-  const src = join(box, 'src', name);
-  const out = join(box, `${name}.tgz`);
-
-  rmSync(src, { force: true, recursive: true });
-  mkdirSync(join(src, 'package', 'bin'), { recursive: true });
-  writeFileSync(
-    join(src, 'package', 'bin', name.includes('windows') ? 'bun.exe' : 'bun'),
-    runtimeFor(name)
-  );
-
-  const made = spawnSync('tar', ['-czf', out, '-C', src, '.'], { encoding: 'utf-8' });
-  expect(made.status, made.stderr).toBe(0);
-
-  const bytes = readFileSync(out);
-  archives.set(name, bytes);
-
-  return bytes;
-}
+const archive = (name: string): Buffer =>
+  tgz([
+    {
+      data: runtimeFor(name),
+      path: `./package/bin/${name.includes('windows') ? 'bun.exe' : 'bun'}`,
+    },
+  ]);
 
 /**
  * Stubs `fetch` as npm, serving a runtime for any platform at any version.

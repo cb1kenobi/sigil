@@ -1,6 +1,6 @@
 import { writeExecutable } from '../../sigil/test/executable.ts';
+import { tgz } from '../../sigil/test/tar.ts';
 import { tempDir } from './temp.js';
-import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   copyFileSync,
@@ -22,7 +22,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  * itself and embeds it unchecked, so a cross target goes through
  * `bunTargetRuntime()`, which fetches `@oven/bun-<triple>` and verifies it by
  * the steps SIG-411 put on a host download. No network: `fetch` is stubbed, the
- * archives are real `tar` archives, and `cache()` is mocked for the reason
+ * archives are real `.tgz` files built in process, and `cache()` is mocked for the reason
  * `runtimes-cache.test.ts` records.
  *
  * The `bun` that reports a version is a shell script, so the cases that ask it
@@ -67,19 +67,15 @@ function stub(version: string, revision: string): string {
   return path;
 }
 
-/** A real `.tgz` holding one executable where Bun's npm package puts it. */
+/**
+ * A real `.tgz` holding one executable where Bun's npm package puts it.
+ *
+ * Built in this process (SIG-1094), as `runtimes-integrity.test.ts`'s is: it used to
+ * write a directory and spawn `tar -czf` over it. What the code under test spawns
+ * is still the real `tar`, over these bytes.
+ */
 function archive(name: string, content: string): Buffer {
-  const src = join(box, 'src');
-  const out = join(box, 'bun.tgz');
-
-  rmSync(src, { force: true, recursive: true });
-  mkdirSync(join(src, 'package', 'bin'), { recursive: true });
-  writeFileSync(join(src, 'package', 'bin', name), content);
-
-  const made = spawnSync('tar', ['-czf', out, '-C', src, '.'], { encoding: 'utf-8' });
-  expect(made.status, made.stderr).toBe(0);
-
-  return readFileSync(out);
+  return tgz([{ data: content, path: `./package/bin/${name}` }]);
 }
 
 /** Stubs `fetch` as npm and records every request. */
