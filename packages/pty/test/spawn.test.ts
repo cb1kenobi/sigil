@@ -321,9 +321,9 @@ describe('spawn() under Node', () => {
     //
     // On Windows node-pty reports an exit once the output has been quiet for a second, and a
     // resize makes ConPTY redraw, so the loop stops after a while rather than at the exit it
-    // would otherwise put off for ever; and it goes at the pace of keys rather than flat out,
-    // because ConPTY's input pipe is not read once the child has gone and node-pty throws
-    // `EAGAIN` from it when it fills
+    // would otherwise put off for ever; and it goes at the pace of keys, which is the case
+    // the guard on node-pty's input socket in node.ts is for: without it a write here
+    // after the child has gone is an uncaught `EAGAIN`, which vitest fails the run on
     const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
       for (let run = 0; run < (windows ? 2 : 6); run++) {

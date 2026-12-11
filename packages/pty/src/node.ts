@@ -110,6 +110,18 @@ export function spawnNode(launch: Launch, deliver: (data: Uint8Array) => void): 
     name: launch.env.TERM ?? 'xterm-256color',
     rows: launch.rows,
   });
+  if (windows) {
+    // node-pty writes a key to ConPTY's input pipe through a socket of its own with no
+    // `error` listener, and once the child has gone that write fails with `EAGAIN`: an
+    // uncaught exception, from a key typed in the second before the exit is reported,
+    // which on CI happened at the pace of typing. A key for a child that
+    // has gone has nowhere to go, so the failure is dropped. The socket is reached through
+    // node-pty's own fields, which the pinned version has; the exit-window test in
+    // spawn.test.ts is what fails, on Windows, if a release moves them
+    const input = (child as unknown as { _agent?: { inSocket?: NodeJS.EventEmitter } })._agent
+      ?.inSocket;
+    input?.on('error', () => {});
+  }
   const encoder = new TextEncoder();
   child.onData((data) => {
     deliver(typeof data === 'string' ? encoder.encode(data) : data);

@@ -183,14 +183,21 @@ is why its message names `--runtime bun`.
 - **Bun gives a child a terminal on Windows.** Measured on CI: the report, the resize,
   the bytes and the hang-up all pass there under Bun, so `bun.test.ts` runs on all
   nine jobs and differs on Windows only where Node does, plus the kill above.
-- **The exit-window loops go at the pace of keys on Windows, and stop.** Flat out,
-  they wrote faster than anything reads ConPTY's input pipe once the child has gone,
-  and node-pty threw `EAGAIN` from that pipe's socket, which has no `error` listener
-  and so is an uncaught exception in the app; and resizing on every turn kept the
-  output from ever going quiet, so the exit they were waiting for never came. Both are
-  node-pty's on Windows and are left there: the first takes thousands of writes into a
-  pipe nobody reads, which keys do not do. The test that runs them is the last in its
-  file, so that a child one leaves behind cannot be blamed on another test.
+- **A key typed as the child exits cannot crash the app on Windows.** node-pty writes
+  to ConPTY's input pipe through a socket with no `error` listener, and once the child
+  has gone a write there fails with `EAGAIN`, which is an uncaught exception. It was
+  first seen with the exit-window loop going flat out and read as a pipe filling up;
+  slowed to one write every 20 ms, the pace of typing, it still happened once in a run
+  of nine jobs, so it is the ordinary case rather than a flood. The Node backend puts a
+  listener on that socket on Windows and drops the failure, since a key for a child
+  that has gone has nowhere to go. The socket is reached through node-pty's private
+  `_agent.inSocket`, which is the one place this package touches node-pty's insides;
+  it is pinned exactly, and the exit-window test fails on Windows, as an unhandled error,
+  if a release moves it.
+- **The exit-window loops stop on Windows rather than at the exit.** Resizing on every
+  turn kept ConPTY's output from ever going quiet, so the exit they were waiting for
+  never came. The test that runs them is the last in its file, so that a child one
+  leaves behind cannot be blamed on another test.
 - **A Node child under ConPTY hears a resize only while it reads its input raw.**
   `report.mjs`, in raw mode, hears one on Windows; the demo's child, reading lines,
   does not, so the demo shows the narrowed box on Windows without waiting for the
