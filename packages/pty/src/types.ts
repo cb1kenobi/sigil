@@ -24,7 +24,11 @@ export interface PtyOptions {
 
 /** A child running under a pseudo-terminal of its own. */
 export interface Pty {
-  /** The child's process id, which is also its process group and its session. */
+  /**
+   * The child's process id, which is also its process group and its session. Under Node
+   * on Windows it is `0` until the child has started, a moment after `spawn()` returns,
+   * and certainly by the time it has written anything.
+   */
   readonly pid: number;
   /** The terminal's width in cells, as last set. */
   readonly cols: number;

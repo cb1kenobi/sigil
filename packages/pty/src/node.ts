@@ -117,7 +117,20 @@ export function spawnNode(launch: Launch, deliver: (data: Uint8Array) => void): 
   const exited = new Promise<PtyExit>((resolve) => {
     // node-pty reports the exit once the terminal's output has been read to its end,
     // so nothing the child wrote is still on its way
-    child.onExit((exit) => resolve(nodeExit(exit)));
+    child.onExit((exit) => {
+      resolve(nodeExit(exit));
+      if (windows) {
+        // node-pty on Windows closes nothing when a child ends by itself: the pseudoconsole
+        // stays open and the worker thread that reads it keeps running, so a process that
+        // ran a child there could never exit. A kill is what closes them both, and it ends
+        // whatever the child left running on its console, as the close does elsewhere
+        try {
+          child.kill();
+        } catch {
+          // already closed
+        }
+      }
+    });
   });
   return {
     exited,
@@ -129,7 +142,11 @@ export function spawnNode(launch: Launch, deliver: (data: Uint8Array) => void): 
         child.kill(signal);
       }
     },
-    pid: child.pid,
+    // read when asked: on Windows node-pty learns it only once the child has started,
+    // which is after `spawn()` has returned
+    get pid() {
+      return child.pid;
+    },
     resize(cols, rows) {
       try {
         child.resize(cols, rows);

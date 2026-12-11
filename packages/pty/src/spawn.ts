@@ -222,7 +222,9 @@ export function spawn(
         listeners.delete(listener);
       };
     },
-    pid: backend.pid,
+    get pid() {
+      return backend.pid;
+    },
     resize(width, height) {
       if (ended) {
         return;

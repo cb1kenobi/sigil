@@ -281,6 +281,17 @@ describe('spawn() under Node', () => {
     expect(() => spawn('node', [], { env: { PATH: '' } })).toThrow(/ENOENT/);
   });
 
+  it('should let the process exit once a child it ran has ended', () => {
+    const host = spawnSync(process.execPath, [fixture('done.mjs')], {
+      encoding: 'utf-8',
+      timeout: 15_000,
+    });
+
+    // a timeout is a status of null: something the pty held was keeping the host alive
+    expect(host.status, host.stderr).toBe(0);
+    expect(host.stdout.trim()).toBe(JSON.stringify({ code: 3, signal: null }));
+  });
+
   it('should hang up the session when the host exits without ending the child', async () => {
     const host = spawnSync(process.execPath, [fixture('host.mjs')], {
       encoding: 'utf-8',

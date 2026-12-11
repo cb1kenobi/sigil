@@ -196,5 +196,20 @@ is why its message names `--runtime bun`.
   does not, so the demo shows the narrowed box on Windows without waiting for the
   child to say so. That is libuv's, which reads a resize out of the console input it
   only reads that way in raw mode.
+- **A process that ran a child exits once it has nothing else to do, which node-pty on
+  Windows did not allow.** A child that ended by itself left the pseudoconsole open and
+  the worker thread that reads it running, since node-pty closes those only in `kill()`
+  -- so a demo that ran its child to the end never exited, and `demos.test.ts` killed
+  it after 30 seconds. The Node backend calls `kill()` once the exit is reported, on
+  Windows only, which closes both and ends anything the child left on its console, as
+  closing the terminal does elsewhere. `done.mjs` is the test of it, on every platform:
+  a host that runs a child to its end and must then exit by itself. `bun-host.mjs` is
+  the same test under Bun, since it too ends by running out of things to do.
+- **`pid` is read when it is asked for.** node-pty on Windows learns the child's pid
+  once the child has started, after `spawn()` has returned, so a `pid` copied at spawn
+  was `0` for the life of the child -- which is what the hang-up test printed there.
+- **`report.mjs` goes raw before it reports.** A test types once it has seen the report,
+  and a key that arrived before raw mode was echoed by the line discipline into the
+  middle of the next report line, which then did not parse: once on Linux, on CI.
 - **A host fixture exits in its write's callback.** A pipe is written asynchronously
   on Windows, so `process.exit()` straight after a write threw the pid away.
