@@ -919,7 +919,9 @@ const TASKKILL_NOT_RUNNING = 128;
  * (they are not translated, and its sentences are) is no longer running. Anything else keeps
  * the message, with the exit code and what it printed, so that the next one can be told
  * apart. A process the walk never named is not looked for, which is the trust a zero exit
- * already had.
+ * already had, and an answer longer than `TASKKILL_MAX` is never excused: the part that was
+ * cut is a part whose pids were never read, so a refusal there would be a survivor reported
+ * as ended.
  *
  * @param spawn - `child_process.spawn`, which `run()` has already loaded.
  * @param pid - The manager's, or the shell's, process.
@@ -928,6 +930,9 @@ const TASKKILL_NOT_RUNNING = 128;
 function endTree(spawn: typeof spawnProcess, pid: number): Promise<string | undefined> {
   return new Promise((done) => {
     let said = '';
+    // what was cut off is what was never read, and a refusal there would be a survivor nobody
+    // asked about, so a cut answer is never excused
+    let cut = false;
     let settled = false;
     const settle = (left: string | undefined): void => {
       if (!settled) {
@@ -947,7 +952,10 @@ function endTree(spawn: typeof spawnProcess, pid: number): Promise<string | unde
         { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }
       );
       const keep = (chunk: Buffer): void => {
-        said = (said + chunk.toString()).slice(0, TASKKILL_MAX);
+        const next = said + chunk.toString();
+
+        cut ||= next.length > TASKKILL_MAX;
+        said = next.slice(0, TASKKILL_MAX);
       };
 
       killer.stdout?.on('data', keep);
@@ -965,8 +973,10 @@ function endTree(spawn: typeof spawnProcess, pid: number): Promise<string | unde
         const named = [...new Set((said.match(/\b[1-9]\d{0,9}\b/gu) ?? []).map(Number))].filter(
           (number) => number !== process.pid
         );
-        // it walked a tree, and there is something to say about every process it named
-        const walked = code === TASKKILL_NOT_RUNNING && named.some((number) => number !== pid);
+        // it walked a tree, there is something to say about every process it named, and all of
+        // what it said was read
+        const walked =
+          !cut && code === TASKKILL_NOT_RUNNING && named.some((number) => number !== pid);
 
         void (walked ? stillRunning(named) : Promise.resolve<number[]>([])).then((left) => {
           const out = said.trim();
@@ -974,7 +984,7 @@ function endTree(spawn: typeof spawnProcess, pid: number): Promise<string | unde
           settle(
             walked && left.length === 0
               ? undefined
-              : `taskkill /T /F exited ${code ?? signal}${left.length > 0 ? `, and ${left.join(', ')} still running` : ''}${out === '' ? '' : `: ${out}`}`
+              : `taskkill /T /F exited ${code ?? signal}${left.length > 0 ? `, and ${left.join(', ')} still running` : ''}${out === '' ? '' : `: ${out}`}${cut ? ` (cut at ${TASKKILL_MAX / 1024} KiB)` : ''}`
           );
         });
       });

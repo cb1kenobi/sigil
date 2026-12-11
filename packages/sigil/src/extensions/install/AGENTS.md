@@ -794,7 +794,11 @@ scripts it will not run are something a caller has to be told; they arrive as
       for, which is the trust a zero exit already had; a number that Windows has given out again
       within the 2 s reads as a survivor, which keeps the message and costs nothing else; and
       `128` from a mixed run, some processes not found and some refused, is judged by the
-      liveness of the refused ones and not by the code. The next real failure now carries
+      liveness of the refused ones and not by the code. What `taskkill` prints is kept to
+      16 KiB, and an answer longer than that is **never excused**, since its pids past the cut
+      were never read and a refusal there would be a survivor reported as ended (found in
+      review; `flooded` is the case, 400 lines over a gone pid and the survivor's line after
+      them, and it fails with the cut ignored). The next real failure now carries
       `taskkill`'s exit and output in the error, which is what SIG-1084's item 1 was missing.
     - **Proved off Windows, and not on it.** `the stop of a tree on Windows` fakes the
       platform for the length of the stop (`process.platform` redefined as `win32`, put back after) and

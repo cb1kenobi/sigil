@@ -2824,7 +2824,7 @@ const end = (pid) => { try { process.kill(pid, 'SIGKILL'); } catch {} };
 const say = (text) => process.stdout.write(text.replaceAll('{m}', manager).replaceAll('{g}', grandchild).replaceAll('{n}', nobody).replaceAll('{p}', parent) + '\\n');
 const mode = process.env.TASKKILL_MODE;
 writeFileSync(join(pids, 'taskkill-argv'), process.argv.slice(2).join(' '));
-if (mode !== 'survivor') end(grandchild);
+if (mode !== 'survivor' && mode !== 'flooded') end(grandchild);
 end(manager);
 // the manager closes before this has said anything, as it can: the install waits for it
 Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400);
@@ -2856,6 +2856,14 @@ if (mode === 'other-code') {
 }
 if (mode === 'root-only') {
   say('ERROR: The process "{m}" not found.');
+  process.exit(128);
+}
+if (mode === 'flooded') {
+  // more than the install keeps, every line of it about a process that is gone, and the one
+  // that is not said after the cut
+  for (let i = 0; i < 400; i++) say('SUCCESS: The process with PID {n} (child process of PID {m}) has been terminated.');
+  say('ERROR: The process with PID {g} (child process of PID {m}) could not be terminated.');
+  say('Reason: Access is denied.');
   process.exit(128);
 }
 `;
@@ -2956,6 +2964,11 @@ if (mode === 'root-only') {
     ],
     ['an exit that is not 128', 'other-code', () => 'taskkill /T /F exited 1'],
     ['a tree that names nothing but the manager', 'root-only', () => 'taskkill /T /F exited 128'],
+    [
+      'an answer too long to read whole, whose survivor is past the cut',
+      'flooded',
+      () => '(cut at 16 KiB)',
+    ],
     ['a taskkill that cannot be started', undefined, () => 'taskkill could not be run'],
   ])(
     'should say something did not end, with what taskkill said, for %s',
