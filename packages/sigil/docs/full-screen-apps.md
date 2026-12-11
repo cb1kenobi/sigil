@@ -214,6 +214,12 @@ answer.
 Without a terminal on both ends, piped into `cat` for example, `runApp()`
 refuses: it draws nothing, writes one line to stderr, and resolves `1`.
 
+An app that loads something after its first frame -- a command tree behind a
+dynamic `import()`, say -- can say when it has, with `useApp().ready()`, and
+whatever started it can wait on `app.whenReady` instead of a timer. It resolves
+`true` for the call and `false` for an app that ended without making it; an app
+that never calls `ready()` is not waited on by anything.
+
 While the app runs, `console.log()` is captured rather than written into the
 screen, so a stray log line from your code or a library cannot leave garbage in
 a frame. The lines are kept in `app.logs`. If the app fails -- a throw or a

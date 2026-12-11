@@ -331,6 +331,22 @@ export interface App {
    * to start.
    */
   readonly logs: LogRing | undefined;
+  /**
+   * Says the app has finished loading: what `whenReady` waits for.
+   *
+   * For an app that is drawn before it is complete -- a first frame with a
+   * placeholder while a command tree, a config or a directory is read in the
+   * background -- and has somebody who needs to know when that is over: a recorder
+   * that must not take its first slice of time before the answer has landed, or a
+   * test that would otherwise wait a fixed time and call it enough. Called from a
+   * component through `useApp()`, an effect, or whatever the load resolves into.
+   *
+   * Called again it does nothing, and it is never required: an app that does not
+   * call it is not waiting on anything, and nothing in the framework reads it --
+   * only a caller that asked `whenReady`. After the app has gone it does nothing
+   * either, since `whenReady` has already settled.
+   */
+  ready(): void;
   /** `true` until the app has finished going. `false` from the start for a refusal. */
   readonly running: boolean;
   /**
@@ -377,6 +393,28 @@ export interface App {
    * app that refused to start has none, and reading it throws too.
    */
   readonly view: Renderer;
+  /**
+   * Settles once the app has called `ready()`, or has gone without calling it.
+   *
+   * `true` for the first, and `false` for an app that ended -- by `exit()`, a
+   * failure, a refusal to start, a throw from its body -- first, so that nothing
+   * which waits on it waits for ever on an app that is not coming. It never
+   * rejects, for the reason `exited` never does: the one waiting is a script
+   * or a recorder, and how the app ended is `exited`'s to say.
+   *
+   * An app that never calls `ready()` and never ends leaves it pending: it is
+   * opt-in, and no timer stands in for the call. The first settle wins, so a
+   * `ready()` that arrives after the app has gone cannot turn the `false` into
+   * a `true`.
+   *
+   * ```js
+   * const app = runApp(App);
+   * if (await app.whenReady) {
+   *   // what the component said it was waiting for has landed
+   * }
+   * ```
+   */
+  readonly whenReady: Promise<boolean>;
 }
 
 /**
@@ -697,8 +735,18 @@ export function runApp(component: () => Element, opts: AppOptions = {}): App {
   let written = -1;
   let noted = false;
   let settle: (code: number) => void = () => {};
+  /** Settles `whenReady`; the first call decides. */
+  let markReady: (loaded: boolean) => void = () => {};
+  const whenReady = new Promise<boolean>((resolve) => {
+    markReady = resolve;
+  });
   const exited = new Promise<number>((resolve) => {
-    settle = resolve;
+    // every road to `exited` is a road out of `whenReady` too, so that nothing
+    // waits on an app that has gone: the one settle that does both
+    settle = (final) => {
+      markReady(false);
+      resolve(final);
+    };
   });
 
   /**
@@ -1034,6 +1082,11 @@ export function runApp(component: () => Element, opts: AppOptions = {}): App {
     get logs() {
       return logs;
     },
+    ready(): void {
+      // nothing to guard: a promise settles once, so a second call and a call
+      // after the app has gone are both no-ops by construction
+      markReady(true);
+    },
     get running() {
       return running;
     },
@@ -1077,6 +1130,7 @@ export function runApp(component: () => Element, opts: AppOptions = {}): App {
       themeSheet = sheet;
     },
     terminal,
+    whenReady,
     get view(): Renderer {
       const renderer = view ?? building;
       if (renderer === undefined) {

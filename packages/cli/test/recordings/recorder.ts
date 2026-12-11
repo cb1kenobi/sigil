@@ -29,7 +29,8 @@ import { vi } from 'vitest';
  * is waited on in real time **with the virtual clock held**, through `waitsFor()`.
  * Held, so that no frame is drawn while the answer is on its way: an intermediate
  * frame that a slow machine drew and a fast one did not would be a different
- * recording.
+ * recording. An app that loads something as it starts says when it has, with
+ * `App.ready()`, and a script that sets `waitsForReady` is waited on the same way.
  */
 
 /** The terminal a recording is made on, which is also what the website's player is given. */
@@ -63,8 +64,12 @@ const SLICE_MS = 16;
  */
 export const EPOCH: number = Date.UTC(2026, 10, 4, 9, 41, 0);
 
-/** The real timer, taken before the clock is faked: the one wait a script may make in real time. */
+/** The real timers, taken before the clock is faked: the one wait a script may make in real time. */
 const realSetTimeout = globalThis.setTimeout;
+const realClearTimeout = globalThis.clearTimeout;
+
+/** How long a script waits in real time for an app to say it is ready, before it is called broken. */
+const READY_TIMEOUT_MS = 20_000;
 
 /**
  * The environment a recording runs in, which is not the machine's.
@@ -125,8 +130,8 @@ export class Recorder {
    * once for each stage a slow machine happened to reach it in.
    */
   idle: (() => Promise<void>) | undefined;
-  /** Real milliseconds to wait after the app starts, with the virtual clock held. */
-  bootMs = 0;
+  /** Whether `start()` waits for the app's `ready()`, in real time and with the virtual clock held. */
+  waitsForReady = false;
   readonly term: TestTerminal;
   readonly title: string;
   readonly size: Size;
@@ -202,14 +207,48 @@ export class Recorder {
     await this.#end();
   }
 
-  /** What `bootMs` asks for, then the first slice of time. */
+  /** What `waitsForReady` asks for, then the first slice of time. */
   async #boot(): Promise<void> {
-    if (this.bootMs > 0) {
-      await new Promise((resolve) => {
-        realSetTimeout(resolve, this.bootMs);
-      });
+    if (this.waitsForReady) {
+      await this.#ready();
     }
     await this.advance(100);
+  }
+
+  /**
+   * Waits for the app to call `ready()`, in real time, without moving the clock.
+   *
+   * The first frame is drawn at once and the load lands whenever the disk says, so
+   * a recording is only the same file if it has landed before the first slice of
+   * virtual time -- and the app is asked, which a timer cannot do. Nothing here
+   * touches the virtual clock, so no frame is drawn while the answer is on its way.
+   * An app that ended first answers `false`, and a script that said it waits for
+   * one that never calls it is a script that is wrong: it fails with the screen
+   * rather than waiting for ever.
+   */
+  async #ready(): Promise<void> {
+    if (this.#app === undefined) {
+      throw new Error(
+        `${this.title}: waitsForReady needs start(): an inline session has no App to ask`
+      );
+    }
+    let timer: ReturnType<typeof realSetTimeout> | undefined;
+    const late = new Promise<'late'>((resolve) => {
+      timer = realSetTimeout(() => resolve('late'), READY_TIMEOUT_MS);
+    });
+    try {
+      const answer = await Promise.race([this.app.whenReady, late]);
+      if (answer === 'late') {
+        throw new Error(
+          `${this.title}: the app did not call ready() within 20 s\n${this.screen()}`
+        );
+      }
+      if (!answer) {
+        throw new Error(`${this.title}: the app ended before it called ready()\n${this.screen()}`);
+      }
+    } finally {
+      realClearTimeout(timer);
+    }
   }
 
   /** Moves the virtual clock on by `ms`, writing an event for each slice that drew something. */
@@ -400,15 +439,16 @@ export interface Script {
    */
   readonly warm?: boolean;
   /**
-   * Real milliseconds to give the app after it starts, with the virtual clock held.
+   * Whether the recording starts once the app has called `ready()`, waited for in
+   * real time with the virtual clock held.
    *
-   * For an app that loads something as it starts and has nothing to be asked
-   * whether it has finished: the first frame is drawn at once and the load lands
-   * in real time, and a recording is only the same file if it has landed before
-   * the first slice of virtual time. A wait is a bound and not a guarantee, which
-   * is what `waitsFor()` is for where the app can be asked.
+   * For an app that loads something as it starts: the first frame is drawn at once
+   * and the load lands in real time, and a recording is only the same file if it
+   * has landed before the first slice of virtual time. The app says when, so this
+   * is a guarantee where a number of milliseconds was a bound. Only for `start()`:
+   * an inline session has no `App` to ask.
    */
-  readonly bootMs?: number;
+  readonly waitsForReady?: boolean;
   /** How many colours the terminal has: 1 is sixteen, 2 is 256 and 3 is truecolor. Truecolor unless said. */
   readonly colorLevel?: 1 | 2 | 3;
   /** Whether it draws inline, in the scrollback, rather than on the alternate screen: the REPL. */
@@ -426,7 +466,7 @@ async function once(script: Script): Promise<string> {
     rows: script.rows,
     title: script.title,
   });
-  rec.bootMs = script.bootMs ?? 0;
+  rec.waitsForReady = script.waitsForReady ?? false;
   pinEnvironment();
   vi.useFakeTimers({ now: EPOCH, toFake: [...FAKED] });
   try {

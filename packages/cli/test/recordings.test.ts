@@ -1,12 +1,17 @@
 import { POSTER, readCast, writeCast } from './recordings/cast.ts';
 import { EXAMPLES } from './recordings/examples.ts';
 import { SCRIPTS } from './recordings/index.ts';
-import { record, type Script } from './recordings/recorder.ts';
+import { record, type Recorder, type Script } from './recordings/recorder.ts';
+import { useApp } from '@ttylabs/sigil/app';
+import { text } from '@ttylabs/sigil/element';
+import { State } from '@ttylabs/sigil/signals';
+import { ui } from '@ttylabs/sigil/template';
 import { Screen } from '@ttylabs/sigil/testing';
 import { pbkdf2 } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { homedir, hostname, tmpdir, userInfo } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
@@ -160,6 +165,91 @@ describe('the recordings of the examples', () => {
     },
     60_000
   );
+
+  // SIG-847: an app that loads as it starts says when it has, and the recording waits for that
+  // rather than for a number of milliseconds
+  describe('an app that calls ready()', () => {
+    /** A script over an app that is loaded once `until` settles, on a timer the clock does not fake. */
+    function loads(until: () => Promise<unknown>, waitsForReady: boolean): Script {
+      return {
+        columns: 20,
+        name: 'loads',
+        rows: 3,
+        run: async (rec) => {
+          const state = new State('loading');
+          await rec.start(() => {
+            const app = useApp();
+            void until().then(() => {
+              state.set('loaded');
+              app.ready();
+            });
+            return ui`<text>${() => state.get()}</text>`;
+          });
+          rec.expect('loaded');
+          await rec.hold(100);
+        },
+        title: 'loads',
+        waitsForReady,
+      };
+    }
+
+    it('should be recorded the same whether the load takes no time or a good deal', async () => {
+      const quick = await record(loads(() => sleep(0), true));
+      const slow = await record(loads(() => sleep(300), true));
+
+      expect(slow).toBe(quick);
+      const { events, header } = readCast(quick);
+      const screen = new Screen(header.width, header.height);
+      for (const [, , output] of events) {
+        screen.write(output);
+      }
+      expect(screen.viewport[0]).toBe('loaded');
+    });
+
+    it('should record the load as it lands when the script does not wait for it', async () => {
+      // the other half: with no wait the first slice of time is taken at once, which is
+      // what a recording of a slow load would differ in
+      // a load that has not landed by the first slice, because nothing lets it: it is held
+      // here, so that how long the slices take cannot decide the test
+      let land: () => void = () => {};
+      const held = new Promise<void>((resolve) => {
+        land = resolve;
+      });
+      const script = loads(() => held, false);
+      let started: Recorder | undefined;
+      await expect(
+        record({
+          ...script,
+          run: (rec) => {
+            started = rec;
+            return script.run(rec);
+          },
+        })
+      ).rejects.toThrow(/expected loaded on screen/);
+      // record() threw before it put the app away, so the test does
+      land();
+      started?.app.exit();
+      await started?.app.exited;
+    });
+
+    it('should fail with the screen when the app ends before it calls ready()', async () => {
+      const script: Script = {
+        columns: 20,
+        name: 'ends',
+        rows: 3,
+        run: async (rec) => {
+          await rec.start(() => {
+            useApp().exit();
+            return text('bye');
+          });
+        },
+        title: 'ends',
+        waitsForReady: true,
+      };
+
+      await expect(record(script)).rejects.toThrow(/ended before it called ready\(\)/);
+    });
+  });
 
   describe('every file', () => {
     const files = readdirSync(OUT).map((name) => ({

@@ -165,6 +165,16 @@ for (const [syntax, root] of [
       expect(pane(rows)).toContain('F1 full help');
     });
 
+    // SIG-847: what a recording waits on instead of a number of milliseconds
+    it('should say it is ready once the command tree has loaded, so that a recording can wait for it', async () => {
+      const shell = await mount(root);
+
+      expect(await shell.app.whenReady).toBe(true);
+      // and the tree is there when it does: the menu has candidates to offer
+      await shell.type('compute instances c');
+      await shell.until((s) => s.includes('Create an instance'), 'the menu');
+    });
+
     it('should open the menu above the line, with what each candidate does beside it', async () => {
       const shell = await mount(root);
 

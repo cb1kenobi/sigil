@@ -325,7 +325,12 @@ export function useShell(): Shell {
     ready.set(line);
     return line;
   });
-  void loading.catch((error) => addError(String(error instanceof Error ? error.message : error)));
+  // and the app says it has finished loading, whichever way the read went: the failure is in
+  // the transcript by then, and what waits for the call (a recording) is not left waiting for a tree
+  // that is not coming
+  void loading
+    .catch((error) => addError(String(error instanceof Error ? error.message : error)))
+    .finally(() => app.ready());
   // the line is told what the app ended with, and a command still running puts that in the
   // process when it finishes -- whether or not it fails first
   void app.exited.then((code) => reader?.end(code));
