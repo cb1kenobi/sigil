@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, writeFileSync } from 'node:fs';
+import { chmodSync, constants, copyFileSync, writeFileSync } from 'node:fs';
 
 /**
  * Writes an executable a test is about to run, without this process ever
@@ -69,4 +69,52 @@ export function writeExecutable(path: string, contents: string | Uint8Array, mod
   }
 
   chmodSync(path, mode);
+}
+
+/**
+ * Copies an executable a test is about to run, without this process ever
+ * holding the copy open for writing (SIG-1089).
+ *
+ * The same race as `writeExecutable()`, whose docblock has the reasoning
+ * (SIG-482), with the same answer. `copyFileSync()` opens the target for
+ * writing in this process, so a `fork()` from another thread of the pool that
+ * lands in that window carries the descriptor into its child, and Linux
+ * refuses to run the copy (`spawn ETXTBSY`) until that child has called
+ * `execve()`. It was `node` copied under a package manager's name, and it
+ * failed on Linux CI twice. A `cp` in a child process opens the target there,
+ * and has exited -- and with it every writer the file will ever have -- before
+ * this returns.
+ *
+ * `cp` rather than `cat`, since what is copied may be a runtime of a hundred
+ * megabytes and `cp` clones it where the filesystem can. The mode is applied
+ * afterwards with `chmod`, as `writeExecutable()` does, so it is exact rather
+ * than the source's mode filtered by the umask. Windows has no such rule and no
+ * `cp`, so it copies in place, and a mode there only toggles the read-only flag.
+ *
+ * @param from - The file to copy. It is only read.
+ * @param to - Where the copy goes. Its directory must exist.
+ * @param mode - The permission bits the copy ends with on POSIX.
+ */
+export function copyExecutable(from: string, to: string, mode = 0o755): void {
+  if (process.platform === 'win32') {
+    copyFileSync(from, to, constants.COPYFILE_FICLONE);
+    return;
+  }
+
+  const copied = spawnSync('cp', ['--', from, to], { encoding: 'utf-8' });
+
+  if (copied.error) {
+    throw copied.error;
+  }
+
+  if (copied.status !== 0) {
+    // a signal leaves `status` null and usually nothing on stderr, so it is
+    // named or the message would end in a colon
+    const why =
+      copied.stderr.trim() ||
+      (copied.signal ? `cp was killed by ${copied.signal}` : `cp exited ${copied.status}`);
+    throw new Error(`Could not copy ${from} to ${to}: ${why}`);
+  }
+
+  chmodSync(to, mode);
 }

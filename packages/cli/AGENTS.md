@@ -9007,6 +9007,26 @@ executable a test in this package writes for something to run -- a fake `bun`, a
   mode in a variable, or set some other way such as a shell `chmod +x`, is out
   of its reach, and so is a second call to a helper whose one mode is already
   counted -- `which.test.ts`'s `exe()` and `editor.test.ts`'s `bin()`.
+- **A copy of an executable is the same race, and it has its own helper (SIG-1089).**
+  `copyFileSync()` opens the target for writing in this process exactly as
+  `writeFileSync()` does, so `node` copied under a package manager's name and run
+  at once failed with `spawn ETXTBSY` on node 24 ubuntu, twice, on dependabot PRs
+  that touched nothing in `packages/sigil`. SIG-1078 had fixed it inline for the real
+  bun copy by running `cp` in a child, and the native-manager copy was written
+  afterwards without it. `copyExecutable(from, to, mode)` in the same file is that
+  rule once: `cp` in a child on POSIX (`cp` rather than `cat`, since what is copied
+  may be a hundred-megabyte runtime that `cp` clones), `chmod` afterwards for an exact
+  mode, and an in-place copy on Windows. Both sites in `dependencies.test.ts` use it.
+  What it is tested through is the cause rather than the symptom, since only Linux
+  refuses the exec: `executable.test.ts` wraps `node:fs` to note every path this
+  process opened for writing, shows the wrapper sees a plain `writeFileSync()`, and
+  asserts the copy was never among them. **The scan above does not see a copy**, which
+  has no mode literal. The tests that copy a file in process and never run it were
+  swept by hand and left alone: `compile-embed.test.ts` (bun is only read by
+  `bun build`), `runtimes-target.test.ts` (a text file read back as bytes),
+  `config-write.test.ts`, `diff-lines-patch.test.ts`, `update-check.test.ts` and
+  `installed-sigil.ts` (data and sources). A new copy of something that will be
+  executed is a decision somebody makes, and `copyExecutable()` is the answer.
 - **A write `sh` refused is reported as the path it refused, even when the
   write also hit `EPIPE` (SIG-531).** A `sh` that cannot open the file exits
   without reading its stdin, so a stub still being written fails to go in with

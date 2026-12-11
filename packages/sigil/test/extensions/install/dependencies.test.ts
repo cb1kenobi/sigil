@@ -12,13 +12,11 @@ import type { OutputStream } from '../../../src/terminal/index.js';
 import { runCommand } from '../../../src/testing/command.js';
 import { whichSync } from '../../../src/which.js';
 import { bunPty } from '../../bun-pty.js';
-import { writeExecutable } from '../../executable.js';
+import { copyExecutable, writeExecutable } from '../../executable.js';
 import { tempDir } from '../../temp.js';
 import { readRecords, sigilPkg, tgz, type Member } from './helpers.js';
-import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import {
-  constants,
-  copyFileSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -193,7 +191,7 @@ function manager(name: string, env: Record<string, string> = {}, native = false)
     const exe = join(bin, process.platform === 'win32' ? `${name}.exe` : name);
     const preload = join(bin, 'preload.cjs');
 
-    copyFileSync(process.execPath, exe, constants.COPYFILE_FICLONE);
+    copyExecutable(process.execPath, exe);
     writeFileSync(
       preload,
       `const { existsSync } = require('node:fs');
@@ -2725,14 +2723,10 @@ describe('the real bun', () => {
       });
 
       mkdirSync(bin);
-      // by a child process on POSIX, so that this one never holds the copy open for writing: a
-      // fork from another worker in that window carries the descriptor into its child, and
-      // Linux then refuses to run the file (`spawn ETXTBSY`, SIG-482, seen here on CI)
-      if (process.platform === 'win32') {
-        copyFileSync(bun!, exe, constants.COPYFILE_FICLONE);
-      } else {
-        execFileSync('cp', [bun!, exe]);
-      }
+      // copied by a child process on POSIX (SIG-1089), so that this one never holds the copy
+      // open for writing: a fork from another worker in that window carries the descriptor
+      // into its child, and Linux then refuses to run the file (`spawn ETXTBSY`, SIG-482)
+      copyExecutable(bun!, exe);
       await new Promise<void>((listening) => server.listen(0, '127.0.0.1', listening));
 
       try {
