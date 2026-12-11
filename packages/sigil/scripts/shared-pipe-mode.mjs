@@ -9,9 +9,11 @@
  * - a node process that **exits**: it records the mode of descriptors 0 to 2 as it starts
  *   and `ResetStdio()` (node's `src/node.cc`, run from `atexit`) restores what it recorded;
  * - a node process that **spawns** with `stdio: 'inherit'`, whatever it spawns and whether
- *   or not anything exits: libuv clears `O_NONBLOCK` on an inherited descriptor 0 to 2 in
- *   the child's setup (`uv__process_child_init`, `src/unix/process.c`), and the file is
- *   the parent's too.
+ *   or not anything exits: libuv clears `O_NONBLOCK` on a descriptor it hands the child
+ *   (`src/unix/process.c`: `uv__process_child_init` on the fork path, which is Linux's, and
+ *   `uv__spawn_set_posix_spawn_file_actions` on the `posix_spawn` path macOS tries first), and
+ *   the file is the parent's too. It reaches the parent's file when the parent's descriptor
+ *   number is the child's slot or above it, which `'inherit'` is.
  *
  * A writer that finds its file blocking again sits in `write()` once the pipe is full, and
  * does nothing until the reader reads: no timer, no tick, nothing written to a side channel.
@@ -20,8 +22,8 @@
  * with its stdout a pipe it reads the stream's read-ahead of and no more; `outer` spawns
  * `inner` with the same stdout; the writer is `inner` in the first three and `outer` in the
  * rest. The writer opens its stdout, writes until `write()` returns `false`, and a timer
- * then says it ran. The first two are what SIG-1097's grandchild does, and the rest are
- * the same hazard reached the other way round.
+ * then says it ran. The first three are SIG-1097's hazard, a writer whose file is made
+ * blocking by another process leaving, and the rest are the other direction.
  *
  * 1. nobody exits: `write()` returns `false` and the timer runs.
  * 2. `outer` exits before `inner` opens stdout: it returns.
@@ -34,11 +36,13 @@
  *
  * Each prints what it saw; none is an assertion, so that it can be run on a platform nobody
  * has measured. Run `node scripts/shared-pipe-mode.mjs` from `packages/sigil`; it takes
- * about eighteen seconds, and what it started is ended, and its directories removed, when it
- * finishes or is interrupted.
+ * about eighteen seconds, and what it started -- each trial is a process group of its own,
+ * which is ended whole -- is ended, and its directories removed, when it finishes or is
+ * interrupted. Only the write side is looked at: `'inherit'` clears the flag on a shared
+ * stdin pipe too, and what a blocking read does to a reader was not examined.
  */
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -170,32 +174,32 @@ const trials = [
 
 const left = [];
 const clean = () => {
-  for (const { dir, pids } of left.splice(0)) {
-    for (const pid of pids()) {
-      try {
-        process.kill(pid, 'SIGKILL');
-      } catch {
-        // already gone
-      }
+  for (const { dir, group } of left.splice(0)) {
+    try {
+      // the whole group: `outer`, `inner`, and the writer whichever of them it is
+      process.kill(-group, 'SIGKILL');
+    } catch {
+      // already gone
     }
     rmSync(dir, { recursive: true, force: true });
   }
 };
 process.on('exit', clean);
-for (const signal of ['SIGINT', 'SIGTERM']) {
-  process.on(signal, () => process.exit(128));
+for (const [signal, code] of [
+  ['SIGINT', 130],
+  ['SIGTERM', 143],
+]) {
+  process.on(signal, () => process.exit(code));
 }
 
 for (const trial of trials) {
   const dir = mkdtempSync(join(tmpdir(), 'sigil-shared-pipe-'));
   const tester = spawn(process.execPath, ['-e', trial.outer(dir)], {
     stdio: ['ignore', 'pipe', 'inherit'],
+    // a group of its own, which is how `clean()` reaches `inner` as well as the writer
+    detached: true,
   });
-  const written = () =>
-    existsSync(join(dir, 'pid')) ? [Number(readFileSync(join(dir, 'pid'), 'utf8'))] : [];
-  // the writer, and everything the tester started that it does not name, by the group it is
-  // in: the tester's descendants are killed through the tester's own pid
-  left.push({ dir, pids: () => [tester.pid, ...written()] });
+  left.push({ dir, group: tester.pid });
   // the pipe fills because nothing here reads more than the stream's own read-ahead
   tester.stdout.pause();
   await new Promise((resolve) => setTimeout(resolve, WAIT_MS));
@@ -209,3 +213,5 @@ for (const trial of trials) {
   console.log(`${trial.name.padEnd(46)} ${verdict}`);
   clean();
 }
+// nothing is left holding the tester's pipes, but the exit is not left to say so
+process.exit(0);

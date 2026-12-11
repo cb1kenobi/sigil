@@ -598,9 +598,13 @@ interface rather than inventing one. They are written for the surface
     the flag differs from the one recorded; it also runs from the signal exit and from
     teardown, and a process that is `SIGKILL`ed restores nothing).
   - **A node process spawning with `stdio: 'inherit'`**, with nothing exiting and the child
-    not even node: libuv clears `O_NONBLOCK` on an inherited descriptor 0 to 2 in the child's
-    setup (`uv__process_child_init` in `src/unix/process.c`), and the file is the parent's
-    too. A parent that opened its stdout and then spawned `/bin/sleep` that way blocks on
+    not even node: libuv clears `O_NONBLOCK` on a descriptor it hands the child (`src/unix/process.c`,
+    v1.52.1, which is what node 26.14 bundles: `uv__process_child_init` on the fork path,
+    which is Linux's, and `uv__spawn_set_posix_spawn_file_actions` on the `posix_spawn` path
+    macOS tries first, which is the one these measurements ran), and the file is the parent's
+    too. It reaches the parent's file only when the parent's descriptor number is the child's
+    slot or above it (a stdout mapped down to a child's stdin was measured not to), which
+    `'inherit'` always is. A parent that opened its stdout and then spawned `/bin/sleep` that way blocks on
     a full pipe (3 of 3); with `stdio: 'ignore'` it returns (3 of 3), and with no child
     it returns (3 of 3).
 
@@ -623,7 +627,7 @@ interface rather than inventing one. They are written for the surface
   because blocking is what any program does there and the reader is what ends it. So a site
   is exposed when it is a node process whose stdout or stderr is a pipe, that makes the
   pipe blocking by spawning with `inherit` or by a node process sharing it exiting, and
-  that must then act while the pipe is full. Searched over tracked files: `stdio: 'inherit'`
+  that must then act while the pipe is full. Only the write side was examined: `inherit` clears the flag on a shared stdin pipe as well, and what that does to a reader was not. Searched over tracked files: `stdio: 'inherit'`
   and the array form, `.unref()` on a spawned child, `detached` (`vt/spawn.ts` and
   `dependencies.ts`, whose children have pipes), `writableNeedDrain` and `'drain'` (the
   SIG-1097 test and the `chatter` writers only), `process.stdout.write` inside `-e`
@@ -644,8 +648,9 @@ interface rather than inventing one. They are written for the surface
     which was not measured). `cli/src/commands/new.ts`, `scripts/temp-leaks.mjs` and
     `packages/sigil/scripts/base-checkout.mjs` are `spawnSync` or an awaited `close` with
     the same wait.
-  - The tests that spawn `['ignore', 'pipe', 'inherit']` make the vitest worker's own
-    stderr blocking, which is harmless because its reader keeps reading.
+  - The tests that spawn `['ignore', 'pipe', 'inherit']`, and
+    `website/scripts/lib/home-capture.ts`, make their own process's stderr blocking, which
+    is harmless because its reader keeps reading. `demos/mcp/01-server.js` is the same.
   - In `vt/spawn.test.ts`, `stall-host.ts` and `bun-quiet-host.ts`, every grandchild but
     the cap test's is the plain `chatter` writer (the host's cap and `destroy()` end it
     however it is blocked, and the assertions are about the host), a timer that writes
