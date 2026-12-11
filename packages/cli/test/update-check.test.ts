@@ -794,23 +794,28 @@ describe('a checker named in the schema and a check() called by hand', () => {
 // the spawned path would re-run the CLI rather than start a runtime. These
 // package a real binary and ask it, because nothing short of that can tell a
 // check that ran in process from one that was never attempted
+//
+// SIG-1086: the directory a binary was packaged into comes from `tempDir()`, so
+// it is removed when the file ends, with the retries that helper gives `rm`,
+// and not by an `rmSync()` in the test the moment the binary has exited. That
+// one had no `maxRetries` at all, and on Windows a freshly run `.exe` is still
+// open to whatever scans it for a moment (`EBUSY`, `EPERM`), which is where it
+// failed about one run in several. There is no worker to wait for: a compiled
+// binary checks in process, so the child `spawnSync()` waited for is the only
+// process there is.
 describe('a packaged binary', () => {
   it.skipIf(!hasBun)(
     'should be refused when its check has nothing to look at',
     async () => {
-      const out = mkdtempSync(join(tmpdir(), 'sigil-upd-pkg-'));
-      try {
-        const { code, err } = await sigil('package', app, '--runtime', 'bun', '--out', out);
-        expect(code).toBeTruthy();
-        expect(err).toContain('@ttylabs/sigil/updates');
-        expect(err).toContain('"none"');
+      const out = tempDir('sigil-upd-pkg-');
+      const { code, err } = await sigil('package', app, '--runtime', 'bun', '--out', out);
+      expect(code).toBeTruthy();
+      expect(err).toContain('@ttylabs/sigil/updates');
+      expect(err).toContain('"none"');
 
-        // and it refused before writing one, which is the half that makes
-        // this worth doing after the bundle rather than after the compile
-        expect(readdirSync(out)).toEqual([]);
-      } finally {
-        rmSync(out, { force: true, recursive: true });
-      }
+      // and it refused before writing one, which is the half that makes
+      // this worth doing after the bundle rather than after the compile
+      expect(readdirSync(out)).toEqual([]);
     },
     180000
   );
@@ -821,7 +826,7 @@ describe('a packaged binary', () => {
       const root = variant('pkg', {
         updateCheck: { path: ['version'], type: 'custom', url: 'https://127.0.0.1:1/v.json' },
       });
-      const out = mkdtempSync(join(tmpdir(), 'sigil-upd-pkg-'));
+      const out = tempDir('sigil-upd-pkg-');
       const { code, err } = await sigil('package', root, '--runtime', 'bun', '--out', out);
       expect(code, err).toBeFalsy();
 
@@ -834,7 +839,6 @@ describe('a packaged binary', () => {
         },
       });
       const text = `${result.stdout}${result.stderr}`;
-      rmSync(out, { force: true, recursive: true });
 
       // the check was attempted, here, and reached the declared address
       expect(text).toContain('127.0.0.1:1');
@@ -1669,15 +1673,11 @@ describe('a packaged binary that asks in its schema', () => {
     'should be refused without ever importing the update check',
     async () => {
       const root = variant('auto-refused', undefined, source);
-      const out = mkdtempSync(join(tmpdir(), 'sigil-upd-pkg-'));
-      try {
-        const { code, err } = await sigil('package', root, '--runtime', 'bun', '--out', out);
-        expect(code).toBeTruthy();
-        expect(err).toContain('sets updateCheck in its schema');
-        expect(readdirSync(out)).toEqual([]);
-      } finally {
-        rmSync(out, { force: true, recursive: true });
-      }
+      const out = tempDir('sigil-upd-pkg-');
+      const { code, err } = await sigil('package', root, '--runtime', 'bun', '--out', out);
+      expect(code).toBeTruthy();
+      expect(err).toContain('sets updateCheck in its schema');
+      expect(readdirSync(out)).toEqual([]);
     },
     180000
   );
@@ -1702,22 +1702,18 @@ describe('a packaged binary that asks in its schema', () => {
           '',
         ].join('\n')
       );
-      const out = mkdtempSync(join(tmpdir(), 'sigil-upd-pkg-'));
-      try {
-        const { code, err } = await sigil('package', root, '--runtime', 'bun', '--out', out);
-        expect(code, err).toBeFalsy();
-        // the documented path, which imports the builder and nothing else, gets no
-        // warning (SIG-609)
-        expect(err.replace(/\s+/g, ' ')).not.toContain('serves the automatic check only');
+      const out = tempDir('sigil-upd-pkg-');
+      const { code, err } = await sigil('package', root, '--runtime', 'bun', '--out', out);
+      expect(code, err).toBeFalsy();
+      // the documented path, which imports the builder and nothing else, gets no
+      // warning (SIG-609)
+      expect(err.replace(/\s+/g, ' ')).not.toContain('serves the automatic check only');
 
-        const result = spawnSync(join(out, binaryName('fixture-updates', hostTarget())), [], {
-          encoding: 'utf-8',
-        });
-        expect(result.stdout).toBe('ran\n');
-        expect(result.stderr).toBe('');
-      } finally {
-        rmSync(out, { force: true, recursive: true });
-      }
+      const result = spawnSync(join(out, binaryName('fixture-updates', hostTarget())), [], {
+        encoding: 'utf-8',
+      });
+      expect(result.stdout).toBe('ran\n');
+      expect(result.stderr).toBe('');
     },
     180000
   );
@@ -1746,17 +1742,13 @@ describe('a packaged binary that asks in its schema', () => {
 
     async function packaged(name: string, config?: unknown) {
       const root = variant(name, config, entry());
-      const out = mkdtempSync(join(tmpdir(), 'sigil-upd-pkg-'));
-      try {
-        const { code, err } = await sigil('package', root, '--runtime', 'bun', '--out', out);
-        const binary = join(out, binaryName('fixture-updates', hostTarget()));
-        const ran = code
-          ? undefined
-          : spawnSync(binary, [], { encoding: 'utf-8', env: { ...process.env, WRAP: '' } });
-        return { code, err, ran };
-      } finally {
-        rmSync(out, { force: true, recursive: true });
-      }
+      const out = tempDir('sigil-upd-pkg-');
+      const { code, err } = await sigil('package', root, '--runtime', 'bun', '--out', out);
+      const binary = join(out, binaryName('fixture-updates', hostTarget()));
+      const ran = code
+        ? undefined
+        : spawnSync(binary, [], { encoding: 'utf-8', env: { ...process.env, WRAP: '' } });
+      return { code, err, ran };
     }
 
     it('should warn that the check may be empty, and still package', async () => {
@@ -1799,16 +1791,12 @@ describe('a packaged binary that asks in its schema', () => {
           '',
         ].join('\n')
       );
-      const out = mkdtempSync(join(tmpdir(), 'sigil-upd-pkg-'));
-      try {
-        const { code, err } = await sigil('package', root, '--runtime', 'bun', '--out', out);
-        expect(code, err).toBeFalsy();
-        expect(flat(err)).toContain('through a call');
-        expect(flat(err)).toContain('automatic update check does nothing');
-        expect(flat(err)).not.toContain('imports check()');
-      } finally {
-        rmSync(out, { force: true, recursive: true });
-      }
+      const out = tempDir('sigil-upd-pkg-');
+      const { code, err } = await sigil('package', root, '--runtime', 'bun', '--out', out);
+      expect(code, err).toBeFalsy();
+      expect(flat(err)).toContain('through a call');
+      expect(flat(err)).toContain('automatic update check does nothing');
+      expect(flat(err)).not.toContain('imports check()');
     }, 180000);
   });
 
@@ -1836,15 +1824,11 @@ describe('a packaged binary that asks in its schema', () => {
 
     async function packaged(name: string, config?: unknown) {
       const root = variant(name, config, entry);
-      const out = mkdtempSync(join(tmpdir(), 'sigil-upd-pkg-'));
-      try {
-        const { code, err } = await sigil('package', root, '--runtime', 'bun', '--out', out);
-        const binary = join(out, binaryName('fixture-updates', hostTarget()));
-        const ran = code ? undefined : spawnSync(binary, [], { encoding: 'utf-8' });
-        return { code, err, ran };
-      } finally {
-        rmSync(out, { force: true, recursive: true });
-      }
+      const out = tempDir('sigil-upd-pkg-');
+      const { code, err } = await sigil('package', root, '--runtime', 'bun', '--out', out);
+      const binary = join(out, binaryName('fixture-updates', hostTarget()));
+      const ran = code ? undefined : spawnSync(binary, [], { encoding: 'utf-8' });
+      return { code, err, ran };
     }
 
     it('should say why the check is empty, and still package', async () => {
@@ -1887,15 +1871,11 @@ describe('a packaged binary that asks in its schema', () => {
           '',
         ].join('\n')
       );
-      const out = mkdtempSync(join(tmpdir(), 'sigil-upd-pkg-'));
-      try {
-        const { code, err } = await sigil('package', root, '--runtime', 'bun', '--out', out);
-        expect(code).toBeTruthy();
-        expect(err).toContain('"none"');
-        expect(readdirSync(out)).toEqual([]);
-      } finally {
-        rmSync(out, { force: true, recursive: true });
-      }
+      const out = tempDir('sigil-upd-pkg-');
+      const { code, err } = await sigil('package', root, '--runtime', 'bun', '--out', out);
+      expect(code).toBeTruthy();
+      expect(err).toContain('"none"');
+      expect(readdirSync(out)).toEqual([]);
     },
     180000
   );
@@ -1908,22 +1888,18 @@ describe('a packaged binary that asks in its schema', () => {
         { updateCheck: { repo: 'acme/mycli', type: 'github' } },
         source
       );
-      const out = mkdtempSync(join(tmpdir(), 'sigil-upd-pkg-'));
-      try {
-        const { code, err } = await sigil('package', root, '--runtime', 'bun', '--out', out);
-        expect(code, err).toBeFalsy();
+      const out = tempDir('sigil-upd-pkg-');
+      const { code, err } = await sigil('package', root, '--runtime', 'bun', '--out', out);
+      expect(code, err).toBeFalsy();
 
-        const result = spawnSync(join(out, binaryName('fixture-updates', hostTarget())), [], {
-          encoding: 'utf-8',
-        });
-        // stderr is not a terminal here, so the check never starts and the
-        // command is unaffected -- which is the half of the contract a script
-        // depends on
-        expect(result.stdout).toBe('ran\n');
-        expect(result.stderr).toBe('');
-      } finally {
-        rmSync(out, { force: true, recursive: true });
-      }
+      const result = spawnSync(join(out, binaryName('fixture-updates', hostTarget())), [], {
+        encoding: 'utf-8',
+      });
+      // stderr is not a terminal here, so the check never starts and the
+      // command is unaffected -- which is the half of the contract a script
+      // depends on
+      expect(result.stdout).toBe('ran\n');
+      expect(result.stderr).toBe('');
     },
     180000
   );
