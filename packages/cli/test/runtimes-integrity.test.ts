@@ -81,7 +81,7 @@ type Runtime = 'bun' | 'node';
  *
  * Built in this process (SIG-1083): it used to spawn `tar -czf` over a directory
  * it had written, which was one of the three spawns the first test made when it
- * ran past vitest's timeout on Windows (SIG-1069), and one in every test after it.
+ * ran past vitest's timeout on Windows (SIG-1069), and one for every archive a test after it made.
  * What the code under test spawns is still the real `tar`, over these bytes. A
  * tar name is spelled with `/` whatever the platform, so these are not file
  * system paths.

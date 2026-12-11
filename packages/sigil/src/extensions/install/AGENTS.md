@@ -1025,7 +1025,8 @@ scripts it will not run are something a caller has to be told; they arrive as
   The archives the tests hand the installer are built in process by `tgz()`, which is
   in `packages/sigil/test/tar.ts` and not in `helpers.ts`: `@ttylabs/cli`'s
   `runtimes-integrity.test.ts` builds its runtime archives with it too, where it used to
-  spawn `tar -czf`, so there is one tar writer for both packages. It is imported by
+  spawn `tar -czf`, so the installer and that file share one tar writer. `runtimes-target.test.ts` and
+  `bun-cross.ts` in that package still spawn `tar -czf` for the same kind of archive. The writer is imported by
   relative path, the arrangement `executable.ts` has and for the same reasons, and is a
   build and type-check input of `packages/cli` in its `turbo.json`.
 
