@@ -212,6 +212,15 @@ is why its message names `--runtime bun`.
   closing the terminal does elsewhere. `done.mjs` is the test of it, on every platform:
   a host that runs a child to its end and must then exit by itself. `bun-host.mjs` is
   the same test under Bun, since it too ends by running out of things to do.
+  What that `kill()` costs is node-pty's own way of finding what was left on the
+  console: it forks a node process that attaches to the console of the child's pid and
+  lists what else is on it, then signals each. The child has exited by then, so the
+  attach fails and the list is empty -- but if that process has not answered within
+  five seconds, node-pty signals the child's pid regardless, which is the stale-pid
+  signal the after-exit guard exists to prevent elsewhere. It takes a machine too
+  loaded to start a node process in five seconds and a pid reused inside them, and
+  the alternative is reaching further into node-pty's private fields to close the two
+  handles by hand, so it is recorded rather than worked around.
 - **`pid` is read when it is asked for.** node-pty on Windows learns the child's pid
   once the child has started, after `spawn()` has returned, so a `pid` copied at spawn
   was `0` for the life of the child -- which is what the hang-up test printed there.
