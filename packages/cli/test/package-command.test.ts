@@ -448,6 +448,35 @@ describe('sigil package', () => {
     );
 
     it.skipIf(process.platform === 'win32')(
+      'should refuse a node binary of an app that inlines a package that cannot be, before compiling',
+      async () => {
+        // SIG-1090. @ttylabs/pty reaches node-pty through createRequire() under Node,
+        // and a single executable's require resolves builtins and nothing else: the
+        // binary was written, reported, and failed on its first spawn(). The stub is
+        // what says the refusal came before the compile -- it fails loudly if it runs
+        const app = linkedFixture(join(fixtures, 'pty-app'), 'sigil-pkg-pty-', ['sigil', 'pty']);
+        const { err } = await sigil(
+          'package',
+          app,
+          '--out',
+          out,
+          '--runtime',
+          'node',
+          '--target',
+          label(hostTarget())
+        );
+
+        expect(err).toContain('Cannot package @ttylabs/pty into a node binary');
+        expect(err).toContain('Package with --runtime bun');
+        expect(err).toContain('--external @ttylabs/pty');
+        expect(err).not.toContain('STUB-NODE-RAN');
+        expect(process.exitCode).toBeTruthy();
+        expect(readdirSync(out)).toEqual([]);
+      },
+      120_000
+    );
+
+    it.skipIf(process.platform === 'win32')(
       'should not print as it was printed what a too-old node said its version is',
       async () => {
         // the version is whatever the `node` on `PATH` printed, and it is quoted
@@ -1189,6 +1218,30 @@ describe('sigil package', () => {
         const cmd = spawnSync(binary, ['greet', 'Ada'], { encoding: 'utf-8' });
         expect(cmd.status, cmd.stderr).toBe(0);
         expect(cmd.stdout).toBe('hello Ada\n');
+      },
+      180_000
+    );
+
+    it.skipIf(!hasBun)(
+      'should run a child under a pty from a bun binary, with @ttylabs/pty inlined',
+      async () => {
+        // SIG-1090's other half: the package names only node, because under Bun it
+        // uses Bun's own pty and loads nothing -- so the binary takes it inlined, and
+        // runs from a directory with no node_modules anywhere near it
+        const app = linkedFixture(join(fixtures, 'pty-app'), 'sigil-pkg-pty-bun-', [
+          'sigil',
+          'pty',
+        ]);
+        const { err } = await sigil('package', app, '--out', out, '--runtime', 'bun');
+
+        expect(err).not.toMatch(/^Error:/m);
+        expect(process.exitCode).toBeFalsy();
+
+        const ran = spawnSync(join(out, binaryName('pty-app', hostTarget())), ['run'], {
+          cwd: tempDir('sigil-pkg-pty-cwd-'),
+          encoding: 'utf-8',
+        });
+        expect(ran.stdout, ran.stderr).toBe('{"code":3,"signal":null}\n');
       },
       180_000
     );

@@ -220,6 +220,9 @@ does not run at build time. What follows from that:
 - Everything the app imports is inlined. A package listed in `external` (in
   `sigil.json`, or `--external`, repeatable) stays an import and must be
   installed where the app runs; that is for packages carrying a native binding.
+  A dependency whose own `package.json` says `"sigil": { "external": ["node"] }`
+  (`@ttylabs/pty` does) gets a warning when it is inlined, naming the
+  `--external` to add: under Node it loads something from where it is installed.
 - **A `sigil.extension` key makes the build write `extension.mjs` too.** An app
   whose `package.json` says `"sigil": { "extension": "./dist/extension.mjs" }`
   can be mounted into another sigil app as a command. `extension.mjs` exports a
@@ -285,6 +288,9 @@ it embeds is staged under `node_modules/.sigil/`. Run `sigil build` as well if
   Node builds only the machine it runs on, and refuses another target.
 - It refuses, rather than produce a binary that cannot work:
   - an app with `external` packages, since a binary cannot load them;
+  - `--runtime node` for an app that inlines a package whose manifest names
+    `node` in `"sigil": { "external" }`, such as `@ttylabs/pty` (`--runtime bun`
+    takes it);
   - an app that imports `@ttylabs/sigil/updates` without an `updateCheck` in
     `sigil.json` (use `"type": "none"` to say it checks nothing);
   - `--runtime node` for an app with top-level `await` in its own modules.

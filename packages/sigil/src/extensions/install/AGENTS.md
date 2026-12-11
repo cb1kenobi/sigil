@@ -1030,6 +1030,52 @@ scripts it will not run are something a caller has to be told; they arrive as
   relative path, the arrangement `executable.ts` has and for the same reasons, and is a
   build and type-check input of `packages/cli` in its `turbo.json`.
 
+- **The upgrade tests make a repository per case, no case can share a live one, and the
+  git cases are given 30 s (SIG-1095).** Asked after SIG-1083 whether `upgrade.test.ts` and
+  `upgrade-options.test.ts` could read one repository the way nine cases of `git.test.ts` do.
+  `upgrade.test.ts` makes none: its "GitHub record" cases answer `api.github.com` from an
+  in-process route table and hand the installer a `tgz()` archive, so there is no `git` spawn in
+  the file, and it took 0.97 s to 1.26 s on the three Windows jobs of `main`'s run 48718869146.
+  The only real repository is the last `describe` of `upgrade-options.test.ts`: eight cases,
+  of which seven run on Windows, the other being a `CAN_DENY` case. Every one but one **writes**
+  to its repository -- a branch moved by `commit()`, a tag moved with `git tag --force`, a ref
+  deleted with `update-ref -d` -- and a repository shared by writers is the failure the rule above
+  names. The one that only reads, "should be current under --dry-run when the branch has not
+  moved", is alone, so sharing for it would move its five `repositoryIn()` spawns into a
+  `beforeAll` and save nothing. A template made once and `cpSync()`ed per case would take those
+  five off every case -- 40 of the file's 127 `git` spawns -- and was not built: it is a
+  mechanism the suite does not have, and it cuts a third of the work and not the cause below.
+
+  **The cases are quick on an idle runner and not on a stalled one, and the time is not in the
+  dry run.** On the Windows jobs of the idle runs the seven cases took 0.7 s to 1.9 s each
+  (`main`'s runs 48718869146 and 48716120081, PR #1032's 48721095866, #1033's 48721538373), and
+  a dry run was no slower than the upgrade it answers for: both spawn `init`, `config`,
+  `fetch` and `rev-parse`, and only the real one adds an `archive`. A dry run takes no lock,
+  and its scratch directory is removed by the same `rmSync` with `maxRetries: 5` that the real
+  path uses, which would throw after about two seconds and not pass slowly. On two jobs of
+  #1030's run 48716231642 every case took 1.4 s to 4.2 s together. And on #1035's run
+  48722655021 (node 24, job 149772952694) the four cases before the dry runs took 1.4 s to
+  1.7 s, the two dry runs 9.9 s and 10.0 s -- the second was stopped by vitest's limit, so its
+  real length is not known -- and the case after them, which is no dry run, 4.8 s, though it
+  ran beside the work the timed-out one left behind. In that same stretch, no test file
+  finished for fifteen seconds, and the two file-system-heavy ones running beside the git cases
+  took `install.test.ts` 14.9 s and `components/path.test.ts` 19.0 s, against 0.8 s to
+  3.7 s and 1.6 s to 4.4 s on the idle jobs. The CLI's builds were not the cause, which an
+  earlier version of this entry said: `build-command.test.ts` and `new-tui.test.ts` had finished
+  six minutes before. It is a stall of the runner's file system or process creation, of about
+  fifteen seconds, and what a case spawns cannot show it and no product code is making it
+  worse. The `describe` is given `GIT_CASE`, 30 s, which is three times the limit the worst
+  case hit and sixteen or more times an idle case. A case that is slow on an idle runner is a
+  defect and this does not hide it: 30 s is a bound for a stalled one. `git.test.ts` has the
+  same exposure and kept vitest's 10 s; its slowest case was 7.1 s in SIG-1083's own
+  measurement and 5.1 s on an idle job, so the next stall that lands on it fails the same way.
+  A case added later that only reads should read a repository made in a `beforeAll`, and that
+  hook is given the bound itself, `beforeAll(() => { ... }, GIT_CASE)`, the way `git.test.ts`
+  gives its shared repositories `SETUP_TIMEOUT`: a `describe`'s `timeout` reaches its cases and
+  not its hooks, which run under vitest's `hookTimeout` of 10 s, so a repository built in a hook
+  would meet the same stall with a third of the room. Checked by a hook that outlives a small
+  `hookTimeout` inside a `describe` given 5 s: it times out at the hook's limit either way.
+
 ### The download kernel, shared with `sigil package`
 
 `download.ts` is what `packages/cli/src/build/runtimes.ts` and the installer both
