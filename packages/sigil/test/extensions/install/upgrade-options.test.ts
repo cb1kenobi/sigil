@@ -762,12 +762,12 @@ describe('extensions upgrade --dry-run, a GitHub record', () => {
 });
 
 /**
- * What a case that runs `git` is given, where vitest's 10 s is not enough on a loaded Windows
- * runner (SIG-1095). A case here is about fifteen spawns -- `repositoryIn()`'s five, an install's
- * and an upgrade's -- and took 1.0 s to 1.9 s on every Windows job of an idle run, 4.7 s on a
- * slow one, and 9.9 s and 10.0 s, the dry runs among them, on one whose whole suite took 587 s
- * beside the CLI's spawned builds. A dry run spawns no more than the upgrade it answers for, so
- * the split was the moment in the run and not the command.
+ * What a case that runs `git` is given, where vitest's 10 s is not enough on a Windows runner
+ * that stalls (SIG-1095). A case here is about fifteen spawns -- `repositoryIn()`'s five, an
+ * install's and an upgrade's -- and took 0.7 s to 1.9 s on the Windows jobs of an idle run. On one
+ * job the two `--dry-run` cases took 9.9 s and 10.0 s, the second failing, while every other file
+ * touching the file system ran ten times slower beside them. A dry run spawns no more than the
+ * upgrade it answers for, so the time was the moment in the run and not the command.
  */
 const GIT_CASE = 30_000;
 
