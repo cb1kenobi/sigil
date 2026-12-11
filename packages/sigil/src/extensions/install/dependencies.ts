@@ -13,9 +13,10 @@ import { escapeControls } from '../../util/escape-controls.js';
 import { which } from '../../which.js';
 import { redactGitUrl, urlFragment } from './download.js';
 import { track } from './live.js';
+import { processIsGone } from './lock.js';
 import type { Manifest } from './package.js';
 import { registryFor } from './registry.js';
-import type { ChildProcess } from 'node:child_process';
+import type { ChildProcess, spawn as spawnProcess } from 'node:child_process';
 import type { Dirent } from 'node:fs';
 import {
   existsSync,
@@ -758,14 +759,16 @@ async function run(
         process.off('exit', exiting);
       };
 
-      const timedOut = (leftRunning: boolean): CLIError =>
+      /** `left` is why the stop is in doubt, and is shown with what the manager printed. */
+      const timedOut = (left?: string): CLIError =>
         failure(
-          `${manager.name} took longer than ${Math.max(1, Math.round(timeout / 1000))} seconds to ${doing} and was stopped${leftRunning ? ', but something it started did not end' : ''}.`,
-          printed
+          `${manager.name} took longer than ${Math.max(1, Math.round(timeout / 1000))} seconds to ${doing} and was stopped${left === undefined ? '' : ', but something it started did not end'}.`,
+          left === undefined ? printed : `${printed}\n${left}`
         );
       let stopped = false;
-      // `taskkill` did not end the tree, so what is said of the stop is less
-      let treeFailed = false;
+      // Windows: what `taskkill` came to, which is `undefined` once the tree is known to have
+      // ended and otherwise why it is not, and which `close` waits for before it says so
+      let tree: Promise<string | undefined> | undefined;
       // after this the group's number is no longer ours to signal: nothing waits on it, and
       // a number that is free can be somebody else's
       let gaveUp = false;
@@ -773,30 +776,12 @@ async function run(
       let giveUp: NodeJS.Timeout | undefined;
       const expire = (): void => {
         stopped = true;
-        // on Windows the tree is ended with `taskkill`, since there is no group: through a
-        // shell the child is `cmd.exe` and the manager is its child, which a kill of the
-        // first leaves running, and a manager that is a program of its own has children
-        // too. It is run by its full path, since a bare name is looked for in the working
-        // directory and `PATH`; and only then is the child itself killed, because taskkill
-        // finds the tree through it
+        // on Windows the tree is ended with `taskkill`, since there is no group (see
+        // `endTree()`); and only then is the child itself killed, because taskkill finds the
+        // tree through it
         if (process.platform === 'win32' && child.pid !== undefined) {
-          spawn(
-            join(
-              process.env.SystemRoot ?? process.env.SYSTEMROOT ?? 'C:\\Windows',
-              'System32',
-              'taskkill.exe'
-            ),
-            ['/pid', String(child.pid), '/T', '/F'],
-            { stdio: 'ignore', windowsHide: true }
-          )
-            .once('error', () => {
-              treeFailed = true;
-              child.kill();
-            })
-            .once('close', (code) => {
-              treeFailed ||= code !== 0;
-              child.kill();
-            });
+          tree = endTree(spawn, child.pid);
+          void tree.then(() => child.kill());
         } else {
           end('SIGTERM');
         }
@@ -812,7 +797,7 @@ async function run(
           child.stdout?.destroy();
           child.stderr?.destroy();
           release();
-          reject(timedOut(true));
+          reject(timedOut('its output was still open ten seconds after it was stopped'));
         }, 10_000);
         giveUp.unref();
       };
@@ -870,7 +855,6 @@ async function run(
       child.once('close', (code, signal) => {
         clearTimeout(timer);
         clearTimeout(escalate);
-        clearTimeout(giveUp);
         release();
 
         if (stopped) {
@@ -880,8 +864,15 @@ async function run(
             end('SIGKILL');
           }
 
-          reject(timedOut(treeFailed));
+          // the manager can close before `taskkill` has finished saying what it did, and
+          // what is said of the stop is its answer; `giveUp` stays for a `taskkill` that
+          // never answers
+          void Promise.resolve(tree).then((left) => {
+            clearTimeout(giveUp);
+            reject(timedOut(left));
+          });
         } else {
+          clearTimeout(giveUp);
           resolve({ code, signal });
         }
       });
@@ -896,6 +887,110 @@ async function run(
     `${manager.name} could not ${doing} (${ended.signal ? `stopped by ${ended.signal}` : `exit ${ended.code}`}).`,
     printed
   );
+}
+
+/** What `taskkill` printed is kept to this much, which is more than a tree of a few dozen says. */
+const TASKKILL_MAX = 16 * 1024;
+
+/** How long the processes `taskkill` named are given to be gone, after it has gone. */
+const TREE_GONE_WITHIN = 2000;
+
+/** The exit code observed for a process that was not running when `taskkill` came to it. */
+const TASKKILL_NOT_RUNNING = 128;
+
+/**
+ * Ends a manager's tree on Windows, where there is no process group, with `taskkill /T /F`.
+ *
+ * Through a shell the child is `cmd.exe` and the manager is its child, which a kill of the
+ * first leaves running, and a manager that is a program of its own has children too. It is
+ * run by its full path, since a bare name is looked for in the working directory and
+ * `PATH`, and the caller kills the child itself only afterwards, because taskkill finds
+ * the tree through it.
+ *
+ * **A non-zero exit is not by itself a tree that survived (SIG-1100).** Microsoft documents
+ * no exit code for `taskkill`. What is observed, in Buildbot's issue 6140 and again in
+ * Codex's plugin issue 423, is `128` for a process that was not running when it came to
+ * it, and with `/T` that is a child that ended while the tree was being walked: it
+ * printed `ERROR: The process with PID n (child process of PID m) could not be
+ * terminated. Reason: There is no running instance of the task.` for it, `SUCCESS` for
+ * the rest, and exited `128` over a tree that was gone. That is the case where the
+ * exit says more than the tree was, so it is the only one asked about: the exit is
+ * `128`, taskkill named a process other than the manager, and every number it named
+ * (they are not translated, and its sentences are) is no longer running. Anything else keeps
+ * the message, with the exit code and what it printed, so that the next one can be told
+ * apart. A process the walk never named is not looked for, which is the trust a zero exit
+ * already had.
+ *
+ * @param spawn - `child_process.spawn`, which `run()` has already loaded.
+ * @param pid - The manager's, or the shell's, process.
+ * @returns `undefined` when the tree ended, and otherwise what to say about it.
+ */
+function endTree(spawn: typeof spawnProcess, pid: number): Promise<string | undefined> {
+  return new Promise((done) => {
+    let said = '';
+    let settled = false;
+    const settle = (left: string | undefined): void => {
+      if (!settled) {
+        settled = true;
+        done(left);
+      }
+    };
+
+    try {
+      const killer = spawn(
+        join(
+          process.env.SystemRoot ?? process.env.SYSTEMROOT ?? 'C:\\Windows',
+          'System32',
+          'taskkill.exe'
+        ),
+        ['/pid', String(pid), '/T', '/F'],
+        { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }
+      );
+      const keep = (chunk: Buffer): void => {
+        said = (said + chunk.toString()).slice(0, TASKKILL_MAX);
+      };
+
+      killer.stdout?.on('data', keep);
+      killer.stderr?.on('data', keep);
+      killer.once('error', (error) => settle(`taskkill could not be run: ${error.message}`));
+      killer.once('close', (code, signal) => {
+        if (code === 0) {
+          settle(undefined);
+
+          return;
+        }
+
+        const named = [...new Set((said.match(/\b[1-9]\d{0,9}\b/gu) ?? []).map(Number))];
+        // it walked a tree, and there is something to say about every process it named
+        const walked = code === TASKKILL_NOT_RUNNING && named.some((number) => number !== pid);
+
+        void (walked ? stillRunning(named) : Promise.resolve<number[]>([])).then((left) => {
+          const out = said.trim();
+
+          settle(
+            walked && left.length === 0
+              ? undefined
+              : `taskkill /T /F exited ${code ?? signal}${left.length > 0 ? `, and ${left.join(', ')} still running` : ''}${out === '' ? '' : `: ${out}`}`
+          );
+        });
+      });
+    } catch (error) {
+      settle(`taskkill could not be run: ${(error as Error).message}`);
+    }
+  });
+}
+
+/** Which of these processes are still running, once they have had `TREE_GONE_WITHIN` to end. */
+async function stillRunning(pids: readonly number[]): Promise<number[]> {
+  const until = performance.now() + TREE_GONE_WITHIN;
+  let left = pids.filter((pid) => !processIsGone(pid));
+
+  while (left.length > 0 && performance.now() < until) {
+    await new Promise((done) => setTimeout(done, 50));
+    left = left.filter((pid) => !processIsGone(pid));
+  }
+
+  return left;
 }
 
 /**

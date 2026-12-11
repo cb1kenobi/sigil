@@ -2792,6 +2792,183 @@ describe('the real bun', () => {
   );
 });
 
+/**
+ * What `taskkill /T /F` printed, and its exit code, over a tree it ended or did not (SIG-1100).
+ *
+ * Windows ends the tree with `taskkill`, and two real runs said "something it started did not
+ * end" 0.8 s after the stop with, as far as the test could tell, every process in the tree gone:
+ * `taskkill` exits non-zero for a child that ended while it walked the tree. The real one cannot
+ * be run off Windows, so the process is told it is on it for the length of the stop and the
+ * `taskkill` it finds under `SystemRoot` is a program of this test's that ends what it says it
+ * ended, prints what it is told to print, and exits as it is told to. The manager is a real
+ * process in a real group, which is where it is when the platform really is what it says.
+ */
+describe.skipIf(process.platform === 'win32')('the stop of a tree on Windows', () => {
+  const real = Object.getOwnPropertyDescriptor(process, 'platform')!;
+
+  afterEach(() => {
+    Object.defineProperty(process, 'platform', real);
+  });
+
+  /** The `taskkill` stand-in: it ends what the mode says, and prints what the mode says. */
+  const TASKKILL = `
+const { readFileSync, writeFileSync } = require('node:fs');
+const { join } = require('node:path');
+const pids = process.env.STUB_PIDS;
+const read = (name) => Number(readFileSync(join(pids, name), 'utf8'));
+const manager = read('manager');
+const grandchild = read('grandchild');
+const nobody = 2000000000;
+const end = (pid) => { try { process.kill(pid, 'SIGKILL'); } catch {} };
+const say = (text) => process.stdout.write(text.replaceAll('{m}', manager).replaceAll('{g}', grandchild).replaceAll('{n}', nobody) + '\\n');
+const mode = process.env.TASKKILL_MODE;
+writeFileSync(join(pids, 'taskkill-argv'), process.argv.slice(2).join(' '));
+if (mode !== 'survivor') end(grandchild);
+end(manager);
+// the manager closes before this has said anything, as it can: the install waits for it
+Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400);
+if (mode === 'raced') {
+  say('SUCCESS: The process with PID {g} (child process of PID {m}) has been terminated.');
+  say('ERROR: The process with PID {n} (child process of PID {g}) could not be terminated.');
+  say('Reason: There is no running instance of the task.');
+  say('SUCCESS: The process with PID {m} (child process of PID 4) has been terminated.');
+  process.exit(128);
+}
+if (mode === 'localized') {
+  say('ERREUR : impossible d arreter le processus de PID {n} (processus enfant du PID {g}).');
+  say('Raison : aucune instance de la tache en cours.');
+  say('REUSSITE : le processus de PID {g} (processus enfant du PID {m}) a ete arrete.');
+  process.exit(128);
+}
+if (mode === 'survivor') {
+  say('SUCCESS: The process with PID {m} (child process of PID 4) has been terminated.');
+  say('ERROR: The process with PID {g} (child process of PID {m}) could not be terminated.');
+  say('Reason: Access is survivor.');
+  process.exit(128);
+}
+if (mode === 'other-code') {
+  say('SUCCESS: The process with PID {g} (child process of PID {m}) has been terminated.');
+  say('SUCCESS: The process with PID {m} (child process of PID 4) has been terminated.');
+  say('ERROR: something else went wrong.');
+  process.exit(1);
+}
+if (mode === 'root-only') {
+  say('ERROR: The process "{m}" not found.');
+  process.exit(128);
+}
+`;
+
+  /**
+   * Installs with a manager that holds a child and never finishes, and stops it at the timeout
+   * with the `taskkill` that `mode` names, or with none for `undefined`: a Windows that has no
+   * `taskkill` where it is looked for.
+   */
+  async function stopped(mode: string | undefined): Promise<{
+    argv: string | undefined;
+    error: Error;
+    grandchild: number;
+    leader: number;
+  }> {
+    const pids = join(box, 'pids');
+    const child = join(box, 'child.cjs');
+    const root = join(box, 'windows');
+    const script = join(box, 'taskkill.cjs');
+
+    mkdirSync(pids);
+    mkdirSync(join(root, 'System32'), { recursive: true });
+    writeFileSync(child, CHILD);
+    writeFileSync(script, TASKKILL);
+
+    if (mode !== undefined) {
+      writeExecutable(
+        join(root, 'System32', 'taskkill.exe'),
+        `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`
+      );
+    }
+
+    onPath(
+      manager('npm', {
+        STUB_CHILD: child,
+        STUB_PIDS: pids,
+        STUB_WAIT: join(box, 'never'),
+        SystemRoot: root,
+        TASKKILL_MODE: mode ?? '',
+      })
+    );
+    mkdirSync(join(box, 'slow'));
+    writeFileSync(join(box, 'slow', 'package.json'), '{}');
+
+    // the timeout is long enough for the manager and its child to have written their pids
+    const installing = installDependencies(
+      join(box, 'slow'),
+      { dependencies: { left: '1' } },
+      { timeout: 4000 }
+    ).then(
+      () => new Error('the install finished'),
+      (error: Error) => error
+    );
+    const grandchild = await pidOf(pids, 'grandchild', () => undefined);
+    const leader = await pidOf(pids, 'manager', () => undefined);
+
+    // from here until the stop it is Windows, and what the install does about it is read
+    Object.defineProperty(process, 'platform', { ...real, value: 'win32' });
+
+    const error = await installing;
+
+    Object.defineProperty(process, 'platform', real);
+
+    const at = join(pids, 'taskkill-argv');
+
+    return {
+      argv: existsSync(at) ? readFileSync(at, 'utf-8') : undefined,
+      error,
+      grandchild,
+      leader,
+    };
+  }
+
+  it.each(['raced', 'localized'])(
+    'should not say something did not end when taskkill exits 128 over a tree that is gone (%s)',
+    async (mode) => {
+      // a child that ended while the tree was walked is a `taskkill` that exits 128, and the
+      // tree is gone: that is what the two Windows runs were (SIG-1100)
+      const { argv, error, grandchild, leader } = await stopped(mode);
+
+      expect(argv, 'taskkill was never run').toBe(`/pid ${leader} /T /F`);
+      expect(error.message).toMatch(
+        /^npm took longer than 4 seconds to install the package's dependencies and was stopped\.(?!.*did not end)/s
+      );
+      await expectGone(leader, 'the manager');
+      await expectGone(grandchild, "the manager's child");
+    },
+    60_000
+  );
+
+  it.each([
+    [
+      'a process taskkill named that is still running',
+      'survivor',
+      (grandchild: number) => `${grandchild} still running`,
+    ],
+    ['an exit that is not 128', 'other-code', () => 'taskkill /T /F exited 1'],
+    ['a tree that names nothing but the manager', 'root-only', () => 'taskkill /T /F exited 128'],
+    ['a taskkill that cannot be started', undefined, () => 'taskkill could not be run'],
+  ])(
+    'should say something did not end, with what taskkill said, for %s',
+    async (_kind, mode, shown) => {
+      const { argv, error, grandchild } = await stopped(mode);
+
+      expect(argv === undefined, `taskkill ran: ${argv}`).toBe(mode === undefined);
+      expect(error.message).toMatch(
+        /^npm took longer than 4 seconds to install the package's dependencies and was stopped, but something it started did not end\./
+      );
+      expect(error.message).toContain(shown(grandchild));
+      expect(error.message).toMatch(/Nothing was installed\.$/);
+    },
+    60_000
+  );
+});
+
 describe('a package manager started the way the installer starts one', () => {
   // Bun's `terminal` is the pty, because nothing in node opens one (see `bun-pty.ts`)
   const { available, bun, skip } = bunPty(whichSync('bun'));

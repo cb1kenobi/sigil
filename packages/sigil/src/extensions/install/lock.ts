@@ -216,8 +216,19 @@ function holderIsGone(token: string): boolean {
     return false;
   }
 
+  return processIsGone(Number(match[1]));
+}
+
+/**
+ * Whether there is known to be no process with this number, which `process.kill(pid, 0)` asks
+ * without sending anything: `ESRCH` is none, and anything else (`EPERM` is somebody else's
+ * process, and Windows says `EACCES` for one it will not open) is one that may be there.
+ * A number that has been given out again is somebody else's and reads as there, which errs
+ * toward the process still running.
+ */
+export function processIsGone(pid: number): boolean {
   try {
-    process.kill(Number(match[1]), 0);
+    process.kill(pid, 0);
 
     return false;
   } catch (error) {
