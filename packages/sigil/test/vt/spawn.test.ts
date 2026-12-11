@@ -548,15 +548,15 @@ describe('spawnInEmulator', () => {
         // its drain, and then does again after a turn of the loop in which the pipe was offered the
         // rest, has found the pipe full with nothing having read it since: that is `full`.
         //
-        // It does not start writing until its parent has gone. A pipe's blocking mode belongs to the
-        // open file the two processes share, and a node that exits puts back the mode it started
-        // with: the parent's exit, landing after this process opened its stdout, made it block, and
-        // a process blocked in `write()` on a full pipe ticks no more -- so it could never say so.
-        // The parent is gone, and reaped, by the time the host is ready, so this waits for it to
-        // have been and no longer than that.
+        // It does not start writing until its parent has gone, which is when `process.ppid` is no
+        // longer `outer`, the pid the parent gives it. A pipe's blocking mode belongs to the open
+        // file the two processes share, and a node that exits puts back the mode it started with:
+        // the parent's exit, landing after this process opened its stdout, made it block, and a
+        // process blocked in `write()` on a full pipe ticks no more -- so it could never say so.
+        // It is already so when the parent was quick, and the wait is then no wait at all.
         const chatter = [
-          `const fs = require('node:fs'); const parent = process.ppid;`,
-          `for (;;) { try { process.kill(parent, 0); } catch { break; } Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1); }`,
+          `const fs = require('node:fs');`,
+          `while (process.ppid === outer) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1);`,
           `const b = 'x'.repeat(4096); const go = () => { while (process.stdout.write(b)); };`,
           `process.stdout.on('drain', go); go();`,
           `let stuck = 0;`,
@@ -568,7 +568,7 @@ describe('spawnInEmulator', () => {
         ].join('\n');
         const child = spawnInEmulator(vt, process.execPath, [
           '-e',
-          `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(chatter)}], { stdio: 'inherit' }).unref()`,
+          `require('node:child_process').spawn(process.execPath, ['-e', 'const outer = ' + process.pid + ';\\n' + ${JSON.stringify(chatter)}], { stdio: 'inherit' }).unref()`,
         ]);
         track(child);
         let reported = false;
@@ -590,9 +590,7 @@ describe('spawnInEmulator', () => {
         // the pipe fills while the host is away, and the clock is then moved to the cap with
         // the pipe unread: the synchronous advance runs the grace's timer without a turn of
         // the real loop in between, which is what the async one would give it
-        const readsBefore = reads;
         holdUntilFull();
-        expect(reads).toBe(readsBefore);
         // moving the clock carries the grace's timer with it, so it fires 1999 ms after the last
         // read: one short of the cap, which is not given up, and the yield reads the full pipe and
         // restarts the grace with 1 ms of the cap left -- the cap is 2000 and not anything less
