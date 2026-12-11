@@ -1237,6 +1237,22 @@ pre-commit hook and every local run.
   calls, `updates.test.ts`, `terminal/signals.test.ts`, and six cli files.
   Rewriting correct cleanup for consistency would be churn, and
   `pnpm test:leaks` is what holds the line from now on.
+- **A directory holding an executable a test ran is not removed by the test
+  (SIG-1086).** `update-check.test.ts` packaged a real binary into an `out`
+  directory and removed it with `rmSync()` the moment `spawnSync()` returned.
+  That call had no `maxRetries`, so it tried once, and on Windows a `.exe`
+  that has only just exited is still open to whatever scans it: `EBUSY` on the
+  file or `EPERM` on the directory, on about one run in several, and always on
+  a test that had passed. The cause was not a worker outliving the binary, which
+  was the first suspicion: a compiled binary checks in process
+  (`checkInProcess()`), so `spawnSync()` returning is every process there is.
+  The fix is to make those directories with `tempDir()` and say nothing more, so
+  they go in the file's `afterAll` with the retries `remove()` gives `rm`, long
+  after the scan, rather than to add a retry loop of the test's own. The cost is
+  the binaries (about 100 MB each) living until the file ends rather than their
+  own test, which is why `removeTempDir()` exists and was not used: it removes
+  at once, which is the moment that fails. Another test that runs a binary it
+  built should do the same.
 
 Two leaks were not a missing cleanup, and they are the ones worth remembering.
 
