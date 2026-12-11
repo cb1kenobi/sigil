@@ -560,7 +560,27 @@ interface rather than inventing one. They are written for the surface
   the cap with its pipe full, at 2000 ms and not at 1999 (the host is held first and the clock moved by a synchronous
   advance, so no turn of the real loop reads in between; a grandchild that was not
   scheduled meanwhile weakens that run and never fails it). Sabotaged: no yield, no cap check, a `DRAIN_MS` of 240
-  and of 260, and a `DRAIN_CAP_MS` of 300, 1999 and 2001, each fail one of them.
+  and of 260, and a `DRAIN_CAP_MS` of 300, 1999 and 2001, each fail one of them. So do a
+  `DRAIN_MS` of 1500 and a `DRAIN_CAP_MS` of 2,000,000, by the cap named below.
+
+  **A test of the host's report never waits a fixed real time for it** (SIG-1096). Both
+  tests above once paused a fixed 50 ms of real time for "the host has had time to react",
+  which is a guess about the machine and was wrong in both directions. A positive step --
+  the exit is reported -- polls in real time every 5 ms (`untilReported()`, on the
+  `setTimeout` taken before the clock is faked) up to `REPORT_WAIT_MS`, 8 s, and a host
+  that never reports fails by that cap, naming the step, rather than hanging the suite.
+  The grandchild outlives the cap (`CHATTER_MS`, 15 s; it was 3 s and rescued a host whose
+  grace was longer), so it is the host's own give-up that ends the wait and not the pipes
+  closing. A negative step -- the exit is not yet reported -- cannot be polled for, and a
+  pause that is too short passes for the wrong reason, so it waits for `afterHostYield()`:
+  two immediates queued behind the two the host's timer queued. The queue is first in,
+  first out, so once they have run the host's yield has too, and a give-up it had decided
+  on has resolved `exited`. That counts turns of the loop and not milliseconds, so it
+  cannot come out early on a slow runner. Sabotaged: a `DRAIN_MS` of 260 and of 1500 fail
+  the 250 ms test by its cap (`not reported 8000 ms after 250 ms of quiet`), a `DRAIN_MS`
+  of 240, a `DRAIN_CAP_MS` of 300 and 1999, and no yield fail a negative step
+  (`expected true to be false`), and a `DRAIN_CAP_MS` of 2001 and of 2,000,000 and no cap
+  check fail the cap test by its cap (`not reported 8000 ms after the cap`).
 
   **Two immediates, because Bun reads later than Node does.** Node's poll phase is
   between the timers and the first `setImmediate`, so one yield reaches the pipe. Bun
