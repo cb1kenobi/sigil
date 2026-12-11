@@ -325,8 +325,8 @@ export function useShell(): Shell {
     ready.set(line);
     return line;
   });
-  // and the app says it has finished loading, whichever way the read went: the failure is on
-  // screen by then, and what waits for the call (a recording) is not left waiting for a tree
+  // and the app says it has finished loading, whichever way the read went: the failure is in
+  // the transcript by then, and what waits for the call (a recording) is not left waiting for a tree
   // that is not coming
   void loading
     .catch((error) => addError(String(error instanceof Error ? error.message : error)))

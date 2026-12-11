@@ -344,7 +344,7 @@ export interface App {
    * Called again it does nothing, and it is never required: an app that does not
    * call it is not waiting on anything, and nothing in the framework reads it --
    * only a caller that asked `whenReady`. After the app has gone it does nothing
-   * either, since `whenReady` has already said `false`.
+   * either, since `whenReady` has already settled.
    */
   ready(): void;
   /** `true` until the app has finished going. `false` from the start for a refusal. */

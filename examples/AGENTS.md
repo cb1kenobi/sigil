@@ -2983,7 +2983,7 @@ with no VHS; the rest is recorded here.
   only has one first screen if it has landed before the first slice of virtual time. It used to be
   given a fixed `bootMs` of 250 real milliseconds, a bound and not a guarantee, and one run in about
   150 differed under load. The app calls `useApp().ready()` once its tree has loaded -- or has
-  failed to, which is on screen by then -- and the script's `waitsForReady` makes `start()` await
+  failed to, which is in the transcript by then -- and the script's `waitsForReady` makes `start()` await
   `app.whenReady` in real time **with the virtual clock held**, the rule `waitsFor()` follows, so
   no frame is drawn while the answer is on its way. `bootMs` is gone: `cloud-shell` was its only
   user. A script that says it waits for an app that ends first, or never calls `ready()` within 20

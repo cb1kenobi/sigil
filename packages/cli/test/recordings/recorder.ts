@@ -227,6 +227,11 @@ export class Recorder {
    * rather than waiting for ever.
    */
   async #ready(): Promise<void> {
+    if (this.#app === undefined) {
+      throw new Error(
+        `${this.title}: waitsForReady needs start(): an inline session has no App to ask`
+      );
+    }
     let timer: ReturnType<typeof realSetTimeout> | undefined;
     const late = new Promise<'late'>((resolve) => {
       timer = realSetTimeout(() => resolve('late'), READY_TIMEOUT_MS);
