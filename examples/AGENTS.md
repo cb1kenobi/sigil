@@ -2978,13 +2978,20 @@ with no VHS; the rest is recorded here.
   simulated assistant waits on `setTimeout`, so the virtual clock paces it and the real
   `pace` of 25 ms is kept. Checked on Node 22, 24 and 26.
 
-- **What a script cannot be asked, it is given real time for.** `cloud-shell` loads its command tree
-  with a dynamic `import()` whose answer lands in real time, and a recording only has one first
-  screen if it has landed before the first slice of virtual time. `bootMs` holds the virtual clock
-  for that many real milliseconds after the app starts. It is a bound and not a guarantee, which is
-  why `waitsFor()` is the answer wherever the app can be asked, and it is the one place a recording
-  could still differ under extreme load -- one run in about 150 differed in review and was not
-  reproduced.
+- **What a script cannot be asked, the app says when it has finished (SIG-847).** `cloud-shell`
+  loads its command tree with a dynamic `import()` whose answer lands in real time, and a recording
+  only has one first screen if it has landed before the first slice of virtual time. It used to be
+  given a fixed `bootMs` of 250 real milliseconds, a bound and not a guarantee, and one run in about
+  150 differed under load. The app calls `useApp().ready()` once its tree has loaded -- or has
+  failed to, which is on screen by then -- and the script's `waitsForReady` makes `start()` await
+  `app.whenReady` in real time **with the virtual clock held**, the rule `waitsFor()` follows, so
+  no frame is drawn while the answer is on its way. `bootMs` is gone: `cloud-shell` was its only
+  user. A script that says it waits for an app that ends first, or never calls `ready()` within 20
+  real seconds, fails with the screen rather than recording nothing or waiting for ever, which is
+  also what a `waitsFor()` that never settles does. The call is the app's own, so it is also the
+  hook for a test that has no screen to ask: `await app.whenReady`. Recorded in
+  `packages/sigil/src/renderer/AGENTS.md`; `an app that calls ready()` in
+  `packages/cli/test/recordings.test.ts` holds the recorder's half.
 
 - **Nothing in a recording depends on what the toolchain computes at record time (SIG-844, SIG-845).**
   Two things did, and both are fixed rather than listed. The file manager's preview says

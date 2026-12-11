@@ -202,6 +202,80 @@ describe('runApp()', () => {
     expect(await app.exited).toBe(0);
   });
 
+  describe('ready() and whenReady (SIG-847)', () => {
+    /** What `whenReady` is, without waiting for ever on one that is not coming. */
+    const settled = (app: App): Promise<boolean | 'pending'> =>
+      Promise.race([app.whenReady, tick(20).then(() => 'pending' as const)]);
+
+    it('should settle whenReady with true once ready() is called, and not before', async () => {
+      const { app } = start(() => text('x'));
+      expect(await settled(app)).toBe('pending');
+      app.ready();
+      expect(await settled(app)).toBe(true);
+    });
+
+    it('should settle whenReady when the component calls ready() through useApp()', async () => {
+      const { app } = start(() => {
+        useApp().ready();
+        return text('x');
+      });
+      expect(await settled(app)).toBe(true);
+    });
+
+    it('should do nothing the second time ready() is called, or after the app has gone', async () => {
+      const { app } = start(() => text('x'));
+      app.ready();
+      app.ready();
+      expect(await app.whenReady).toBe(true);
+      app.exit();
+      await app.exited;
+      app.ready();
+      expect(await app.whenReady).toBe(true);
+    });
+
+    it('should leave whenReady pending for an app that never calls ready() and never ends', async () => {
+      const { app } = start(() => text('x'));
+      expect(await settled(app)).toBe('pending');
+      expect(app.running).toBe(true);
+    });
+
+    it('should settle whenReady with false when the app exits before calling ready()', async () => {
+      const { app } = start(() => text('x'));
+      app.exit(0);
+      expect(await app.whenReady).toBe(false);
+      // and a late call cannot turn the answer into a yes
+      app.ready();
+      expect(await app.whenReady).toBe(false);
+    });
+
+    it('should settle whenReady with false when the quit key ends the app first', async () => {
+      const { app, term } = start(() => text('x'));
+      await term.press(ctrl('c'));
+      expect(await app.whenReady).toBe(false);
+    });
+
+    it('should settle whenReady with false when the component body throws', async () => {
+      const term = createTestTerminal({ columns: 30, rows: 6 });
+      let held: App | undefined;
+      expect(() =>
+        runApp(
+          () => {
+            held = useApp();
+            throw new Error('body broke');
+          },
+          { detect: false, terminal: term.terminal }
+        )
+      ).toThrow('body broke');
+      expect(await settled(held as App)).toBe(false);
+    });
+
+    it('should settle whenReady with false at once for an app that refused to start', async () => {
+      const term = createTestTerminal({ columns: 30, rows: 6, isTTY: false });
+      const app = runApp(() => text('x'), { terminal: term.terminal });
+      expect(await settled(app)).toBe(false);
+    });
+  });
+
   it('should touch neither process.exitCode nor process.exit()', async () => {
     const quit = vi.spyOn(process, 'exit').mockImplementation(() => undefined as never);
     try {

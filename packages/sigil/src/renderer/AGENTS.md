@@ -1814,6 +1814,32 @@ it.
   window as long as the terminal takes to answer, a few milliseconds -- is the same
   reply arriving late, and is left: the queries are already written,
   and nothing short of holding the teardown for the deadline would take them back.
+- **An app says it has finished loading with `ready()`, and `whenReady` is what a
+  caller waits on, because nothing outside an app can tell (SIG-847).** The
+  cloud-shell recording waited a fixed 250 real milliseconds for its command tree,
+  a bound, and one run in about 150 came out different under load. `App.ready()`
+  is the method and `App.whenReady` the promise, the shape `exit()` and `exited`
+  already have, on the one handle that `useApp()` and `runApp()` both give: a
+  second hook would be a second context for a field of the first, which is the
+  entry below's reason. **Opt-in, and the framework waits on nothing.** An app that
+  never calls it leaves `whenReady` pending while it runs -- a timer standing in
+  for the call would be `bootMs` again, a bound where the app can give a
+  guarantee -- so only a caller that asked `whenReady` is waiting, and one that
+  cannot be sure the app calls it races its own deadline, as the recorder does.
+  **It resolves a boolean and never rejects.** `true` for the call and `false` for
+  an app that went without making it, through every road `exited` settles by --
+  `exit()`, the quit key, stdin ending, a failed frame, a throw from the body and a
+  refusal to start -- because those all go through the one `settle()`, which says
+  `false` first, so a route added later cannot forget it. Resolved rather than
+  rejected for `exited`'s reason (what awaits it is a script, and an unhandled
+  rejection over a terminal just given back is the wrong default) and with a value
+  rather than `void` because the waiter needs to tell "loaded" from "gone": a
+  recorder that went on to record an app that exited before loading would write a
+  file of nothing. A promise settles once, so the second call and a call after the
+  app has gone are no-ops by construction and a `ready()` that arrives after the
+  `false` cannot turn it into a `true`; one that lands between `exit()` and the
+  microtask that tears down is a `true`, the app having said it before it was gone.
+  Covered by `ready() and whenReady` in `test/renderer/app.test.ts`.
 - **One hook, `useApp()`, and it throws outside an app.** `useInput()` would be a
   second context for a field of the first. Throwing rather than answering
   `undefined` is because a hook every caller has to guard is a hook nobody guards;

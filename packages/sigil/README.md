@@ -9182,9 +9182,31 @@ process.exitCode = await runApp(App, { sheets: ['.title { font-weight: bold }'] 
 | `onError`                      | one line      | Where a failure goes; by default one line on stderr, after the screen is back                                                                        |
 | `terminal`, `stdin`, `backend` | the process's | Injected for a test or an unusual destination                                                                                                        |
 
-`runApp()` returns an `App`: `exit(code = 0)` (an integer, or it throws), `exited`, `input`, `view` (the
-`Renderer`), `cascade`, `setTheme()`, `logs`, `terminal`, `interactive` and
-`running`.
+`runApp()` returns an `App`: `exit(code = 0)` (an integer, or it throws), `exited`, `ready()`,
+`whenReady`, `input`, `view` (the `Renderer`), `cascade`, `setTheme()`, `logs`, `terminal`,
+`interactive` and `running`.
+
+**`app.ready()` says the app has finished loading, and `whenReady` is what something
+else waits on.** An app that draws a first frame and reads a command tree, a config
+or a directory behind it knows when that is over and nothing outside it does. A
+component calls `useApp().ready()` when it has, and a caller that needs to know --
+a test, or a recorder that must not take its first slice of time before the answer has
+landed -- awaits `app.whenReady` in place of a timer:
+
+```js
+const app = runApp(Shell);
+if (await app.whenReady) {
+  // the tree has loaded
+}
+```
+
+It is opt-in, and nothing in the framework waits on it. An app that never calls
+`ready()` leaves `whenReady` pending for as long as it runs, so a caller that waits on
+an app that is not going to say should race it with its own deadline. A second call
+does nothing. `whenReady` resolves `true` for the call, and `false` for an app that
+went without making it -- `exit()`, a failure, a throw from the body, a refusal to
+start -- so that nothing waits for ever on an app that is not coming. It never
+rejects, as `exited` never does; how the app ended is `exited`'s to say.
 
 **`app.setTheme(theme)` swaps the theme under the running app.** It takes source
 text, a `Stylesheet` made by `parseTheme()`, or `undefined` for the framework's
