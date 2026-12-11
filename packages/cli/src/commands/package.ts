@@ -51,8 +51,10 @@ import {
   NODE_BUILD_SEA,
   outputName,
   parseTarget,
+  type InlinedPackage,
   type ResolvedTree,
   type Runtime,
+  RUNTIMES,
   type Target,
   canBuildSea,
   choices,
@@ -78,8 +80,10 @@ import {
   commandsFound,
   buildOutDir,
   escaped,
+  externalUnder,
   failure,
   inspect,
+  namePackages,
   reportDiagnostics,
   resolveOut,
   utilityRules,
@@ -339,6 +343,9 @@ const pkg: AnyCommand = command({
         readSchemaUpdateCheck(found.app.entry)
       );
       assertUpdateCheckDeclared(sigilConfig, verdict.declare);
+      // a question about the graph too, and refused here for the same reason: before
+      // the compile writes a binary that would fail on first use (SIG-1090)
+      assertInlinable(result.inlined, runtime);
       // the schema's checker serves the automatic check and a hand-called
       // `check()` reads `sigil.json` (SIG-609), and a checker named through a
       // call may not come back from it (SIG-593, SIG-676)
@@ -463,6 +470,42 @@ function assertSelfContained(external: readonly string[]): void {
 
   throw new CLIError(
     `Cannot package an app with external packages: ${named}.\n  An external is the app saying that package must be installed where it runs, and a single binary is the app saying nothing has to be installed -- so the binary could not work. On the node runtime it would be built and reported successfully and then fail on first use, because a single executable cannot resolve anything outside itself.\n  A package carrying a native binding cannot be inlined at all, so an app with one is a "sigil build" plus its node_modules rather than a binary.`
+  );
+}
+
+/**
+ * Refuses a binary whose runtime an inlined package says it cannot be inlined
+ * under (SIG-1090).
+ *
+ * `@ttylabs/pty` reaches node-pty through `createRequire()` under Node, and a
+ * single executable's `require` resolves builtins and nothing else -- so a
+ * `--runtime node` binary was written, reported, and failed on its first
+ * `spawn()`, the shape `assertSelfContained()` records. Under Bun the package
+ * uses Bun's own pty and loads nothing, which is why it names only `node` and
+ * why `--runtime bun` takes it inlined. No external can rescue it, since a binary
+ * refuses those too, so the way out is the other runtime or `sigil build`.
+ *
+ * @param inlined - What the bundle inlined.
+ * @param runtime - The runtime the binary embeds.
+ * @throws If an inlined package names it.
+ */
+function assertInlinable(inlined: readonly InlinedPackage[], runtime: Runtime): void {
+  const names = externalUnder(inlined, runtime);
+  if (!names.length) {
+    return;
+  }
+  const one = names.length === 1;
+  const others = RUNTIMES.filter(
+    (other) => other !== runtime && !inlined.some((pkg) => pkg.externalOn?.includes(other))
+  );
+  const name = runtime === 'node' ? 'Node' : 'Bun';
+
+  throw new CLIError(
+    `Cannot package ${namePackages(names)} into a ${runtime} binary: under ${name} ${one ? 'it loads' : 'they load'} a module at run time from where ${one ? 'it is' : 'they are'} installed, and a single executable cannot reach anything outside itself.\n  ${
+      others.length
+        ? `Package with ${others.map((other) => `--runtime ${other}`).join(' or ')}, or ship`
+        : 'Ship'
+    } what "sigil build" writes with ${names.map((pkg) => `--external ${escapeControls(pkg)}`).join(' ')} and its node_modules.`
   );
 }
 

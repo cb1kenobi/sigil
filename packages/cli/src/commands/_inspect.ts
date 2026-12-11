@@ -54,6 +54,8 @@ import {
   type Diagnostic,
   type DiscoveredApp,
   type ResolvedCommand,
+  type InlinedPackage,
+  type Runtime,
   type ShakenStyles,
   type TypeCheckResult,
 } from '../build/index.ts';
@@ -798,6 +800,78 @@ export function utilityRules(styles: ShakenStyles): string {
   // said only when there are some, so the phrase an app that names no variant
   // has always read is the phrase it still reads
   return styles.variants > 0 ? `${base}, plus ${styles.variants} variant rules` : base;
+}
+
+/**
+ * The inlined packages that say they cannot be inlined under a runtime (SIG-1090).
+ *
+ * Read off `"sigil": { "external" }` in each package's own manifest -- see
+ * `InlinedPackage.externalOn` -- rather than recognised by name, so that a package
+ * other than `@ttylabs/pty` that loads something from where it is installed can say
+ * the same thing, and rather than guessed from its code: a `createRequire()` of a
+ * literal name is also how a package reaches an optional dependency it can do
+ * without, and a warning about a correct build is the one thing this toolchain
+ * will not print.
+ *
+ * @param inlined - What the bundle inlined.
+ * @param runtime - The runtime the result runs on.
+ * @returns Their names, as their manifests spell them, in the bundle's order.
+ */
+export function externalUnder(inlined: readonly InlinedPackage[], runtime: Runtime): string[] {
+  return inlined.filter((pkg) => pkg.externalOn?.includes(runtime)).map((pkg) => pkg.name);
+}
+
+/**
+ * Names packages the way a sentence lists them: `a`, `a and b`, `a, b and c`,
+ * each escaped, because a package name is whatever its manifest says.
+ *
+ * @param names - The package names.
+ * @returns The list.
+ */
+export function namePackages(names: readonly string[]): string {
+  const shown = names.map((name) => escapeControls(name));
+  return shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}` : shown[0]!;
+}
+
+/**
+ * Says so when the build inlined a package that cannot work inlined under Node
+ * (SIG-1090).
+ *
+ * `@ttylabs/pty` reaches node-pty through `createRequire()` on its first spawn, so
+ * rolldown inlines the package and leaves node-pty to be resolved from wherever the
+ * bundle is. That works only by accident -- an npm install that hoisted node-pty
+ * next to the app -- and under pnpm, or from anywhere else, the app built cleanly and
+ * died the first time it was used. So the sentence says "unless", which is true of
+ * both, rather than "fails", which is true of one. Node, because that is what the executable `sigil build` writes
+ * names on its first line; the same bundle run by Bun is fine, which is why this is
+ * a warning rather than a refusal, and why `sigil package --runtime bun` takes it.
+ *
+ * A note like `warnEmptyShake()`'s, with no file or line, for its reason: the
+ * finding is about a package, not about a line the app wrote.
+ *
+ * @param inlined - What the bundle inlined.
+ */
+export function warnInlinedExternal(inlined: readonly InlinedPackage[]): void {
+  const names = externalUnder(inlined, 'node');
+  if (!names.length) {
+    return;
+  }
+  const one = names.length === 1;
+
+  writeNote(
+    [
+      {
+        class: 'cli-warning sigil-warn',
+        text: `${namePackages(names)} ${one ? 'is' : 'are'} inlined,`,
+      },
+      `and under Node ${one ? 'it loads' : 'they load'} a module at run time from where ${one ? 'it is' : 'they are'} installed, which no bundle carries:`,
+      `the built app fails the first time it reaches ${one ? 'it' : 'one of them'}, unless that module happens to resolve from where the bundle is.`,
+      `Keep ${one ? 'it' : 'them'} in dependencies and pass ${names
+        .map((name) => `--external ${escapeControls(name)}`)
+        .join(' ')}, or list ${one ? 'it' : 'them'} in "build.external" in sigil.json.`,
+    ],
+    process.stderr
+  );
 }
 
 /**

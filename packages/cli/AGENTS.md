@@ -3069,6 +3069,55 @@ makes it testable with a fixture directory and no bundler at all.
   to find out from a crash. An external is not an unresolved import and is not
   counted as one: one is a deliberate answer to "this cannot be inlined" and the
   other is the absence of an answer.
+- **A dependency can say it cannot be inlined under a runtime, and the build passes
+  that on (SIG-1090).** `@ttylabs/pty` reaches node-pty through
+  `createRequire(import.meta.url)` on its first spawn, which neither rolldown nor
+  `bun build` follows -- on purpose, so that a Bun binary carries no native module.
+  Under Node the cost was the shape the entry above refuses: `sigil build` inlined it
+  and reported success, and the first `spawn()` died with the generic crash line, and
+  `sigil package --runtime node` did the same with a 140 MB binary. Nothing
+  unresolved, so no gate saw it.
+
+  The package says so in its own manifest, `"sigil": { "external": ["node"] }`, beside
+  the `"sigil": { "extension" }` an app already writes. `packageOf()` reads it on the
+  walk that already reads each inlined module's manifest for its name, so it costs no
+  extra file, and it lands on `InlinedPackage.externalOn`. Two other answers were
+  refused. Recognising `@ttylabs/pty` by name is a rule about one package that the
+  next one has to be added to. Reading the code for a `createRequire()` of a literal
+  name looks general and is wrong both ways: it is also how a package reaches an
+  optional dependency it falls back without, so it warns about a correct build, which
+  this toolchain will not print -- and it cannot see that the call is unreachable under
+  Bun, which is the whole of why this package is fine there. A field a package sets is
+  exact, and only a package that knows it loads something from where it is installed
+  sets it. A value it cannot read -- a non-array, a runtime it does not know -- is read
+  as saying nothing, because a dependency's manifest is not the app's to fix.
+
+  What each command does with it follows from what runs the result. `sigil build`
+  **warns**, as a note naming `--external <pkg>`, because the bundle may be run by
+  Bun, where it works, and because an npm install that hoisted node-pty beside the app
+  resolves it by accident -- so the sentence says the app fails "unless that module
+  happens to resolve from where the bundle is", which is true of both. It warns for
+  `node` only, since that is what the executable's first line names.
+  `sigil package` **refuses** a runtime an inlined package names, in
+  `assertInlinable()`, because a single executable's `require` resolves builtins and
+  nothing else and so no install rescues it, and no `--external` can either, since a
+  binary refuses those. It refuses after the bundle, which is the first moment the
+  graph exists, and before the compile: `assertUpdateCheckDeclared()`'s place for the
+  same reason. That is after the runtime has been fetched, a cost paid once per
+  version and accepted rather than moving the bundle ahead of the fetch for one check.
+  The way out it names is `--runtime bun`, unless the package names Bun too.
+  `sigil check` says nothing, since it bundles nothing and an inlined package is a
+  fact about the graph.
+
+  Tested in `build-command.test.ts` and `package-command.test.ts` against the real
+  `@ttylabs/pty`, linked into `fixtures/pty-app` by `linkedFixture()`: the warning and
+  the `--external` build that then runs a child under a pty; the `--runtime node`
+  refusal, with the stub node proving the compile was never reached; and a
+  `--runtime bun` binary that runs the child from a directory with no
+  `node_modules` near it. Sabotaged: without the manifest field both of the first two
+  fail and the Bun one passes, and without the `assertInlinable()` call the stub node
+  runs.
+
 - **The bootstrap runs, and it is what proved the mechanism.** A toolchain built
   by `sigil build --external oxc-parser --external rolldown` checks an app,
   builds an app, and the app it built runs. Before the externals existed it

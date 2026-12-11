@@ -37,6 +37,7 @@ import {
   TemplateCompileError,
   templateDiagnostics,
 } from './compile-templates.ts';
+import { RUNTIMES, type Runtime } from './compile.ts';
 import {
   byLocation,
   DiagnosticError,
@@ -329,6 +330,20 @@ export interface InlinedPackage {
   readonly bytes: number;
   /** What the package calls itself. */
   readonly name: string;
+  /**
+   * The runtimes under which the package says it cannot be inlined, from
+   * `"sigil": { "external": [...] }` in its manifest (SIG-1090). Absent when it
+   * says nothing, which is every package but one that loads something at run time
+   * from where it is installed -- `@ttylabs/pty`, whose Node half reaches node-pty
+   * through `createRequire()`, which no bundler follows.
+   */
+  readonly externalOn?: readonly Runtime[];
+}
+
+/** What the nearest manifest above a module says, as `inlinedPackages()` asks it. */
+interface Owner {
+  readonly name: string;
+  readonly externalOn: readonly Runtime[];
 }
 
 /** What shaking the utility sheet came to. */
@@ -1493,7 +1508,8 @@ export function inlinedPackages(
   output: readonly { modules?: Record<string, { renderedLength?: number }>; type: string }[]
 ): InlinedPackage[] {
   const bytes = new Map<string, number>();
-  const owners = new Map<string, string | undefined>();
+  const declared = new Map<string, readonly Runtime[]>();
+  const owners = new Map<string, Owner | undefined>();
   const app = resolve(root);
   const inputs = new Set([entry].flat().map((file) => resolve(file)));
 
@@ -1528,16 +1544,22 @@ export function inlinedPackages(
         continue;
       }
 
-      const name = packageOf(dirname(file), owners);
-      if (name !== undefined) {
-        bytes.set(name, (bytes.get(name) ?? 0) + (rendered.renderedLength ?? 0));
+      const owner = packageOf(dirname(file), owners);
+      if (owner !== undefined) {
+        bytes.set(owner.name, (bytes.get(owner.name) ?? 0) + (rendered.renderedLength ?? 0));
+        if (owner.externalOn.length) {
+          declared.set(owner.name, owner.externalOn);
+        }
       }
     }
   }
 
   return (
     [...bytes]
-      .map(([name, size]) => ({ bytes: size, name }))
+      .map(([name, size]): InlinedPackage => {
+        const externalOn = declared.get(name);
+        return externalOn ? { bytes: size, externalOn, name } : { bytes: size, name };
+      })
       // the tie-break is by code unit rather than by `localeCompare`, which
       // reads the process locale: one bundle reports in one order everywhere
       .sort((one, other) => other.bytes - one.bytes || byCodeUnit(one.name, other.name))
@@ -1579,17 +1601,41 @@ export function isAppsOwn(file: string, app: string): boolean {
 }
 
 /**
- * What the nearest `package.json` above a directory calls itself.
+ * What a manifest's `"sigil": { "external" }` names: the runtimes it knows, in
+ * the order given, with anything else left out.
+ *
+ * A dependency's manifest is not the app's to fix, so a value this cannot read
+ * is read as saying nothing rather than failing the build over somebody else's
+ * package. A string where an array was meant is read as the one runtime.
+ *
+ * @param manifest - The parsed `package.json`.
+ * @returns The runtimes, possibly none.
+ */
+function externalOn(manifest: unknown): Runtime[] {
+  const sigil = (manifest as { sigil?: unknown }).sigil;
+  const value =
+    typeof sigil === 'object' && sigil !== null ? (sigil as { external?: unknown }).external : [];
+  const listed = typeof value === 'string' ? [value] : Array.isArray(value) ? value : [];
+  return [
+    ...new Set(
+      listed.filter((one): one is Runtime => (RUNTIMES as readonly unknown[]).includes(one))
+    ),
+  ];
+}
+
+/**
+ * What the nearest `package.json` above a directory calls itself, and the
+ * runtimes it says it cannot be inlined under.
  *
  * Cached per directory, and the cache holds the misses too -- a module outside
  * any package at all is a real answer, and re-walking to the filesystem root
  * for each of its siblings is the same walk over and over.
  *
  * @param from - The directory to start at.
- * @param cache - Directory to package name, filled as it goes.
- * @returns The package name, or `undefined` when nothing above names one.
+ * @param cache - Directory to package, filled as it goes.
+ * @returns The package, or `undefined` when nothing above names one.
  */
-function packageOf(from: string, cache: Map<string, string | undefined>): string | undefined {
+function packageOf(from: string, cache: Map<string, Owner | undefined>): Owner | undefined {
   const seen: string[] = [];
   let at = from;
 
@@ -1604,23 +1650,26 @@ function packageOf(from: string, cache: Map<string, string | undefined>): string
 
     seen.push(at);
 
-    let name: string | undefined;
+    let owner: Owner | undefined;
     try {
       const manifest: unknown = JSON.parse(readFileSync(join(at, 'package.json'), 'utf-8'));
       const declared = (manifest as { name?: unknown }).name;
       // a manifest with no name is a real thing -- a private folder marking
       // its module type -- and it does not name a package, so the walk goes
       // on rather than stopping at it
-      name = typeof declared === 'string' && declared ? declared : undefined;
+      owner =
+        typeof declared === 'string' && declared
+          ? { externalOn: externalOn(manifest), name: declared }
+          : undefined;
     } catch {
-      name = undefined;
+      owner = undefined;
     }
 
-    if (name !== undefined) {
+    if (owner !== undefined) {
       for (const dir of seen) {
-        cache.set(dir, name);
+        cache.set(dir, owner);
       }
-      return name;
+      return owner;
     }
 
     const up = dirname(at);

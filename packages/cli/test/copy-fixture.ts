@@ -4,7 +4,8 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /** `@ttylabs/sigil` in this workspace, which every linked fixture resolves to. */
-const SIGIL = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'sigil');
+/** The workspace's published packages, by the directory each lives in. */
+const PACKAGES = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 /**
  * Copies a fixture app to `to`, leaving out every `node_modules` inside it.
@@ -56,17 +57,28 @@ export function copyFixture(from: string, to: string): void {
  * because Windows creates one without privileges and it is the same thing to
  * node's resolver.
  *
+ * Another of the workspace's packages can be linked beside it, for an app whose
+ * subject is one: `@ttylabs/pty`, which the toolchain does not depend on, so the
+ * fixture in place resolves it from nowhere.
+ *
  * @param from - The fixture's directory.
  * @param prefix - What the temp directory's name starts with.
+ * @param packages - Which `@ttylabs` packages to link, by directory. `sigil` alone by default.
  * @returns The copy's root, removed when the test file finishes.
  */
-export function linkedFixture(from: string, prefix: string): string {
+export function linkedFixture(
+  from: string,
+  prefix: string,
+  packages: readonly string[] = ['sigil']
+): string {
   const app = tempDir(prefix);
   copyFixture(from, app);
 
   const scope = join(app, 'node_modules', '@ttylabs');
   mkdirSync(scope, { recursive: true });
-  symlinkSync(SIGIL, join(scope, 'sigil'), 'junction');
+  for (const pkg of packages) {
+    symlinkSync(join(PACKAGES, pkg), join(scope, pkg), 'junction');
+  }
 
   return app;
 }

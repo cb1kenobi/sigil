@@ -131,10 +131,12 @@ with `sigil build` keeps `@ttylabs/pty` in `dependencies` and external:
 
 in `sigil.json`, or `sigil build --external @ttylabs/pty`. Left inlined, the app
 builds, and the first `spawn()` fails because node-pty is not where the bundle
-looks for it.
+looks for it -- so `sigil build` warns when it inlines this package and names the
+`--external` to add. It knows to from `"sigil": { "external": ["node"] }` in this
+package's own `package.json`.
 
 `sigil package --runtime bun` is the way to a single binary: Bun's pty is part of
 the runtime, so nothing has to be installed and `@ttylabs/pty` stays inlined (not
 external, which `sigil package` refuses). A Node single executable cannot load a
-native module at all, so under `--runtime node` the first `spawn()` fails and says
-so.
+native module at all, so `sigil package --runtime node` refuses an app that inlines
+this package, before it compiles, and says to use `--runtime bun`.
