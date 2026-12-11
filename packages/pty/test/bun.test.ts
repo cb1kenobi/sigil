@@ -33,7 +33,7 @@ function measure(): Measured {
   }
   const run = spawnSync(bun, [fixture('bun-host.mjs'), process.execPath], {
     encoding: 'utf-8',
-    timeout: 30_000,
+    timeout: 60_000,
   });
   if (run.status !== 0) {
     throw new Error(`bun-host.mjs exited ${run.status}: ${run.stderr}${run.stdout}`);
@@ -75,11 +75,18 @@ describe.skipIf(skip)('spawn() under Bun', () => {
 
   it('should hand over everything the child wrote before saying it ended', () => {
     expect(m.flood.exit).toStrictEqual({ code: 3, signal: null });
-    expect(m.flood.atExit).toBe(300003);
+    // ConPTY redraws rather than passing bytes through, as spawn.test.ts says
+    if (m.windows) {
+      expect(m.flood.atExit).toBeGreaterThan(0);
+    } else {
+      expect(m.flood.atExit).toBe(300003);
+    }
   });
 
   it('should hang the child up with SIGHUP by default, and ignore what comes after', () => {
-    expect(m.kill).toStrictEqual({ code: null, signal: 'SIGHUP' });
+    // Windows has no signals, and Bun reports the end it gives a child there as SIGTERM,
+    // where node-pty reports the exit code ConPTY's close leaves
+    expect(m.kill).toStrictEqual({ code: null, signal: m.windows ? 'SIGTERM' : 'SIGHUP' });
     expect(m.afterExit).toBe('ignored');
   });
 

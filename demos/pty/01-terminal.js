@@ -127,8 +127,13 @@ if (live) {
   await show('Enter: the terminal handed the child the line');
 
   term.resize(40, 10);
-  await until('resized to 38x');
-  await show('the box narrowed, and the child heard about it');
+  if (process.platform === 'win32') {
+    // ConPTY tells a Node child about a resize only while it reads its input raw
+    await show('the box narrowed; on Windows a child reading lines is not told');
+  } else {
+    await until('resized to 38x');
+    await show('the box narrowed, and the child heard about it');
+  }
 
   await term.press('e', 'x', 'i', 't', KEYS.enter);
   await until('bye');

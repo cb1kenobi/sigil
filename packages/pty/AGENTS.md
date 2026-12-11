@@ -56,11 +56,17 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   there throws if given one, so `kill()` passes none, and the exit is
   `0xC000013A`, `STATUS_CONTROL_C_EXIT`. node-pty reports that signed
   (-1073741510), and it is turned unsigned, because a Windows exit code is a
-  `DWORD` and Node's own `ChildProcess` reports it that way.
+  `DWORD` and Node's own `ChildProcess` reports it that way. Bun on Windows reports
+  the same kill as `{ code: null, signal: 'SIGTERM' }` (measured on CI), which is
+  libuv's account of how it ended the child rather than a signal the child received.
+  The two are left as each runtime reports them rather than one being made to look
+  like the other, since neither knows the other's number.
 - **`exited` follows the output.** Measured on both runtimes with a child that
   writes 300,003 bytes and exits at once: every byte had been delivered when the
-  exit was reported, by node-pty and by Bun. node-pty on Windows waits a second
-  for ConPTY to drain before it reports, which is why `exited` is late there. Bun
+  exit was reported, by node-pty and by Bun. node-pty on Windows reports the exit
+  once ConPTY's output has been quiet for a second, which is why `exited` is late
+  there -- and every chunk restarts that second, so a caller that keeps resizing, which
+  makes ConPTY redraw, puts the exit off for as long as it keeps doing it. Bun
   leaves the terminal open after the child exits, so it is closed then, which is
   also what hangs up anything the child left running on it.
 - **A command that cannot start is refused before anything starts.** node-pty
@@ -172,4 +178,23 @@ is why its message names `--runtime bun`.
 - **ConPTY redraws.** On Windows a child's bytes are not passed through: ConPTY
   renders them to its own screen and writes that out, with cursor sequences of its
   own between lines. So the helpers strip escape sequences before reading a child's
-  reports, and the byte count of a flood is asserted exactly only off Windows.
+  reports, and the byte count of a flood is asserted exactly only off Windows, under
+  both runtimes.
+- **Bun gives a child a terminal on Windows.** Measured on CI: the report, the resize,
+  the bytes and the hang-up all pass there under Bun, so `bun.test.ts` runs on all
+  nine jobs and differs on Windows only where Node does, plus the kill above.
+- **The exit-window loops go at the pace of keys on Windows, and stop.** Flat out,
+  they wrote faster than anything reads ConPTY's input pipe once the child has gone,
+  and node-pty threw `EAGAIN` from that pipe's socket, which has no `error` listener
+  and so is an uncaught exception in the app; and resizing on every turn kept the
+  output from ever going quiet, so the exit they were waiting for never came. Both are
+  node-pty's on Windows and are left there: the first takes thousands of writes into a
+  pipe nobody reads, which keys do not do. The test that runs them is the last in its
+  file, so that a child one leaves behind cannot be blamed on another test.
+- **A Node child under ConPTY hears a resize only while it reads its input raw.**
+  `report.mjs`, in raw mode, hears one on Windows; the demo's child, reading lines,
+  does not, so the demo shows the narrowed box on Windows without waiting for the
+  child to say so. That is libuv's, which reads a resize out of the console input it
+  only reads that way in raw mode.
+- **A host fixture exits in its write's callback.** A pipe is written asynchronously
+  on Windows, so `process.exit()` straight after a write threw the pid away.

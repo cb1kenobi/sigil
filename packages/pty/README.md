@@ -90,10 +90,12 @@ no `PATH` is looked up on the parent's, and the path found is what is started. `
 ## Platforms
 
 - **macOS and Linux**, on x64 and arm64, under Node and under Bun.
-- **Windows 10 1809 or newer**, through ConPTY. `exited` resolves about a second
-  after the child has gone, because ConPTY's output is drained first. There are no
-  signals, so `kill()` ends the child and the exit code is `0xC000013A`. ConPTY
-  redraws what a child writes rather than passing its bytes through.
+- **Windows 10 1809 or newer**, through ConPTY, under Node and under Bun. `exited`
+  resolves about a second after the child has gone, because ConPTY's output is
+  drained first. There are no signals, so `kill()` ends the child: the exit is code
+  `0xC000013A` under Node and `{ code: null, signal: 'SIGTERM' }` under Bun, as each
+  runtime reports it. ConPTY redraws what a child writes rather than passing its bytes
+  through, and a Node child hears a resize only while it reads its input in raw mode.
 - **Not Alpine**, or any other musl system: node-pty has no build for one.
 
 ## Building and packaging an app that uses it

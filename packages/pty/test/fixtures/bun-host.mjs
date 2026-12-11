@@ -85,22 +85,24 @@ try {
 }
 
 // a write and a resize on every turn of the loop while a child exits, and a kill on every
-// other run, which Bun can answer with `Terminal is closed` before `exited` resolves
+// other run, which Bun can answer with `Terminal is closed` before `exited` resolves. On
+// Windows at the pace of keys and for a while, as spawn.test.ts says why
 result.exiting = [];
-for (let run = 0; run < 10; run++) {
+for (let run = 0; run < (windows ? 4 : 10); run++) {
   const pty = spawn(node, [fixture('flood.mjs'), '10']);
   let done = false;
   const exited = pty.exited.then(() => {
     done = true;
   });
+  const until = Date.now() + 1500;
   try {
-    while (!done) {
+    while (!done && Date.now() < until) {
       pty.write('x');
       pty.resize(81, 25);
       if (run % 2 === 1) {
         pty.kill();
       }
-      await new Promise((resolve) => setImmediate(resolve));
+      await new Promise((resolve) => (windows ? setTimeout(resolve, 20) : setImmediate(resolve)));
     }
   } catch (e) {
     result.exiting.push(String(e));

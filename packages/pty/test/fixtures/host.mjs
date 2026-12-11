@@ -11,7 +11,7 @@ let out = '';
 pty.onData((data) => {
   out += decoder.decode(data, { stream: true });
   if (out.includes('ready')) {
-    process.stdout.write(`${pty.pid}\n`);
-    process.exit(0);
+    // a pipe is written asynchronously on Windows, so the exit waits for the write
+    process.stdout.write(`${pty.pid}\n`, () => process.exit(0));
   }
 });

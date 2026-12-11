@@ -121,6 +121,10 @@ describe('writing an executable', () => {
       count: 1,
       why: 'the helper itself, in the comment that says what it replaces',
     },
+    'packages/pty/test/spawn.test.ts': {
+      count: 1,
+      why: 'a program on the parent PATH that a pty is asked to look up and refuses, never run',
+    },
     'packages/sigil/test/completion-install.test.ts': {
       count: 4,
       why:

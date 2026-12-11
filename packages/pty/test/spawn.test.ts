@@ -9,6 +9,8 @@ import { describe, expect, it, vi } from 'vitest';
 
 const windows = process.platform === 'win32';
 
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
 /** Whether a process is still running, asked the way that works on every platform. */
 function alive(pid: number): boolean {
   try {
@@ -227,34 +229,6 @@ describe('spawn() under Node', () => {
     }
   });
 
-  it('should not throw from a write, a resize or a kill while the child is exiting', async () => {
-    // a key or an emulator reply arriving as the child exits is the ordinary case: write and
-    // resize on every turn of the loop until the exit is reported. node-pty may print
-    // `Unhandled pty write error` from inside its own writer for one, which nothing outside
-    // it can catch, so its console is quietened here rather than asserted on
-    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
-    try {
-      for (let run = 0; run < 6; run++) {
-        const pty = spawn(process.execPath, [fixture('flood.mjs'), '10']);
-        let done = false;
-        const exited = pty.exited.then(() => {
-          done = true;
-        });
-        while (!done) {
-          pty.write('x');
-          pty.resize(81, 25);
-          if (run % 2 === 1) {
-            pty.kill();
-          }
-          await new Promise((resolve) => setImmediate(resolve));
-        }
-        await exited;
-      }
-    } finally {
-      quiet.mockRestore();
-    }
-  });
-
   it('should hold a size to what a terminal can be told', async () => {
     const pty = spawn(process.execPath, [fixture('wait.mjs')], { cols: 70000, rows: 1e9 });
 
@@ -315,7 +289,7 @@ describe('spawn() under Node', () => {
     const pid = Number(host.stdout.trim());
 
     expect(host.status, host.stderr).toBe(0);
-    expect(pid).toBeGreaterThan(0);
+    expect(pid, host.stdout).toBeGreaterThan(0);
     const deadline = Date.now() + 5000;
     while (alive(pid) && Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 50));
@@ -325,6 +299,42 @@ describe('spawn() under Node', () => {
       process.kill(pid);
     }
     expect(left).toBe(false);
+  });
+
+  // last, so that on Windows a child it leaves behind cannot be blamed on another test
+  it('should not throw from a write, a resize or a kill while the child is exiting', async () => {
+    // a key or an emulator reply arriving as the child exits is the ordinary case: write and
+    // resize on every turn of the loop until the exit is reported. node-pty may print
+    // `Unhandled pty write error` from inside its own writer for one, which nothing outside
+    // it can catch, so its console is quietened here rather than asserted on.
+    //
+    // On Windows node-pty reports an exit once the output has been quiet for a second, and a
+    // resize makes ConPTY redraw, so the loop stops after a while rather than at the exit it
+    // would otherwise put off for ever; and it goes at the pace of keys rather than flat out,
+    // because ConPTY's input pipe is not read once the child has gone and node-pty throws
+    // `EAGAIN` from it when it fills
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      for (let run = 0; run < (windows ? 2 : 6); run++) {
+        const pty = spawn(process.execPath, [fixture('flood.mjs'), '10']);
+        let done = false;
+        const exited = pty.exited.then(() => {
+          done = true;
+        });
+        const until = Date.now() + 1500;
+        while (!done && Date.now() < until) {
+          pty.write('x');
+          pty.resize(81, 25);
+          if (run % 2 === 1) {
+            pty.kill();
+          }
+          await (windows ? sleep(20) : new Promise((resolve) => setImmediate(resolve)));
+        }
+        await exited;
+      }
+    } finally {
+      quiet.mockRestore();
+    }
   });
 });
 
