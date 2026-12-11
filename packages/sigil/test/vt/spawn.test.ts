@@ -4,7 +4,7 @@ import { whichSync } from '../../src/which.js';
 import { bunPty } from '../bun-pty.js';
 import { stallScenario } from './stall-host.js';
 import { execFile, spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { type AddressInfo, createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -67,6 +67,9 @@ const CHATTER_MS = 15_000;
 
 /** The real time a host is given to report an exit once the clock is at the cap. */
 const REPORT_WAIT_MS = 8000;
+
+/** How long the cap test waits, with the host held, for the grandchild to be stopped on a full pipe. */
+const FULL_WAIT_MS = 5000;
 
 /** The real timer, taken before a test fakes the one the host reads its grace by. */
 const realTimeout = globalThis.setTimeout;
@@ -498,10 +501,13 @@ describe('spawnInEmulator', () => {
   // what a stalled loop left behind is not a way to wait past the cap. The grandchild writes
   // for as long as it lives, as fast as the pipe takes it and no faster, so it costs the
   // machine nothing while it waits; the host is held first so that the pipe is full when the
-  // grace ends, which is what a yield would find. A grandchild that was not scheduled
-  // across the hold leaves the pipe empty, and the host then gives up at that first yield, which
-  // fails the first negative step: rare, and not something a wait can cure. The emulator is a stub
-  // that counts what it was written, because what is being measured is the grace
+  // grace ends, which is what a yield would find. A pipe that is empty at that yield makes the
+  // host give up there, which fails the first negative step, so the hold is not a length of time:
+  // it ends when the grandchild has said it is stopped on a full pipe, a file it writes only
+  // once the host has been held and the pipe has refused it twice across a turn of its own loop.
+  // The wait is synchronous, so the host reads nothing in it and the full pipe is still full when
+  // the clock moves. The emulator is a stub that counts what it was written, because what is
+  // being measured is the grace
   it.skipIf(process.platform === 'win32')(
     'should report the exit at the cap although the pipes never go quiet',
     async () => {
@@ -517,17 +523,52 @@ describe('spawnInEmulator', () => {
       const realSetTimeout = globalThis.setTimeout;
       const pause = (ms: number): Promise<void> =>
         new Promise((resolve) => realSetTimeout(resolve, ms));
-      const hold = (ms: number): void => {
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+      const dir = mkdtempSync(join(tmpdir(), 'sigil-vt-full-'));
+      const armed = join(dir, 'armed');
+      const full = join(dir, 'full');
+      // Holds the host's loop, with nothing awaited, until the grandchild says its pipe is full,
+      // or fails by the cap rather than hanging. Atomics.wait is a synchronous sleep, so no read
+      // can drain the pipe and no timer can run while this does.
+      const holdUntilFull = (): void => {
+        writeFileSync(armed, '');
+        const slot = new Int32Array(new SharedArrayBuffer(4));
+        const limit = performance.now() + FULL_WAIT_MS;
+        while (!existsSync(full)) {
+          if (performance.now() > limit) {
+            throw new Error(`the pipe was not full ${FULL_WAIT_MS} ms after the host was held`);
+          }
+          Atomics.wait(slot, 0, 0, 2);
+        }
       };
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
       try {
         // a lifetime, like the other grandchildren: once the cap gives up the pipes are still read,
         // so nothing slows it, and left alone it would write at full speed through every later test
-        const chatter = `const b = 'x'.repeat(4096); const go = () => { while (process.stdout.write(b)); }; process.stdout.on('drain', go); go(); setTimeout(() => process.exit(0), ${CHATTER_MS});`;
+        // Once the host has been held (`armed` exists), a tick that finds a write still waiting for
+        // its drain, and then does again after a turn of the loop in which the pipe was offered the
+        // rest, has found the pipe full with nothing having read it since: that is `full`.
+        //
+        // It does not start writing until its parent has gone, which is when `process.ppid` is no
+        // longer `outer`, the pid the parent gives it. A pipe's blocking mode belongs to the open
+        // file the two processes share, and a node that exits puts back the mode it started with:
+        // the parent's exit, landing after this process opened its stdout, made it block, and a
+        // process blocked in `write()` on a full pipe ticks no more -- so it could never say so.
+        // It is already so when the parent was quick, and the wait is then no wait at all.
+        const chatter = [
+          `const fs = require('node:fs');`,
+          `while (process.ppid === outer) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1);`,
+          `const b = 'x'.repeat(4096); const go = () => { while (process.stdout.write(b)); };`,
+          `process.stdout.on('drain', go); go();`,
+          `let stuck = 0;`,
+          `setInterval(() => {`,
+          `  stuck = fs.existsSync(${JSON.stringify(armed)}) && process.stdout.writableNeedDrain ? stuck + 1 : 0;`,
+          `  if (stuck === 2) fs.writeFileSync(${JSON.stringify(full)}, '');`,
+          `}, 5);`,
+          `setTimeout(() => process.exit(0), ${CHATTER_MS});`,
+        ].join('\n');
         const child = spawnInEmulator(vt, process.execPath, [
           '-e',
-          `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(chatter)}], { stdio: 'inherit' }).unref()`,
+          `require('node:child_process').spawn(process.execPath, ['-e', 'const outer = ' + process.pid + ';\\n' + ${JSON.stringify(chatter)}], { stdio: 'inherit' }).unref()`,
         ]);
         track(child);
         let reported = false;
@@ -549,7 +590,7 @@ describe('spawnInEmulator', () => {
         // the pipe fills while the host is away, and the clock is then moved to the cap with
         // the pipe unread: the synchronous advance runs the grace's timer without a turn of
         // the real loop in between, which is what the async one would give it
-        hold(200);
+        holdUntilFull();
         // moving the clock carries the grace's timer with it, so it fires 1999 ms after the last
         // read: one short of the cap, which is not given up, and the yield reads the full pipe and
         // restarts the grace with 1 ms of the cap left -- the cap is 2000 and not anything less
@@ -565,6 +606,7 @@ describe('spawnInEmulator', () => {
         expect(reported).toBe(true);
       } finally {
         vi.useRealTimers();
+        rmSync(dir, { recursive: true, force: true });
       }
     },
     20_000
