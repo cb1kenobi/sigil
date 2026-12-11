@@ -23,7 +23,15 @@ import { tempDir } from './temp.js';
 import { checkedChecker } from '@ttylabs/sigil/updates';
 import { whichSync } from '@ttylabs/sigil/which';
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -175,6 +183,119 @@ function runApp(bin: string): string {
   });
   return `${result.stdout}${result.stderr}`;
 }
+
+/**
+ * What a packaged binary is run with (SIG-1091): the environment of this process, with every
+ * place the binary could keep a cache pointed at a directory of its own.
+ *
+ * `XDG_CACHE_HOME` is what `cache()` reads first on every platform, which is where the
+ * automatic check keeps its file, and `UPDATE_CACHE_DIR` is what the fixture app hands to its
+ * own `check()`. A child process is out of the suite's reach -- its `fetch` guard cannot see
+ * inside one -- so what keeps a binary off the real cache is the environment it is given, and
+ * what keeps it off the network is a checker that names an unroutable address. Neither is
+ * the binary's to decide, which is the point of deciding both here.
+ *
+ * @param extra - Variables the case adds, which win.
+ * @returns The environment, and the directory the caches are in.
+ */
+function packagedEnv(extra: Record<string, string> = {}): {
+  cache: string;
+  env: NodeJS.ProcessEnv;
+} {
+  const cache = tempDir('sigil-upd-cache-');
+  return {
+    cache,
+    env: { ...process.env, UPDATE_CACHE_DIR: cache, XDG_CACHE_HOME: cache, ...extra },
+  };
+}
+
+/**
+ * Whether a `sigil.json` names a server a test must not ask: a checker that is not `none` and
+ * does not say, in its own URL, that it is a loopback address nothing listens on.
+ *
+ * `github` can never pass, because `sigil.json` has no `apiURL` -- a GitHub checker that
+ * is run is one that reaches api.github.com, which is how `wrapped-declared` and
+ * `confirmed-declared` came to.
+ */
+function asksARealServer(config: unknown): boolean {
+  const declared = (config as { updateCheck?: Record<string, unknown> } | undefined)?.updateCheck;
+  if (!declared || declared.type === 'none') {
+    return false;
+  }
+  return !/https:\/\/127\.0\.0\.1:/.test(JSON.stringify(declared));
+}
+
+/**
+ * Packages an app variant into a directory of its own with `sigil package`, and runs the
+ * binary unless the case is about what packaging said and not about what the binary does.
+ *
+ * The one place this file packages and runs a binary (SIG-1091), where each `describe` used
+ * to carry a `packaged()` of its own; `should run a packaged binary in one place only` holds
+ * it to that. `run: false` is for a case that reads only what `sigil package` wrote to
+ * stderr: running its binary proves nothing the case asserts, and costs one more just-exited
+ * executable on Windows (SIG-1086).
+ *
+ * The binary is run in `packagedEnv()`'s environment, and not at all against a `sigil.json`
+ * that names a real server: a child process is outside the suite's fetch guard, so this is
+ * the only place that can refuse.
+ */
+async function packageApp(
+  name: string,
+  config: unknown,
+  entry: string | undefined,
+  { env, run = true }: { env?: Record<string, string>; run?: boolean } = {}
+) {
+  if (run && asksARealServer(config)) {
+    throw new Error(`${name}: its sigil.json names a real server, so its binary must not be run`);
+  }
+  const root = variant(name, config, entry);
+  const out = tempDir('sigil-upd-pkg-');
+  const { code, err } = await sigil('package', root, '--runtime', 'bun', '--out', out);
+  const ran =
+    code || !run
+      ? undefined
+      : spawnSync(join(out, binaryName('fixture-updates', hostTarget())), [], {
+          encoding: 'utf-8',
+          env: packagedEnv(env).env,
+        });
+  return { code, err, ran };
+}
+
+// SIG-1091: a child process is outside the suite's fetch guard, so the only thing that keeps a
+// packaged binary off the real update cache is the environment it is run with, and the only
+// thing that keeps it off the network is the address its checker names. Two cases packaged an
+// app whose `sigil.json` declared a real GitHub checker, ran it with neither, and never read
+// what it printed: confirmed by hand, the run made its request to api.github.com (a 404, for
+// `acme/mycli`) from a test that asserts nothing about the answer. The cache stayed empty
+// because a hand-called `check()` with no `cacheDir` has no file, and the automatic check is
+// skipped without a terminal -- which is luck rather than a guarantee, so the environment is
+// given anyway
+describe('how a packaged binary is run', () => {
+  it('should point every cache a packaged run could use at a directory of its own', () => {
+    const { cache, env } = packagedEnv();
+    const pkg = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+    // `cache()` is what the automatic check asks, so it is asked here the way the binary would
+    const result = spawnSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        "import { cache } from '@ttylabs/sigil/paths'; process.stdout.write(cache('probe') ?? '')",
+      ],
+      { cwd: pkg, encoding: 'utf-8', env }
+    );
+    expect(result.stderr).toBe('');
+    expect(result.stdout).toBe(join(cache, 'probe'));
+    expect(env.UPDATE_CACHE_DIR).toBe(cache);
+  });
+
+  it('should run a packaged binary in one place only, which is where the environment is given', () => {
+    // every other `spawnSync()` here runs node, and the one that does not is `packageApp()`'s
+    const source = readFileSync(fileURLToPath(import.meta.url), 'utf-8');
+    const raw = source.match(/spawnSync\((?!\s*(?:process\.execPath|\)))/g) ?? [];
+    expect(raw, 'run a packaged binary through packageApp()').toHaveLength(1);
+  });
+});
 
 describe('a built app that checks for updates', () => {
   it('should reach its worker rather than a path that is not there', async () => {
@@ -823,22 +944,14 @@ describe('a packaged binary', () => {
   it.skipIf(!hasBun)(
     'should check in process rather than re-running itself',
     async () => {
-      const root = variant('pkg', {
-        updateCheck: { path: ['version'], type: 'custom', url: 'https://127.0.0.1:1/v.json' },
-      });
-      const out = tempDir('sigil-upd-pkg-');
-      const { code, err } = await sigil('package', root, '--runtime', 'bun', '--out', out);
+      const { code, err, ran } = await packageApp(
+        'pkg',
+        { updateCheck: { path: ['version'], type: 'custom', url: 'https://127.0.0.1:1/v.json' } },
+        undefined
+      );
       expect(code, err).toBeFalsy();
 
-      const binary = join(out, binaryName('fixture-updates', hostTarget()));
-      const result = spawnSync(binary, [], {
-        encoding: 'utf-8',
-        env: {
-          ...process.env,
-          UPDATE_CACHE_DIR: tempDir('sigil-upd-cache-'),
-        },
-      });
-      const text = `${result.stdout}${result.stderr}`;
+      const text = `${ran?.stdout}${ran?.stderr}`;
 
       // the check was attempted, here, and reached the declared address
       expect(text).toContain('127.0.0.1:1');
@@ -1688,7 +1801,7 @@ describe('a packaged binary that asks in its schema', () => {
   it.skipIf(!hasBun)(
     'should package with a checker given bare in the schema, and no sigil.json',
     async () => {
-      const root = variant(
+      const { code, err, ran } = await packageApp(
         'auto-bare',
         undefined,
         [
@@ -1696,24 +1809,21 @@ describe('a packaged binary that asks in its schema', () => {
           'export default {',
           "  name: 'fixture-bare',",
           "  version: '1.0.0',",
-          "  updateCheck: githubChecker({ repo: 'acme/mycli' }),",
+          // an address nothing listens on: the automatic check does not start without a
+          // terminal, but a binary that ever did start it must not be asking GitHub (SIG-1091)
+          "  updateCheck: githubChecker({ apiURL: 'https://127.0.0.1:1', repo: 'acme/mycli' }),",
           "  run() { process.stdout.write('ran\\n'); },",
           '};',
           '',
         ].join('\n')
       );
-      const out = tempDir('sigil-upd-pkg-');
-      const { code, err } = await sigil('package', root, '--runtime', 'bun', '--out', out);
       expect(code, err).toBeFalsy();
       // the documented path, which imports the builder and nothing else, gets no
       // warning (SIG-609)
       expect(err.replace(/\s+/g, ' ')).not.toContain('serves the automatic check only');
 
-      const result = spawnSync(join(out, binaryName('fixture-updates', hostTarget())), [], {
-        encoding: 'utf-8',
-      });
-      expect(result.stdout).toBe('ran\n');
-      expect(result.stderr).toBe('');
+      expect(ran?.stdout).toBe('ran\n');
+      expect(ran?.stderr).toBe('');
     },
     180000
   );
@@ -1729,7 +1839,7 @@ describe('a packaged binary that asks in its schema', () => {
         'export default {',
         "  name: 'fixture-wrapped',",
         "  version: '1.0.0',",
-        "  updateCheck: wrap?.({ checker: githubChecker({ repo: 'acme/mycli' }) }),",
+        "  updateCheck: wrap?.({ checker: githubChecker({ apiURL: 'https://127.0.0.1:1', repo: 'acme/mycli' }) }),",
         '  async run() {',
         "    const result = await check({ packageName: 'fixture-wrapped', packageVersion: '1.0.0', wait: true });",
         '    process.stdout.write(`${JSON.stringify(result)}\\n`);',
@@ -1740,19 +1850,10 @@ describe('a packaged binary that asks in its schema', () => {
 
     const flat = (text: string): string => text.replace(/\s+/g, ' ');
 
-    async function packaged(name: string, config?: unknown) {
-      const root = variant(name, config, entry());
-      const out = tempDir('sigil-upd-pkg-');
-      const { code, err } = await sigil('package', root, '--runtime', 'bun', '--out', out);
-      const binary = join(out, binaryName('fixture-updates', hostTarget()));
-      const ran = code
-        ? undefined
-        : spawnSync(binary, [], { encoding: 'utf-8', env: { ...process.env, WRAP: '' } });
-      return { code, err, ran };
-    }
-
     it('should warn that the check may be empty, and still package', async () => {
-      const { code, err, ran } = await packaged('wrapped-empty');
+      const { code, err, ran } = await packageApp('wrapped-empty', undefined, entry(), {
+        env: { WRAP: '' },
+      });
       expect(code, err).toBeFalsy();
       // `writeNote()` wraps to `COLUMNS`, which can break a phrase across a line
       expect(flat(err)).toContain('through a call');
@@ -1763,9 +1864,14 @@ describe('a packaged binary that asks in its schema', () => {
     }, 180000);
 
     it('should say nothing once sigil.json says where to look', async () => {
-      const { code, err } = await packaged('wrapped-declared', {
-        updateCheck: { repo: 'acme/mycli', type: 'github' },
-      });
+      // SIG-1091: not run. It reads what `sigil package` said and nothing the binary prints,
+      // and the declaration it bakes in is a real GitHub checker, which a run would ask
+      const { code, err } = await packageApp(
+        'wrapped-declared',
+        { updateCheck: { repo: 'acme/mycli', type: 'github' } },
+        entry(),
+        { run: false }
+      );
       expect(code, err).toBeFalsy();
       expect(flat(err)).not.toContain('through a call');
     }, 180000);
@@ -1811,7 +1917,7 @@ describe('a packaged binary that asks in its schema', () => {
       'export default {',
       "  name: 'fixture-confirmed',",
       "  version: '1.0.0',",
-      "  updateCheck: githubChecker({ repo: 'acme/mycli' }),",
+      "  updateCheck: githubChecker({ apiURL: 'https://127.0.0.1:1', repo: 'acme/mycli' }),",
       '  async run() {',
       "    const result = await check({ packageName: 'fixture-confirmed', packageVersion: '1.0.0', wait: true });",
       '    process.stdout.write(`${JSON.stringify(result)}\\n`);',
@@ -1822,17 +1928,8 @@ describe('a packaged binary that asks in its schema', () => {
 
     const flat = (text: string): string => text.replace(/\s+/g, ' ');
 
-    async function packaged(name: string, config?: unknown) {
-      const root = variant(name, config, entry);
-      const out = tempDir('sigil-upd-pkg-');
-      const { code, err } = await sigil('package', root, '--runtime', 'bun', '--out', out);
-      const binary = join(out, binaryName('fixture-updates', hostTarget()));
-      const ran = code ? undefined : spawnSync(binary, [], { encoding: 'utf-8' });
-      return { code, err, ran };
-    }
-
     it('should say why the check is empty, and still package', async () => {
-      const { code, err, ran } = await packaged('confirmed-empty');
+      const { code, err, ran } = await packageApp('confirmed-empty', undefined, entry);
       expect(code, err).toBeFalsy();
       expect(flat(err)).toContain('serves the automatic check only');
       expect(flat(err)).toContain('"updateCheck"');
@@ -1842,9 +1939,13 @@ describe('a packaged binary that asks in its schema', () => {
     }, 180000);
 
     it('should say nothing once sigil.json says where to look', async () => {
-      const { code, err } = await packaged('confirmed-declared', {
-        updateCheck: { repo: 'acme/mycli', type: 'github' },
-      });
+      // SIG-1091: not run, for the reason `wrapped-declared` is not
+      const { code, err } = await packageApp(
+        'confirmed-declared',
+        { updateCheck: { repo: 'acme/mycli', type: 'github' } },
+        entry,
+        { run: false }
+      );
       expect(code, err).toBeFalsy();
       expect(flat(err)).not.toContain('serves the automatic check only');
     }, 180000);
@@ -1883,23 +1984,20 @@ describe('a packaged binary that asks in its schema', () => {
   it.skipIf(!hasBun)(
     'should package once it says where to look, and run',
     async () => {
-      const root = variant(
+      // a declaration that names somewhere to look and nowhere that exists: any one does for
+      // what this asserts, and a `github` one would be run against api.github.com (SIG-1091)
+      const { code, err, ran } = await packageApp(
         'auto-declared',
-        { updateCheck: { repo: 'acme/mycli', type: 'github' } },
+        { updateCheck: { path: ['version'], type: 'custom', url: 'https://127.0.0.1:1/v.json' } },
         source
       );
-      const out = tempDir('sigil-upd-pkg-');
-      const { code, err } = await sigil('package', root, '--runtime', 'bun', '--out', out);
       expect(code, err).toBeFalsy();
 
-      const result = spawnSync(join(out, binaryName('fixture-updates', hostTarget())), [], {
-        encoding: 'utf-8',
-      });
       // stderr is not a terminal here, so the check never starts and the
       // command is unaffected -- which is the half of the contract a script
       // depends on
-      expect(result.stdout).toBe('ran\n');
-      expect(result.stderr).toBe('');
+      expect(ran?.stdout).toBe('ran\n');
+      expect(ran?.stderr).toBe('');
     },
     180000
   );
