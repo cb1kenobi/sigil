@@ -70,6 +70,7 @@ import {
 } from '../build/index.ts';
 import { CONFIG_FILE, readSigilConfig } from '../config.ts';
 import { isQuiet, reportLevel, writeNote, writeSummary } from '../report.ts';
+import { word } from '../shell.ts';
 import {
   appRuns,
   assertCleanable,
@@ -505,7 +506,7 @@ function assertInlinable(inlined: readonly InlinedPackage[], runtime: Runtime): 
       others.length
         ? `Package with ${others.map((other) => `--runtime ${other}`).join(' or ')}, or ship`
         : 'Ship'
-    } what "sigil build" writes with ${names.map((pkg) => `--external ${escapeControls(pkg)}`).join(' ')} and its node_modules.`
+    } what "sigil build" writes with ${names.map((pkg) => `--external ${escapeControls(word(pkg))}`).join(' ')} and its node_modules.`
   );
 }
 

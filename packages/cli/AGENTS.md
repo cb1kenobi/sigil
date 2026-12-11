@@ -3109,6 +3109,15 @@ makes it testable with a fixture directory and no bundler at all.
   `sigil check` says nothing, since it bundles nothing and an inlined package is a
   fact about the graph.
 
+  It sees what the inlined table sees and no more, and two gaps follow from that
+  rather than from anything here. A package whose modules sit inside the app root with
+  no `node_modules` between -- an app rooted at a monorepo's root, its dependency under
+  `packages/` -- is the app's own to `isAppsOwn()`, so it is in neither the table nor
+  the check. And the `--external` it suggests is the name the manifest gives, which is
+  not the specifier an app that installed the package under an npm alias imports it
+  by. The name is put through `word()` as well as `escapeControls()`, so a manifest
+  name npm would never publish still prints a command that pastes.
+
   Tested in `build-command.test.ts` and `package-command.test.ts` against the real
   `@ttylabs/pty`, linked into `fixtures/pty-app` by `linkedFixture()`: the warning and
   the `--external` build that then runs a child under a pty; the `--runtime node`

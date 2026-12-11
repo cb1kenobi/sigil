@@ -3,7 +3,6 @@ import { cpSync, mkdirSync, symlinkSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-/** `@ttylabs/sigil` in this workspace, which every linked fixture resolves to. */
 /** The workspace's published packages, by the directory each lives in. */
 const PACKAGES = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 

@@ -126,7 +126,7 @@ Under Node, node-pty is a native module, and no bundle can carry one. An app bui
 with `sigil build` keeps `@ttylabs/pty` in `dependencies` and external:
 
 ```json
-{ "external": ["@ttylabs/pty"] }
+{ "build": { "external": ["@ttylabs/pty"] } }
 ```
 
 in `sigil.json`, or `sigil build --external @ttylabs/pty`. Left inlined, the app

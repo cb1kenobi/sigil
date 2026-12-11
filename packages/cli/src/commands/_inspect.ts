@@ -61,6 +61,7 @@ import {
 } from '../build/index.ts';
 import { CONFIG_FILES, readSigilConfig, type SigilConfig } from '../config.ts';
 import { reportLevel, writeDiagnostics, writeNote, writeSummary } from '../report.ts';
+import { word } from '../shell.ts';
 import { table } from '@ttylabs/sigil/components/table';
 import type { TextRun } from '@ttylabs/sigil/element';
 import { CLIError, escapeControls, isSystemError } from '@ttylabs/sigil/error-handler';
@@ -867,7 +868,8 @@ export function warnInlinedExternal(inlined: readonly InlinedPackage[]): void {
       `and under Node ${one ? 'it loads' : 'they load'} a module at run time from where ${one ? 'it is' : 'they are'} installed, which no bundle carries:`,
       `the built app fails the first time it reaches ${one ? 'it' : 'one of them'}, unless that module happens to resolve from where the bundle is.`,
       `Keep ${one ? 'it' : 'them'} in dependencies and pass ${names
-        .map((name) => `--external ${escapeControls(name)}`)
+        // a manifest's name, as a word that pastes: npm forbids a space, a manifest does not
+        .map((name) => `--external ${escapeControls(word(name))}`)
         .join(' ')}, or list ${one ? 'it' : 'them'} in "build.external" in sigil.json.`,
     ],
     process.stderr
