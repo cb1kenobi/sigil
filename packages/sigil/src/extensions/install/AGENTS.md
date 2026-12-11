@@ -1030,27 +1030,36 @@ scripts it will not run are something a caller has to be told; they arrive as
   relative path, the arrangement `executable.ts` has and for the same reasons, and is a
   build and type-check input of `packages/cli` in its `turbo.json`.
 
-- **The upgrade tests make a repository per case, and there is nothing to share
+- **The upgrade tests make a repository per case, and no case can share a live one
   (SIG-1095).** Asked after SIG-1083 whether `upgrade.test.ts` and `upgrade-options.test.ts`
   could read one repository the way nine cases of `git.test.ts` do. `upgrade.test.ts` makes
   none: its "GitHub record" cases answer `api.github.com` from an in-process route table
   and hand the installer a `tgz()` archive, so there is no `git` spawn in the file, and it
   took 0.97 s to 1.26 s on the three Windows jobs of `main`'s run 48718869146. The only
-  real repository is the last `describe` of `upgrade-options.test.ts`, eight cases of which
-  seven run on Windows (the eighth is `CAN_DENY`). Every one but one **writes** to its
-  repository: a branch moved by `commit()`, a tag moved with `git tag --force`, a ref
-  deleted with `update-ref -d`. A repository shared by writers is the failure the rule
-  above names, so only "should be current under --dry-run when the branch has not moved"
-  could read a shared one, and one case sharing saves the five spawns of `repositoryIn()`
-  once and nothing else.
-  The file as a whole took 8.7 s, 10.7 s and 11.5 s on node 22, 24 and 26 on Windows, 43
-  tests of which the seven git cases are the only ones that spawn anything. A Windows
-  per-test time is not in a default log, so the figure for a case is not known; locally
-  each takes 0.17 s to 0.30 s of a 2.3 s run, and the slowest case in the file would need to
-  be thirty times that to reach vitest's 10 s, which is per test and which nothing here
-  approaches the way SIG-1069's five installs in one test did. So nothing changed. A case
-  added later that only reads should read a repository made in a `beforeAll`; with one such
-  case a second mechanism is more to read than it saves.
+  real repository is the last `describe` of `upgrade-options.test.ts`: eight cases, of
+  which seven run on Windows, the other being a `CAN_DENY` case. Every one but one **writes**
+  to its repository -- a branch moved by `commit()`, a tag moved with `git tag --force`, a
+  ref deleted with `update-ref -d` -- and a repository shared by writers is the failure the
+  rule above names. The one that only reads, "should be current under --dry-run when the
+  branch has not moved", is alone, so sharing for it would move its five `repositoryIn()`
+  spawns into a `beforeAll` and save nothing.
+
+  The numbers on that Windows run, node 22, 24 and 26: the seven git cases took 0.7 s to
+  1.3 s, 1.1 s to 1.5 s and 1.1 s to 1.8 s each, and the slowest of all was the tag case at
+  1.78 s on node 26. They are 7.7 s of the file's 8.7 s, 9.4 s of 10.7 s and 10.3 s of
+  11.5 s -- so the git cases are nearly all of the file -- and the other 33 cases that run
+  on Windows spawn nothing. vitest's 10 s is per test and the slowest case is about a
+  fifth of it. SIG-1069's test ran past it on a runner slower than a healthy one by more than
+  four times, so a runner that slow would put these cases at the limit: the margin is a
+  factor of five or more, and is not a claim that nothing could reach it. **A template was considered and not built:** make
+  the first commit once in a `beforeAll` and `cpSync()` it per case, so a writer keeps
+  its own repository without paying for the setup. A count of `git` spawns over the file
+  gave 127, of which 40 are `repositoryIn()`'s, so it is about a third of the git work and
+  on the order of 0.4 s a case on Windows, which is not measured and is before the cost of
+  the copy. That is a mechanism the rest of the suite does not have, for a margin of
+  five or more, so it stays unbuilt until a case is added that needs it or a Windows run
+  shows one past 5 s. A case added later that only reads should read a repository made in a
+  `beforeAll`.
 
 ### The download kernel, shared with `sigil package`
 
