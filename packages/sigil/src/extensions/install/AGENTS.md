@@ -1030,36 +1030,41 @@ scripts it will not run are something a caller has to be told; they arrive as
   relative path, the arrangement `executable.ts` has and for the same reasons, and is a
   build and type-check input of `packages/cli` in its `turbo.json`.
 
-- **The upgrade tests make a repository per case, and no case can share a live one
-  (SIG-1095).** Asked after SIG-1083 whether `upgrade.test.ts` and `upgrade-options.test.ts`
-  could read one repository the way nine cases of `git.test.ts` do. `upgrade.test.ts` makes
-  none: its "GitHub record" cases answer `api.github.com` from an in-process route table
-  and hand the installer a `tgz()` archive, so there is no `git` spawn in the file, and it
-  took 0.97 s to 1.26 s on the three Windows jobs of `main`'s run 48718869146. The only
-  real repository is the last `describe` of `upgrade-options.test.ts`: eight cases, of
-  which seven run on Windows, the other being a `CAN_DENY` case. Every one but one **writes**
-  to its repository -- a branch moved by `commit()`, a tag moved with `git tag --force`, a
-  ref deleted with `update-ref -d` -- and a repository shared by writers is the failure the
-  rule above names. The one that only reads, "should be current under --dry-run when the
-  branch has not moved", is alone, so sharing for it would move its five `repositoryIn()`
-  spawns into a `beforeAll` and save nothing.
+- **The upgrade tests make a repository per case, no case can share a live one, and the
+  git cases are given 30 s (SIG-1095).** Asked after SIG-1083 whether `upgrade.test.ts` and
+  `upgrade-options.test.ts` could read one repository the way nine cases of `git.test.ts` do.
+  `upgrade.test.ts` makes none: its "GitHub record" cases answer `api.github.com` from an
+  in-process route table and hand the installer a `tgz()` archive, so there is no `git` spawn in
+  the file, and it took 0.97 s to 1.26 s on the three Windows jobs of `main`'s run 48718869146.
+  The only real repository is the last `describe` of `upgrade-options.test.ts`: eight cases,
+  of which seven run on Windows, the other being a `CAN_DENY` case. Every one but one **writes**
+  to its repository -- a branch moved by `commit()`, a tag moved with `git tag --force`, a ref
+  deleted with `update-ref -d` -- and a repository shared by writers is the failure the rule above
+  names. The one that only reads, "should be current under --dry-run when the branch has not
+  moved", is alone, so sharing for it would move its five `repositoryIn()` spawns into a
+  `beforeAll` and save nothing. A template made once and `cpSync()`ed per case would take those
+  five off every case -- 40 of the file's 127 `git` spawns -- and was not built: it is a
+  mechanism the suite does not have, and it cuts a third of the work and not the cause below.
 
-  The numbers on that Windows run, node 22, 24 and 26: the seven git cases took 0.7 s to
-  1.3 s, 1.1 s to 1.5 s and 1.1 s to 1.8 s each, and the slowest of all was the tag case at
-  1.78 s on node 26. They are 7.7 s of the file's 8.7 s, 9.4 s of 10.7 s and 10.3 s of
-  11.5 s -- so the git cases are nearly all of the file -- and the other 33 cases that run
-  on Windows spawn nothing. vitest's 10 s is per test and the slowest case is about a
-  fifth of it. SIG-1069's test ran past it on a runner slower than a healthy one by more than
-  four times, so a runner that slow would put these cases at the limit: the margin is a
-  factor of five or more, and is not a claim that nothing could reach it. **A template was considered and not built:** make
-  the first commit once in a `beforeAll` and `cpSync()` it per case, so a writer keeps
-  its own repository without paying for the setup. A count of `git` spawns over the file
-  gave 127, of which 40 are `repositoryIn()`'s, so it is about a third of the git work and
-  on the order of 0.4 s a case on Windows, which is not measured and is before the cost of
-  the copy. That is a mechanism the rest of the suite does not have, for a margin of
-  five or more, so it stays unbuilt until a case is added that needs it or a Windows run
-  shows one past 5 s. A case added later that only reads should read a repository made in a
-  `beforeAll`.
+  **The cases are quick on an idle runner and not on a loaded one, and the time is not in the
+  dry run.** On the Windows jobs of every idle run the seven cases took 1.0 s to 1.9 s each
+  (`main`'s runs 48718869146 and 48716120081, #1086's 48721095866, #1033's 48721538373), and a
+  dry run was no slower than the upgrade it answers for: both spawn `init`, `config`, `fetch`
+  and `rev-parse`, and only the real one adds an `archive`. On two jobs of #1089's run
+  48716231642 they took 1.4 s to 4.2 s, every case slower together. And on #1035's run
+  48722655021 (node 24, job 149772952694) the four cases before the dry runs took 1.4 s to
+  1.7 s, the two dry runs 9.9 s and 10.0 s -- the second failed vitest's limit -- and "should
+  leave the installed version in place when the repository is gone", which is no dry run, 4.7 s.
+  That job's suite ran 587 s with `app.test.ts`, `new-tui.test.ts` and
+  `build-command.test.ts` spawning builds beside it at 60 s to 98 s a file, and
+  `upgrade-options.test.ts` took 32.8 s against 8.7 s to 11.5 s elsewhere. So the split was
+  where in the run a case happened to fall, which a spawn count cannot show and which no
+  product code is making worse. The `describe` is given `GIT_CASE`, 30 s, which is three times
+  the worst case seen and is not a margin of five over the idle one. A case that is slow on an
+  idle runner is a defect and this does not hide it: 30 s is a bound for a loaded one.
+  `git.test.ts` has the same exposure and kept vitest's 10 s; its slowest was 7.1 s in
+  SIG-1083's own measurement. A case added later that only reads should read a repository
+  made in a `beforeAll`.
 
 ### The download kernel, shared with `sigil package`
 

@@ -761,141 +761,157 @@ describe('extensions upgrade --dry-run, a GitHub record', () => {
   });
 });
 
-describe.skipIf(whichSync('git') === undefined)('extensions upgrade, a real git repository', () => {
-  /** A repository that commits a built extension, installed from its `git+file:` address. */
-  function repository(): { address: string; at: string; first: string } {
-    return repositoryIn(box, 'ext-repo', built('ext', '1.0.0'));
-  }
+/**
+ * What a case that runs `git` is given, where vitest's 10 s is not enough on a loaded Windows
+ * runner (SIG-1095). A case here is about fifteen spawns -- `repositoryIn()`'s five, an install's
+ * and an upgrade's -- and took 1.0 s to 1.9 s on every Windows job of an idle run, 4.7 s on a
+ * slow one, and 9.9 s and 10.0 s, the dry runs among them, on one whose whole suite took 587 s
+ * beside the CLI's spawned builds. A dry run spawns no more than the upgrade it answers for, so
+ * the split was the moment in the run and not the command.
+ */
+const GIT_CASE = 30_000;
 
-  const record = (): Record<string, any> => readRecords(dir)['ext']!;
+describe.skipIf(whichSync('git') === undefined)(
+  'extensions upgrade, a real git repository',
+  { timeout: GIT_CASE },
+  () => {
+    /** A repository that commits a built extension, installed from its `git+file:` address. */
+    function repository(): { address: string; at: string; first: string } {
+      return repositoryIn(box, 'ext-repo', built('ext', '1.0.0'));
+    }
 
-  it('should move to the commit a branch names now, and install its files', async () => {
-    const { address, at, first } = repository();
+    const record = (): Record<string, any> => readRecords(dir)['ext']!;
 
-    await installExtension(`${address}#main`, { dir });
-
-    expect(record().version).toBe(first);
-
-    const second = commit(at, built('ext', '2.0.0'), 'second');
-    const ran = await run('upgrade', 'ext');
-
-    expect(ran.out).toBe(`Upgraded ext ${first} -> ${second} (sigil) from ${address}#main\n`);
-    expect(ran.code).toBe(0);
-    expect(record().version).toBe(second);
-    expect(record().path).toBe(second);
-    expect(record().source).toEqual({ ref: 'main', type: 'git', url: address });
-    expect(
-      JSON.parse(readFileSync(join(dir, 'ext', second, 'package.json'), 'utf-8')).version
-    ).toBe('2.0.0');
-    // the old commit's directory is swept, and nothing of git is left beside it
-    expect(readdirSync(join(dir, 'ext')).sort()).toEqual([second, 'extension.json'].sort());
-  });
-
-  it('should move to the commit a tag names now', async () => {
-    const { address, at, first } = repository();
-
-    git(at, 'tag', 'v1');
-    await installExtension(`${address}#v1`, { dir });
-
-    expect(record().version).toBe(first);
-
-    const second = commit(at, built('ext', '1.0.1'), 'a fix');
-
-    git(at, 'tag', '--force', 'v1', second);
-
-    const ran = await run('upgrade', '--json');
-
-    expect(JSON.parse(ran.out)).toEqual([
-      { from: first, name: 'ext', status: 'upgraded', to: second },
-    ]);
-    expect(record().version).toBe(second);
-  });
-
-  it('should follow the default branch when no ref was typed', async () => {
-    const { address, at, first } = repository();
-
-    await installExtension(address, { dir });
-
-    const second = commit(at, built('ext', '2.0.0'), 'second');
-
-    await run('upgrade', 'ext');
-
-    expect(record().version).toBe(second);
-    expect(record().source).toEqual({ type: 'git', url: address });
-    expect(existsSync(join(dir, 'ext', first))).toBe(false);
-  });
-
-  it('should leave a record pinned to a commit as it is, where the branch has moved on', async () => {
-    const { address, at, first } = repository();
-
-    await installExtension(`${address}#${first}`, { dir });
-    commit(at, built('ext', '2.0.0'), 'second');
-
-    const before = snapshot();
-    const ran = await run('upgrade', '--json');
-
-    expect(JSON.parse(ran.out)).toEqual([
-      { from: first, name: 'ext', status: 'current', to: first },
-    ]);
-    expect(snapshot()).toEqual(before);
-  });
-
-  it('should say what a moved branch would do under --dry-run, and write nothing', async () => {
-    const { address, at, first } = repository();
-
-    await installExtension(`${address}#main`, { dir });
-
-    const second = commit(at, built('ext', '2.0.0'), 'second');
-    const before = snapshot();
-    const ran = await run('upgrade', '--dry-run', '--json');
-
-    expect(JSON.parse(ran.out)).toEqual([
-      { from: first, name: 'ext', status: 'would-upgrade', to: second },
-    ]);
-    expect(ran.code).toBe(0);
-    expect(snapshot()).toEqual(before);
-    expect(record().version).toBe(first);
-  });
-
-  it.skipIf(!CAN_DENY)(
-    'should say a store it cannot write to is, for a git dry run, and not name the scratch directory',
-    async () => {
-      const { address, at } = repository();
+    it('should move to the commit a branch names now, and install its files', async () => {
+      const { address, at, first } = repository();
 
       await installExtension(`${address}#main`, { dir });
+
+      expect(record().version).toBe(first);
+
+      const second = commit(at, built('ext', '2.0.0'), 'second');
+      const ran = await run('upgrade', 'ext');
+
+      expect(ran.out).toBe(`Upgraded ext ${first} -> ${second} (sigil) from ${address}#main\n`);
+      expect(ran.code).toBe(0);
+      expect(record().version).toBe(second);
+      expect(record().path).toBe(second);
+      expect(record().source).toEqual({ ref: 'main', type: 'git', url: address });
+      expect(
+        JSON.parse(readFileSync(join(dir, 'ext', second, 'package.json'), 'utf-8')).version
+      ).toBe('2.0.0');
+      // the old commit's directory is swept, and nothing of git is left beside it
+      expect(readdirSync(join(dir, 'ext')).sort()).toEqual([second, 'extension.json'].sort());
+    });
+
+    it('should move to the commit a tag names now', async () => {
+      const { address, at, first } = repository();
+
+      git(at, 'tag', 'v1');
+      await installExtension(`${address}#v1`, { dir });
+
+      expect(record().version).toBe(first);
+
+      const second = commit(at, built('ext', '1.0.1'), 'a fix');
+
+      git(at, 'tag', '--force', 'v1', second);
+
+      const ran = await run('upgrade', '--json');
+
+      expect(JSON.parse(ran.out)).toEqual([
+        { from: first, name: 'ext', status: 'upgraded', to: second },
+      ]);
+      expect(record().version).toBe(second);
+    });
+
+    it('should follow the default branch when no ref was typed', async () => {
+      const { address, at, first } = repository();
+
+      await installExtension(address, { dir });
+
+      const second = commit(at, built('ext', '2.0.0'), 'second');
+
+      await run('upgrade', 'ext');
+
+      expect(record().version).toBe(second);
+      expect(record().source).toEqual({ type: 'git', url: address });
+      expect(existsSync(join(dir, 'ext', first))).toBe(false);
+    });
+
+    it('should leave a record pinned to a commit as it is, where the branch has moved on', async () => {
+      const { address, at, first } = repository();
+
+      await installExtension(`${address}#${first}`, { dir });
       commit(at, built('ext', '2.0.0'), 'second');
 
-      const denied = await withoutWriting(dir, () => run('upgrade', '--dry-run', '--json', 'ext'));
-      const [result] = JSON.parse(denied.out) as { reason: string; status: string }[];
+      const before = snapshot();
+      const ran = await run('upgrade', '--json');
 
-      expect(result!.status).toBe('failed');
-      expect(result!.reason).toContain(`Cannot write to the extensions directory ${dir}`);
-      expect(result!.reason).not.toMatch(/\.partial|mkdtemp/);
-    }
-  );
+      expect(JSON.parse(ran.out)).toEqual([
+        { from: first, name: 'ext', status: 'current', to: first },
+      ]);
+      expect(snapshot()).toEqual(before);
+    });
 
-  it('should be current under --dry-run when the branch has not moved', async () => {
-    const { address, first } = repository();
+    it('should say what a moved branch would do under --dry-run, and write nothing', async () => {
+      const { address, at, first } = repository();
 
-    await installExtension(`${address}#main`, { dir });
+      await installExtension(`${address}#main`, { dir });
 
-    const ran = await run('upgrade', '--dry-run', 'ext');
+      const second = commit(at, built('ext', '2.0.0'), 'second');
+      const before = snapshot();
+      const ran = await run('upgrade', '--dry-run', '--json');
 
-    expect(ran.out).toBe(`ext is up to date (${first}).\n`);
-  });
+      expect(JSON.parse(ran.out)).toEqual([
+        { from: first, name: 'ext', status: 'would-upgrade', to: second },
+      ]);
+      expect(ran.code).toBe(0);
+      expect(snapshot()).toEqual(before);
+      expect(record().version).toBe(first);
+    });
 
-  it('should leave the installed version in place when the repository is gone', async () => {
-    const { address, at, first } = repository();
+    it.skipIf(!CAN_DENY)(
+      'should say a store it cannot write to is, for a git dry run, and not name the scratch directory',
+      async () => {
+        const { address, at } = repository();
 
-    await installExtension(`${address}#main`, { dir });
-    git(at, 'update-ref', '-d', 'refs/heads/main');
+        await installExtension(`${address}#main`, { dir });
+        commit(at, built('ext', '2.0.0'), 'second');
 
-    const before = snapshot();
-    const ran = await run('upgrade', 'ext');
+        const denied = await withoutWriting(dir, () =>
+          run('upgrade', '--dry-run', '--json', 'ext')
+        );
+        const [result] = JSON.parse(denied.out) as { reason: string; status: string }[];
 
-    expect(ran.err).toMatch(/^Could not upgrade ext: /);
-    expect(ran.code).toBe(1);
-    expect(snapshot()).toEqual(before);
-    expect(record().version).toBe(first);
-  });
-});
+        expect(result!.status).toBe('failed');
+        expect(result!.reason).toContain(`Cannot write to the extensions directory ${dir}`);
+        expect(result!.reason).not.toMatch(/\.partial|mkdtemp/);
+      }
+    );
+
+    it('should be current under --dry-run when the branch has not moved', async () => {
+      const { address, first } = repository();
+
+      await installExtension(`${address}#main`, { dir });
+
+      const ran = await run('upgrade', '--dry-run', 'ext');
+
+      expect(ran.out).toBe(`ext is up to date (${first}).\n`);
+    });
+
+    it('should leave the installed version in place when the repository is gone', async () => {
+      const { address, at, first } = repository();
+
+      await installExtension(`${address}#main`, { dir });
+      git(at, 'update-ref', '-d', 'refs/heads/main');
+
+      const before = snapshot();
+      const ran = await run('upgrade', 'ext');
+
+      expect(ran.err).toMatch(/^Could not upgrade ext: /);
+      expect(ran.code).toBe(1);
+      expect(snapshot()).toEqual(before);
+      expect(record().version).toBe(first);
+    });
+  }
+);
