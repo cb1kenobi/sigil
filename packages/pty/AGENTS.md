@@ -173,9 +173,9 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
 
 ### Building and packaging an app that uses it (SIG-336)
 
-The ticket asked whether the build should report this package. It does not, and the
-toolchain is unchanged here. Measured on an app scaffolded by `sigil new` whose
-command runs a shell line under `spawn()`:
+SIG-336 asked whether the build should report this package, and left the toolchain
+unchanged. Measured then, on an app scaffolded by `sigil new` whose command runs a
+shell line under `spawn()`:
 
 | How it was built                        | What happened                                                                   |
 | --------------------------------------- | ------------------------------------------------------------------------------- |
@@ -184,14 +184,24 @@ command runs a shell line under `spawn()`:
 | `sigil package --runtime bun`, inlined  | An 85 MB binary that ran the child under a pty, from outside the app            |
 | `sigil package --runtime node`, inlined | A 140 MB binary whose first `spawn()` failed, with the single-executable advice |
 
-The first row is the build-reported-success-and-the-binary-dies shape the root
-`AGENTS.md` refuses everywhere, and it stays open because closing it is a change to
-what `sigil build` promises every app, which belongs to a ticket of its own (SIG-1090)
-rather than to this one. What a reader can do about it is in the README, and the failure
-names the fix: under `DEBUG=sigil:error`, or from source, the message says
-`@ttylabs/pty` has to be installed and external. The fourth row cannot be fixed by
-the app at all, since a single executable's `require` reaches builtins only, which
-is why its message names `--runtime bun`.
+The first and fourth rows are the build-reported-success-and-the-binary-dies shape
+the root `AGENTS.md` refuses everywhere. SIG-336 left them open, because closing them
+changes what `sigil build` promises every app, and SIG-1090 closed them:
+
+- **The package says so itself.** `"sigil": { "external": ["node"] }` in this
+  manifest names the runtime under which it cannot be inlined. The toolchain reads it
+  off every inlined package's manifest, so it recognises no name and guesses nothing
+  from the code -- a `createRequire()` of a literal name is also how a package reaches
+  an optional dependency it can do without, and warning about that would be a false
+  alarm. Only `node`, because under Bun this package loads nothing.
+- **`sigil build` warns, naming `--external @ttylabs/pty`.** A warning rather than a
+  refusal, because the same bundle run by Bun works, and because an npm install that
+  hoisted node-pty beside the app happens to resolve it.
+- **`sigil package --runtime node` refuses**, after the bundle and before the compile,
+  and names `--runtime bun`. `--runtime bun` takes the package inlined, as before.
+
+What that answers in `packages/cli` is recorded there, under "A dependency can say it
+cannot be inlined under a runtime".
 
 ### The tests (SIG-336)
 

@@ -190,6 +190,12 @@ inlined at all, so such an app ships as `sigil build` output plus its
 `node_modules`. This is why the `sigil` CLI itself cannot be packaged: it
 depends on two native bindings.
 
+A dependency can say for itself that it cannot be inlined under one runtime, with
+`"sigil": { "external": ["node"] }` in its own `package.json`. `@ttylabs/pty`
+does: under Node it loads node-pty from where it is installed, and under Bun it
+needs nothing. `sigil package --runtime node` refuses an app that inlines such a
+package, before it compiles, and `--runtime bun` packages it as usual.
+
 ### Signing, and what is not done for you
 
 On macOS a binary has to be signed to run **at all** — an unsigned one is killed
@@ -355,7 +361,9 @@ to say so in the name; both at once is an error.
 package carrying a **native binding** — nothing inlines a `.node`, so its
 JavaScript would be bundled and then look for a binary that is no longer beside
 it. Anything listed has to be installed where the app runs, and the build says
-so when it finishes.
+so when it finishes. The build also warns when it inlines a package whose own
+manifest says `"sigil": { "external": ["node"] }`, such as `@ttylabs/pty`, and
+names the `--external` that fixes it.
 
 `name` is only needed when your `package.json` publishes more than one `bin`;
 otherwise the executable is named after the one it publishes.

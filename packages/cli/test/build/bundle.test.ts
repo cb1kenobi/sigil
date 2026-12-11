@@ -1403,6 +1403,39 @@ describe('the inlined packages', () => {
 
     expect(found.map(({ name }) => name)).toEqual(['big', 'B', 'a', 'a-b', 'a_b']);
   });
+
+  it('should carry the runtimes a package says it cannot be inlined under, and nothing it cannot read', () => {
+    // SIG-1090. `"sigil": { "external" }` in a dependency's own manifest, read by the
+    // walk that already reads each manifest for its name. A dependency is not the
+    // app's to fix, so a value that names no runtime says nothing rather than failing
+    const root = tempDir('sigil-inlined-external-');
+    const modules: Record<string, { renderedLength: number }> = {};
+
+    for (const [name, sigil] of [
+      ['listed', { external: ['node', 'deno', 5, 'node'] }],
+      ['spelled', { external: 'node' }],
+      ['both', { external: ['bun', 'node'] }],
+      ['plain', undefined],
+      ['nonsense', { external: { node: true } }],
+      ['scalar', 'node'],
+    ] as const) {
+      const dir = join(root, 'node_modules', name);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'package.json'), JSON.stringify({ name, sigil }));
+      modules[join(dir, 'index.js')] = { renderedLength: 1 };
+    }
+
+    const found = inlinedPackages(root, join(root, 'entry.js'), [{ modules, type: 'chunk' }]);
+    const by = Object.fromEntries(found.map((pkg) => [pkg.name, pkg]));
+
+    expect(by.listed).toStrictEqual({ bytes: 1, externalOn: ['node'], name: 'listed' });
+    expect(by.spelled?.externalOn).toStrictEqual(['node']);
+    expect(by.both?.externalOn).toStrictEqual(['bun', 'node']);
+    // absent rather than empty, so a package that says nothing is reported as before
+    for (const name of ['plain', 'nonsense', 'scalar']) {
+      expect(by[name]).toStrictEqual({ bytes: 1, name });
+    }
+  });
 });
 
 describe('the class evidence a bundle into a staging directory reads', () => {
