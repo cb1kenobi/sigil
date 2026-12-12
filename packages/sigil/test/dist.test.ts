@@ -1636,7 +1636,14 @@ describe('the shipped declarations', () => {
         stdio: 'pipe',
       });
     } catch (err) {
-      output = String((err as { stdout?: unknown }).stdout ?? err);
+      // the compiler reports on stdout, so anything on stderr or a bare non-zero exit
+      // is a `tsc` that never ran -- which an empty stdout alone would read as clean
+      const { stdout, stderr, status } = err as {
+        stdout?: string;
+        stderr?: string;
+        status?: number;
+      };
+      output = `exit ${status}\n${stdout ?? ''}${stderr ?? ''}`;
     }
 
     expect(output).toBe('');

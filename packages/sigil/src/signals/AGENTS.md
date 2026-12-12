@@ -920,6 +920,13 @@ the entry it belongs to.
   No ejected component's registry entry uses any of the three. Where these belong
   rather than on the `i18n` subpath is SIG-1115's.
 
+  **`Context<T>` is structural in the published types.** Its `id` is `@internal`
+  and stripped, so the declaration is `{ readonly defaultValue: T }` and an app can
+  hand a literal of that shape where a context is asked for; before, the required
+  `id` refused it. The signal classes stay nominal through `#private`. Accepted for
+  now rather than branding the type; a brand would be a change to what `createContext()`
+  returns.
+
 ### A resource: an async value, built on the graph and not in it
 
 `resource()` (`src/signals/resource.ts`) and the renderer's `createResource()`
