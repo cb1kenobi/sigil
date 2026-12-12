@@ -885,6 +885,22 @@ scripts it will not run are something a caller has to be told; they arrive as
   stderr is a pipe with `isTTY` set: the last write is the cursor shown again. It was
   sabotaged by taking `end()` out of the signal listener, and builds `dist/` first like
   its siblings.
+- **A host test reads what the host said once its stdio has closed, never on its exit
+  (SIG-1101).** `dependencies.test.ts` runs a host in a process of its own and reads its
+  stderr after it ends. `exit` is the process being gone and node documents its stdio as
+  possibly still open, so a last line written just before it can arrive after: the timeout
+  test failed once on Ubuntu with node 26 over an empty stderr, from a host that exits 3
+  only after writing `FAILED <message>`. `watchHost()` in that file is the one place that
+  listens, and it settles `ended` on `close`; both host spawners use it and a test does
+  not listen for `exit` of its own. Honest limit: the lost line was **not** reproduced on
+  demand. A host that writes its line and exits at once, read on `exit`, lost it in none of
+  1,500 runs on macOS, 300 of them under ten busy loops and with the parent blocked while the
+  child ran, and 80 concurrent runs of the two tests that read stderr after `ended` passed
+  80 of 80 both before and after, so the load proof shows no difference there. What is
+  pinned is the semantics: a host whose own child writes after the host is gone, which
+  `exit` loses every time, and the test fails when the helper is switched back to `exit`.
+  `close` waits for every holder of the pipe, which is safe here because the manager's stdio
+  is piped to the installer and not inherited from the host.
 - **`--allow-scripts` is the opt-in, and it is two installs, because the names have to come
   first (SIG-1045).** The planner's rule is that before anything runs, one line names the
   packages whose scripts will. Nothing is known about a package until it has been fetched,
