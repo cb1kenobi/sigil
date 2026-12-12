@@ -191,6 +191,8 @@ describe('an install whose scratch directory stays', () => {
       // the failure is the record's, in whatever words the platform has for a rename onto a directory
       expect(error).toBeInstanceOf(Error);
       expect((error as Error).message).not.toMatch(/EBUSY/);
+      // the version directory could not be removed, and is the next install's to sweep
+      expect(existsSync(join(dir, 'ext', '1.0.0'))).toBe(true);
     }
   );
 });

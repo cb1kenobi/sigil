@@ -2019,7 +2019,11 @@ asserted by reading the record and the mount's directory back.
     uninstall's removal of its mount already catch and say nothing, and the removal of a version
     directory after a record that could not be written was the same defect inside a `catch` -- it
     is now a swallowed removal, swept by the next install under the name, as the comment above it
-    already said. `scratch-removal.test.ts` replaces `node:fs`'s `rmSync` with one that refuses
+    already said. One more has the shape and was left: `withDependenciesOnly()` in `dependencies.ts`
+    puts `package.json` back, and removes what the second run was given, in a `finally`, so a
+    failure there can replace the manager's own error. It is a different mechanism -- files
+    inside the staging directory, which a failed install discards whole -- and is not reachable
+    from outside that file, so it is a follow-up and not part of this rule. `scratch-removal.test.ts` replaces `node:fs`'s `rmSync` with one that refuses
     `.partial-*`, since nothing else makes a removal fail the same way on every platform; it holds
     the git, tarball, dry-run and record cases, and passing only where Windows is not for the
     record one, whose forced failure is a rename onto a directory. It could not be run on
