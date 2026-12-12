@@ -1,14 +1,8 @@
+import { writeExecutable } from '../../sigil/test/executable.ts';
 import { tempDir } from './temp.ts';
 import { readWorkflow, runBlocks } from './workflow.ts';
 import { spawnSync } from 'node:child_process';
-import {
-  chmodSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -351,7 +345,10 @@ describe('the script, run as the workflow runs it', () => {
       const dir = tempDir('sigil-release-npm-');
       writeFileSync(join(dir, 'present.txt'), present.map((entry) => `${entry}\n`).join(''));
       const npm = join(dir, 'npm');
-      writeFileSync(
+      // through `writeExecutable()`, which never holds the stub open for writing in
+      // this process: Linux refuses to exec a file a forked sibling still has a
+      // writer on (SIG-482)
+      writeExecutable(
         npm,
         [
           '#!/bin/sh',
@@ -361,7 +358,6 @@ describe('the script, run as the workflow runs it', () => {
           '',
         ].join('\n')
       );
-      chmodSync(npm, 0o755);
       return spawnSync(process.execPath, [script], {
         encoding: 'utf8',
         env: {
