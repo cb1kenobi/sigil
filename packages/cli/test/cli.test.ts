@@ -469,24 +469,29 @@ describe('@ttylabs/cli', () => {
       expect(pkg.peerDependencies.typescript).toMatch(/^>=/);
     });
 
-    it('should declare the runtime as a peer in every opt-in package, and never as a dependency', () => {
+    it('should declare the runtime as a peer in every package that is built against it', () => {
       // a dependency publishes as an exact version, so an app on any other
       // release of `@ttylabs/sigil` gets a second copy nested under the package
       // (SIG-1104). `workspace:^` publishes as `^<version>` and the dev link
       // keeps the workspace resolving to this checkout
-      // every published package but the runtime and the toolchain
-      const optIn = manifests.filter(
-        ({ path }) =>
-          path.startsWith('packages/') &&
-          path !== 'packages/sigil/package.json' &&
-          path !== 'packages/cli/package.json'
+      // every published package but the runtime itself
+      const peered = manifests.filter(
+        ({ path }) => path.startsWith('packages/') && path !== 'packages/sigil/package.json'
       );
-      expect(optIn.map(({ path }) => path)).toHaveLength(5);
+      expect(peered.map(({ path }) => path)).toHaveLength(6);
 
-      for (const { json, path } of optIn) {
+      for (const { json, path } of peered) {
         expect(json.peerDependencies?.['@ttylabs/sigil'], `${path} peer`).toBe('workspace:^');
-        expect(json.devDependencies?.['@ttylabs/sigil'], `${path} dev link`).toBe('workspace:*');
-        expect(json.dependencies?.['@ttylabs/sigil'], `${path} dependency`).toBeUndefined();
+        // the toolchain is the one that keeps it as a dependency as well, because it
+        // runs a runtime of its own while the peer says what the *app's* must be, and
+        // `sigil build` checks the app's against it (SIG-1114). Everything else is
+        // handed one by the app
+        if (path === 'packages/cli/package.json') {
+          expect(json.dependencies?.['@ttylabs/sigil'], `${path} dependency`).toBe('workspace:*');
+        } else {
+          expect(json.devDependencies?.['@ttylabs/sigil'], `${path} dev link`).toBe('workspace:*');
+          expect(json.dependencies?.['@ttylabs/sigil'], `${path} dependency`).toBeUndefined();
+        }
       }
     });
 

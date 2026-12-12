@@ -28,6 +28,7 @@ import {
   checkCatalogs,
   checkMainSettings,
   checkRelativeExtensions,
+  checkRuntime,
   planExtensions,
   checkSchemaUpdateCheck,
   compileTemplates,
@@ -147,6 +148,11 @@ export function inspect(options: InspectOptions): Inspection {
   // runtime is not one this can read, and saying so is more use than reporting
   // that it has no `commands/` directory
   const app = discoverApp(resolve(options.cwd), { entry: options.entry });
+
+  // the code a build writes imports from the app's own runtime, so a runtime this
+  // toolchain was not written against is refused before anything is read or
+  // compiled -- the type check would only report its helpers as missing (SIG-1114)
+  checkRuntime(app);
 
   // the type check answers for the whole app rather than for the routes, so it
   // runs whatever the tree turns out to be
