@@ -2010,7 +2010,8 @@ asserted by reading the record and the mount's directory back.
     retry would only have made it rarer. **A removal that fails is swallowed, whether or not an
     error is in flight**: the directory is a `.partial-*` one, which `sweepPartials()` already
     removes once it is an hour old at the start of any install that unpacks something, so there is
-    no second sweep and no longer retry. **This reverses the ticket's own rule** that a removal
+    no second sweep and no longer retry (`fromTarball()`'s removal gained the five retries; it had
+    none). **This reverses the ticket's own rule** that a removal
     failure on success is still reported (without the path). The first version did that and the
     review's evidence went against it: a successful git install would then fail with a tidier
     `EBUSY` over a directory that is reclaimed anyway, which moves the Windows flake from the
@@ -2026,9 +2027,11 @@ asserted by reading the record and the mount's directory back.
     install discards whole -- and is not reachable from outside that file, so it is a follow-up and
     not part of this rule. `scratch-removal.test.ts` replaces `node:fs`'s `rmSync` with one that
     refuses `.partial-*`, since nothing else makes a removal fail the same way on every platform;
-    it holds the git, tarball, dry-run and record cases, each for the error kept and for the
-    success kept, and the record one is skipped on Windows, its forced failure being a rename onto
-    a directory. It could not be run on Windows by its author: that the real `EBUSY` is what
+    it holds the git, tarball, dry-run and record cases for the error kept and, all but the record,
+    for the success kept, and a control that a fetch with nothing refusing leaves nothing. That
+    control is why `git.test.ts`'s `left()` leaves `.partial-*` out: Windows would fail its
+    "nothing left" assertions on the very leftover this rule excuses. The record case is skipped
+    on Windows, its forced failure being a rename onto a directory. It could not be run on Windows by its author: that the real `EBUSY` is what
     Windows answers is the ticket's evidence, not this suite's.
   - **The URL decision, and the wording it moved.** Keeping the skip was the other answer, and
     it was refused: a URL record is the one kind a dry run could say nothing about, and an

@@ -104,6 +104,14 @@ describe.skipIf(whichSync('git') === undefined)(
       expect((error as Error).message).not.toContain('.partial-');
     });
 
+    it('should remove the scratch repository when nothing refuses', async () => {
+      const { address } = repositoryIn(box, 'plain', built('ext', '1.0.0'));
+
+      refuse.when = () => false;
+      await expect(fetchGit(sourceOf(address), dir, 1024 * 1024)).resolves.toHaveProperty('commit');
+      expect(leftovers()).toEqual([]);
+    });
+
     it('should succeed when the removal fails after a fetch that worked, and leave the directory', async () => {
       const { address } = repositoryIn(box, 'small', built('ext', '1.0.0'));
 
@@ -133,7 +141,7 @@ describe('an install whose scratch directory stays', () => {
     expect(leftovers()).toHaveLength(1);
   });
 
-  it('should succeed when the removal fails after an install that worked', async () => {
+  it('should succeed when the removal fails after an upgrade that found nothing newer', async () => {
     const file = pack('ext.tgz', sigilPkg('ext', '1.0.0'));
 
     // the same version again is nothing to upgrade to, and the scratch directory is all it made

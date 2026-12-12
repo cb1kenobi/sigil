@@ -532,7 +532,7 @@ async function fetchedGit(
     // what git prints can quote the repository it was run in, which is the scratch one
     throw hideScratch(hideScratch(error, repo, 'the repository'), scratch, 'the repository');
   } finally {
-    // a directory that will not go must not replace what is being thrown (SIG-1124)
+    // a directory that will not go never fails the fetch, and is the sweep's (SIG-1124)
     removeScratch(scratch);
   }
 }

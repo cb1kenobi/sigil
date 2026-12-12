@@ -718,7 +718,7 @@ async function fromTarball(
       };
     });
   } finally {
-    // a directory that will not go must not replace what is being thrown (SIG-1124)
+    // a directory that will not go never fails the install, and is the sweep's (SIG-1124)
     removeScratch(staging);
   }
 }

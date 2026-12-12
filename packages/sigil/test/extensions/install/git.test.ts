@@ -45,9 +45,16 @@ function record(mount: string): Record<string, unknown> {
   return readRecords(dir)[mount]!;
 }
 
-/** What an install left in the extensions directory, scratch directories included. */
+/**
+ * What an install left in the extensions directory, scratch directories **not** included.
+ *
+ * A scratch directory the platform would not let go of is left for `sweepPartials()` rather than
+ * failing the install (SIG-1124), and Windows answers `EBUSY` for one a git child has only just
+ * let go of -- so a test that asked for none would fail on the very thing the installer now
+ * excuses. That one is removed after a real fetch is held by `scratch-removal.test.ts`.
+ */
 function left(): string[] {
-  return existsSync(dir) ? readdirSync(dir) : [];
+  return (existsSync(dir) ? readdirSync(dir) : []).filter((name) => !name.startsWith('.partial-'));
 }
 
 const SHA = 'a'.repeat(40);
