@@ -691,12 +691,12 @@ async function resolveExec(spec: Spec, target: Target): Promise<string> {
  * @returns The executable.
  */
 async function fetchIfAbsent(runtime: Runtime, version: string, target: Target): Promise<string> {
-  return resolve(runtime, version, target, (which, discarded) => {
+  return resolve(runtime, version, target, (which, discarded, left) => {
     // said rather than left silent: fetching a runtime is tens of megabytes and
     // several seconds, and a build that appears to hang is worse than a slow one.
     // A copy that was removed first says so, because "not on this machine" is
     // untrue of it and the next question is where it went
-    writeNote([fetchNote(runtime, which, discarded)], process.stderr);
+    writeNote([fetchNote(runtime, which, discarded, undefined, left)], process.stderr);
   });
 }
 
@@ -816,8 +816,8 @@ async function resolveEmbeds(
   for (const target of cross) {
     embeds.set(
       label(target),
-      await bunTargetRuntime(version, target, (which, discarded) => {
-        writeNote([fetchNote('bun', which, discarded, target)], process.stderr);
+      await bunTargetRuntime(version, target, (which, discarded, left) => {
+        writeNote([fetchNote('bun', which, discarded, target, left)], process.stderr);
       })
     );
   }
