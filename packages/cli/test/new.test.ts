@@ -35,7 +35,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
  *
  * The templates are checked here; whether a scaffolded app actually installs,
  * runs, checks and builds is `demos`-shaped work that needs a network and a
- * package manager, so it is done by hand rather than in the suite. What *is*
+ * package manager, so it is done by hand rather than in the suite -- the one
+ * exception is each linter, which `new-linters.test.ts` installs and runs where
+ * the network is the point (SIG-1109). What *is*
  * checked is every claim the templates make that can be read without running
  * them -- and the two that bit during development, which were both silent.
  */
@@ -138,6 +140,63 @@ describe('the scaffold', () => {
     expect(files({ linter: 'oxlint' }).has('.oxlintrc.json')).toBe(true);
     expect(files({ linter: 'eslint' }).has('eslint.config.js')).toBe(true);
     expect(files({ linter: 'biome' }).has('biome.json')).toBe(true);
+  });
+
+  it('should name the schema of the Biome it installs, so the file and the tool agree', () => {
+    // a range installed whatever was newest and the file named 2.0.0, and Biome
+    // printed a deprecation notice about the mismatch on every run (SIG-1109)
+    const spec = (
+      json('package.json', { linter: 'biome' }).devDependencies as Record<string, string>
+    )['@biomejs/biome'] as string;
+    expect(spec).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(json('biome.json', { linter: 'biome' }).$schema).toBe(
+      `https://biomejs.dev/schemas/${spec}/schema.json`
+    );
+  });
+
+  it('should write the formatter settings the scaffold is written in, for `biome check`', () => {
+    // `biome check .` runs the formatter, whose defaults are tabs and double quotes
+    // where the files written here are two spaces and single quotes
+    const config = json('biome.json', { linter: 'biome' }) as Record<string, any>;
+    expect(config.formatter).toMatchObject({ indentStyle: 'space', indentWidth: 2 });
+    expect(config.javascript.formatter.quoteStyle).toBe('single');
+    // `JSON.stringify` writes every array one item to a line, which Biome would
+    // collapse where it fits, and `tsconfig.json` is one
+    expect(config.json.formatter.expand).toBe('always');
+    // the imports are in oxfmt's order, which Biome sorts differently
+    expect(config.assist.actions.source.organizeImports).toBe('off');
+  });
+
+  it('should lint every file the scaffold writes, with Node as the environment', () => {
+    for (const language of ['js', 'ts'] as const) {
+      const config = files({ language, linter: 'eslint' }).get('eslint.config.js') as string;
+      expect(config, language).toContain('globals.node');
+      // matched by extension, since a flat config reads `.js`, `.mjs` and `.cjs`
+      // and nothing else on its own
+      for (const extension of ['js', 'jsx', 'ts', 'tsx']) {
+        expect(config, `${language}: ${extension}`).toMatch(
+          new RegExp(`files: \\['\\*\\*/\\*\\.\\{[^}]*\\b${extension}\\b`)
+        );
+      }
+      expect(config.includes("from 'typescript-eslint'"), language).toBe(language === 'ts');
+    }
+  });
+
+  it('should never write typescript-eslint beside a TypeScript it cannot read', () => {
+    // typescript-eslint reads the program through the JavaScript API, which 7.0
+    // does not have: npm refuses the pair, and eslint stops with "typescript-eslint
+    // does not support TS 7.0" where it was forced. So an eslint TypeScript app
+    // carries the last 6.x and every other linter keeps the toolchain's own
+    const dev = (linter: 'biome' | 'eslint' | 'oxlint', language: 'js' | 'ts') =>
+      json('package.json', { language, linter }).devDependencies as Record<string, string>;
+
+    expect(dev('eslint', 'ts')['typescript-eslint']).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(dev('eslint', 'ts').typescript).toMatch(/^6\.\d+\.\d+$/);
+    expect(dev('oxlint', 'ts').typescript).toBe(OPTIONS.versions.typescript);
+    expect(dev('biome', 'ts').typescript).toBe(OPTIONS.versions.typescript);
+    expect(dev('eslint', 'js')['typescript-eslint']).toBeUndefined();
+    expect(dev('eslint', 'js').typescript).toBeUndefined();
+    expect(dev('eslint', 'js').globals).toMatch(/^\d+\.\d+\.\d+$/);
   });
 
   it('should set lib and types, which an ejected component needs', () => {

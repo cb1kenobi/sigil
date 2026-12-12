@@ -5782,7 +5782,8 @@ people's software and will move.
   wrote. The versions are written down in the scaffold now, as carets rather than
   pins: these are tools whose releases this repository does not track, and
   pinning one hands out whatever was current the day it was written. The app's
-  own lockfile is what pins them.
+  own lockfile is what pins them. **Except** where something else the scaffold
+  writes depends on the exact version -- see the entry on a linter being run, below.
 - **Where it goes and what it is called are two questions, so they are two
   inputs.** The argument is validated as an npm package name -- it is the app's
   name and its `bin` as well as its directory -- so it can never hold a
@@ -6310,6 +6311,98 @@ people's software and will move.
   as well. Nothing is asked, which is the stance `Settings.crashes` was added with.
   `should say where a crash is shown instead of writing a crashes line into
   sigil.json` holds all three.
+
+- **A scaffolded linter is installed and run, because a config file that exists
+  proves nothing (SIG-1109, 2026-12-12).** The audit scaffolded every linter and ran
+  `npm run lint` on the app it had just written, and none of the three passed
+  while linting what it said it linted. eslint's config was
+  `js.configs.recommended` and nothing else: `process` was `no-undef` in the app's own
+  first command, and a flat config reads `.js`, `.mjs` and `.cjs` only, so a `.ts`,
+  `.tsx` or `.jsx` was never matched -- `eslint --print-config` answered
+  `undefined`, and `const unused = 1; debugger;` in `hello.ts` exited 0. biome's
+  script was `biome check .`, which runs the **formatter**, whose defaults are tabs
+  and double quotes where the scaffold writes two spaces and single quotes; it
+  failed on `tsconfig.json`, `src/index.ts`, the workflow and the sorted-imports
+  rule on the full-screen app's test. Each was a green suite over a failing app, because `new.test.ts` reads
+  text and says so. `new-linters.test.ts` installs each linter from the registry
+  into a scaffolded app and runs its `lint` script twice: on the app as written,
+  which has to pass, and again with a `debugger;` in a file of each extension the
+  language writes, which has to fail **naming each one** -- the second half is what
+  says a config matches files and is not merely quiet. Sabotaged both ways: the
+  config with no globals fails every eslint case, with `typescript-eslint` removed
+  fails the TypeScript ones on a parse error, with the match narrowed to `.js`
+  passes the first half and fails the second on `defect.jsx`, and with Biome's
+  formatter settings removed fails every biome case.
+
+  **The config.** eslint's is `defineConfig([{ ignores: ['dist'] }, js.configs.recommended,
+  (TypeScript: tseslint.configs.recommended), { files: every extension,
+  languageOptions: { globals: globals.node, parserOptions: { ecmaFeatures: { jsx:
+  true } } } }])`. `globals` is a dependency of both languages. It is the
+  non-type-aware set on purpose: type-aware rules need a `parserOptions.project`
+  that a scaffold would have to keep in step with the tsconfig. biome keeps
+  `biome check .`, so the formatter is on and the scaffold is written to pass it:
+  `indentStyle: space`, `indentWidth: 2`, `lineWidth: 100`, `quoteStyle: single`,
+  `trailingCommas: es5` (the `ui` templates close a call's last argument without
+  one), `json.formatter.expand: always` (what `JSON.stringify` writes, where
+  Biome collapses an array that fits -- `tsconfig.json`'s `lib`, `types` and
+  `include`) and `yaml.formatter.quoteStyle: single` (Biome formats YAML, and the
+  workflow and dependabot file are single-quoted). Import sorting is **off**
+  (`assist.actions.source.organizeImports`): the scaffold's imports are in this
+  repository's oxfmt order, which `should write a component and a test that are
+  already formatted` holds the templates to, and Biome sorts packages before relative
+  paths and carries a comment above the first import with it -- so the choice was
+  re-sorting every template and breaking that test or leaving Biome's sort out, and
+  an app with no formatter of its own is better off with the second than with
+  templates in an order the repository's own tooling rejects. (The first attempt
+  re-sorted the full-screen app's test and was caught by exactly that test.)
+  `linter.rules.recommended` is not written: it is the default, and 2.6
+  prints a deprecation notice for the field. Biome is **pinned exactly** and the
+  `$schema` URL is built from the same constant, so the file names the version
+  that is installed -- a caret installed 2.6.10 under a file that said 2.0.0, and
+  Biome noted the mismatch on every run.
+
+  **An eslint TypeScript app is written with TypeScript 6, not this toolchain's 7.**
+  Found by installing it: `typescript-eslint` declares `typescript: >=4.8.4
+  <6.1.0`, so `npm install` stops with `ERESOLVE`, and where the pair is forced
+  (`--legacy-peer-deps`) eslint stops with "typescript-eslint does not support TS
+  7.0". TypeScript 7 is the native port and has no JavaScript API until 7.1.
+  `ESLINT_TYPESCRIPT` is therefore `6.0.3`, the newest it accepts, for
+  `--linter eslint --lang ts` alone; every other combination keeps the toolchain's
+  own. The way Microsoft's announcement gives for running both -- `typescript` as an
+  npm alias of `@typescript/typescript6` beside a `@typescript/native` -- was
+  refused: that package ships `tsc6` and not `tsc`, and `sigil build`'s type check
+  resolves `typescript/package.json`'s `bin.tsc`, so the build gate would have gone
+  quiet for the one app that took it. It is also a spelling every manager handles
+  differently. A TypeScript 6 app type-checks, builds and passes its own tests
+  here, measured on a full-screen app. **Move it when `typescript-eslint` reads 7.1**:
+  `should never write typescript-eslint beside a TypeScript it cannot read` is
+  what says the pair is wrong, and it asks the manifest and not the registry, so
+  it will go on passing after the registry has moved on.
+
+  **Which are pinned.** `typescript-eslint`, `globals`, `typescript` and Biome are
+  exact; `eslint`, `@eslint/js` and `oxlint` are still carets, for the reason the
+  entry above gives. The line is whether something else the scaffold writes depends
+  on the exact version: Biome's schema URL, and the three an eslint TypeScript app
+  needs written against one another. It is not a change to the rule that nothing
+  else is pinned.
+
+  **The test's gate.** A real install needs the registry, which nothing else in this
+  package does, so it runs on the **Linux jobs in CI** and anywhere else when
+  `SIGIL_TEST_LINTERS` is set, and skips on Windows whatever is set, where `npm` is a
+  `.cmd` node will not run without a shell and the scaffold's output is the same.
+  It is `describe.skipIf`, so a run says it skipped. Sixteen cases -- both linters,
+  both languages, a plain app, the full-screen app in JSX and in the `ui` tag, and
+  a pnpm and a vlt app for the workflow -- take about **8 s** in all against an empty
+  npm cache, concurrent, which is why it is not behind an opt-in alone. The manifest is cut
+  to what the lint reads before the install (`@ttylabs/*`, `vitest` and the
+  manager's pin are dropped), the npm cache is a directory of the test's own, and
+  nothing is written to the developer's.
+
+  `releaseWorkflow()`'s docblock said the runtime is named in `sigil.json`, which
+  is the opposite of what the scaffold does and of what the entry about
+  `package.runtime` above records: the workflow names `--runtime bun` on its own
+  command line, because CI cannot be asked. The `package` script's comment in the
+  manifest said the same wrong thing and was corrected with it.
 
 ### The registry: what `sigil add` copies
 
