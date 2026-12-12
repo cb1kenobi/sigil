@@ -33,6 +33,10 @@ five things core had deliberately not published, which is the entry below.
   into a store it does not otherwise care about. The second is ergonomic -- an
   app imports a store that works rather than a store plus the thing it needs.
   `@xmldom/xmldom` has no dependencies of its own.
+- **`@ttylabs/sigil` is a peer dependency (SIG-1104).** Recorded in full under "A sigil
+  app as an MCP server" in `packages/mcp/AGENTS.md`: `peerDependencies` is
+  `workspace:^`, `devDependencies` keeps the `workspace:*` link, and an app has one
+  runtime rather than one nested under this package.
 
 #### The store kit, which is the real cost of a sibling
 

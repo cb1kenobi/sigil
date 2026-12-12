@@ -113,7 +113,8 @@ and the check, and `src/i18n/keys.ts` is generated.
   caller choosing the language instead. It is synchronous, so nothing else builds
   a string while the catalog is out, and it restores in a `finally`. It is the
   tag's own English path, so no miss is logged. Exported for `routes.ts` and
-  marked `@internal`, like `saveLocale()`. Reach for it only where a path is
+  for `@ttylabs/cli`, so it is **not** marked `@internal`, unlike `saveLocale()`:
+  the declarations the toolchain compiles against would lack it (SIG-1110). Reach for it only where a path is
   _specified_ as English and shares a sentence with one that is not.
 
 - **A slot no value names is left exactly as it was, and `{{` is the escape.**
@@ -374,7 +375,7 @@ and the check, and `src/i18n/keys.ts` is generated.
 
   `saveLocale()` is on this module's public entry because the state it reads is
   private to this file and this file is the entry, with `loadCatalog()` as the
-  precedent; it is `@internal` and `main()` is its only caller. Pinned in
+  precedent; it is `@internal` -- stripped from the declarations (SIG-1110) -- and `main()` is its only caller. Pinned in
   `test/i18n.test.ts` under `a nested main() leaves the outer app`s locale alone`,
   one case per defect above, each failing with its half of the mechanism removed.
 

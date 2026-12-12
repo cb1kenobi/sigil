@@ -10,6 +10,10 @@ run a shell, an editor or `top`, which refuse to draw over the pipes
 npm install @ttylabs/pty
 ```
 
+`@ttylabs/sigil` is a **peer dependency**: the app and this package share one copy of the
+runtime, the app's own, rather than a second one nested under this package. Your
+app already depends on `@ttylabs/sigil`; if it does not, install it too.
+
 `@ttylabs/sigil` has no dependencies, and a pty needs native code under Node, so it
 is a package of its own. Under Node it is
 [`@lydell/node-pty`](https://www.npmjs.com/package/@lydell/node-pty), node-pty's

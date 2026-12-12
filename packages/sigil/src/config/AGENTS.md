@@ -109,7 +109,7 @@ without destroying it is SIG-154's.
   and puts `paths.commands` into `schema.commands`, which is what
   core-not-loading _buys_ rather than prevents; and the reload is a `parse` hook,
   which fires inside `parseArgv()` and is handed the registries, so
-  `commands.add(await initCommand(...))` takes effect immediately.
+  `await commands.add({ ... })`, with a declaration (SIG-1106), takes effect immediately.
 
   Two things are true of the reload that are not true of Commander's. It is
   **positional** -- `mycli --config-file x build` can see the option in

@@ -3367,3 +3367,77 @@ describe('regressions', () => {
     });
   });
 });
+
+describe('--version was checked for required values and --help was not', () => {
+  // `asked()` read `state.help` and `needsNoValues` and not `state.version`, so a
+  // question the parser answered out of the schema was an error whenever the
+  // command it followed had something required: `deploy --version` named a
+  // missing `<service>`, and a single-command app with a required positional
+  // could not print its version at all
+  const schema: Schema = {
+    args: ['<who>'],
+    commands: {
+      db: { commands: { migrate: { options: { '--to <version>': 'target' } } } },
+      deploy: { args: ['<service>'] },
+    },
+    name: 'mycli',
+    version: '1.2.3',
+  };
+
+  it.each([
+    ['a command with a required argument', ['deploy', '--version']],
+    ['a command with a required option', ['db', 'migrate', '--version']],
+    ['a root with a required argument', ['--version']],
+  ])('should let %s through when --version is asked for', async (_name, argv) => {
+    const state = await parse({ argv, env: {}, schema });
+    expect(state.version).toBe('1.2.3');
+  });
+
+  it('should still refuse the same missing values when --version is not asked for', async () => {
+    await expect(parse({ argv: ['deploy'], env: {}, schema })).rejects.toThrow(
+      'Missing required arguments: <service>'
+    );
+    await expect(parse({ argv: ['db', 'migrate'], env: {}, schema })).rejects.toThrow(
+      'Missing required options: --to'
+    );
+  });
+
+  it('should still refuse an invalid value beside --version', async () => {
+    await expect(
+      parse({
+        argv: ['--port', 'eight', '--version'],
+        env: {},
+        schema: { name: 'mycli', options: { '--port <n>': { type: 'int' } }, version: '1.2.3' },
+      })
+    ).rejects.toThrow('Invalid integer');
+  });
+
+  it('should leave --help winning over --version, with the required values missing', async () => {
+    const state = await parse({ argv: ['deploy', '--help', '--version'], env: {}, schema });
+    expect(state.help).toBeTruthy();
+    expect(state.version).toBeUndefined();
+  });
+
+  it('should print the version from main() and run nothing', async () => {
+    const out: string[] = [];
+    const write = vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+      out.push(String(chunk));
+      return true;
+    });
+    const before = process.exitCode;
+    const ran = vi.fn();
+    try {
+      await main({
+        argv: ['deploy', '--version'],
+        schema: { ...schema, commands: { deploy: { args: ['<service>'], run: ran } } },
+      });
+      expect(process.exitCode).toBe(before);
+    } finally {
+      write.mockRestore();
+      process.exitCode = before;
+    }
+
+    expect(out.join('')).toBe('1.2.3\n');
+    expect(ran).not.toHaveBeenCalled();
+  });
+});

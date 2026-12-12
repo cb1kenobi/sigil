@@ -1,5 +1,6 @@
 import type { Locales } from './i18n/index.js';
 import type { InferArgv } from './infer.js';
+import type { ArgumentList } from './parser/argument/argument-list.js';
 import { CommandRegistry } from './parser/command/command-registry.js';
 import { OptionRegistry } from './parser/option/option-registry.js';
 import type { UpdateCheckOptions, UpdateChecker } from './updates/index.js';
@@ -165,7 +166,20 @@ export type DataType = 'auto' | 'bool' | 'date' | 'int' | 'json' | 'number' | 's
 
 export type ArgDataType = DataType;
 
-export type Transformer = <T>(value: T, state: ParseState) => Promise<T | unknown>;
+/**
+ * A `transform` on an option or an argument: given the value argv wrote and the
+ * parse so far, it returns the value that goes on to type coercion. The value is
+ * a string for a valued option, once per use; an array of them for a variadic
+ * argument; a boolean for a flag; a number for a counter. Synchronous or
+ * asynchronous, because the parser awaits what it returns.
+ *
+ * The value is `any` and not `unknown`: a transform is written against the type
+ * its declaration hands it, `(v: string) => v.trim()`, and a parameter annotated
+ * narrower than `unknown` is not assignable from it. The
+ * result is `unknown` because the destination's type is the declared `type`'s,
+ * not whatever a transform happened to return.
+ */
+export type Transformer = (value: any, state: ParseState) => unknown;
 
 /**
  * A description written as a function, resolved while the declaration is
@@ -262,7 +276,14 @@ export interface Argument {
   name: string;
   required?: boolean;
   transform?: Transformer;
-  type?: ArgDataType | string;
+  /**
+   * An argument's data type's name. Written `| (string & {})` and not `| string` so the
+   * names still complete in an editor -- a bare `string` absorbs them -- while a
+   * schema kept in an unannotated variable, whose literals TypeScript widens to
+   * `string`, still type-checks. A name that is not a data type is refused when the
+   * declaration is initialized, with a message that says so (SIG-1105).
+   */
+  type?: ArgDataType | (string & {});
 }
 
 export interface InternalArgument extends Argument {
@@ -471,7 +492,11 @@ export interface InternalCommand extends AnyCommand {
 
 export interface InternalCommandBase extends InternalBase {
   aliases: Set<string>;
-  args: InternalArgument[];
+  /**
+   * The arguments the parser reads, in order. A list, and a hook's `args.push()` takes
+   * a declaration as well as a built argument: see `ArgumentList`.
+   */
+  args: ArgumentList;
   /**
    * The directory this command's declaration gave its paths relative to: the
    * directory of the module that declared it, which for a lazily loaded
@@ -695,7 +720,7 @@ export type HelpHook = (data: HelpHookData) => Promise<void> | void;
  */
 export interface HelpHookData {
   /** The command's arguments, as the parser reads them. */
-  args: InternalArgument[];
+  args: ArgumentList;
   /** The command being described. */
   cmd: InternalCommand;
   /** The command's subcommands. */
@@ -735,8 +760,6 @@ export interface HelpSections {
    */
   add(section: HelpSection): Promise<void>;
 }
-
-export type DataTransformer = (value: string) => unknown;
 
 export type OptionDataType = DataType | 'count';
 
@@ -793,7 +816,14 @@ export interface Option {
   negate?: boolean;
   required?: boolean;
   transform?: Transformer;
-  type?: OptionDataType | string;
+  /**
+   * An option's data type's name. Written `| (string & {})` and not `| string` so the
+   * names still complete in an editor -- a bare `string` absorbs them -- while a
+   * schema kept in an unannotated variable, whose literals TypeScript widens to
+   * `string`, still type-checks. A name that is not a data type is refused when the
+   * declaration is initialized, with a message that says so (SIG-1105).
+   */
+  type?: OptionDataType | (string & {});
 }
 
 export interface InternalOption extends Option {
