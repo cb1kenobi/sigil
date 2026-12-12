@@ -28,6 +28,7 @@ import { escapeControls } from '../util/escape-controls.js';
 import { programName } from '../util/program-name.js';
 import { topicSeparator } from '../util/topic.js';
 import { terminalWidth } from '../wrap/index.js';
+import { commandSlotIsOptional } from './command-slot.js';
 import { type BuiltSection, byGroup, createSections, withoutTwins } from './sections.js';
 import { type Definition, hanging, heading, type ListOptions, section } from './template.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -41,6 +42,7 @@ export {
   type ListOptions,
   section,
 } from './template.js';
+export { commandSlotIsOptional } from './command-slot.js';
 export { type BuiltSection, createSections } from './sections.js';
 
 /**
@@ -208,7 +210,12 @@ export function helpView(target: HelpTarget, opts: HelpOptions = {}): Element {
     usageLine({
       args,
       commands: commands.length > 0,
-      defaulted: internal.commands.default !== undefined,
+      // a `[command]` when something answers without one: a default child, or this
+      // command's own `run` -- which is the schema's, for the root (SIG-1108)
+      optional: commandSlotIsOptional({
+        defaultChild: internal.commands.default !== undefined,
+        runnable: typeof cmd.run === 'function',
+      }),
       name: usageName(target, opts),
       // a contributed section counts, but only when it has options in it: one
       // that contributes arguments alone is not a reason to promise options
@@ -404,8 +411,8 @@ interface UsageParts {
   /** The column to wrap at. */
   width: number;
   commands: boolean;
-  defaulted: boolean;
   name: string;
+  optional: boolean;
   options: boolean;
   path: string[];
   /** What a command path is spelled with. */
@@ -417,8 +424,8 @@ interface UsageParts {
  *
  * The command path is the context chain reversed, so a subcommand three deep
  * shows all three. A `[command]` is optional rather than required when one of
- * the subcommands is the default, because then leaving it out runs that one
- * instead of being an error.
+ * the subcommands is the default or the command has a `run` of its own, because
+ * then leaving it out runs that instead of being an error.
  *
  * A line long enough to wrap hangs under the label rather than under the left
  * margin, so the continuation reads as part of the same line -- which is what a
@@ -445,7 +452,7 @@ function usageLine(parts: UsageParts): Element {
   }
 
   if (parts.commands) {
-    line.push(parts.defaulted ? __`[command]` : __`<command>`);
+    line.push(parts.optional ? __`[command]` : __`<command>`);
   }
 
   for (const arg of parts.args) {
