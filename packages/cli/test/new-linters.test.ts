@@ -1,6 +1,6 @@
 import { scaffold, type ScaffoldOptions } from '../src/scaffold/index.ts';
 import { REMOVAL_TIMEOUT, removeTempDir, tempDir } from './temp.ts';
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -93,46 +93,93 @@ const CASES: readonly Case[] = (['eslint', 'biome', 'oxlint'] as const).flatMap(
   })),
 ]);
 
+/** How long vitest gives one case before it calls it hung. */
+const TEST_TIMEOUT = 120_000;
+
+/**
+ * How long one case's three commands may take **together**, which ends before
+ * `TEST_TIMEOUT` does. Each command used to have 100 s of its own under a 120 s
+ * test, so an install that took 90 s and a lint that hung put vitest's timeout
+ * first: the test was failed, `onTestFinished` removed the app's directory, and
+ * the lint went on running in it until its own timer came round. A deadline the
+ * commands share, with time left over to end the process and report it, puts the
+ * kill first whatever the install took.
+ */
+const BUDGET = TEST_TIMEOUT - 15_000;
+
 /** What a process printed and how it ended. */
 interface Ran {
   readonly output: string;
   readonly status: number;
 }
 
-/** Runs a command to its end, whatever its exit code. */
-function exec(file: string, args: string[], cwd: string, cache: string): Promise<Ran> {
+/**
+ * Runs a command to its end, whatever its exit code, or until `deadline`.
+ *
+ * At the deadline the command's whole **process group** is killed, not only the
+ * process: `npm run lint` is npm with the linter under it, and killing npm alone
+ * leaves the linter running and holding the output pipes open, so this would go
+ * on waiting for it. `detached` is what gives the command a group of its own, and
+ * it is `spawn()` rather than `execFile()` because `execFile()` does not pass
+ * `detached` on: measured on node 26, its child stays in this process's group and
+ * `process.kill(-pid)` is `ESRCH`. The cost is that a Ctrl-C at the terminal does
+ * not reach a command that is running, which then ends on its own; the file is
+ * skipped on Windows, where a negative pid means nothing.
+ */
+function exec(
+  file: string,
+  args: string[],
+  cwd: string,
+  cache: string,
+  deadline: number
+): Promise<Ran> {
   return new Promise((done) => {
-    execFile(
-      file,
-      args,
-      {
-        cwd,
-        env: {
-          ...process.env,
-          // a registry cache of the test's own, shared by every case: nothing
-          // here writes to the developer's
-          npm_config_cache: cache,
-          npm_config_fund: 'false',
-          npm_config_update_notifier: 'false',
-        },
-        maxBuffer: 16 * 1024 * 1024,
-        // a hung install is ended here, inside the test's own budget, rather than left
-        // running under a directory the test then removes
-        killSignal: 'SIGKILL',
-        timeout: 100_000,
+    let expired = false;
+    let output = '';
+    const child = spawn(file, args, {
+      cwd,
+      detached: true,
+      env: {
+        ...process.env,
+        // a registry cache of the test's own, shared by every case: nothing
+        // here writes to the developer's
+        npm_config_cache: cache,
+        npm_config_fund: 'false',
+        npm_config_update_notifier: 'false',
       },
-      (error, stdout, stderr) => {
-        const code = (error as { code?: number | string } | null)?.code;
-        done({
-          output: `${stdout}${stderr}`,
-          status: error === null ? 0 : typeof code === 'number' ? code : 1,
-        });
-      }
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    child.stdout.setEncoding('utf-8').on('data', (chunk: string) => (output += chunk));
+    child.stderr.setEncoding('utf-8').on('data', (chunk: string) => (output += chunk));
+
+    const timer = setTimeout(
+      () => {
+        expired = true;
+        try {
+          process.kill(-(child.pid as number), 'SIGKILL');
+        } catch {
+          // the group has already gone
+        }
+      },
+      Math.max(0, deadline - Date.now())
     );
+
+    const end = (status: number, more = ''): void => {
+      clearTimeout(timer);
+      const ended = expired
+        ? `\n(killed: the case's ${BUDGET / 1000} s for all three commands ran out)`
+        : '';
+      done({ output: `${output}${more}${ended}`, status });
+    };
+    child.on('error', (error) => end(1, `\n${String(error)}`));
+    child.on('close', (code) => end(code ?? 1));
   });
 }
 
 describe.skipIf(!enabled).concurrent('a scaffolded linter, installed and run', () => {
+  // removed when the file ends, like every directory `tempDir()` makes: the
+  // `afterAll` in `test/setup.ts` runs for this file too. Not removed by a case,
+  // since every case reads it
   const cache = enabled ? tempDir('sigil-lint-npm-cache-') : '';
   const own = JSON.parse(readFileSync(resolve(here, '../package.json'), 'utf-8')) as {
     devDependencies: Record<string, string>;
@@ -140,8 +187,9 @@ describe.skipIf(!enabled).concurrent('a scaffolded linter, installed and run', (
 
   it.for(CASES)(
     'should pass its own lint script and fail it on a file of each extension: $name',
-    { timeout: 120_000 },
+    { timeout: TEST_TIMEOUT },
     async ({ options }, { onTestFinished }) => {
+      const deadline = Date.now() + BUDGET;
       const dir = tempDir('sigil-lint-app-');
       onTestFinished(() => removeTempDir(dir), REMOVAL_TIMEOUT);
 
@@ -185,11 +233,12 @@ describe.skipIf(!enabled).concurrent('a scaffolded linter, installed and run', (
         'npm',
         ['install', '--ignore-scripts', '--no-audit'],
         dir,
-        cache
+        cache,
+        deadline
       );
       expect(installed.status, installed.output).toBe(0);
 
-      const fresh = await exec('npm', ['run', 'lint'], dir, cache);
+      const fresh = await exec('npm', ['run', 'lint'], dir, cache, deadline);
       expect(fresh.status, `the app as scaffolded fails its own lint:\n${fresh.output}`).toBe(0);
 
       // one defect per extension the language writes. `tsx` and `jsx` are in
@@ -201,7 +250,7 @@ describe.skipIf(!enabled).concurrent('a scaffolded linter, installed and run', (
       for (const extension of extensions) {
         writeFileSync(join(dir, 'src', `defect-${extension}.${extension}`), 'debugger;\n');
       }
-      const broken = await exec('npm', ['run', 'lint'], dir, cache);
+      const broken = await exec('npm', ['run', 'lint'], dir, cache, deadline);
       expect(broken.status, `a \`debugger\` was not noticed:\n${broken.output}`).not.toBe(0);
       for (const extension of extensions) {
         expect(broken.output, `defect-${extension}.${extension} was never linted`).toContain(
