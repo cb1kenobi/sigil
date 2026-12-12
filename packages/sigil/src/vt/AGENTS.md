@@ -621,10 +621,11 @@ interface rather than inventing one. They are written for the surface
   direction -- the parent is the writer, and its node child leaves after the parent opened
   stdout -- blocks too, and the same parent with the child still running returns, which is
   what separates the exit from the spawn. A parent that opens stdout and then spawns an
-  inheriting child blocks with nobody exiting at all. Linux is not measured: `ResetStdio()` is the same code under
-  `__POSIX__` and the flag is the file's on both, so it is expected to behave the same, and
-  the script is how to find out. (A `stdio: 'pipe'` stream is a socketpair on POSIX, and
-  the probe's pipe is one, so "pipe" here is the file and not a kind.)
+  inheriting child blocks with nobody exiting at all. Linux is not measured: `ResetStdio()`
+  is the same code under `__POSIX__` and the flag is the file's on both, so it is expected
+  to behave the same, and the script is how to find out. (A `stdio: 'pipe'` stream is a
+  socketpair on POSIX, and the probe's pipe is one, so "pipe" here is the file and not a
+  kind.)
 
   Only a process that must do something else while a pipe it writes is full can be hurt,
   because blocking is what any program does there and the reader is what ends it. So a site
