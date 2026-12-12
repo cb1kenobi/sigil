@@ -1,0 +1,118 @@
+/**
+ * The runtime this toolchain builds an app against, and the check that the app has it.
+ *
+ * `sigil build` writes code that imports helpers out of the app's own installed
+ * `@ttylabs/sigil` -- the template emitter's eight, and the symbols the generated schema
+ * carries -- so the two packages share a protocol with a version on neither end. The
+ * toolchain's manifest names the runtimes it was written against in `peerDependencies`
+ * (SIG-1114), and `checkRuntime()` is the one place that range is asked of the app's copy.
+ *
+ * ## Which copy, and which range
+ *
+ * The app's copy is `runtimeVersion()` -- the nearest `node_modules` above the app, which
+ * is where the bundler looks, and the one definition of that. The range is the toolchain's
+ * **own** manifest's, found by walking up from this file to the package named
+ * `@ttylabs/cli`: the built toolchain keeps this code in `dist/chunks/` and the source
+ * run is `src/build/`, so a fixed `../` would be right for one of them and wrong for the
+ * other. The toolchain keeps its own exact dependency on the runtime as well, because it
+ * runs one itself; the peer says what the *app's* must be.
+ *
+ * ## What it cannot judge, it does not refuse
+ *
+ * A range `isRange()` does not read is no range, and the check says nothing -- nor does
+ * an empty one, which says nothing either. That is
+ * what a checkout is: the manifest there says `workspace:^`, which only the package
+ * manager turns into `^<version>` when it packs, so the repository's own examples and
+ * tests build against a toolchain that has not been told what it is for. A version is
+ * judged by the installer's `satisfies()` -- one semver reader -- so a pre-release is
+ * held to npm's rule, which allows `1.0.0-rc.2` under `^1.0.0-rc.1` and not under
+ * `^1.0.0`.
+ */
+
+import { word } from '../shell.ts';
+import { runtimeVersion } from './bundled-extensions.ts';
+import { displayPath } from './diagnostic.ts';
+import { RUNTIME, type DiscoveredApp } from './discover.ts';
+import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
+import { isRange, satisfies } from '@ttylabs/sigil/extensions/install';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+
+/** The toolchain's own package name, which is how its manifest is told from an app's. */
+const TOOLCHAIN = '@ttylabs/cli';
+
+/** What the toolchain's manifest says about the runtime. */
+export interface RuntimeRange {
+  /** The range as written, which is `workspace:^` in a checkout. */
+  readonly range: string;
+  /** The toolchain's own version. */
+  readonly version: string;
+}
+
+/**
+ * The runtime range the toolchain declares, read from its own manifest.
+ *
+ * @param from - The directory to start the walk from. This file's own, unless a test
+ *   stands a manifest somewhere else.
+ * @returns The range and the toolchain's version, or `undefined` when no manifest names
+ *   one.
+ */
+export function ownRuntimeRange(from: string = import.meta.dirname): RuntimeRange | undefined {
+  for (let dir = from; ; dir = dirname(dir)) {
+    try {
+      const json = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf-8')) as {
+        name?: unknown;
+        peerDependencies?: Record<string, unknown>;
+        version?: unknown;
+      };
+
+      if (json.name === TOOLCHAIN) {
+        const range = json.peerDependencies?.[RUNTIME];
+        return typeof range === 'string'
+          ? { range, version: typeof json.version === 'string' ? json.version : 'unknown' }
+          : undefined;
+      }
+    } catch {
+      // no manifest here, or not one that reads: the next directory up
+    }
+
+    if (dirname(dir) === dir) {
+      return undefined;
+    }
+  }
+}
+
+/**
+ * Refuses an app whose installed runtime is not one this toolchain was written against.
+ *
+ * @param app - The app.
+ * @param own - What the toolchain declares; read from its own manifest when not given.
+ * @throws A `CLIError` naming both versions and what to install, when the runtime is
+ *   missing or outside the range. Nothing when the toolchain declares no range it can
+ *   read.
+ */
+export function checkRuntime(
+  app: DiscoveredApp,
+  own: RuntimeRange | undefined = ownRuntimeRange()
+): void {
+  if (!own || own.range.trim() === '' || !isRange(own.range)) {
+    return;
+  }
+
+  const found = runtimeVersion(app);
+  const install = `npm install ${word(`${RUNTIME}@${own.range}`)}`;
+  const toolchain = `${TOOLCHAIN} ${escapeControls(own.version)}`;
+  const range = escapeControls(own.range);
+
+  if (found === undefined) {
+    throw new CLIError(
+      `Found no installed ${RUNTIME} to read a version from, in the node_modules of ${escapeControls(displayPath(app.root))} or any directory above it. ${toolchain} builds an app against ${RUNTIME} ${range}.\n  Install it: ${install}`
+    );
+  }
+
+  if (!satisfies(found, own.range)) {
+    throw new CLIError(
+      `${RUNTIME} ${escapeControls(found)} is installed for this app, and ${toolchain} builds against ${RUNTIME} ${range}: the code it writes imports helpers from the runtime, and those are not the same across versions.\n  Install a matching runtime: ${install}\n  Or install the ${TOOLCHAIN} that matches ${RUNTIME} ${escapeControls(found)}.`
+    );
+  }
+}

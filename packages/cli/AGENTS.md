@@ -4475,6 +4475,56 @@ other is refused with numbers.
   the strings in `baked the passthrough a placeholder declared` and the `default` warning cases
   in `test/build/discover.test.ts`.
 
+- **The code a build writes is a protocol with the app's runtime, and the toolchain
+  declares the range it speaks it over (SIG-1114).** `sigil build` writes imports of
+  eight helpers from the app's own installed `@ttylabs/sigil/template` --
+  `rootElement`, `applyProp`, `applyProps`, `applyRef`, `applyText`, `appendValue`,
+  `rawElement` and `runComponent`, emitted by `src/template/emit.ts` -- and bakes
+  `Symbol.for('@ttylabs/sigil.builtCrashes')` into the generated schema
+  (`src/build/generate.ts`). **Those signatures and that symbol are a protocol between two
+  packages, and changing one is semver-major for both.** Nothing but the emitter reads
+  them, which is why a minor bump of the runtime is free to change anything else and
+  these are not free to change at all. The toolchain's manifest says so with a
+  `peerDependencies` range on `@ttylabs/sigil` (`workspace:^`, which publishes as
+  `^<version>` -- the shape SIG-1104 gave the opt-in packages), and `inspect()` asks it
+  of the app's copy before it reads anything: `checkRuntime()` in
+  `src/build/runtime-range.ts`, so `check`, `build` and `package` refuse the same way.
+  Out of range, and no runtime installed at all, are each a `CLIError` naming both versions and
+  the install command, exit 1. The type check would otherwise report the missing helpers
+  one at a time, as errors in code the author never wrote.
+
+  **It keeps its own exact dependency on the runtime as well.** The toolchain runs a
+  runtime of its own -- every command is written in sigil -- while the peer says what the
+  _app's_ must be, so the two answer different questions and neither makes the other
+  redundant. It is the one published package that has both.
+
+  **Which copy and which range are each read once, from the same place the rest of the
+  build already looks.** The app's is `runtimeVersion()` in `bundled-extensions.ts` -- the
+  nearest `node_modules` above the app, which is where the bundler finds it, and not
+  `require.resolve()`, which also reads `NODE_PATH` -- and the judgement is `satisfies()`
+  from `@ttylabs/sigil/extensions/install`, the semver reader a host already holds an
+  extension's range against; this adds no second one. The toolchain's range is read from its
+  own manifest by walking up to the package named `@ttylabs/cli`, because the built
+  toolchain runs from `dist/chunks/` and the source from `src/build/`, and a fixed `../`
+  is right for one of them.
+
+  **What it cannot judge it does not refuse, and that is what keeps this repository
+  building.** A range `isRange()` does not read is no range: a checkout's manifest holds
+  `workspace:^`, which only a package manager turns into `^<version>` when it packs, so the
+  examples, the demos and every fixture build against a toolchain with nothing to hold them
+  to -- measured by building all of them. An empty range says nothing either. A
+  **pre-release** is judged, by npm's rule, which is the semver reader's: the toolchain at
+  `1.0.0-rc.2` packs `^1.0.0-rc.2`, and the runtime at that candidate is in range while the one
+  before it, and the final release, are not. A pair published together agrees, and a pair
+  that does not is the thing being refused. Caret on a `0.0.x` is one exact version, which
+  is the same lockstep and is what these packages are while they are on that line.
+
+  Covered by `test/runtime-range.test.ts`: the three cases the ticket names against
+  fabricated apps, the walk from `src/build` and from `dist/chunks`, and `check` and `build`
+  run from a **copy of the built toolchain** whose manifest says a range -- the one path that
+  reads the real chunks. The peer is held to the other packages' by `should declare the
+  runtime as a peer in every package that is built against it` in `test/cli.test.ts`.
+
 ### Writing the CLI in sigil
 
 - **The toolchain routes its own commands, and that is what the acceptance test
