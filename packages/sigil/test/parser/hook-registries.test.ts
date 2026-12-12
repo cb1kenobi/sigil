@@ -1,4 +1,5 @@
 import { main } from '../../src/index.js';
+import { ArgumentList } from '../../src/parser/argument/argument-list.js';
 import { initArg } from '../../src/parser/argument/init-arg.js';
 import { CommandRegistry } from '../../src/parser/command/command-registry.js';
 import { initCommand } from '../../src/parser/command/init-command.js';
@@ -221,11 +222,13 @@ describe('a hook adding an argument with a declaration', () => {
 
   it('should promote an optional argument that a required one now follows', async () => {
     const seen: unknown[] = [];
+    let promoted: boolean | undefined;
 
     await run(
       withInit(
         ({ args }) => {
           args.push('<second>');
+          promoted = args[0]!.required;
         },
         {
           args: ['[first]'],
@@ -238,6 +241,15 @@ describe('a hook adding an argument with a declaration', () => {
     );
 
     expect(seen).toEqual([{ first: 'a', second: 'b' }]);
+    expect(promoted).toBe(true);
+  });
+
+  it('should refuse an argument another copy of sigil built, as a registry does', () => {
+    const foreign = { name: '<x>', [Symbol('sigil.internal')]: {} };
+    const list = new ArgumentList('the "x" command');
+
+    expect(() => list.push(foreign as never)).toThrow(/SIGIL_FOREIGN_INTERNAL/u);
+    expect(list).toHaveLength(0);
   });
 
   it.each([

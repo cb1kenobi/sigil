@@ -2260,13 +2260,14 @@ Those take effect immediately: the registries are what a parse walks, and an
 `init` hook runs before any argv is read, so an option it adds is matchable on
 that same parse.
 
-The two that build something are asynchronous for a subcommand and an option, so
-`await` them: `commands.add()` and `options.add()` answer with a promise, and a
+`commands.add()` and `options.add()` answer with a promise, so `await` them: a
 declaration a hook never awaits may not be registered when the parse reaches it.
 `args.push()` is synchronous. Each also takes what is already built, and each
-refuses a bad value with a code. Two limits: only `push()` takes a declaration,
-so `unshift()` and `splice()` want an argument that is already built; and a
-relative `path` in a subcommand's declaration is read from the working directory,
+refuses a bad value with a code. Two limits: only `push()` takes a declaration and
+holds the list to its rules (a variadic argument last, an optional one before a
+required one made required), so add an argument with `push()` and do not reorder
+the list afterwards -- `unshift()`, `splice()` and an assignment by index take
+only what is already built and apply no rule; and a relative `path` in a subcommand's declaration is read from the working directory,
 as an inline schema's is.
 
 `cmd.args`, `cmd.commands`, and `cmd.options` are something else — they are the

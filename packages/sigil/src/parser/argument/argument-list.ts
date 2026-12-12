@@ -1,4 +1,5 @@
 import type { Argument, InternalArgument } from '../../types.js';
+import { assertOwnCopy } from '../../util/foreign-internal.js';
 import { initArg } from './init-arg.js';
 import { normalizeArgs } from './init-args.js';
 
@@ -44,6 +45,13 @@ export class ArgumentList extends Array<InternalArgument> {
   }
 
   override push(...items: ArgumentLike[]): number {
+    // an argument another copy built is not ours to read, and would be rebuilt from its
+    // declaration without a word, which is the case options and commands refuse
+    for (const item of items) {
+      if (item !== null && typeof item === 'object') {
+        assertOwnCopy(item, 'argument', item.name);
+      }
+    }
     const built = items.map((item) => initArg(item));
     normalizeArgs([...this, ...built], this.#where);
     return super.push(...built);

@@ -315,7 +315,7 @@ makes it testable with a fixture directory and no bundler at all.
   object where it now assigns a property -- a new failure mode in generated code,
   bought for nothing. Dynamic command _registration_ is already a hook's job and
   already works: an `init` or `parse` hook is handed the registries and can
-  `commands.add(await initCommand(...))`.
+  `await commands.add({ ... })`, with a declaration (SIG-1106).
 - **`subcommandLoaded` is the hook, and it is the parent's rather than the
   command's own.** A hook wrapping a command's own load cannot usefully exist and
   that is the whole of why one looked unbuildable for a while: the command has to

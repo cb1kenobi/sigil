@@ -322,8 +322,8 @@ never crosses over. What does is the process: one terminal, one `--quiet`, one
   one that is known up front is still better declared on the schema's `commands`,
   and the message names both. "Lacks the host's `Internal`" would be wrong as the test: a plain declaration
   lacks it too, and is what the registries are _for_. Asked in `CommandRegistry`'s
-  `add()` and `replace()` and `OptionRegistry.add()`; an argument is a plain list
-  and has no registry to ask.
+  `add()` and `replace()`, `OptionRegistry.add()` and `ArgumentList.push()` (SIG-1106,
+  which gave an argument a door of its own to ask at).
 - **The extension's strings are translated by the extension's own catalog**, which
   its copy of the runtime reads and the host's does not -- see "An extension's own
   strings are translated by its own catalog" below. This used to be "English in v1".

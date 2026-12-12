@@ -700,7 +700,7 @@ export type HelpHook = (data: HelpHookData) => Promise<void> | void;
  */
 export interface HelpHookData {
   /** The command's arguments, as the parser reads them. */
-  args: InternalArgument[];
+  args: ArgumentList;
   /** The command being described. */
   cmd: InternalCommand;
   /** The command's subcommands. */

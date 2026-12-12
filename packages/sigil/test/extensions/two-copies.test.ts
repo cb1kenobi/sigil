@@ -102,7 +102,7 @@ describe('two copies of the runtime', () => {
       const foreign = await other.initCommand({ name: 'ext', run() {} });
 
       expect(() => new CommandRegistry().add(foreign)).toThrow(
-        /declared on its schema's `commands`/u
+        /declared on its schema's `commands`, or from a hook with commands\.add\(declaration\)/u
       );
     });
 

@@ -1907,7 +1907,10 @@ after the signals' and the renderer's, and a section each at the end of
     make, and only then writes -- so a variadic argument with something pushed after
     it is refused with the list as it was, rather than half promoted. `unshift()`,
     `splice()` and an assignment by index take what an array takes, which is a built
-    argument, and the docs say so rather than the list growing a second mechanism.
+    argument and apply no list rule, and the docs say so rather than the list growing
+    a second mechanism. `push()` also refuses an argument another copy of sigil built
+    (`SIGIL_FOREIGN_INTERNAL`, as the two registries do), since `initArg()` would
+    take it for a declaration and rebuild it without a word.
     `Symbol.species` is `Array`, so `map()` and `filter()` answer with plain arrays
     and nothing constructs an `ArgumentList` by accident. It is made in
     `initCommand()` after the name is parsed, because its refusals name the command.
