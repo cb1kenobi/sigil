@@ -694,7 +694,7 @@ async function fetchIfAbsent(runtime: Runtime, version: string, target: Target):
   return resolve(runtime, version, target, (which, discarded, left) => {
     // said rather than left silent: fetching a runtime is tens of megabytes and
     // several seconds, and a build that appears to hang is worse than a slow one.
-    // A copy that was removed first says so, because "not on this machine" is
+    // A copy that was not used says so, and whether it could be removed, because "not on this machine" is
     // untrue of it and the next question is where it went
     writeNote([fetchNote(runtime, which, discarded, undefined, left)], process.stderr);
   });

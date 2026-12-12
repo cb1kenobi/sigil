@@ -2094,7 +2094,9 @@ asserted by reading the record and the mount's directory back.
       directory for each caller and asserts the error kept (the refusal, or the rename's `EPERM`,
       never `EBUSY`), that the leftover was not returned (twice running for the refusal, which is
       the case where a leftover is looked at again), and the success. With the bare `rmSync` put
-      back all four fail. Not run on Windows by its author: that the real answer is `EBUSY` is
+      back all four fail. What it costs: `removeScratch()`'s five retries are about 1.5 s of blocking
+      for an entry that really is held, where the bare call gave up at once, and the Windows flow
+      asks twice (`resolve()`, then the `catch`); not measured on Windows. Not run on Windows by its author: that the real answer is `EBUSY` is
       SIG-1124's evidence.
     - Tests: `dependencies-restore.test.ts` replaces `node:fs`'s `writeFileSync` and `rmSync` for
       the manifest and the `bunfig.toml`; `runtimes-integrity.test.ts` and

@@ -1224,10 +1224,6 @@ interface Distrusted {
  * and **not** anyone who can write that directory, who can write the record
  * too. That is the same trust the user's own cache directory already carries.
  *
- * @param runtime - Which runtime.
- * @param version - The version.
- * @param path - The cached executable.
- * @param target - The platform it is for, when it is a cross target's.
  * **A removal that fails changes nothing about the answer (SIG-1129).** The entry failed its
  * check, so it is not usable whether or not it could be taken away, and that is what is
  * returned, with `left` saying which. It never throws: two callers have an error of their
@@ -1237,6 +1233,10 @@ interface Distrusted {
  * told the same again, and a download renames over the entry, record first, so what is left
  * is checked against the new record and is used only if it is the verified bytes.
  *
+ * @param runtime - Which runtime.
+ * @param version - The version.
+ * @param path - The cached executable.
+ * @param target - The platform it is for, when it is a cross target's.
  * @returns `undefined` when it may be used; otherwise what was wrong with it, and whether
  *   the entry is still on disk.
  */
@@ -1305,7 +1305,7 @@ function distrust(
  *
  * @param runtime - Which runtime.
  * @param version - The version.
- * @param discarded - Why a cached copy was removed first, when one was.
+ * @param discarded - Why a cached copy was not used, when one was.
  * @param target - The platform, when it is a cross target's runtime being
  *   fetched, so the line says which of several it is.
  * @param left - Whether the cached copy could not be removed, which the line says

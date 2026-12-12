@@ -7053,7 +7053,7 @@ about what a valid app is would be the worse half of the feature.
   `distrust()` removes it through `removeScratch()` and answers "not usable" whether or not
   that worked; it never throws, so it cannot replace an error a caller is already failing with.
   The entry has no sweep, and is safe to leave because every use asks `distrust()` again and a
-  download renames over it. Recorded under "A cached runtime that failed its check" in
+  download renames over it. Recorded in the "A cached runtime that failed its check and could not be removed is unused" entry of
   `packages/sigil/src/extensions/install/AGENTS.md`.
 
   **A rename over a running executable** is refused on Windows. The other build put
