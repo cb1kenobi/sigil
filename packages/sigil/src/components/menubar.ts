@@ -154,9 +154,8 @@ export function Menubar<T = unknown>(props: MenubarProps<T>): Element {
   }
   menuClasses(props.menuClass);
   // annotated, because `Array.isArray()` above narrows a `readonly` array to
-  // `any[]` and an inferred `menus` would be that: the repository's own
-  // tsconfig has `noImplicitAny` off, and an ejected copy under the scaffold's
-  // `strict` then fails TS7006 on every callback `menus` reaches
+  // `any[]`, which an inferred `menus` would be, and under `strict` every callback
+  // it reaches then fails TS7006
   const menus: readonly MenubarMenu<T>[] = props.menus;
 
   const host = box({ ...props.props, 'flex-direction': 'row', 'flex-shrink': 0 });

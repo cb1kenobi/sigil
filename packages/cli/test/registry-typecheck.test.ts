@@ -29,7 +29,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
  * about as long as a compile of one.
  *
  * `skipLibCheck` is the scaffold's own, which is `true`: this is about the ejected
- * file, and a declaration that does not check is `dist.test.ts`'s question.
+ * file, and whether a declaration checks under `skipLibCheck: false` is another question.
  * It needs a build, like everything else in this package.
  */
 
@@ -165,9 +165,10 @@ describe('the registry, as an app compiles it', () => {
     // compiled nothing -- a tsconfig `include` that missed `src/` -- would be
     // green for the same reason a clean registry is
     const probe = appRoot('sigil-registry-types-probe-');
-    mkdirSync(join(probe, 'src', 'components'), { recursive: true });
+    const components = join(probe, readConfig(probe).components);
+    mkdirSync(components, { recursive: true });
     writeFileSync(
-      join(probe, 'src', 'components', 'implicit.ts'),
+      join(components, 'implicit.ts'),
       'export const first = (list: readonly string[]) => list.find((item) => item !== undefined);\n' +
         'export const keep = (value) => value;\n'
     );

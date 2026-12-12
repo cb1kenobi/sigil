@@ -6526,8 +6526,9 @@ people's software and will move.
   A second case compiles an implicit `any` the same way and requires TS7006, so a
   harness that compiled nothing is not green for the reason a clean registry is.
   `skipLibCheck` stays the scaffold's `true`: the question is the ejected file,
-  and a declaration that does not check is `dist.test.ts`'s. Sharing its
-  `skipLibCheck: false` compile helper is a follow-up for after both land.
+  and whether a declaration checks under `skipLibCheck: false` is a separate
+  question (SIG-1110). If that work lands a compile helper, sharing it with this
+  test is a follow-up.
 
 ### `sigil package`: a binary, and which runtime is inside it
 
