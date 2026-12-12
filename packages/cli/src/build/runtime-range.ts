@@ -1,9 +1,9 @@
 /**
  * The runtime this toolchain builds an app against, and the check that the app has it.
  *
- * `sigil build` writes code that imports helpers out of the app's own installed
- * `@ttylabs/sigil` -- the template emitter's eight, and the symbols the generated schema
- * carries -- so the two packages share a protocol with a version on neither end. The
+ * `sigil build` writes code that imports names out of the app's own installed
+ * `@ttylabs/sigil` -- the template emitter's helpers, the entry's `main` and the rest, and
+ * the symbols the generated schema carries -- so the two packages share a protocol with a version on neither end. The
  * toolchain's manifest names the runtimes it was written against in `peerDependencies`
  * (SIG-1114), and `checkRuntime()` is the one place that range is asked of the app's copy.
  *
@@ -100,13 +100,13 @@ export function checkRuntime(
   }
 
   const found = runtimeVersion(app);
-  const install = `npm install ${word(`${RUNTIME}@${own.range}`)}`;
+  const install = `npm install ${escapeControls(word(`${RUNTIME}@${own.range}`))}`;
   const toolchain = `${TOOLCHAIN} ${escapeControls(own.version)}`;
   const range = escapeControls(own.range);
 
   if (found === undefined) {
     throw new CLIError(
-      `Found no installed ${RUNTIME} to read a version from, in the node_modules of ${escapeControls(displayPath(app.root))} or any directory above it. ${toolchain} builds an app against ${RUNTIME} ${range}.\n  Install it: ${install}`
+      `Found no installed ${RUNTIME} with a version to read, in the node_modules of ${escapeControls(displayPath(app.root))} or any directory above it. ${toolchain} builds an app against ${RUNTIME} ${range}.\n  Install it: ${install}`
     );
   }
 

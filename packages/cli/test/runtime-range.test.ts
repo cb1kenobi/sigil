@@ -3,7 +3,7 @@ import { word } from '../src/shell.ts';
 import { copyFixture, linkedFixture } from './copy-fixture.ts';
 import { run } from './spawned.ts';
 import { tempDir } from './temp.ts';
-import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -76,6 +76,23 @@ describe('the runtime an app has installed', () => {
     expect(() => checkRuntime(appWith(undefined), own)).toThrow(
       /no installed @ttylabs\/sigil.*npm install '@ttylabs\/sigil@\^1\.2\.0'/su
     );
+  });
+
+  it('should find a hoisted runtime from an app reached through a symlink', () => {
+    // `sigil check link` has the runtime above the app's real path and not above the
+    // link's, and refusing it as not installed told the author to install what was there
+    const repo = tempDir('sigil-runtime-range-hoist-');
+    const pkg = join(repo, 'node_modules', '@ttylabs', 'sigil');
+    mkdirSync(pkg, { recursive: true });
+    writeFileSync(join(pkg, 'package.json'), JSON.stringify({ version: '1.2.0' }));
+    const real = join(repo, 'packages', 'app');
+    mkdirSync(real, { recursive: true });
+    const link = join(tempDir('sigil-runtime-range-link-'), 'app');
+    symlinkSync(real, link, 'junction');
+
+    const app = { ...appWith(undefined), root: link };
+    expect(() => checkRuntime(app, own)).not.toThrow();
+    expect(() => checkRuntime(app, { range: '^2.0.0', version: '2.0.0' })).toThrow(/1\.2\.0/u);
   });
 
   it('should quote what it prints for a shell when the range has a space in it', () => {
@@ -206,12 +223,13 @@ describe('sigil check, from the built toolchain', () => {
     expect(ran.stderr).toContain(`npm install ${word('@ttylabs/sigil@^99.0.0')}`);
   });
 
-  it('should refuse a build the same way, before it writes anything', async () => {
+  it('should refuse a build the same way, and write no dist', async () => {
     const app = linkedFixture(fixture, 'sigil-runtime-range-build-');
     const ran = await run(toolchainWith('^99.0.0'), app, ['build']);
 
     expect(ran.code).toBe(1);
     expect(ran.stderr).toContain(`npm install ${word('@ttylabs/sigil@^99.0.0')}`);
+    expect(existsSync(join(app, 'dist'))).toBe(false);
   });
 
   it('should refuse an app that has no runtime installed', async () => {
@@ -228,7 +246,7 @@ describe('sigil check, from the built toolchain', () => {
     expect(ran.stderr).toContain('Found no installed @ttylabs/sigil');
   });
 
-  it('should build an app whose runtime is inside it', async () => {
+  it('should pass an app whose runtime is inside it, in check', async () => {
     const app = linkedFixture(fixture, 'sigil-runtime-range-ok-');
     const ran = await run(toolchainWith(`^${RUNTIME_VERSION}`), app, ['check']);
 

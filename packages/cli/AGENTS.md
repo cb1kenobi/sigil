@@ -4476,15 +4476,19 @@ other is refused with numbers.
   in `test/build/discover.test.ts`.
 
 - **The code a build writes is a protocol with the app's runtime, and the toolchain
-  declares the range it speaks it over (SIG-1114).** `sigil build` writes imports of
-  eight helpers from the app's own installed `@ttylabs/sigil/template` --
-  `rootElement`, `applyProp`, `applyProps`, `applyRef`, `applyText`, `appendValue`,
-  `rawElement` and `runComponent`, emitted by `src/template/emit.ts` -- and bakes
-  `Symbol.for('@ttylabs/sigil.builtCrashes')` into the generated schema
-  (`src/build/generate.ts`). **Those signatures and that symbol are a protocol between two
-  packages, and changing one is semver-major for both.** Nothing but the emitter reads
-  them, which is why a minor bump of the runtime is free to change anything else and
-  these are not free to change at all. The toolchain's manifest says so with a
+  declares the range it speaks it over (SIG-1114).** What `sigil build` writes imports
+  names out of the app's own installed `@ttylabs/sigil`, and that list is the protocol,
+  read off the emitters rather than from the ticket's (which said eight template helpers and
+  was one wrong): from `@ttylabs/sigil/template`, `rootElement`, `applyProp`, `applyRef`,
+  `applyText`, `appendValue`, `rawElement` and `runComponent` -- seven, since the runtime
+  also exports an `applyProps` that the emitter in `src/template/emit.ts` never writes (its
+  own private `#applyProps` emits `applyProp`); `box` and `text` from
+  `@ttylabs/sigil/element`; from the root, `main`, `errorHandler` and `CLIError`; from
+  `@ttylabs/sigil/i18n`, `loadMountedCatalog` and the `__` tag (`src/build/generate.ts`);
+  and two baked keys, `Symbol.for('@ttylabs/sigil.builtCrashes')` and
+  `Symbol.for('@ttylabs/sigil.bundledExtension')`. **A change to the signature or meaning of
+  any of those is semver-major for both packages.** Everything the generators and emitters
+  write is on that list, so a new import in either is a new entry on it. The toolchain's manifest says so with a
   `peerDependencies` range on `@ttylabs/sigil` (`workspace:^`, which publishes as
   `^<version>` -- the shape SIG-1104 gave the opt-in packages), and `inspect()` asks it
   of the app's copy before it reads anything: `checkRuntime()` in
@@ -4493,14 +4497,21 @@ other is refused with numbers.
   the install command, exit 1. The type check would otherwise report the missing helpers
   one at a time, as errors in code the author never wrote.
 
-  **It keeps its own exact dependency on the runtime as well.** The toolchain runs a
-  runtime of its own -- every command is written in sigil -- while the peer says what the
-  _app's_ must be, so the two answer different questions and neither makes the other
-  redundant. It is the one published package that has both.
+  **It keeps its own exact dependency on the runtime as well, and what that buys depends on
+  the package manager.** The toolchain runs a runtime of its own -- every command is written
+  in sigil -- while the peer says what the _app's_ must be, so the two declarations answer
+  different questions. It is the one published package that has both. Review measured
+  that pnpm (12.23, with `file:` specs, so not a registry install) hands a package that lists a
+  name as both a dependency and a peer the **app's** copy, so under pnpm the toolchain runs
+  on the app's runtime and the exact dependency is not a second copy; an out-of-range runtime
+  can then break the toolchain at import before it prints the refusal. Left as decided and
+  recorded rather than settled: dropping the dependency is the alternative, and costs the
+  toolchain a copy of its own under managers that would have given it one.
 
   **Which copy and which range are each read once, from the same place the rest of the
   build already looks.** The app's is `runtimeVersion()` in `bundled-extensions.ts` -- the
-  nearest `node_modules` above the app, which is where the bundler finds it, and not
+  nearest `node_modules` above the app's **real** path, which is where the bundler finds it
+  (a symlinked root is resolved first, or a hoisted runtime is not above it), and not
   `require.resolve()`, which also reads `NODE_PATH` -- and the judgement is `satisfies()`
   from `@ttylabs/sigil/extensions/install`, the semver reader a host already holds an
   extension's range against; this adds no second one. The toolchain's range is read from its
