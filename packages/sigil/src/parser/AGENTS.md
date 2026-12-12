@@ -1879,6 +1879,56 @@ after the signals' and the renderer's, and a section each at the end of
     `test/parser/diagnostics.test.ts`, `test/testing/command.test.ts`,
     `test/command-line.test.ts`, `test/components/command-line.test.ts` and
     `test/components/command-repl.test.ts`.
+- **A hook adds an argument or a subcommand with a declaration, and
+  `initArg()` and `initCommand()` stay unexported (SIG-1106).** The docs told a
+  hook to write `args.push(initArg(...))` and `commands.add(await initCommand(...))`,
+  and neither function is exported from any subpath, so the only route a hook had
+  was a plain declaration -- which crashed: `commands.add({ name })` read `aliases`
+  off `undefined`, and `args.push('[entry]')` left a string for `processArgs()` to
+  destructure. `options.add()` already took a declaration, so the question was
+  whether to export three functions or to make the other two registries do what
+  the first does. **Decided: the registries.** It keeps `init*()` internal, matches
+  the registry that was right, and leaves "`init*()` copies, never decorates"
+  alone. What it costs is two shapes of call:
+  - **`CommandRegistry.add()` is overloaded on what it was given.** A built
+    command is registered at once and the call returns nothing, which is every
+    caller inside the parser and must stay synchronous -- an `await` there would
+    turn a refusal into a rejection nobody awaits. A declaration is built by
+    `initCommand()` and registered by the same call, so every rule `add()` holds a
+    command to (a name nobody else answers to, one `default`) holds for it too, and
+    the call answers with a promise, as `options.add()` does. The test for "built" is
+    `Internal in cmd`, as `initOption()`'s is. A relative `path` in such a
+    declaration is read from the working directory, as an inline schema's is: a hook
+    has no file the declaration came from. `command-registry.ts` imports
+    `init-command.ts` and the reverse already held, which ES modules allow because
+    neither reads the other at load.
+  - **`args` is an `ArgumentList`, an `Array` with one method changed.** `push()`
+    builds each item with `initArg()`, runs `normalizeArgs()` over the list it would
+    make, and only then writes -- so a variadic argument with something pushed after
+    it is refused with the list as it was, rather than half promoted. `unshift()`,
+    `splice()` and an assignment by index take what an array takes, which is a built
+    argument and apply no list rule, and the docs say so rather than the list growing
+    a second mechanism. `push()` also refuses an argument another copy of sigil built
+    (`SIGIL_FOREIGN_INTERNAL`, as the two registries do), since `initArg()` would
+    take it for a declaration and rebuild it without a word.
+    `Symbol.species` is `Array`, so `map()` and `filter()` answer with plain arrays
+    and nothing constructs an `ArgumentList` by accident. It is made in
+    `initCommand()` after the name is parsed, because its refusals name the command.
+  - **A value that is not an object is `SIGIL_REGISTRY_ENTRY_INVALID`,** thrown
+    synchronously by `commands.add()` and rejected by `options.add()` (which is
+    `async` already), by `assertRegistryEntry()`. `options.add(null)` died on
+    `it.name` the same way and takes the same code; an argument already had
+    `SIGIL_ARGUMENT_INVALID` from `initArg()`, so it is not asked. The check says
+    what the value is by its kind and never echoes it, so there is nothing to
+    escape. What is wrong _inside_ a declaration keeps the code of its property.
+  - **The foreign-copy message for a command names both ways in now.** It said a
+    command of an extension can only be declared on the schema, which stopped being
+    true; see "A registry refuses what another copy built" in
+    `src/extensions/AGENTS.md`. `docs/errors.md`'s `SIGIL_FOREIGN_INTERNAL` sample
+    no longer calls `initOption()`, which a reader cannot.
+    Pinned by `test/parser/hook-registries.test.ts`. The hook is typed on a command
+    only: `Schema.hooks` has no `init` in its type, though the root command runs one,
+    which is a separate gap and is not changed here.
 - **What SIG-903 left, coded by SIG-908.** Three codes are new and the rest reuse
   one. `SIGIL_OUTPUT_NO_DATA` is a command that declares `format` and returned
   nothing, `SIGIL_OUTPUT_LOSSY` is the built-in `json` refusing a value it would
@@ -2810,6 +2860,29 @@ and a built app that answers `deploy` in `build-command.test.ts`.
   as a command, after a subcommand of a default` in
   `test/parser/default-command.test.ts`; if the pass ordering ever moves, those
   tests are the ones to revisit first.
+
+- **`--version` lets a missing required value through, exactly as `--help`
+  does (SIG-1107).** `asked()` in `src/parser/parse.ts` is the one predicate both
+  missing-value checks read, and it said `state.help` or a parser-added
+  `needsNoValues` command and not `state.version` -- so `deploy --version` was
+  `Missing required arguments: <service>`, `db migrate --version` named `--to`,
+  and a single-command app with a required positional (`mytool <file>`) could not
+  print its version at all,
+  while the help screen lists `--version` under "Global options" on every
+  command. A version is the same kind of answer as help: it is out of the schema
+  and no work is being asked for, so there is nothing for a missing value to be
+  missing from. It was an omission rather than a decision: nothing recorded
+  `--version` as validated, and the `needsNoValues` entry in
+  `src/completion/AGENTS.md` says the predicate exists so the two checks are one
+  rule. `state.version` is the signal and not `detectVersion()`, because it is
+  set only when help was not asked for -- `--help --version` is still help, and
+  `state.version` stays unset there, which is unchanged. Only the **missing**
+  checks read it, so an invalid value still throws beside `--version` (`--port
+  eight --version` fails on the way in, before any question was asked), which is
+  the rule `asked()`'s docblock already records for help. Pinned under `--version
+  was checked for required values and --help was not` in
+  `test/parser/regressions.test.ts`, with the three shapes of the ticket, the
+  refusal when `--version` is absent, the invalid value, and help winning.
 
 ### A token split at its `=` is handed on whole
 
@@ -3961,3 +4034,62 @@ written into the name), and each completion rule dropped (the walk, the spec).
   because the positive one's default still applies; an optional argument before a
   required one is promoted; and `multiple`, `required`, `type`, and `choices`
   written out on an argument object are all read.
+
+- **A `transform` is `(value: any, state) => unknown`, and a data type keeps its
+  names visible without refusing a widened string (SIG-1105).**
+  `Transformer` was `<T>(value: T, state) => Promise<T | unknown>`, which refused
+  the plain function the docs write -- `(v) => String(v).toUpperCase()` -- and
+  every parameter annotated narrower than `T`: `async (v: string) => v.trim()`
+  failed with TS2322 against the built declarations, in a repository whose own
+  option transforms were all `async` with an unannotated parameter, or threw, and
+  so never wrote a synchronous one that returns a value or one with a narrowly
+  annotated parameter. The parser awaits what it
+  returns (`parse.ts`, once per use for an option and once for the whole array of a
+  variadic argument), so a synchronous function was always meant to work. The value
+  is `any` and not `unknown` because a parameter is contravariant: `(v: string) =>`
+  is assignable to `(value: any) =>` and not to `(value: unknown) =>`. What it is
+  handed is the declared type's _input_, which is not always a string: a flag's
+  transform receives a boolean and a counter reached with a value a number, so
+  `(v: string) =>` on a flag type-checks and throws. The `any` is what makes the
+  annotation unchecked, and the annotation is the author's to get right.
+  The result is `unknown`: the destination's type is the declared `type`'s, and
+  `src/infer.ts` never reads a `transform`. Two call shapes that compiled against
+  the old type do not now -- `tr(v, s).then(...)` (the result is `unknown`) and an
+  explicit `tr<string>(...)` -- and nothing in the repository makes either; every
+  function assignable to the old type is assignable to the new one. A function that returns `undefined`
+  leaves the value as it was, as the parser has always done. `DataTransformer`,
+  exported and read by nothing, is gone. Pinned in `test/transform-types.test.ts`,
+  which fails `pnpm type-check` and not the runner, as the `routing.test.ts` pin
+  recorded in the root `AGENTS.md` does.
+
+  `type?: OptionDataType | string` collapses to `string`, so the names stop
+  completing, and it is now `OptionDataType | (string & {})` (and the argument's
+  likewise), which keeps them. **It is not narrowed to the names alone, though the
+  runtime refuses every other one and the ticket's first choice was to**, and the
+  reason is a measurement rather than a preference: with `| string` gone, an
+  options object kept in a variable without an annotation widens `type: 'int'` to
+  `string` and stops type-checking where it is passed on. That is not a corner.
+  It is `export default { options: { '-v, --verbose': { type: 'bool' } } }` --
+  the entry `sigil new` writes, and the shape `getting-started.md` and
+  `extensions.md` show -- imported by `dev.ts` and handed to `main({ schema })`.
+  Narrowed, the getting-started guide's own TypeScript fails `tsc` at `dev.ts` (six
+  errors across the two guides; `guides.test.ts`), and so did the scaffold's tests
+  in TypeScript, and so would the first option anybody added to a generated app --
+  with an error that names neither the option nor the fix, where the runtime's
+  `unsupported data type "integr"` names both. About ninety declarations in this
+  suite widened the same way. Catching the misspelling at `tsc` is worth that only
+  once the guides and the scaffold write `export default { ... } satisfies Schema`
+  (`sigil build` reads through `satisfies`; `packages/cli/src/build/literals.ts`),
+  and that is a change to what `sigil new` writes and what the guides teach, which
+  a types ticket does not carry. So `type: 'integr'` still type-checks and is still
+  refused when the declaration is initialized; the follow-up is the `satisfies` and
+  then the narrowing.
+
+  One limit this found and did not cause: an **unannotated** parameter in an
+  `args` entry's `transform` -- `args: [{ name: '<n>', transform: (v) => v }]`
+  inside `command()` -- makes the entry context-sensitive, TypeScript fixes `A` at
+  its default before the entry is read, and no argument is inferred (`argv.n` is
+  `unknown`, and the entry is refused as `undefined`). It is the same against the
+  old `Transformer`, so it is not this change, and an annotated parameter
+  `(v: string) =>` is not affected. An option's `transform` is unaffected either
+  way.

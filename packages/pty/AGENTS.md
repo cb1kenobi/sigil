@@ -20,8 +20,12 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
 - **A package of its own, because node-pty is native code.** The config stores'
   reasoning, for the same constraint: an app that never runs a child under a
   terminal pays nothing, and `@ttylabs/sigil` stays at zero dependencies. It
-  depends on `@ttylabs/sigil` for `whichSync()` and for the emulator's types, and
+  takes `@ttylabs/sigil` as a peer for `whichSync()` and for the emulator's types, and
   on `@lydell/node-pty`, pinned exactly.
+- **`@ttylabs/sigil` is a peer dependency (SIG-1104).** Recorded in full under "A sigil
+  app as an MCP server" in `packages/mcp/AGENTS.md`: `peerDependencies` is
+  `workspace:^`, `devDependencies` keeps the `workspace:*` link, and an app has one
+  runtime rather than one nested under this package.
 - **`@lydell/node-pty` under Node, `Bun.spawn({ terminal })` under Bun, and no
   addon of our own.** Each is the history file's finding: `node-pty` 1.1.0 cannot
   spawn on macOS and has no Linux prebuild, its beta fails every pnpm install

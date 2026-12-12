@@ -10,15 +10,15 @@ Unqualified `src/...` and `test/...` paths in this file mean
 This is a pnpm workspace with seven published packages, and the split is load
 bearing.
 
-| Package                | Name                   | Dependencies                                       |
-| ---------------------- | ---------------------- | -------------------------------------------------- |
-| `packages/sigil`       | `@ttylabs/sigil`       | **Zero, and that is a hard constraint**            |
-| `packages/cli`         | `@ttylabs/cli`         | Whatever it needs. Provides the `sigil` bin        |
-| `packages/config-xml`  | `@ttylabs/config-xml`  | `@ttylabs/sigil` and an XML parser. Opt-in per app |
-| `packages/config-yaml` | `@ttylabs/config-yaml` | `@ttylabs/sigil` and a YAML parser. Opt-in per app |
-| `packages/mcp`         | `@ttylabs/mcp`         | `@ttylabs/sigil` only. Opt-in per app              |
-| `packages/pty`         | `@ttylabs/pty`         | `@ttylabs/sigil` and node-pty. Opt-in per app      |
-| `packages/screenshot`  | `@ttylabs/screenshot`  | `@ttylabs/sigil` only, plus bundled fonts. Opt-in  |
+| Package                | Name                   | Dependencies                                              |
+| ---------------------- | ---------------------- | --------------------------------------------------------- |
+| `packages/sigil`       | `@ttylabs/sigil`       | **Zero, and that is a hard constraint**                   |
+| `packages/cli`         | `@ttylabs/cli`         | Whatever it needs. Provides the `sigil` bin               |
+| `packages/config-xml`  | `@ttylabs/config-xml`  | `@ttylabs/sigil` (peer) and an XML parser. Opt-in per app |
+| `packages/config-yaml` | `@ttylabs/config-yaml` | `@ttylabs/sigil` (peer) and a YAML parser. Opt-in per app |
+| `packages/mcp`         | `@ttylabs/mcp`         | `@ttylabs/sigil` (peer) only. Opt-in per app              |
+| `packages/pty`         | `@ttylabs/pty`         | `@ttylabs/sigil` (peer) and node-pty. Opt-in per app      |
+| `packages/screenshot`  | `@ttylabs/screenshot`  | `@ttylabs/sigil` (peer) only, plus bundled fonts. Opt-in  |
 
 **Zero production dependencies in `@ttylabs/sigil` is a hard constraint.** Anything the
 runtime needs — ANSI handling, text wrapping, dotenv, `which`, debug logging,

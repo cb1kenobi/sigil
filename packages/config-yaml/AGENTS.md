@@ -32,6 +32,10 @@ the diff and the three write refusals, `src/fidelity.ts` is `wouldLose`,
   is a read-only store wearing a write method. `yaml` has a document model that
   keeps comments, anchors, quoting styles and block scalars through a round trip,
   and it has no dependencies of its own.
+- **`@ttylabs/sigil` is a peer dependency (SIG-1104).** Recorded in full under "A sigil
+  app as an MCP server" in `packages/mcp/AGENTS.md`: `peerDependencies` is
+  `workspace:^`, `devDependencies` keeps the `workspace:*` link, and an app has one
+  runtime rather than one nested under this package.
 
 #### The version is pinned, and the famous row is not the one that matters
 

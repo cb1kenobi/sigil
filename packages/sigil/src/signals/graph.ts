@@ -33,6 +33,11 @@ const DIRTY = 2;
 
 type NodeState = typeof CLEAN | typeof CHECK | typeof DIRTY;
 
+// `State`, `Computed` and `Watcher` do not say `implements` for these two: the members
+// are `@internal`, so the published declarations omit them (SIG-1110) and a class
+// declaration claiming an interface it visibly lacks is TS2420 to an app compiling
+// without `skipLibCheck`. Where one is asked for, the use site checks it instead.
+
 /** A cell that can be read, and so can be depended on. */
 interface Producer {
   /**
@@ -572,7 +577,7 @@ function chainTooDeep(error: RangeError): RangeError {
 }
 
 /** A writable cell. */
-export class State<T> implements Producer {
+export class State<T> {
   #value: T;
   #equals: (a: T, b: T) => boolean;
   #watchedCallback: (() => void) | undefined;
@@ -659,7 +664,7 @@ interface Thrown {
 }
 
 /** A lazy, cached, automatically tracked derivation. */
-export class Computed<T> implements Producer, Consumer {
+export class Computed<T> {
   #fn: () => T;
   #equals: (a: T, b: T) => boolean;
   #value: T | undefined;
@@ -1195,7 +1200,7 @@ export class Computed<T> implements Producer, Consumer {
  * from becoming a burst of notifications -- the holder schedules, drains with
  * `getPending()`, and re-arms.
  */
-export class Watcher implements Consumer {
+export class Watcher {
   #notify: () => void;
   #armed = true;
   /** Watched signals, in the order they were first watched. */
