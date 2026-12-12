@@ -940,6 +940,18 @@ describe('the markdown reference', () => {
     expect(pageFor(referencePages(without), 'index.md')).toContain('mycli <command>');
   });
 
+  it('should spell the command slot optional where the command has a run of its own', async () => {
+    // SIG-1108: help and the page agreed about a default child and neither asked about a
+    // `run`, so a root that does its work bare said `<command>` on both
+    const rooted = await surface({ run() {}, commands: { build: { run() {} } } });
+    const nested = await surface({
+      commands: { db: { run() {}, commands: { up: { run() {} } } } },
+    });
+
+    expect(pageFor(referencePages(rooted), 'index.md')).toContain('mycli [command]');
+    expect(pageFor(referencePages(nested), 'db.md')).toContain('mycli db [command]');
+  });
+
   it('should not claim a bare invocation is a command its own default supersedes', async () => {
     // `dispatchDefaultCommand()` adopts a default and then asks *that* command
     // for a default of its own, so with a nested default `mycli` on its own runs

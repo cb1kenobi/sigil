@@ -36,6 +36,7 @@
 
 import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
 import {
+  commandSlotIsOptional,
   defaultPassthroughNote,
   formatValue,
   listedSpellings,
@@ -554,6 +555,8 @@ function table(head: readonly string[], rows: readonly (readonly string[])[]): s
  * @param children - Whether anything is listed under it.
  * @param options - Whether any option is passable here, its own or an
  *   ancestor's.
+ * @param optional - Whether the command slot may be left out, which is
+ *   `commandSlotIsOptional()`'s answer.
  * @returns The line.
  */
 function usage(
@@ -561,7 +564,7 @@ function usage(
   cmd: SurfaceCommand,
   children: boolean,
   options: boolean,
-  fallback: boolean
+  optional: boolean
 ): string {
   const parts = [program, ...cmd.path];
 
@@ -576,12 +579,12 @@ function usage(
     parts.push('[options]');
   }
   if (children) {
-    // `[command]` where a default child exists, which is what `usageLine()`
-    // already prints and what the parse does: a command token is not required
-    // when something runs without one. Measured, the page said `<command>`
-    // where help said `[command]` over the same schema, and bare `mycli` exits
-    // 0. Found by review
-    parts.push(fallback ? '[command]' : '<command>');
+    // `[command]` where a default child exists or the command has a `run` of its
+    // own, which is what `usageLine()` already prints and what the parse does: a
+    // command token is not required when something runs without one. Measured,
+    // the page said `<command>` where help said `[command]` over the same
+    // schema, and bare `mycli` exits 0. Found by review
+    parts.push(optional ? '[command]' : '<command>');
   }
   for (const arg of cmd.args) {
     parts.push(argSpelling(arg));
@@ -852,7 +855,9 @@ function page(
           own: options.length > 0,
           passthrough: cmd.passthrough === true,
         }),
-        fallback !== undefined
+        // a default child, or the command's own `run` -- the rule is help's own function
+        // (SIG-1108), and the surface records a `run` as `runnable`
+        commandSlotIsOptional({ defaultChild: fallback !== undefined, runnable: cmd.runnable })
       )
     )
   );

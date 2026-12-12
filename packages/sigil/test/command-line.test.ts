@@ -200,6 +200,20 @@ describe('openCommandLine() and the usage', () => {
   });
 });
 
+describe('openCommandLine() usage line, a command with a run of its own', () => {
+  it('should write [command] where the command runs without one (SIG-1108)', async () => {
+    const schema: Schema = {
+      commands: { db: { run: () => undefined, commands: { migrate: { run: () => undefined } } } },
+    };
+    const reader = await openCommandLine({ schema, session });
+    expect(reader.place('db ', 3).usage?.parts.map((part) => part.text)).toEqual([
+      'db',
+      '[options]',
+      '[command]',
+    ]);
+  });
+});
+
 describe('openCommandLine() over a routed tree', () => {
   /**
    * A routed `commands/` whose every module records that it was imported.

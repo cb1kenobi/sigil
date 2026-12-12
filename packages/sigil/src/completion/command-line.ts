@@ -39,6 +39,7 @@
  */
 
 import debug from '../debug/index.js';
+import { commandSlotIsOptional } from '../help/command-slot.js';
 import { __ } from '../i18n/index.js';
 import { writeOut } from '../output.js';
 import { argSpelling } from '../parser/argument/spelling.js';
@@ -706,7 +707,10 @@ export async function openCommandLine(opts: CommandLineOptions): Promise<Command
     const optionChain = onName ? chain : reading.options;
     const reachable = optionsOf(optionChain);
     const children = sortedChildren(target).filter((child) => offeredChild(target, child));
-    const fallback = target[Internal].commands.default;
+    const optional = commandSlotIsOptional({
+      defaultChild: target[Internal].commands.default !== undefined,
+      runnable: typeof target.run === 'function',
+    });
     const args = (
       !onName && reading.options.length > reading.chain.length
         ? (reading.options.at(-1) as InternalCommand)
@@ -727,7 +731,7 @@ export async function openCommandLine(opts: CommandLineOptions): Promise<Command
       parts.push({ current: onOption, text: __`[options]` });
     }
     if (children.length > 0) {
-      parts.push({ current: false, text: fallback ? __`[command]` : __`<command>` });
+      parts.push({ current: false, text: optional ? __`[command]` : __`<command>` });
     }
     for (const arg of args) {
       parts.push({ current: arg === onArg, text: argSpelling(arg) });
