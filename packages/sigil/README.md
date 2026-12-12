@@ -1139,8 +1139,9 @@ The two ends of that are conditional rather than part of every run.
 that failed goes straight to `beforeError` with nothing before it.
 
 A hook changes a command through the registries it is handed —
-`options.add(...)`, `args.push(initArg(...))`,
-`commands.add(await initCommand(...))` — which take effect immediately.
+`await options.add({ format: '--x [v]' })`, `args.push('[entry]')`,
+`await commands.add({ name: 'go', run() {} })` — each takes a declaration, and
+builds it. They take effect immediately.
 
 ### `afterRun`
 

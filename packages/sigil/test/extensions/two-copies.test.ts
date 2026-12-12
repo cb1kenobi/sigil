@@ -97,22 +97,25 @@ describe('two copies of the runtime', () => {
       );
     });
 
-    it('should say that a command is declared on the schema, since no registry call builds one', async () => {
+    it('should say that a command is declared, since the app that mounted it is the one to build it', async () => {
       const other = await otherCopy();
       const foreign = await other.initCommand({ name: 'ext', run() {} });
 
       expect(() => new CommandRegistry().add(foreign)).toThrow(
-        /declared on its schema's `commands`/u
+        /declared on its schema's `commands`, or from a hook with commands\.add\(declaration\)/u
       );
     });
 
     it('should leave a plain declaration alone, which is the way an extension adds one', async () => {
       const registry = new OptionRegistry();
+      const commands = new CommandRegistry();
 
       await registry.add({ format: '--region <r>' });
+      await commands.add({ name: 'declared', run() {} });
       await new CommandRegistry().add(await initCommand({ name: 'ok', run() {} }));
 
       expect(registry.has('region')).toBe(true);
+      expect(commands.has('declared')).toBe(true);
     });
 
     it('should not mistake an ordinary symbol, or something that is not an object, for another copy', () => {
