@@ -750,6 +750,67 @@ describe('a package whose dependencies are not inside it', () => {
   );
 
   /**
+   * What a host said and how it ended, with `ended` settling on `close` and not on `exit`
+   * (SIG-1101). `exit` fires when the process is gone, and node documents that its stdio
+   * may still be open: a last line written just before it was not always read yet, and a test
+   * that read `said()` on `exit` saw an empty stderr over a host that had reported its
+   * timeout. `close` is after the streams have ended, so everything the host wrote is in
+   * `said()` once `ended` has settled. Every host test goes through this and none listens
+   * for `exit` of its own. `gone()` is what a wait for the host's pids says when the host has
+   * ended first, and is read on the same event for the same reason.
+   */
+  function watchHost(host: ChildProcess): {
+    ended: Promise<{ code: number | null; signal: NodeJS.Signals | null }>;
+    gone: () => string | undefined;
+    said: () => string;
+  } {
+    let said = '';
+    let gone: string | undefined;
+
+    host.stderr?.on('data', (chunk: Buffer) => {
+      said += chunk.toString();
+    });
+
+    const ended = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((done) => {
+      host.once('close', (code, signal) => {
+        gone = `it exited (${code ?? signal}) ${said.trim().split('\n').at(-1) ?? ''}`;
+        done({ code, signal });
+      });
+    });
+
+    return { ended, gone: () => gone, said: () => said };
+  }
+
+  it.skipIf(process.platform === 'win32')(
+    'should hold what a host said until its stdio has closed, and not read it as it exits',
+    async () => {
+      // not on Windows, where a child that is not detached is ended with its parent and never
+      // writes (libuv puts it in a job object): the siblings that need a host are skipped there too
+      // a line written by a process the host started, after the host has gone, is what `exit`
+      // loses every time and a host's own last line lost now and then, under load: the host
+      // ends, and what it wrote is still on its way (SIG-1101)
+      const host = spawn(
+        process.execPath,
+        [
+          '-e',
+          `require('node:child_process').spawn(process.execPath, ['-e', "setTimeout(() => console.error('LAST'), 400)"], { stdio: ['ignore', 'ignore', 'inherit'] }); console.error('FIRST'); process.exit(3);`,
+        ],
+        { stdio: ['ignore', 'ignore', 'pipe'] }
+      );
+      const { ended, said } = watchHost(host);
+
+      try {
+        expect((await ended).code).toBe(3);
+        expect(said()).toContain('FIRST');
+        expect(said()).toContain('LAST');
+      } finally {
+        host.kill('SIGKILL');
+      }
+    },
+    60_000
+  );
+
+  /**
    * A process of its own that installs, from what was built, because the signal has to
    * be real. `before` is the host's own code, run first. The manager ignores `SIGTERM`
    * when `ignore` is set. Its pids are written down once it and its child are running.
@@ -791,29 +852,14 @@ describe('a package whose dependencies are not inside it', () => {
       env: process.env,
       stdio: ['ignore', 'ignore', 'pipe'],
     });
-    let said = '';
-    let gone: string | undefined;
-
-    host.stderr?.on('data', (chunk: Buffer) => {
-      said += chunk.toString();
-    });
-
-    const ended = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((done) => {
-      host.once('exit', (code, signal) => {
-        gone = `it exited (${code ?? signal}) ${said.trim().split('\n').at(-1) ?? ''}`;
-        done({ code, signal });
-      });
-    });
+    const { ended, gone, said } = watchHost(host);
 
     try {
       return {
         ended,
         host,
-        said: () => said,
-        pids: [
-          await pidOf(pids, 'manager', () => gone),
-          await pidOf(pids, 'grandchild', () => gone),
-        ],
+        said,
+        pids: [await pidOf(pids, 'manager', gone), await pidOf(pids, 'grandchild', gone)],
       };
     } catch (error) {
       host.kill('SIGKILL');
@@ -988,28 +1034,16 @@ try {
       env: process.env,
       stdio: ['ignore', 'ignore', 'pipe'],
     });
-    let said = '';
-    let gone: string | undefined;
-
-    host.stderr?.on('data', (chunk: Buffer) => {
-      said += chunk.toString();
-    });
-
-    const ended = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((done) => {
-      host.once('exit', (code, signal) => {
-        gone = `it exited (${code ?? signal}) ${said.trim().split('\n').at(-1) ?? ''}`;
-        done({ code, signal });
-      });
-    });
+    const { ended, gone, said } = watchHost(host);
 
     try {
       const found: number[] = [];
 
       for (const name of dirs) {
-        found.push(await pidOf(pids, name, () => gone));
+        found.push(await pidOf(pids, name, gone));
       }
 
-      return { ended, host, pids: found, said: () => said };
+      return { ended, host, pids: found, said };
     } catch (error) {
       host.kill('SIGKILL');
 
