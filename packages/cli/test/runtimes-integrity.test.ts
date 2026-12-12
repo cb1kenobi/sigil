@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { createServer } from 'node:http';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -44,6 +44,12 @@ const waited: number[] = [];
 /** Runs before each rename, so a test can make one fail the way Windows does. */
 let beforeRename: ((to: string) => void) | undefined;
 
+/**
+ * Whether a removal of this path fails, as Windows' `EBUSY` does for a directory a scanner holds
+ * (SIG-1125). Nothing else makes `rmSync` fail the same way on every platform.
+ */
+const unremovable = vi.hoisted(() => ({ removing: (_path: string): boolean => false }));
+
 vi.mock('node:fs', async (original) => {
   const actual = await original<typeof import('node:fs')>();
 
@@ -58,6 +64,15 @@ vi.mock('node:fs', async (original) => {
       beforeRename?.(String(to));
 
       return actual.renameSync(from, to);
+    },
+    rmSync: (path: string, options?: Parameters<typeof actual.rmSync>[1]) => {
+      if (unremovable.removing(String(path))) {
+        throw Object.assign(new Error(`EBUSY: resource busy or locked, rmdir '${path}'`), {
+          code: 'EBUSY',
+        });
+      }
+
+      return actual.rmSync(path, options);
     },
   };
 });
@@ -174,6 +189,7 @@ describe('verifying a runtime against its own origin', () => {
   });
 
   afterEach(() => {
+    unremovable.removing = () => false;
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
@@ -231,6 +247,51 @@ describe('verifying a runtime against its own origin', () => {
       expect((refusal as Error).message).toContain('Nothing was extracted or run');
       expect(existsSync(cached('node'))).toBe(false);
       expect(readdirSync(join(box, 'cache', 'sigil/runtimes', 'node'))).toEqual([]);
+    });
+
+    it('should keep the digest refusal, not the scratch directory that could not be removed (SIG-1125)', async () => {
+      const bytes = Buffer.from('not an archive');
+      origin({ bytes, digest: sha256(archive('node', 'REAL')) });
+      unremovable.removing = (path) => basename(path).includes('.partial-');
+
+      const refusal = await resolve('node', VERSION, TARGET).catch((error: Error) => error);
+
+      expect((refusal as Error).message).toContain('Refusing node 9.9.9');
+      expect((refusal as Error).message).not.toMatch(/EBUSY|rmdir/);
+      // left for `sweep()`, which removes a `<version>.partial-*` directory once it is an hour old
+      const left = readdirSync(join(box, 'cache', 'sigil/runtimes', 'node'));
+
+      expect(left).toHaveLength(1);
+      expect(left[0]).toMatch(/^\d+\.\d+\.\d+\.partial-/);
+    });
+
+    it('should cache a verified runtime whose scratch directory could not be removed afterwards (SIG-1125)', async () => {
+      const bytes = archive('node', 'REAL');
+      origin({ bytes, digest: sha256(bytes) });
+      unremovable.removing = (path) => basename(path).includes('.partial-');
+
+      const path = await resolve('node', VERSION, TARGET);
+
+      expect(readFileSync(path, 'utf-8')).toBe('REAL');
+      expect(existsSync(join(cached('node'), 'sigil-verified.json'))).toBe(true);
+      expect(
+        readdirSync(join(box, 'cache', 'sigil/runtimes', 'node')).filter((name) =>
+          name.includes('.partial-')
+        )
+      ).toHaveLength(1);
+    });
+
+    it('should remove its scratch directory when nothing refuses, which is what the two above leave out', async () => {
+      const bytes = archive('node', 'REAL');
+      origin({ bytes, digest: sha256(bytes) });
+
+      await resolve('node', VERSION, TARGET);
+
+      expect(
+        readdirSync(join(box, 'cache', 'sigil/runtimes', 'node')).filter((name) =>
+          name.includes('.partial-')
+        )
+      ).toEqual([]);
     });
 
     it.skipIf(process.platform === 'win32')(

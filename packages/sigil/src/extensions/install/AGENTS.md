@@ -2001,7 +2001,7 @@ asserted by reading the record and the mount's directory back.
     to fail as Node's own `EACCES ... rename '.partial-...'`. `git.test.ts` holds the git half with
     an `ssh` that prints its working directory.
   - **A scratch directory that will not go never fails the operation, and is left for the sweep**
-    (SIG-1124). `removeScratch()` in `store.ts` is the one removal of a `makeScratch()` directory,
+    (SIG-1124). `removeScratch()` in `remove-scratch.ts` is the one removal of a `makeScratch()` directory,
     for `fetchedGit()`, `fromTarball()` and `archiveVersion()`, each of which removed it in a
     `finally` and so lost whatever its `try` was throwing to the removal's own error. On Windows
     CI that was `EBUSY: resource busy or locked, rmdir '...\.partial-...\repo'` where an oversized
@@ -2021,11 +2021,7 @@ asserted by reading the record and the mount's directory back.
     catch and say nothing, and the removal of a version directory after a record that could not be
     written was the same defect inside a `catch` -- it is now a swallowed removal, swept by the next
     install under the name, as the comment above it already said. One more has the shape and was
-    left: `withDependenciesOnly()` in `dependencies.ts` puts `package.json` back, and removes what
-    the second run was given, in a `finally`, so a failure there can replace the manager's own
-    error. It is a different mechanism -- files inside the staging directory, which a failed
-    install discards whole -- and is not reachable from outside that file, so it is a follow-up and
-    not part of this rule. `scratch-removal.test.ts` replaces `node:fs`'s `rmSync` with one that
+    left for SIG-1125, which settled it below: `withDependenciesOnly()` in `dependencies.ts`. `scratch-removal.test.ts` replaces `node:fs`'s `rmSync` with one that
     refuses `.partial-*`, since nothing else makes a removal fail the same way on every platform;
     it holds the git, tarball, dry-run and record cases for the error kept and, all but the record,
     for the success kept, and a control that a fetch with nothing refusing leaves nothing. That
@@ -2033,6 +2029,49 @@ asserted by reading the record and the mount's directory back.
     "nothing left" assertions on the very leftover this rule excuses. The record case is skipped
     on Windows, its forced failure being a rename onto a directory. It could not be run on Windows by its author: that the real `EBUSY` is what
     Windows answers is the ticket's evidence, not this suite's.
+  - **The same defect in three other `finally` blocks, and what a failure means at each one
+    (SIG-1125).** The rule is SIG-1124's -- a cleanup that fails never replaces the error in flight --
+    and what it means with **no** error is decided by what the leftover costs, which differs:
+    - `withDependenciesOnly()` (`dependencies.ts`) **fails the install**. Its `finally` put
+      `package.json` back and took away the `bunfig.toml` the second run was given, and the staging
+      directory is what `moveInto()` then makes the extension: a manifest left with no `scripts` is
+      a different package from the one published, and a `bunfig.toml` with `ignoreScripts = false`
+      in it turns scripts on for every later install in that directory. Nothing sweeps either, so
+      `removeScratch()`'s rule does not fit. With an error in flight the directory is discarded whole
+      by `install()`'s own `finally`, so the put-back is still attempted and its failure is dropped:
+      the manager's error is what the user is told. Every step is tried whatever the one before it
+      did (a manifest that would not go back does not leave the `bunfig.toml`), the first failure
+      is the one reported, and the removal gained `removeScratch()`'s five retries. The
+      message names the code and no path (`could not be put back as it was shipped ... (EBUSY), so
+      nothing was installed`), and the write of the manifest has no retry, because `writeFileSync()`
+      has none to give and a retry loop around it would be a mechanism of its own.
+    - `runtimes.ts` (`@ttylabs/cli`), the `<version>.partial-*` download directory, **never fails
+      and is left for `sweep()`**, which removes it once it is an hour old at the top of the next
+      download into that cache: the same rule as a `.partial-*` of `makeScratch()`, for the same
+      reason. A runtime that was verified and cached is not thrown away over its scratch directory.
+    - `compile.ts` (`@ttylabs/cli`), `scratch()` and `compileWithNode()`'s `sigil-sea-*`
+      directory, **never fail and have no sweep**: they are under the operating system's temporary
+      directory (`sigil-compile-*` and `sigil-sea-*`), which is its to reclaim and not ours to
+      guarantee, and the result is a binary that works. What is left is whatever the compile put
+      there, which is the SEA config and a build's working files, and it stays until the operating
+      system clears its temporary directory. Inventing a sweep for a directory
+      the toolchain does not own was refused.
+    - **One definition.** `removeScratch()` is the body all of them need -- `rmSync()` with the
+      retries, swallowed -- so it is not copied into `packages/cli`: it moved out of `store.ts`
+      into `remove-scratch.ts`, which imports `node:fs` and nothing else, and is exported from
+      `@ttylabs/sigil/extensions/install` beside `digestOf()` and `timedFetch()`, which
+      `runtimes.ts` already imports from there for the same reason (the one definition of the
+      download). A file of its own rather than a re-export of `store.ts`, because the entry that
+      mounts extensions pays for every module its static graph reaches and `store.ts` is
+      seventeen kilobytes of the installer. A directory with no sweep that the toolchain **does**
+      own and that matters should not use it, and there is none today.
+    - Tests: `dependencies-restore.test.ts` replaces `node:fs`'s `writeFileSync` and `rmSync` for
+      the manifest and the `bunfig.toml`; `runtimes-integrity.test.ts` and
+      `compile-cleanup.test.ts` in `packages/cli` replace `rmSync` for the scratch directories, and
+      the mock reaches `removeScratch()` through the built package (it is inlined). Each site has an
+      error-kept case, a success case and a control that nothing refusing leaves nothing; with the
+      plain `finally` put back each site's error-kept and success cases fail. Not run on Windows by
+      its author: that the real answer is `EBUSY` is SIG-1124's evidence.
   - **The URL decision, and the wording it moved.** Keeping the skip was the other answer, and
     it was refused: a URL record is the one kind a dry run could say nothing about, and an
     answer that costs one download -- which the upgrade it predicts makes anyway -- is better

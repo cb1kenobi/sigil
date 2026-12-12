@@ -513,15 +513,59 @@ async function withDependenciesOnly(
 
   writeFileSync(at, JSON.stringify(edited));
 
+  /**
+   * Puts the manifest back and takes away what the second install was given besides, which is
+   * not part of the package. Every step is tried whatever the one before it did, and the first
+   * failure is thrown.
+   */
+  const putBack = (): void => {
+    const failures: unknown[] = [];
+
+    try {
+      writeFileSync(at, original);
+    } catch (error) {
+      failures.push(error);
+    }
+
+    for (const file of files) {
+      try {
+        rmSync(join(dir, file), { force: true, maxRetries: 5, retryDelay: 100 });
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+
+    if (failures.length > 0) {
+      throw failures[0];
+    }
+  };
+
   try {
     await fn();
-  } finally {
-    writeFileSync(at, original);
-
-    // what the second install was given besides, which is not part of the package
-    for (const file of files) {
-      rmSync(join(dir, file), { force: true });
+  } catch (error) {
+    // the install's own failure is what the caller is told (SIG-1125), and the directory is
+    // discarded whole with it, so what could not be put back goes with it
+    try {
+      putBack();
+    } catch {
+      // never over `error`
     }
+
+    throw error;
+  }
+
+  // nothing failed, so the directory is what becomes the extension, and one that is not
+  // what the publisher shipped -- no `scripts`, or a `bunfig.toml` that turns them on -- is
+  // reported rather than installed
+  try {
+    putBack();
+  } catch (error) {
+    const { code } = error as { code?: unknown };
+
+    throw new CLIError(
+      `The package could not be put back as it was shipped after its dependencies' install scripts ran (${typeof code === 'string' ? escapeControls(code) : 'an error'}), so nothing was installed.`,
+      { cause: error }
+    );
   }
 }
 

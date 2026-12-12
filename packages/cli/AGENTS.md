@@ -7042,6 +7042,13 @@ about what a valid app is would be the worse half of the feature.
   best effort and per entry: one that cannot be examined or removed -- a dangling
   symlink -- does not stop the ones after it.
 
+  **A removal of the directory that fails never replaces the download's own error, and never
+  fails a runtime that was verified and cached (SIG-1125).** The `finally` goes through
+  `removeScratch()` from `@ttylabs/sigil/extensions/install`, which swallows, and what it leaves is
+  exactly what `sweep()` is for. `compile.ts`'s two temporary directories use it too, with no sweep:
+  they are the operating system's. The reasons and the rest are under `removeScratch()` in
+  `packages/sigil/src/extensions/install/AGENTS.md`.
+
   **A rename over a running executable** is refused on Windows. The other build put
   the same verified bytes there, so `download()` uses what is there if
   `distrust()` accepts it and fails, with removal of the entry attempted, if not.

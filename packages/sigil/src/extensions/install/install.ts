@@ -33,6 +33,7 @@ import { resolvePackage, unreachable, wantsToken } from './npm.js';
 import { bearerFor, readNpmrc, type Npmrc } from './npmrc.js';
 import { kindOf, readManifest, type Manifest } from './package.js';
 import { recordedRegistry, registryFor } from './registry.js';
+import { removeScratch } from './remove-scratch.js';
 import { parseSource, type ParsedSource } from './source.js';
 import {
   assertMount,
@@ -45,7 +46,6 @@ import {
   readRecord,
   RECORD_FILE,
   recordDir,
-  removeScratch,
   sweepMount,
   sweepPartials,
   writeRecord,
