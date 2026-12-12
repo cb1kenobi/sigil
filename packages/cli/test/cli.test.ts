@@ -474,8 +474,12 @@ describe('@ttylabs/cli', () => {
       // release of `@ttylabs/sigil` gets a second copy nested under the package
       // (SIG-1104). `workspace:^` publishes as `^<version>` and the dev link
       // keeps the workspace resolving to this checkout
-      const optIn = manifests.filter(({ path }) =>
-        /^packages\/(?:config-xml|config-yaml|mcp|pty|screenshot)\//.test(path)
+      // every published package but the runtime and the toolchain
+      const optIn = manifests.filter(
+        ({ path }) =>
+          path.startsWith('packages/') &&
+          path !== 'packages/sigil/package.json' &&
+          path !== 'packages/cli/package.json'
       );
       expect(optIn.map(({ path }) => path)).toHaveLength(5);
 

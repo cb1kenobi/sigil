@@ -24,13 +24,16 @@ full.
   resolves one `@ttylabs/sigil` with every package `deduped` onto it. `pinned
   dependencies` in `packages/cli/test/cli.test.ts` skips peers by design and
   `should declare the runtime as a peer in every opt-in package` holds all five to
-  the shape. One rule across five, including `pty` and `config-*`, which share no
-  state with the runtime: two runtimes also double what an app loads, and the
-  package's types name the runtime's, so two copies can be two incompatible `Schema`s.
-  **What the ticket said broke, and did not.** The report was that with two copies
+  the shape. One rule across five, including `pty` and `config-*`: two runtimes
+  double what an app loads, the packages' types name the runtime's so two copies can
+  be two incompatible `Schema`s, and the config stores' errors go through the
+  runtime's `__`, whose catalog is a module-level `let` in `i18n/index.ts` rather
+  than a slot -- measured with two copies, a catalog loaded into the app's copy
+  translated the app's messages and left the store's in English.
+  **What the ticket said broke, and what does.** The report was that with two copies
   `observeProgress()` and `askRemotely()` are called on one and the app reports and
-  prompts on the other, so progress and elicitation go nowhere. Measured, they do
-  not: `output.ts` keeps its observers on `globalThis` under
+  prompts on the other, so progress and elicitation go nowhere. For those two it is
+  not so: `output.ts` keeps its observers on `globalThis` under
   `Symbol.for('@ttylabs/sigil.progressObservers')` and `components/prompt.ts` its asker
   under `Symbol.for('@ttylabs/sigil.remoteAsker')`, so every copy in a process shares
   them (the extension decision "Two copies of the runtime" in
@@ -39,11 +42,27 @@ full.
   heard by an observer from the other, and a prompt in one was answered by an asker
   installed from the other; and the fixture app served through a copy of this
   package whose own `node_modules/@ttylabs/sigil` was a second copy of the runtime
-  sent three `notifications/progress` and one `elicitation/create` as with one. So
-  there is **no regression test of the loss**, because there is no loss to pin, and
-  the slots are what keeps it so: a module-level `let` added to either file would
-  reintroduce the defect, and that is a decision about those two files rather than
-  about the manifest. The peer is the rule for the rest of what two copies cost.
+  sent three `notifications/progress` and one `elicitation/create` as with one.
+  **What does break is a prompt that reads the parse state.** `child.ts` runs the
+  call through `main()` of _this package's_ copy, so the `ParseState` the command
+  receives was built by that copy, and the app's `select({ option, state })`
+  (SIG-719, the fixture's `deploy`) reads `state[Internal].options` with the app's
+  `Internal` -- a per-copy `Symbol('sigil.internal')`, by design. Measured with the
+  same two layouts: one copy answers `{"region":"us","sure":true}`, two answer
+  `isError: true`, `Cannot read properties of undefined (reading 'options')`, with
+  or without arguments. The peer is what keeps an app out of that state; there is
+  **no regression test that two copies fail**, because it would pin a defect rather
+  than a rule -- the manifest assertion is the guard, and the `Symbol.for` slots are
+  why the two the ticket named do not need one. A module-level `let` added to either
+  file would reintroduce the loss the ticket described.
+  **A peer is not installed by every path.** `extensions install` installs an
+  extension's dependencies with `--legacy-peer-deps`, `auto-install-peers=false` and
+  `--omit=peer` on purpose, so an extension that depends on one of these packages and
+  not on `@ttylabs/sigil` itself now has no runtime for the package to import
+  (`ERR_MODULE_NOT_FOUND`, measured with npm and the installer's flags); before, the
+  package brought its own. Such an extension lists `@ttylabs/sigil` under its own
+  `dependencies` as well. A `sigil new` app already does, and so does any app that
+  imports the runtime; Yarn does not auto-install peers either.
   **`^0.0.1` is exactly `0.0.1`**, since a caret on a `0.0.x` version allows no
   other; the range widens by itself when the version is set to `1.0.0`, and until then
   an app has to be on the version this repository is on.

@@ -11,8 +11,8 @@ npm install @ttylabs/pty
 ```
 
 `@ttylabs/sigil` is a **peer dependency**: the app and this package share one copy of the
-runtime, the app's own, and a second one is never installed beside it. Your app
-already depends on `@ttylabs/sigil`; if it does not, install it too.
+runtime, the app's own, rather than a second one nested under this package. Your
+app already depends on `@ttylabs/sigil`; if it does not, install it too.
 
 `@ttylabs/sigil` has no dependencies, and a pty needs native code under Node, so it
 is a package of its own. Under Node it is

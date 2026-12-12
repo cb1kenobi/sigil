@@ -8,8 +8,8 @@ npm install @ttylabs/config-yaml
 ```
 
 `@ttylabs/sigil` is a **peer dependency**: the app and this store share one copy of the
-runtime, the app's own, and a second one is never installed beside it. Your app
-already depends on `@ttylabs/sigil`; if it does not, install it too.
+runtime, the app's own, rather than a second one nested under this package. Your
+app already depends on `@ttylabs/sigil`; if it does not, install it too.
 
 ```js
 import { yaml } from '@ttylabs/config-yaml';
