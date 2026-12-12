@@ -768,10 +768,11 @@ scripts it will not run are something a caller has to be told; they arrive as
     the others, and that the run's own cause was `128` is **inferred, not seen**: `taskkill` was
     run with `stdio: 'ignore'`, and neither failure kept its exit code or its words.
     - **What is done.** `endTree()` keeps what `taskkill` prints and its exit code. A zero exit
-      is a tree that ended, as before. A non-zero exit is excused in one case only: the code is
-      `128`, `taskkill` named a process other than the manager (so it walked a tree, and the
-      manager's own number alone is a manager that was already gone, which leaves its children
-      where they are), and **every** number in its output is no longer running after up to 2 s.
+      is a tree that ended, as before. A non-zero exit is excused in one case only (the
+      code was `128` here, and is not asked any more, see SIG-1123 below): `taskkill` named a
+      process other than the manager (so it walked a tree, and the manager's own number alone is
+      a manager that was already gone, which leaves its children where they are), and **every**
+      number in its output is no longer running after up to 2 s.
       The manager's own line names its parent, which is the installer and not in the tree, so
       this process's number is not asked about (found in review: real output has it, and a stand-in
       that printed pid 4 hid that). The numbers are read out of the text with a pattern for digits and not for its sentences,
@@ -779,8 +780,8 @@ scripts it will not run are something a caller has to be told; they arrive as
       are asked about with `process.kill(pid, 0)`, which is `processIsGone()` in `lock.ts`, the
       one definition the lock's holder check shares; on Windows libuv answers it from
       `GetExitCodeProcess`. A process it cannot ask about reads as running, which keeps the
-      message. Anything else -- another exit code, a `128` that names nobody but the manager, a
-      survivor, a `taskkill` that cannot be started -- says "did not end" as before, **and now
+      message. Anything else -- a refusal that names nobody, a non-zero exit that names nobody but the
+      manager, a survivor, a `taskkill` that cannot be started -- says "did not end" as before, **and now
       says why**: the exit code, the numbers still running, and what `taskkill` printed, under
       what the manager printed. No process listing is run, in the product or anywhere, and
       nothing here runs on POSIX.
@@ -792,8 +793,8 @@ scripts it will not run are something a caller has to be told; they arrive as
       after it was stopped" as what is shown.
     - **Limits, recorded rather than fixed.** A process `taskkill` never named is not looked
       for, which is the trust a zero exit already had; a number that Windows has given out again
-      within the 2 s reads as a survivor, which keeps the message and costs nothing else; and
-      `128` from a mixed run, some processes not found and some refused, is judged by the
+      within the 2 s reads as a survivor, which keeps the message and costs nothing else; and a
+      non-zero exit from a mixed run, some processes not found and some refused, is judged by the
       liveness of the refused ones and not by the code. What `taskkill` prints is kept to
       16 KiB, and an answer longer than that is **never excused**, since its pids past the cut
       were never read and a refusal there would be a survivor reported as ended (found in
@@ -809,9 +810,12 @@ scripts it will not run are something a caller has to be told; they arrive as
       platform for the length of the stop (`process.platform` redefined as `win32`, put back after) and
       points `SystemRoot` at a `System32/taskkill.exe` that ends what the mode says, prints
       what it is told to and exits as told, over a real manager and a real child holding its pipes.
-      Two cases are the `128` over a gone tree (English, and French) and must not say "did not
-      end"; five must (a survivor, an exit of 1, only the manager named, no `taskkill`, and an
-      answer cut past its survivor, `flooded`). Sabotaged five ways, each failing only its own
+      The cases that must not say "did not end" are a gone tree (English, and French, under 128,
+      255 and 1: SIG-1123); the ones that must are a survivor (under 128 and 255), a
+      refused command line that names nobody, only the manager named (under 128 and 255), no
+      `taskkill`, an answer cut past its survivor (`flooded`) and a `taskkill` that was itself
+      killed. Sabotaged five ways (two of them, ignoring the exit code and excusing any
+      exit code, are the rule since SIG-1123, and its 255 cases ask for them now), each failing only its own
       cases: the old rule (any non-zero), ignoring the exit code, not asking whether anything is
       still running, counting the manager's own number as a tree, and excusing any exit code;
       and a sixth, the `close` that does not wait for the answer, fails five, since the
@@ -819,7 +823,64 @@ scripts it will not run are something a caller has to be told; they arrive as
       survivor is started `detached`, out of the group the stop kills, so only `giveUp` can
       report it, and leaving `taskkill`'s answer out of that message fails it and nothing else.
       What is **not** shown is what the real `taskkill` prints and exits with in the race,
-      which is what the first failing Windows run will say.
+      which is what the first failing Windows run will say -- and it said `255`, below.
+    - **The exit code is not asked at all, only the processes are (SIG-1123).** The next Windows
+      run (PR 1052, job 150613866143, node 26) failed the same real-bun case with the 128 rule in
+      place and `taskkill /T /F exited 255`: eight lines, `SUCCESS` for seven processes and
+      `ERROR: The process with PID 2636 (child process of PID 5396) could not be terminated.
+      Reason: There is no running instance of the task.` for the eighth, which is the number
+      the other lines name as the parent of two of the ones it ended, so it was a process that
+      had ended while the walk went on. It is SIG-1100's case in every particular but the code,
+      so the code is a way `taskkill` fails and not the evidence that the tree is there:
+      `128` and `255` are both observed, nothing documents either, and a third would have
+      been the next failure. What a non-zero exit is excused on is now the two conditions that
+      were always the evidence -- `taskkill` named a process other than the manager, and every
+      number it named is no longer running -- under any exit code. **Kept:** numbers and not
+      sentences, since the sentences are translated; an answer cut at 16 KiB is never excused;
+      and a `taskkill` that was killed (a `signal` and no code) is never excused either,
+      since it did not finish the walk and what it had named says nothing of what it had not
+      reached. **That guard is POSIX's:** libuv reports a signal on Windows only for a child this
+      process called `kill()` on, which nothing does to `taskkill`, so one ended from outside
+      there (antivirus, a crash) arrives as a numeric code and is judged by what it named. The
+      `killed` case proves the guard with POSIX signal semantics only, and a code in the NTSTATUS
+      range (`0xC0000000` and up) is not refused for it because the stand-in cannot exit with
+      one on the platform the suite runs on; it is a limit, from reading libuv and not from a run. **What it costs:** an exit of `1` over a tree whose every named process is gone
+      is excused too, where it was not. A refusal of the command line names no process, and
+      the stand-in (`invalid`) prints `ERROR: Invalid argument/option` for it, and it is
+      kept; a code that says "failed" over a walk that named processes and left none running is
+      a tree that ended, which is what the message "did not end" would have got wrong. The
+      cases above run under 128, 255 and 1, and were sabotaged three ways, each failing only its
+      own: keying on 128 again (fails the 255 and 1 cases, and the 255 survivor too, whose "still running" line is only
+      written for a walk it asked about), excusing a
+      `taskkill` that was killed, and not asking whether anything is still running (fails the
+      three survivor cases). **Not shown:** the real exit and output are Windows's, and the 255
+      case is proved with a stand-in over the output the ticket quotes, not with a real
+      `taskkill`.
+    - **The real-bun case reads the process table until it holds the tree, and finds bun by
+      either spelling or by parentage (SIG-1123).** The same case failed on a rerun (PR 1054,
+      job 150631689950, node 22) with `bun was not in the process table` and an empty list,
+      45.7 s into a test whose timeout is 30 s. It read the table **once**, when the fake server
+      first saw data, and found bun by the path it was started as or its `realpathSync.native`
+      form. The log cannot tell the two causes apart, and both fit: PowerShell starts slowly on a
+      loaded runner and reads the table after the stop, when there is no bun to find; or the
+      table spells the path another way than the two it was looked up by. So both are covered
+      and neither is claimed. The read is repeated until a table holds bun with a `git` under
+      it or the install is over, which is what a slow start needs; `bunIn()` falls back to the
+      process this one started under bun's name (`name` is Windows's, and `ps` has none), which
+      is what a spelling needs; the listing is read once before the install, which warms it and
+      fails with "holds nothing of this process" if it cannot be read at all; and a failure says
+      how many reads there were and of how many rows. What the test proves is unchanged: bun, and
+      the git it started, were in a table before the stop and are gone after. **Limits:**
+      the fallback is keyed on this process's pid, which every test file of the threads pool
+      shares, so a bun another file started directly at the same moment could match it (it
+      would need a `git` under it to be taken, and the failure says what was read); the table
+      read has no timeout of its own, as before, so a hung PowerShell holds the test to its 90 s;
+      and a first
+      read that takes longer than the whole timeout still misses the tree, which a longer
+      timeout and not a better read would fix, and nothing says it was that slow. The retry is
+      sabotaged on macOS by making the first read empty (the old single read fails with the
+      new message, the new loop passes) and the parentage by removing it; the Windows jobs
+      are the only real proof of either.
   - **A manager has no controlling terminal, and a git dependency's ssh passphrase cannot
     be typed.** Measured on macOS (Darwin 27, node 24) under a pty from `Bun.spawn({
     terminal })`: a child in the host's session opens `/dev/tty`; a child spawned
