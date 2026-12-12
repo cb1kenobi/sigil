@@ -3,7 +3,14 @@ import { word } from '../src/shell.ts';
 import { copyFixture, linkedFixture } from './copy-fixture.ts';
 import { run } from './spawned.ts';
 import { tempDir } from './temp.ts';
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  realpathSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -200,12 +207,22 @@ describe('sigil check, from the built toolchain', () => {
   function toolchainWith(range: string): string {
     const root = tempDir('sigil-toolchain-copy-');
     const manifest = JSON.parse(readFileSync(join(cli, 'package.json'), 'utf-8')) as {
+      dependencies: Record<string, string>;
       peerDependencies: Record<string, string>;
     };
     manifest.peerDependencies['@ttylabs/sigil'] = range;
     writeFileSync(join(root, 'package.json'), JSON.stringify(manifest));
     copyFixture(join(cli, 'dist'), join(root, 'dist'));
-    symlinkSync(join(cli, 'node_modules'), join(root, 'node_modules'), 'junction');
+    // one junction per dependency, to where it really is, rather than one to the whole
+    // `node_modules`: a pnpm link inside a linked directory is a junction reached through
+    // a junction, which node on Windows did not resolve (`Cannot find package
+    // '@ttylabs/sigil'` from the copy, on all three Windows jobs). A link straight to the
+    // real directory is what `linkedFixture()` makes, and resolves everywhere
+    for (const name of Object.keys(manifest.dependencies)) {
+      const link = join(root, 'node_modules', name);
+      mkdirSync(dirname(link), { recursive: true });
+      symlinkSync(realpathSync(join(cli, 'node_modules', name)), link, 'junction');
+    }
     return join(root, 'dist', 'sigil.mjs');
   }
 
