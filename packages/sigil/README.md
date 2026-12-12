@@ -1547,6 +1547,8 @@ replaces it with the literal it read at build time. A plain string works too.
 
 Leave `version` out and no flag is added. `--help` outranks it: being asked
 what a program does and answering with a version string is not an answer.
+Like `--help`, it is not held up by a required argument or option that argv did
+not give: `mycli deploy --version` prints the version.
 
 Help is context-sensitive — it describes the command argv actually reached:
 

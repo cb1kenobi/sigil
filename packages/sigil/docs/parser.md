@@ -1593,8 +1593,9 @@ $ mycli build --help
 prints `build`'s help rather than `Missing required arguments: <entry>`. Asking
 what a command needs and being told that you did not provide it is not an answer.
 
-That covers a missing required option and a missing required argument, and
-nothing else. A value that will not coerce still throws, because it failed while
+`--version` answers the same way, and `mycli deploy --version` prints the version
+where `deploy` takes a required argument. That covers a missing required option
+and a missing required argument, and nothing else. A value that will not coerce still throws, because it failed while
 argv was being read — before there was a question to answer.
 
 `--help` with no command named describes the program even when a default command

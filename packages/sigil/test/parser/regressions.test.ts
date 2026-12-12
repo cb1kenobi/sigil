@@ -3417,4 +3417,27 @@ describe('--version was checked for required values and --help was not', () => {
     expect(state.help).toBeTruthy();
     expect(state.version).toBeUndefined();
   });
+
+  it('should print the version from main() and run nothing', async () => {
+    const out: string[] = [];
+    const write = vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+      out.push(String(chunk));
+      return true;
+    });
+    const before = process.exitCode;
+    const ran = vi.fn();
+    try {
+      await main({
+        argv: ['deploy', '--version'],
+        schema: { ...schema, commands: { deploy: { args: ['<service>'], run: ran } } },
+      });
+      expect(process.exitCode).toBe(before);
+    } finally {
+      write.mockRestore();
+      process.exitCode = before;
+    }
+
+    expect(out.join('')).toBe('1.2.3\n');
+    expect(ran).not.toHaveBeenCalled();
+  });
 });
