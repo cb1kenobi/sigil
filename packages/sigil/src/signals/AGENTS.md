@@ -881,6 +881,58 @@ the entry it belongs to.
   leaks were in the renderer and in this drain, and the renderer's half is under
   "A root and a frame run untracked" in `src/renderer/AGENTS.md`.
 
+- **`@internal` strips a member from the declarations, and a class does not say
+  `implements` for what it stripped (SIG-1110).** `stripInternal` was set nowhere,
+  so the build emitted 37 `@internal` members into the `.d.mts` files as ordinary
+  public, writable fields: `version`, `sinks`, `liveCount`, `sources`, `state`,
+  `stale`, `incomplete`, `refresh()` and `notify()` on `State`, `Computed` and
+  `Watcher`; `CellBuffer`'s `rawChars()`, `rawStyles()`, `rawOccupied()` and
+  `styleView`; `Context.id`; and three i18n functions. Removing a typed public
+  field after 1.0 is a breaking change, so it is settled before it.
+
+  **tsdown's declaration pass honours it.** `isolatedDeclarations` is on, so the
+  declarations are `rolldown-plugin-dts`'s over `oxc`, not `tsc`'s, and that plugin
+  reads `compilerOptions.stripInternal` from the build's tsconfig -- so it is set in
+  `tsconfig.build.json` and nowhere else. `tsconfig.json` is what the type-check and
+  the tests read, and it still sees every member; only what ships is stripped.
+  Moving the members to `#private` was not needed.
+
+  **The tag is a substring match.** The emitter drops a declaration whose comment
+  contains `@internal` anywhere -- a sentence that says a function is "not marked
+  `@internal`" strips it too, which is how `inEnglish()` was lost on the first try.
+  Write "internal tag" in prose.
+
+  **Stripping a member leaves what named it.** `declare class State<T> implements
+  Producer` came out with the members of `Producer` gone and `Producer` itself not
+  exported, which is TS2420 for any app compiling without `skipLibCheck` and was
+  invisible to this repository, which compiles with it. So the three classes say
+  nothing after their name now, and the use sites that ask for a `Producer` or a
+  `Consumer` check it structurally, as they did. `dist.test.ts` compiles every
+  subpath with `skipLibCheck: false` so the next one is found, and a second test
+  fails if any `.d.mts` holds the tag.
+
+  **What stays public.** `inEnglish()` is imported by name by `@ttylabs/cli`
+  (`src/reference/markdown.ts`, `test/reference.test.ts`), so it carries no
+  internal tag and is in the declarations as it was; `saveLocale()` and
+  `mountContext()` are imported only by files inside this package and are
+  stripped -- they are still exported from `dist/i18n.mjs`, which is what the
+  extensions and nested `main()` need, and a test that reaches them imports `src/`.
+  No ejected component's registry entry uses any of the three. Where these belong
+  rather than on the `i18n` subpath is SIG-1115's.
+
+  The website's module pages are drawn from the declarations, so the two stripped
+  names are on no page; `STRIPPED` in `website/test/modules.test.ts` names them as the
+  run-time exports a page deliberately omits, and fails once an entry is documented or
+  no longer exported. Not stripping them instead was refused: it would publish what
+  the ticket exists to hide, ahead of SIG-1115 deciding.
+
+  **`Context<T>` is structural in the published types.** Its `id` is `@internal`
+  and stripped, so the declaration is `{ readonly defaultValue: T }` and an app can
+  hand a literal of that shape where a context is asked for; before, the required
+  `id` refused it. The signal classes stay nominal through `#private`. Accepted for
+  now rather than branding the type; a brand would be a change to what `createContext()`
+  returns.
+
 ### A resource: an async value, built on the graph and not in it
 
 `resource()` (`src/signals/resource.ts`) and the renderer's `createResource()`

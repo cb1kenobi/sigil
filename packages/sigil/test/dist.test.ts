@@ -2,7 +2,7 @@ import { dist, graphBytes, shippedModules, staticBuiltins, staticGraph } from '.
 import { tempDir } from './temp.js';
 import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
@@ -1544,5 +1544,108 @@ describe('what the treemap loads', () => {
     expect(graph.some((name) => readFileSync(join(dist, name), 'utf8').includes(message))).toBe(
       true
     );
+  });
+});
+
+/**
+ * What the declarations say, which is what an app's compiler reads of the package.
+ *
+ * Every `@internal` member in `src/` is an ordinary public one to the compiler until
+ * the build is told otherwise, and with `stripInternal` unset the declarations
+ * carried 37 of them as writable fields (SIG-1110): `State`, `Computed` and
+ * `Watcher` with their `version`, `sinks` and `state`, a `CellBuffer`'s raw views.
+ * Removing a typed public field after 1.0 is a breaking change, so the marker has
+ * to mean what it says, and this is the half that checks the output rather than
+ * the tag.
+ */
+describe('the shipped declarations', () => {
+  /** Every declaration file, subdirectories included, by path relative to `dist/`. */
+  function declarations(): string[] {
+    return readdirSync(dist, { recursive: true, encoding: 'utf8' })
+      .filter((name) => name.endsWith('.d.mts'))
+      .map((name) => name.split(sep).join('/'))
+      .sort();
+  }
+
+  it('should ship no member marked @internal', () => {
+    // a count from a clean build: `dist/` can hold chunks an earlier branch left
+    // behind when a cached build skipped the `rimraf`, which is also why the
+    // message names the file rather than only a number
+    const files = declarations();
+    expect(files.length, `no declarations in ${dist}; run \`pnpm build\``).toBeGreaterThan(0);
+
+    const marked = files.filter((name) =>
+      readFileSync(join(dist, name), 'utf8').includes('@internal')
+    );
+    expect(marked).toEqual([]);
+  });
+
+  it('should not name a member it omitted', () => {
+    // the other half of stripping: `declare class State<T> implements Producer`
+    // survives the strip with the members `Producer` needs gone, and an app that
+    // compiles without `skipLibCheck` fails TS2420 over a package it did nothing
+    // wrong with. So every subpath is compiled with the check on, which finds
+    // that and any later declaration that refers to a removed member
+    const exports = (
+      JSON.parse(
+        readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'package.json'), 'utf8')
+      ) as { exports: Record<string, { types?: string } | string> }
+    ).exports;
+    const paths: Record<string, string[]> = {};
+    const subpaths: string[] = [];
+
+    for (const [key, value] of Object.entries(exports)) {
+      const types = typeof value === 'string' ? undefined : value.types;
+      if (types) {
+        const specifier = key === '.' ? '@ttylabs/sigil' : `@ttylabs/sigil/${key.slice(2)}`;
+        paths[specifier] = [join(dist, '..', types)];
+        subpaths.push(specifier);
+      }
+    }
+    expect(subpaths.length).toBeGreaterThan(40);
+
+    const dir = tempDir('sigil-declarations-');
+    writeFileSync(
+      join(dir, 'app.ts'),
+      subpaths
+        .map((specifier, i) => `import * as m${i} from '${specifier}'; void m${i};`)
+        .join('\n')
+    );
+    writeFileSync(
+      join(dir, 'tsconfig.json'),
+      JSON.stringify({
+        compilerOptions: {
+          module: 'esnext',
+          moduleResolution: 'bundler',
+          noEmit: true,
+          paths,
+          skipLibCheck: false,
+          strict: true,
+          types: ['node'],
+          typeRoots: [join(dist, '..', 'node_modules', '@types')],
+        },
+        files: ['app.ts'],
+      })
+    );
+
+    const tsc = join(dist, '..', 'node_modules', 'typescript', 'bin', 'tsc');
+    let output = '';
+    try {
+      execFileSync(process.execPath, [tsc, '-p', join(dir, 'tsconfig.json')], {
+        encoding: 'utf8',
+        stdio: 'pipe',
+      });
+    } catch (err) {
+      // the compiler reports on stdout, so anything on stderr or a bare non-zero exit
+      // is a `tsc` that never ran -- which an empty stdout alone would read as clean
+      const { stdout, stderr, status } = err as {
+        stdout?: string;
+        stderr?: string;
+        status?: number;
+      };
+      output = `exit ${status}\n${stdout ?? ''}${stderr ?? ''}`;
+    }
+
+    expect(output).toBe('');
   });
 });
