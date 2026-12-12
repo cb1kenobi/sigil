@@ -920,6 +920,12 @@ the entry it belongs to.
   No ejected component's registry entry uses any of the three. Where these belong
   rather than on the `i18n` subpath is SIG-1115's.
 
+  The website's module pages are drawn from the declarations, so the two stripped
+  names are on no page; `STRIPPED` in `website/test/modules.test.ts` names them as the
+  run-time exports a page deliberately omits, and fails once an entry is documented or
+  no longer exported. Not stripping them instead was refused: it would publish what
+  the ticket exists to hide, ahead of SIG-1115 deciding.
+
   **`Context<T>` is structural in the published types.** Its `id` is `@internal`
   and stripped, so the declaration is `{ readonly defaultValue: T }` and an app can
   hand a literal of that shape where a context is asked for; before, the required
