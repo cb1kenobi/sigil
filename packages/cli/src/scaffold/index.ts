@@ -273,6 +273,25 @@ function builtToRun(opts: ScaffoldOptions): boolean {
   return opts.tui !== undefined && (opts.syntax ?? 'jsx') === 'jsx';
 }
 
+/** The Biome a new app installs, and the version `biome.json`'s `$schema` names. */
+const BIOME = '2.6.10';
+
+/**
+ * The TypeScript an eslint app is written with, which is **not** this
+ * toolchain's.
+ *
+ * `typescript-eslint` reads the program through TypeScript's JavaScript API, and
+ * 7.0 is the native port, which ships none until 7.1: `typescript-eslint`
+ * declares `typescript: >=4.8.4 <6.1.0`, so `npm install` refuses the pair
+ * (ERESOLVE) and `eslint` stopped with "typescript-eslint does not support TS
+ * 7.0" where an install was forced. 6.0.3 is the newest it accepts, and it is a
+ * compiler that has `tsc` and so keeps `sigil build`'s type check working, which
+ * an npm alias to `@typescript/typescript6` would not -- that package ships
+ * `tsc6`, and the build looks for `bin.tsc`. The other linters leave the
+ * toolchain's own version alone.
+ */
+const ESLINT_TYPESCRIPT = '6.0.3';
+
 /**
  * The linters, and the versions a new app asks for.
  *
@@ -284,23 +303,42 @@ function builtToRun(opts: ScaffoldOptions): boolean {
  * this repository at all and never will be, so there is nothing to read for
  * them either.
  *
- * Caret rather than exact, which is the one place this parts company with the
- * pinning rule: these are ranges on tools whose releases this repository does
- * not track, and pinning one means a scaffold that hands out a version that was
- * current the day it was written. The app's own lockfile is what pins them.
+ * Caret rather than exact where nothing else the scaffold writes depends on the
+ * version, which is `oxlint`, `eslint` and `@eslint/js`: these are ranges on
+ * tools whose releases this repository does not track, and pinning one means a
+ * scaffold that hands out a version that was current the day it was written. The
+ * app's own lockfile is what pins them. **Exact where something does**:
+ * `@biomejs/biome`, because `biome.json` names the schema of that version and a
+ * range would install a newer one than the file says; and the three an eslint
+ * TypeScript app adds, `typescript-eslint`, `globals` and `typescript`, which
+ * are written against one another (SIG-1109).
+ *
+ * `deps` takes the app's language, which decides what the linter needs.
  */
 const LINTERS = {
-  biome: { config: 'biome.json', deps: { '@biomejs/biome': '^2.5.14' }, script: 'biome check .' },
+  biome: {
+    config: 'biome.json',
+    deps: () => ({ '@biomejs/biome': BIOME }),
+    script: 'biome check .',
+  },
   eslint: {
     config: 'eslint.config.js',
-    deps: { '@eslint/js': '^10.0.1', eslint: '^10.11.0' },
+    deps: (language: Language) => ({
+      '@eslint/js': '^10.0.1',
+      eslint: '^10.11.0',
+      globals: '17.15.0',
+      ...(language === 'ts'
+        ? { typescript: ESLINT_TYPESCRIPT, 'typescript-eslint': '8.75.0' }
+        : {}),
+    }),
     script: 'eslint .',
   },
   none: undefined,
-  oxlint: { config: '.oxlintrc.json', deps: { oxlint: '^1.85.0' }, script: 'oxlint' },
+  oxlint: { config: '.oxlintrc.json', deps: () => ({ oxlint: '^1.85.0' }), script: 'oxlint' },
 } as const satisfies Record<
   Linter,
-  { config: string; deps: Record<string, string>; script: string } | undefined
+  | { config: string; deps: (language: Language) => Record<string, string>; script: string }
+  | undefined
 >;
 
 /** One file to write. */
@@ -389,8 +427,9 @@ function manifest(opts: ScaffoldOptions): string {
     dev: builtToRun(opts)
       ? `sigil build --quiet && node dist/${name}.mjs`
       : `node dev.${ext(language)}`,
-    // the runtime it embeds lives in `sigil.json` rather than here, so this
-    // script and the release workflow cannot name different ones
+    // the runtime it embeds is asked for when this runs, and the release workflow
+    // names `--runtime bun` on its own command line: CI cannot be asked, and
+    // nothing in `sigil.json` says one (see the comment on that file below)
     package: 'sigil package',
   };
 
@@ -408,7 +447,7 @@ function manifest(opts: ScaffoldOptions): string {
 
   const lint = LINTERS[linter];
   if (lint) {
-    Object.assign(devDependencies, lint.deps);
+    Object.assign(devDependencies, lint.deps(language));
     scripts.lint = lint.script;
   }
 
@@ -627,8 +666,41 @@ export default {
 `;
 }
 
+/**
+ * The eslint config: `dist` ignored, the recommended rules, Node's globals, and
+ * every extension the scaffold writes matched.
+ *
+ * A flat config matches `.js`, `.mjs` and `.cjs` on its own and nothing else,
+ * so a `.ts`, `.tsx` or `.jsx` was never linted -- `--print-config` answered
+ * `undefined` for one -- and Node's globals are not in `js.configs.recommended`,
+ * so `process` was `no-undef` in the app's own first command. A `.jsx` is only
+ * parsed with `ecmaFeatures.jsx`; `typescript-eslint` handles `.tsx` by itself.
+ *
+ * @param language - The app's language: TypeScript adds the parser and its rules.
+ * @returns The file's contents.
+ */
+function eslintConfig(language: Language): string {
+  const ts = language === 'ts';
+  return `import js from '@eslint/js';
+import { defineConfig } from 'eslint/config';
+import globals from 'globals';
+${ts ? "import tseslint from 'typescript-eslint';\n" : ''}
+export default defineConfig([
+  { ignores: ['dist'] },
+  js.configs.recommended,
+${ts ? '  tseslint.configs.recommended,\n' : ''}  {
+    files: ['**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}'],
+    languageOptions: {
+      globals: globals.node,
+      parserOptions: { ecmaFeatures: { jsx: true } },
+    },
+  },
+]);
+`;
+}
+
 /** The linter's config, where there is one. */
-function linterConfig(linter: Linter): ScaffoldFile | undefined {
+function linterConfig(linter: Linter, language: Language): ScaffoldFile | undefined {
   if (linter === 'oxlint') {
     return {
       contents: `${JSON.stringify(
@@ -642,13 +714,7 @@ function linterConfig(linter: Linter): ScaffoldFile | undefined {
 
   if (linter === 'eslint') {
     return {
-      contents: `import js from '@eslint/js';
-
-export default [
-  { ignores: ['dist'] },
-  js.configs.recommended,
-];
-`,
+      contents: eslintConfig(language),
       path: LINTERS.eslint.config,
     };
   }
@@ -657,9 +723,16 @@ export default [
     return {
       contents: `${JSON.stringify(
         {
-          $schema: 'https://biomejs.dev/schemas/2.0.0/schema.json',
-          files: { includes: ['**', '!dist'] },
-          linter: { enabled: true, rules: { recommended: true } },
+          $schema: `https://biomejs.dev/schemas/${BIOME}/schema.json`,
+          // the scaffold's imports are in this repository's oxfmt order, which
+          // `new-tui.test.ts` holds the templates to and Biome sorts differently
+          assist: { actions: { source: { organizeImports: 'off' } } },
+          files: { includes: ['**', '!dist', '!vlt-lock.json'] },
+          formatter: { indentStyle: 'space', indentWidth: 2, lineWidth: 100 },
+          javascript: { formatter: { quoteStyle: 'single', trailingCommas: 'es5' } },
+          json: { formatter: { expand: 'always' } },
+          linter: { enabled: true },
+          yaml: { formatter: { quoteStyle: 'single' } },
         },
         undefined,
         2
@@ -681,11 +754,12 @@ export default [
  * the one-job shape is not obvious: it exists only because Bun cross-compiles,
  * and the Node equivalent is a matrix.
  *
- * The runtime is named in `sigil.json` rather than on the command line, so
- * there is one place an app says what it ships on and this file cannot come to
- * disagree with the app's own `package` script. The comment block says what to change for
- * Node, because a workflow that silently only works one way is worse than one
- * that explains itself.
+ * The runtime is named on the command line, `--runtime bun`, and not in
+ * `sigil.json`: CI cannot be asked which one, and a `package.runtime` written
+ * there would mean the question `sigil package` asks on a laptop arrived
+ * already answered. The comment block says what to change for Node, because a
+ * workflow that silently only works one way is worse than one that explains
+ * itself.
  *
  * @param opts - What was chosen: the app's name, which is also its bin, and the
  *   manager and pnpm version its commands are spelled with.
@@ -1221,7 +1295,7 @@ export function scaffold(opts: ScaffoldOptions): ScaffoldFile[] {
     });
   }
 
-  const linter = linterConfig(opts.linter);
+  const linter = linterConfig(opts.linter, opts.language);
   if (linter) {
     files.push(linter);
   }
