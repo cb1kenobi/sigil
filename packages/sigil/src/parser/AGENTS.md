@@ -3961,3 +3961,54 @@ written into the name), and each completion rule dropped (the walk, the spec).
   because the positive one's default still applies; an optional argument before a
   required one is promoted; and `multiple`, `required`, `type`, and `choices`
   written out on an argument object are all read.
+
+- **A `transform` is `(value: any, state) => unknown`, and a data type keeps its
+  names visible without refusing a widened string (SIG-1105).**
+  `Transformer` was `<T>(value: T, state) => Promise<T | unknown>`, which refused
+  the plain function the docs write -- `(v) => String(v).toUpperCase()` -- and
+  every parameter annotated narrower than `T`: `async (v: string) => v.trim()`
+  failed with TS2322 against the built declarations, in a repository that wrote no
+  option `transform` in TypeScript and so never saw it. The parser awaits what it
+  returns (`parse.ts`, once per use for an option and once for the whole array of a
+  variadic argument), so a synchronous function was always meant to work. The value
+  is `any` and not `unknown` because a parameter is contravariant: `(v: string) =>`
+  is assignable to `(value: any) =>` and not to `(value: unknown) =>`, and the one
+  thing a transform is written against is the type its declaration says it receives.
+  The result is `unknown`: the destination's type is the declared `type`'s, and
+  `src/infer.ts` never reads a `transform`. A function that returns `undefined`
+  leaves the value as it was, as the parser has always done. `DataTransformer`,
+  exported and read by nothing, is gone. Pinned in `test/transform-types.test.ts`,
+  which fails `pnpm type-check` and not the runner, like the `routing.test.ts` pin
+  above.
+
+  `type?: OptionDataType | string` collapses to `string`, so the names stop
+  completing, and it is now `OptionDataType | (string & {})` (and the argument's
+  likewise), which keeps them. **It is not narrowed to the names alone, though the
+  runtime refuses every other one and the ticket's first choice was to**, and the
+  reason is a measurement rather than a preference: with `| string` gone, an
+  options object kept in a variable without an annotation widens `type: 'int'` to
+  `string` and stops type-checking where it is passed on. That is not a corner.
+  It is `export default { options: { '-v, --verbose': { type: 'bool' } } }` --
+  the entry `sigil new` writes, and the shape `getting-started.md` and
+  `extensions.md` show -- imported by `dev.ts` and handed to `main({ schema })`.
+  Narrowed, the getting-started guide's own TypeScript fails `tsc` at `dev.ts` (six
+  errors across the two guides; `guides.test.ts`), and so did the scaffold's tests
+  in TypeScript, and so would the first option anybody added to a generated app --
+  with an error that names neither the option nor the fix, where the runtime's
+  `unsupported data type "integr"` names both. About ninety declarations in this
+  suite widened the same way. Catching the misspelling at `tsc` is worth that only
+  once the guides and the scaffold write `export default { ... } satisfies Schema`
+  (`sigil build` reads through `satisfies`; `packages/cli/src/build/literals.ts`),
+  and that is a change to what `sigil new` writes and what the guides teach, which
+  a types ticket does not carry. So `type: 'integr'` still type-checks and is still
+  refused when the declaration is initialized; the follow-up is the `satisfies` and
+  then the narrowing.
+
+  One limit this found and did not cause: an **unannotated** parameter in an
+  `args` entry's `transform` -- `args: [{ name: '<n>', transform: (v) => v }]`
+  inside `command()` -- makes the entry context-sensitive, TypeScript fixes `A` at
+  its default before the entry is read, and no argument is inferred (`argv.n` is
+  `unknown`, and the entry is refused as `undefined`). It is the same against the
+  old `Transformer`, so it is not this change, and an annotated parameter
+  `(v: string) =>` is not affected. An option's `transform` is unaffected either
+  way.

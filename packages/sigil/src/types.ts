@@ -165,7 +165,20 @@ export type DataType = 'auto' | 'bool' | 'date' | 'int' | 'json' | 'number' | 's
 
 export type ArgDataType = DataType;
 
-export type Transformer = <T>(value: T, state: ParseState) => Promise<T | unknown>;
+/**
+ * A `transform` on an option or an argument: given the value argv wrote -- a
+ * string, once per use for an option and an array of them for a variadic
+ * argument -- and the parse so far, it returns the value that goes on to type
+ * coercion. Synchronous or asynchronous, because the parser awaits what it
+ * returns.
+ *
+ * The value is `any` and not `unknown`: a transform is written against the one
+ * type its declaration says it receives, `(v: string) => v.trim()`, and a
+ * parameter annotated narrower than `unknown` is not assignable from it. The
+ * result is `unknown` because the destination's type is the declared `type`'s,
+ * not whatever a transform happened to return.
+ */
+export type Transformer = (value: any, state: ParseState) => unknown;
 
 /**
  * A description written as a function, resolved while the declaration is
@@ -262,7 +275,14 @@ export interface Argument {
   name: string;
   required?: boolean;
   transform?: Transformer;
-  type?: ArgDataType | string;
+  /**
+   * An argument's data type's name. Written `| (string & {})` and not `| string` so the
+   * names still complete in an editor -- a bare `string` absorbs them -- while a
+   * schema kept in an unannotated variable, whose literals TypeScript widens to
+   * `string`, still type-checks. A name that is not a data type is refused when the
+   * declaration is initialized, with a message that says so (SIG-1105).
+   */
+  type?: ArgDataType | (string & {});
 }
 
 export interface InternalArgument extends Argument {
@@ -736,8 +756,6 @@ export interface HelpSections {
   add(section: HelpSection): Promise<void>;
 }
 
-export type DataTransformer = (value: string) => unknown;
-
 export type OptionDataType = DataType | 'count';
 
 /**
@@ -793,7 +811,14 @@ export interface Option {
   negate?: boolean;
   required?: boolean;
   transform?: Transformer;
-  type?: OptionDataType | string;
+  /**
+   * An option's data type's name. Written `| (string & {})` and not `| string` so the
+   * names still complete in an editor -- a bare `string` absorbs them -- while a
+   * schema kept in an unannotated variable, whose literals TypeScript widens to
+   * `string`, still type-checks. A name that is not a data type is refused when the
+   * declaration is initialized, with a message that says so (SIG-1105).
+   */
+  type?: OptionDataType | (string & {});
 }
 
 export interface InternalOption extends Option {
