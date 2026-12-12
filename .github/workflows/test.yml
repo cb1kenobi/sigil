@@ -115,12 +115,26 @@ jobs:
     name: Test on node ${{ matrix.node }} and ${{ matrix.os }}
     needs: changes
     if: needs.changes.outputs.packages == 'true'
-    runs-on: ${{ matrix.os }}
+    # Linux and macOS run on self-hosted machines (the Linux file server and the
+    # Mac mini), and Windows stays on GitHub's runner. `matrix.os` is still the
+    # hosted image's name, so the job names do not change, and `self-hosted` is
+    # the labels that replace it on the two platforms that have a machine. A pull
+    # request from a fork never runs there: its code is a stranger's, and a
+    # self-hosted job runs directly on the machine rather than in a fresh VM, so
+    # a fork falls back to the hosted image. A push has no `pull_request`, so the
+    # fork test is empty and a push to `main` runs self-hosted too. Each machine
+    # takes one job at a time, so its three node versions queue one after another.
+    runs-on: ${{ (matrix.self-hosted && !github.event.pull_request.head.repo.fork) && fromJSON(matrix.self-hosted) || matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         node: [22, 24, 26]
         os: [macos-latest, ubuntu-latest, windows-latest]
+        include:
+          - os: macos-latest
+            self-hosted: '["self-hosted", "macOS", "bench"]'
+          - os: ubuntu-latest
+            self-hosted: '["self-hosted", "Linux", "bench"]'
 
     steps:
       - name: Checkout repository
@@ -140,9 +154,11 @@ jobs:
       # `completion-words.test.ts` runs `quoteWord()`'s output through every bash
       # and zsh it finds. macOS has both; the Ubuntu image has bash 5 and no zsh,
       # so without this the zsh half runs on macOS alone, and the test fails on
-      # Linux if it is still missing. Windows runs neither.
+      # Linux if it is still missing. Windows runs neither. Only GitHub's image
+      # needs it, which is where a fork's pull request runs: the self-hosted
+      # Linux machine has zsh installed, and its runner account has no `sudo`.
       - name: Install zsh
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
         run: sudo apt-get update && sudo apt-get install -y zsh
 
       # Two tests need a pty, which node cannot open and this repository takes no
@@ -165,5 +181,14 @@ jobs:
       - name: Type check
         run: pnpm type-check
 
+      # vitest runs a worker per core but one, which is 23 on the self-hosted
+      # Linux machine's 24 cores against 3 on GitHub's 4. The tests that time
+      # themselves -- the linear-time checks, and the latch scan that reads the
+      # whole tree under a 10 s limit -- then share a crowded machine, much of it
+      # efficiency cores, and failed there while the suite as a whole ran four
+      # times faster. Eight is that machine's performance cores. Empty leaves
+      # vitest's own default, which is what GitHub's runners get.
       - name: Run tests
         run: pnpm coverage
+        env:
+          VITEST_MAX_WORKERS: ${{ runner.environment == 'self-hosted' && '8' || '' }}

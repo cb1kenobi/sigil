@@ -315,7 +315,7 @@ makes it testable with a fixture directory and no bundler at all.
   object where it now assigns a property -- a new failure mode in generated code,
   bought for nothing. Dynamic command _registration_ is already a hook's job and
   already works: an `init` or `parse` hook is handed the registries and can
-  `commands.add(await initCommand(...))`.
+  `await commands.add({ ... })`, with a declaration (SIG-1106).
 - **`subcommandLoaded` is the hook, and it is the parent's rather than the
   command's own.** A hook wrapping a command's own load cannot usefully exist and
   that is the whole of why one looked unbuildable for a while: the command has to
@@ -5843,7 +5843,8 @@ people's software and will move.
   wrote. The versions are written down in the scaffold now, as carets rather than
   pins: these are tools whose releases this repository does not track, and
   pinning one hands out whatever was current the day it was written. The app's
-  own lockfile is what pins them.
+  own lockfile is what pins them. **Except** where something else the scaffold
+  writes depends on the exact version -- see the entry on a linter being run, below.
 - **Where it goes and what it is called are two questions, so they are two
   inputs.** The argument is validated as an npm package name -- it is the app's
   name and its `bin` as well as its directory -- so it can never hold a
@@ -5919,6 +5920,60 @@ people's software and will move.
     installs`, `the pnpm sigil new reads off the machine` and `the Dependabot
     config` in `new.test.ts`, each sabotaged: an unpinned action, a dropped
     `--ignore-scripts` and a dropped `persist-credentials` each fail one.
+- **This repository's release refuses a partial set of packages, and the check is
+  a script (SIG-1103).** `pnpm -r publish` skips a version already on npm without
+  saying so, and `publish.yml` compared the tag with the manifests and nothing
+  with the registry. With `@ttylabs/sigil@0.0.1` and `@ttylabs/cli@0.0.1` published
+  in September and the other five never, a release at the current versions would
+  have published five new packages beside a runtime that lacks the subpaths four
+  of them import (`ERR_PACKAGE_PATH_NOT_EXPORTED` for `./i18n`, `./config`,
+  `./output` and `./png`). `scripts/check-release.mjs` is what the workflow's
+  `build` job runs, before the install: `npm view <name>@<version>` for every
+  published package, passing when **none** exist (a fresh release) or **all** do
+  (a re-run, where `publish` skips every one) and failing otherwise, naming the
+  ones that exist. Decisions, so they are not re-litigated:
+  - **A script and not shell in the YAML**, so the logic is a function over an
+    injected lookup and `check-release.test.ts` runs it without GitHub or a
+    registry; the one test that runs the file as the workflow does puts a fake
+    `npm` first on `PATH`. The suite reaches for no network, and an answer that
+    changed the day a package was published would not be a failure anybody caused.
+  - **The package list is read off `packages/*`, every manifest that is not
+    `private`**, the way `the root build filter` reads the workspace, so an eighth
+    package joins the check without anyone remembering to. The test compares the
+    script's list with its own read of the workspace and, with a synthetic
+    workspace, that a private package is left out -- the real one has none to
+    leave out.
+  - **"Could not ask" is not "not published".** `npm view` is read as three
+    answers: exit 0 with a version is there, an `E404` (on either stream, which npm
+    has put it on both) is not there, and anything else -- a network failure, a
+    5xx, no `npm` -- fails the check. Reading every failure as absence would make
+    an outage look like a fresh release, which is the one case the check exists
+    to stop. It asks `--registry https://registry.npmjs.org/`, the registry the
+    publish job's `setup-node` names, so the two cannot disagree.
+  - **It runs in `build`, not in `publish`, and not again there.** It needs no
+    token, and it should fail before the install, the suite and the build. And a
+    release that stopped half way -- three packages up, then a network error -- is
+    finished by re-running the **failed job**, where `pnpm -r publish` skips what
+    is there and publishes the rest. Run again in `publish`, the check would
+    refuse exactly that half-published set. Re-running **all** jobs is refused by
+    it, which is the cost: the workflow's comment says which to press.
+  - **The dist-tag has to agree with the version.** The publish step tags from the
+    release's `prerelease` flag alone, so `1.0.0-rc.1` on a release not marked as
+    one would have gone out as `latest` and `1.0.0` on one marked as one as `next`.
+    A version with a `-` before any `+build` is the prerelease. The flag arrives
+    as `RELEASE_PRERELEASE` in `env` and anything but `true` or `false` fails: a
+    workflow that stops passing it must not be read as `false`.
+  - **No version is changed here**, and there is no root `version` script: a
+    bump is a release decision, and the check is what makes forgetting one loud.
+    A manual bump of all seven plus this is enough, since the tag check already
+    holds every manifest to the tag.
+  - **The first release needs a token the workflow cannot give itself.** Said in
+    a comment beside the existing one about granular tokens, and no secret is
+    touched: a token scoped to named packages cannot create the five names that
+    do not exist, so the publish answers `404` like an unauthorized one.
+  - **What it cannot see.** A version that was published and then unpublished is
+    `E404` to `npm view` and can never be published again, so the check passes it
+    and the publish fails on it. That is rare enough to be left to the publish.
 - **"This `uses:` is pinned" has one definition, `unpinned()` in
   `test/workflow.ts`, over three shapes (SIG-626).** `cli.test.ts` held this
   repository's workflows to one regex and `new.test.ts` held the scaffolded one
@@ -6371,6 +6426,108 @@ people's software and will move.
   as well. Nothing is asked, which is the stance `Settings.crashes` was added with.
   `should say where a crash is shown instead of writing a crashes line into
   sigil.json` holds all three.
+
+- **A scaffolded linter is installed and run, because a config file that exists
+  proves nothing (SIG-1109, 2026-12-12).** The audit scaffolded every linter and ran
+  `npm run lint` on the app it had just written, and two of the three (oxlint was
+  fine) did not pass while linting what they said they linted. eslint's config was
+  `js.configs.recommended` and nothing else: `process` was `no-undef` in the app's own
+  first command, and a flat config reads `.js`, `.mjs` and `.cjs` only, so a `.ts`,
+  `.tsx` or `.jsx` was never matched -- `eslint --print-config` answered
+  `undefined`, and `const unused = 1; debugger;` in `hello.ts` exited 0. biome's
+  script was `biome check .`, which runs the **formatter**, whose defaults are tabs
+  and double quotes where the scaffold writes two spaces and single quotes; it
+  failed on `tsconfig.json`, `src/index.ts`, the workflow and the sorted-imports
+  rule on the full-screen app's test. Each was a green suite over a failing app, because `new.test.ts` reads
+  text and says so. `new-linters.test.ts` installs each linter from the registry
+  into a scaffolded app and runs its `lint` script twice: on the app as written,
+  which has to pass, and again with a `debugger;` in a file of each extension the
+  language writes, which has to fail **naming each one** -- the second half is what
+  says a config matches files and is not merely quiet. Sabotaged both ways: the
+  config with no globals fails every eslint case, with `typescript-eslint` removed
+  fails the TypeScript ones on a parse error, with the match narrowed to `.js`
+  passes the first half and fails the second on `defect.jsx`, and with Biome's
+  formatter settings removed fails every biome case.
+
+  **The config.** eslint's is `defineConfig([{ ignores: ['dist'] }, js.configs.recommended,
+  (TypeScript: tseslint.configs.recommended), { files: every extension,
+  languageOptions: { globals: globals.node, parserOptions: { ecmaFeatures: { jsx:
+  true } } } }])`. `globals` is a dependency of both languages. It is the
+  non-type-aware set on purpose: type-aware rules need a `parserOptions.project`
+  that a scaffold would have to keep in step with the tsconfig. biome keeps
+  `biome check .`, so the formatter is on and the scaffold is written to pass it:
+  `indentStyle: space`, `indentWidth: 2`, `lineWidth: 100`, `quoteStyle: single`,
+  `trailingCommas: es5` (the `ui` templates close a call's last argument without
+  one), `json.formatter.expand: always` (what `JSON.stringify` writes, where
+  Biome collapses an array that fits -- `tsconfig.json`'s `lib`, `types` and
+  `include`) and `yaml.formatter.quoteStyle: single` (Biome formats YAML, and the
+  workflow and dependabot file are single-quoted). Import sorting is **off**
+  (`assist.actions.source.organizeImports`): the scaffold's imports are in this
+  repository's oxfmt order, which `should write a component and a test that are
+  already formatted` holds the templates to, and Biome sorts packages before relative
+  paths and carries a comment above the first import with it -- so the choice was
+  re-sorting every template and breaking that test or leaving Biome's sort out, and
+  an app with no formatter of its own is better off with the second than with
+  templates in an order the repository's own tooling rejects. (The first attempt
+  re-sorted the full-screen app's test and was caught by exactly that test.)
+  `linter.rules.recommended` is not written: it is the default, and 2.6
+  prints a deprecation notice for the field. Biome is **pinned exactly** and the
+  `$schema` URL is built from the same constant, so the file names the version
+  that is installed -- a caret installed 2.6.10 under a file that said 2.0.0, and
+  Biome noted the mismatch on every run.
+
+  **An eslint TypeScript app is written with TypeScript 6, not this toolchain's 7.**
+  Found by installing it: `typescript-eslint` declares `typescript: >=4.8.4
+  <6.1.0`, so `npm install` stops with `ERESOLVE`, and where the pair is forced
+  (`--legacy-peer-deps`) eslint stops with "typescript-eslint does not support TS
+  7.0". TypeScript 7 is the native port and has no JavaScript API until 7.1.
+  `ESLINT_TYPESCRIPT` is therefore `6.0.3`, the newest it accepts, for
+  `--linter eslint --lang ts` alone; every other combination keeps the toolchain's
+  own. The way Microsoft's announcement gives for running both -- `typescript` as an
+  npm alias of `@typescript/typescript6` beside a `@typescript/native` -- was
+  refused: that package ships `tsc6` and not `tsc`, and `sigil build`'s type check
+  resolves `typescript/package.json`'s `bin.tsc`, so the build gate would have gone
+  quiet for the one app that took it. It is also a spelling every manager handles
+  differently. A TypeScript 6 app type-checks, builds and passes its own tests
+  here, measured on a full-screen app. **Move it when `typescript-eslint` reads 7.1**:
+  `should never write typescript-eslint beside a TypeScript it cannot read` is
+  what says the pair is wrong, and it asks the manifest and not the registry, so
+  it will go on passing after the registry has moved on.
+
+  **Which are pinned.** `typescript-eslint`, `globals`, `typescript` and Biome are
+  exact; `eslint`, `@eslint/js` and `oxlint` are still carets, for the reason the
+  entry above gives. The line is whether something else the scaffold writes depends
+  on the exact version: Biome's schema URL, and the three an eslint TypeScript app
+  needs written against one another. It is not a change to the rule that nothing
+  else is pinned.
+
+  **The test's gate.** A real install needs the registry, which nothing else in this
+  package does, so it runs on the **Linux jobs in CI** and anywhere else when
+  `SIGIL_TEST_LINTERS` is set, and skips on Windows whatever is set, where `npm` is a
+  `.cmd` node will not run without a shell and the scaffold's output is the same.
+  It is `describe.skipIf`, so a run says it skipped. Twenty-two cases -- the three
+  linters, both languages, a plain app, the full-screen app in JSX and in the `ui` tag,
+  and a pnpm and a vlt app for Biome, which formats the workflow -- take **8 to 20 s**
+  in all against an empty npm cache, concurrent, which is why it is not behind an
+  opt-in alone. The manifest is cut to what the lint reads before the install
+  (`@ttylabs/*`, `vitest` and the manager's pin are dropped), the npm cache is a
+  directory of the test's own, and nothing is written to the developer's. **What it
+  costs:** it installs what the caret ranges resolve to on the day, so a new
+  `eslint` rule that flags a template turns `main` red -- and the publish workflow's
+  `pnpm test` with it -- with no commit to blame. That is deliberate (a new app
+  installs the same) and is the thing to reconsider if a release is ever blocked by
+  it: pin what the test installs, or leave it out of the publish job. The vlt case
+  installs with npm and so writes no lockfile of its own: the test writes a compact
+  `vlt-lock.json` beside the manifest, which is what vlt writes and what Biome
+  formatted (found in review; `!vlt-lock.json` is in `files.includes`, since Biome
+  leaves npm's and pnpm's lockfiles alone and not vlt's). Each defect file has a name
+  that is not a prefix of another's, because `defect.ts` is inside `defect.tsx`.
+
+  `releaseWorkflow()`'s docblock said the runtime is named in `sigil.json`, which
+  is the opposite of what the scaffold does and of what the entry about
+  `package.runtime` above records: the workflow names `--runtime bun` on its own
+  command line, because CI cannot be asked. The `package` script's comment in the
+  manifest said the same wrong thing and was corrected with it.
 
 ### The registry: what `sigil add` copies
 

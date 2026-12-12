@@ -59,6 +59,7 @@ export const DIAGNOSTICS = {
   SIGIL_OUTPUT_FORMAT_INVALID: 'An output format was declared or written wrongly.',
   SIGIL_OUTPUT_LOSSY: 'A command returned a value that JSON cannot write faithfully.',
   SIGIL_OUTPUT_NO_DATA: 'A command that declares a format returned nothing to present.',
+  SIGIL_REGISTRY_ENTRY_INVALID: 'A registry was handed something that is not a declaration.',
   SIGIL_SETTINGS_INVALID: 'A settings value was not one sigil accepts.',
 
   // templates, elements and styles (SIG-904): see "Coded diagnostics for

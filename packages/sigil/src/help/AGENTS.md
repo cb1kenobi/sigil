@@ -530,3 +530,28 @@ the entry it belongs to.
   default, or omit it for one that is. Left as a limit rather than reading the registry in
   `helpView()`, which cannot answer it either: `resolveCommandPath()` has re-registered the loaded
   command before help renders. The words are one definition regardless.
+
+- **A usage line says `[command]` when the command has a `run` of its own, and the rule is
+  one function (SIG-1108).** The slot was `[command]` only where a subcommand was the `default`,
+  so `sigil new --layout single` printed `Usage: app [options] <command> [who]` for a program
+  whose bare `app` runs the schema's `run` and answers `hello world`, and `sigil new --tui`
+  said it of an app that opens the TUI bare. A `run` on the schema
+  is the root's own (root `AGENTS.md`, "`main()` dispatches a `run` on the schema"), and
+  `main()` runs whichever command argv matched with one, so the rule is not about the root:
+  `mycli db` with a `run` and subcommands runs `db` and its line reads `mycli db [command]`,
+  while a namespace with no `run` stays `<command>` because it lists and exits. The two halves are
+  `commandSlotIsOptional({ defaultChild, runnable })` in `src/help/command-slot.ts`, exported
+  from this module, and **three places call it**: the help screen, the markdown reference
+  (which reads `runnable` off the surface, where the root's own `run` is recorded
+  faithfully) and the REPL's usage hint in `completion/command-line.ts`, which imports the
+  leaf directly so the completion entry does not pull the screen's element tree and theme into its
+  graph. The slot is kept rather than dropped when the only commands are the built-ins
+  (`completion`, `help`): one rule beats a second one that has to ask which commands count, and
+  `[command]` is true of those, since `app completion` is a command that can be named.
+  `[who]` stays after it: a bare `app Ada` is the root's `run` reading its argument, so the line
+  says both things that can be typed. **The limit:** the markdown page cannot see the built-ins
+  (see the `default` limit above), so a single-command app's page reads `app [options] [who]`
+  where help reads `app [options] [command] [who]`; the page lists no command to put a slot
+  before. Covered by `a command with a run of its own` in `test/help/help.test.ts`, by
+  `should spell the command slot optional where the command has a run of its own` in
+  `packages/cli/test/reference.test.ts` and by the usage-line case in `test/command-line.test.ts`.

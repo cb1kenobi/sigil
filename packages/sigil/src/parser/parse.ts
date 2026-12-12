@@ -1634,10 +1634,12 @@ export async function processArgs(state: ParseState): Promise<void> {
  *
  * Both validators ask it and neither asks it twice, because a rule about which
  * missing values are errors must not be two rules: `state.help` is the flag and
- * the `help` command, and `needsNoValues` is a parser-added command that
- * answers out of the schema. What they share is that there is no work for a
- * missing value to be missing *from* -- which is the ordering this file already
- * keeps for help, where the detection happens before anything is validated.
+ * the `help` command, `state.version` is `--version`, and `needsNoValues` is a
+ * parser-added command that answers out of the schema. What they share is that
+ * there is no work for a missing value to be missing *from* -- which is the
+ * ordering this file already keeps for help, where the detection happens before
+ * anything is validated. `state.version` is set only when help was not asked
+ * for, so `--help --version` is still help.
  *
  * Only the **missing** checks read it. An invalid value still throws either
  * way, which is the recorded rule and the one that keeps `app completion fish`
@@ -1647,7 +1649,11 @@ export async function processArgs(state: ParseState): Promise<void> {
  * @returns Whether a missing required value should be let through.
  */
 function asked(state: ParseState): boolean {
-  return Boolean(state.help) || state.contexts[0][Internal].needsNoValues === true;
+  return (
+    Boolean(state.help) ||
+    state.version !== undefined ||
+    state.contexts[0][Internal].needsNoValues === true
+  );
 }
 
 export function validateArgs(state: ParseState): void {

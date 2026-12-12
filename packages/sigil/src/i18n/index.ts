@@ -1010,9 +1010,11 @@ export function saveLocale(): () => void {
  *
  * Exported for the parser's route reader and for the toolchain's markdown reference,
  * which prints a sentence help also prints and must not vary it by locale (SIG-1052).
- * Not for apps.
+ * Not for apps. It carries no internal tag, which would strip it from the
+ * declarations the toolchain compiles against: `@ttylabs/cli` is a separate
+ * package and imports it by name (SIG-1110). Where it belongs instead is
+ * SIG-1115's to decide.
  *
- * @internal
  * @param fn - What to run.
  * @returns What it returned.
  */
