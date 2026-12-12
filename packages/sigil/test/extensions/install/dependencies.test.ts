@@ -781,28 +781,34 @@ describe('a package whose dependencies are not inside it', () => {
     return { ended, gone: () => gone, said: () => said };
   }
 
-  it('should hold what a host said until its stdio has closed, and not read it as it exits', async () => {
-    // a line written by a process the host started, after the host has gone, is what `exit`
-    // loses every time and a host's own last line lost now and then, under load: the host
-    // ends, and what it wrote is still on its way (SIG-1101)
-    const host = spawn(
-      process.execPath,
-      [
-        '-e',
-        `require('node:child_process').spawn(process.execPath, ['-e', "setTimeout(() => console.error('LAST'), 400)"], { stdio: ['ignore', 'ignore', 'inherit'] }); console.error('FIRST'); process.exit(3);`,
-      ],
-      { stdio: ['ignore', 'ignore', 'pipe'] }
-    );
-    const { ended, said } = watchHost(host);
+  it.skipIf(process.platform === 'win32')(
+    'should hold what a host said until its stdio has closed, and not read it as it exits',
+    async () => {
+      // not on Windows, where a child that is not detached is ended with its parent and never
+      // writes (libuv puts it in a job object): the siblings that need a host are skipped there too
+      // a line written by a process the host started, after the host has gone, is what `exit`
+      // loses every time and a host's own last line lost now and then, under load: the host
+      // ends, and what it wrote is still on its way (SIG-1101)
+      const host = spawn(
+        process.execPath,
+        [
+          '-e',
+          `require('node:child_process').spawn(process.execPath, ['-e', "setTimeout(() => console.error('LAST'), 400)"], { stdio: ['ignore', 'ignore', 'inherit'] }); console.error('FIRST'); process.exit(3);`,
+        ],
+        { stdio: ['ignore', 'ignore', 'pipe'] }
+      );
+      const { ended, said } = watchHost(host);
 
-    try {
-      expect((await ended).code).toBe(3);
-      expect(said()).toContain('FIRST');
-      expect(said()).toContain('LAST');
-    } finally {
-      host.kill('SIGKILL');
-    }
-  });
+      try {
+        expect((await ended).code).toBe(3);
+        expect(said()).toContain('FIRST');
+        expect(said()).toContain('LAST');
+      } finally {
+        host.kill('SIGKILL');
+      }
+    },
+    60_000
+  );
 
   /**
    * A process of its own that installs, from what was built, because the signal has to

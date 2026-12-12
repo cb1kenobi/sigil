@@ -893,7 +893,12 @@ scripts it will not run are something a caller has to be told; they arrive as
   only after writing `FAILED <message>`. `watchHost()` in that file is the one place that
   listens, and it settles `ended` on `close`; both host spawners use it and a test does
   not listen for `exit` of its own. Honest limit: the lost line was **not** reproduced on
-  demand. A host that writes its line and exits at once, read on `exit`, lost it in none of
+  demand. The cause is inferred, and there is a second candidate `close` does not cover: the
+  fixture ends with `process.exit(3)` straight after `console.error()`, which node documents as
+  able to drop a pending write (synchronous for pipes on Windows, asynchronous on POSIX), so the
+  host may never have finished writing. A short line to a drained pipe goes in one go, which is
+  why the read on `exit` is the likelier of the two. A host that writes its line and exits
+  at once, read on `exit`, lost it in none of
   1,500 runs on macOS, 300 of them under ten busy loops and with the parent blocked while the
   child ran, and 80 concurrent runs of the two tests that read stderr after `ended` passed
   80 of 80 both before and after, so the load proof shows no difference there. What is
