@@ -12,9 +12,9 @@ import { escapeControls } from '../../util/escape-controls.js';
 import { which } from '../../which.js';
 import { DOWNLOAD_MAX, readBody, redactGitUrl, redactUrl, timedFetch } from './download.js';
 import type { ParsedSource } from './source.js';
-import { hideScratch, makeScratch } from './store.js';
+import { hideScratch, makeScratch, removeScratch } from './store.js';
 import { execFile } from 'node:child_process';
-import { mkdirSync, rmSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 /** What a fetch of a git source hands on: a tar archive, and the commit it is of. */
@@ -482,6 +482,8 @@ async function fetchedGit(
   const run = async (args: readonly string[], cwd: string, what: string): Promise<string> =>
     (await runGit(git, args, { cwd, env, source, what })).toString('utf-8');
 
+  let failing = false;
+
   try {
     mkdirSync(repo);
     await run(['init', '--quiet'], repo, 'init');
@@ -529,10 +531,13 @@ async function fetchedGit(
 
     return { bytes, commit };
   } catch (error) {
+    failing = true;
+
     // what git prints can quote the repository it was run in, which is the scratch one
     throw hideScratch(hideScratch(error, repo, 'the repository'), scratch, 'the repository');
   } finally {
-    rmSync(scratch, { force: true, maxRetries: 5, recursive: true, retryDelay: 100 });
+    // a directory that will not go must not replace what is being thrown (SIG-1124)
+    removeScratch(scratch, 'the repository', failing);
   }
 }
 

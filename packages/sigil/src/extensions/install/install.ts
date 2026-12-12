@@ -45,6 +45,7 @@ import {
   readRecord,
   RECORD_FILE,
   recordDir,
+  removeScratch,
   sweepMount,
   sweepPartials,
   writeRecord,
@@ -619,6 +620,7 @@ async function fromTarball(
   sweepPartials(dir);
 
   const staging = makeScratch(dir);
+  let failing = false;
 
   try {
     extractTo(entries, staging);
@@ -696,8 +698,13 @@ async function fromTarball(
         await writeRecord(dir, mount, committed);
       } catch (error) {
         // the version directory is not named by anything, so it would be swept
-        // eventually; removed now, because the failure is what the caller is told
-        rmSync(join(mountPath, path), { force: true, recursive: true });
+        // eventually; removed now, because the failure is what the caller is told. A removal
+        // that fails is the sweep's to do, and never replaces the failure (SIG-1124)
+        try {
+          rmSync(join(mountPath, path), { force: true, recursive: true });
+        } catch {
+          // swept by the next install under this name
+        }
 
         throw error;
       }
@@ -711,8 +718,13 @@ async function fromTarball(
         ...(warnings.length > 0 && { warnings }),
       };
     });
+  } catch (error) {
+    failing = true;
+
+    throw error;
   } finally {
-    rmSync(staging, { force: true, recursive: true });
+    // a directory that will not go must not replace what is being thrown (SIG-1124)
+    removeScratch(staging, 'the package', failing);
   }
 }
 
@@ -795,14 +807,19 @@ function inArchive<T>(staging: string, read: () => T, hint = ''): T {
 function archiveVersion(bytes: Buffer, dir: string, held: ExtensionRecord, mount: string): string {
   const entries = readTar(bytes);
   const staging = makeScratch(dir);
+  let failing = false;
 
   try {
     extractTo(entries, staging);
 
     return inspectUnpacked(staging, bytes, { held, hint: '', name: mount, version: undefined })
       .version;
+  } catch (error) {
+    failing = true;
+
+    throw error;
   } finally {
-    rmSync(staging, { force: true, maxRetries: 5, recursive: true, retryDelay: 100 });
+    removeScratch(staging, 'the package', failing);
   }
 }
 

@@ -2000,6 +2000,31 @@ asserted by reading the record and the mount's directory back.
     finished package into its mount is a `CLIError` naming the mount, where an unwritable mount used
     to fail as Node's own `EACCES ... rename '.partial-...'`. `git.test.ts` holds the git half with
     an `ssh` that prints its working directory.
+  - **A scratch directory that will not go never replaces the error being thrown, and is left for
+    the sweep** (SIG-1124). `removeScratch()` in `store.ts` is the one removal of a `makeScratch()`
+    directory, for `fetchedGit()`, `fromTarball()` and `archiveVersion()`, each of which removed it in
+    a `finally` and so lost whatever its `try` was throwing to the removal's own error. On Windows CI
+    that was `EBUSY: resource busy or locked, rmdir '...\.partial-...\repo'` where an oversized
+    repository's refusal belonged, after `rmSync`'s five retries -- the child is gone by the time
+    node's callback fires, so the handle is the system's to release late (a scanner), and a longer
+    retry would only have made it rarer. Each site records whether it is failing (a `catch` that
+    rethrows sets a flag, so no return path is touched) and passes it: **when failing, the removal's
+    error is dropped and the directory is left**, because the error in flight is the one a person
+    can act on. What is left is a `.partial-*` directory, which `sweepPartials()` already removes
+    once it is an hour old at the start of any install that unpacks something, so there is no
+    second sweep and no longer retry. **When nothing is failing a removal that failed is still a
+    failure**, because the caller is about to report success and leave a directory behind: a
+    `CLIError` that names the code and not the path, which is `hideScratch()`'s rule again and for
+    the same reason. The two sibling shapes were checked: `sweepMount()`, `sweepPartials()` and the
+    uninstall's removal of its mount already catch and say nothing, and the removal of a version
+    directory after a record that could not be written was the same defect inside a `catch` -- it
+    is now a swallowed removal, swept by the next install under the name, as the comment above it
+    already said. `scratch-removal.test.ts` replaces `node:fs`'s `rmSync` with one that refuses
+    `.partial-*`, since nothing else makes a removal fail the same way on every platform; it holds
+    the git, tarball, dry-run and record cases, and passing only where Windows is not for the
+    record one, whose forced failure is a rename onto a directory. It could not be run on
+    Windows by its author: that the real `EBUSY` is what Windows answers is the ticket's evidence,
+    not this suite's.
   - **The URL decision, and the wording it moved.** Keeping the skip was the other answer, and
     it was refused: a URL record is the one kind a dry run could say nothing about, and an
     answer that costs one download -- which the upgrade it predicts makes anyway -- is better

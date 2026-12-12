@@ -389,6 +389,42 @@ export function makeScratch(dir: string): string {
 }
 
 /**
+ * Removes a scratch directory from {@link makeScratch}, and never lets that replace an error the
+ * caller is already throwing (SIG-1124).
+ *
+ * It is called from a `finally`, and a `finally` that throws replaces what the `try` was
+ * throwing. Windows answers `EBUSY` for a directory a process has only just let go of -- the
+ * scanner, or a handle outliving the child -- after the retries have run out, so an install
+ * refused for being too large was told `EBUSY ... rmdir '<scratch>'` instead of why. So when
+ * `failing`, a directory that cannot be removed is left where it is: it is a `.partial-*`
+ * directory, and {@link sweepPartials} removes it once it is an hour old, at the next install
+ * that unpacks something. When nothing is failing a removal that failed is still a failure --
+ * the caller was about to report success and leave a directory behind -- and is reported with
+ * the code and without the path, which is nothing a person asked for.
+ *
+ * @param scratch - The directory from {@link makeScratch}.
+ * @param as - What the caller calls what was unpacked in it, for the message.
+ * @param failing - Whether the caller is already throwing.
+ * @throws A `CLIError` when it cannot be removed and `failing` is not set.
+ */
+export function removeScratch(scratch: string, as: string, failing: boolean): void {
+  try {
+    rmSync(scratch, { force: true, maxRetries: 5, recursive: true, retryDelay: 100 });
+  } catch (error) {
+    if (failing) {
+      return;
+    }
+
+    const { code } = error as { code?: unknown };
+    const said = typeof code === 'string' ? code : (error as Error).message;
+
+    throw new CLIError(
+      `Could not remove the directory ${as} was unpacked in (${escapeControls(withoutScratch(said, scratch, as))}). It is left in the extensions directory, and a later install removes it once it is an hour old.`
+    );
+  }
+}
+
+/**
  * What to do about a store that cannot be written, which depends on why (SIG-1080).
  *
  * `EACCES` and `EPERM` are about who is asking, `EROFS` about where the directory is, and
