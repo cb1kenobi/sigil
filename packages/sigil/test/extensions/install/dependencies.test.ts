@@ -414,6 +414,124 @@ function bunIn(
   );
 }
 
+/**
+ * How long one read of the process table may take before it is ended and called hung. A listing
+ * is a program of its own (PowerShell, on Windows), and a hung one used to leave a test waiting
+ * out its own 90 s and failing without saying which wait it was (SIG-1126). Measured on macOS,
+ * `ps` answered in 154 ms at the median and 221 ms at the worst of 120 reads started forty at a
+ * time on a machine at a load of 4.5; PowerShell's CIM query is the slow one and is unmeasured
+ * here, taken to be seconds on a loaded runner. Twenty seconds is many times either, and leaves
+ * the listing well inside the test's 90 s after an install that is stopped at 30 s on Windows.
+ */
+const LISTING_DEADLINE = 20_000;
+
+/** A program that lists the process table, and how its answer is read. */
+interface Listing {
+  args: readonly string[];
+  program: string;
+  windows: boolean;
+}
+
+/** What the platform lists the process table with. */
+function systemListing(): Listing {
+  // `ps` has no path for a program and a command line is as good; Windows has no `ps`
+  // and `tasklist` has no parent, so PowerShell is asked, by its full path since `PATH`
+  // is a test's own
+  return process.platform === 'win32'
+    ? {
+        args: [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          '$ProgressPreference = "SilentlyContinue"; Get-CimInstance Win32_Process | ForEach-Object { $made = 0; if ($_.CreationDate) { $made = $_.CreationDate.ToFileTimeUtc() }; "$($_.ProcessId)`t$($_.ParentProcessId)`t$made`t$($_.Name)`t$($_.ExecutablePath)" }',
+        ],
+        program: join(
+          process.env.SystemRoot ?? process.env.SYSTEMROOT ?? 'C:\\Windows',
+          'System32',
+          'WindowsPowerShell',
+          'v1.0',
+          'powershell.exe'
+        ),
+        windows: true,
+      }
+    : { args: ['-axo', 'pid=,ppid=,command='], program: PS ?? 'ps', windows: false };
+}
+
+/**
+ * Every process there is: its pid, its parent's, when it was created, what it is called and
+ * what it was started as. `started` is 0 where `ps` was asked, which has no use for it: it is
+ * Windows' answer to a pid that is given out again. A listing that has not answered by the
+ * deadline is killed and the read fails saying which listing and after how long, rather than
+ * leaving whoever awaited it to wait for the test's own timeout (SIG-1126).
+ */
+function processes(
+  listing: Listing = systemListing(),
+  deadline = LISTING_DEADLINE
+): Promise<Proc[]> {
+  const { windows } = listing;
+
+  return new Promise((done, fail) => {
+    let out = '';
+    let late = false;
+    const child = spawn(listing.program, [...listing.args], {
+      stdio: ['ignore', 'pipe', 'inherit'],
+    });
+    const timer = setTimeout(() => {
+      late = true;
+      child.kill('SIGKILL');
+    }, deadline);
+
+    child.stdout.on('data', (chunk: Buffer) => void (out += chunk.toString()));
+    child.on('error', (error) => {
+      clearTimeout(timer);
+      fail(error);
+    });
+    // `close`, not `exit`: what a listing printed last is read once its stdio has closed
+    child.on('close', () => {
+      clearTimeout(timer);
+
+      if (late) {
+        fail(
+          new Error(
+            `listing the process table with ${basename(listing.program)} timed out after ${deadline} ms and was killed`
+          )
+        );
+
+        return;
+      }
+
+      done(
+        out
+          .split(/\r?\n/)
+          .map((line) =>
+            // tab-separated on Windows, since a name may hold a space and a path may be empty
+            windows
+              ? /^\s*(\d+)\t(\d+)\t(\d+)\t([^\t]*)\t([^\t]*)$/.exec(line)
+              : /^\s*(\d+)\s+(\d+)\s*(.*)$/.exec(line)
+          )
+          .filter((found) => found !== null)
+          .map((found) =>
+            windows
+              ? {
+                  command: found[5]!.trim(),
+                  name: found[4]!,
+                  pid: Number(found[1]),
+                  ppid: Number(found[2]),
+                  started: Number(found[3]),
+                }
+              : {
+                  command: found[3]!,
+                  name: '',
+                  pid: Number(found[1]),
+                  ppid: Number(found[2]),
+                  started: 0,
+                }
+          )
+      );
+    });
+  });
+}
+
 /** A tarball in the box, holding an extension that depends on `left`. */
 function pack(extra: Manifest = {}, files: readonly Member[] = []): string {
   const at = join(box, 'ext.tgz');
@@ -2644,73 +2762,6 @@ describe('the real bun', () => {
   );
 
   /**
-   * Every process there is: its pid, its parent's, when it was created, what it is called and
-   * what it was started as. `started` is 0 where `ps` was asked, which has no use for it: it is
-   * Windows' answer to a pid that is given out again.
-   */
-  function processes(): Promise<Proc[]> {
-    // `ps` has no path for a program and a command line is as good; Windows has no `ps`
-    // and `tasklist` has no parent, so PowerShell is asked, by its full path since `PATH`
-    // is a test's own
-    const windows = process.platform === 'win32';
-    const [program, args] = windows
-      ? [
-          join(
-            process.env.SystemRoot ?? process.env.SYSTEMROOT ?? 'C:\\Windows',
-            'System32',
-            'WindowsPowerShell',
-            'v1.0',
-            'powershell.exe'
-          ),
-          [
-            '-NoProfile',
-            '-NonInteractive',
-            '-Command',
-            '$ProgressPreference = "SilentlyContinue"; Get-CimInstance Win32_Process | ForEach-Object { $made = 0; if ($_.CreationDate) { $made = $_.CreationDate.ToFileTimeUtc() }; "$($_.ProcessId)`t$($_.ParentProcessId)`t$made`t$($_.Name)`t$($_.ExecutablePath)" }',
-          ],
-        ]
-      : [PS ?? 'ps', ['-axo', 'pid=,ppid=,command=']];
-
-    return new Promise((done, fail) => {
-      let out = '';
-      const child = spawn(program!, args, { stdio: ['ignore', 'pipe', 'inherit'] });
-
-      child.stdout.on('data', (chunk: Buffer) => void (out += chunk.toString()));
-      child.on('error', fail);
-      child.on('close', () =>
-        done(
-          out
-            .split(/\r?\n/)
-            .map((line) =>
-              // tab-separated on Windows, since a name may hold a space and a path may be empty
-              windows
-                ? /^\s*(\d+)\t(\d+)\t(\d+)\t([^\t]*)\t([^\t]*)$/.exec(line)
-                : /^\s*(\d+)\s+(\d+)\s*(.*)$/.exec(line)
-            )
-            .filter((found) => found !== null)
-            .map((found) =>
-              windows
-                ? {
-                    command: found[5]!.trim(),
-                    name: found[4]!,
-                    pid: Number(found[1]),
-                    ppid: Number(found[2]),
-                    started: Number(found[3]),
-                  }
-                : {
-                    command: found[3]!,
-                    name: '',
-                    pid: Number(found[1]),
-                    ppid: Number(found[2]),
-                    started: 0,
-                  }
-            )
-        )
-      );
-    });
-  }
-
-  /**
    * Waits for a process that was read from the table to be gone. A pid in use is not enough to
    * say it is not: Windows gives one out again, so what is running under it is read, and it is
    * only the process that was asked about if it was created when that one was.
@@ -3210,6 +3261,66 @@ process.exit(code);
 });
 
 describe('the process tree a test reads from the table', () => {
+  describe('reading the table (SIG-1126)', () => {
+    /** A listing that is a node program, which is what a stand-in is on every platform. */
+    const standIn = (script: string): Listing => ({
+      args: ['-e', script],
+      program: process.execPath,
+      windows: false,
+    });
+
+    it('should kill a listing that never answers, and say which and after how long', async () => {
+      const pids = join(box, 'pids');
+
+      mkdirSync(pids);
+
+      // it writes its pid, so that it can be asked about afterwards, and then it answers nothing
+      // for far longer than the deadline: a hung PowerShell, which would otherwise be waited on
+      // until the test's own timeout
+      const started = Date.now();
+      const reading = processes(
+        standIn(
+          `require('fs').writeFileSync(${JSON.stringify(join(pids, 'listing'))}, String(process.pid)); setTimeout(() => {}, 10000)`
+        ),
+        2500
+      );
+      const failed = reading.then(
+        () => undefined,
+        (error: Error) => error
+      );
+      const pid = await pidOf(pids, 'listing', () => undefined);
+      const error = await failed;
+
+      // the stand-in would sleep for 10 s: the kill is what ended it, and so soon
+      expect(Date.now() - started).toBeLessThan(8000);
+      expect(error?.message).toMatch(/listing the process table/);
+      expect(error?.message).toMatch(/timed out after 2500 ms/);
+      expect(error?.message).toMatch(new RegExp(basename(process.execPath).replace('.', '\\.')));
+
+      // killed, and not left running until it ends of its own accord
+      for (let i = 0; i < 200 && running(pid); i++) {
+        await new Promise((done) => setTimeout(done, 25));
+      }
+
+      expect(running(pid), 'the listing that timed out is gone').toBe(false);
+    }, 15_000);
+
+    it('should read a listing that answers after a while, inside the deadline', async () => {
+      const table = await processes(
+        standIn(`setTimeout(() => console.log('4 1 sh -c x'), 150)`),
+        10_000
+      );
+
+      expect(table).toEqual([{ command: 'sh -c x', name: '', pid: 4, ppid: 1, started: 0 }]);
+    });
+
+    it('should read this process out of the real table', async () => {
+      const table = await processes();
+
+      expect(table.some((one) => one.pid === process.pid)).toBe(true);
+    });
+  });
+
   describe('bun among its rows', () => {
     const exe = join(tmpdir(), 'RUNNER~1', 'box', 'bin-bun', 'bun.exe');
     const long = join(tmpdir(), 'runneradmin', 'box', 'bin-bun', 'bun.exe');
