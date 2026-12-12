@@ -154,13 +154,12 @@ jobs:
       # `completion-words.test.ts` runs `quoteWord()`'s output through every bash
       # and zsh it finds. macOS has both; the Ubuntu image has bash 5 and no zsh,
       # so without this the zsh half runs on macOS alone, and the test fails on
-      # Linux if it is still missing. Windows runs neither. The self-hosted
-      # machine has zsh installed already and its runner account has no `sudo`,
-      # so the install only happens where zsh is missing, which is the hosted
-      # image a fork's pull request runs on.
+      # Linux if it is still missing. Windows runs neither. Only GitHub's image
+      # needs it, which is where a fork's pull request runs: the self-hosted
+      # Linux machine has zsh installed, and its runner account has no `sudo`.
       - name: Install zsh
-        if: runner.os == 'Linux'
-        run: command -v zsh >/dev/null || (sudo apt-get update && sudo apt-get install -y zsh)
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        run: sudo apt-get update && sudo apt-get install -y zsh
 
       # Two tests need a pty, which node cannot open and this repository takes no
       # dependency to get: `hung-up-terminal.test.ts` and the real-bash half of
