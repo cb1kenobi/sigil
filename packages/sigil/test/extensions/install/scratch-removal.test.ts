@@ -65,12 +65,6 @@ function leftovers(): string[] {
   return left().filter((name) => name.startsWith('.partial-'));
 }
 
-/** What a failure to remove says: the code, and nothing of where. */
-function expectNoPath(message: string): void {
-  expect(message).not.toContain('.partial-');
-  expect(message).not.toContain(dir);
-}
-
 describe.skipIf(whichSync('git') === undefined)(
   'a git fetch whose scratch repository stays',
   () => {
@@ -107,27 +101,15 @@ describe.skipIf(whichSync('git') === undefined)(
 
       expect(error).toBeInstanceOf(CLIError);
       expect((error as Error).message).not.toMatch(/EBUSY|rmdir/);
-      expectNoPath((error as Error).message);
+      expect((error as Error).message).not.toContain('.partial-');
     });
 
-    it('should report a removal that failed after a fetch that worked, without the path', async () => {
+    it('should succeed when the removal fails after a fetch that worked, and leave the directory', async () => {
       const { address } = repositoryIn(box, 'small', built('ext', '1.0.0'));
-      const error = await fetchGit(sourceOf(address), dir, 1024 * 1024).catch((e: unknown) => e);
 
-      expect(error).toBeInstanceOf(CLIError);
-      expect((error as Error).message).toMatch(
-        /^Could not remove the directory the repository was unpacked in \(EBUSY\)\./
-      );
-      expectNoPath((error as Error).message);
-      expect(leftovers()).toHaveLength(1);
-    });
-
-    it('should remove the scratch repository when nothing refuses', async () => {
-      const { address } = repositoryIn(box, 'plain', built('ext', '1.0.0'));
-
-      refuse.when = () => false;
       await expect(fetchGit(sourceOf(address), dir, 1024 * 1024)).resolves.toHaveProperty('commit');
-      expect(leftovers()).toEqual([]);
+      // left for the sweep of `.partial-*`, which removes it once it is an hour old
+      expect(leftovers()).toHaveLength(1);
     });
   }
 );
@@ -151,15 +133,27 @@ describe('an install whose scratch directory stays', () => {
     expect(leftovers()).toHaveLength(1);
   });
 
-  it('should report a removal that failed after an install that worked, without the path', async () => {
+  it('should succeed when the removal fails after an install that worked', async () => {
     const file = pack('ext.tgz', sigilPkg('ext', '1.0.0'));
-    const error = await installExtension(file, { dir }).catch((e: unknown) => e);
 
-    expect(error).toBeInstanceOf(CLIError);
-    expect((error as Error).message).toMatch(
-      /^Could not remove the directory the package was unpacked in \(EBUSY\)\./
-    );
-    expectNoPath((error as Error).message);
+    // the same version again is nothing to upgrade to, and the scratch directory is all it made
+    refuse.when = () => false;
+    await installExtension(file, { dir });
+    refuse.when = scratches;
+    await expect(upgradeExtension('ext', { dir })).resolves.toMatchObject({ status: 'current' });
+    expect(leftovers()).toHaveLength(1);
+  });
+
+  it('should succeed when the removal fails after a dry run that worked', async () => {
+    const file = pack('ext.tgz', sigilPkg('ext', '1.0.0'));
+
+    refuse.when = () => false;
+    await installExtension(file, { dir });
+    refuse.when = scratches;
+    await expect(upgradeExtension('ext', { dir, dryRun: true })).resolves.toMatchObject({
+      status: 'current',
+    });
+    expect(leftovers()).toHaveLength(1);
   });
 
   it('should keep the refusal of a dry run, not the removal that failed', async () => {

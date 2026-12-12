@@ -482,8 +482,6 @@ async function fetchedGit(
   const run = async (args: readonly string[], cwd: string, what: string): Promise<string> =>
     (await runGit(git, args, { cwd, env, source, what })).toString('utf-8');
 
-  let failing = false;
-
   try {
     mkdirSync(repo);
     await run(['init', '--quiet'], repo, 'init');
@@ -531,13 +529,11 @@ async function fetchedGit(
 
     return { bytes, commit };
   } catch (error) {
-    failing = true;
-
     // what git prints can quote the repository it was run in, which is the scratch one
     throw hideScratch(hideScratch(error, repo, 'the repository'), scratch, 'the repository');
   } finally {
     // a directory that will not go must not replace what is being thrown (SIG-1124)
-    removeScratch(scratch, 'the repository', failing);
+    removeScratch(scratch);
   }
 }
 

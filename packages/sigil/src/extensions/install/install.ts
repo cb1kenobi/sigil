@@ -620,7 +620,6 @@ async function fromTarball(
   sweepPartials(dir);
 
   const staging = makeScratch(dir);
-  let failing = false;
 
   try {
     extractTo(entries, staging);
@@ -718,13 +717,9 @@ async function fromTarball(
         ...(warnings.length > 0 && { warnings }),
       };
     });
-  } catch (error) {
-    failing = true;
-
-    throw error;
   } finally {
     // a directory that will not go must not replace what is being thrown (SIG-1124)
-    removeScratch(staging, 'the package', failing);
+    removeScratch(staging);
   }
 }
 
@@ -807,19 +802,14 @@ function inArchive<T>(staging: string, read: () => T, hint = ''): T {
 function archiveVersion(bytes: Buffer, dir: string, held: ExtensionRecord, mount: string): string {
   const entries = readTar(bytes);
   const staging = makeScratch(dir);
-  let failing = false;
 
   try {
     extractTo(entries, staging);
 
     return inspectUnpacked(staging, bytes, { held, hint: '', name: mount, version: undefined })
       .version;
-  } catch (error) {
-    failing = true;
-
-    throw error;
   } finally {
-    removeScratch(staging, 'the package', failing);
+    removeScratch(staging);
   }
 }
 
