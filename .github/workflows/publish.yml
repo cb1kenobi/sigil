@@ -87,12 +87,12 @@ jobs:
       # exist. That is the hazard a single-package repo does not have, where
       # the version you can see in the release is the version that ships.
       #
-      # All five published packages move together: the toolchain, the config
-      # stores and the screenshot package depend on the runtime at the same
-      # version, and lockstep is what one repository releasing them together
-      # can afford. Versioning them independently means tagging
-      # `@ttylabs/sigil@0.1.0` instead, and this check is where that decision
-      # would be written.
+      # Every published package moves together -- all seven of them: the
+      # toolchain, the config stores, the mcp, pty and screenshot packages
+      # depend on the runtime at the same version, and lockstep is what one
+      # repository releasing them together can afford. Versioning them
+      # independently means tagging `@ttylabs/sigil@0.1.0` instead, and this
+      # check is where that decision would be written.
       #
       # The tag arrives through `env` rather than as `${{ }}` in the script: an
       # expression is pasted into the script text before bash reads it, so a
@@ -117,6 +117,31 @@ jobs:
             fi
           done
           exit $fail
+
+      # The other half of that check, and the half the tag cannot say: the tag
+      # is compared with the manifests, and nothing compared the manifests with
+      # the registry. `pnpm -r publish` skips a version that is already on npm
+      # without a word, so a release at versions where `@ttylabs/sigil` is
+      # there and five others are not publishes those five against a runtime
+      # that lacks the subpaths they import, and four of them fail on first
+      # use. `scripts/check-release.mjs` asks `npm view` for every published
+      # package at its version and fails unless none of them exist (a fresh
+      # release) or all of them do (a re-run), naming the ones that do. It also
+      # holds the dist-tag to the version: the publish step tags from the
+      # release's `prerelease` flag alone, so a `1.0.0-rc.1` on a release that
+      # is not marked as one would go out as `latest`.
+      #
+      # It is here and not in `publish` on purpose. No token is involved --
+      # it reads the registry anonymously -- and it should fail before the
+      # install, the suite and the build rather than after. It does not run
+      # again in `publish`, because that is where a release that stopped half
+      # way is finished: re-run the **failed job** (not all jobs, which would
+      # run this check against the half-published set and refuse it), and
+      # `pnpm -r publish` skips what is already there and publishes the rest.
+      - name: Check the release against the registry
+        env:
+          RELEASE_PRERELEASE: ${{ github.event.release.prerelease }}
+        run: node scripts/check-release.mjs
 
       - name: Install pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -213,6 +238,20 @@ jobs:
       # existed and the account owned it, and the token was the wrong kind,
       # because a granular token can only name packages that already exist and
       # a first publish has none to name.
+      #
+      # That is the situation the next release is in. `@ttylabs/sigil` and
+      # `@ttylabs/cli` are on npm, and `config-xml`, `config-yaml`, `mcp`, `pty`
+      # and `screenshot` are not, so a token scoped to a list of packages
+      # (the two that exist, or all seven by name) cannot create the other five:
+      # the publish answers `404`, the same as an unauthorized one. The first
+      # release needs a token that may create packages under the scope -- a
+      # granular token with read and write on the whole `@ttylabs` scope rather
+      # than on named packages (npm no longer issues classic or automation
+      # tokens, so a granular one is the only kind). Trusted publishing is not
+      # a way round it: it is set up per package, in that package's settings on
+      # npmjs.com, so it too needs the package to exist. Once all seven are on
+      # npm the token can be narrowed to them. `NPM_TOKEN` is not changed by
+      # anything in this file.
       - name: Check the token can publish
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
