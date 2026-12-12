@@ -2811,6 +2811,29 @@ and a built app that answers `deploy` in `build-command.test.ts`.
   `test/parser/default-command.test.ts`; if the pass ordering ever moves, those
   tests are the ones to revisit first.
 
+- **`--version` lets a missing required value through, exactly as `--help`
+  does (SIG-1107).** `asked()` in `src/parser/parse.ts` is the one predicate both
+  missing-value checks read, and it said `state.help` or a parser-added
+  `needsNoValues` command and not `state.version` -- so `deploy --version` was
+  `Missing required arguments: <service>`, `db migrate --version` named `--to`,
+  and a single-command app with a required positional (`mytool <file>`) could not
+  print its version at all,
+  while the help screen lists `--version` under "Global options" on every
+  command. A version is the same kind of answer as help: it is out of the schema
+  and no work is being asked for, so there is nothing for a missing value to be
+  missing from. It was an omission rather than a decision: nothing recorded
+  `--version` as validated, and the `needsNoValues` entry in
+  `src/completion/AGENTS.md` says the predicate exists so the two checks are one
+  rule. `state.version` is the signal and not `detectVersion()`, because it is
+  set only when help was not asked for -- `--help --version` is still help, and
+  `state.version` stays unset there, which is unchanged. Only the **missing**
+  checks read it, so an invalid value still throws beside `--version` (`--port
+  eight --version` fails on the way in, before any question was asked), which is
+  the rule `asked()`'s docblock already records for help. Pinned under `--version
+  was checked for required values and --help was not` in
+  `test/parser/regressions.test.ts`, with the three shapes of the ticket, the
+  refusal when `--version` is absent, the invalid value, and help winning.
+
 ### A token split at its `=` is handed on whole
 
 - **`initArgv()` splits at the first `=` before the schema is known, so whatever
