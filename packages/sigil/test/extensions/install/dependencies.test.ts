@@ -15,7 +15,7 @@ import { bunPty } from '../../bun-pty.js';
 import { copyExecutable, writeExecutable } from '../../executable.js';
 import { tgz, type Member } from '../../tar.js';
 import { tempDir } from '../../temp.js';
-import { readRecords, sigilPkg } from './helpers.js';
+import { readRecords, sigilPkg, stubManager } from './helpers.js';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import {
   existsSync,
@@ -55,84 +55,6 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-/** The stub's body: records how it was run, then does what the environment says. */
-const STUB = `
-const { appendFileSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } = require('node:fs');
-const { join } = require('node:path');
-const env = process.env;
-appendFileSync(env.STUB_LOG, JSON.stringify({
-  argv: process.argv.slice(2),
-  exec: process.execPath,
-  cwd: process.cwd(),
-  config: ['.npmrc', '.pnpmfile.cjs', '.pnpmfile.mjs', '.yarnrc', '.yarnrc.yml', 'bunfig.toml', 'pnpm-workspace.yaml'].filter((file) => existsSync(join(process.cwd(), file))),
-  nodeDefault: env.NoDefaultCurrentDirectoryInExePath,
-  manifest: existsSync('package.json') ? JSON.parse(readFileSync('package.json', 'utf8')) : null,
-  bunfig: existsSync('bunfig.toml') ? readFileSync('bunfig.toml', 'utf8') : null,
-  scriptEnv: Object.entries(env).filter(([key]) => key.toLowerCase() === 'npm_config_ignore_scripts'),
-  modules: existsSync('node_modules') ? require('node:fs').readdirSync('node_modules').sort() : null,
-  registry: Object.fromEntries(Object.entries(env).filter(([key]) => /^(npm|pnpm|bun)_config_registry$/i.test(key))),
-}) + '\\n');
-if (env.STUB_TTY) {
-  let result = 'opened';
-  try { require('node:fs').closeSync(require('node:fs').openSync('/dev/tty', 'r+')); } catch (error) { result = error.code; }
-  writeFileSync(env.STUB_TTY, result);
-}
-if (process.argv[2] === '--version') { process.stdout.write((env.STUB_VERSION ?? '1.22.22') + '\\n'); process.exit(0); }
-if (process.argv[2] === 'config') { if (env.STUB_CONFIG === 'fail') process.exit(2); process.stdout.write((env.STUB_CONFIG ?? 'undefined') + '\\n'); process.exit(0); }
-if (env.STUB_IGNORE_TERM) process.on('SIGTERM', () => {});
-if (env.STUB_PIDS) {
-  // one per directory, for installs that run at once
-  writeFileSync(join(env.STUB_PIDS, env.STUB_PID_BY_DIR ? require('node:path').basename(process.cwd()) : 'manager'), String(process.pid));
-  // a child that holds the pipes, as a build a package manager started would
-  // and one in a group of its own, where a signal to the manager's group does not reach it
-  if (env.STUB_CHILD) require('node:child_process').spawn(process.execPath, [env.STUB_CHILD], { detached: Boolean(env.STUB_CHILD_ESCAPES), stdio: ['ignore', 'inherit', 'inherit'] });
-}
-if (env.STUB_SAY) process.stderr.write(env.STUB_SAY.replace('<cwd>', process.cwd()) + '\\n');
-if (env.STUB_WAIT) { const until = Date.now() + 30000; while (!existsSync(env.STUB_WAIT) && Date.now() < until) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20); } }
-if (env.STUB_EXIT && env.STUB_EXIT !== '0') process.exit(Number(env.STUB_EXIT));
-if (env.STUB_LAYOUT === 'outside') {
-  mkdirSync('node_modules');
-  symlinkSync(env.STUB_TARGET, join('node_modules', 'left'), 'dir');
-  process.exit(0);
-}
-if (env.STUB_EXTRA) {
-  // a link the manifest does not name, which is what an optional dependency or a workspace is
-  mkdirSync(join('node_modules', 'left'), { recursive: true });
-  writeFileSync(join('node_modules', 'left', 'package.json'), '{"name":"left"}');
-  mkdirSync(join('node_modules', 'left', 'node_modules'), { recursive: true });
-  symlinkSync(env.STUB_TARGET === 'none' ? join(process.cwd(), 'nowhere') : env.STUB_TARGET, join('node_modules', 'left', 'node_modules', 'extra'), 'dir');
-  process.exit(0);
-}
-if (env.STUB_LAYOUT === 'pnpm') {
-  const real = join('node_modules', '.pnpm', 'left', 'node_modules', 'left');
-  mkdirSync(real, { recursive: true });
-  writeFileSync(join(real, 'package.json'), '{"name":"left"}');
-  symlinkSync(join('.pnpm', 'left', 'node_modules', 'left'), join('node_modules', 'left'), 'dir');
-  process.exit(0);
-}
-const manifest = JSON.parse(readFileSync('package.json', 'utf8'));
-for (const name of Object.keys(manifest.dependencies ?? {})) {
-  const at = join('node_modules', name);
-  // what is already there is left alone, as a manager leaves a bundled dependency
-  if (existsSync(join(at, 'package.json'))) continue;
-  mkdirSync(at, { recursive: true });
-  const dep = { name, version: '1.0.0', ...JSON.parse(env.STUB_DEP ?? '{}') };
-  writeFileSync(join(at, 'package.json'), JSON.stringify(dep));
-  if (env.STUB_GYP) writeFileSync(join(at, 'binding.gyp'), '{}');
-  // a chain of packages inside one another, which is how deep a tree can be
-  if (env.STUB_DEEP) {
-    let inner = at;
-    for (let level = 0; level < Number(env.STUB_DEEP); level++) {
-      inner = join(inner, 'node_modules', 'deep');
-      mkdirSync(inner, { recursive: true });
-      writeFileSync(join(inner, 'package.json'), JSON.stringify({ name: 'deep', version: '1.0.' + level }));
-    }
-  }
-}
-// what a script does when it is allowed to run: it leaves a link to outside the package
-if (env.STUB_SCRIPT_LINK && !process.argv.includes('--ignore-scripts')) symlinkSync(env.STUB_SCRIPT_LINK, join('node_modules', 'sneaky'), 'dir');
-`;
-
 const HIDE_CURSOR = '\u001b[?25l';
 const SHOW_CURSOR = '\u001b[?25h';
 
@@ -167,62 +89,9 @@ function terminalStream(isTTY = true): {
   };
 }
 
-/**
- * Puts a package manager called `name` on a `PATH` of its own, which is that
- * directory and nothing else. A `.cmd` on Windows, where that is what a manager
- * is and what `which()` finds. `native` is a program of its own instead (a copy of
- * `node`), which only answers to a word as its first argument, such as `install`: node
- * answers `--version` itself and takes an option there for its own.
- */
+/** A package manager called `name` on disk, from the one stand-in the installer's tests share. */
 function manager(name: string, env: Record<string, string> = {}, native = false): string {
-  const bin = join(box, `bin-${name}`);
-  const body = join(bin, 'stub.cjs');
-
-  mkdirSync(bin, { recursive: true });
-  writeFileSync(body, STUB);
-
-  if (native) {
-    // a program of its own, which is not what any other manager here is on Windows:
-    // `.cmd` goes through a shell, and a native `pnpm.exe` or `bun.exe` is
-    // started by node directly, with no shell. (Off Windows a script is started the same
-    // way and this adds nothing to what the shim covers.) No manager
-    // like that can be had without installing one, so this is `node` itself under the
-    // manager's name, told by a preload to be the stub when it was started the way a manager
-    // is (with a word where a script would be) and to be node when it was started with a
-    // script, which is what the child it starts is
-    const exe = join(bin, process.platform === 'win32' ? `${name}.exe` : name);
-    const preload = join(bin, 'preload.cjs');
-
-    copyExecutable(process.execPath, exe);
-    writeFileSync(
-      preload,
-      `const { existsSync } = require('node:fs');
-const { relative } = require('node:path');
-const script = process.argv[1];
-if (script !== undefined && !existsSync(script)) {
-  process.argv.splice(1, 1, ${JSON.stringify(body)}, relative(process.cwd(), script));
-  require(${JSON.stringify(body)});
-  process.exit(0);
-}
-`
-    );
-    vi.stubEnv(
-      'NODE_OPTIONS',
-      `${process.env.NODE_OPTIONS ?? ''} --require ${JSON.stringify(preload)}`.trim()
-    );
-  } else if (process.platform === 'win32') {
-    writeFileSync(join(bin, `${name}.cmd`), `@"${process.execPath}" "${body}" %*\r\n`);
-  } else {
-    writeExecutable(join(bin, name), `#!/bin/sh\nexec "${process.execPath}" "${body}" "$@"\n`);
-  }
-
-  vi.stubEnv('STUB_LOG', log);
-
-  for (const [key, value] of Object.entries(env)) {
-    vi.stubEnv(key, value);
-  }
-
-  return bin;
+  return stubManager(box, name, { env, log, native });
 }
 
 /** Makes these directories the whole of `PATH`. */

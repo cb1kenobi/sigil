@@ -1,12 +1,11 @@
 import { installDependencies } from '../../../src/extensions/install/dependencies.js';
 import { installExtension } from '../../../src/extensions/install/index.js';
 import { CLIError } from '../../../src/util/cli-error.js';
-import { writeExecutable } from '../../executable.js';
 import { tgz } from '../../tar.js';
 import { tempDir } from '../../temp.js';
-import { sigilPkg } from './helpers.js';
+import { sigilPkg, stubManager } from './helpers.js';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { basename, delimiter, join } from 'node:path';
+import { basename, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -62,39 +61,25 @@ vi.mock('node:fs', async (original) => {
   };
 });
 
+/** What a manager that fails the install with scripts on says. */
+const FAILED = 'the manager failed: left is not installed';
+
 let box: string;
 let dir: string;
 
-/** What a package manager does: installs `left`, with a script, and fails the second run on request. */
-const STUB = `
-const { mkdirSync, writeFileSync } = require('node:fs');
-const { join } = require('node:path');
-if (process.argv[2] === '--version') { process.stdout.write('1.22.22\\n'); process.exit(0); }
-if (process.argv[2] === 'config') { process.stdout.write('undefined\\n'); process.exit(0); }
-// the second install is the one with the scripts on, which has no \`--ignore-scripts\` to itself
-if (process.env.STUB_FAIL && !process.argv.includes('--ignore-scripts')) {
-  process.stderr.write('the manager failed: left is not installed');
-  process.exit(3);
-}
-mkdirSync(join('node_modules', 'left'), { recursive: true });
-writeFileSync(join('node_modules', 'left', 'package.json'), JSON.stringify({ name: 'left', version: '1.0.0', scripts: { postinstall: 'node x.js' } }));
-`;
-
-/** Puts a package manager called `name` on a `PATH` that is that directory and nothing else. */
-function manager(name: string): void {
-  const bin = join(box, `bin-${name}`);
-  const body = join(bin, 'stub.cjs');
-
-  mkdirSync(bin, { recursive: true });
-  writeFileSync(body, STUB);
-
-  if (process.platform === 'win32') {
-    writeFileSync(join(bin, `${name}.cmd`), `@"${process.execPath}" "${body}" %*\r\n`);
-  } else {
-    writeExecutable(join(bin, name), `#!/bin/sh\nexec "${process.execPath}" "${body}" "$@"\n`);
-  }
-
-  vi.stubEnv('PATH', [bin].join(delimiter));
+/** A package manager called `name`, on a `PATH` that is its directory and nothing else. */
+function manager(name: string, fail?: string): void {
+  vi.stubEnv(
+    'PATH',
+    stubManager(box, name, {
+      // a dependency with a script, so there is something for the second install to be asked about
+      env: {
+        STUB_DEP: JSON.stringify({ scripts: { postinstall: 'node x.js' } }),
+        ...(fail === undefined ? {} : { STUB_FAIL: fail }),
+      },
+      log: join(box, 'stub.log'),
+    })
+  );
 }
 
 /** A package on disk that depends on `left`. */
@@ -133,8 +118,7 @@ afterEach(() => {
 
 describe('a package that could not be put back after its scripts ran', () => {
   it('should keep the manager failure, not the manifest that could not be written', async () => {
-    manager('npm');
-    vi.stubEnv('STUB_FAIL', '1');
+    manager('npm', FAILED);
 
     const error = await installDependencies(
       bare(),
@@ -148,8 +132,7 @@ describe('a package that could not be put back after its scripts ran', () => {
   });
 
   it('should keep the manager failure, not a bunfig.toml that could not be removed', async () => {
-    manager('bun');
-    vi.stubEnv('STUB_FAIL', '1');
+    manager('bun', FAILED);
     refuse.removal = 'bunfig.toml';
 
     const error = await installDependencies(
