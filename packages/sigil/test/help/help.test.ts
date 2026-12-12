@@ -120,6 +120,62 @@ describe('the usage line', () => {
     );
   });
 
+  // SIG-1108: a `run` on the schema is what answers when argv names no command, so the
+  // slot is optional exactly as it is for a default child
+  describe('a command with a run of its own', () => {
+    const noBuiltins = { completion: false, schema: false, quiet: false, help: false };
+
+    it('should make the command optional when the schema has a run', async () => {
+      const schema: Schema = { name: 'mycli', commands: { build: {} }, run() {} };
+      expect((await help(schema)).split('\n')[0]).toBe('Usage: mycli [command]');
+    });
+
+    it('should keep the argument after the optional command, required or not', async () => {
+      const required: Schema = {
+        name: 'mycli',
+        args: ['<who>'],
+        commands: { build: {} },
+        run() {},
+      };
+      const optional: Schema = {
+        name: 'mycli',
+        args: ['[who]'],
+        commands: { build: {} },
+        run() {},
+      };
+      expect((await help(required)).split('\n')[0]).toBe('Usage: mycli [command] <who>');
+      expect((await help(optional)).split('\n')[0]).toBe('Usage: mycli [command] [who]');
+    });
+
+    it('should stay required for a root with commands and no run', async () => {
+      const schema: Schema = { name: 'mycli', commands: { build: {} } };
+      expect((await help(schema)).split('\n')[0]).toBe('Usage: mycli <command>');
+    });
+
+    it('should make the command optional under a subcommand that has a run', async () => {
+      const schema: Schema = {
+        name: 'mycli',
+        commands: { db: { run() {}, commands: { migrate: {} } } },
+      };
+      expect((await help(schema, ['db'])).split('\n')[0]).toBe('Usage: mycli db [command]');
+    });
+
+    it('should stay required under a namespace with no run', async () => {
+      const schema: Schema = { name: 'mycli', commands: { db: { commands: { migrate: {} } } } };
+      expect((await help(schema, ['db'])).split('\n')[0]).toBe('Usage: mycli db <command>');
+    });
+
+    it('should be what the built-in commands alone make of a root with a run', async () => {
+      // nothing declared but a run: the completion and schema built-ins are the only
+      // commands under it, and the line still says the command may be left out
+      const state = await parse({
+        argv: [],
+        schema: { ...noBuiltins, completion: true, name: 'mycli', run() {} },
+      });
+      expect(renderHelp(state, { width: 72 }).split('\n')[0]).toBe('Usage: mycli [command]');
+    });
+  });
+
   it('should show the whole command path, outermost first', async () => {
     const schema: Schema = {
       name: 'mycli',

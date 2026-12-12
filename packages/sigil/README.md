@@ -3514,7 +3514,7 @@ renderHelp(state, { width: 100 }); // renders a context chain directly
 `HelpOptions` takes `ansi`, `gap`, `indent`, `maxLabel`, `name`, `sections`,
 and `width`.
 
-Four of help's own rules are published for anything else that lists a command:
+Five of help's own rules are published for anything else that lists a command:
 `formatValue(value)` is how a default or a choice reads in help -- a string as it
 stands unless that would show nothing or hide where it ends, anything else as
 JSON, and what JSON cannot write as itself -- and `listedSpellings(opt)` is the
@@ -3523,7 +3523,9 @@ negated flag also answers to. `defaultPassthroughNote()` is the one sentence a
 `default` command that claims argv owes its reader, that the app's options still apply
 when it runs without being named, and `usageTakesOptions({ contributed, inherited, own,
 passthrough })` is whether a usage line says `[options]`: a command that claims argv promises
-none it inherits or a hook contributes. The toolchain's markdown reference prints with all
+none it inherits or a hook contributes. `commandSlotIsOptional({ defaultChild, runnable })` is whether
+it says `[command]` rather than `<command>`: a default subcommand or a `run` of the command's own answers
+without one. The toolchain's markdown reference prints with all
 of them, so a page and a help screen cannot come to disagree about the words or the line.
 
 ### `sigil/error-handler`

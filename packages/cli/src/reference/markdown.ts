@@ -36,6 +36,7 @@
 
 import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
 import {
+  commandSlotIsOptional,
   defaultPassthroughNote,
   formatValue,
   listedSpellings,
@@ -576,11 +577,11 @@ function usage(
     parts.push('[options]');
   }
   if (children) {
-    // `[command]` where a default child exists, which is what `usageLine()`
-    // already prints and what the parse does: a command token is not required
-    // when something runs without one. Measured, the page said `<command>`
-    // where help said `[command]` over the same schema, and bare `mycli` exits
-    // 0. Found by review
+    // `[command]` where a default child exists or the command has a `run` of its
+    // own, which is what `usageLine()` already prints and what the parse does: a
+    // command token is not required when something runs without one. Measured,
+    // the page said `<command>` where help said `[command]` over the same
+    // schema, and bare `mycli` exits 0. Found by review
     parts.push(fallback ? '[command]' : '<command>');
   }
   for (const arg of cmd.args) {
@@ -852,7 +853,9 @@ function page(
           own: options.length > 0,
           passthrough: cmd.passthrough === true,
         }),
-        fallback !== undefined
+        // a default child, or the command's own `run` -- the rule is help's own function
+        // (SIG-1108), and the surface records a `run` as `runnable`
+        commandSlotIsOptional({ defaultChild: fallback !== undefined, runnable: cmd.runnable })
       )
     )
   );
