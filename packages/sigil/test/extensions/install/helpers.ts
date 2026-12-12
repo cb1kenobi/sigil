@@ -248,11 +248,13 @@ export interface StubManagerOptions {
 }
 
 /**
- * Writes a package manager called `name` under `box` and answers the directory it is in. The
- * caller puts it on a `PATH`, which is that directory and nothing else. A `.cmd` on Windows, where that is what a manager
- * is and what `which()` finds. `native` is a program of its own instead (a copy of
- * `node`), which only answers to a word as its first argument, such as `install`: node
- * answers `--version` itself and takes an option there for its own.
+ * Writes a package manager called `name` under `box` and answers the directory it is in. It does
+ * not set `PATH`: the caller makes that directory the whole of it, or one entry of it. It does set
+ * `STUB_LOG`, `env` and, for `native`, `NODE_OPTIONS`, through `vi.stubEnv()`.
+ *
+ * A `.cmd` on Windows, where that is what a manager is and what `which()` finds. `native` is a
+ * program of its own instead (a copy of `node`), which only answers to a word as its first
+ * argument, such as `install`: node answers `--version` itself and takes an option there for its own.
  */
 export function stubManager(
   box: string,
