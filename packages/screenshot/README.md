@@ -7,6 +7,10 @@ PNG — for a README, the docs, a bug report, or a visual regression test.
 npm install @ttylabs/screenshot
 ```
 
+`@ttylabs/sigil` is a **peer dependency**: the app and this package share one copy of the
+runtime, the app's own, and a second one is never installed beside it. Your app
+already depends on `@ttylabs/sigil`; if it does not, install it too.
+
 ```js
 import { screenshot } from '@ttylabs/screenshot';
 import { writeFileSync } from 'node:fs';

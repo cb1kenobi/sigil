@@ -469,6 +469,23 @@ describe('@ttylabs/cli', () => {
       expect(pkg.peerDependencies.typescript).toMatch(/^>=/);
     });
 
+    it('should declare the runtime as a peer in every opt-in package, and never as a dependency', () => {
+      // a dependency publishes as an exact version, so an app on any other
+      // release of `@ttylabs/sigil` gets a second copy nested under the package
+      // (SIG-1104). `workspace:^` publishes as `^<version>` and the dev link
+      // keeps the workspace resolving to this checkout
+      const optIn = manifests.filter(({ path }) =>
+        /^packages\/(?:config-xml|config-yaml|mcp|pty|screenshot)\//.test(path)
+      );
+      expect(optIn.map(({ path }) => path)).toHaveLength(5);
+
+      for (const { json, path } of optIn) {
+        expect(json.peerDependencies?.['@ttylabs/sigil'], `${path} peer`).toBe('workspace:^');
+        expect(json.devDependencies?.['@ttylabs/sigil'], `${path} dev link`).toBe('workspace:*');
+        expect(json.dependencies?.['@ttylabs/sigil'], `${path} dependency`).toBeUndefined();
+      }
+    });
+
     it('should tell pnpm to keep writing exact versions', () => {
       const npmrc = readFileSync(resolve(root, '../../.npmrc'), 'utf-8');
       expect(npmrc).toMatch(/^save-exact=true$/m);

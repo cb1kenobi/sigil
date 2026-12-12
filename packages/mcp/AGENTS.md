@@ -11,6 +11,42 @@ full.
   MCP's churn.** The specification revises about twice a year; an app that does
   not serve MCP should not follow it. This is the third shape the root
   `AGENTS.md` describes, after the two config stores.
+- **`@ttylabs/sigil` is a peer dependency, not a dependency, in all five opt-in
+  packages (SIG-1104).** The manifest says `"workspace:^"` under
+  `peerDependencies` and `"workspace:*"` under `devDependencies`, so the workspace
+  still links this checkout; pnpm publishes the first as `^<version>` and the
+  second as the exact version, which npm ignores for an installed package (read
+  out of a real `pnpm pack`: `"peerDependencies": {"@ttylabs/sigil": "^0.0.1"}`).
+  Under `dependencies` it published as an exact version, so an app on any other
+  release got a second runtime nested under the package -- and an app that wants
+  this package has already installed the runtime, so there is nothing the peer
+  makes it install that it does not have. A clean `npm install` of the six tarballs
+  resolves one `@ttylabs/sigil` with every package `deduped` onto it. `pinned
+  dependencies` in `packages/cli/test/cli.test.ts` skips peers by design and
+  `should declare the runtime as a peer in every opt-in package` holds all five to
+  the shape. One rule across five, including `pty` and `config-*`, which share no
+  state with the runtime: two runtimes also double what an app loads, and the
+  package's types name the runtime's, so two copies can be two incompatible `Schema`s.
+  **What the ticket said broke, and did not.** The report was that with two copies
+  `observeProgress()` and `askRemotely()` are called on one and the app reports and
+  prompts on the other, so progress and elicitation go nowhere. Measured, they do
+  not: `output.ts` keeps its observers on `globalThis` under
+  `Symbol.for('@ttylabs/sigil.progressObservers')` and `components/prompt.ts` its asker
+  under `Symbol.for('@ttylabs/sigil.remoteAsker')`, so every copy in a process shares
+  them (the extension decision "Two copies of the runtime" in
+  `packages/sigil/src/extensions/AGENTS.md` is the same rule). Two real copies of
+  `dist/` imported side by side were distinct module instances, a report from one was
+  heard by an observer from the other, and a prompt in one was answered by an asker
+  installed from the other; and the fixture app served through a copy of this
+  package whose own `node_modules/@ttylabs/sigil` was a second copy of the runtime
+  sent three `notifications/progress` and one `elicitation/create` as with one. So
+  there is **no regression test of the loss**, because there is no loss to pin, and
+  the slots are what keeps it so: a module-level `let` added to either file would
+  reintroduce the defect, and that is a decision about those two files rather than
+  about the manifest. The peer is the rule for the rest of what two copies cost.
+  **`^0.0.1` is exactly `0.0.1`**, since a caret on a `0.0.x` version allows no
+  other; the range widens by itself when the version is set to `1.0.0`, and until then
+  an app has to be on the version this repository is on.
 - **The transport is hand-written.** Newline-delimited JSON-RPC over stdio is a
   line reader and `JSON.stringify`, and a tool server answers five methods. The
   official SDK would be the package's only dependency and most of its size; what

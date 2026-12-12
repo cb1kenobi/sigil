@@ -19,11 +19,15 @@ reader and the coverage rasterizer.
   The font and the rasterizer were about a megabyte together when this was
   written, and about two once SIG-329 added the symbol font, so an app that never
   takes a screenshot pays nothing -- the config stores' reasoning, for the same
-  constraint. It depends on `@ttylabs/sigil` and on nothing third-party: the
+  constraint. It takes `@ttylabs/sigil` as a peer and depends on nothing third-party: the
   TrueType parser and the rasterizer are written here rather than taken from
   `opentype.js` or `fontkit`, because an image library with a dependency tree is
   a cost every app that wants a README image would carry, and the subset a
   monospace grid needs -- `cmap`, `glyf`, the metrics -- is small.
+- **`@ttylabs/sigil` is a peer dependency (SIG-1104).** Recorded in full under "A sigil
+  app as an MCP server" in `packages/mcp/AGENTS.md`: `peerDependencies` is
+  `workspace:^`, `devDependencies` keeps the `workspace:*` link, and an app has one
+  runtime rather than one nested under this package.
 - **The PNG encoder is `@ttylabs/sigil/png` (SIG-114), and there is no second
   one.** One definition per helper, across packages too. `RgbaImage` is that
   module's type, re-exported here rather than redeclared.
