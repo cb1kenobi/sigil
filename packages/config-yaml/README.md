@@ -40,7 +40,7 @@ injection makes every app wire a parser into a store it does not otherwise care
 about.
 
 It is also the **second** external implementation of `ConfigStore`, after
-[`@ttylabs/config-xml`](../config-xml), and that matters more than either format:
+[`@ttylabs/config-xml`](https://github.com/cb1kenobi/sigil/tree/main/packages/config-xml), and that matters more than either format:
 one implementation proves an interface is writable, two prove it is not shaped
 around the first one. Neither needed a line of `@ttylabs/sigil` to change.
 
@@ -343,7 +343,7 @@ API you can write into your own signatures: `yaml` and `YamlStoreOptions`.
 Everything else a store needs is `@ttylabs/sigil/config`'s.
 
 There is deliberately **no `schema` option**, which
-[`@ttylabs/config-xml`](../config-xml) needs: an XML list with one occurrence is
+[`@ttylabs/config-xml`](https://github.com/cb1kenobi/sigil/tree/main/packages/config-xml) needs: an XML list with one occurrence is
 indistinguishable from a scalar, and YAML spells a one-item list `[a]` or `- a`.
 So there is no ambiguity for a schema to resolve.
 

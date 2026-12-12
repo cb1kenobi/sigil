@@ -23,7 +23,7 @@ PNG. `await` on it is harmless.
 
 The fonts and the rasterizer are about two megabytes together, and an app that
 never takes a screenshot should pay nothing for them — the reasoning
-[`@ttylabs/config-xml`](../config-xml) and [`@ttylabs/config-yaml`](../config-yaml)
+[`@ttylabs/config-xml`](https://github.com/cb1kenobi/sigil/tree/main/packages/config-xml) and [`@ttylabs/config-yaml`](https://github.com/cb1kenobi/sigil/tree/main/packages/config-yaml)
 follow, for the same constraint. It depends on `@ttylabs/sigil` and nothing else:
 the TrueType parser and the rasterizer are written here, and the PNG encoder is
 `@ttylabs/sigil/png`.

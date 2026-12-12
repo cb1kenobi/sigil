@@ -12,7 +12,7 @@ equals:
 - **The `ui` tag**, run by plain `node`, with nothing compiled.
 
 Nothing here is invented for the page. Every file shown is an excerpt of
-[`examples/hello`](../../../examples/hello), headed by the path it is from, and
+[`examples/hello`](https://github.com/cb1kenobi/sigil/tree/main/examples/hello), headed by the path it is from, and
 `packages/cli/test/guides.test.ts` fails if an excerpt stops matching it or a
 block of code appears without one. The example itself is mounted, driven and
 quit by `packages/cli/test/examples.test.ts`, and the test file shown at the
@@ -74,7 +74,7 @@ whatever element has the focus, so no component code is needed for it.
 the focused element and every element that contains it, so a pane can show that
 the focus is somewhere inside it. `hello` has one pane and does not need it. The
 git client, the file manager and the disk usage example frame each pane in a
-[`Panel`](../src/components/panel.ts) and add one rule to their stylesheets,
+[`Panel`](https://github.com/cb1kenobi/sigil/blob/main/packages/sigil/src/components/panel.ts) and add one rule to their stylesheets,
 `.sigil-panel:focus-within { border-color: green }`. The border of whichever
 pane holds the focus turns green, so the reader can see where the keys will go.
 
@@ -370,7 +370,7 @@ Import each from its own subpath, such as `@ttylabs/sigil/components/list-view`.
 The link on each name goes to the component's page, with its options and a
 capture of it running.
 
-**A list.** [`ListView`](../src/components/list-view.ts) takes `items`, an array
+**A list.** [`ListView`](https://github.com/cb1kenobi/sigil/blob/main/packages/sigil/src/components/list-view.ts) takes `items`, an array
 or a `State` or `Computed` of one, and a `key` that names each item. It builds
 only the rows in view, so ten thousand rows cost what twenty do. Up, Down, Page
 Up, Page Down, Home and End move the cursor, and Enter calls `onActivate(key,
@@ -390,10 +390,10 @@ pulled back down while reading. End, or a move back onto the last row, starts it
 again. Pass a `State<boolean>` as `tail` to show "following" or "paused": the
 list writes it as the reader moves, and the app can write it too. A log of lines
 nobody selects wants a pager instead, whose `tail` is the same idea over a
-window: the [log browser](../../../examples/log-browser) follows a log of 50,000
+window: the [log browser](https://github.com/cb1kenobi/sigil/tree/main/examples/log-browser) follows a log of 50,000
 lines that way.
 
-**A tree.** [`TreeListView`](../src/components/tree-list-view.ts) is a list of a
+**A tree.** [`TreeListView`](https://github.com/cb1kenobi/sigil/blob/main/packages/sigil/src/components/tree-list-view.ts) is a list of a
 tree's open rows. Right opens a closed branch. Left closes an open branch, or
 steps up to the branch the row is in. A branch whose `items` is a function is read the first time it
 opens, and what it returned is kept, so opening it again is instant. The tree
@@ -401,11 +401,11 @@ cannot tell when the data behind a branch changes, so the app says so through
 `treeListControl(tree)`: `reload(value)` marks one branch out of date,
 `reload(value, { subtree: true })` marks the branches under it too, and
 `reloadAll()` marks every one. What was on screen stays there until the new read
-lands, so the cursor does not jump. The [editor](../../../examples/editor)'s
-file tree and the [disk usage](../../../examples/disk-usage) example's tree are
+lands, so the cursor does not jump. The [editor](https://github.com/cb1kenobi/sigil/tree/main/examples/editor)'s
+file tree and the [disk usage](https://github.com/cb1kenobi/sigil/tree/main/examples/disk-usage) example's tree are
 both one.
 
-**A table.** [`DataTable`](../src/components/data-table.ts) is a list with
+**A table.** [`DataTable`](https://github.com/cb1kenobi/sigil/blob/main/packages/sigil/src/components/data-table.ts) is a list with
 columns. The digits 1 to 9 sort by the column with that number, and a click
 on a heading sorts by that column.
 When the rows update, the cursor stays where it is on screen by default, as it
@@ -413,10 +413,10 @@ does in `htop`, since a table sorted by a live column re-sorts on every update.
 Pass `follow: true` to keep it on its row instead, wherever that row goes.
 Pass a `paginator` from `createPaginator()` to show the rows a page at a time:
 the table sorts every row and shows one page of them. The log browser's pods
-and the [dashboard](../../../examples/dashboard)'s projects, which are paged,
+and the [dashboard](https://github.com/cb1kenobi/sigil/tree/main/examples/dashboard)'s projects, which are paged,
 are tables.
 
-**A diff.** [`DiffView`](../src/components/diff-view.ts) shows a diff, from two
+**A diff.** [`DiffView`](https://github.com/cb1kenobi/sigil/blob/main/packages/sigil/src/components/diff-view.ts) shows a diff, from two
 texts or from a patch `git diff` printed, with a cursor that stops on each
 hunk. `]` and `[` move between hunks, and with the mouse on a click on a hunk
 makes it current. Long lines wrap at words. `w` puts each
@@ -424,18 +424,18 @@ line on one row instead, cut at the edge, and then Left and Right scroll every
 line sideways together. `diffStops()` and `hunkPatch()` from
 `@ttylabs/sigil/components/diff` find the hunk under the cursor and write it
 out as a patch of its own, which is how the
-[git client](../../../examples/git-client) stages a single hunk. With `lines`, Enter
+[git client](https://github.com/cb1kenobi/sigil/tree/main/examples/git-client) stages a single hunk. With `lines`, Enter
 takes the cursor inside the hunk, `x` picks lines, and `hunkLinesPatch()` writes
 just those as a patch, which is how it stages part of one.
 
-**A Markdown document.** [`MarkdownViewer`](../src/components/markdown-viewer.ts) shows
+**A Markdown document.** [`MarkdownViewer`](https://github.com/cb1kenobi/sigil/blob/main/packages/sigil/src/components/markdown-viewer.ts) shows
 one in a scrolling pane, and builds only the part in view, so a long README or a
 changelog costs a screenful: a list is taken apart into its items, and the pieces in
-sight are all that is built. It is what the [editor](../../../examples/editor)'s
+sight are all that is built. It is what the [editor](https://github.com/cb1kenobi/sigil/tree/main/examples/editor)'s
 preview is, and it follows a `source` that changes as it is typed. `markdownView()`
 is the whole document at once, for a width.
 
-**A treemap.** [`Treemap`](../src/components/treemap.ts) draws a tree of sizes
+**A treemap.** [`Treemap`](https://github.com/cb1kenobi/sigil/blob/main/packages/sigil/src/components/treemap.ts) draws a tree of sizes
 as nested rectangles, each as big as its share, so the largest items stand out
 at a glance. It reads your own nodes through `size`, `children` and `key`, so
 nothing is copied. A click on a rectangle, or an arrow key while the map has
@@ -451,13 +451,13 @@ mouse motion, which an app turns on with `mouse: { motion: true }` in
 the two always show one selection.
 
 Around these, every example but `hello` frames its panes in a
-[`Panel`](../src/components/panel.ts) with a title, and uses
-[`keyHelp()`](../src/components/key-help.ts) for a footer that lists the keys of
+[`Panel`](https://github.com/cb1kenobi/sigil/blob/main/packages/sigil/src/components/panel.ts) with a title, and uses
+[`keyHelp()`](https://github.com/cb1kenobi/sigil/blob/main/packages/sigil/src/components/key-help.ts) for a footer that lists the keys of
 whatever has the focus. Most also ask with
-[`confirmModal()`](../src/components/modal.ts) before anything that cannot be
-undone, and say what happened with [`showToast()`](../src/components/toast.ts).
+[`confirmModal()`](https://github.com/cb1kenobi/sigil/blob/main/packages/sigil/src/components/modal.ts) before anything that cannot be
+undone, and say what happened with [`showToast()`](https://github.com/cb1kenobi/sigil/blob/main/packages/sigil/src/components/toast.ts).
 These are the components a full-screen app is most often built from, not all
-of them. [The rest](../src/components/) include tabs, text fields, buttons, a
+of them. [The rest](https://github.com/cb1kenobi/sigil/tree/main/packages/sigil/src/components) include tabs, text fields, buttons, a
 scroll box, and the prompts and spinners a command line uses.
 
 ### Drawing cells of your own
@@ -513,22 +513,22 @@ trash, so `u` is still there to try once it has moved.
 
 ## Which example to read
 
-The [examples](../../../examples) are complete apps built the way `hello` is,
+The [examples](https://github.com/cb1kenobi/sigil/tree/main/examples) are complete apps built the way `hello` is,
 each in the shape of a tool you may know. Each has a README that lists its keys
 and what it shows. Read the one closest to what you are building:
 
-| You are building                         | Read                                               | What it shows                                                                                                            |
-| ---------------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| A form or a settings screen              | [settings](../../../examples/settings)             | Text fields, a radio set, a slider, a switch and checkboxes; a dialog whose button waits for valid input                 |
-| A front end for another tool, like `git` | [git-client](../../../examples/git-client)         | Panes of lists beside a `DiffView`, staging single hunks, a text area in a dialog, confirms and toasts                   |
-| A shell, or a REPL in a layout           | [cloud-shell](../../../examples/cloud-shell)       | A `Repl()` under a scroll box, a menu above the line, and a help pane that follows it                                    |
-| A chat, or output that streams in        | [chat](../../../examples/chat)                     | Bubbles of Markdown that grow as a reply arrives, a transcript that follows its end, and a prompt with slash commands    |
-| A viewer for live data or logs           | [log-browser](../../../examples/log-browser)       | Tables of pods and deployments that update every second, a `:` command bar, and a log that follows, filters and searches |
-| A file browser                           | [file-manager](../../../examples/file-manager)     | Miller columns of lists, previews of text, Markdown and PNG pictures, file operations, the trash                         |
-| A dashboard                              | [dashboard](../../../examples/dashboard)           | A collapsible sidebar, cards, a chart, a table that sorts and pages, a row menu, light and dark themes                   |
-| An editor, or anything people type into  | [editor](../../../examples/editor)                 | A file tree, tabs over text areas with highlighting, a Markdown preview, a command palette, unsaved changes              |
-| A picture of sizes                       | [disk-usage](../../../examples/disk-usage)         | A tree beside a `Treemap` with one selection between them, a scan that runs as you watch, the trash                      |
-| A monitor that refreshes on a clock      | [system-monitor](../../../examples/system-monitor) | Sparklines and charts, a process table that refreshes every second, a filter, themes                                     |
+| You are building                         | Read                                                                                   | What it shows                                                                                                            |
+| ---------------------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| A form or a settings screen              | [settings](https://github.com/cb1kenobi/sigil/tree/main/examples/settings)             | Text fields, a radio set, a slider, a switch and checkboxes; a dialog whose button waits for valid input                 |
+| A front end for another tool, like `git` | [git-client](https://github.com/cb1kenobi/sigil/tree/main/examples/git-client)         | Panes of lists beside a `DiffView`, staging single hunks, a text area in a dialog, confirms and toasts                   |
+| A shell, or a REPL in a layout           | [cloud-shell](https://github.com/cb1kenobi/sigil/tree/main/examples/cloud-shell)       | A `Repl()` under a scroll box, a menu above the line, and a help pane that follows it                                    |
+| A chat, or output that streams in        | [chat](https://github.com/cb1kenobi/sigil/tree/main/examples/chat)                     | Bubbles of Markdown that grow as a reply arrives, a transcript that follows its end, and a prompt with slash commands    |
+| A viewer for live data or logs           | [log-browser](https://github.com/cb1kenobi/sigil/tree/main/examples/log-browser)       | Tables of pods and deployments that update every second, a `:` command bar, and a log that follows, filters and searches |
+| A file browser                           | [file-manager](https://github.com/cb1kenobi/sigil/tree/main/examples/file-manager)     | Miller columns of lists, previews of text, Markdown and PNG pictures, file operations, the trash                         |
+| A dashboard                              | [dashboard](https://github.com/cb1kenobi/sigil/tree/main/examples/dashboard)           | A collapsible sidebar, cards, a chart, a table that sorts and pages, a row menu, light and dark themes                   |
+| An editor, or anything people type into  | [editor](https://github.com/cb1kenobi/sigil/tree/main/examples/editor)                 | A file tree, tabs over text areas with highlighting, a Markdown preview, a command palette, unsaved changes              |
+| A picture of sizes                       | [disk-usage](https://github.com/cb1kenobi/sigil/tree/main/examples/disk-usage)         | A tree beside a `Treemap` with one selection between them, a scan that runs as you watch, the trash                      |
+| A monitor that refreshes on a clock      | [system-monitor](https://github.com/cb1kenobi/sigil/tree/main/examples/system-monitor) | Sparklines and charts, a process table that refreshes every second, a filter, themes                                     |
 
 The git client, the log browser, the file manager, the cloud shell and the chat are written
 twice, like `hello`: once in JSX and once in the `ui` tag. The system monitor is written in
