@@ -51,7 +51,8 @@ function record(mount: string): Record<string, unknown> {
  * A scratch directory the platform would not let go of is left for `sweepPartials()` rather than
  * failing the install (SIG-1124), and Windows answers `EBUSY` for one a git child has only just
  * let go of -- so a test that asked for none would fail on the very thing the installer now
- * excuses. That one is removed after a real fetch is held by `scratch-removal.test.ts`.
+ * excuses. That its removal is asked for after a real fetch is held by `scratch-removal.test.ts`,
+ * on every platform; that the removal then leaves nothing is held there off Windows only.
  */
 function left(): string[] {
   return (existsSync(dir) ? readdirSync(dir) : []).filter((name) => !name.startsWith('.partial-'));
