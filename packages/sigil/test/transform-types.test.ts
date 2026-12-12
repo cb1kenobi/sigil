@@ -117,7 +117,6 @@ describe('the transform type', () => {
   it('should no longer export DataTransformer', () => {
     // @ts-expect-error -- removed: it had no reader
     type Gone = Types.DataTransformer;
-    expectType<true>()<true>(true);
     expect(true).toBe(true);
     void (null as unknown as Gone);
   });

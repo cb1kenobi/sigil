@@ -3967,19 +3967,27 @@ written into the name), and each completion rule dropped (the walk, the spec).
   `Transformer` was `<T>(value: T, state) => Promise<T | unknown>`, which refused
   the plain function the docs write -- `(v) => String(v).toUpperCase()` -- and
   every parameter annotated narrower than `T`: `async (v: string) => v.trim()`
-  failed with TS2322 against the built declarations, in a repository that wrote no
-  option `transform` in TypeScript and so never saw it. The parser awaits what it
+  failed with TS2322 against the built declarations, in a repository whose own
+  option transforms were all `async` with an unannotated parameter, or threw, and
+  so never wrote a synchronous one that returns a value or one with a narrowly
+  annotated parameter. The parser awaits what it
   returns (`parse.ts`, once per use for an option and once for the whole array of a
   variadic argument), so a synchronous function was always meant to work. The value
   is `any` and not `unknown` because a parameter is contravariant: `(v: string) =>`
-  is assignable to `(value: any) =>` and not to `(value: unknown) =>`, and the one
-  thing a transform is written against is the type its declaration says it receives.
+  is assignable to `(value: any) =>` and not to `(value: unknown) =>`. What it is
+  handed is the declared type's _input_, which is not always a string: a flag's
+  transform receives a boolean and a counter reached with a value a number, so
+  `(v: string) =>` on a flag type-checks and throws. The `any` is what makes the
+  annotation unchecked, and the annotation is the author's to get right.
   The result is `unknown`: the destination's type is the declared `type`'s, and
-  `src/infer.ts` never reads a `transform`. A function that returns `undefined`
+  `src/infer.ts` never reads a `transform`. Two call shapes that compiled against
+  the old type do not now -- `tr(v, s).then(...)` (the result is `unknown`) and an
+  explicit `tr<string>(...)` -- and nothing in the repository makes either; every
+  function assignable to the old type is assignable to the new one. A function that returns `undefined`
   leaves the value as it was, as the parser has always done. `DataTransformer`,
   exported and read by nothing, is gone. Pinned in `test/transform-types.test.ts`,
-  which fails `pnpm type-check` and not the runner, like the `routing.test.ts` pin
-  above.
+  which fails `pnpm type-check` and not the runner, as the `routing.test.ts` pin
+  recorded in the root `AGENTS.md` does.
 
   `type?: OptionDataType | string` collapses to `string`, so the names stop
   completing, and it is now `OptionDataType | (string & {})` (and the argument's

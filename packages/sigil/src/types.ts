@@ -166,15 +166,15 @@ export type DataType = 'auto' | 'bool' | 'date' | 'int' | 'json' | 'number' | 's
 export type ArgDataType = DataType;
 
 /**
- * A `transform` on an option or an argument: given the value argv wrote -- a
- * string, once per use for an option and an array of them for a variadic
- * argument -- and the parse so far, it returns the value that goes on to type
- * coercion. Synchronous or asynchronous, because the parser awaits what it
- * returns.
+ * A `transform` on an option or an argument: given the value argv wrote and the
+ * parse so far, it returns the value that goes on to type coercion. The value is
+ * a string for a valued option, once per use; an array of them for a variadic
+ * argument; a boolean for a flag; a number for a counter. Synchronous or
+ * asynchronous, because the parser awaits what it returns.
  *
- * The value is `any` and not `unknown`: a transform is written against the one
- * type its declaration says it receives, `(v: string) => v.trim()`, and a
- * parameter annotated narrower than `unknown` is not assignable from it. The
+ * The value is `any` and not `unknown`: a transform is written against the type
+ * its declaration hands it, `(v: string) => v.trim()`, and a parameter annotated
+ * narrower than `unknown` is not assignable from it. The
  * result is `unknown` because the destination's type is the declared `type`'s,
  * not whatever a transform happened to return.
  */
