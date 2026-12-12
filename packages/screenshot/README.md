@@ -7,6 +7,10 @@ PNG — for a README, the docs, a bug report, or a visual regression test.
 npm install @ttylabs/screenshot
 ```
 
+`@ttylabs/sigil` is a **peer dependency**: the app and this package share one copy of the
+runtime, the app's own, rather than a second one nested under this package. Your
+app already depends on `@ttylabs/sigil`; if it does not, install it too.
+
 ```js
 import { screenshot } from '@ttylabs/screenshot';
 import { writeFileSync } from 'node:fs';
@@ -24,7 +28,7 @@ PNG. `await` on it is harmless.
 The fonts and the rasterizer are about two megabytes together, and an app that
 never takes a screenshot should pay nothing for them — the reasoning
 [`@ttylabs/config-xml`](../config-xml) and [`@ttylabs/config-yaml`](../config-yaml)
-follow, for the same constraint. It depends on `@ttylabs/sigil` and nothing else:
+follow, for the same constraint. It takes `@ttylabs/sigil` as a peer and nothing else:
 the TrueType parser and the rasterizer are written here, and the PNG encoder is
 `@ttylabs/sigil/png`.
 

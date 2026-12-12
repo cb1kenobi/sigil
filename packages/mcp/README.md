@@ -7,6 +7,10 @@ over stdio. Add one command and an agent can call every other one.
 npm install @ttylabs/mcp
 ```
 
+`@ttylabs/sigil` is a **peer dependency**: the app and this package share one copy of the
+runtime, the app's own, rather than a second one nested under this package. Your
+app already depends on `@ttylabs/sigil`; if it does not, install it too.
+
 ```js
 import { mcpCommand } from '@ttylabs/mcp';
 

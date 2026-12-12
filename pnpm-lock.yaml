@@ -503,13 +503,13 @@ importers:
 
   packages/config-xml:
     dependencies:
-      '@ttylabs/sigil':
-        specifier: workspace:*
-        version: link:../sigil
       '@xmldom/xmldom':
         specifier: 0.9.12
         version: 0.9.12
     devDependencies:
+      '@ttylabs/sigil':
+        specifier: workspace:*
+        version: link:../sigil
       '@types/node':
         specifier: 26.6.11
         version: 26.6.11
@@ -531,13 +531,13 @@ importers:
 
   packages/config-yaml:
     dependencies:
-      '@ttylabs/sigil':
-        specifier: workspace:*
-        version: link:../sigil
       yaml:
         specifier: 2.9.1
         version: 2.9.1
     devDependencies:
+      '@ttylabs/sigil':
+        specifier: workspace:*
+        version: link:../sigil
       '@types/node':
         specifier: 26.6.11
         version: 26.6.11
@@ -558,11 +558,10 @@ importers:
         version: 5.1.2(@types/node@26.6.11)(@vitest/coverage-v8@5.1.2)(vite@8.2.2(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1))
 
   packages/mcp:
-    dependencies:
+    devDependencies:
       '@ttylabs/sigil':
         specifier: workspace:*
         version: link:../sigil
-    devDependencies:
       '@types/node':
         specifier: 26.6.11
         version: 26.6.11
@@ -587,10 +586,10 @@ importers:
       '@lydell/node-pty':
         specifier: 1.2.0-beta.18
         version: 1.2.0-beta.18
+    devDependencies:
       '@ttylabs/sigil':
         specifier: workspace:*
         version: link:../sigil
-    devDependencies:
       '@types/node':
         specifier: 26.6.11
         version: 26.6.11
@@ -611,11 +610,10 @@ importers:
         version: 5.1.2(@types/node@26.6.11)(@vitest/coverage-v8@5.1.2)(vite@8.2.2(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1))
 
   packages/screenshot:
-    dependencies:
+    devDependencies:
       '@ttylabs/sigil':
         specifier: workspace:*
         version: link:../sigil
-    devDependencies:
       '@types/node':
         specifier: 26.6.11
         version: 26.6.11

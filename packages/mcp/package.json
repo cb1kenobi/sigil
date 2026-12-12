@@ -38,16 +38,17 @@
     "test": "vitest",
     "type-check": "tsc --noEmit"
   },
-  "dependencies": {
-    "@ttylabs/sigil": "workspace:*"
-  },
   "devDependencies": {
+    "@ttylabs/sigil": "workspace:*",
     "@types/node": "26.6.11",
     "@vitest/coverage-v8": "5.1.2",
     "rimraf": "6.1.4",
     "tsdown": "0.23.8",
     "typescript": "7.0.2",
     "vitest": "5.1.2"
+  },
+  "peerDependencies": {
+    "@ttylabs/sigil": "workspace:^"
   },
   "engines": {
     "node": ">=22.19.0"
