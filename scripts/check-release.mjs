@@ -31,7 +31,7 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -103,6 +103,10 @@ export function checkRelease({ packages, prerelease, exists }) {
     );
   }
 
+  // a version that is not one cannot be asked of the registry: `name@latest` is a
+  // dist-tag and answers "exists", and a failed lookup would hide this reason
+  if (unreadable.length > 0) return { errors, notes };
+
   const present = [];
   const absent = [];
   for (const pkg of packages) {
@@ -126,7 +130,13 @@ export function checkRelease({ packages, prerelease, exists }) {
   return { errors, notes };
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+// `argv[1]` is the path as typed and `import.meta.url` is the real one, so a symlink
+// anywhere in the checkout's path made the two differ and the script do nothing
+// at all -- which is a pass, in a check whose job is not to pass by accident
+if (
+  process.argv[1] !== undefined &&
+  realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
+) {
   const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
   const flag = process.env.RELEASE_PRERELEASE;
   if (flag !== 'true' && flag !== 'false') {

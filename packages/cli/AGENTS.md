@@ -5909,7 +5909,9 @@ people's software and will move.
     a comment beside the existing one about granular tokens, and no secret is
     touched: a token scoped to named packages cannot create the five names that
     do not exist, so the publish answers `404` like an unauthorized one.
-
+  - **What it cannot see.** A version that was published and then unpublished is
+    `E404` to `npm view` and can never be published again, so the check passes it
+    and the publish fails on it. That is rare enough to be left to the publish.
 - **"This `uses:` is pinned" has one definition, `unpinned()` in
   `test/workflow.ts`, over three shapes (SIG-626).** `cli.test.ts` held this
   repository's workflows to one regex and `new.test.ts` held the scaffolded one

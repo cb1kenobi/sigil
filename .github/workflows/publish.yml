@@ -90,9 +90,9 @@ jobs:
       # Every published package moves together -- all seven of them: the
       # toolchain, the config stores, the mcp, pty and screenshot packages
       # depend on the runtime at the same version, and lockstep is what one
-      # repository releasing them together can afford. Versioning them independently means tagging
-      # `@ttylabs/sigil@0.1.0` instead, and this check is where that decision
-      # would be written.
+      # repository releasing them together can afford. Versioning them
+      # independently means tagging `@ttylabs/sigil@0.1.0` instead, and this
+      # check is where that decision would be written.
       #
       # The tag arrives through `env` rather than as `${{ }}` in the script: an
       # expression is pasted into the script text before bash reads it, so a
@@ -245,13 +245,13 @@ jobs:
       # (the two that exist, or all seven by name) cannot create the other five:
       # the publish answers `404`, the same as an unauthorized one. The first
       # release needs a token that may create packages under the scope -- a
-      # granular token with read and write on the whole `@ttylabs` scope
-      # rather than on named packages, or an automation token from an account
-      # that owns the org. Trusted publishing is not a way round it: it is set
-      # up per package, in that package's settings on npmjs.com, so it too needs
-      # the package to exist. Once all seven are on npm the token can be
-      # narrowed to them. `NPM_TOKEN` is not changed
-      # by anything in this file.
+      # granular token with read and write on the whole `@ttylabs` scope rather
+      # than on named packages (npm no longer issues classic or automation
+      # tokens, so a granular one is the only kind). Trusted publishing is not
+      # a way round it: it is set up per package, in that package's settings on
+      # npmjs.com, so it too needs the package to exist. Once all seven are on
+      # npm the token can be narrowed to them. `NPM_TOKEN` is not changed by
+      # anything in this file.
       - name: Check the token can publish
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

@@ -1,7 +1,14 @@
 import { tempDir } from './temp.ts';
 import { readWorkflow, runBlocks } from './workflow.ts';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -245,6 +252,21 @@ describe('the dist-tag and the version', () => {
     }
   });
 
+  it('should not ask the registry about a version that is not one', () => {
+    // `name@latest` is a dist-tag and would answer "exists"; and a lookup that
+    // failed would replace the reason with "could not check"
+    const { errors } = mod.checkRelease({
+      packages: set(['a'], 'latest'),
+      prerelease: false,
+      exists: () => {
+        throw new Error('asked');
+      },
+    });
+
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain('not a semver version');
+  });
+
   it('should report both a partial set and a wrong tag, not only the first', () => {
     const { errors } = mod.checkRelease({
       packages: set(['a', 'b'], '1.0.0-rc.1'),
@@ -381,6 +403,21 @@ describe('the script, run as the workflow runs it', () => {
       expect(result.stdout).toContain(
         ahead ? 'not marked as a prerelease' : 'marked as a prerelease'
       );
+    });
+
+    it('should refuse, and not do nothing, when run through a symlink', () => {
+      // `process.argv[1]` keeps the link and `import.meta.url` does not, and a
+      // script that decides it was imported prints nothing and exits 0
+      const dir = tempDir('sigil-release-link-');
+      const link = join(dir, 'check-release.mjs');
+      symlinkSync(script, link);
+      const result = spawnSync(process.execPath, [link], {
+        encoding: 'utf8',
+        env: { ...process.env, RELEASE_PRERELEASE: 'bogus' },
+      });
+
+      expect(result.status).toBe(1);
+      expect(result.stdout).toContain('RELEASE_PRERELEASE');
     });
 
     it.each([undefined, '', 'yes'])('should exit 1 when RELEASE_PRERELEASE is %j', (flag) => {
