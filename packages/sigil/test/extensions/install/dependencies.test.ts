@@ -84,7 +84,8 @@ if (env.STUB_PIDS) {
   // one per directory, for installs that run at once
   writeFileSync(join(env.STUB_PIDS, env.STUB_PID_BY_DIR ? require('node:path').basename(process.cwd()) : 'manager'), String(process.pid));
   // a child that holds the pipes, as a build a package manager started would
-  if (env.STUB_CHILD) require('node:child_process').spawn(process.execPath, [env.STUB_CHILD], { stdio: ['ignore', 'inherit', 'inherit'] });
+  // and one in a group of its own, where a signal to the manager's group does not reach it
+  if (env.STUB_CHILD) require('node:child_process').spawn(process.execPath, [env.STUB_CHILD], { detached: Boolean(env.STUB_CHILD_ESCAPES), stdio: ['ignore', 'inherit', 'inherit'] });
 }
 if (env.STUB_SAY) process.stderr.write(env.STUB_SAY.replace('<cwd>', process.cwd()) + '\\n');
 if (env.STUB_WAIT) { const until = Date.now() + 30000; while (!existsSync(env.STUB_WAIT) && Date.now() < until) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20); } }
@@ -2874,8 +2875,14 @@ if (mode === 'flooded') {
    * Installs with a manager that holds a child and never finishes, and stops it at the timeout
    * with the `taskkill` that `mode` names, or with none for `undefined`: a Windows that has no
    * `taskkill` where it is looked for.
+   *
+   * `escapes` puts the child in a group of its own, holding the manager's pipes, which is a
+   * survivor as Windows has one: nothing the stop sends reaches it, so `close` never comes.
    */
-  async function stopped(mode: string | undefined): Promise<{
+  async function stopped(
+    mode: string | undefined,
+    escapes = false
+  ): Promise<{
     argv: string | undefined;
     error: Error;
     grandchild: number;
@@ -2901,6 +2908,7 @@ if (mode === 'flooded') {
     onPath(
       manager('npm', {
         STUB_CHILD: child,
+        STUB_CHILD_ESCAPES: escapes ? '1' : '',
         STUB_PIDS: pids,
         STUB_WAIT: join(box, 'never'),
         SystemRoot: root,
@@ -2986,6 +2994,25 @@ if (mode === 'flooded') {
     },
     60_000
   );
+
+  it('should say what taskkill said when a survivor still holds the output ten seconds on', async () => {
+    // `close` never comes for a process that holds the pipes, so `giveUp` is what reports
+    // it, and it is the survivor this answer is for
+    const { error, grandchild } = await stopped('survivor', true);
+
+    try {
+      expect(error.message).toMatch(
+        /^npm took longer than 4 seconds to install the package's dependencies and was stopped, but something it started did not end\./
+      );
+      expect(error.message).toContain('its output was still open ten seconds after it was stopped');
+      expect(error.message).toContain(`${grandchild} still running`);
+      expect(error.message).toContain('taskkill /T /F exited 128');
+    } finally {
+      try {
+        process.kill(grandchild, 'SIGKILL');
+      } catch {}
+    }
+  }, 60_000);
 });
 
 describe('a package manager started the way the installer starts one', () => {

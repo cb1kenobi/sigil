@@ -802,7 +802,9 @@ scripts it will not run are something a caller has to be told; they arrive as
       calling `process.exit()`, which drops what is still queued once the pipe is full, so on
       Ubuntu's CI the survivor's line never arrived and the case failed there). The next real
       failure now carries `taskkill`'s exit and output in the error, which is what SIG-1084's
-      item 1 was missing.
+      item 1 was missing -- and that includes the ten-second give-up, which is where a real
+      survivor is reported: one that still holds the manager's pipes keeps `close` from ever
+      coming, so `giveUp` adds `taskkill`'s answer when it has one (found in review).
     - **Proved off Windows, and not on it.** `the stop of a tree on Windows` fakes the
       platform for the length of the stop (`process.platform` redefined as `win32`, put back after) and
       points `SystemRoot` at a `System32/taskkill.exe` that ends what the mode says, prints
@@ -811,10 +813,13 @@ scripts it will not run are something a caller has to be told; they arrive as
       end"; five must (a survivor, an exit of 1, only the manager named, no `taskkill`, and an
       answer cut past its survivor, `flooded`). Sabotaged five ways, each failing only its own
       cases: the old rule (any non-zero), ignoring the exit code, not asking whether anything is
-      still running, counting the manager's own number as a tree, and excusing any exit code; and a sixth, the `close` that does not wait for the
-      answer, fails five, since the stand-in answers 400 ms after it has ended the manager. What
-      is **not** shown is what the real `taskkill` prints and exits with in the race, which is
-      what the first failing Windows run will say.
+      still running, counting the manager's own number as a tree, and excusing any exit code;
+      and a sixth, the `close` that does not wait for the answer, fails five, since the
+      stand-in answers 400 ms after it has ended the manager. The give-up is its own case: the
+      survivor is started `detached`, out of the group the stop kills, so only `giveUp` can
+      report it, and leaving `taskkill`'s answer out of that message fails it and nothing else.
+      What is **not** shown is what the real `taskkill` prints and exits with in the race,
+      which is what the first failing Windows run will say.
   - **A manager has no controlling terminal, and a git dependency's ssh passphrase cannot
     be typed.** Measured on macOS (Darwin 27, node 24) under a pty from `Bun.spawn({
     terminal })`: a child in the host's session opens `/dev/tty`; a child spawned

@@ -769,6 +769,9 @@ async function run(
       // Windows: what `taskkill` came to, which is `undefined` once the tree is known to have
       // ended and otherwise why it is not, and which `close` waits for before it says so
       let tree: Promise<string | undefined> | undefined;
+      // and what it said, once it has: a survivor that still holds the pipes is never reported by
+      // `close`, only by `giveUp`, and it is the case this answer is for
+      let treeSaid: string | undefined;
       // after this the group's number is no longer ours to signal: nothing waits on it, and
       // a number that is free can be somebody else's
       let gaveUp = false;
@@ -781,7 +784,10 @@ async function run(
         // tree through it
         if (process.platform === 'win32' && child.pid !== undefined) {
           tree = endTree(spawn, child.pid);
-          void tree.then(() => child.kill());
+          void tree.then((left) => {
+            treeSaid = left;
+            child.kill();
+          });
         } else {
           end('SIGTERM');
         }
@@ -797,7 +803,9 @@ async function run(
           child.stdout?.destroy();
           child.stderr?.destroy();
           release();
-          reject(timedOut('its output was still open ten seconds after it was stopped'));
+          const open = 'its output was still open ten seconds after it was stopped';
+
+          reject(timedOut(treeSaid === undefined ? open : `${open}\n${treeSaid}`));
         }, 10_000);
         giveUp.unref();
       };
