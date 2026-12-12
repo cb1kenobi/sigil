@@ -5858,6 +5858,60 @@ people's software and will move.
     installs`, `the pnpm sigil new reads off the machine` and `the Dependabot
     config` in `new.test.ts`, each sabotaged: an unpinned action, a dropped
     `--ignore-scripts` and a dropped `persist-credentials` each fail one.
+- **This repository's release refuses a partial set of packages, and the check is
+  a script (SIG-1103).** `pnpm -r publish` skips a version already on npm without
+  saying so, and `publish.yml` compared the tag with the manifests and nothing
+  with the registry. With `@ttylabs/sigil@0.0.1` and `@ttylabs/cli@0.0.1` published
+  in September and the other five never, a release at the current versions would
+  have published five new packages beside a runtime that lacks the subpaths four
+  of them import (`ERR_PACKAGE_PATH_NOT_EXPORTED` for `./i18n`, `./config`,
+  `./output` and `./png`). `scripts/check-release.mjs` is what the workflow's
+  `build` job runs, before the install: `npm view <name>@<version>` for every
+  published package, passing when **none** exist (a fresh release) or **all** do
+  (a re-run, where `publish` skips every one) and failing otherwise, naming the
+  ones that exist. Decisions, so they are not re-litigated:
+  - **A script and not shell in the YAML**, so the logic is a function over an
+    injected lookup and `check-release.test.ts` runs it without GitHub or a
+    registry; the one test that runs the file as the workflow does puts a fake
+    `npm` first on `PATH`. The suite reaches for no network, and an answer that
+    changed the day a package was published would not be a failure anybody caused.
+  - **The package list is read off `packages/*`, every manifest that is not
+    `private`**, the way `the root build filter` reads the workspace, so an eighth
+    package joins the check without anyone remembering to. The test compares the
+    script's list with its own read of the workspace and, with a synthetic
+    workspace, that a private package is left out -- the real one has none to
+    leave out.
+  - **"Could not ask" is not "not published".** `npm view` is read as three
+    answers: exit 0 with a version is there, an `E404` (on either stream, which npm
+    has put it on both) is not there, and anything else -- a network failure, a
+    5xx, no `npm` -- fails the check. Reading every failure as absence would make
+    an outage look like a fresh release, which is the one case the check exists
+    to stop. It asks `--registry https://registry.npmjs.org/`, the registry the
+    publish job's `setup-node` names, so the two cannot disagree.
+  - **It runs in `build`, not in `publish`, and not again there.** It needs no
+    token, and it should fail before the install, the suite and the build. And a
+    release that stopped half way -- three packages up, then a network error -- is
+    finished by re-running the **failed job**, where `pnpm -r publish` skips what
+    is there and publishes the rest. Run again in `publish`, the check would
+    refuse exactly that half-published set. Re-running **all** jobs is refused by
+    it, which is the cost: the workflow's comment says which to press.
+  - **The dist-tag has to agree with the version.** The publish step tags from the
+    release's `prerelease` flag alone, so `1.0.0-rc.1` on a release not marked as
+    one would have gone out as `latest` and `1.0.0` on one marked as one as `next`.
+    A version with a `-` before any `+build` is the prerelease. The flag arrives
+    as `RELEASE_PRERELEASE` in `env` and anything but `true` or `false` fails: a
+    workflow that stops passing it must not be read as `false`.
+  - **No version is changed here**, and there is no root `version` script: a
+    bump is a release decision, and the check is what makes forgetting one loud.
+    A manual bump of all seven plus this is enough, since the tag check already
+    holds every manifest to the tag.
+  - **The first release needs a token the workflow cannot give itself.** Said in
+    a comment beside the existing one about granular tokens, and no secret is
+    touched: a token scoped to named packages cannot create the five names that
+    do not exist, so the publish answers `404` like an unauthorized one.
+  - **What it cannot see.** A version that was published and then unpublished is
+    `E404` to `npm view` and can never be published again, so the check passes it
+    and the publish fails on it. That is rare enough to be left to the publish.
 - **"This `uses:` is pinned" has one definition, `unpinned()` in
   `test/workflow.ts`, over three shapes (SIG-626).** `cli.test.ts` held this
   repository's workflows to one regex and `new.test.ts` held the scaffolded one
