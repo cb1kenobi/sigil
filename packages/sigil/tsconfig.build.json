@@ -3,7 +3,8 @@
     "module": "esnext",
     "moduleResolution": "Bundler",
     "rootDir": "./src",
-    "sourceMap": true
+    "sourceMap": true,
+    "stripInternal": true
   },
   "extends": "./tsconfig.json",
   "include": ["./src"]
