@@ -26,6 +26,10 @@ import { describe, expect, it } from 'vitest';
  * is the publisher's own list, and not the manifests' `files`: `skills.test.ts`
  * does that for the skills, and `files` is not the only way a file stays out.
  *
+ * What is read is what `markdown-links.test.ts` reads: inline links, images and
+ * reference definitions outside code. An HTML `href` or `src` is not, since
+ * nothing shipped uses one (`docs/errors.md` has one inside a code sample).
+ *
  * The limit is `main`. A link pinned to a release would need the version at
  * pack time and there is no tag scheme to name one by, so a link written here
  * describes the file as it is on the default branch rather than as it was in
@@ -64,10 +68,13 @@ function broken(file: string, text: string, packed: ReadonlySet<string>): string
       );
       continue;
     }
+    // `.` is the package's own root, which is the tarball itself
     const resolved = posix.join(posix.dirname(file), path).replace(/\/$/, '');
     // a directory is in the tarball if anything under it is
     const lands =
-      packed.has(resolved) || [...packed].some((name) => name.startsWith(`${resolved}/`));
+      resolved === '.' ||
+      packed.has(resolved) ||
+      [...packed].some((name) => name.startsWith(`${resolved}/`));
     if (!lands) {
       problems.push(`${file}:${line}: (${target}) points at ${resolved}, which the tarball lacks`);
     }
@@ -152,6 +159,7 @@ describe('the links in what a package publishes', () => {
       '[rooted](/docs/a.md)',
       '[external](https://github.com/cb1kenobi/sigil/blob/main/packages/cli/README.md)',
       '[here](#heading)',
+      '[root](./)',
     ].join('\n');
 
     expect(broken('docs/a.md', text, packed)).toStrictEqual([
