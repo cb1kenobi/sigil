@@ -69,29 +69,40 @@ const fill = (dir) => `
   setTimeout(() => { fs.writeFileSync(${file(dir, 'timer')}, ''); process.exit(0); }, 50);
 `;
 
-/** Fills once `go` exists. */
-const whenGo = (dir) => `
+/** Waits, as source text, until the process that started this one has gone. */
+const PARENT_GONE =
+  'while (process.ppid === OUTER) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1);';
+
+/** Fills once `go` exists, and once `before` has returned. */
+const whenGo = (dir, before = '') => `
   const wait = setInterval(() => {
     if (!fs.existsSync(${file(dir, 'go')})) return;
     clearInterval(wait);
+    ${before}
     ${fill(dir)}
   }, 5);
 `;
 
-/** A writer that has opened its stdout by the time it says so, and writes once `go` exists. */
-const early = (dir) => `
+/**
+ * A writer that has opened its stdout by the time it says so, and writes once `go` exists --
+ * and, with `orphaned`, once the process that started it has gone too. That process writes
+ * `go` just before it exits, and its `ResetStdio()` runs later on the way out, so a writer
+ * that started on `go` alone could fill before the reset and say it returned. Its parent's
+ * number changes only once it has gone, which is after its `atexit` has run.
+ */
+const early = (dir, orphaned = false) => `
   const fs = require('node:fs');
   ${says(dir)}
   process.stdout;
   fs.writeFileSync(${file(dir, 'opened')}, '');
-  ${whenGo(dir)}
+  ${whenGo(dir, orphaned ? PARENT_GONE : '')}
 `;
 
 /** A writer that opens its stdout only when `process.ppid` is no longer the process that started it. */
 const late = (dir) => `
   const fs = require('node:fs');
   ${says(dir)}
-  while (process.ppid === OUTER) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1);
+  ${PARENT_GONE}
   process.stdout;
   ${fill(dir)}
 `;
@@ -129,7 +140,7 @@ const trials = [
     name: 'outer exits after inner opens stdout',
     outer: (dir) => `
       const fs = require('node:fs');
-      ${start(early(dir))}.unref();
+      ${start(early(dir, true))}.unref();
       const wait = setInterval(() => {
         if (!fs.existsSync(${file(dir, 'opened')})) return;
         clearInterval(wait);

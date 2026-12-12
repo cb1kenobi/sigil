@@ -614,11 +614,14 @@ interface rather than inventing one. They are written for the surface
   did; run on macOS with node 26.14 four times, every case answered the same each time. The
   writer returns `false` and its timer runs when nobody exits, and when the other process
   leaves **before** the writer opens its stdout, which is SIG-1097's wait for `ppid` to
-  change. It blocks when the other leaves **after** it. The other direction -- the parent is
-  the writer, and its node child leaves after the parent opened stdout -- blocks too, and the
-  same parent with the child still running returns, which is what separates the exit from
-  the spawn. A parent that opens stdout and then spawns an inheriting child blocks with
-  nobody exiting at all. Linux is not measured: `ResetStdio()` is the same code under
+  change. It blocks when the other leaves **after** it -- measured with the writer waiting
+  for its `ppid` to change before it fills, because the reset runs late in the exit and a
+  writer that started on a file written just before it could fill first and report a return
+  (found in review; three more runs after that change, the same in every case). The other
+  direction -- the parent is the writer, and its node child leaves after the parent opened
+  stdout -- blocks too, and the same parent with the child still running returns, which is
+  what separates the exit from the spawn. A parent that opens stdout and then spawns an
+  inheriting child blocks with nobody exiting at all. Linux is not measured: `ResetStdio()` is the same code under
   `__POSIX__` and the flag is the file's on both, so it is expected to behave the same, and
   the script is how to find out. (A `stdio: 'pipe'` stream is a socketpair on POSIX, and
   the probe's pipe is one, so "pipe" here is the file and not a kind.)
