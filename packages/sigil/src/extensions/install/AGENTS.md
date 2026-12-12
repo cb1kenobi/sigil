@@ -873,9 +873,11 @@ scripts it will not run are something a caller has to be told; they arrive as
       the git it started, were in a table before the stop and are gone after. **Limits:**
       the fallback is keyed on this process's pid, which every test file of the threads pool
       shares, so a bun another file started directly at the same moment could match it (it
-      would need a `git` under it to be taken, and the failure says what was read); the table
-      read has no timeout of its own, as before, so a hung PowerShell holds the test to its 90 s;
-      and a first
+      would need a `git` under it to be taken, and the failure says what was read); a read of
+      the table has a deadline of 40 s and is killed when it passes it, the failure naming the
+      listing and the time (SIG-1126; `processes()` takes the listing and the deadline, so a
+      stand-in that never answers proves it). 40 s is a bound taken from the one slow read on
+      record above and not a measurement of PowerShell, which is unmeasured off Windows; and a first
       read that takes longer than the whole timeout still misses the tree, which a longer
       timeout and not a better read would fix, and nothing says it was that slow. The retry is
       sabotaged on macOS by making the first read empty (the old single read fails with the

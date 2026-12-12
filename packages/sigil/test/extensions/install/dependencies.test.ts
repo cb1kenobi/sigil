@@ -420,10 +420,14 @@ function bunIn(
  * out its own 90 s and failing without saying which wait it was (SIG-1126). Measured on macOS,
  * `ps` answered in 154 ms at the median and 221 ms at the worst of 120 reads started forty at a
  * time on a machine at a load of 4.5; PowerShell's CIM query is the slow one and is unmeasured
- * here, taken to be seconds on a loaded runner. Twenty seconds is many times either, and leaves
- * the listing well inside the test's 90 s after an install that is stopped at 30 s on Windows.
+ * here. What is known of it is the one slow read on record: the SIG-1123 case was 45.7 s in with a
+ * single read that began when git first connected, so a read that ends is no more than about
+ * 40 s, and the deadline is that. It is a bound on a read that never ends, and a healthy one
+ * that is slower still is the read of a runner that cannot run this test. A hang in the loop
+ * surfaces after the install's own 30 s stop, at about 70 s, under the test's 90 s with its
+ * message; two hangs that each take the whole deadline do not, and are not designed for.
  */
-const LISTING_DEADLINE = 20_000;
+const LISTING_DEADLINE = 40_000;
 
 /** A program that lists the process table, and how its answer is read. */
 interface Listing {
@@ -472,13 +476,18 @@ function processes(
 
   return new Promise((done, fail) => {
     let out = '';
-    let late = false;
     const child = spawn(listing.program, [...listing.args], {
       stdio: ['ignore', 'pipe', 'inherit'],
     });
+    // the read fails from the timer and not from the listing's `close`: a listing that left
+    // something holding its stdout open would never close, and that is the hang again
     const timer = setTimeout(() => {
-      late = true;
       child.kill('SIGKILL');
+      fail(
+        new Error(
+          `listing the process table with ${basename(listing.program)} timed out after ${deadline} ms and was killed`
+        )
+      );
     }, deadline);
 
     child.stdout.on('data', (chunk: Buffer) => void (out += chunk.toString()));
@@ -489,17 +498,6 @@ function processes(
     // `close`, not `exit`: what a listing printed last is read once its stdio has closed
     child.on('close', () => {
       clearTimeout(timer);
-
-      if (late) {
-        fail(
-          new Error(
-            `listing the process table with ${basename(listing.program)} timed out after ${deadline} ms and was killed`
-          )
-        );
-
-        return;
-      }
-
       done(
         out
           .split(/\r?\n/)
@@ -3288,14 +3286,23 @@ describe('the process tree a test reads from the table', () => {
         () => undefined,
         (error: Error) => error
       );
-      const pid = await pidOf(pids, 'listing', () => undefined);
+      let over = false;
+
+      void failed.then(() => (over = true));
+
+      // a node that took longer than the deadline to start was killed before it wrote anything
+      const pid = await pidOf(pids, 'listing', () =>
+        over
+          ? 'it was killed before it started, so the machine is too loaded for the deadline'
+          : undefined
+      );
       const error = await failed;
 
       // the stand-in would sleep for 10 s: the kill is what ended it, and so soon
       expect(Date.now() - started).toBeLessThan(8000);
       expect(error?.message).toMatch(/listing the process table/);
       expect(error?.message).toMatch(/timed out after 2500 ms/);
-      expect(error?.message).toMatch(new RegExp(basename(process.execPath).replace('.', '\\.')));
+      expect(error?.message).toContain(basename(process.execPath));
 
       // killed, and not left running until it ends of its own accord
       for (let i = 0; i < 200 && running(pid); i++) {
@@ -3314,11 +3321,16 @@ describe('the process tree a test reads from the table', () => {
       expect(table).toEqual([{ command: 'sh -c x', name: '', pid: 4, ppid: 1, started: 0 }]);
     });
 
-    it('should read this process out of the real table', async () => {
-      const table = await processes();
+    it(
+      'should read this process out of the real table',
+      async () => {
+        const table = await processes();
 
-      expect(table.some((one) => one.pid === process.pid)).toBe(true);
-    });
+        expect(table.some((one) => one.pid === process.pid)).toBe(true);
+        // the test's own timeout is above the listing's deadline, or the deadline is not what fails
+      },
+      LISTING_DEADLINE + 20_000
+    );
   });
 
   describe('bun among its rows', () => {
