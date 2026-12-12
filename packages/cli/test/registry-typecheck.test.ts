@@ -123,6 +123,10 @@ describe('the registry, as an app compiles it', () => {
   let compiled: Compiled;
 
   beforeAll(async () => {
+    // removed when the file ends, like every directory `tempDir()` makes: the
+    // `afterAll` in `test/setup.ts` runs for this file too, and `rm()` takes the two
+    // links away rather than what they point at. The probe below is removed early only
+    // because it is a second app nothing else reads
     root = appRoot('sigil-registry-types-');
     const registry = loadRegistry(root, DEFAULT_REGISTRY);
     names = Object.keys(registry.manifest.entries);
