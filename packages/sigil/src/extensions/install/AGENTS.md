@@ -2028,8 +2028,10 @@ asserted by reading the record and the mount's directory back.
     not part of this rule. `scratch-removal.test.ts` replaces `node:fs`'s `rmSync` with one that
     refuses `.partial-*`, since nothing else makes a removal fail the same way on every platform;
     it holds the git, tarball, dry-run and record cases for the error kept and, all but the record,
-    for the success kept, and a control that a fetch with nothing refusing leaves nothing. That
-    control is why `git.test.ts`'s `left()` leaves `.partial-*` out: Windows would fail its
+    for the success kept, and a control that a fetch with nothing refusing asks for the removal
+    -- and, off Windows only, that it leaves nothing, since on Windows the directory can still
+    answer `EBUSY` after every retry, which is the leftover this rule excuses. That control is why
+    `git.test.ts`'s `left()` leaves `.partial-*` out: Windows would fail its
     "nothing left" assertions on the very leftover this rule excuses. The record case is skipped
     on Windows, its forced failure being a rename onto a directory. It could not be run on Windows by its author: that the real `EBUSY` is what
     Windows answers is the ticket's evidence, not this suite's.
