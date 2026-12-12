@@ -41,9 +41,12 @@ import { describe, expect, it } from 'vitest';
  * out whatever is set, since it is the one platform where `npm` is a `.cmd` that
  * node will not execute without a shell, and the scaffold's output does not
  * differ there. It is a skip that says so rather than a quiet pass, and the
- * names below are what a run prints. Measured at about two seconds per case
- * against a warm npm cache, and every case shares one cache, so the registry is
- * asked once per package.
+ * names below are what a run prints. Measured at 8 to 20 seconds
+ * for the whole file against an empty npm cache (the cases run concurrently, and
+ * share one cache, so the registry is asked once per package). It installs what
+ * the scaffold's caret ranges resolve to **on the day**, which is the point and
+ * the cost: a new rule in a new `eslint` that flags a template turns this red with
+ * no commit to blame, and it is meant to, since a new app installs the same.
  */
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -75,16 +78,16 @@ const SHAPES: readonly { readonly name: string; readonly options: Partial<Scaffo
   },
 ];
 
-const CASES: readonly Case[] = (['eslint', 'biome'] as const).flatMap((linter) => [
+const CASES: readonly Case[] = (['eslint', 'biome', 'oxlint'] as const).flatMap((linter) => [
   ...LANGUAGES.flatMap((language) =>
     SHAPES.map((shape) => ({
       name: `${linter}, ${language}, ${shape.name}`,
       options: { ...shape.options, language, linter },
     }))
   ),
-  // the other two files that differ by manager are the release workflow and the
-  // dependabot config, and biome formats YAML
-  ...(['pnpm', 'vlt'] as const).map((manager) => ({
+  // the files that differ by manager are the release workflow and the dependabot
+  // config, and biome formats YAML
+  ...(linter === 'biome' ? (['pnpm', 'vlt'] as const) : []).map((manager) => ({
     name: `${linter}, ts, a plain app, with ${manager}`,
     options: { language: 'ts' as const, linter, manager },
   })),
@@ -113,6 +116,10 @@ function exec(file: string, args: string[], cwd: string, cache: string): Promise
           npm_config_update_notifier: 'false',
         },
         maxBuffer: 16 * 1024 * 1024,
+        // a hung install is ended here, inside the test's own budget, rather than left
+        // running under a directory the test then removes
+        killSignal: 'SIGKILL',
+        timeout: 100_000,
       },
       (error, stdout, stderr) => {
         const code = (error as { code?: number | string } | null)?.code;
@@ -170,6 +177,10 @@ describe.skipIf(!enabled).concurrent('a scaffolded linter, installed and run', (
       delete manifest.peerDependencies;
       writeFileSync(manifestPath, `${JSON.stringify(manifest, undefined, 2)}\n`);
 
+      // what a vlt install leaves beside the manifest: compact, which Biome would
+      // format where it leaves `package-lock.json` and `pnpm-lock.yaml` alone
+      writeFileSync(join(dir, 'vlt-lock.json'), '{"lockfileVersion":0,"nodes":{}}\n');
+
       const installed = await exec(
         'npm',
         ['install', '--ignore-scripts', '--no-audit'],
@@ -184,15 +195,17 @@ describe.skipIf(!enabled).concurrent('a scaffolded linter, installed and run', (
       // one defect per extension the language writes. `tsx` and `jsx` are in
       // every app of their language whether or not it has a component, because
       // an app's first `.tsx` is written by its author and has to be linted
+      // each under a name that is not a prefix of another's: `defect.ts` is inside
+      // `defect.tsx`, so a config that missed `.ts` would still have been "named"
       const extensions = language === 'ts' ? ['ts', 'tsx'] : ['js', 'jsx'];
       for (const extension of extensions) {
-        writeFileSync(join(dir, 'src', `defect.${extension}`), 'debugger;\n');
+        writeFileSync(join(dir, 'src', `defect-${extension}.${extension}`), 'debugger;\n');
       }
       const broken = await exec('npm', ['run', 'lint'], dir, cache);
       expect(broken.status, `a \`debugger\` was not noticed:\n${broken.output}`).not.toBe(0);
       for (const extension of extensions) {
-        expect(broken.output, `defect.${extension} was never linted`).toContain(
-          `defect.${extension}`
+        expect(broken.output, `defect-${extension}.${extension} was never linted`).toContain(
+          `defect-${extension}.${extension}`
         );
       }
     }

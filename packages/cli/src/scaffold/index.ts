@@ -313,8 +313,7 @@ const ESLINT_TYPESCRIPT = '6.0.3';
  * TypeScript app adds, `typescript-eslint`, `globals` and `typescript`, which
  * are written against one another (SIG-1109).
  *
- * @param language - The app's language, which decides what the linter needs.
- * @returns The linter's own devDependencies.
+ * `deps` takes the app's language, which decides what the linter needs.
  */
 const LINTERS = {
   biome: {
@@ -728,7 +727,7 @@ function linterConfig(linter: Linter, language: Language): ScaffoldFile | undefi
           // the scaffold's imports are in this repository's oxfmt order, which
           // `new-tui.test.ts` holds the templates to and Biome sorts differently
           assist: { actions: { source: { organizeImports: 'off' } } },
-          files: { includes: ['**', '!dist'] },
+          files: { includes: ['**', '!dist', '!vlt-lock.json'] },
           formatter: { indentStyle: 'space', indentWidth: 2, lineWidth: 100 },
           javascript: { formatter: { quoteStyle: 'single', trailingCommas: 'es5' } },
           json: { formatter: { expand: 'always' } },

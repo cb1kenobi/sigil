@@ -163,6 +163,9 @@ describe('the scaffold', () => {
     // `JSON.stringify` writes every array one item to a line, which Biome would
     // collapse where it fits, and `tsconfig.json` is one
     expect(config.json.formatter.expand).toBe('always');
+    // vlt's lockfile is compact JSON, which Biome formats where it leaves npm's and
+    // pnpm's alone
+    expect(config.files.includes).toContain('!vlt-lock.json');
     // the imports are in oxfmt's order, which Biome sorts differently
     expect(config.assist.actions.source.organizeImports).toBe('off');
   });

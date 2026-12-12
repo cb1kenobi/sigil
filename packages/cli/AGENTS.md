@@ -6314,8 +6314,8 @@ people's software and will move.
 
 - **A scaffolded linter is installed and run, because a config file that exists
   proves nothing (SIG-1109, 2026-12-12).** The audit scaffolded every linter and ran
-  `npm run lint` on the app it had just written, and none of the three passed
-  while linting what it said it linted. eslint's config was
+  `npm run lint` on the app it had just written, and two of the three (oxlint was
+  fine) did not pass while linting what they said they linted. eslint's config was
   `js.configs.recommended` and nothing else: `process` was `no-undef` in the app's own
   first command, and a flat config reads `.js`, `.mjs` and `.cjs` only, so a `.ts`,
   `.tsx` or `.jsx` was never matched -- `eslint --print-config` answered
@@ -6390,13 +6390,23 @@ people's software and will move.
   package does, so it runs on the **Linux jobs in CI** and anywhere else when
   `SIGIL_TEST_LINTERS` is set, and skips on Windows whatever is set, where `npm` is a
   `.cmd` node will not run without a shell and the scaffold's output is the same.
-  It is `describe.skipIf`, so a run says it skipped. Sixteen cases -- both linters,
-  both languages, a plain app, the full-screen app in JSX and in the `ui` tag, and
-  a pnpm and a vlt app for the workflow -- take about **8 s** in all against an empty
-  npm cache, concurrent, which is why it is not behind an opt-in alone. The manifest is cut
-  to what the lint reads before the install (`@ttylabs/*`, `vitest` and the
-  manager's pin are dropped), the npm cache is a directory of the test's own, and
-  nothing is written to the developer's.
+  It is `describe.skipIf`, so a run says it skipped. Twenty-two cases -- the three
+  linters, both languages, a plain app, the full-screen app in JSX and in the `ui` tag,
+  and a pnpm and a vlt app for Biome, which formats the workflow -- take **8 to 20 s**
+  in all against an empty npm cache, concurrent, which is why it is not behind an
+  opt-in alone. The manifest is cut to what the lint reads before the install
+  (`@ttylabs/*`, `vitest` and the manager's pin are dropped), the npm cache is a
+  directory of the test's own, and nothing is written to the developer's. **What it
+  costs:** it installs what the caret ranges resolve to on the day, so a new
+  `eslint` rule that flags a template turns `main` red -- and the publish workflow's
+  `pnpm test` with it -- with no commit to blame. That is deliberate (a new app
+  installs the same) and is the thing to reconsider if a release is ever blocked by
+  it: pin what the test installs, or leave it out of the publish job. The vlt case
+  installs with npm and so writes no lockfile of its own: the test writes a compact
+  `vlt-lock.json` beside the manifest, which is what vlt writes and what Biome
+  formatted (found in review; `!vlt-lock.json` is in `files.includes`, since Biome
+  leaves npm's and pnpm's lockfiles alone and not vlt's). Each defect file has a name
+  that is not a prefix of another's, because `defect.ts` is inside `defect.tsx`.
 
   `releaseWorkflow()`'s docblock said the runtime is named in `sigil.json`, which
   is the opposite of what the scaffold does and of what the entry about
