@@ -181,5 +181,14 @@ jobs:
       - name: Type check
         run: pnpm type-check
 
+      # vitest runs a worker per core but one, which is 23 on the self-hosted
+      # Linux machine's 24 cores against 3 on GitHub's 4. The tests that time
+      # themselves -- the linear-time checks, and the latch scan that reads the
+      # whole tree under a 10 s limit -- then share a crowded machine, much of it
+      # efficiency cores, and failed there while the suite as a whole ran four
+      # times faster. Eight is that machine's performance cores. Empty leaves
+      # vitest's own default, which is what GitHub's runners get.
       - name: Run tests
         run: pnpm coverage
+        env:
+          VITEST_MAX_WORKERS: ${{ runner.environment == 'self-hosted' && '8' || '' }}
