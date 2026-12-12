@@ -608,8 +608,9 @@ scripts it will not run are something a caller has to be told; they arrive as
   forwarded is also the default's, so a host with no listener of its own ends by it, with
   the core dump that signal asks for. Windows has no `SIGQUIT`, and the list there is the
   other three. Windows, where there is no group, runs `taskkill /T /F` on the
-  child of whatever manager it is (a program as well as a `.cmd`); if `taskkill` fails the message says something it started may not
-  have ended, and the helper has no deadline of its own. A grandchild that left the group (its own `setsid`) is not
+  child of whatever manager it is (a program as well as a `.cmd`); a `taskkill` that fails and does not account for the tree says
+  something it started may not have ended (see "A non-zero `taskkill` is not a tree that
+  survived", below), and the helper has no deadline of its own. A grandchild that left the group (its own `setsid`) is not
   reached: the install is given up on 10 s after the stop if one holds the pipes, that
   message says "was stopped, but something it started did not end" rather than only "was
   stopped", and the group's number is not signalled again after that, since it may be
@@ -749,6 +750,76 @@ scripts it will not run are something a caller has to be told; they arrive as
     with the evidence. The creation-time rule is proven by `descendants()` over a table, on
     every platform (sabotaged by dropping the comparison); the PowerShell read is proven by
     the Windows jobs only.
+  - **A non-zero `taskkill` is not a tree that survived, and a tree that did is still said
+    (SIG-1100).** Two Windows runs (node 24, PRs 1037 and 1038, jobs 149773370757 and
+    150180718918) failed the real-bun case with "was stopped, but something it started did not
+    end" and the test failed on the message before it asked whether the pids were gone. Which of the two causes of that
+    message it was is settled by the clock: the case took **30757 ms** and **30822 ms** against
+    a 30 000 ms timeout, and the other cause, the 10 s `giveUp` on a pipe that is still held,
+    would have put it past 40 s; so it was `taskkill` failing to start or exiting non-zero, 0.8 s
+    after the stop. What the exit means is **undocumented**: Microsoft's page for `taskkill` lists
+    no exit codes. What is observed is `128` for a process that was not running when
+    `taskkill` came to it (Buildbot's issue 6140: `TASKKILL /F /PID n /T`, "returned non-zero exit
+    status 128", with `ERROR: The process with PID a (child process of PID b) could not be
+    terminated. Reason: There is no running instance of the task.` for the child that had
+    already ended and about twenty `SUCCESS` lines for the rest, "the tree was killed" and the
+    job failed anyway; Codex's plugin issue 423 for a lone missing pid), and an exit of `1`
+    for an invalid argument. So the exit code is a guess about the first failure and says nothing of
+    the others, and that the run's own cause was `128` is **inferred, not seen**: `taskkill` was
+    run with `stdio: 'ignore'`, and neither failure kept its exit code or its words.
+    - **What is done.** `endTree()` keeps what `taskkill` prints and its exit code. A zero exit
+      is a tree that ended, as before. A non-zero exit is excused in one case only: the code is
+      `128`, `taskkill` named a process other than the manager (so it walked a tree, and the
+      manager's own number alone is a manager that was already gone, which leaves its children
+      where they are), and **every** number in its output is no longer running after up to 2 s.
+      The manager's own line names its parent, which is the installer and not in the tree, so
+      this process's number is not asked about (found in review: real output has it, and a stand-in
+      that printed pid 4 hid that). The numbers are read out of the text with a pattern for digits and not for its sentences,
+      because the sentences are translated and the numbers are not (a French run is a test). They
+      are asked about with `process.kill(pid, 0)`, which is `processIsGone()` in `lock.ts`, the
+      one definition the lock's holder check shares; on Windows libuv answers it from
+      `GetExitCodeProcess`. A process it cannot ask about reads as running, which keeps the
+      message. Anything else -- another exit code, a `128` that names nobody but the manager, a
+      survivor, a `taskkill` that cannot be started -- says "did not end" as before, **and now
+      says why**: the exit code, the numbers still running, and what `taskkill` printed, under
+      what the manager printed. No process listing is run, in the product or anywhere, and
+      nothing here runs on POSIX.
+    - **The manager's `close` waits for that answer.** `child.kill()` after `taskkill` is not
+      the only thing that ends the manager: `taskkill` kills it, and `close` could come before
+      `taskkill`'s own, so a failure set a flag after the message had been read. `giveUp`
+      is cleared once the answer is in rather than when `close` comes, so a `taskkill` that
+      never answers is still given up on at 10 s, with "its output was still open ten seconds
+      after it was stopped" as what is shown.
+    - **Limits, recorded rather than fixed.** A process `taskkill` never named is not looked
+      for, which is the trust a zero exit already had; a number that Windows has given out again
+      within the 2 s reads as a survivor, which keeps the message and costs nothing else; and
+      `128` from a mixed run, some processes not found and some refused, is judged by the
+      liveness of the refused ones and not by the code. What `taskkill` prints is kept to
+      16 KiB, and an answer longer than that is **never excused**, since its pids past the cut
+      were never read and a refusal there would be a survivor reported as ended (found in
+      review; `flooded` is the case, 400 lines over a gone pid and the survivor's line after
+      them, and it fails with the cut ignored; its stand-in sets `process.exitCode` rather than
+      calling `process.exit()`, which drops what is still queued once the pipe is full, so on
+      Ubuntu's CI the survivor's line never arrived and the case failed there). The next real
+      failure now carries `taskkill`'s exit and output in the error, which is what SIG-1084's
+      item 1 was missing -- and that includes the ten-second give-up, which is where a real
+      survivor is reported: one that still holds the manager's pipes keeps `close` from ever
+      coming, so `giveUp` adds `taskkill`'s answer when it has one (found in review).
+    - **Proved off Windows, and not on it.** `the stop of a tree on Windows` fakes the
+      platform for the length of the stop (`process.platform` redefined as `win32`, put back after) and
+      points `SystemRoot` at a `System32/taskkill.exe` that ends what the mode says, prints
+      what it is told to and exits as told, over a real manager and a real child holding its pipes.
+      Two cases are the `128` over a gone tree (English, and French) and must not say "did not
+      end"; five must (a survivor, an exit of 1, only the manager named, no `taskkill`, and an
+      answer cut past its survivor, `flooded`). Sabotaged five ways, each failing only its own
+      cases: the old rule (any non-zero), ignoring the exit code, not asking whether anything is
+      still running, counting the manager's own number as a tree, and excusing any exit code;
+      and a sixth, the `close` that does not wait for the answer, fails five, since the
+      stand-in answers 400 ms after it has ended the manager. The give-up is its own case: the
+      survivor is started `detached`, out of the group the stop kills, so only `giveUp` can
+      report it, and leaving `taskkill`'s answer out of that message fails it and nothing else.
+      What is **not** shown is what the real `taskkill` prints and exits with in the race,
+      which is what the first failing Windows run will say.
   - **A manager has no controlling terminal, and a git dependency's ssh passphrase cannot
     be typed.** Measured on macOS (Darwin 27, node 24) under a pty from `Bun.spawn({
     terminal })`: a child in the host's session opens `/dev/tty`; a child spawned
