@@ -216,8 +216,11 @@ describe('a package that could not be put back after its scripts ran', () => {
     expect(error).toBeInstanceOf(CLIError);
     expect((error as Error).message).toMatch(/so nothing was installed\.$/);
     expect((error as Error).message).not.toContain('.partial-');
-    // no mount, and the staging directory was removed by the install's own `finally`
-    expect(existsSync(dir) ? readdirSync(dir) : []).toEqual([]);
+    // no mount. A `.partial-*` is left out for the reason `git.test.ts`'s `left()` leaves it out: the
+    // manager just ran in it, and Windows may keep the directory for the sweep
+    expect(
+      (existsSync(dir) ? readdirSync(dir) : []).filter((name) => !name.startsWith('.partial-'))
+    ).toEqual([]);
   });
 
   it('should put everything back when nothing refuses', async () => {

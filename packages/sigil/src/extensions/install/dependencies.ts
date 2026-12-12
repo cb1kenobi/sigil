@@ -208,7 +208,8 @@ const DEPENDENCY_NAME = /^(?:@[^/\\]+\/)?[^/\\.][^/\\]*$/;
  * @returns Warnings for the caller to show, which is empty when there is nothing to say.
  * @throws A `CLIError` for a dependency whose name is not one, when no package
  *   manager is on `PATH`, when the only one is Yarn 2 or later, when one fails (with
- *   what it printed), and when a dependency came out as a link to somewhere outside the package.
+ *   what it printed), when a dependency came out as a link to somewhere outside the package, and
+ *   when the package could not be put back as it was shipped after its scripts ran (SIG-1125).
  */
 export async function installDependencies(
   dir: string,
@@ -475,6 +476,12 @@ function verify(dir: string, names: readonly string[], manager: string): void {
  * directory runs the root package's own too, and those of its workspaces. `trusted` is bun's spelling of the opt-in: it
  * runs a dependency's scripts only if the root manifest names it. `files` are the names of
  * what `run()` is given to write beside it, which are taken away again.
+ *
+ * A failure to put them back is the install's when `fn` succeeded, and is dropped when `fn` threw,
+ * so that the manager's own error is what is reported (SIG-1125).
+ *
+ * @throws A `CLIError` when `fn` succeeded and the manifest or a file it was given could not be put
+ *   back; otherwise whatever `fn` threw.
  */
 async function withDependenciesOnly(
   dir: string,

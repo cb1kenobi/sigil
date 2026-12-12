@@ -55,7 +55,7 @@ vi.mock('node:fs', async (original) => {
   };
 });
 
-const box = tempDir('sigil-compile-cleanup-');
+const box = tempDir('sigil-cleanup-');
 const { PATH } = process.env;
 
 /** A runtime to embed and a target that is not this machine's, which needs no signing. */

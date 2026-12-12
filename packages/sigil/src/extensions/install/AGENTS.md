@@ -2029,7 +2029,7 @@ asserted by reading the record and the mount's directory back.
     "nothing left" assertions on the very leftover this rule excuses. The record case is skipped
     on Windows, its forced failure being a rename onto a directory. It could not be run on Windows by its author: that the real `EBUSY` is what
     Windows answers is the ticket's evidence, not this suite's.
-  - **The same defect in three other `finally` blocks, and what a failure means at each one
+  - **The same defect in four other `finally` blocks, and what a failure means at each one
     (SIG-1125).** The rule is SIG-1124's -- a cleanup that fails never replaces the error in flight --
     and what it means with **no** error is decided by what the leftover costs, which differs:
     - `withDependenciesOnly()` (`dependencies.ts`) **fails the install**. Its `finally` put
