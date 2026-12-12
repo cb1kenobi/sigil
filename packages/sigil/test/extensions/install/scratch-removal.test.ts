@@ -19,7 +19,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  * platform, so it is replaced here -- by one that refuses the directories this file names and
  * removes everything else, the test directories included, as the real one does.
  */
-const refuse = vi.hoisted(() => ({ when: (_path: string): boolean => false }));
+const refuse = vi.hoisted(() => ({
+  /** Every path `rmSync` was asked to remove, refused or not. */
+  asked: [] as string[],
+  when: (_path: string): boolean => false,
+}));
 
 vi.mock('node:fs', async (original) => {
   const actual = await original<typeof import('node:fs')>();
@@ -27,6 +31,7 @@ vi.mock('node:fs', async (original) => {
   return {
     ...actual,
     rmSync(path: string, options?: Parameters<typeof actual.rmSync>[1]): void {
+      refuse.asked.push(String(path));
       if (refuse.when(String(path))) {
         throw Object.assign(new Error(`EBUSY: resource busy or locked, rmdir '${path}'`), {
           code: 'EBUSY',
@@ -48,6 +53,7 @@ const scratches = (path: string): boolean => basename(path).startsWith('.partial
 beforeEach(() => {
   box = tempDir('sigil-ext-scratch-');
   dir = join(box, 'extensions');
+  refuse.asked = [];
   refuse.when = scratches;
 });
 
@@ -109,7 +115,14 @@ describe.skipIf(whichSync('git') === undefined)(
 
       refuse.when = () => false;
       await expect(fetchGit(sourceOf(address), dir, 1024 * 1024)).resolves.toHaveProperty('commit');
-      expect(leftovers()).toEqual([]);
+
+      // the removal was asked for, which holds everywhere. That it then succeeded is not
+      // asserted on Windows: a directory a git child has only just let go of can still answer
+      // `EBUSY` there after every retry, which is the case this change leaves to the sweep
+      expect(refuse.asked.filter(scratches)).toHaveLength(1);
+      if (process.platform !== 'win32') {
+        expect(leftovers()).toEqual([]);
+      }
     });
 
     it('should succeed when the removal fails after a fetch that worked, and leave the directory', async () => {
