@@ -1,6 +1,6 @@
 import { ansi, strip } from '../../src/ansi/index.js';
 import { stateFromError } from '../../src/error-hooks.js';
-import { renderHelp } from '../../src/help/index.js';
+import { commandSlotIsOptional, renderHelp } from '../../src/help/index.js';
 import { parse } from '../../src/parser/parse.js';
 import type { Schema } from '../../src/types.js';
 import { stringWidth } from '../../src/width/index.js';
@@ -145,6 +145,12 @@ describe('the usage line', () => {
       };
       expect((await help(required)).split('\n')[0]).toBe('Usage: mycli [command] <who>');
       expect((await help(optional)).split('\n')[0]).toBe('Usage: mycli [command] [who]');
+    });
+
+    it('should be optional for either half alone, and required for neither', () => {
+      expect(commandSlotIsOptional({ defaultChild: true, runnable: false })).toBe(true);
+      expect(commandSlotIsOptional({ defaultChild: false, runnable: true })).toBe(true);
+      expect(commandSlotIsOptional({ defaultChild: false, runnable: false })).toBe(false);
     });
 
     it('should stay required for a root with commands and no run', async () => {

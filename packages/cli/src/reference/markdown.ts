@@ -555,6 +555,8 @@ function table(head: readonly string[], rows: readonly (readonly string[])[]): s
  * @param children - Whether anything is listed under it.
  * @param options - Whether any option is passable here, its own or an
  *   ancestor's.
+ * @param optional - Whether the command slot may be left out, which is
+ *   `commandSlotIsOptional()`'s answer.
  * @returns The line.
  */
 function usage(
@@ -562,7 +564,7 @@ function usage(
   cmd: SurfaceCommand,
   children: boolean,
   options: boolean,
-  fallback: boolean
+  optional: boolean
 ): string {
   const parts = [program, ...cmd.path];
 
@@ -582,7 +584,7 @@ function usage(
     // command token is not required when something runs without one. Measured,
     // the page said `<command>` where help said `[command]` over the same
     // schema, and bare `mycli` exits 0. Found by review
-    parts.push(fallback ? '[command]' : '<command>');
+    parts.push(optional ? '[command]' : '<command>');
   }
   for (const arg of cmd.args) {
     parts.push(argSpelling(arg));
