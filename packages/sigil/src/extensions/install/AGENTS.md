@@ -810,12 +810,12 @@ scripts it will not run are something a caller has to be told; they arrive as
       platform for the length of the stop (`process.platform` redefined as `win32`, put back after) and
       points `SystemRoot` at a `System32/taskkill.exe` that ends what the mode says, prints
       what it is told to and exits as told, over a real manager and a real child holding its pipes.
-      The cases that must not are a gone tree (English, and French, under 128, 255 and 1: SIG-1123)
-      and must not say "did not end"; the ones that must are a survivor (under 128 and 255), a
+      The cases that must not say "did not end" are a gone tree (English, and French, under 128,
+      255 and 1: SIG-1123); the ones that must are a survivor (under 128 and 255), a
       refused command line that names nobody, only the manager named (under 128 and 255), no
       `taskkill`, an answer cut past its survivor (`flooded`) and a `taskkill` that was itself
       killed. Sabotaged five ways (two of them, ignoring the exit code and excusing any
-      exit code, are the rule since SIG-1123, and its 255 cases are what asks them now), each failing only its own
+      exit code, are the rule since SIG-1123, and its 255 cases ask for them now), each failing only its own
       cases: the old rule (any non-zero), ignoring the exit code, not asking whether anything is
       still running, counting the manager's own number as a tree, and excusing any exit code;
       and a sixth, the `close` that does not wait for the answer, fails five, since the
@@ -839,7 +839,12 @@ scripts it will not run are something a caller has to be told; they arrive as
       sentences, since the sentences are translated; an answer cut at 16 KiB is never excused;
       and a `taskkill` that was killed (a `signal` and no code) is never excused either,
       since it did not finish the walk and what it had named says nothing of what it had not
-      reached. **What it costs:** an exit of `1` over a tree whose every named process is gone
+      reached. **That guard is POSIX's:** libuv reports a signal on Windows only for a child this
+      process called `kill()` on, which nothing does to `taskkill`, so one ended from outside
+      there (antivirus, a crash) arrives as a numeric code and is judged by what it named. The
+      `killed` case proves the guard with POSIX signal semantics only, and a code in the NTSTATUS
+      range (`0xC0000000` and up) is not refused for it because the stand-in cannot exit with
+      one on the platform the suite runs on; it is a limit, from reading libuv and not from a run. **What it costs:** an exit of `1` over a tree whose every named process is gone
       is excused too, where it was not. A refusal of the command line names no process, and
       the stand-in (`invalid`) prints `ERROR: Invalid argument/option` for it, and it is
       kept; a code that says "failed" over a walk that named processes and left none running is
@@ -865,7 +870,12 @@ scripts it will not run are something a caller has to be told; they arrive as
       is what a spelling needs; the listing is read once before the install, which warms it and
       fails with "holds nothing of this process" if it cannot be read at all; and a failure says
       how many reads there were and of how many rows. What the test proves is unchanged: bun, and
-      the git it started, were in a table before the stop and are gone after. **Limit:** a first
+      the git it started, were in a table before the stop and are gone after. **Limits:**
+      the fallback is keyed on this process's pid, which every test file of the threads pool
+      shares, so a bun another file started directly at the same moment could match it (it
+      would need a `git` under it to be taken, and the failure says what was read); the table
+      read has no timeout of its own, as before, so a hung PowerShell holds the test to its 90 s;
+      and a first
       read that takes longer than the whole timeout still misses the tree, which a longer
       timeout and not a better read would fix, and nothing says it was that slow. The retry is
       sabotaged on macOS by making the first read empty (the old single read fails with the

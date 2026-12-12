@@ -3120,6 +3120,11 @@ if (mode === 'flooded') {
       );
       expect(error.message).toContain(shown(grandchild));
       expect(error.message).toMatch(/Nothing was installed\.$/);
+
+      if (mode === 'killed') {
+        // the case is only a test of the guard if it had named a process before it was killed
+        expect(error.message).toContain('has been terminated');
+      }
     },
     60_000
   );
