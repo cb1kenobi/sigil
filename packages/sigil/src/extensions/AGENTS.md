@@ -317,11 +317,10 @@ never crosses over. What does is the process: one terminal, one `--quiet`, one
   'aliases')`, and an option was taken for a declaration and rebuilt without a word,
   both of which say nothing of why. `SIGIL_FOREIGN_INTERNAL` says it and says what
   to do: **an extension adds an option by declaration**, `options.add(decl)`, and
-  leaves building to the app that mounted it. A command has no such way in: the
-  registry takes an initialized command and the only `initCommand()` an extension
-  has is its own copy's, so a command of an extension is declared on its schema's
-  `commands` and the host builds it -- the message says that, rather than naming a
-  call that does not exist. "Lacks the host's `Internal`" would be wrong as the test: a plain declaration
+  leaves building to the app that mounted it. A command is added the same way since
+  SIG-1106, `commands.add(decl)`, which builds it with this copy's `initCommand()`;
+  one that is known up front is still better declared on the schema's `commands`,
+  and the message names both. "Lacks the host's `Internal`" would be wrong as the test: a plain declaration
   lacks it too, and is what the registries are _for_. Asked in `CommandRegistry`'s
   `add()` and `replace()` and `OptionRegistry.add()`; an argument is a plain list
   and has no registry to ask.

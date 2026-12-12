@@ -2,6 +2,7 @@ import { Internal, InternalOption, Option } from '../../types.js';
 import { diagnostic } from '../../util/diagnostic.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import { assertOwnCopy } from '../../util/foreign-internal.js';
+import { assertRegistryEntry } from '../../util/registry-entry.js';
 import { initOption } from './init-option.js';
 
 /**
@@ -31,6 +32,9 @@ export class OptionRegistry extends Map<string, InternalOption> {
   #lookup: Record<string, string> = Object.create(null);
 
   async add(it: Option | InternalOption): Promise<void> {
+    // `null` has no `name` to read, and is refused before anything is
+    assertRegistryEntry(it, 'option');
+
     // an option another copy built would be taken for a declaration and rebuilt, which
     // mostly works and is the wrong answer: what it carried is gone, and nothing says so
     assertOwnCopy(it, 'option', it.name);

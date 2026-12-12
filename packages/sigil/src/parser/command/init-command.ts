@@ -4,7 +4,6 @@ import { normalizeDeclaration } from '../../extensions/manifest.js';
 import {
   Command,
   Internal,
-  InternalArgument,
   InternalCommand,
   InternalState,
   type MountedExtension,
@@ -18,6 +17,7 @@ import { escapeControls } from '../../util/escape-controls.js';
 import { lockDerived } from '../../util/lock-derived.js';
 import { refusedHooks } from '../../util/refused-hooks.js';
 import { resolveDesc } from '../../util/resolve-desc.js';
+import { ArgumentList } from '../argument/argument-list.js';
 import { initArgs } from '../argument/init-args.js';
 import { registerFormats } from '../format.js';
 import { optionDeclarations } from '../option/option-map.js';
@@ -132,7 +132,6 @@ export async function initCommand(
   log(`Initializing command "${decl.name}"`);
 
   const aliases = new Set<string>();
-  const args: InternalArgument[] = [];
   const commands = new CommandRegistry();
   const options = new OptionRegistry();
 
@@ -304,6 +303,11 @@ export async function initCommand(
       );
     }
   }
+
+  // the list a hook is handed, which takes a declaration as `push()`'s argument. Made here
+  // rather than with the registries because its refusals name the command, and the name
+  // is only parsed by now
+  const args = new ArgumentList(`the "${escapeControls(parsed.name)}" command`);
 
   if (argDecls !== undefined) {
     if (!Array.isArray(argDecls)) {

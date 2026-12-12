@@ -1,7 +1,9 @@
-import { Internal, InternalCommand } from '../../types.js';
+import { type Command, Internal, InternalCommand } from '../../types.js';
 import { diagnostic } from '../../util/diagnostic.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import { assertOwnCopy } from '../../util/foreign-internal.js';
+import { assertRegistryEntry } from '../../util/registry-entry.js';
+import { initCommand } from './init-command.js';
 
 export class CommandRegistry extends Map<string, InternalCommand> {
   // null-prototype: a command really can be named `__proto__`, and on a plain
@@ -12,12 +14,43 @@ export class CommandRegistry extends Map<string, InternalCommand> {
   #lookup: Record<string, string> = Object.create(null);
   #default: string | undefined;
 
-  add(cmd: InternalCommand): void {
-    // before anything is read off it: another copy's command has no state under *this*
-    // copy's `Internal`, and reading it is a `TypeError` about `undefined` that says
-    // nothing of why
+  /**
+   * Registers a command.
+   *
+   * A command that is already built is registered at once, and the call returns
+   * nothing: that is every caller inside the parser, and it must stay synchronous
+   * or a refusal would become a rejection nobody awaits. A **declaration** is built
+   * first, which is asynchronous, so the call answers with a promise -- the way
+   * `OptionRegistry.add()` does, and the form a hook uses, because `initCommand()`
+   * is not exported and a hook could not build one. `await` it: a declaration the
+   * hook never awaits is a command that may not be registered when the parse
+   * reaches it.
+   *
+   * A declaration's relative `path` is read from the working directory, as an inline
+   * schema's is, since a hook has no file the declaration came from.
+   *
+   * @param cmd - The command, or its declaration.
+   */
+  add(cmd: InternalCommand): void;
+  add(cmd: Command): Promise<void>;
+  add(cmd: Command | InternalCommand): Promise<void> | void {
+    // before anything is read off it: `null` has no `name`, and another copy's command
+    // has no state under *this* copy's `Internal`, so reading it is a `TypeError` about
+    // `undefined` that says nothing of why
+    assertRegistryEntry(cmd, 'command');
     assertOwnCopy(cmd, 'command', cmd.name);
 
+    if (!(Internal in cmd)) {
+      // a declaration: built by `initCommand()`, which copies it, and then registered
+      // like any other. The registration is the same call, so every rule `add()` holds a
+      // command to -- a name nobody else may take, one default -- holds here too
+      return initCommand(cmd).then((built) => this.add(built));
+    }
+
+    this.#register(cmd as InternalCommand);
+  }
+
+  #register(cmd: InternalCommand): void {
     const { name } = cmd;
 
     this.assertReachable(cmd);

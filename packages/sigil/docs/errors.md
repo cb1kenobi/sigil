@@ -291,7 +291,7 @@ A property of an initialized declaration was assigned.
 
 Once `init*()` has built a command, an option or an argument, the properties it read once to build the spellings, the destination and the environment fallbacks are fixed, and so are the `args`, `commands` and `options` containers. Assigning to one would only appear to reconfigure it.
 
-**Fix.** Change a command through the registries a hook is handed: declare another option and add it with `options.add()`, push an argument with `args.push(initArg(...))`, or add a command with `commands.add(await initCommand(...))`. `choices`, `default`, `multiple`, `required`, `transform` and `type` stay editable.
+**Fix.** Change a command through the registries a hook is handed: declare another option and add it with `options.add()`, push an argument with `args.push('[entry]')`, or add a command with `await commands.add({ name: 'go', run() {} })`. Each takes a declaration, and builds it. `choices`, `default`, `multiple`, `required`, `transform` and `type` stay editable.
 
 ```js
 hooks: {
@@ -352,14 +352,14 @@ A `default` is the app's own, so a mistake in it is a mistake in the schema and 
 
 An object built by another copy of sigil was handed to this one.
 
-An extension is built against a copy of `@ttylabs/sigil` of its own, and an app that mounts it runs its own. A command or an option is built by one copy and read by the same one, and the state it carries is kept under a key that is different in each. It is raised when a command or an option that the extension's copy built reaches the app's registry: typically a hook of the extension that called its own `initCommand()` or `initOption()` and added the result.
+An extension is built against a copy of `@ttylabs/sigil` of its own, and an app that mounts it runs its own. A command or an option is built by one copy and read by the same one, and the state it carries is kept under a key that is different in each. It is raised when a command or an option that the extension's copy built reaches the app's registry: typically a hook of the extension that reached into the parser state of its own copy and added what it found there.
 
-**Fix.** Hand the registry the declaration, and let the app build it. A command is not added by a hook at all: declare it in the extension's schema under `commands`, and the app that mounted the extension builds it.
+**Fix.** Hand the registry the declaration, and let the app build it. A command is added the same way, with `commands.add()`, or declared in the extension's schema under `commands`.
 
 ```js
 hooks: {
   init: async ({ options }) => {
-    await options.add(await initOption({ format: '--region <r>' })); // refused: built by this copy
+    await options.add(builtByTheExtensionsCopy); // refused: it holds that copy's state
     await options.add({ format: '--region <r>' }); // fine: the app builds it
   },
 }
@@ -443,6 +443,24 @@ A command that declares `format` hands what `run()` returns to a serializer when
 ```js
 list: { format: true, run() { console.error('listing'); } } // refused: nothing returned
 list: { format: true, run: () => ({ items }) } // fine
+```
+
+## SIGIL_REGISTRY_ENTRY_INVALID
+
+A registry was handed something that is not a declaration.
+
+A hook changes a command through the registries it is handed, and each takes a declaration: `commands.add()` and `options.add()` an object, `args.push()` a name string or an object. It is raised when what was handed over is not an object at all, such as `null` from a lookup that found nothing, or a name where a declaration was meant. An argument that is the wrong kind of value is `SIGIL_ARGUMENT_INVALID`, and what is wrong _inside_ a declaration has the code of the property that is wrong.
+
+**Fix.** Pass a declaration.
+
+```js
+hooks: {
+  init: async ({ commands }) => {
+    await commands.add(null); // refused
+    await commands.add('go'); // refused: a name is not a declaration
+    await commands.add({ name: 'go', run() {} }); // fine
+  },
+}
 ```
 
 ## SIGIL_SETTINGS_INVALID

@@ -1879,6 +1879,53 @@ after the signals' and the renderer's, and a section each at the end of
     `test/parser/diagnostics.test.ts`, `test/testing/command.test.ts`,
     `test/command-line.test.ts`, `test/components/command-line.test.ts` and
     `test/components/command-repl.test.ts`.
+- **A hook adds an argument or a subcommand with a declaration, and
+  `initArg()` and `initCommand()` stay unexported (SIG-1106).** The docs told a
+  hook to write `args.push(initArg(...))` and `commands.add(await initCommand(...))`,
+  and neither function is exported from any subpath, so the only route a hook had
+  was a plain declaration -- which crashed: `commands.add({ name })` read `aliases`
+  off `undefined`, and `args.push('[entry]')` left a string for `processArgs()` to
+  destructure. `options.add()` already took a declaration, so the question was
+  whether to export three functions or to make the other two registries do what
+  the first does. **Decided: the registries.** It keeps `init*()` internal, matches
+  the registry that was right, and leaves "`init*()` copies, never decorates"
+  alone. What it costs is two shapes of call:
+  - **`CommandRegistry.add()` is overloaded on what it was given.** A built
+    command is registered at once and the call returns nothing, which is every
+    caller inside the parser and must stay synchronous -- an `await` there would
+    turn a refusal into a rejection nobody awaits. A declaration is built by
+    `initCommand()` and registered by the same call, so every rule `add()` holds a
+    command to (a name nobody else answers to, one `default`) holds for it too, and
+    the call answers with a promise, as `options.add()` does. The test for "built" is
+    `Internal in cmd`, as `initOption()`'s is. A relative `path` in such a
+    declaration is read from the working directory, as an inline schema's is: a hook
+    has no file the declaration came from. `command-registry.ts` imports
+    `init-command.ts` and the reverse already held, which ES modules allow because
+    neither reads the other at load.
+  - **`args` is an `ArgumentList`, an `Array` with one method changed.** `push()`
+    builds each item with `initArg()`, runs `normalizeArgs()` over the list it would
+    make, and only then writes -- so a variadic argument with something pushed after
+    it is refused with the list as it was, rather than half promoted. `unshift()`,
+    `splice()` and an assignment by index take what an array takes, which is a built
+    argument, and the docs say so rather than the list growing a second mechanism.
+    `Symbol.species` is `Array`, so `map()` and `filter()` answer with plain arrays
+    and nothing constructs an `ArgumentList` by accident. It is made in
+    `initCommand()` after the name is parsed, because its refusals name the command.
+  - **A value that is not an object is `SIGIL_REGISTRY_ENTRY_INVALID`,** thrown
+    synchronously by `commands.add()` and rejected by `options.add()` (which is
+    `async` already), by `assertRegistryEntry()`. `options.add(null)` died on
+    `it.name` the same way and takes the same code; an argument already had
+    `SIGIL_ARGUMENT_INVALID` from `initArg()`, so it is not asked. The check says
+    what the value is by its kind and never echoes it, so there is nothing to
+    escape. What is wrong _inside_ a declaration keeps the code of its property.
+  - **The foreign-copy message for a command names both ways in now.** It said a
+    command of an extension can only be declared on the schema, which stopped being
+    true; see "A registry refuses what another copy built" in
+    `src/extensions/AGENTS.md`. `docs/errors.md`'s `SIGIL_FOREIGN_INTERNAL` sample
+    no longer calls `initOption()`, which a reader cannot.
+    Pinned by `test/parser/hook-registries.test.ts`. The hook is typed on a command
+    only: `Schema.hooks` has no `init` in its type, though the root command runs one,
+    which is a separate gap and is not changed here.
 - **What SIG-903 left, coded by SIG-908.** Three codes are new and the rest reuse
   one. `SIGIL_OUTPUT_NO_DATA` is a command that declares `format` and returned
   nothing, `SIGIL_OUTPUT_LOSSY` is the built-in `json` refusing a value it would

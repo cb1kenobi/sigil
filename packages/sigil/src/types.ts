@@ -1,5 +1,6 @@
 import type { Locales } from './i18n/index.js';
 import type { InferArgv } from './infer.js';
+import type { ArgumentList } from './parser/argument/argument-list.js';
 import { CommandRegistry } from './parser/command/command-registry.js';
 import { OptionRegistry } from './parser/option/option-registry.js';
 import type { UpdateCheckOptions, UpdateChecker } from './updates/index.js';
@@ -471,7 +472,11 @@ export interface InternalCommand extends AnyCommand {
 
 export interface InternalCommandBase extends InternalBase {
   aliases: Set<string>;
-  args: InternalArgument[];
+  /**
+   * The arguments the parser reads, in order. A list, and a hook's `args.push()` takes
+   * a declaration as well as a built argument: see `ArgumentList`.
+   */
+  args: ArgumentList;
   /**
    * The directory this command's declaration gave its paths relative to: the
    * directory of the module that declared it, which for a lazily loaded

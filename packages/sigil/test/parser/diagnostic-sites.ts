@@ -1,5 +1,6 @@
 import { resolveHelp } from '../../src/help/index.js';
 import main from '../../src/index.js';
+import { CommandRegistry } from '../../src/parser/command/command-registry.js';
 import { initOption } from '../../src/parser/option/init-option.js';
 import { OptionRegistry } from '../../src/parser/option/option-registry.js';
 import { parse } from '../../src/parser/parse.js';
@@ -32,6 +33,7 @@ export const PARSER_CLASSES: Record<string, ErrorConstructor> = {
   SIGIL_OPTION_FORMAT_INVALID: TypeError,
   SIGIL_OUTPUT_FORMAT_INVALID: TypeError,
   SIGIL_OUTPUT_LOSSY: TypeError,
+  SIGIL_REGISTRY_ENTRY_INVALID: TypeError,
   SIGIL_SETTINGS_INVALID: TypeError,
 };
 
@@ -134,6 +136,10 @@ export async function parserSites(): Promise<Record<string, { code?: string; err
   raised.SIGIL_OUTPUT_FORMAT_INVALID = await thrown(built({ formats: 'nope' as never }));
   raised.SIGIL_OUTPUT_LOSSY = await thrown(() => ran(() => ({ a: 10n })));
   raised.SIGIL_OUTPUT_NO_DATA = await thrown(() => ran(() => undefined));
+  // what a hook gets from a lookup that found nothing
+  raised.SIGIL_REGISTRY_ENTRY_INVALID = await thrown(() =>
+    new CommandRegistry().add(null as never)
+  );
   raised.SIGIL_SETTINGS_INVALID = await thrown(
     built({ settings: { crashes: 'messages' as never } })
   );
