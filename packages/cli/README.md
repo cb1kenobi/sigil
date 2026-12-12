@@ -5,7 +5,7 @@ it into an executable that depends on nothing.
 
 This package may depend on whatever it needs — a bundler, a parser — because it
 is a devDependency of your app rather than part of what your app ships. The
-runtime it compiles against, [`@ttylabs/sigil`](../sigil), stays at zero
+runtime it compiles against, [`@ttylabs/sigil`](https://github.com/cb1kenobi/sigil/tree/main/packages/sigil), stays at zero
 dependencies, and so does what this produces.
 
 There is no `sigil dev`. This is a resolver and a compiler, not a server.
@@ -246,7 +246,7 @@ Schema object, keyed by the `argv` destination, which is the shape MCP and the
 tool definitions of every agent framework take. It is one document, to stdout or
 to the file `--out` names, and `--check` compares it like the snapshot; it has no
 `sigil.json` key yet. What it says and what it deliberately leaves out is under
-[`sigil/reference`](../sigil#sigilreference).
+[`sigil/reference`](https://github.com/cb1kenobi/sigil/tree/main/packages/sigil#sigilreference).
 
 Two artifacts over one payload. The **markdown** is for reading: usage,
 arguments, options, aliases, examples and the subcommand list, with YAML front

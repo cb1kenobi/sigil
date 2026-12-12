@@ -53,7 +53,7 @@ child in the view never gets it. Where the view is the app, pass `quit: false` a
 bind another key to leave, so that Ctrl-C interrupts the child as it would in any
 terminal, and focus the view in `onMount()` so that typing reaches it from the start.
 
-[`demos/pty/01-terminal.js`](../../demos/pty/01-terminal.js) is a shell in a box. It does both, and Ctrl-Q ends it.
+[`demos/pty/01-terminal.js`](https://github.com/cb1kenobi/sigil/blob/main/demos/pty/01-terminal.js) is a shell in a box. It does both, and Ctrl-Q ends it.
 
 ## On its own
 

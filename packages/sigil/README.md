@@ -46,7 +46,7 @@ below.
 
 **[docs/full-screen-apps.md](docs/full-screen-apps.md)** builds a full-screen
 app that takes the whole terminal, written in JSX and again in the `ui` tag.
-[examples/](../../examples/) has complete ones.
+[examples/](https://github.com/cb1kenobi/sigil/tree/main/examples) has complete ones.
 
 **[docs/agent-friendly.md](docs/agent-friendly.md)** makes a CLI safe for a
 coding agent to run: the `schema` command, annotations, prompts named by an
@@ -56,7 +56,7 @@ option, a generated skill, and an MCP server.
 semantics, precedence, and every place this parser deliberately differs from
 Commander and yargs. This README is the API tour.
 
-**[demos/](../../demos/)** is the same material as runnable files — one idea each,
+**[demos/](https://github.com/cb1kenobi/sigil/tree/main/demos)** is the same material as runnable files — one idea each,
 plain JavaScript, with the commands worth trying at the top of every one.
 
 ---
@@ -144,7 +144,7 @@ The [Testing guide](docs/testing.md#a-full-screen-app) has the recipe.
 `input` gives the command's options and arguments as data rather than as argv,
 keyed by destination -- the keys `argv` holds them under, which are the property
 names of the command's JSON Schema. It is what a tool call carries, and it is how
-[`@ttylabs/mcp`](../mcp) hands an agent's arguments to a command: argv cannot say
+[`@ttylabs/mcp`](https://github.com/cb1kenobi/sigil/tree/main/packages/mcp) hands an agent's arguments to a command: argv cannot say
 a positional that starts with a dash, and `input` can. Each value is judged as a
 typed one is -- `checkValue()` against the declared type, then `choices` and the
 required checks -- so one that fails is the same `invalid-value` usage error, and
@@ -4396,7 +4396,7 @@ answers, declines, or returns `undefined` to say it cannot ask that, in which ca
 the prompt fails as above. A terminal still wins, a declined question is a
 cancelled prompt, and the answer is held to the prompt's own rules (`validate`,
 the choices on offer, `min` and `max`). A `password()` is never asked remotely. It
-is how [`@ttylabs/mcp`](../mcp) turns a prompt into an MCP elicitation.
+is how [`@ttylabs/mcp`](https://github.com/cb1kenobi/sigil/tree/main/packages/mcp) turns a prompt into an MCP elicitation.
 
 #### Prompts as one flow
 
@@ -8824,7 +8824,7 @@ state.
 
 A snapshot also says what it looks like: `snapshot.cellStyle(x, y)` is the `Style`
 a cell is drawn in, read through the style table that painted it without the table
-being handed out. That is what [`@ttylabs/screenshot`](../screenshot/README.md)
+being handed out. That is what [`@ttylabs/screenshot`](https://github.com/cb1kenobi/sigil/blob/main/packages/screenshot/README.md)
 reads to turn a frame into an SVG or a PNG, and `rgbChannels(color)` is the other
 half -- a 24-bit colour's channels, `rgb()` read backwards.
 
@@ -10290,7 +10290,7 @@ Your app's whole command surface as plain data: every argv path, every token
 that reaches it, and what each one accepts. `listed` is the part of `tokens`
 help prints, so it leaves out a name from the `alias` property; the markdown
 reference prints `listed` and the snapshot records `tokens`. It is what
-[`sigil reference`](../cli#the-command-reference-and-the-surface-snapshot)
+[`sigil reference`](https://github.com/cb1kenobi/sigil/tree/main/packages/cli#the-command-reference-and-the-surface-snapshot)
 prints as markdown for a reader and as a sorted JSON snapshot for a diff, and it
 is a third reader of the registries beside `commandCatalog()` and the completion
 spec — all three answer different questions, and `should reach every command the
@@ -10341,7 +10341,7 @@ exist (`2024-02-30` has the right shape), undeclared options
 `{ hidden: true }` is passed. `json` takes any value but a string, because a
 string sent to one is read as JSON text. The `--format` and `--json` a `format`
 declaration adds are left out, since they never reach `argv`.
-[`sigil reference --json-schema`](../cli#the-command-reference-and-the-surface-snapshot)
+[`sigil reference --json-schema`](https://github.com/cb1kenobi/sigil/tree/main/packages/cli#the-command-reference-and-the-surface-snapshot)
 prints the document.
 
 `byCodeUnit(a, b)` is the order the surface is written in: two strings compared
@@ -10417,7 +10417,7 @@ function it returns is called. A progress bar reports `{ progress, total,
 message }` on every change, and a spinner `{ progress, message }` with a count of
 its updates as the progress. A report is not output, so a quiet run still makes
 one, and an observer that throws is skipped without failing the work. It is what
-[`@ttylabs/mcp`](../mcp) forwards to a client as MCP progress; `reportProgress()`
+[`@ttylabs/mcp`](https://github.com/cb1kenobi/sigil/tree/main/packages/mcp) forwards to a client as MCP progress; `reportProgress()`
 is the other half, for work of your own.
 
 ### `sigil/extensions`
@@ -10831,7 +10831,7 @@ that (`TERM`, `COLORTERM`, `FORCE_COLOR`, `COLUMNS`, `LINES`). `kill()` sends
 been quiet for a moment after it exits even if a grandchild still holds them, `shell: true`
 runs a command line through the platform's shell (which is what `npm` needs on Windows),
 and `resize()` can only send `SIGWINCH`: there is no terminal to tell
-the size to. [`@ttylabs/pty`](../pty) gives a child a real one, and its own
+the size to. [`@ttylabs/pty`](https://github.com/cb1kenobi/sigil/tree/main/packages/pty) gives a child a real one, and its own
 `spawnInEmulator()` matches the same four methods. On a POSIX platform the child leads a process group and a session of its own, so it's
 not sent the host's Ctrl-C or a hung-up terminal by the kernel and has no controlling terminal;
 instead the host hangs up every child it still holds when it exits or is sent `SIGINT`,

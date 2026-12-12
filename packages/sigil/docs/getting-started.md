@@ -445,7 +445,7 @@ Two related commands:
 - `sigil check` reports what is wrong with the app without building it.
 - `sigil package` builds the app and compiles it, with a runtime embedded, into a
   single binary for users who do not have Node installed. See the
-  [`@ttylabs/cli` README](../../cli/README.md).
+  [`@ttylabs/cli` README](https://github.com/cb1kenobi/sigil/blob/main/packages/cli/README.md).
 
 ## <a id="agents"></a>Use sigil with an agent
 

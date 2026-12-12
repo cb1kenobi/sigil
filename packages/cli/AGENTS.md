@@ -9111,3 +9111,53 @@ executable a test in this package writes for something to run -- a fake `bun`, a
   4 MiB stub meets `EPIPE` on every run on macOS where 10 B and 64 KiB never
   did. So the second test writes 4 MiB, which pins the race rather than leaving
   it to timing.
+
+### A tarball's markdown links only to what the tarball holds (SIG-1111)
+
+- **A link that leaves its package is the repository's own address on `main`,
+  and a link that stays is relative.** The shipped markdown is each package's
+  `README.md` and everything else `pnpm pack` lists, `packages/sigil/docs/` and the
+  skills among it. `docs/full-screen-apps.md` linked `../src/components/panel.ts`
+  and a dozen more, `../../../examples/hello` and the rest of `examples/`, and
+  `getting-started.md` linked the toolchain as `../../cli/README.md`. Every one
+  resolves in a checkout and in no install: `src/` is not in `files`, a sibling
+  package is another tarball, and `examples/` and `demos/` are published nowhere. npm
+  rewrites a README's relative links and nothing rewrites `docs/`, which is what an
+  agent reads out of `node_modules` -- a link that goes nowhere there is a
+  misleading one. Resolving every relative link in every packed `.md` found 39
+  distinct file-and-target pairs in five packages (`@ttylabs/sigil` 33, `@ttylabs/cli` 2,
+  `@ttylabs/screenshot` 2, `@ttylabs/config-yaml` 1, `@ttylabs/pty` 1), and 50 uses
+  of them. They are
+  `https://github.com/cb1kenobi/sigil/blob/main/<path>` for a file and
+  `.../tree/main/<path>` for a directory, with a fragment kept. Only the **target**
+  of each link was edited, never the prose around it, and what is not shipped --
+  `AGENTS.md`, `docs/history/` -- is untouched.
+- **`main`, not a release tag, and that is the known limit.** A link pinned to the
+  installed version would need the version at pack time and there is no tag scheme
+  to name one by, so a shipped link describes the file as it is on the default
+  branch and not as it was in the release being read. It is the same reasoning that
+  keeps the skills off the website, which describes whichever version it is on, and
+  it is the smaller of the two evils: the alternative is a link that resolves
+  nowhere. Pinning is the follow-up, and the `https://github.com/cb1kenobi/sigil/`
+  prefix is one string to find.
+- **Three things read these links, and each answers a different question.**
+  `packages/cli/test/shipped-links.test.ts` asks `pnpm pack --dry-run --json` for
+  each published package, in the manner of `what every package publishes`, and fails
+  a relative link that does not land in the file list -- a directory lands if
+  anything is under it, and a fragment is not read, because the other test reads
+  those. `packages/sigil/test/markdown-links.test.ts` follows the repository's own
+  address back into the tree: the file or directory has to exist, in the form GitHub
+  serves it (`blob` for a file, `tree` for a directory, which is otherwise a
+  redirect), and a fragment has to be a heading. Any other `https:` link is still
+  skipped, as it always was. And the website's `guideLink()` reads the address as
+  the path it names and answers as it did for the relative spelling, so
+  `../src/components/panel.ts` and its absolute form both reach `/docs/components/panel`
+  there: without that the move would have taken the component pages away from the
+  site's guides, which is what its tests caught.
+- **One reader of a link, shared.** `markdown-reader.ts` in `packages/sigil/test/`
+  is what `markdown-links.test.ts` already held, moved so that both tests agree on
+  what a link is -- outside a fence, a code span and a comment, inline or a
+  reference definition. It imports nothing and is a build and type-check input of
+  this package in `turbo.json`, like `executable.ts`. `pack-list.ts` beside the new
+  test is `packList()` out of `cli.test.ts` **copied**, not moved, since another change
+  held that file; deleting the copy there in favor of the import is a follow-up.
