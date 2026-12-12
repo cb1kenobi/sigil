@@ -153,7 +153,11 @@ export function Menubar<T = unknown>(props: MenubarProps<T>): Element {
     checkMenuInitial(menu.initial, menu.items.length);
   }
   menuClasses(props.menuClass);
-  const menus = props.menus;
+  // annotated, because `Array.isArray()` above narrows a `readonly` array to
+  // `any[]` and an inferred `menus` would be that: the repository's own
+  // tsconfig has `noImplicitAny` off, and an ejected copy under the scaffold's
+  // `strict` then fails TS7006 on every callback `menus` reaches
+  const menus: readonly MenubarMenu<T>[] = props.menus;
 
   const host = box({ ...props.props, 'flex-direction': 'row', 'flex-shrink': 0 });
   host.addClass('sigil-menubar');

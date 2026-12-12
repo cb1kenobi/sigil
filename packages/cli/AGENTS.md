@@ -6508,6 +6508,27 @@ people's software and will move.
   planning, so nothing has been written when it throws, and a registry that ships
   one path like that is not one to take the other paths from.
 
+- **Every entry is type-checked the way the app that ejects it checks it, and the
+  repository's own `tsc` could not do that (SIG-1119).** `tsconfig.base.json` sets
+  `noImplicitAny: false`, so a component whose source leaves a parameter without a
+  type compiles here and fails TS7006 in an app, whose `sigil new` tsconfig is
+  `strict`. `menubar.ts` was that: `Array.isArray(props.menus)` narrows a
+  `readonly` array to `any[]`, so `const menus = props.menus` was `any[]` and the
+  `findIndex((entry) => ...)` callback on `menu.items` had no contextual type.
+  Reproduced on `main` before the fix by compiling every entry in a scratch
+  app (`TS7006` at `menubar.ts(252,14)`, nothing else), and fixed in the source
+  component with an annotation on `menus` -- never in `registry/`, which
+  `generate-registry.mjs` writes. `test/registry-typecheck.test.ts` is the guard:
+  it takes `tsconfig.json` and `sigil.json` from `scaffold()` rather than
+  spelling them a second time, lays every entry where `planAdd()` says it lands,
+  links the built `@ttylabs/sigil` into the app's `node_modules` so it resolves
+  through the `exports` map and the `.d.mts`, and runs `tsc` once over the lot.
+  A second case compiles an implicit `any` the same way and requires TS7006, so a
+  harness that compiled nothing is not green for the reason a clean registry is.
+  `skipLibCheck` stays the scaffold's `true`: the question is the ejected file,
+  and a declaration that does not check is `dist.test.ts`'s. Sharing its
+  `skipLibCheck: false` compile helper is a follow-up for after both land.
+
 ### `sigil package`: a binary, and which runtime is inside it
 
 `sigil build` produces an app that still needs a runtime installed.
