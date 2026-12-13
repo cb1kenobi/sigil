@@ -7299,6 +7299,38 @@ about what a valid app is would be the worse half of the feature.
   best effort and per entry: one that cannot be examined or removed -- a dangling
   symlink -- does not stop the ones after it.
 
+  **A cached runtime nothing has used for thirty days is removed, and "no sweep" was never chosen
+  (SIG-1134).** The cache said "no sweep" only because `sweep()` was written for `.partial-*`
+  directories, and an app that moves from one Bun release to the next kept every older one -- a few
+  hundred megabytes each -- for good. The rule is last use, which a user can predict: `sweep()`
+  removes a `<major>.<minor>.<patch>` directory whose last use is more than thirty days ago. The
+  last use is `.sigil-used` in the entry, which `resolve()` and `bunTargetRuntime()` touch with one
+  `utimes` when they hand an entry out of sigil's own cache, and which `download()` touches when it
+  lays down a new one. It is the entry's own record because an executable's access time is not
+  one: a `noatime` mount never moves it, and `relatime` moves it once a day. Measured, a `utimes`
+  is 5 microseconds a build, beside the 25 ms that re-hashing a 60 MB runtime already costs there
+  (`distrust()`, on every use, on a machine at load 22). Why not a version count per runtime and
+  target: a count removes what the user chose last month because they installed three newer ones to try,
+  where a time cannot.
+
+  The sweep runs where the `.partial-*` one does, at the top of `download()`, so it only runs when
+  something is being downloaded into that cache -- a build that finds its runtime cached sweeps nothing,
+  and the runtime directory of a `bun-targets/<triple>` is swept only by a download into that triple.
+  Best effort and per entry, like it: a directory that cannot be examined or removed is skipped, silently,
+  and what Windows leaves of a half-removed one is an entry `distrust()` already discards. It is
+  `rmSync()` once, not `removeScratch()`'s retries, so an entry a scanner holds costs nothing and is tried
+  again by the next download. **What it never removes:** an entry with no marker is given one and kept,
+  because it is from before the marker existed or has just been made, so the first sweep after an upgrade
+  starts everyone's thirty days instead of ending them; and the age is the later of the marker's and the
+  directory's own modification time, so an entry a download is renaming into is as recent as that
+  rename. A name that is not a version, and anything that is not a directory, is left alone, and so is
+  a runtime from `PATH` or Bun's own cache, which sigil never wrote. **The limit:** a build that is
+  _using_ an entry has just touched it, so it is thirty days from stale; the one window is a download into
+  an entry that is itself thirty days stale (a leftover that could not be removed), swept by another build in the
+  instant between that download's `mkdir` and its marker, which ends in an `ENOENT` and a rerun. A
+  user can clear the whole cache by hand at any time -- it is only ever a re-download -- and
+  the README's "Packaging a binary" says where it is.
+
   **A removal of the directory that fails never replaces the download's own error, and never
   fails a runtime that was verified and cached (SIG-1125).** The `finally` goes through
   `removeScratch()` from `@ttylabs/sigil/extensions/install`, which swallows, and what it leaves is
@@ -7309,8 +7341,8 @@ about what a valid app is would be the worse half of the feature.
   **An entry that failed its check and cannot be removed is still never used (SIG-1129).**
   `distrust()` removes it through `removeScratch()` and answers "not usable" whether or not
   that worked; it never throws, so it cannot replace an error a caller is already failing with.
-  The entry has no sweep, and is safe to leave because every use asks `distrust()` again and a
-  download renames over it. Recorded in the "A cached runtime that failed its check and could not be removed is unused" entry of
+  The entry is safe to leave because every use asks `distrust()` again and a download renames over it,
+  and the sweep above removes it once it has gone thirty days unused. Recorded in the "A cached runtime that failed its check and could not be removed is unused" entry of
   `packages/sigil/src/extensions/install/AGENTS.md`.
 
   **A download writes the record before the executable, and that order stays (SIG-1133).** The
