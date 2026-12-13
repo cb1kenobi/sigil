@@ -715,7 +715,7 @@ export async function resolve(
       markUsed(dirname(here.path));
     }
 
-    discarded = own ? distrust(runtime, version, here.path) : undefined;
+    discarded = own ? distrustOnce(runtime, version, here.path) : undefined;
 
     if (discarded === undefined) {
       return here.path;
@@ -816,7 +816,7 @@ export async function bunTargetRuntime(
     if (existsSync(at)) {
       // before the check, for the reason `resolve()` marks before it
       markUsed(dirname(at));
-      discarded = distrust('bun', version, at, target);
+      discarded = distrustOnce('bun', version, at, target);
 
       if (discarded === undefined) {
         return at;
@@ -1359,6 +1359,44 @@ function distrust(
   removeScratch(entry);
 
   return { left: existsSync(entry), why };
+}
+
+/**
+ * `distrust()`, and one more look at an entry another build replaced while it was being checked
+ * (SIG-1157).
+ *
+ * `'replaced'` says the entry that was judged is gone, not that what is there now is bad: another
+ * build put it there, and it is very likely the runtime that build has just verified. So it is
+ * checked against its own record by the same `distrust()` -- the same record, the same hash, and a
+ * removal if it fails -- and used if it passes, which saves the download the first answer would
+ * have started. **Once**: a second `'replaced'` is another build at work again, and chasing it is
+ * a loop with no end, so the caller downloads as it did before. An entry that is not there at all
+ * has nothing to look at and is not looked at.
+ *
+ * What the caller is told when it does download is the **first** answer, which is the true one:
+ * the entry it judged was changed by another build. The second check is only a reason it did not
+ * download, and it has nothing to say when it did.
+ *
+ * @param runtime - Which runtime.
+ * @param version - The version.
+ * @param path - The cached executable.
+ * @param target - The platform it is for, when it is a cross target's.
+ * @returns `undefined` when it may be used, whether at once or on the second look; otherwise
+ *   what `distrust()` first said.
+ */
+function distrustOnce(
+  runtime: Runtime,
+  version: string,
+  path: string,
+  target?: Target
+): Distrusted | undefined {
+  const first = distrust(runtime, version, path, target);
+
+  if (first?.left !== 'replaced' || !existsSync(path)) {
+    return first;
+  }
+
+  return distrust(runtime, version, path, target) === undefined ? undefined : first;
 }
 
 /**

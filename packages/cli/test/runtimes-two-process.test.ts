@@ -293,29 +293,34 @@ describe('two builds filling one runtime cache, as two processes (SIG-1147)', ()
     ]);
     expect(archives - before).toBe(1);
 
-    const hold = holdNext(second);
+    // 'read': B finds A's entry replaced and looks at it again (SIG-1157). It answers to its record,
+    // so B downloads nothing and the one download is A's. 'remove': B is past that look and removes
+    // a finished entry, so it downloads too, and its archive is held until the test has looked
+    const downloads = pause === 'remove' ? 2 : 1;
+    const hold = pause === 'remove' ? holdNext(second) : undefined;
+
     second.go(pause);
-    await hold.arrived;
+    await hold?.arrived;
 
     await first.reached('parked');
     first.go('use');
     const a = await first.report();
 
-    hold.release();
+    hold?.release();
     const b = await second.report();
 
-    // B downloaded, whatever it did to A's entry, and what it ends with is verified
+    // what B ends with is verified, whether it downloaded or used A's
     expect(b.error).toBeUndefined();
     expect(b.path).toBe(path);
     expect(b.atReturn).toEqual({ content: 'REAL', exists: true });
-    expect(archives - before).toBe(2);
+    expect(archives - before).toBe(downloads);
 
     // nothing is left that fails its check: a third build uses it with no request
     const third = await new Build('C', dir).report();
 
     expect(third.atReturn).toEqual({ content: 'REAL', exists: true });
     expect(third.said).toEqual([]);
-    expect(archives - before).toBe(2);
+    expect(archives - before).toBe(downloads);
 
     return { a, b };
   }
@@ -324,18 +329,17 @@ describe('two builds filling one runtime cache, as two processes (SIG-1147)', ()
   // executable of a cached runtime that fails its check, and has not yet judged them. A, which
   // found the same entry, removes it, downloads and returns. B then judges what it read, which does
   // not match -- but B looked at the entry again before removing, and it is not the entry B read,
-  // so B leaves it alone. It downloads anyway, which costs a download and nothing else.
+  // so B leaves it alone. It downloaded anyway until SIG-1157: B now checks what is there against
+  // its record, finds A's verified runtime, and uses it, with no request of its own.
   it(
-    'should leave the entry another build replaced while it was being checked, and say why',
+    'should leave the entry another build replaced while it was being checked, and use it',
     SLOW,
     async () => {
       const { a, b } = await form1('read');
 
       // A's runtime is where A was told, throughout: nothing removed it
       expect(a.use).toEqual({ content: 'REAL', exists: true });
-      expect(b.said).toEqual([
-        { left: 'replaced', why: 'was changed by another build while it was being checked' },
-      ]);
+      expect(b.said).toEqual([]);
     }
   );
 
