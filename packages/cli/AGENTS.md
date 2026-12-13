@@ -4563,9 +4563,12 @@ other is refused with numbers.
   **The install line is the app's package manager's, read off the app (SIG-1120).** It said
   `npm install` whatever the app used, which for a pnpm app writes a `package-lock.json`
   beside the `pnpm-lock.yaml`. `packageManagerOf()` in `src/build/package-manager.ts` reads
-  the `packageManager` field of the nearest manifest that has one, else the lockfile the
-  nearest directory holds, walking up from the app's real path because a workspace keeps its
-  lockfile at the root; nothing found is `npm`. The ticket asked for the function `sigil new`
+  directory by directory from the app's real path upward, because a workspace keeps its
+  lockfile at the root: the first directory with a `packageManager` field (which beats a
+  lockfile in the same directory) or a lockfile wins; nothing found is `npm`. The walk runs to
+  the file system root, so a stray lockfile in a home directory names the manager of an app
+  under it that has none, and `devEngines.packageManager` is not read -- the cost of one rule.
+  The vocabulary is its own and not the scaffold's `MANAGERS`, which is what `new` _offers_. The ticket asked for the function `sigil new`
   detects with, and there is none: `new` asks which managers are **installed** and offers a
   choice, which says nothing about an app that already exists, and `npm_config_user_agent` is
   the manager that invoked the toolchain, which is nothing when it is run directly -- the
@@ -4592,7 +4595,10 @@ other is refused with numbers.
   it. No other Yarn-specific mechanism was added; `yarn` appears only as a name in the
   install line, for an app that has `node_modules` and a `yarn.lock`. An app that has a
   `.pnp.cjs` **and** the runtime in a `node_modules` builds as it did, since a stale one is
-  common after switching the linker and the refusal is for what cannot be read.
+  common after switching the linker and the refusal is for what cannot be read. A PnP file is
+  not taken for the app's when the app's own directories name another manager (a `.pnp.cjs`
+  left in a home directory by a stray `yarn`, a pnpm app below it), which would send a pnpm
+  author to configure Yarn.
 
   **Caret on `0.0.x` is exact, and it goes away at 1.0.0 (SIG-1120, recorded only).** `^0.0.1`
   is `>=0.0.1 <0.0.2`, so while the packages are on `0.0.x` every runtime patch release needs a

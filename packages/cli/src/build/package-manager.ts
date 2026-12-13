@@ -12,17 +12,26 @@
  * choice, which is a question about the machine and has nothing to say about an app that
  * already exists. And `npm_config_user_agent` names whichever manager invoked the
  * toolchain, which is nothing when it is run directly -- the reason `new` stopped reading
- * it. So the app is read: the `packageManager` field of the nearest manifest that has one,
- * which is what corepack reads and is the app's own statement, and failing that the
- * lockfile the nearest directory holds. Nearest wins and the walk goes **up**, because a
- * workspace keeps its lockfile at the root and the app is a package under it. Nothing
- * found is `npm`, which ships with node and is what a bare install has always meant.
+ * it. So the app is read, **directory by directory from the app's own upward** -- a workspace
+ * keeps its lockfile at the root and the app is a package under it -- and the first directory
+ * with an answer wins. In one directory the `packageManager` field, which is what corepack
+ * reads and is the app's own statement, beats a lockfile; so a `yarn.lock` in the app's own
+ * directory beats a field at the workspace root. Nothing found is `npm`, which ships with node
+ * and is what a bare install has always meant.
+ *
+ * The walk goes to the file system root, as node's resolution does for the runtime, which is
+ * right for that and only a convenience here: a stray lockfile in a home directory names the
+ * manager of an app under it that has none of its own, and `devEngines.packageManager` is not
+ * read. Both are the cost of one rule for every manager.
+ *
+ * The list is its own and not the scaffold's `MANAGERS`: that is what `sigil new` *offers*, a
+ * row in a prompt, and this is what an existing app may already be using.
  *
  * ## What it does not do
  *
  * Yarn Plug'n'Play is not supported and nothing here is a mechanism for it: `yarn` is
  * read for what to print, so an app that has `node_modules` and a `yarn.lock` is told
- * `yarn add`, and an app with no `node_modules` is refused before this is asked.
+ * `yarn add`. A Plug'n'Play app is refused by `checkRuntime()` before a line is printed.
  */
 
 import { ancestorsOf } from './bundled-extensions.ts';
@@ -85,19 +94,30 @@ function locked(directory: string): Installer | undefined {
 }
 
 /**
- * The package manager an app was installed with.
+ * The package manager an app says it was installed with.
  *
  * @param app - The app.
- * @returns The manager its nearest `packageManager` field or lockfile names, or `npm`.
+ * @returns The manager the nearest directory with a `packageManager` field or a lockfile
+ *   names, or `undefined` when no directory does.
  */
-export function packageManagerOf(app: DiscoveredApp): Installer {
+export function detectedManager(app: DiscoveredApp): Installer | undefined {
   for (const dir of ancestorsOf(app)) {
     const found = declared(dir) ?? locked(dir);
     if (found !== undefined) {
       return found;
     }
   }
-  return 'npm';
+  return undefined;
+}
+
+/**
+ * The package manager to tell an app to install with.
+ *
+ * @param app - The app.
+ * @returns What `detectedManager()` says, or `npm`.
+ */
+export function packageManagerOf(app: DiscoveredApp): Installer {
+  return detectedManager(app) ?? 'npm';
 }
 
 /**
@@ -126,12 +146,19 @@ const PNP_FILES = ['.pnp.cjs', '.pnp.js', '.pnp.loader.mjs'] as const;
  * Looked for beside the app's manifest and in every directory above it, since Yarn writes
  * one for a whole workspace. It says what the app was installed *with*, which is why it is
  * read only to explain a runtime that was not found: an app that has both a `.pnp.cjs` and
- * a `node_modules` that holds the runtime builds as it always did.
+ * a `node_modules` that holds the runtime builds as it always did. And it is **not** taken
+ * for the app's when the app says it uses another manager -- a `.pnp.cjs` left in a home
+ * directory by a stray `yarn` must not send a pnpm app's author to configure Yarn.
  *
  * @param app - The app.
  * @returns The path of the file, or `undefined` when there is none.
  */
 export function pnpFileOf(app: DiscoveredApp): string | undefined {
+  const manager = detectedManager(app);
+  if (manager !== undefined && manager !== 'yarn') {
+    return undefined;
+  }
+
   for (const dir of ancestorsOf(app)) {
     for (const file of PNP_FILES) {
       if (isFile(join(dir, file))) {

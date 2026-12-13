@@ -18,12 +18,12 @@
  * runs one itself; the peer says what the *app's* must be.
  *
  * ## What it says to do
-
-The install line is the app's package manager's (`package-manager.ts`), read off the app
-and not off whatever ran the toolchain. An app installed by Yarn Plug'n'Play has no
-`node_modules` and is refused as unsupported rather than as having no runtime (SIG-1120).
-
-## What it cannot judge, it does not refuse
+ *
+ * The install line is the app's package manager's (`package-manager.ts`), read off the app
+ * and not off whatever ran the toolchain. An app installed by Yarn Plug'n'Play has no
+ * `node_modules` and is refused as unsupported rather than as having no runtime (SIG-1120).
+ *
+ * ## What it cannot judge, it does not refuse
  *
  * A range `isRange()` does not read is no range, and the check says nothing -- nor does
  * an empty one, which says nothing either. That is

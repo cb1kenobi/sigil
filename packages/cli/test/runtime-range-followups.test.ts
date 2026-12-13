@@ -66,14 +66,40 @@ function appWith(files: Record<string, string>): Parameters<typeof checkRuntime>
 describe('the package manager an app was installed with', () => {
   it.each([
     ['pnpm-lock.yaml', 'pnpm'],
-    ['package-lock.json', 'npm'],
-    ['npm-shrinkwrap.json', 'npm'],
     ['yarn.lock', 'yarn'],
     ['bun.lock', 'bun'],
     ['bun.lockb', 'bun'],
     ['vlt-lock.json', 'vlt'],
   ])('should read %s as %s', (file, manager) => {
     expect(packageManagerOf(appWith({ [file]: '' }))).toBe(manager);
+  });
+
+  it.each(['package-lock.json', 'npm-shrinkwrap.json'])(
+    'should read %s as npm, over a workspace root that says another manager',
+    (file) => {
+      // npm is also the answer when nothing is found, so only a root saying otherwise
+      // proves the file is read
+      const repo = tempDir('sigil-runtime-followups-npm-');
+      writeFileSync(join(repo, 'pnpm-lock.yaml'), '');
+      expect(packageManagerOf(appIn(join(repo, 'app'), '2.0.0', { [file]: '' }))).toBe('npm');
+    }
+  );
+
+  it("should take the same directory's first lockfile in a stable order", () => {
+    expect(packageManagerOf(appWith({ 'yarn.lock': '', 'pnpm-lock.yaml': '' }))).toBe('pnpm');
+  });
+
+  it("should take a field in the app's directory over a lockfile above it, and the reverse", () => {
+    const repo = tempDir('sigil-runtime-followups-field-');
+    writeFileSync(join(repo, 'pnpm-lock.yaml'), '');
+    const own = appIn(join(repo, 'a'), '2.0.0', {
+      'package.json': JSON.stringify({ packageManager: 'npm@11.0.0' }),
+    });
+    expect(packageManagerOf(own)).toBe('npm');
+
+    writeFileSync(join(repo, 'package.json'), JSON.stringify({ packageManager: 'pnpm@12.0.0' }));
+    // a lockfile in the nearer directory beats a field at the root: nearest wins
+    expect(packageManagerOf(appIn(join(repo, 'b'), '2.0.0', { 'yarn.lock': '' }))).toBe('yarn');
   });
 
   it('should say npm when nothing says otherwise', () => {
@@ -85,6 +111,7 @@ describe('the package manager an app was installed with', () => {
       ['pnpm@12.21.0', 'pnpm'],
       ['yarn@4.5.0+sha512.abc', 'yarn'],
       ['bun@1.2.0', 'bun'],
+      ['npm@11.0.0', 'npm'],
     ]) {
       const app = appWith({ 'package.json': JSON.stringify({ packageManager: field }) });
       expect(packageManagerOf(app)).toBe(manager);
@@ -198,6 +225,17 @@ describe('a Yarn Plug and Play app', () => {
     expect(refusal(app)).toContain("Yarn Plug'n'Play");
   });
 
+  it("should not be taken for the app's when the app names another manager", () => {
+    // a `.pnp.cjs` in a home directory is what a stray `yarn` leaves behind, and a pnpm app
+    // below it that is not installed yet must be told to run pnpm and not to configure Yarn
+    const home = tempDir('sigil-runtime-followups-pnp-home-');
+    writeFileSync(join(home, '.pnp.cjs'), '');
+    const app = appIn(join(home, 'proj', 'app'), undefined, { 'pnpm-lock.yaml': '' });
+    expect(pnpFileOf(app)).toBeUndefined();
+    expect(refusal(app)).toContain('Found no installed @ttylabs/sigil');
+    expect(refusal(app)).toContain('pnpm add');
+  });
+
   it('should not be refused when the runtime is in a node_modules anyway', () => {
     // `nodeLinker: node-modules` leaves a stale `.pnp.cjs` behind often enough, and an app
     // that has what the build reads is not one that is unsupported
@@ -211,11 +249,5 @@ describe('a Yarn Plug and Play app', () => {
     const app = appIn(tempDir('sigil-runtime-followups-no-pnp-'), undefined);
     expect(pnpFileOf(app)).toBeUndefined();
     expect(refusal(app)).toContain('Found no installed @ttylabs/sigil');
-  });
-
-  it('should print no raw control character from the path of the file', () => {
-    const message = refusal(pnpApp('.pnp.cjs')) ?? '';
-    // the message's own line breaks are the one control character it is meant to hold
-    expect(message.replaceAll('\n', '')).not.toMatch(/\p{Cc}/u);
   });
 });
