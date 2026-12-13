@@ -4498,15 +4498,39 @@ other is refused with numbers.
   one at a time, as errors in code the author never wrote.
 
   **It keeps its own exact dependency on the runtime as well, and what that buys depends on
-  the package manager.** The toolchain runs a runtime of its own -- every command is written
-  in sigil -- while the peer says what the _app's_ must be, so the two declarations answer
-  different questions. It is the one published package that has both. Review measured
-  that pnpm (12.23, with `file:` specs, so not a registry install) hands a package that lists a
-  name as both a dependency and a peer the **app's** copy, so under pnpm the toolchain runs
-  on the app's runtime and the exact dependency is not a second copy; an out-of-range runtime
-  can then break the toolchain at import before it prints the refusal. Left as decided and
-  recorded rather than settled: dropping the dependency is the alternative, and costs the
-  toolchain a copy of its own under managers that would have given it one.
+  the package manager -- measured on both (SIG-1120).** The toolchain runs a runtime of its
+  own -- every command is written in sigil -- while the peer says what the _app's_ must be, so
+  the two declarations answer different questions. It is the one published package that has
+  both. Measured with the real packed tarballs of both packages served from a local registry
+  for the `@ttylabs` scope (npm 11.21, pnpm 12.23, node 26.14), the app on a runtime of
+  `0.0.2` and the toolchain at `0.0.1`, whose exact dependency is `0.0.1` and peer
+  `^0.0.1`:
+
+  - **npm** installs a copy of the toolchain's own, `node_modules/@ttylabs/cli/node_modules/
+    @ttylabs/sigil` at `0.0.1`, so the toolchain runs on the runtime it was written against
+    and `sigil check` prints the refusal. It says nothing at install.
+  - **pnpm** gives a package that lists a name as both a dependency and a peer the **app's**
+    copy: the virtual store holds `@ttylabs+cli@0.0.1_@ttylabs+sigil@0.0.2`, the exact
+    `0.0.1` is not installed at all, and the toolchain runs on the app's runtime. Install
+    prints `Issues with peer dependencies found` and `pnpm peers check` names it. A runtime
+    that still loads is refused as under npm; one that has dropped what the toolchain imports
+    when it starts -- measured with the `./error-handler` export removed from a copy -- fails
+    first with Node's `ERR_PACKAGE_PATH_NOT_EXPORTED`, whose path names the runtime and its
+    version, before any refusal can be printed.
+
+  **Decided: keep both declarations, and add no mechanism for that last case.** The
+  dependency is what makes the refusal print under npm, and dropping it would give npm the
+  failure pnpm has. Surviving the import would need code in front of it, and there is none to
+  put there: `dist/sigil.mjs` is the entry `sigil build` generates, it imports
+  `@ttylabs/sigil` at the top, and the bin is the file about a dozen tests and the docs
+  name. A hand-written launcher over a renamed build output, or a different first line for
+  **every** app's generated entry, is more than the failure it covers: a runtime that has
+  removed an export the toolchain loads, in a release that is not the toolchain's own, while
+  the two packages ship in lockstep. The install-time peer warning and the path in Node's own
+  error are what a pnpm user gets, and the refusal this file describes is what everyone else
+  gets. Not measured: a registry install of the published versions, because the only
+  versions on npm are the `0.0.1` placeholders (the `0.0.2` here is the `0.0.1` tarball
+  re-versioned, and the incompatible one the same with an export removed), and Yarn and Bun.
 
   **Which copy and which range are each read once, from the same place the rest of the
   build already looks.** The app's is `runtimeVersion()` in `bundled-extensions.ts` -- the
@@ -4535,6 +4559,56 @@ other is refused with numbers.
   run from a **copy of the built toolchain** whose manifest says a range -- the one path that
   reads the real chunks. The peer is held to the other packages' by `should declare the
   runtime as a peer in every package that is built against it` in `test/cli.test.ts`.
+
+  **The install line is the app's package manager's, read off the app (SIG-1120).** It said
+  `npm install` whatever the app used, which for a pnpm app writes a `package-lock.json`
+  beside the `pnpm-lock.yaml`. `packageManagerOf()` in `src/build/package-manager.ts` reads
+  directory by directory from the app's real path upward, because a workspace keeps its
+  lockfile at the root: the first directory with a `packageManager` field (which beats a
+  lockfile in the same directory) or a lockfile wins; nothing found is `npm`. The walk runs to
+  the file system root, so a stray lockfile in a home directory names the manager of an app
+  under it that has none, and `devEngines.packageManager` is not read -- the cost of one rule.
+  The vocabulary is its own and not the scaffold's `MANAGERS`, which is what `new` _offers_. The ticket asked for the function `sigil new`
+  detects with, and there is none: `new` asks which managers are **installed** and offers a
+  choice, which says nothing about an app that already exists, and `npm_config_user_agent` is
+  the manager that invoked the toolchain, which is nothing when it is run directly -- the
+  reason `new` stopped reading it. So this is the one definition of reading an app, over the
+  walk `runtimeVersion()` already makes (`ancestorsOf()`, so the runtime, the manager and the
+  Plug'n'Play file are found from the same directories). It is asked only when something is
+  refused. The verb is the manager's own: `npm install` and `vlt install`, `add` for the rest.
+  What is **not** fixed: the quoting is `word()`'s, which is for bash, zsh and PowerShell by
+  design, and `cmd.exe` reads a caret as its escape character -- a Windows `cmd` user pastes
+  `^^` and not `^`. Left, since the same caret is what every package manager's documentation
+  prints.
+
+  **Yarn Plug'n'Play is not supported, and is refused as that (SIG-1120, Chris, 2026-12-12).**
+  An app with no `node_modules` was refused as having **no runtime installed**, which told
+  its author to install what Yarn had installed. When the runtime is not found and a
+  `.pnp.cjs`, `.pnp.js` or `.pnp.loader.mjs` is beside the app or in a directory above it
+  (Yarn writes one per workspace), `checkRuntime()` says so plainly and names
+  `nodeLinker: node-modules` in `.yarnrc.yml`. Nobody established whether the toolchain built
+  a PnP app before, and it is not the question: the build reads the runtime out of a
+  `node_modules`, as the bundler does, and the toolchain does not try to work without one.
+  The runtime's own resolver does read PnP (`extensions/AGENTS.md`), by asking `pnpapi` when
+  the **running process** is Yarn's, which is a question about how a program is run and not
+  about how an app was installed -- so the toolchain uses the files, and shares no code with
+  it. No other Yarn-specific mechanism was added; `yarn` appears only as a name in the
+  install line, for an app that has `node_modules` and a `yarn.lock`. An app that has a
+  `.pnp.cjs` **and** the runtime in a `node_modules` builds as it did, since a stale one is
+  common after switching the linker and the refusal is for what cannot be read. A PnP file is
+  not taken for the app's when the app's own directories name another manager (a `.pnp.cjs`
+  left in a home directory by a stray `yarn`, a pnpm app below it), which would send a pnpm
+  author to configure Yarn.
+
+  **Caret on `0.0.x` is exact, and it goes away at 1.0.0 (SIG-1120, recorded only).** `^0.0.1`
+  is `>=0.0.1 <0.0.2`, so while the packages are on `0.0.x` every runtime patch release needs a
+  toolchain release that names it, and the refusal is the thing that says so. At `1.0.0` the
+  range is the usual one. Nothing here widens it: the lockstep is what the protocol above
+  needs, and a range wider than it is a promise nobody has tested.
+
+  Covered by `test/runtime-range-followups.test.ts`: each lockfile and the field, the nearest
+  directory, a workspace root, a linked app, the line for each manager, and the Plug'n'Play
+  cases -- each file name, a root above, and the stale one beside a real runtime.
 
 - **The `Not type-checked` note is for an app with TypeScript and no `tsconfig.json`, and for
   nothing else (SIG-1113).** A JavaScript app with no `tsconfig.json` is what `sigil new --lang
@@ -9557,5 +9631,8 @@ executable a test in this package writes for something to run -- a fake `bun`, a
   what a link is -- outside a fence, a code span and a comment, inline or a
   reference definition. It imports nothing and is a build and type-check input of
   this package in `turbo.json`, like `executable.ts`. `pack-list.ts` beside the new
-  test is `packList()` out of `cli.test.ts` **copied**, not moved, since another change
-  held that file; deleting the copy there in favor of the import is a follow-up.
+  test is `packList()`, and it is the one definition: it was first **copied** out of
+  `cli.test.ts`, since another change held that file, and SIG-1122 deleted the copy there
+  in favor of the import. The file has to be its own, because `cli.test.ts` runs its
+  suites on import. `markdown-reader.ts` is in `cli.test.ts`'s `reads` table with the
+  other files outside the package that the build's `tsc` compiles.

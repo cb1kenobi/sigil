@@ -28,15 +28,15 @@ const vt = {
 } as unknown as Emulator;
 // writes as fast as the pipe takes it and no faster, so it costs the machine nothing when
 // nobody reads
-const chatter = `const b = 'x'.repeat(4096); const go = () => { while (process.stdout.write(b)); }; process.stdout.on('drain', go); go();`;
+// the grandchild says on stderr, a pipe to its parent alone, that it has written, and the parent
+// exits on that, so the exit never races the grandchild's start (SIG-1144)
+const chatter = `const b = 'x'.repeat(4096); const go = () => { while (process.stdout.write(b)); }; process.stdout.on('drain', go); process.stdout.write(b); process.stderr.write('r'); go();`;
+const parent = `const c = require('node:child_process').spawn(${JSON.stringify(execPath)}, ['-e', ${JSON.stringify(chatter)}], { stdio: ['inherit', 'inherit', 'pipe'] }); c.stderr.once('data', () => process.exit(0));`;
 const baseline = ['exit', 'SIGINT', 'SIGTERM', 'SIGHUP'].reduce(
   (n, e) => n + process.listenerCount(e),
   0
 );
-const child = spawnInEmulator(vt, execPath, [
-  '-e',
-  `require('node:child_process').spawn(${JSON.stringify(execPath)}, ['-e', ${JSON.stringify(chatter)}], { stdio: 'inherit' }).unref()`,
-]);
+const child = spawnInEmulator(vt, execPath, ['-e', parent]);
 // `close` may come as soon as the pipes are given up, so it is listened for from the start
 let closedAt: (closed: boolean) => void = () => {};
 const closed = new Promise<boolean>((resolve) => {
