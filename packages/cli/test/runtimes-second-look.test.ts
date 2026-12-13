@@ -97,7 +97,9 @@ function land(path: string, content: string): void {
 type Told = [string | undefined, boolean | 'replaced' | undefined];
 
 /** Seeds a verified entry, tampers with it, and has another build replace it with `replacement`. */
-async function replaced(replacement: string): Promise<(told: Told[]) => Promise<string>> {
+async function replaced(
+  replacement: string
+): Promise<{ again: (told: Told[]) => Promise<string>; landed: () => number }> {
   origin('REAL');
 
   const path = await resolve('node', VERSION, TARGET);
@@ -112,10 +114,13 @@ async function replaced(replacement: string): Promise<(told: Told[]) => Promise<
     }
   };
 
-  return (told) =>
-    resolve('node', VERSION, TARGET, (_, why, left) => {
-      told.push([why, left]);
-    });
+  return {
+    again: (told) =>
+      resolve('node', VERSION, TARGET, (_, why, left) => {
+        told.push([why, left]);
+      }),
+    landed: () => landed,
+  };
 }
 
 describe('a second look whose removal is refused (SIG-1187)', () => {
@@ -132,13 +137,15 @@ describe('a second look whose removal is refused (SIG-1187)', () => {
   });
 
   it('should say the entry could not be removed, not that another build changed it', async () => {
-    const again = await replaced('NOT-THE-VERIFIED-BYTES');
+    const { again, landed } = await replaced('NOT-THE-VERIFIED-BYTES');
     const told: Told[] = [];
 
     unremovable.removing = (path) => path === join(box, 'cache', 'sigil/runtimes/node', VERSION);
 
     const used = await again(told);
 
+    // the other build landed, so the entry that was refused is the second look's and not the first's
+    expect(landed()).toBeGreaterThan(0);
     expect(told).toEqual([['no longer matches its verification record', true]]);
     expect(fetchNote('node', VERSION, told[0]?.[0], undefined, told[0]?.[1])).toMatch(
       /could not be removed, so it was not used/
@@ -148,7 +155,7 @@ describe('a second look whose removal is refused (SIG-1187)', () => {
   });
 
   it('should still say the first look answered, when the second look removed the entry', async () => {
-    const again = await replaced('NOT-THE-VERIFIED-BYTES');
+    const { again, landed } = await replaced('NOT-THE-VERIFIED-BYTES');
     const told: Told[] = [];
 
     const used = await again(told);
