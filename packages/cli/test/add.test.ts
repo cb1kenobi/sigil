@@ -521,6 +521,21 @@ describe('the command, end to end', () => {
     expect(existsSync(join(root, 'components', 'spinner.ts'))).toBe(true);
   });
 
+  it('should name --yes when nobody is there to answer the question', () => {
+    // SIG-1113. The prompt's own refusal named the question and not the flag that
+    // answers it, so a script that hit it had to read the help to learn there was one.
+    // spawnSync gives the child a pipe for stdin, which is not a terminal
+    const result = run('add', 'spinner');
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('--yes is required where there is nobody to ask');
+    expect(result.stderr).toContain('Pass --yes to write them');
+    expect(result.stderr).not.toContain('Cannot prompt');
+    // the plan is still on screen, since it is what --yes would write, and nothing was
+    expect(result.stdout).toContain('spinner');
+    expect(existsSync(join(root, 'components', 'spinner.ts'))).toBe(false);
+  });
+
   it('should say where it decided to put things', () => {
     // a guess nobody can see is the kind that costs an afternoon, and this one
     // writes files

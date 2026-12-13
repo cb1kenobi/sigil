@@ -430,6 +430,29 @@ is never loaded beside it and a sentence the host's catalog lacks stays in Engli
 and `sigil check` warn when a schema that declares `locales` has a `shared` form, and when
 `shared` names a file the build does not write or has no peer range.
 
+### An extension that uses an opt-in package
+
+An extension that imports `@ttylabs/mcp`, `@ttylabs/config-xml`, `@ttylabs/config-yaml`,
+`@ttylabs/pty` or `@ttylabs/screenshot` lists `@ttylabs/sigil` in its own `dependencies` as
+well as the package. Each of those takes the runtime as a peer, and `extensions install` does
+not install peers: it installs an extension's `dependencies` with npm's `--legacy-peer-deps`, pnpm's
+`auto-install-peers` off and bun's `--omit=peer`, so that a peer on the runtime never becomes a
+second copy beside the extension. An extension that names only the opt-in package gets the
+package and no runtime for it to import, and fails when the extension is loaded with `ERR_MODULE_NOT_FOUND`.
+
+```json title="package.json, the relevant part"
+{
+  "dependencies": {
+    "@ttylabs/mcp": "0.0.1",
+    "@ttylabs/sigil": "0.0.1"
+  }
+}
+```
+
+A built extension carries what it imports inside it, as above, so this is for one that is
+not built, or one built with a package left external (`sigil.json`'s `external`, or the
+`--external` that `sigil build` suggests for `@ttylabs/pty`).
+
 ### The description
 
 A host lists an extension by the manifest's `description` without importing the module,

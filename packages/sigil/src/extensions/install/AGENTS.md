@@ -1233,6 +1233,31 @@ scripts it will not run are something a caller has to be told; they arrive as
   would meet the same stall with a third of the room. Checked by a hook that outlives a small
   `hookTimeout` inside a `describe` given 5 s: it times out at the hook's limit either way.
 
+#### The installer does not add `@ttylabs/sigil` for an extension that uses an opt-in package (SIG-1116)
+
+- **An extension that depends on `@ttylabs/mcp`, `config-xml`, `config-yaml`, `pty` or
+  `screenshot` lists `@ttylabs/sigil` in its own `dependencies`, and the installer is not
+  changed to do it for the author.** Each of those takes the runtime as a peer (SIG-1104),
+  and the flags above leave peers out on purpose, so an extension that names only the
+  opt-in package installs it with no runtime beside it and fails on first use with
+  `ERR_MODULE_NOT_FOUND`. That failure is loud and names the missing module, and the fix is
+  one `dependencies` line at the version the extension was written against. It is documented
+  where the author reads it, under "An extension that uses an opt-in package" in
+  `docs/extensions.md` (an excerpt there, so the replay writes and runs nothing of it), and in `packages/mcp/AGENTS.md`.
+- **Refused: adding the runtime when a dependency's peer on it is missing.** The installer
+  would walk the installed manifests, choose a version from a peer range (one version at
+  `0.0.x`, any 1.x after, and two packages can want different ranges), and install it
+  without turning peer installation back on. Getting the condition wrong puts a second
+  `@ttylabs/sigil` in `node_modules` beside an extension that peers on it for the shared
+  form, which is what the flags were measured to prevent, and the installer would own that
+  heuristic for good. Turning the flags off instead nests a runtime beside every extension
+  that peers on one. The installer's contract stays that a peer is the provider's to
+  install and this installer is not that provider.
+- **Not taken either: a warning after the install** when a dependency's peer on the runtime
+  is not on disk. It changes nothing about what loads, and the error it would repeat is not
+  opaque. It is the one to add if the raw `ERR_MODULE_NOT_FOUND` proves too unclear in
+  practice.
+
 ### The download kernel, shared with `sigil package`
 
 `download.ts` is what `packages/cli/src/build/runtimes.ts` and the installer both
@@ -2084,6 +2109,80 @@ asserted by reading the record and the mount's directory back.
     finished package into its mount is a `CLIError` naming the mount, where an unwritable mount used
     to fail as Node's own `EACCES ... rename '.partial-...'`. `git.test.ts` holds the git half with
     an `ssh` that prints its working directory.
+  - **A scratch directory that will not go never fails the operation, and is left for the sweep**
+    (SIG-1124). `removeScratch()` in `remove-scratch.ts` is the one removal of a `makeScratch()` directory,
+    for `fetchedGit()`, `fromTarball()` and `archiveVersion()`, each of which removed it in a
+    `finally` and so lost whatever its `try` was throwing to the removal's own error. On Windows
+    CI that was `EBUSY: resource busy or locked, rmdir '...\.partial-...\repo'` where an oversized
+    repository's refusal belonged, after `rmSync`'s five retries -- the child is gone by the time
+    node's callback fires, so the handle is the system's to release late (a scanner), and a longer
+    retry would only have made it rarer. **A removal that fails is swallowed, whether or not an
+    error is in flight**: the directory is a `.partial-*` one, which `sweepPartials()` already
+    removes once it is an hour old at the start of any install that unpacks something, so there is
+    no second sweep and no longer retry (`fromTarball()`'s removal gained the five retries; it had
+    none). **This reverses the ticket's own rule** that a removal
+    failure on success is still reported (without the path). The first version did that and the
+    review's evidence went against it: a successful git install would then fail with a tidier
+    `EBUSY` over a directory that is reclaimed anyway, which moves the Windows flake from the
+    refusal to the success, and fails a working install over a temporary. Nothing in the installer
+    has a debug logger in scope, so nothing is logged, and none was added. The sibling shapes were
+    checked: `sweepMount()`, `sweepPartials()` and the uninstall's removal of its mount already
+    catch and say nothing, and the removal of a version directory after a record that could not be
+    written was the same defect inside a `catch` -- it is now a swallowed removal, swept by the next
+    install under the name, as the comment above it already said. One more has the shape and was
+    left for SIG-1125, which settled it below: `withDependenciesOnly()` in `dependencies.ts`. `scratch-removal.test.ts` replaces `node:fs`'s `rmSync` with one that
+    refuses `.partial-*`, since nothing else makes a removal fail the same way on every platform;
+    it holds the git, tarball, dry-run and record cases for the error kept and, all but the record,
+    for the success kept, and a control that a fetch with nothing refusing asks for the removal
+    -- and, off Windows only, that it leaves nothing, since on Windows the directory can still
+    answer `EBUSY` after every retry, which is the leftover this rule excuses. That control is why
+    `git.test.ts`'s `left()` leaves `.partial-*` out: Windows would fail its
+    "nothing left" assertions on the very leftover this rule excuses. The record case is skipped
+    on Windows, its forced failure being a rename onto a directory. It could not be run on Windows by its author: that the real `EBUSY` is what
+    Windows answers is the ticket's evidence, not this suite's.
+  - **The same defect in four other `finally` blocks, and what a failure means at each one
+    (SIG-1125).** The rule is SIG-1124's -- a cleanup that fails never replaces the error in flight --
+    and what it means with **no** error is decided by what the leftover costs, which differs:
+    - `withDependenciesOnly()` (`dependencies.ts`) **fails the install**. Its `finally` put
+      `package.json` back and took away the `bunfig.toml` the second run was given, and the staging
+      directory is what `moveInto()` then makes the extension: a manifest left with no `scripts` is
+      a different package from the one published, and a `bunfig.toml` with `ignoreScripts = false`
+      in it turns scripts on for every later install in that directory. Nothing sweeps either, so
+      `removeScratch()`'s rule does not fit. With an error in flight the directory is discarded whole
+      by `install()`'s own `finally`, so the put-back is still attempted and its failure is dropped:
+      the manager's error is what the user is told. Every step is tried whatever the one before it
+      did (a manifest that would not go back does not leave the `bunfig.toml`), the first failure
+      is the one reported, and the removal gained `removeScratch()`'s five retries. The
+      message names the code and no path (`could not be put back as it was shipped ... (EBUSY), so
+      nothing was installed`), and the write of the manifest has no retry, because `writeFileSync()`
+      has none to give and a retry loop around it would be a mechanism of its own.
+    - `runtimes.ts` (`@ttylabs/cli`), the `<version>.partial-*` download directory, **never fails
+      and is left for `sweep()`**, which removes it once it is an hour old at the top of the next
+      download into that cache: the same rule as a `.partial-*` of `makeScratch()`, for the same
+      reason. A runtime that was verified and cached is not thrown away over its scratch directory.
+    - `compile.ts` (`@ttylabs/cli`), `scratch()` and `compileWithNode()`'s `sigil-sea-*`
+      directory, **never fail and have no sweep**: they are under the operating system's temporary
+      directory (`sigil-compile-*` and `sigil-sea-*`), which is its to reclaim and not ours to
+      guarantee, and the result is a binary that works. What is left is whatever the compile put
+      there, which is the SEA config and a build's working files, and it stays until the operating
+      system clears its temporary directory. Inventing a sweep for a directory
+      the toolchain does not own was refused.
+    - **One definition.** `removeScratch()` is the body all of them need -- `rmSync()` with the
+      retries, swallowed -- so it is not copied into `packages/cli`: it moved out of `store.ts`
+      into `remove-scratch.ts`, which imports `node:fs` and nothing else, and is exported from
+      `@ttylabs/sigil/extensions/install` beside `digestOf()` and `timedFetch()`, which
+      `runtimes.ts` already imports from there for the same reason (the one definition of the
+      download). A file of its own rather than a re-export of `store.ts`, because the entry that
+      mounts extensions pays for every module its static graph reaches and `store.ts` is
+      seventeen kilobytes of the installer. A directory with no sweep that the toolchain **does**
+      own and that matters should not use it, and there is none today.
+    - Tests: `dependencies-restore.test.ts` replaces `node:fs`'s `writeFileSync` and `rmSync` for
+      the manifest and the `bunfig.toml`; `runtimes-integrity.test.ts` and
+      `compile-cleanup.test.ts` in `packages/cli` replace `rmSync` for the scratch directories, and
+      the mock reaches `removeScratch()` through the built package (it is inlined). Each site has an
+      error-kept case, a success case and a control that nothing refusing leaves nothing; with the
+      plain `finally` put back each site's error-kept and success cases fail. Not run on Windows by
+      its author: that the real answer is `EBUSY` is SIG-1124's evidence.
   - **The URL decision, and the wording it moved.** Keeping the skip was the other answer, and
     it was refused: a URL record is the one kind a dry run could say nothing about, and an
     answer that costs one download -- which the upgrade it predicts makes anyway -- is better

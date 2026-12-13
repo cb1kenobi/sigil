@@ -271,8 +271,9 @@ describe('schema', () => {
           build: {
             options: { '--target [name]': { choices: ['esm'] } },
             hooks: {
-              init: ({ options }) => {
-                options.get('target')?.choices?.push('cjs');
+              init: ({ options }: CommandHookData) => {
+                // `choices` is read-only in the type; a hook written in JavaScript pushes anyway
+                (options.get('target')?.choices as unknown[] | undefined)?.push('cjs');
               },
             },
           },

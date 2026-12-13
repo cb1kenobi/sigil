@@ -34,6 +34,7 @@
  */
 
 import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
+import { removeScratch } from '@ttylabs/sigil/extensions/install';
 import { whichSync } from '@ttylabs/sigil/which';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -653,7 +654,9 @@ function scratch<T>(work: (here: string) => T): T {
   try {
     return work(here);
   } finally {
-    rmSync(here, { force: true, recursive: true });
+    // never over what `work` threw, nor over what it made (SIG-1125): a working binary is the
+    // result, and what is in `here` is the operating system's temporary directory's to reclaim
+    removeScratch(here);
   }
 }
 
@@ -870,7 +873,8 @@ export function compileWithNode(options: CompileOptions): CompileResult {
 
     return written(out, () => compileSea(node, config, options));
   } finally {
-    rmSync(dir, { force: true, recursive: true });
+    // for the reason `scratch()` gives: the build is the result, and `dir` is the OS's to reclaim
+    removeScratch(dir);
   }
 }
 

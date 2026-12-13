@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vitest';
  */
 
 const scripts = resolve(import.meta.dirname, '../../scripts');
-const OPTIONS = { count: { min: 1 }, name: { string: true }, zero: { min: 0 } };
+const OPTIONS = { count: { min: 1 }, name: { string: true }, zero: { min: 0 } } as const;
 
 const read = (...argv: string[]) => readArguments(argv, OPTIONS);
 

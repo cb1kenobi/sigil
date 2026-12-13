@@ -23,6 +23,9 @@ export { escapeControls } from './util/escape-controls.js';
 // line and the guide's -- which the toolchain and the tests ask rather than each
 // carrying a pattern of its own (SIG-913)
 export { type DiagnosticParts, splitDiagnostic } from './util/diagnostic.js';
+// and the refusal of a parse another copy of sigil built, which a prompt asks before it
+// reads one and which an ejected prompt imports from here (SIG-1116)
+export { assertOwnParse } from './util/foreign-internal.js';
 // and the errors a failure is reported with on purpose: the base class every one
 // extends, and the subclass for what the user typed, which a custom handler or a
 // `beforeError` hook asks `instanceof` of

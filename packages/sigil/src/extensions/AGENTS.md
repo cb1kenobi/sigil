@@ -324,6 +324,18 @@ never crosses over. What does is the process: one terminal, one `--quiet`, one
   lacks it too, and is what the registries are _for_. Asked in `CommandRegistry`'s
   `add()` and `replace()`, `OptionRegistry.add()` and `ArgumentList.push()` (SIG-1106,
   which gave an argument a door of its own to ask at).
+  **A parse is refused the same way, by the two readers that walk one (SIG-1116).**
+  A prompt that names an `option` and the command catalog read `cmd[Internal]` off the
+  state they are handed, and a state another copy built (a host's, handed to an
+  extension's prompt; mcp's nested `main()` on an app whose runtime is not its own)
+  carries that copy's key. `assertOwnParse()` in `util/foreign-internal.ts`, asked
+  of the first context before either reads, throws `SIGIL_FOREIGN_INTERNAL` -- the
+  code's meaning, an object another copy built reached this one, already covers it --
+  and does not read the other key: its fields are not a contract between versions.
+  The one helper is published from `@ttylabs/sigil/error-handler` because the prompt
+  is an ejectable component and may only import what the package exports.
+  `Internal` stays per copy, and nothing is shared through `Symbol.for`. See
+  `packages/mcp/AGENTS.md` for the reproduction.
 - **The extension's strings are translated by the extension's own catalog**, which
   its copy of the runtime reads and the host's does not -- see "An extension's own
   strings are translated by its own catalog" below. This used to be "English in v1".
@@ -1165,3 +1177,22 @@ of it left as an import, and a host that can supply a compatible runtime bundles
   more), the runtime from `external` (the form still holds a runtime, four cases), the second
   pass from the command, `satisfies()` for `true` (both fallback cases), the `isInside()` of the
   package (the outside file) and the `wantsExtension()` half of `wantsShared()`.
+
+- **The warning for a missing peer range names npm, and does not move the range (SIG-1113).**
+  `sigil new` writes `@ttylabs/sigil` in `dependencies` (exact) and in `peerDependencies`
+  (`^<version>`), and an ordinary `npm install @ttylabs/sigil@<x>` prints `Removing
+  peerDependencies.@ttylabs/sigil in favor of dependencies.@ttylabs/sigil` and deletes the
+  range -- reproduced with a scratch cache, against `{"dependencies":{"@ttylabs/sigil":"0.0.1"},
+  "peerDependencies":{"@ttylabs/sigil":"^0.0.1"}}`, npm 11.21.3. From then on every `sigil build`
+  and `sigil check` warned that `sigil.shared` is `declared without a range`, and nothing said why
+  it was missing. The warning now says, when `@ttylabs/sigil` is in `dependencies` and there is
+  **no** `peerDependencies` entry for it: that this is what the upgrade leaves, quoting npm's line,
+  and the exact line to put back, `^` of the version installed for the app (`runtimeVersion()`,
+  the one definition of which copy), or `^<version>` where none can be read. A range that is
+  present and unreadable, and a runtime that is only a `devDependency`, get the plain sentence,
+  since npm did not take either. The range is still in both places on purpose and the scaffold
+  still writes both: where a peer range lives for an app that also depends on the runtime is the
+  decision above, and a warning is the cheapest thing that makes its cost legible. The scaffold's
+  README and the agent block (`docs/agents.md`) say the same in a sentence. `when npm took the
+  peer range` in `packages/cli/test/extension-shared.test.ts`; sabotaged by making the helper
+  return nothing, which fails the first case.

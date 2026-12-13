@@ -208,7 +208,8 @@ const DEPENDENCY_NAME = /^(?:@[^/\\]+\/)?[^/\\.][^/\\]*$/;
  * @returns Warnings for the caller to show, which is empty when there is nothing to say.
  * @throws A `CLIError` for a dependency whose name is not one, when no package
  *   manager is on `PATH`, when the only one is Yarn 2 or later, when one fails (with
- *   what it printed), and when a dependency came out as a link to somewhere outside the package.
+ *   what it printed), when a dependency came out as a link to somewhere outside the package, and
+ *   when the package could not be put back as it was shipped after its scripts ran (SIG-1125).
  */
 export async function installDependencies(
   dir: string,
@@ -475,6 +476,12 @@ function verify(dir: string, names: readonly string[], manager: string): void {
  * directory runs the root package's own too, and those of its workspaces. `trusted` is bun's spelling of the opt-in: it
  * runs a dependency's scripts only if the root manifest names it. `files` are the names of
  * what `run()` is given to write beside it, which are taken away again.
+ *
+ * A failure to put them back is the install's when `fn` succeeded, and is dropped when `fn` threw,
+ * so that the manager's own error is what is reported (SIG-1125).
+ *
+ * @throws A `CLIError` when `fn` succeeded and the manifest or a file it was given could not be put
+ *   back; otherwise whatever `fn` threw.
  */
 async function withDependenciesOnly(
   dir: string,
@@ -513,15 +520,59 @@ async function withDependenciesOnly(
 
   writeFileSync(at, JSON.stringify(edited));
 
+  /**
+   * Puts the manifest back and takes away what the second install was given besides, which is
+   * not part of the package. Every step is tried whatever the one before it did, and the first
+   * failure is thrown.
+   */
+  const putBack = (): void => {
+    const failures: unknown[] = [];
+
+    try {
+      writeFileSync(at, original);
+    } catch (error) {
+      failures.push(error);
+    }
+
+    for (const file of files) {
+      try {
+        rmSync(join(dir, file), { force: true, maxRetries: 5, retryDelay: 100 });
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+
+    if (failures.length > 0) {
+      throw failures[0];
+    }
+  };
+
   try {
     await fn();
-  } finally {
-    writeFileSync(at, original);
-
-    // what the second install was given besides, which is not part of the package
-    for (const file of files) {
-      rmSync(join(dir, file), { force: true });
+  } catch (error) {
+    // the install's own failure is what the caller is told (SIG-1125), and the directory is
+    // discarded whole with it, so what could not be put back goes with it
+    try {
+      putBack();
+    } catch {
+      // never over `error`
     }
+
+    throw error;
+  }
+
+  // nothing failed, so the directory is what becomes the extension, and one that is not
+  // what the publisher shipped -- no `scripts`, or a `bunfig.toml` that turns them on -- is
+  // reported rather than installed
+  try {
+    putBack();
+  } catch (error) {
+    const { code } = error as { code?: unknown };
+
+    throw new CLIError(
+      `The package could not be put back as it was shipped after its dependencies' install scripts ran (${typeof code === 'string' ? escapeControls(code) : 'an error'}), so nothing was installed.`,
+      { cause: error }
+    );
   }
 }
 
