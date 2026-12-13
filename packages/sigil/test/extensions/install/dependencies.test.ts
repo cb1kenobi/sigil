@@ -290,14 +290,17 @@ function bunIn(
  *
  * **Measured on the hosted Windows runners (SIG-1127)**, in two CI runs of this test over node 22,
  * 24 and 26 (PR 1083, runs 49091060156 and 49092930517), by logging how long each read took with
- * the whole suite running beside it: eighteen real reads. The first read of a job, which is also
- * PowerShell's first start, took 1.2 to 3.1 s (median 1.7 s); every later read took 0.45 to 0.64 s.
- * An empty PowerShell (`-Command 1`) took 2.0 to 3.8 s the first time and 0.23 to 0.35 s after, so
- * the first read is a cold start and the query itself is 0.2 to 0.3 s: the listing is not slow
- * for what it asks, and a cheaper one would save a few hundred ms of the warm ones. `ps` on macOS
- * answered in 154 ms at the median and 221 ms at the worst of 120 reads at a load of 4.5.
+ * the whole suite running beside it: eighteen real reads. The first read of a job took 1.2 to
+ * 3.1 s (median 1.8 s) and every later read 0.45 to 0.64 s. An empty PowerShell (`-Command 1`),
+ * started three times just before that first read, took 2.0 to 3.8 s the first time and 0.23 to
+ * 0.35 s after. So the first read was slow although PowerShell had been started, which is a cold
+ * query, and a warm one is 0.2 to 0.3 s over a warm start. **Not measured:** the first read
+ * with nothing started before it, which pays the cold start and the cold query together and is
+ * up to about 7 s if the two add (3.8 s and 3.1 s). `ps` on macOS answered in 154 ms at the
+ * median and 221 ms at the worst of 120 reads at a load of 4.5.
  *
- * 20 s is about six times the slowest read seen (3.1 s) and thirty times a warm one. It is also
+ * 20 s is about three times that sum, six times the slowest read seen (3.1 s) and thirty times a
+ * warm one. It is also
  * what keeps this consistent with `BUDGET`: the install is refused unless `INSTALL_WINDOWS` and
  * `INSTALL_SLACK` are left after the first read, and a deadline of `BUDGET` less those (35 s)
  * is the most that cannot refuse it, so a first read that ends by its own deadline never makes

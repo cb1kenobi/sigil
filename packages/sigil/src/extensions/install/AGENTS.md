@@ -925,10 +925,14 @@ scripts it will not run are something a caller has to be told; they arrive as
     - **A listing's deadline is 20 s, from a measurement of the hosted Windows runners (SIG-1127).**
       SIG-1126's 40 s was taken from one slow test and not from a read, and nothing had timed
       one on Windows. A temporary diagnostic (a `console.log` of each read's duration, and of an
-      empty `powershell -Command 1` beside it, removed before the PR was marked ready) ran in two CI runs of
+      empty `powershell -Command 1` beside it, removed in `4eceedde7`, before this was written up) ran in two CI runs of
       PR 1083, **49091060156 (3a171d819) and 49092930517 (042273c1d)**, on node 22.23.5, 24.23.0
       and 26.15.0 on `windows-latest`, with the whole suite running beside it: eighteen real
-      reads, three per job (the first read, the tree read, the check that the tree is gone).
+      reads, three per job: the real-bun case's first read and its tree read, and the one in
+      `should read this process out of the real table`. The check that the tree is gone read
+      nothing, as the SIG-1128 entry says it does not when every process is gone already.
+      The three empty PowerShells ran just before the case's first read, so that read was
+      the first to ask for the table and not the first PowerShell started.
       Read from the job logs with `gh api --allow-escape-sequences repos/cb1kenobi/sigil/actions/jobs/<id>/logs`.
 
       | read (ms)                     | node 22    | node 24    | node 26    |
@@ -941,22 +945,29 @@ scripts it will not run are something a caller has to be told; they arrive as
       | empty PowerShell, 2nd and 3rd | 248 to 277 | 227 to 240 | 303 to 348 |
 
       The first read of a job took 1.2 to 3.1 s (median 1.8 s) and every later one 0.45 to 0.64 s.
-      An empty PowerShell took 2.0 to 3.8 s the first time and 0.23 to 0.35 s after, so **the
-      first read is PowerShell's cold start and the query itself (`Get-CimInstance`) is 0.2 to
-      0.3 s**. The ticket asked whether the listing is the slow part and so whether a cheaper one
-      is worth having: it is not. What is slow is starting PowerShell once, a cheaper listing
-      (`tasklist` has no parent; `wmic` is gone from current Windows) would have to start a program
-      too, and the warm read already costs about half a second. No change was made to the
-      listing. The slowest of the eighteen was 3.1 s, which is not the 45.7 s of SIG-1123: that
-      run's time was not a listing (the log cannot say what it was), which is a reason to keep
-      a deadline rather than to raise it.
+      An empty PowerShell took 2.0 to 3.8 s the first time and 0.23 to 0.35 s after, so **a
+      warm query (`Get-CimInstance`) is 0.2 to 0.3 s over a warm start, and the first read was
+      slow although PowerShell had been started: its cost is a cold first query**. What was not
+      measured is the case's own first read with nothing started before it, which pays both and
+      is up to about 7 s if they add. The ticket asked whether the listing is the slow part and
+      so whether a cheaper one is worth having: the numbers do not say so. Every read after
+      the first is half a second, a replacement would still have to start a program
+      (`tasklist` has no parent, and `wmic` is gone from current Windows, neither checked on a
+      runner here), and what a cheaper one could save is the cold first query, once. No change was
+      made to the listing; measuring the first read with nothing before it, and then a
+      cheaper listing against it, is a follow-up. The slowest of the eighteen was 3.1 s, which
+      is not the 45.7 s of SIG-1123, and the log of that run cannot say whether a listing was
+      any of it: no read here came near it, which is a reason to keep a deadline rather than
+      to raise it.
 
-      **20 s**: six times the slowest read seen and thirty times a warm one, and what must hold
+      **20 s**: about three times the 7 s that a cold first read could be, six times the slowest
+      read seen and thirty times a warm one, and what must hold
       against SIG-1128's budget: `BUDGET` is 75 s, the install is refused unless
       `INSTALL_WINDOWS` (30 s) and `INSTALL_SLACK` (10 s, the manager's `giveUp`) are left, so
-      35 s is the most a first read may have without making the install the failure, and 40 s
-      was past it (a first read of 36 s passed its deadline and then failed the install, which
-      is the failure that is named, but for the wrong step). A read is still given no more than
+      35 s, less what the budget spent before it (copying bun, the server's `listen`), is the
+      most a first read may have without making the install the failure, and 40 s was past
+      it (a first read of 36 s met its deadline and then failed the install, which is a named
+      failure but for the wrong step). A read is still given no more than
       is left (`listed()`), and what the measurement gives is a bound on a read that never ends,
       so 20 s rather than 4 s: a loaded runner is slower than two quiet CI runs, and a deadline that
       fires on a slow read fails a test that would have passed. `should leave the install its
