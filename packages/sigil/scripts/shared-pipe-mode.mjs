@@ -280,10 +280,14 @@ const onTerminal = async (dir, source) => {
             const before = number(dir, 'count');
             Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
             const after = number(dir, 'count');
+            // a first chunk is not a first write: a writer that never started (no `node`, or a
+            // throw before its first write) delivers the shell's error, and counts nothing
             verdict =
-              after === before && after > 0
-                ? `the writer stopped after ${after} writes: it is blocked in write()`
-                : `the writer was still writing (${before} then ${after} writes)`;
+              after === 0
+                ? 'the writer never wrote'
+                : after === before
+                  ? `the writer stopped after ${after} writes: it is blocked in write()`
+                  : `the writer was still writing (${before} then ${after} writes)`;
           }
         },
       },
