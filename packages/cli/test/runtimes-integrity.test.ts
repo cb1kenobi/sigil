@@ -1,6 +1,7 @@
 import { writeExecutable } from '../../sigil/test/executable.ts';
 import { tgz } from '../../sigil/test/tar.ts';
 import { tempDir } from './temp.js';
+import { CLIError } from '@ttylabs/sigil/error-handler';
 import { createHash } from 'node:crypto';
 import {
   existsSync,
@@ -8,6 +9,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
@@ -711,6 +713,71 @@ describe('verifying a runtime against its own origin', () => {
         expect(readFileSync(path, 'utf-8')).toBe('TAMPERED');
       });
 
+      // The Windows shape SIG-1129 was probed against and no test held (SIG-1132): all three in one
+      // run. The entry fails its check and its removal is refused, so it is left; the download's
+      // rename over the left executable is refused too, because it is still held open; and the
+      // rename's `catch` asks `distrust()` again and is told the same. Each of the three has a test
+      // of its own above and below, and none of them reaches the `catch` with a leftover in it.
+      it('should end with the rename, never use the leftover, and do so again on the next run (SIG-1132)', async () => {
+        const path = await seed();
+        writeFileSync(path, 'TAMPERED');
+
+        // bytes the seed did not have, so a record for them can only be one this test's download wrote
+        const record = join(cached('node'), 'sigil-verified.json');
+        const verified = (content: string): Record<string, string> => ({
+          binary: `sha256:${sha256(Buffer.from(content))}`,
+        });
+        expect(JSON.parse(readFileSync(record, 'utf-8'))).toMatchObject(verified('REAL'));
+
+        const bytes = archive('node', 'FRESH');
+        const calls = origin({ bytes, digest: sha256(bytes) });
+        unremovable.removing = entry;
+
+        // refused without touching what is there: the other build is not the one that wrote it
+        let refused = 0;
+        beforeRename = (to) => {
+          if (to === path) {
+            refused += 1;
+            throw Object.assign(new Error('EPERM: operation not permitted, rename'), {
+              code: 'EPERM',
+            });
+          }
+        };
+
+        for (const attempt of [1, 2]) {
+          const said: (boolean | undefined)[] = [];
+          const downloads = calls.length;
+          const before = refused;
+
+          const used = await resolve('node', VERSION, TARGET, (_, __, left) =>
+            said.push(left)
+          ).then(
+            (value) => value,
+            (error: Error) => error
+          );
+
+          // the rename's error, which is an error and so not a path that came back, and not the removal's
+          expect(used, `attempt ${attempt}`).toBeInstanceOf(Error);
+          expect((used as Error).message, `attempt ${attempt}`).toMatch(/EPERM/);
+          expect((used as Error).message, `attempt ${attempt}`).not.toMatch(/EBUSY|rmdir/);
+
+          // the leftover was seen as left, downloaded over, and refused in each run: at least once,
+          // since Windows retries what it refuses as busy, and a count of exactly one would not hold there
+          expect(said, `attempt ${attempt}`).toEqual([true]);
+          expect(calls.length, `attempt ${attempt}`).toBeGreaterThan(downloads);
+          expect(refused, `attempt ${attempt}`).toBeGreaterThan(before);
+
+          // the premise of the next run: the record went down first and now answers to the new
+          // bytes, while what is left beside it is still the executable that failed its check -- so
+          // the second run starts from a mismatch the first run did not, rather than repeating it
+          expect(JSON.parse(readFileSync(record, 'utf-8')), `attempt ${attempt}`).toMatchObject({
+            ...verified('FRESH'),
+            archive: `sha256:${sha256(bytes)}`,
+          });
+          expect(readFileSync(path, 'utf-8'), `attempt ${attempt}`).toBe('TAMPERED');
+        }
+      });
+
       // POSIX only, as `runtimes-target.test.ts` is: the fixture archive names the host's executable
       it.skipIf(process.platform === 'win32')(
         'should be fetched again over, and never used, for a Bun cross target (SIG-1129)',
@@ -887,6 +954,130 @@ describe('verifying a runtime against its own origin', () => {
       expect((failure as Error).message).not.toMatch(/EBUSY|rmdir/);
       // it did not pass for a runtime: it is still what the other build left
       expect(readFileSync(join(cached('node'), NAME('node')), 'utf-8')).toBe('SOMETHING ELSE');
+    });
+  });
+
+  // SIG-1133. The record goes down before the executable, so there is a moment when the entry
+  // holds the new record over whatever executable was there before -- and where that one was a
+  // leftover that failed its check, a second build looking then takes it for a tampered one and
+  // removes the entry, the new record with it. Both builds run in this process: a download is
+  // synchronous from the verified archive to its last rename, so a hook on the executable's
+  // rename is the one place a second build can be started inside the window.
+  describe('two builds at once, the second looking between the record and the executable (SIG-1133)', () => {
+    /** The cache entry, which is what `distrust()` removes. */
+    const entry = (path: string): boolean => path === cached('node');
+
+    /** A cached runtime that fails its check and cannot be removed: what SIG-1129 leaves. */
+    async function leftover(): Promise<string> {
+      const bytes = archive('node', 'REAL');
+      origin({ bytes, digest: sha256(bytes) });
+      const path = await resolve('node', VERSION, TARGET);
+      writeFileSync(path, 'TAMPERED');
+
+      return path;
+    }
+
+    it('should end with a verified runtime for both, the second having fetched again', async () => {
+      const path = await leftover();
+      const bytes = archive('node', 'REAL');
+      const calls = origin({ bytes, digest: sha256(bytes) });
+      const base = calls.length;
+      unremovable.removing = entry;
+
+      const second: Promise<string>[] = [];
+      const secondSaid: [string | undefined, boolean | undefined][] = [];
+      let started = 0;
+
+      beforeRename = (to) => {
+        if (to !== path || started > 0) {
+          return;
+        }
+
+        started += 1;
+        // the record is in; the removal that was refused for the first build is not for the second
+        unremovable.removing = () => false;
+        second.push(
+          resolve('node', VERSION, TARGET, (_, why, left) => secondSaid.push([why, left]))
+        );
+      };
+
+      const firstSaid: (boolean | undefined)[] = [];
+      const first = await resolve('node', VERSION, TARGET, (_, __, left) => firstSaid.push(left));
+
+      // the leftover was seen as left by the first, and removed by the second -- and the
+      // second said so, which is true of what it found: an executable that does not match
+      expect(firstSaid).toEqual([true]);
+      expect(secondSaid).toEqual([['no longer matches its verification record', false]]);
+
+      // the first one's rename found no directory, so it was put back and ended verified
+      expect(first).toBe(path);
+      expect(readFileSync(first, 'utf-8')).toBe('REAL');
+
+      // runnable the moment it is visible: the mode is set before the move, and the move keeps it
+      if (process.platform !== 'win32') {
+        expect(statSync(first).mode & 0o111).toBe(0o111);
+      }
+
+      const other = await second[0];
+
+      expect(other).toBe(path);
+      expect(readFileSync(other!, 'utf-8')).toBe('REAL');
+
+      // what the second one cost, which is the one thing the order costs: a download -- the
+      // digest document and the archive, for each of the two builds
+      expect(calls.length - base).toBe(4);
+
+      // and what is left is one entry that answers to its record, used with no request
+      const before = calls.length;
+      expect(readFileSync(await resolve('node', VERSION, TARGET), 'utf-8')).toBe('REAL');
+      expect(calls.length).toBe(before);
+    });
+
+    it('should end with a clear error, and nothing unverified, when the entry is removed again', async () => {
+      const path = await leftover();
+      const bytes = archive('node', 'REAL');
+      origin({ bytes, digest: sha256(bytes) });
+      unremovable.removing = entry;
+
+      // every time the executable's rename is about to run, the directory goes: another build
+      // found the executable under a record it does not match, and did what that build does
+      beforeRename = (to) => {
+        if (to === path) {
+          unremovable.removing = () => false;
+          rmSync(cached('node'), { force: true, recursive: true });
+        }
+      };
+
+      const failure = await resolve('node', VERSION, TARGET).catch((error: Error) => error);
+
+      expect(failure).toBeInstanceOf(Error);
+      expect(failure).toBeInstanceOf(CLIError);
+      expect((failure as Error).message).toMatch(/another build removed its cache entry twice/);
+      expect((failure as Error).message).not.toMatch(/ENOENT/);
+
+      // nothing came back as a runtime, and none was left to be taken for one
+      expect(existsSync(path)).toBe(false);
+    });
+
+    it('should not take a swept scratch directory for a removed entry', async () => {
+      const bytes = archive('node', 'REAL');
+      origin({ bytes, digest: sha256(bytes) });
+
+      // the scratch directory goes before the executable moves: `sweep()` of a suspended download
+      beforeRename = (to) => {
+        if (to === join(cached('node'), NAME('node'))) {
+          const partial = readdirSync(dirname(cached('node'))).find((name) =>
+            name.startsWith(`${VERSION}.partial-`)
+          );
+          rmSync(join(dirname(cached('node')), partial!), { force: true, recursive: true });
+        }
+      };
+
+      const failure = await resolve('node', VERSION, TARGET).catch((error: Error) => error);
+
+      // its own error, as the documented outcome is, and not a claim about another build
+      expect((failure as Error).message).toMatch(/ENOENT/);
+      expect((failure as Error).message).not.toMatch(/another build/);
     });
   });
 
