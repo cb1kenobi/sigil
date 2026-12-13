@@ -28,7 +28,8 @@ const state = await main({
 
 `main()` is the one entry point: it parses argv against the schema, runs the command
 that matched and resolves with the [parse state](#parse-state) when the command
-returned nothing. `parse()`, named throughout this page, is the phase of `main()`
+returned nothing. It resolves with the command's own return value when there is
+one, and with `undefined` when it handled an error. `parse()`, named throughout this page, is the phase of `main()`
 that does the parsing; it is not exported, so everything below is written against
 `main()`.
 
@@ -1622,12 +1623,13 @@ and answering with its screen would hide every other command there is.
 Parsing sets `state.help` and runs no command; it never writes anything. `main()`
 is what answers: it prints the screen `resolveHelp(state)` builds and
 resolves with the state, so a
-caller that needs to know help was what ran reads `state.help` off the return value:
+caller that needs to know help was what ran reads `state.help` off the return value
+(`state` is `undefined` when argv was refused, so ask with `?.`):
 
 ```js
 const state = await main({ argv, schema });
 
-if (state.help) {
+if (state?.help) {
   // the help screen is printed and no command ran
 }
 ```
@@ -2335,7 +2337,8 @@ valued twin instead.
 ## Parse state
 
 `main()` resolves with a `ParseState` when no command ran or the command returned
-nothing, and every hook is handed one:
+nothing, and every hook is handed one. (A parse that was refused has none to
+resolve with: `main()` rendered the error and resolves with `undefined`.)
 
 | Field         | Description                                                                                            |
 | ------------- | ------------------------------------------------------------------------------------------------------ |

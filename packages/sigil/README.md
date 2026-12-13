@@ -1070,7 +1070,7 @@ pattern in [Running one command from another](#running-one-command-from-another)
 passes `schema: state.schema`, though, so that nested call picks up the outer schema's
 `settings` through the schema itself, `errorHandler` and `allowUnknownOptions`
 included; pass a different schema to get different settings. `settings: null` is an
-error, as `schema: null` is; leave the key out. `parse({ schema, settings })` follows the same rule. Only
+error, as `schema: null` is; leave the key out. Only
 the keys in the table below land on `state.settings`.
 
 | Setting                    | Default  | Effect                                                |
@@ -1364,8 +1364,8 @@ mapping for — a `Map`, a `Set`, an `Error` — are rewritten as `null` or `{}`
 a command returning a `Map` of results would have piped `{}` and said nothing.
 Each is refused with the path. The refusal can only happen with JSON selected, so
 it leaves the way every error does then, as the serialized error
-([below](#errors-are-data-too)) on stderr with exit code 1, and it carries a
-`SIGIL_OUTPUT_LOSSY` code:
+([below](#errors-are-data-too)) on stderr with exit code 1, and its message
+starts with the `SIGIL_OUTPUT_LOSSY` code:
 
 ```sh
 $ mycli list --json; echo "exit $?"

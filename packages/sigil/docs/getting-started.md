@@ -49,10 +49,12 @@ Created my-cli in /home/you/my-cli.
   npm run dev -- --help
 ```
 
-This guide shows npm. `sigil new` picks the package manager itself, and when pnpm is
-installed it prefers it to npm even when you started it with `npx`, so on that
-machine the same lines read `pnpm run dev` and `pnpm run build`. Pass `--pm npm`
-to see exactly the output shown here.
+This guide shows npm. With `--yes`, and whenever only one is installed, `sigil new`
+chooses the package manager itself; with both pnpm and npm installed it prefers
+pnpm, even when you started it with `npx`, so the lines above read
+`pnpm run dev --help` there, and the commands below that use `npm run` are
+`pnpm run` too, without the `--` before the arguments. Pass `--pm npm` to see
+exactly the output shown here.
 
 ## What you got
 
