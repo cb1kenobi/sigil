@@ -1296,8 +1296,9 @@ These look like bugs and are not. Each is intentional and covered by tests.
   `cmd[Internal]`, which are a different shape on purpose. Assigning,
   deleting, or adding to one of those three throws rather than silently
   failing to reconfigure a built command. A hook changes a command through the
-  registries it is handed — `options.add()`, `args.push(initArg(...))`,
-  `commands.add(await initCommand(...))` — which take effect immediately. The
+  registries it is handed — `await options.add({ format: '--x [v]' })`,
+  `args.push('[entry]')`, `await commands.add({ name: 'go', run() {} })` — each of
+  which takes a declaration, and which take effect immediately. The
   Proxy `set` traps that used to stand in for this could never have worked:
   building a command or an option is async and a `set` trap is not. The same
   line is drawn on options and arguments: `choices`, `default`, `multiple`,

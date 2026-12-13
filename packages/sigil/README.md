@@ -6,6 +6,14 @@ At its heart is a multi-pass hierarchical argument parser built for CLIs that
 lean heavily on subcommands, with **zero production dependencies**. ANSI
 handling, text wrapping, display width, and XDG paths.
 
+Start an app from the scaffold, or add the runtime and the toolchain to one you have:
+
+```sh
+npx @ttylabs/cli new my-cli    # a new app, with both installed
+npm i @ttylabs/sigil           # the runtime, in an existing app
+npm i -D @ttylabs/cli          # the `sigil` toolchain: check, build, package
+```
+
 ```js
 import { main } from '@ttylabs/sigil';
 
@@ -1354,10 +1362,20 @@ function, a symbol or an `undefined` has its key dropped in an object and become
 `null` in an array, and `NaN`, both infinities and every object JSON has no
 mapping for — a `Map`, a `Set`, an `Error` — are rewritten as `null` or `{}`. So
 a command returning a `Map` of results would have piped `{}` and said nothing.
-Each is refused with the path:
+Each is refused with the path. The refusal can only happen with JSON selected, so
+it leaves the way every error does then, as the serialized error
+([below](#errors-are-data-too)) on stderr with exit code 1, and it carries a
+`SIGIL_OUTPUT_LOSSY` code:
 
-```
-Error: JSON has no mapping for Map, so it writes {} (at "rows")
+```sh
+$ mycli list --json; echo "exit $?"
+{
+  "error": {
+    "message": "[SIGIL_OUTPUT_LOSSY] JSON has no mapping for Map, so it writes {} (at \"rows\")\nSee node_modules/@ttylabs/sigil/docs/errors.md#sigil_output_lossy",
+    "name": "TypeError"
+  }
+}
+exit 1
 ```
 
 A class instance is written as its fields, a `Date` as its `toJSON`, a boxed
@@ -1918,22 +1936,21 @@ because that is the one that resolves: `mycli --mode <TAB>` takes the root's
 choices and `mycli serve --mode <TAB>` takes `serve`'s. A `hidden` default
 contributes nothing, which is `hidden` taken at its word.
 
-### It is an ordinary command, so a required option is required
+### A required option does not stand in its way
 
-`completion` is dispatched like any other command, which means an app with a
-**required** option still wants one:
+`completion` is dispatched like any other command, but it answers out of the
+schema and does no work a missing value could be missing from, so an app with a
+**required** option still prints its script without one, as `--help`, `help` and
+`--version` do:
 
 ```
-$ rq completion bash
-Error: Missing required options: --token
-$ rq --token x completion bash          # fine
+$ rq completion bash        # prints the script, with no --token
 ```
 
-`--help` and `help` win over a missing required option and this does not. That
-is a decision rather than an oversight: making it win means a field on the parse
-state and a change to what `parse()` validates for every app, which is not a
-thing to add for one command. The failure says exactly what to pass, and
-passing it works.
+Only a **missing** option or argument is let through. An option given no value, or
+one whose value its type rejects, still throws, because that failed while argv was
+being read, before there was a question to answer: `rq completion bash --token` is
+`Missing value for option --token`.
 
 ### What it does not offer
 
