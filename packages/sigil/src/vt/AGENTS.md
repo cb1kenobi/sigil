@@ -621,9 +621,8 @@ interface rather than inventing one. They are written for the surface
   direction -- the parent is the writer, and its node child leaves after the parent opened
   stdout -- blocks too, and the same parent with the child still running returns, which is
   what separates the exit from the spawn. A parent that opens stdout and then spawns an
-  inheriting child blocks with nobody exiting at all. Linux is not measured: `ResetStdio()`
-  is the same code under `__POSIX__` and the flag is the file's on both, so it is expected
-  to behave the same, and the script is how to find out. (A `stdio: 'pipe'` stream is a
+  inheriting child blocks with nobody exiting at all. Linux was measured afterwards and
+  answers the same in all six (SIG-1102, below). (A `stdio: 'pipe'` stream is a
   socketpair on POSIX, and the probe's pipe is one, so "pipe" here is the file and not a
   kind.)
 
@@ -631,7 +630,7 @@ interface rather than inventing one. They are written for the surface
   because blocking is what any program does there and the reader is what ends it. So a site
   is exposed when it is a node process whose stdout or stderr is a pipe, that makes the
   pipe blocking by spawning with `inherit` or by a node process sharing it exiting, and
-  that must then act while the pipe is full. Only the write side was examined: `inherit` clears the flag on a shared stdin pipe as well, and what that does to a reader was not. Searched over tracked files: `stdio: 'inherit'`
+  that must then act while the pipe is full. Only the write side was examined here: the read side of a shared stdin, which `inherit` also makes blocking, is SIG-1102's entry below. Searched over tracked files: `stdio: 'inherit'`
   and the array form, `.unref()` on a spawned child, `detached` (`vt/spawn.ts` and
   `dependencies.ts`, whose children have pipes), `writableNeedDrain` and `'drain'` (the
   SIG-1097 test and the `chatter` writers only), `process.stdout.write` inside `-e`
@@ -649,7 +648,8 @@ interface rather than inventing one. They are written for the surface
   - `extensions/spawn.ts` and `components/editor.ts` spawn with `inherit` and wait, so the
     parent's own pipe is blocking from the spawn on; nothing is written while the child
     runs and nothing afterwards needs a timer while it is full (the editor is on a tty,
-    which was not measured). `cli/src/commands/new.ts`, `scripts/temp-leaks.mjs` and
+    which node always writes blocking, so a spawn changes nothing: SIG-1102, below).
+    `cli/src/commands/new.ts`, `scripts/temp-leaks.mjs` and
     `packages/sigil/scripts/base-checkout.mjs` are `spawnSync` or an awaited `close` with
     the same wait.
   - The tests that spawn `['ignore', 'pipe', 'inherit']`, and
@@ -668,6 +668,66 @@ interface rather than inventing one. They are written for the surface
   and needs it to act while a pipe is full has to make that grandchild open its stdout only
   once nothing else sharing the pipe will leave or spawn with `inherit` after it, the way
   SIG-1097's does with `ppid`.
+
+  **Linux answers as macOS does, a terminal is always blocking, and a reader of a shared
+  stdin pipe can stall** (SIG-1102). The three things SIG-1099 left unmeasured, by
+  `scripts/shared-pipe-mode.mjs` (no argument is the six above, `--terminal` and `--read`
+  are the new two; see its header). None of them exposes a site in the repository, and nothing
+  is changed.
+  - **Linux.** The six trials on GitHub's `ubuntu-latest` (x64, kernel 7.0.0-1018 and 7.0.0-1020, run
+    49092803046, one job per node): node 22.23.5 (libuv 1.51.0), 24.22.3 and 26.13.1 (both
+    libuv 1.52.1) gave the same answer in each, and the same as macOS with node 26.14: the
+    writer returns `false` and its timer runs when nobody exits, when the other process
+    leaves before it opens stdout, and when the other is still running (trials 1, 2, 5), and
+    blocks when the other leaves after it opened stdout, when the other is its node child
+    that leaves, and when it spawns an inheriting child with nothing exiting (3, 4, 6).
+    Linux is the fork path of libuv's spawn and macOS the `posix_spawn` one, so the claim above
+    that both clear the flag is now measured on both. The audit's conclusion stands.
+  - **A terminal.** The same six with the writer's stdout a pty (`Bun.spawn({ terminal })`,
+    Bun 1.4.4, read by nothing while a trial runs) block in **all six**, trial 1 included,
+    on macOS and on Linux with the three nodes. A terminal needs no spawn or exit to be
+    blocking: `tty.WriteStream`'s constructor calls `setBlocking(true)` (read off
+    `require('tty').WriteStream.toString()`), which is node's own rule for a terminal, so
+    `inherit` has nothing to take away and `components/editor.ts` cannot be relying on a
+    write that does not block -- it never had one. The terminal is not a pipe's file in
+    another form, and the pipe audit's exposure rule does not apply to it.
+  - **A reader of a shared stdin.** `inherit` clears `O_NONBLOCK` on a stdin pipe, and a
+    node process that is **reading** that pipe then stalls its whole event loop when a read
+    fills libuv's buffer: with the file blocking, the next read has no `EAGAIN` to stop on and
+    waits in `read()` for another byte, which is the behaviour the measurement is consistent
+    with (it is libuv's `uv__read` reading again after a full buffer; not read off the
+    source). A reader with one timer every 20 ms, fed one 65,536 byte write a second in and one
+    more byte two seconds later: with no child, with a child spawned `stdio: 'ignore'`, and
+    with an inheriting child and **one** byte, the timer runs throughout; with an inheriting
+    child and **65,536** bytes, it stops after the read -- the bytes arrive, the timers do
+    not -- and runs again with the next byte. Measured on macOS (node 26.14) and Linux (the
+    three nodes above), over a shell pipe and over a socketpair (what a node parent hands a
+    child), the same each time. A terminal is not like that: the reader on a pty fed 65,536
+    bytes stays alive on both, and why was not looked into.
+  - **What reads a piped stdin in this repository, and spawns `inherit` afterwards.** Searched
+    over tracked files for `process.stdin`, `createInterface`, `stdin` options and every
+    `inherit`: `mcp/src/server.ts` reads a pipe with `readline` and never spawns `inherit` --
+    each tool call is a child with `stdio: ['ignore', 'pipe', 'pipe', 'ipc']`; the terminal
+    wrapper and `editor.ts` read a terminal; `cli/src/commands/new.ts` spawns after its
+    prompts and reads nothing after; `extensions/spawn.ts` ends the process with the child's exit.
+    The one site that can be put in the position is `repl()`'s line mode
+    (`components/repl.ts`), which reads a piped stdin with `readline` and then runs
+    whatever `onSubmit` does. Reproduced there with the real `repl()`: `onSubmit` spawning
+    `/bin/sleep` with `stdio: 'inherit'` on its first line, fed 65,536 bytes of lines by a shell
+    pipe, froze the timer from the read until the next byte arrived (46 ticks at 1.8 s and again at 2.6 s,
+    93 at 4.0 s, after the closing line at 3 s) where the same REPL without the spawn kept ticking.
+    That is a `repl()` whose `onSubmit` runs an extension, whose child then reads the same
+    script from the same stdin, so it is a setup that was already wrong before the stall.
+  - **Not fixed, and why.** The cost is a pause until the writer sends another byte or ends,
+    and it is a deadlock only for an interactive writer that sends a whole buffer at once and
+    waits for a reply. The one way found to take it back is `handle.setBlocking(false)` on
+    `process.stdin._handle` (not tried), which is not public API, and `inherit` is documented as handing
+    the child the terminal, so a piped stdin is outside what `extensions/spawn.ts` promises.
+    An app that has to run an inheriting child under a piped REPL gives it
+    `stdio: ['ignore', 'inherit', 'inherit']` or a pipe of its own for stdin, which leaves
+    the descriptor alone (`'ignore'` for every descriptor was measured on both platforms, and
+    this array on macOS). A test of it would be a test of libuv's read loop, which is the reason SIG-1099 chose not to have one; the probe is run by
+    hand.
 
   **Two immediates, because Bun reads later than Node does.** Node's poll phase is
   between the timers and the first `setImmediate`, so one yield reaches the pipe. Bun
