@@ -14,9 +14,9 @@ import { basename } from 'node:path';
  * older ones. Failing that, `pnpm` off the `PATH`, through a shell on Windows,
  * where it is a `.cmd` or an `.exe` and only a shell finds both.
  *
- * This is `packList()` in `cli.test.ts`, which `shipped-links.test.ts` needed
- * and could not import from a test file that runs its own suites on import.
- * That copy is a follow-up to delete once `cli.test.ts` is free to import this.
+ * It is the one definition: `cli.test.ts` and `shipped-links.test.ts` both import it. It lives
+ * in a file of its own because `cli.test.ts` runs its suites on import, so nothing else
+ * can import from it.
  *
  * @param dir - The package's directory.
  * @returns Each file's path inside the tarball, `/`-separated.
