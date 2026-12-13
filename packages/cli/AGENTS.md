@@ -5949,7 +5949,7 @@ people's software and will move.
     5xx, no `npm` -- fails the check. Reading every failure as absence would make
     an outage look like a fresh release, which is the one case the check exists
     to stop. It asks `--registry https://registry.npmjs.org/`, the registry the
-    publish job's `setup-node` names, so the two cannot disagree.
+    publish step names with the same flag, so the two cannot disagree.
   - **It runs in `build`, not in `publish`, and not again there.** It needs no
     token, and it should fail before the install, the suite and the build. And a
     release that stopped half way -- three packages up, then a network error -- is
@@ -5967,13 +5967,44 @@ people's software and will move.
     bump is a release decision, and the check is what makes forgetting one loud.
     A manual bump of all seven plus this is enough, since the tag check already
     holds every manifest to the tag.
-  - **The first release needs a token the workflow cannot give itself.** Said in
-    a comment beside the existing one about granular tokens, and no secret is
-    touched: a token scoped to named packages cannot create the five names that
-    do not exist, so the publish answers `404` like an unauthorized one.
+  - **The first release needs names the workflow cannot create itself.** A token
+    scoped to named packages cannot create a package, and neither can trusted
+    publishing, so the five names that did not exist are created by hand. The
+    entry below says how.
   - **What it cannot see.** A version that was published and then unpublished is
     `E404` to `npm view` and can never be published again, so the check passes it
     and the publish fails on it. That is rare enough to be left to the publish.
+- **The release authenticates by npm trusted publishing, with no token at all
+  (SIG-1117).** `publish.yml` reads no secret. The `publish` job holds
+  `id-token: write`, and pnpm 12 trades the job's OIDC token for a publish token
+  per package (`crates/publish/src/oidc/` in the pnpm binary does the exchange).
+  The token route was dropped rather than kept as a fallback: npm removes direct
+  publishing with a granular token in January 2027, and a token that bypasses 2FA
+  already lost every account-management right in August 2026 (npm's "About access
+  tokens", read 2026-12-12). Decisions, so they are not re-litigated:
+  - **The runbook is the workflow's own header comment**, where whoever cuts the
+    release reads it: create a never-published name by hand as a `0.0.0`
+    placeholder, add each package's trusted publisher with `npm trust github`
+    within the 2 days before the first release that uses it (an unused
+    configuration expires), and keep `publish` on GitHub's hosted runners, the
+    only ones trusted publishing accepts.
+  - **No `registry-url` on `setup-node`.** It writes an `.npmrc` that
+    authenticates with `NODE_AUTH_TOKEN` and sets a placeholder when none is
+    given, which a publish could try before the OIDC exchange. The publish passes
+    `--registry` instead, the one `check-release.mjs` asks.
+  - **The `npm whoami` pre-check went with the token.** There is nothing to ask
+    `whoami` about before the exchange, and the exchange happens inside the
+    publish. A missing trusted publisher fails that package's publish with npm's
+    `404`, after the packages before it went up; the fix is the configuration
+    plus a re-run of the failed job, which SIG-1103's check is built to allow.
+  - **No GitHub environment.** A trusted publisher can name one, and an
+    environment with required reviewers would put an approval in front of the
+    publish. It is left out because the release itself is the approval, and
+    adding one later means changing every package's configuration to name it.
+  - `should read no secret in any workflow` and `should publish by trusted
+    publishing, from a GitHub-hosted runner` in `cli.test.ts` hold all of it.
+    Sabotaged: a `NODE_AUTH_TOKEN` put back fails both, and `runs-on` moved to
+    the self-hosted machines fails the second.
 - **"This `uses:` is pinned" has one definition, `unpinned()` in
   `test/workflow.ts`, over three shapes (SIG-626).** `cli.test.ts` held this
   repository's workflows to one regex and `new.test.ts` held the scaffolded one
