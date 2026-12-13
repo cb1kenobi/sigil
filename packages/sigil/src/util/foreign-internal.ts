@@ -64,3 +64,49 @@ export function assertOwnCopy(
     `The ${what} ${typeof name === 'string' ? `"${escapeControls(name)}" ` : ''}was built by another copy of sigil, which this copy cannot read. ${HINTS[what]}`
   );
 }
+
+/** What reads a parse that another copy may have built, for the message. */
+const READERS = {
+  catalog: 'command catalog',
+  prompt: 'prompt',
+} as const;
+
+/**
+ * Refuses a parse another copy of this package built, before a reader walks it.
+ *
+ * A prompt that names an `option`, and the command catalog, read a parse's
+ * commands at `cmd[Internal]`, which is this copy's symbol: a state another copy
+ * built carries that copy's, so the read is `undefined` and what failed was
+ * `Cannot read properties of undefined (reading 'options')` -- a property of a
+ * symbol the caller cannot see. It is the registries' rule again, refuse rather
+ * than read, for the same reason: the fields of `Internal` are not a contract
+ * between versions, so a reader never reaches through the other copy's key.
+ *
+ * Asked of the first context only, and only when this copy's key is missing,
+ * so a state this copy built -- every one in an app with one runtime -- pays one
+ * property read and nothing else; the symbols are walked on the way to a throw.
+ *
+ * @param contexts - A parse's command chain, as `ParseState.contexts` has it.
+ * @param reader - What is about to read it.
+ * @throws If the chain was built by another copy.
+ */
+export function assertOwnParse(
+  contexts: readonly unknown[] | undefined,
+  reader: keyof typeof READERS
+): void {
+  const first = contexts?.[0];
+  if (
+    first === null ||
+    typeof first !== 'object' ||
+    (first as { [Internal]?: unknown })[Internal] !== undefined ||
+    !foreignInternal(first)
+  ) {
+    return;
+  }
+
+  throw diagnostic(
+    TypeError,
+    'SIGIL_FOREIGN_INTERNAL',
+    `This ${READERS[reader]} was handed a parse that another copy of sigil built, and can only read one its own runtime built: the parser keeps its state under a key that is different in each copy, which this copy cannot see. There are two copies of @ttylabs/sigil in this process -- make the code that builds the parse and the code that reads it resolve one (\`npm ls @ttylabs/sigil\` lists what is installed)`
+  );
+}

@@ -7,7 +7,7 @@ import {
   toDisplayText,
 } from '../element/index.js';
 // one import for the two, so an ejected copy names the subpath once
-import { escapeControls, UsageError } from '../error-handler.js';
+import { assertOwnParse, escapeControls, UsageError } from '../error-handler.js';
 import { __, __n, confirmKeys } from '../i18n/index.js';
 import {
   canReadKeys,
@@ -359,7 +359,8 @@ type AnswerSource =
  * @param opts - The prompt's options, with an `option`.
  * @param option - What it names.
  * @returns What it names.
- * @throws A `PromptError` where there is no `state`, or nothing by that name.
+ * @throws A `PromptError` where there is no `state`, or nothing by that name, and
+ *   `SIGIL_FOREIGN_INTERNAL` where another copy of sigil built the state.
  */
 function answerSource(opts: PromptOptions & AnsweredByOptions, option: string): AnswerSource {
   const state = opts.state;
@@ -368,6 +369,10 @@ function answerSource(opts: PromptOptions & AnsweredByOptions, option: string): 
       `"${opts.message}" is answered by ${escapeControls(option)}, and has no \`state\` to read it from`
     );
   }
+
+  // a state another copy of sigil built is refused here rather than read: this
+  // copy's key is not on it, and the throw would be about a property of that
+  assertOwnParse(state.contexts, 'prompt');
 
   for (const ctx of state.contexts) {
     const opt = ctx[Internal].options.find(option);

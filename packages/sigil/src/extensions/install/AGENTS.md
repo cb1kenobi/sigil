@@ -1233,6 +1233,31 @@ scripts it will not run are something a caller has to be told; they arrive as
   would meet the same stall with a third of the room. Checked by a hook that outlives a small
   `hookTimeout` inside a `describe` given 5 s: it times out at the hook's limit either way.
 
+#### The installer does not add `@ttylabs/sigil` for an extension that uses an opt-in package (SIG-1116)
+
+- **An extension that depends on `@ttylabs/mcp`, `config-xml`, `config-yaml`, `pty` or
+  `screenshot` lists `@ttylabs/sigil` in its own `dependencies`, and the installer is not
+  changed to do it for the author.** Each of those takes the runtime as a peer (SIG-1104),
+  and the flags above leave peers out on purpose, so an extension that names only the
+  opt-in package installs it with no runtime beside it and fails on first use with
+  `ERR_MODULE_NOT_FOUND`. That failure is loud and names the missing module, and the fix is
+  one `dependencies` line at the version the extension was written against. It is documented
+  where the author reads it, under "An extension that uses an opt-in package" in
+  `docs/extensions.md`, which the guide replay runs, and in `packages/mcp/AGENTS.md`.
+- **Refused: adding the runtime when a dependency's peer on it is missing.** The installer
+  would walk the installed manifests, choose a version from a peer range (one version at
+  `0.0.x`, any 1.x after, and two packages can want different ranges), and install it
+  without turning peer installation back on. Getting the condition wrong puts a second
+  `@ttylabs/sigil` in `node_modules` beside an extension that peers on it for the shared
+  form, which is what the flags were measured to prevent, and the installer would own that
+  heuristic for good. Turning the flags off instead nests a runtime beside every extension
+  that peers on one. The installer's contract stays that a peer is the provider's to
+  install and this installer is not that provider.
+- **Not taken either: a warning after the install** when a dependency's peer on the runtime
+  is not on disk. It changes nothing about what loads, and the error it would repeat is not
+  opaque. It is the one to add if the raw `ERR_MODULE_NOT_FOUND` proves too unclear in
+  practice.
+
 ### The download kernel, shared with `sigil package`
 
 `download.ts` is what `packages/cli/src/build/runtimes.ts` and the installer both

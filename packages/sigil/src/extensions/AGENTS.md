@@ -324,6 +324,18 @@ never crosses over. What does is the process: one terminal, one `--quiet`, one
   lacks it too, and is what the registries are _for_. Asked in `CommandRegistry`'s
   `add()` and `replace()`, `OptionRegistry.add()` and `ArgumentList.push()` (SIG-1106,
   which gave an argument a door of its own to ask at).
+  **A parse is refused the same way, by the two readers that walk one (SIG-1116).**
+  A prompt that names an `option` and the command catalog read `cmd[Internal]` off the
+  state they are handed, and a state another copy built (a host's, handed to an
+  extension's prompt; mcp's nested `main()` on an app whose runtime is not its own)
+  carries that copy's key. `assertOwnParse()` in `util/foreign-internal.ts`, asked
+  of the first context before either reads, throws `SIGIL_FOREIGN_INTERNAL` -- the
+  code's meaning, an object another copy built reached this one, already covers it --
+  and does not read the other key: its fields are not a contract between versions.
+  The one helper is published from `@ttylabs/sigil/error-handler` because the prompt
+  is an ejectable component and may only import what the package exports.
+  `Internal` stays per copy, and nothing is shared through `Symbol.for`. See
+  `packages/mcp/AGENTS.md` for the reproduction.
 - **The extension's strings are translated by the extension's own catalog**, which
   its copy of the runtime reads and the host's does not -- see "An extension's own
   strings are translated by its own catalog" below. This used to be "English in v1".
