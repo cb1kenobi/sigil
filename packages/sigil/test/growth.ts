@@ -119,10 +119,13 @@ const FINEST = 0.1;
  */
 const diagStep = typeof process.threadCpuUsage === 'function' ? cpuStep() : NaN;
 export const now: () => number =
-  typeof process.threadCpuUsage === 'function' && diagStep <= FINEST
+  process.env.GROWTH_CLOCK !== 'wall' &&
+  typeof process.threadCpuUsage === 'function' &&
+  diagStep <= FINEST
     ? cpu
     : () => performance.now();
 const diagClock = now === cpu ? 'cpu' : 'wall';
+let diagLastCpu = 0;
 const diagLog = (text: string): void => {
   fs.writeSync(2, `GROWTHDIAG ${text}\n`);
 };
@@ -217,11 +220,14 @@ export function growthOf<Input = string>(
   limit: number = Infinity
 ): number {
   const time = (input: Input, reads: number): number => {
+    const cpuStart = cpu();
     const start = now();
     for (let at = 0; at < reads; at++) {
       read(input);
     }
-    return now() - start;
+    const spent = now() - start;
+    diagLastCpu = cpu() - cpuStart;
+    return spent;
   };
   // The first read is the code's cold one, and a count sized by it is a count for
   // a cost the later reads do not have (SIG-727), so it is made and not timed.
@@ -239,8 +245,11 @@ export function growthOf<Input = string>(
   let until = performance.now() + EXTRA_MS;
   const diagSmall: number[] = [];
   const diagLarge: number[] = [];
+  const diagSmallCpu: number[] = [];
+  const diagLargeCpu: number[] = [];
   for (let run = 1; ; run++) {
     const elapsed = time(small, smallReads);
+    const smallCpu = diagLastCpu;
     if (regrow(elapsed, smallReads, span)) {
       smallReads *= 2;
       while (time(small, smallReads) < span && smallReads < MOST_READS) {
@@ -255,11 +264,15 @@ export function growthOf<Input = string>(
       run = 0;
       diagSmall.length = 0;
       diagLarge.length = 0;
+      diagSmallCpu.length = 0;
+      diagLargeCpu.length = 0;
       continue;
     }
     const largeElapsed = time(large, largeReads);
     diagSmall.push(elapsed / smallReads);
     diagLarge.push(largeElapsed / largeReads);
+    diagSmallCpu.push(smallCpu / smallReads);
+    diagLargeCpu.push(diagLastCpu / largeReads);
     bestSmall = Math.min(bestSmall, elapsed / smallReads);
     bestLarge = Math.min(bestLarge, largeElapsed / largeReads);
     if (run >= RUNS) {
@@ -275,10 +288,47 @@ export function growthOf<Input = string>(
   if (limit !== Infinity) {
     const f = (a: number[]): string => a.map((n) => n.toFixed(4)).join(',');
     diagLog(
-      `${ratio >= limit ? 'FAIL' : 'ok'} label=${JSON.stringify(label)} clock=${diagClock} ratio=${ratio.toFixed(2)} limit=${limit} smallReads=${smallReads} largeReads=${largeReads} runs=${diagSmall.length} load=${os.loadavg()[0]!.toFixed(1)} thread=${worker.threadId} small=[${f(diagSmall)}] large=[${f(diagLarge)}]`
+      `${ratio >= limit ? 'FAIL' : 'ok'} label=${JSON.stringify(label)} clock=${diagClock} ratio=${ratio.toFixed(2)} limit=${limit} smallReads=${smallReads} largeReads=${largeReads} runs=${diagSmall.length} load=${os.loadavg()[0]!.toFixed(1)} thread=${worker.threadId} small=[${f(diagSmall)}] large=[${f(diagLarge)}] smallCpu=[${f(diagSmallCpu)}] largeCpu=[${f(diagLargeCpu)}]`
     );
   }
+  if (limit !== Infinity && (ratio >= limit * 0.6 || process.env.DIAG_GC)) {
+    void diagGc(label, read as (input: unknown) => unknown, small, large, smallReads);
+  }
   return ratio;
+}
+
+async function diagGc(
+  label: string,
+  read: (input: unknown) => unknown,
+  small: unknown,
+  large: unknown,
+  smallReads: number
+): Promise<void> {
+  const probe = async (name: string, input: unknown, reads: number): Promise<void> => {
+    const entries: { duration: number; detail?: { kind?: number } }[] = [];
+    const observer = new PerformanceObserver((list) => {
+      entries.push(...(list.getEntries() as unknown as typeof entries));
+    });
+    observer.observe({ entryTypes: ['gc'] });
+    const cpu0 = cpu();
+    const t0 = performance.now();
+    for (let at = 0; at < reads; at++) {
+      read(input);
+    }
+    const wall = performance.now() - t0;
+    const cpuSpent = cpu() - cpu0;
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+    observer.disconnect();
+    const total = entries.reduce((sum, entry) => sum + entry.duration, 0);
+    diagLog(
+      `GCPROBE label=${JSON.stringify(label)} side=${name} reads=${reads} wall=${wall.toFixed(2)} cpu=${cpuSpent.toFixed(2)} gcs=${entries.length} gcMs=${total.toFixed(2)} kinds=${entries.map((e) => e.detail?.kind).join(',')} heapUsedMB=${(process.memoryUsage().heapUsed / 1e6).toFixed(0)}`
+    );
+  };
+  for (let round = 0; round < 3; round++) {
+    await probe('small', small, Math.max(smallReads, 8));
+    await probe('large', large, 1);
+  }
 }
 
 /**
