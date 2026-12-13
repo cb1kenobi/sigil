@@ -286,8 +286,38 @@ const reader = (dir, spawned) => `
       ? `require('node:child_process').spawn('/bin/sleep', ['30'], { stdio: ${JSON.stringify(spawned)} }).unref();`
       : ''
   }
-  setTimeout(() => fs.writeFileSync(${file(dir, 'ready')}, ''), 300);
 `;
+
+/** A number a trial wrote to one of its files, or 0 before it has. */
+const number = (dir, name) => {
+  try {
+    return Number(readFileSync(join(dir, name), 'utf8'));
+  } catch {
+    return 0;
+  }
+};
+
+/**
+ * What a reader's directory says: bytes arrive a second in, and one more three seconds in.
+ * It is sampled twice with nothing arriving, which says whether the loop runs while the
+ * pipe is empty, and again once the extra byte has been read and had 300 ms to be acted on.
+ */
+const observe = async (dir) => {
+  const sample = () => ({ bytes: number(dir, 'bytes'), ticks: number(dir, 'ticks') });
+  await sleep(1700);
+  const first = sample();
+  await sleep(800);
+  const second = sample();
+  // a runner that is busy delivers the extra byte late, so it is waited for and not timed
+  for (let waited = 0; waited < 4000 && number(dir, 'bytes') <= first.bytes; waited += 20) {
+    await sleep(20);
+  }
+  await sleep(300);
+  const third = sample();
+  return first.bytes === 0
+    ? 'nothing was read'
+    : `read ${first.bytes}; the loop ${second.ticks > first.ticks ? 'ran' : 'did not run'} while nothing more came, and ${third.ticks > second.ticks ? 'ran' : 'did not run'} after one more byte (${third.bytes} read)`;
+};
 
 /** `--read`: what a reader of a stdin it shares sees, once the file has been made blocking. */
 const readTrials = [
@@ -302,14 +332,6 @@ const readTrials = [
     socket: true,
   },
 ];
-
-const number = (dir, name) => {
-  try {
-    return Number(readFileSync(join(dir, name), 'utf8'));
-  } catch {
-    return 0;
-  }
-};
 
 const read = async (trial) => {
   const dir = mkdtempSync(join(tmpdir(), 'sigil-shared-pipe-'));
@@ -341,16 +363,7 @@ const read = async (trial) => {
     setTimeout(() => tester.stdin.write(Buffer.alloc(trial.bytes)), 1000);
     setTimeout(() => tester.stdin.write('x'), 3000);
   }
-  await sleep(1700);
-  const first = { bytes: number(dir, 'bytes'), ticks: number(dir, 'ticks') };
-  await sleep(800);
-  const second = { bytes: number(dir, 'bytes'), ticks: number(dir, 'ticks') };
-  await sleep(1400);
-  const third = { bytes: number(dir, 'bytes'), ticks: number(dir, 'ticks') };
-  const verdict =
-    first.bytes === 0
-      ? 'nothing was read'
-      : `read ${first.bytes}; the loop ${second.ticks > first.ticks ? 'ran' : 'did not run'} while nothing more came, and ${third.ticks > second.ticks ? 'ran' : 'did not run'} after one more byte (${third.bytes} read)`;
+  const verdict = await observe(dir);
   console.log(`${trial.name.padEnd(46)} ${verdict}`);
   clean();
 };
@@ -366,16 +379,7 @@ const readTerminal = async () => {
   left.push({ dir, group: tester.pid });
   setTimeout(() => tester.terminal.write(Buffer.alloc(65536, 120)), 1000);
   setTimeout(() => tester.terminal.write('x'), 3000);
-  await sleep(1700);
-  const first = { bytes: number(dir, 'bytes'), ticks: number(dir, 'ticks') };
-  await sleep(800);
-  const second = { bytes: number(dir, 'bytes'), ticks: number(dir, 'ticks') };
-  await sleep(1400);
-  const third = { bytes: number(dir, 'bytes'), ticks: number(dir, 'ticks') };
-  const verdict =
-    first.bytes === 0
-      ? 'nothing was read'
-      : `read ${first.bytes}; the loop ${second.ticks > first.ticks ? 'ran' : 'did not run'} while nothing more came, and ${third.ticks > second.ticks ? 'ran' : 'did not run'} after one more byte (${third.bytes} read)`;
+  const verdict = await observe(dir);
   console.log(`${"reader on a terminal, 'inherit', 65536 bytes".padEnd(46)} ${verdict}`);
   clean();
 };
