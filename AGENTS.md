@@ -1571,11 +1571,24 @@ why rather than what: it is the record of what each round found.
   Of the sites the ticket named, `dropdown.ts` was the only one that read the
   narrowed value unannotated; `tabs.ts` and `chart.ts` already annotate or cast
   where they use it.
-  Not fixed here, and found by the test annotation it forced: under `strict`, an unannotated
-  `transform: (v) => ...` inside `command({ options })` is TS7006 although `Transformer` is
-  `(value: any, ...)`, because the option map there has no contextual type; it compiles on
-  a `Schema`-typed top-level `options` and on a `const o: Option`. `transform-types.test.ts`
-  annotates it, which hides that, so it is a follow-up rather than a decision.
+  Found by the test annotation it forced, and fixed in SIG-1136: under `strict`, an
+  unannotated `transform: (v) => ...` was TS7006 although `Transformer` is
+  `(value: any, ...)`, in two places that had two causes. Inside `command({ options })`
+  the arrow is context-sensitive, so `O` is inferred without it and the arrow's contextual
+  type is then the inferred `O`'s own member, which has no signature; the call now takes
+  `Command<O, A> & { options?: OptionDeclarations }`, which hands it `Transformer` as well.
+  And a command written as a bare literal under `Schema.commands` was checked against
+  `AnyCommand = Command<any, any>`, whose `options` was `any` and so a contextual type
+  for nothing; `options` and `args` are now the wide declarations when the parameter is `any`, which also
+  means `AnyCommand['options']` reads as `OptionDeclarations | undefined` and no longer as
+  `any`. The parameter is
+  `any`, **not** typed from the declared data type, because a transform runs before type
+  coercion: an `int`'s transform is handed the string argv wrote. `transform-types.test.ts`
+  has no annotation left in its SIG-1121 test and pins the arrow, the method form and a
+  command under `Schema.commands` (map and array), so `pnpm type-check` is the sabotage. An
+  unannotated parameter in an `args` entry of a `command()` call is still the limit it was;
+  see "A `transform` is `(value: any, state) => unknown`" in
+  `packages/sigil/src/parser/AGENTS.md`.
   A `.d.mts` in `scripts/` is compiled by the `type-check` of every package whose tests
   import it, so `turbo.json` hashes `scripts/**/*.d.mts` (and `packages/cli` names
   `../sigil/scripts/terminal-probe.d.mts`, which it compiles from outside its package);

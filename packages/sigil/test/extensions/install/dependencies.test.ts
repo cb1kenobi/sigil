@@ -292,11 +292,60 @@ function bunIn(
  * here. What is known of it is the one slow read on record: the SIG-1123 case was 45.7 s in with a
  * single read that began when git first connected, so a read that ends is no more than about
  * 40 s, and the deadline is that. It is a bound on a read that never ends, and a healthy one
- * that is slower still is the read of a runner that cannot run this test. A hang in the loop
- * surfaces after the install's own 30 s stop, at about 70 s, under the test's 90 s with its
- * message; two hangs that each take the whole deadline do not, and are not designed for.
+ * that is slower still is the read of a runner that cannot run this test. It is the most one
+ * read may have, and a read gets less when the test's budget has less left (`BUDGET`, SIG-1128).
  */
 const LISTING_DEADLINE = 40_000;
+
+/** How long vitest gives the real-bun test before it calls it hung. */
+const TEST_TIMEOUT = 90_000;
+
+/**
+ * How long the real-bun test's steps may take **together**, which ends before `TEST_TIMEOUT` does
+ * (SIG-1128). Each step had a limit of its own -- the install's stop, a read's 40 s, the wait for
+ * a process to end -- and they were not counted against each other, so a run in which every step
+ * was slow and one read hung reached vitest's timeout first, and that failure says only that the
+ * test timed out: the failure SIG-1126 set out to stop. A deadline the steps share, with 15 s
+ * over to end a process and report it, puts a named failure first whatever the steps took before
+ * it, which is the shape `new-linters.test.ts` gives its install and its two lint runs.
+ */
+const BUDGET = TEST_TIMEOUT - 15_000;
+
+/** What a test's steps share: how much is left, and what the step that asks may have of it. */
+interface Budget {
+  /** What a step may have, at most `most` and no more than is left; fails when nothing is. */
+  allow(step: string, most: number): number;
+  /** Fails, naming the step and what it had, when less than `need` is left. */
+  need(step: string, need: number): void;
+}
+
+/** A budget of `total` ms that begins now. */
+function budgetOf(total: number): Budget {
+  const end = Date.now() + total;
+
+  return {
+    allow(step, most) {
+      const left = end - Date.now();
+
+      if (left <= 0) {
+        throw new Error(
+          `${step} had no time left: the ${total} ms the test's steps share was used up before it began`
+        );
+      }
+
+      return Math.min(most, left);
+    },
+    need(step, need) {
+      const left = Math.max(0, end - Date.now());
+
+      if (left < need) {
+        throw new Error(
+          `${step} needs ${need} ms and had ${left} ms of the ${total} ms the test's steps share`
+        );
+      }
+    },
+  };
+}
 
 /** A program that lists the process table, and how its answer is read. */
 interface Listing {
@@ -397,6 +446,79 @@ function processes(
       );
     });
   });
+}
+
+/**
+ * One read of the process table out of a budget: it has what is left of it, at most
+ * `LISTING_DEADLINE`, and one that does not answer fails naming the step that asked and how long
+ * it was given (SIG-1128).
+ */
+async function listed(
+  spent: Budget,
+  step: string,
+  listing: Listing = systemListing()
+): Promise<Proc[]> {
+  const had = spent.allow(step, LISTING_DEADLINE);
+
+  try {
+    return await processes(listing, had);
+  } catch (error) {
+    throw new Error(`${step} failed after it was given ${had} ms: ${(error as Error).message}`, {
+      cause: error,
+    });
+  }
+}
+
+/**
+ * Waits for processes that were read from the table to be gone, and reads the table **once** for
+ * all of them. A pid in use is not enough to say one is not: Windows gives one out again, so what
+ * is running under it is read, and it is only the process that was asked about if it was created
+ * when that one was. The table was read once for each process still running, which is a read that
+ * may take its whole deadline for every one of them (SIG-1128).
+ */
+async function expectProcessesGone(
+  checked: readonly { one: Proc; what: string }[],
+  spent: Budget,
+  { listing = systemListing(), wait = 5000 } = {}
+): Promise<void> {
+  for (const { one, what } of checked) {
+    expect(Number.isInteger(one.pid) && one.pid > 1, `${what} has a pid (${one.pid})`).toBe(true);
+  }
+
+  // nothing is waited for, and no budget asked, when they are gone already
+  if (!checked.some(({ one }) => running(one.pid))) {
+    return;
+  }
+
+  const until = Date.now() + spent.allow('the wait for the processes to end', wait);
+
+  while (Date.now() < until && checked.some(({ one }) => running(one.pid))) {
+    await new Promise((done) => setTimeout(done, 25));
+  }
+
+  const still = checked.filter(({ one }) => running(one.pid));
+
+  if (still.length === 0) {
+    return;
+  }
+
+  const table = await listed(spent, 'the last read of the process table', listing);
+
+  // a read that failed is an empty table, and no process in it is not a process that is gone
+  expect(
+    table.some((other) => other.pid === process.pid),
+    `the process table was read again and this process is not in it (${table.length} rows)`
+  ).toBe(true);
+
+  const alive = still.flatMap(({ one, what }) => {
+    const now = table.find((other) => other.pid === one.pid);
+
+    return now !== undefined && now.started === one.started
+      ? [`${what} is still running: ${row(one)}; the pid is now ${row(now)}`]
+      : [];
+  });
+
+  expect(alive, alive.join('\n')).toEqual([]);
 }
 
 /** A tarball in the box, holding an extension that depends on `left`. */
@@ -2628,37 +2750,6 @@ describe('the real bun', () => {
     60_000
   );
 
-  /**
-   * Waits for a process that was read from the table to be gone. A pid in use is not enough to
-   * say it is not: Windows gives one out again, so what is running under it is read, and it is
-   * only the process that was asked about if it was created when that one was.
-   */
-  async function expectProcessGone(one: Proc, what: string): Promise<void> {
-    expect(Number.isInteger(one.pid) && one.pid > 1, `${what} has a pid (${one.pid})`).toBe(true);
-
-    for (let i = 0; i < 200 && running(one.pid); i++) {
-      await new Promise((done) => setTimeout(done, 25));
-    }
-
-    if (!running(one.pid)) {
-      return;
-    }
-
-    const table = await processes();
-    const now = table.find((other) => other.pid === one.pid);
-
-    // a read that failed is an empty table, and no process in it is not a process that is gone
-    expect(
-      table.some((other) => other.pid === process.pid),
-      `the process table was read again and this process is not in it (${table.length} rows)`
-    ).toBe(true);
-
-    expect(
-      now !== undefined && now.started === one.started,
-      `${what} is still running: ${row(one)}; the pid is now ${row(now)}`
-    ).toBe(false);
-  }
-
   // on CI a missing bun or git fails rather than skips, as `bunPty()` does for the pty tests
   // (SIG-865): a gate that only skips is how this went quiet before
   const realGit = whichSync('git');
@@ -2674,6 +2765,10 @@ describe('the real bun', () => {
       // process is this test's and no other bun on the machine is looked at
       expect(bun, 'no bun on PATH').toBeDefined();
       expect(realGit, 'no git on PATH').toBeDefined();
+
+      // every step is out of this one budget, which ends before the test's own timeout, so that
+      // what runs out first fails with its name (SIG-1128)
+      const spent = budgetOf(BUDGET);
 
       const bin = join(box, 'bin-bun');
       const exe = join(bin, process.platform === 'win32' ? 'bun.exe' : 'bun');
@@ -2696,7 +2791,7 @@ describe('the real bun', () => {
             const spellings = [exe, realpathSync.native(exe)];
 
             while (seen.tree === undefined && !ended) {
-              const all = await processes();
+              const all = await listed(spent, 'reading the tree while the install ran');
               const top = bunIn(all, spellings, basename(exe).toLowerCase(), process.pid);
               const tree = top === undefined ? [] : descendants(all, top);
 
@@ -2744,7 +2839,7 @@ describe('the real bun', () => {
         // the listing works at all, which a table that holds nothing of this process says it
         // does not -- and the first read of it is the slow one, so it is not the one that is
         // timed against the stop
-        const before = await processes();
+        const before = await listed(spent, 'the first read of the process table');
 
         expect(
           before.some((one) => one.pid === process.pid),
@@ -2757,6 +2852,12 @@ describe('the real bun', () => {
         // a Windows runner starts bun, then git, then reads the process table with
         // PowerShell, and the tree has to be read before the stop
         const timeout = process.platform === 'win32' ? 30_000 : 8000;
+        // what ending the tree may add to the stop; the install itself gives up on a tree that
+        // will not end ten seconds after it (`giveUp`), which is the most it can take
+        const stop = 8000;
+
+        spent.need('the install', timeout + 10_000);
+
         const started = Date.now();
 
         await expect(installDependencies(join(box, 'slow'), manifest, { timeout })).rejects.toThrow(
@@ -2765,7 +2866,7 @@ describe('the real bun', () => {
             's'
           )
         );
-        expect(Date.now() - started).toBeLessThan(timeout + 8000);
+        expect(Date.now() - started).toBeLessThan(timeout + stop);
 
         // it was a real tree: bun, and git under it, which are what was ended
         expect(reading, 'git was never asked for the repository').toBeDefined();
@@ -2779,9 +2880,10 @@ describe('the real bun', () => {
 
         const found = seen.tree!;
 
-        for (const one of found) {
-          await expectProcessGone(one, one === found[0] ? 'bun' : 'a process bun started');
-        }
+        await expectProcessesGone(
+          found.map((one) => ({ one, what: one === found[0] ? 'bun' : 'a process bun started' })),
+          spent
+        );
       } finally {
         // a read that is still going is not left to run on
         ended = true;
@@ -2793,7 +2895,7 @@ describe('the real bun', () => {
         server.close();
       }
     },
-    90_000
+    TEST_TIMEOUT
   );
 });
 
@@ -3128,14 +3230,14 @@ process.exit(code);
 });
 
 describe('the process tree a test reads from the table', () => {
-  describe('reading the table (SIG-1126)', () => {
-    /** A listing that is a node program, which is what a stand-in is on every platform. */
-    const standIn = (script: string): Listing => ({
-      args: ['-e', script],
-      program: process.execPath,
-      windows: false,
-    });
+  /** A listing that is a node program, which is what a stand-in is on every platform. */
+  const standIn = (script: string): Listing => ({
+    args: ['-e', script],
+    program: process.execPath,
+    windows: false,
+  });
 
+  describe('reading the table (SIG-1126)', () => {
     it('should kill a listing that never answers, and say which and after how long', async () => {
       const pids = join(box, 'pids');
 
@@ -3200,6 +3302,134 @@ describe('the process tree a test reads from the table', () => {
       },
       LISTING_DEADLINE + 20_000
     );
+  });
+
+  describe('one budget for the real-bun test (SIG-1128)', () => {
+    /** A listing that does not answer for far longer than any budget here. */
+    const hangs = standIn('setTimeout(() => {}, 10000)');
+
+    it('should fail the step that runs out of the budget, naming it, before the budget is over', async () => {
+      const spent = budgetOf(4000);
+      const started = Date.now();
+
+      // a step that takes 1.2 s of it, and the next has what is left: a listing that would
+      // have had its 40 s, and is not over until the stand-in ends of its own accord at 10 s
+      await new Promise((done) => setTimeout(done, spent.allow('a pause', 1200)));
+
+      const error = await listed(spent, 'the second step', hangs).then(
+        () => undefined,
+        (failed: Error) => failed
+      );
+      const took = Date.now() - started;
+      const had = Number(/was given (\d+) ms/.exec(error?.message ?? '')?.[1]);
+
+      expect(error?.message).toMatch(/^the second step failed after it was given \d+ ms: /);
+      expect(error?.message).toMatch(/listing the process table .* timed out after \d+ ms/);
+      // what was left, and not the 40 s a listing may have. A timer may fire a few ms early
+      // by `Date.now()`, which is why this is not 2800
+      expect(had).toBeGreaterThan(0);
+      expect(had).toBeLessThan(3500);
+      // the budget is over, and so is the test's own timeout a long way off
+      expect(took).toBeLessThan(4000 + 2000);
+    }, 15_000);
+
+    it('should fail at once, naming the step, when the steps before it used the budget up', async () => {
+      const spent = budgetOf(200);
+      const ran = join(box, 'ran');
+
+      await new Promise((done) => setTimeout(done, 300));
+
+      const error = await listed(
+        spent,
+        'the third step',
+        standIn(`require('fs').writeFileSync(${JSON.stringify(ran)}, '')`)
+      ).then(
+        () => undefined,
+        (failed: Error) => failed
+      );
+
+      expect(error?.message).toMatch(/^the third step had no time left: the 200 ms /);
+      // not even started
+      expect(existsSync(ran)).toBe(false);
+    });
+
+    it('should refuse a step that needs more than is left, with what it had', () => {
+      const spent = budgetOf(1000);
+
+      expect(() => spent.need('the install', 5000)).toThrow(
+        /^the install needs 5000 ms and had \d+ ms of the 1000 ms/
+      );
+      expect(() => spent.need('a short step', 100)).not.toThrow();
+    });
+
+    describe('checking that processes are gone', () => {
+      const children: ChildProcess[] = [];
+
+      afterEach(() => {
+        for (const child of children.splice(0)) {
+          child.kill('SIGKILL');
+        }
+      });
+
+      /** A process that runs until it is killed, as a row of the table. */
+      async function sleeper(): Promise<Proc> {
+        const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], {
+          stdio: 'ignore',
+        });
+
+        children.push(child);
+        await new Promise((done) => child.once('spawn', done));
+
+        return { command: 'node', name: '', pid: child.pid!, ppid: process.pid, started: 0 };
+      }
+
+      /** A listing that holds these rows and this process, and writes down that it was read. */
+      const reads = (rows: readonly Proc[], count: string): Listing =>
+        standIn(
+          `require('fs').appendFileSync(${JSON.stringify(count)}, 'read\\n'); console.log(${JSON.stringify(
+            [process.pid, ...rows.map((one) => one.pid)].map((pid) => `${pid} 1 node`).join('\n')
+          )})`
+        );
+
+      it('should read the table once for every process it checks, not once for each', async () => {
+        const count = join(box, 'reads');
+        const found = [await sleeper(), await sleeper(), await sleeper()];
+
+        const failed = await expectProcessesGone(
+          found.map((one, at) => ({ one, what: `process ${at + 1}` })),
+          budgetOf(60_000),
+          { listing: reads(found, count), wait: 200 }
+        ).then(
+          () => undefined,
+          (error: Error) => error
+        );
+
+        // all three are judged by the one read, and each is named
+        expect(failed?.message).toMatch(/process 1 is still running/);
+        expect(failed?.message).toMatch(/process 2 is still running/);
+        expect(failed?.message).toMatch(/process 3 is still running/);
+        expect(readFileSync(count, 'utf-8').trim().split('\n')).toEqual(['read']);
+      }, 30_000);
+
+      it('should not read the table at all when every process has already gone', async () => {
+        const count = join(box, 'reads');
+        const found = [await sleeper(), await sleeper()];
+
+        for (const child of children) {
+          child.kill('SIGKILL');
+        }
+
+        await Promise.all(children.map((child) => new Promise((done) => child.once('exit', done))));
+
+        await expectProcessesGone(
+          found.map((one, at) => ({ one, what: `process ${at + 1}` })),
+          budgetOf(60_000),
+          { listing: reads(found, count), wait: 200 }
+        );
+
+        expect(existsSync(count)).toBe(false);
+      }, 30_000);
+    });
   });
 
   describe('bun among its rows', () => {

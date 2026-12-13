@@ -883,6 +883,46 @@ scripts it will not run are something a caller has to be told; they arrive as
       sabotaged on macOS by making the first read empty (the old single read fails with the
       new message, the new loop passes) and the parentage by removing it; the Windows jobs
       are the only real proof of either.
+    - **The real-bun case's steps share one budget, and what runs out first is named (SIG-1128).**
+      SIG-1126's 40 s is a limit on one read, and the case makes several slow steps in a row --
+      the first read, the install with its stop (30 s on Windows), the reads that wait for bun and
+      git to show up, and the wait and read that check the tree is gone -- each with a limit of its
+      own and none counted against the others. A run in which each was slow and one read hung
+      reached vitest's 90 s first, and that failure says only that the test timed out, which is
+      what SIG-1126 set out to stop. Now `budgetOf(BUDGET)` is made when the case begins, with
+      `BUDGET` the test's 90 s less 15 s (`new-linters.test.ts`'s shape, which gives its install
+      and two lint runs one deadline), and every read is `listed(spent, step)`: it gets at most
+      `LISTING_DEADLINE` and no more than is left, and one that does not answer fails as
+      `<step> failed after it was given N ms: listing the process table ... timed out`. A step
+      that begins with nothing left says so (`<step> had no time left`) without starting. The
+      install is checked rather than shortened: `spent.need('the install', timeout + 10_000)` fails
+      naming it if less than its stop and the 10 s the manager's own `giveUp` may add is left (it
+      checks the start, and the install is bounded by that stop and not by the budget), because an install
+      given less than its stop has less time for bun and git to start and then fails as "no read
+      held bun with git under it", which is the wrong thing to blame. The 15 s over is what ending
+      a process and reporting it cost; a budget that ends at 75 s puts a named failure first
+      whatever the steps took before it, and a first read of 35 s or more on Windows is refused at
+      the install with that number rather than timing out at 90. `copyExecutable()` and the
+      server's `listen` run inside the budget with no limit of their own, as before. A read
+      given only a few ms by a nearly spent budget says it timed out after those ms, which names
+      the step and is blunt about why.
+      `expectProcessesGone()` reads the table **once** for every process it checks, where it was
+      once for each one still running after its 5 s poll, and each of those was a read that could
+      take its whole deadline. **Measured first, on macOS, before building the budget** (three runs
+      of the real case at a load of 15 to 21): a read took 42 to 79 ms, and the check read the
+      table **0 times** -- every process was gone by the first look or within one 25 ms poll. So
+      the multiplication is a failure-path cost (a tree of four, a survivor, four reads of up to
+      40 s each) and one read removes the multiplication and not the risk, which is what the budget
+      is for. Windows is unmeasured here and is SIG-1127's. **Proved** with stand-ins that use the
+      budget up: a pause and then a read that never answers fails naming the second step in the
+      budget's time and not the stand-in's 10 s; a step that begins with nothing left fails
+      without starting the listing; `need()` names what the step needed and what was left; and
+      three running processes are judged by one read, a read counted by a file the stand-in
+      listing appends to, with no read at all when they are gone. **Sabotaged** both ways, each
+      failing only its own: `listed()` giving every read `LISTING_DEADLINE` (the two budget cases
+      fail, the stand-in answering empty at 10 s and so not failing at all), and a read per
+      survivor (the count is three). **Not shown:** that the real case is wired to it -- only
+      that the pieces do what is said -- and Windows's reads.
   - **A manager has no controlling terminal, and a git dependency's ssh passphrase cannot
     be typed.** Measured on macOS (Darwin 27, node 24) under a pty from `Bun.spawn({
     terminal })`: a child in the host's session opens `/dev/tty`; a child spawned
