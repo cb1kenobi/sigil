@@ -4622,12 +4622,15 @@ other is refused with numbers.
     it is. A member package therefore still finds the lockfile of its workspace root, which is
     the reason for walking at all, and an app in a repository never reads past the
     repository. The Plug'n'Play file is looked for over the same directories.
-  - **It never reads the user's home directory, and never goes above it**, unless the app is in
-    it. A home directory that is a dotfiles repository or a workspace is read by neither rule,
+  - **It never goes above the user's home directory, and never reads it** unless the app is in
+    it -- and then it reads that directory and stops, so `/Users/package-lock.json` is not an
+    app in `~`'s either. A home directory that is a dotfiles repository or a workspace is read by neither rule,
     since a stray file there is the case being refused. `os.homedir()` is asked on each call, so
     a test moves it by mocking `node:os` -- `HOME` set in a worker thread does not reach it.
   - **Within one directory, `devEngines.packageManager` ranks above `packageManager`, which
-    ranks above a lockfile.** `devEngines` is what npm and pnpm read to refuse a different
+    ranks above a lockfile, which ranks above a `pnpm-workspace.yaml`.** The last is what only
+    pnpm writes and is all a workspace has before its first install -- which is when the line
+    is printed -- so a workspace root, and a member under it, is told `pnpm` and not `npm`. `devEngines` is what npm and pnpm read to refuse a different
     manager, so it is the app's most explicit statement, and a lockfile is what a command left
     behind. It is an object or a list of them: the first entry naming a manager there is a line
     for is the answer, and an entry or a field naming another (`deno`) or malformed is no
@@ -4637,7 +4640,8 @@ other is refused with numbers.
   What the boundary cannot see, recorded rather than guessed around: an app with no repository
   and no workspace outside a home directory (`/srv/app` under a `/package-lock.json`) still reads
   up to the root, and a home path that differs from the real one only in case on a
-  case-insensitive file system (macOS) is not recognized -- the repository and workspace rules
+  case-insensitive file system (macOS), or in a Windows 8.3 short name (`RUNNER~1`, which
+  `realpathSync()` does not expand), is not recognized -- the repository and workspace rules
   are what stop that walk first, in practice. The tests are hermetic by the same rule an author
   has, not by a seam beside it: `test/boundary.ts` plants a `.git` at the top of each app a test
   builds, and `should not read a lockfile above the repository the app is in` plants the

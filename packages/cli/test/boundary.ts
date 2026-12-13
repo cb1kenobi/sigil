@@ -20,7 +20,7 @@ export function bounded(dir: string, how: 'directory' | 'file' = 'directory'): s
   if (how === 'file') {
     writeFileSync(join(dir, '.git'), 'gitdir: ../elsewhere\n');
   } else {
-    mkdirSync(join(dir, '.git'));
+    mkdirSync(join(dir, '.git'), { recursive: true });
   }
   return dir;
 }

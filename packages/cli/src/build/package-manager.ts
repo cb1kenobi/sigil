@@ -21,8 +21,8 @@
  * The walk **stops at a boundary, inclusive**: the nearest directory that holds a `.git` (a
  * directory, or the file a worktree or a submodule has), a `pnpm-workspace.yaml`, or a
  * `package.json` with `workspaces` -- a repository's top, or a workspace's root, which is
- * where the lockfile of everything under it is. It never reads the user's home directory
- * (unless the app is in it), and never goes above it. That is not how node resolves the
+ * where the lockfile of everything under it is. It never goes above the user's home directory, and
+ * reads that directory only when the app is in it, where it ends the walk too. That is not how node resolves the
  * runtime, which goes to the file system root and is another walk (`ancestorsOf()`): a
  * lockfile or `.pnp.cjs` in a home directory is a stray one, and it named the manager of every
  * app below it that had none of its own (SIG-1150). What the boundary cannot see is an app with
@@ -31,7 +31,8 @@
  *
  * Within one directory the answer is, in order: `devEngines.packageManager` (what npm and pnpm
  * read to refuse a different manager, so the app's most explicit statement), the
- * `packageManager` field (corepack's), then a lockfile. A `devEngines` entry or a field naming a
+ * `packageManager` field (corepack's), then a lockfile, then a `pnpm-workspace.yaml` -- which only
+ * pnpm writes, and is all a workspace has before its first install. A `devEngines` entry or a field naming a
  * manager this writes no line for is not an answer and the next kind is asked.
  *
  * A pnpm app that **is** the workspace root (a `pnpm-workspace.yaml` in its own directory) is told
@@ -85,7 +86,7 @@ function isFile(path: string): boolean {
   }
 }
 
-/** The manager a `name@version` string, or a bare name, names, if it is one this writes a line for. */
+/** The manager a name names, if it is one this writes a line for. */
 function known(name: unknown): Installer | undefined {
   return typeof name === 'string' ? INSTALLERS.find((manager) => manager === name) : undefined;
 }
@@ -123,7 +124,11 @@ function declared(manifest: Record<string, unknown> | undefined): Installer | un
 
 /** What the lockfiles in a directory say, if there is one. */
 function locked(directory: string): Installer | undefined {
-  return LOCKFILES.find(([file]) => isFile(join(directory, file)))?.[1];
+  return (
+    LOCKFILES.find(([file]) => isFile(join(directory, file)))?.[1] ??
+    // no lockfile yet: a workspace that has not been installed is still pnpm's
+    (isFile(join(directory, 'pnpm-workspace.yaml')) ? 'pnpm' : undefined)
+  );
 }
 
 /** Whether a directory is where the walk stops: a repository's top or a workspace's root. */
@@ -162,7 +167,8 @@ function* managedDirectories(
   const home = homeDirectory();
   let first = true;
   for (const dir of ancestorsOf(app)) {
-    if (!first && home !== undefined && same(dir, home)) {
+    const isHome = home !== undefined && same(dir, home);
+    if (isHome && !first) {
       return;
     }
     first = false;
@@ -170,7 +176,8 @@ function* managedDirectories(
     const manifest = manifestOf(dir);
     yield { dir, manifest };
 
-    if (isBoundary(dir, manifest)) {
+    // an app in the home directory reads it, and what is above it is not the app's either
+    if (isHome || isBoundary(dir, manifest)) {
       return;
     }
   }
@@ -248,8 +255,8 @@ const PNP_FILES = ['.pnp.cjs', '.pnp.js', '.pnp.loader.mjs'] as const;
  * The Yarn Plug'n'Play file an app is installed with, if it is.
  *
  * Looked for beside the app's manifest and in the directories above it that the manager is read
- * from, since Yarn writes one for a whole workspace. It says what the app was installed *with*, which is why it is
- * read only to explain a runtime that was not found: an app that has both a `.pnp.cjs` and
+ * from, since Yarn writes one for a whole workspace. It says what the app was installed *with*,
+ * which is why it is read only to explain a runtime that was not found: an app that has both a `.pnp.cjs` and
  * a `node_modules` that holds the runtime builds as it always did. And it is **not** taken
  * for the app's when the app says it uses another manager -- a `.pnp.cjs` left in a home
  * directory by a stray `yarn` must not send a pnpm app's author to configure Yarn.

@@ -323,11 +323,12 @@ describe('where the walk for the package manager stops (SIG-1150)', () => {
     mkdirSync(workspace);
     writeFileSync(join(workspace, 'pnpm-workspace.yaml'), 'packages:\n  - packages/*\n');
     const app = appIn(join(workspace, 'packages', 'app'), '2.0.0');
-    expect(packageManagerOf(app)).toBe('npm');
+    // the root's own file says pnpm, and what is above it says nothing
+    expect(packageManagerOf(app)).toBe('pnpm');
 
     // and finds the lockfile that is at that root
-    writeFileSync(join(workspace, 'pnpm-lock.yaml'), '');
-    expect(packageManagerOf(app)).toBe('pnpm');
+    writeFileSync(join(workspace, 'yarn.lock'), '');
+    expect(packageManagerOf(app)).toBe('yarn');
   });
 
   it.each([
@@ -356,7 +357,12 @@ describe('where the walk for the package manager stops (SIG-1150)', () => {
   });
 
   it('should not read the home directory, nor go above it', () => {
-    const home = outer({ 'pnpm-lock.yaml': '', '.pnp.cjs': '' });
+    // the stray files are in the home directory and in the directory above it
+    const above = outer({ 'yarn.lock': '' });
+    const home = join(above, 'home');
+    mkdirSync(home);
+    writeFileSync(join(home, 'pnpm-lock.yaml'), '');
+    writeFileSync(join(home, '.pnp.cjs'), '');
     homes.override = home;
     // no repository and no workspace anywhere: only the home directory stops this walk
     const app = appIn(join(home, 'projects', 'app'), undefined);
@@ -369,10 +375,30 @@ describe('where the walk for the package manager stops (SIG-1150)', () => {
     expect(message).not.toContain("Yarn Plug'n'Play");
   });
 
-  it('should read the home directory when the app is in it', () => {
-    const home = outer({ 'pnpm-lock.yaml': '' });
+  it('should read the home directory when the app is in it, and nothing above it', () => {
+    const above = outer({ 'yarn.lock': '' });
+    const home = join(above, 'home');
+    mkdirSync(home);
     homes.override = home;
+    expect(packageManagerOf(appIn(home, '2.0.0'))).toBe('npm');
+
+    writeFileSync(join(home, 'pnpm-lock.yaml'), '');
     expect(packageManagerOf(appIn(home, '2.0.0'))).toBe('pnpm');
+  });
+
+  it('should say pnpm for a workspace that has no lockfile yet, from its member as well', () => {
+    const above = outer({ 'package-lock.json': '' });
+    const workspace = join(above, 'ws');
+    mkdirSync(workspace);
+    writeFileSync(join(workspace, 'pnpm-workspace.yaml'), 'packages:\n  - packages/*\n');
+    expect(packageManagerOf(appIn(workspace, undefined))).toBe('pnpm');
+    expect(packageManagerOf(appIn(join(workspace, 'packages', 'app'), undefined))).toBe('pnpm');
+    expect(refusal(appIn(workspace, undefined))).toContain('pnpm add -w');
+  });
+
+  it('should rank the workspace file below a lockfile and a declared manager', () => {
+    const workspace = outer({ 'pnpm-workspace.yaml': '', 'package-lock.json': '' });
+    expect(packageManagerOf(appIn(workspace, '2.0.0'))).toBe('npm');
   });
 
   it('should not look for a Plug and Play file above the repository', () => {
@@ -487,6 +513,8 @@ describe('the workspace flag on a pnpm install line (SIG-1150)', () => {
   it('should not say it for another manager at a workspace root', () => {
     const app = appIn(repoIn('sigil-runtime-followups-w-npm-'), '2.0.0', {
       'package.json': JSON.stringify({ workspaces: ['packages/*'], packageManager: 'npm@11.0.0' }),
+      // what an unguarded flag would be taken from
+      'pnpm-workspace.yaml': workspace,
     });
     expect(installCommand(app, spec)).toBe(`npm install ${spec}`);
   });
