@@ -6008,7 +6008,11 @@ people's software and will move.
     `next`, so a first release cut as a prerelease would leave
     `npm install @ttylabs/mcp` installing a package with no code. Deprecating
     `0.0.0` makes that install warn. It was chosen over a rule that the first
-    release may not be a prerelease, which nothing would enforce.
+    release may not be a prerelease, which nothing would enforce. The
+    deprecation waits until `npm view` can read the new version, because npm
+    accepts a new package minutes before it can be read back and answers
+    `npm deprecate` with a `404` until then (SIG-1141). That was found on the
+    first real run, for `@ttylabs/config-xml`, whose publish had succeeded.
   - **No `registry-url` on `setup-node`.** It writes an `.npmrc` that
     authenticates with `NODE_AUTH_TOKEN` and sets a placeholder when none is
     given, which a publish could try before the OIDC exchange. The publish passes
