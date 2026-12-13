@@ -17,6 +17,12 @@
  * other. The toolchain keeps its own exact dependency on the runtime as well, because it
  * runs one itself; the peer says what the *app's* must be.
  *
+ * ## What it says to do
+ *
+ * The install line is the app's package manager's (`package-manager.ts`), read off the app
+ * and not off whatever ran the toolchain. An app installed by Yarn Plug'n'Play has no
+ * `node_modules` and is refused as unsupported rather than as having no runtime (SIG-1120).
+ *
  * ## What it cannot judge, it does not refuse
  *
  * A range `isRange()` does not read is no range, and the check says nothing -- nor does
@@ -33,6 +39,7 @@ import { word } from '../shell.ts';
 import { runtimeVersion } from './bundled-extensions.ts';
 import { displayPath } from './diagnostic.ts';
 import { RUNTIME, type DiscoveredApp } from './discover.ts';
+import { addCommand, packageManagerOf, pnpFileOf } from './package-manager.ts';
 import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
 import { isRange, satisfies } from '@ttylabs/sigil/extensions/install';
 import { readFileSync } from 'node:fs';
@@ -100,19 +107,31 @@ export function checkRuntime(
   }
 
   const found = runtimeVersion(app);
-  const install = `npm install ${escapeControls(word(`${RUNTIME}@${own.range}`))}`;
   const toolchain = `${TOOLCHAIN} ${escapeControls(own.version)}`;
   const range = escapeControls(own.range);
 
+  // asked only when something is to be refused, which is the one time it is wanted
+  const install = (): string =>
+    addCommand(packageManagerOf(app), escapeControls(word(`${RUNTIME}@${own.range}`)));
+
   if (found === undefined) {
+    // an app installed by Yarn Plug'n'Play has no `node_modules` for the runtime to be in,
+    // and "found no installed runtime" would send the author to install what they have installed
+    const pnp = pnpFileOf(app);
+    if (pnp !== undefined) {
+      throw new CLIError(
+        `This app is installed with Yarn Plug'n'Play (${escapeControls(displayPath(pnp))}), which sigil does not support: ${toolchain} reads the runtime out of a \`node_modules\`, and Plug'n'Play has none.\n  Install with a node_modules instead: set \`nodeLinker: node-modules\` in .yarnrc.yml and run \`yarn install\`.`
+      );
+    }
+
     throw new CLIError(
-      `Found no installed ${RUNTIME} with a version to read, in the node_modules of ${escapeControls(displayPath(app.root))} or any directory above it. ${toolchain} builds an app against ${RUNTIME} ${range}.\n  Install it: ${install}`
+      `Found no installed ${RUNTIME} with a version to read, in the node_modules of ${escapeControls(displayPath(app.root))} or any directory above it. ${toolchain} builds an app against ${RUNTIME} ${range}.\n  Install it: ${install()}`
     );
   }
 
   if (!satisfies(found, own.range)) {
     throw new CLIError(
-      `${RUNTIME} ${escapeControls(found)} is installed for this app, and ${toolchain} builds against ${RUNTIME} ${range}: the code it writes imports helpers from the runtime, and those are not the same across versions.\n  Install a matching runtime: ${install}\n  Or install the ${TOOLCHAIN} that matches ${RUNTIME} ${escapeControls(found)}.`
+      `${RUNTIME} ${escapeControls(found)} is installed for this app, and ${toolchain} builds against ${RUNTIME} ${range}: the code it writes imports helpers from the runtime, and those are not the same across versions.\n  Install a matching runtime: ${install()}\n  Or install the ${TOOLCHAIN} that matches ${RUNTIME} ${escapeControls(found)}.`
     );
   }
 }
