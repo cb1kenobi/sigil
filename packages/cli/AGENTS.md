@@ -7324,10 +7324,17 @@ about what a valid app is would be the worse half of the feature.
   starts everyone's thirty days instead of ending them; and the age is the later of the marker's and the
   directory's own modification time, so an entry a download is renaming into is as recent as that
   rename. A name that is not a version, and anything that is not a directory, is left alone, and so is
-  a runtime from `PATH` or Bun's own cache, which sigil never wrote. **The limit:** a build that is
-  _using_ an entry has just touched it, so it is thirty days from stale; the one window is a download into
-  an entry that is itself thirty days stale (a leftover that could not be removed), swept by another build in the
-  instant between that download's `mkdir` and its marker, which ends in an `ENOENT` and a rerun. A
+  a runtime from `PATH` or Bun's own cache, which sigil never wrote. **The limit, and how it sits beside the two windows of SIG-1133 below:** the sweep is a third way
+  for another build to remove an entry, and it does not widen either of those. A build _using_ an entry
+  has just touched it, so it is thirty days from stale, and the only entry a download fills that can be
+  stale is a leftover (SIG-1129) that could not be removed -- which `lay()` touches, and renames a record
+  into, before the executable moves, so the sweep reads it as fresh from then on. What is left is a
+  sweep that read that leftover's marker and directory before `lay()` and removes it after: a
+  window of a few milliseconds, against the tens a hash takes, needing a thirty-day-old leftover and a
+  second build downloading a different version in that instant. If it lands between the record and the
+  executable, SIG-1133's `ENOENT` path puts both down again; if it lands before the first `lay()`'s
+  record rename, that `lay()` throws the rename's own `ENOENT` and the build is run again. Nothing
+  unverified is used either way. A
   user can clear the whole cache by hand at any time -- it is only ever a re-download -- and
   the README's "Packaging a binary" says where it is.
 
