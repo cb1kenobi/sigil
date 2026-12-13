@@ -506,8 +506,9 @@ command, wired beside `registerHelp()` and `registerVersion()`.
   package that @ttylabs/cli's build compiles` read the relative `from`, `import` and `import()`
   specifiers under `src/` and `test/` (spelled `.ts`, `.js` or bare) for any that
   resolve to a `.ts` outside the package, one hop and skipping `fixtures/`, so the next one cannot
-  be added without an input. `@ttylabs/cli#type-check` compiles the
-  same file and has no override, so an edit to the helper leaves it at
+  be added without an input), and SIG-1062 has since given `@ttylabs/cli#type-check` an
+  override that names the helpers. As first measured, it compiled the
+  same file and had no override, so an edit to the helper leaves it at
   `b87251ac1be003da` -- and that needs no input, because the helper is also in
   `packages/sigil/test`, which `packages/sigil/tsconfig.json` includes, so
   `@ttylabs/sigil#type-check` compiles it under the same strict settings and
