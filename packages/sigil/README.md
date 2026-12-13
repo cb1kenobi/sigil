@@ -3590,7 +3590,10 @@ which is how Node's file system errors are told from every other error that has 
 code, its sentence, the `in <App> > <Item> > effect` line it carries when it was
 raised under a component, and the guide it points at -- and answers `undefined`
 for a message that is not one, for a tool that folds such a message into a
-sentence of its own. The options are `render`, to replace the default renderer,
+sentence of its own. `assertOwnParse()` is what a prompt that names an `option` asks of the
+parse it was handed before it reads one, and it throws `SIGIL_FOREIGN_INTERNAL` for a parse
+another copy of `@ttylabs/sigil` built; it is here so that a copy of the prompt in your own
+app can ask it too. The options are `render`, to replace the default renderer,
 `stderr`, and the `ErrorContext` the renderer is given.
 
 ### `sigil/i18n`

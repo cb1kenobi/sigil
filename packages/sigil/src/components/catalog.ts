@@ -10,8 +10,9 @@
  * reader of one rule; everything here is read off the initialized command, at
  * `cmd[Internal]`, which is the shape the parser matches against.
  *
- * Pure, and it imports nothing but the `Internal` symbol, types and the
- * code-unit comparator help sorts with: no element tree, no renderer, no
+ * Pure, and it imports nothing but the `Internal` symbol, types, the
+ * code-unit comparator help sorts with and the guard that refuses a parse another
+ * copy of sigil built: no element tree, no renderer, no
  * reactivity. That is the rule the layout engine and the selector engine
  * already keep, and it is what lets every assertion about what is listed be
  * written against a literal.
@@ -27,6 +28,7 @@ import {
   type Schema,
 } from '../types.js';
 import { byCodeUnit } from '../util/by-code-unit.js';
+import { assertOwnParse } from '../util/foreign-internal.js';
 
 /**
  * What the palette needs to know, which is what `parse()` already built.
@@ -343,6 +345,7 @@ export function slotsFor(
   if (!cmd) {
     throw new TypeError('Expected a command chain to read slots from');
   }
+  assertOwnParse(chain, 'catalog');
 
   const slots: PaletteSlot[] = [];
   /** Destinations something will fill without being asked. */
@@ -471,6 +474,7 @@ export function commandCatalog(target: CatalogTarget, opts: CatalogOptions = {})
   if (!Array.isArray(contexts) || contexts.length === 0) {
     throw new TypeError('Expected a context chain to build a catalog from');
   }
+  assertOwnParse(contexts, 'catalog');
 
   const env = opts.env ?? target.env;
   const entries: PaletteEntry[] = [];

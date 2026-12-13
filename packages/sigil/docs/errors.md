@@ -354,7 +354,9 @@ An object built by another copy of sigil was handed to this one.
 
 An extension is built against a copy of `@ttylabs/sigil` of its own, and an app that mounts it runs its own. A command or an option is built by one copy and read by the same one, and the state it carries is kept under a key that is different in each. It is raised when a command or an option that the extension's copy built reaches the app's registry: typically a hook of the extension that reached into the parser state of its own copy and added what it found there.
 
-**Fix.** Hand the registry the declaration, and let the app build it. A command is added the same way, with `commands.add()`, or declared in the extension's schema under `commands`.
+It is raised the other way round as well: a prompt that names an `option` (`select({ option, state })`), and the command catalog, read the parse they are handed, and a parse another copy built cannot be read by this one. The message says `This prompt was handed a parse that another copy of sigil built`. It happens where a package that serves the app, such as `@ttylabs/mcp`, resolved a second `@ttylabs/sigil` and ran the app's command through it, or where an extension's prompt is handed the state of the app that mounted it.
+
+**Fix.** Hand the registry the declaration, and let the app build it. A command is added the same way, with `commands.add()`, or declared in the extension's schema under `commands`. For a prompt or a catalog, make the code that builds the parse and the code that reads it resolve one copy of `@ttylabs/sigil`: `npm ls @ttylabs/sigil` lists what is installed, and a package that takes the runtime as a peer shares the app's when the versions agree. In an extension, do not pass `option` and `state` to a prompt unless the extension is built with the `sigil.shared` form, which is how it runs on the host's copy ("Sharing the host's runtime" in the extensions guide).
 
 ```js
 hooks: {
