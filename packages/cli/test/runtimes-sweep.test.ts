@@ -8,6 +8,7 @@ import {
   readdirSync,
   rmSync,
   statSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
@@ -448,6 +449,20 @@ describe('a runtime nothing has used for thirty days (SIG-1134)', () => {
         expect(existsSync(path)).toBe(true);
       }
     );
+
+    it('should not follow a link in bun-targets out of the cache', COLD, async () => {
+      const outside = join(box, 'outside');
+      const kept = entry('9.9.1', { under: outside, used: 90 });
+      mkdirSync(targets(), { recursive: true });
+      symlinkSync(outside, targets('bun-darwin-arm64'), 'junction');
+      origin();
+
+      await resolve('node', VERSION, TARGET);
+
+      expect(existsSync(kept)).toBe(true);
+      expect(existsSync(join(kept, MARKER))).toBe(true);
+      expect(statSync(join(kept, MARKER)).mtimeMs).toBeLessThan(Date.now() - 80 * DAY);
+    });
 
     it('should not sweep anything when there is no download', async () => {
       const old = entry('9.9.1', { under: targets('bun-darwin-arm64'), used: 90 });

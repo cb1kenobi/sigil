@@ -7353,7 +7353,7 @@ about what a valid app is would be the worse half of the feature.
   directory, because that removal could land between another build's `mkdirSync()` of the triple and
   the directory it makes inside it, failing that build for an empty directory. The cost is one
   `readdir` of `bun-targets/` and one of each triple on a download, which already spawns `tar` and
-  hashes an archive. A build that finds its runtime cached still sweeps nothing. Tested in
+  hashes an archive. A build that finds its runtime cached still sweeps nothing. A link in `bun-targets/` is not followed (`lstatSync()`), since the sweep writes a marker into what it finds and removes it once stale. **What it widens:** the window SIG-1134 records above, a sweep reading an entry stale and removing it just after another build marked it, was one a download _into that triple_ could open, and is now one any download can; it is the same microseconds, costs the other build a rerun, and uses nothing unverified. Tested in
   `runtimes-sweep.test.ts`, sabotaged by removing the call.
 
   **A removal of the directory that fails never replaces the download's own error, and never

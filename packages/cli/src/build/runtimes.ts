@@ -76,6 +76,7 @@ import { createHash } from 'node:crypto';
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -1568,7 +1569,7 @@ function sweepUnused(at: string): void {
  * A download sweeps the directory it writes into, and a `bun-targets/<triple>` that is no longer
  * downloaded into -- the app stopped targeting it -- would otherwise keep its last runtimes for
  * good. So any download, for the host or for a target, also sweeps the other triples with the same
- * rule, the same best effort and the same silence. The triple that was just swept is skipped. An
+ * rule, the same best effort and the same silence. The triple that was just swept is skipped, and so is anything in `bun-targets/` that is not a real directory: a link there is not followed, because the sweep writes into and removes what it finds. An
  * emptied triple directory is left in place: removing it could land between another build's
  * `mkdirSync()` and the directory it makes inside it, which would fail that build for the sake of
  * an empty directory.
@@ -1593,8 +1594,14 @@ function sweepTargets(swept: string): void {
   for (const triple of triples) {
     const at = join(root, triple);
 
-    if (at !== swept) {
-      sweep(at);
+    try {
+      // `lstatSync()`, so a link that somebody put in `bun-targets/` is not followed out of the
+      // cache: the sweep writes a marker into what it finds and removes what has gone stale
+      if (at !== swept && lstatSync(at).isDirectory()) {
+        sweep(at);
+      }
+    } catch {
+      // tidying is not the job
     }
   }
 }
