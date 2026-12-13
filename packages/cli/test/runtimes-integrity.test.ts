@@ -1,6 +1,7 @@
 import { writeExecutable } from '../../sigil/test/executable.ts';
 import { tgz } from '../../sigil/test/tar.ts';
 import { tempDir } from './temp.js';
+import { CLIError } from '@ttylabs/sigil/error-handler';
 import { createHash } from 'node:crypto';
 import {
   existsSync,
@@ -8,6 +9,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
@@ -997,6 +999,11 @@ describe('verifying a runtime against its own origin', () => {
       expect(first).toBe(path);
       expect(readFileSync(first, 'utf-8')).toBe('REAL');
 
+      // runnable the moment it is visible: the mode is set before the move, and the move keeps it
+      if (process.platform !== 'win32') {
+        expect(statSync(first).mode & 0o111).toBe(0o111);
+      }
+
       const other = await second[0];
 
       expect(other).toBe(path);
@@ -1030,6 +1037,7 @@ describe('verifying a runtime against its own origin', () => {
       const failure = await resolve('node', VERSION, TARGET).catch((error: Error) => error);
 
       expect(failure).toBeInstanceOf(Error);
+      expect(failure).toBeInstanceOf(CLIError);
       expect((failure as Error).message).toMatch(/another build removed its cache entry twice/);
       expect((failure as Error).message).not.toMatch(/ENOENT/);
 
