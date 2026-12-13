@@ -41,6 +41,13 @@ import type { Argument, Command, OptionDeclarations } from './types.js';
  * because it has no `run`, or because it is loaded from a module, which inference
  * cannot see into at all -- can stay a plain object.
  *
+ * The parameter is intersected with `{ options?: OptionDeclarations }` so that a
+ * `transform` written without annotations has a contextual type: the arrow is
+ * context-sensitive, `O` is inferred without it, and the type it would otherwise be
+ * given is that inferred `O`'s own member, which has no signature (SIG-1136). The
+ * intersection adds a second contextual type and no inference site `O` was not
+ * already read from.
+ *
  * @param decl - The command declaration.
  * @returns The same object.
  */
@@ -50,6 +57,6 @@ export function command<
   // the wide type, and one wide part makes the whole `argv` wide again.
   const O extends OptionDeclarations = {},
   const A extends readonly (string | Argument)[] = [],
->(decl: Command<O, A>): Command<O, A> {
+>(decl: Command<O, A> & { options?: OptionDeclarations }): Command<O, A> {
   return decl;
 }
