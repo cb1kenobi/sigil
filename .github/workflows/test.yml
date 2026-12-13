@@ -123,18 +123,20 @@ jobs:
     # self-hosted job runs directly on the machine rather than in a fresh VM, so
     # a fork falls back to the hosted image. A push has no `pull_request`, so the
     # fork test is empty and a push to `main` runs self-hosted too. Each machine
-    # takes one job at a time, so its three node versions queue one after another.
+    # has three runners registered under one account, so up to three jobs run on
+    # it at once and share its home directory: anything a step installs goes
+    # somewhere of the job's own, never a fixed path under `~` (SIG-1139).
     runs-on: ${{ (matrix.self-hosted && !github.event.pull_request.head.repo.fork) && fromJSON(matrix.self-hosted) || matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         node: [22, 24, 26]
         os: [macos-latest, ubuntu-latest, windows-latest]
-        include:
-          - os: macos-latest
-            self-hosted: '["self-hosted", "macOS", "bench"]'
-          - os: ubuntu-latest
-            self-hosted: '["self-hosted", "Linux", "bench"]'
+        #include:
+        #  - os: macos-latest
+        #    self-hosted: '["self-hosted", "macOS", "bench"]'
+        #  - os: ubuntu-latest
+        #    self-hosted: '["self-hosted", "Linux", "bench"]'
 
     steps:
       - name: Checkout repository
@@ -145,8 +147,15 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
 
+      # `dest` defaults to `~/setup-pnpm`, which every runner on a self-hosted
+      # machine shares: two jobs starting together installed pnpm into the same
+      # directory, and one failed with `ENOTEMPTY` or a tar `ENOENT` before a test
+      # ran (SIG-1139). `runner.temp` belongs to the runner and is emptied for
+      # every job.
       - name: Install pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          dest: ${{ runner.temp }}/setup-pnpm
 
       - name: Install dependencies
         run: pnpm install

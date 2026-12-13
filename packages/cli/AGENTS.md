@@ -4536,6 +4536,21 @@ other is refused with numbers.
   reads the real chunks. The peer is held to the other packages' by `should declare the
   runtime as a peer in every package that is built against it` in `test/cli.test.ts`.
 
+- **The `Not type-checked` note is for an app with TypeScript and no `tsconfig.json`, and for
+  nothing else (SIG-1113).** A JavaScript app with no `tsconfig.json` is what `sigil new --lang
+  js` writes and has nothing to type-check, so the note on every `check` and `build` of a
+  correct, fresh app read as a problem with it. `typeCheck()` answers `checked: false` with no
+  `skipped` there, and `reportDiagnostics()` prints nothing for it. Three limits are chosen
+  rather than missed. The note reads `so the app is not type-checked`, since "nothing to type-check" was untrue exactly when it was shown; it is shown for a JS app that `sigil add` has ejected a component into, which is TypeScript with no config and is news. TypeScript is any `.ts`, `.tsx`, `.mts` or `.cts` file under the
+  app's root, a declaration file included -- one is TypeScript with nobody checking it, which is
+  the news -- found by a walk that skips `node_modules`, `dist` and directories starting with a `.`,
+  follows no link, and stops at the first hit. A config **named** with `project` that is not
+  there is still reported whatever the app holds, because the caller asked for that file. And
+  the two other reasons nothing ran (no `typescript` to check with, a config that is there) are
+  untouched. `should skip a JavaScript app without a word` and the two beside it in
+  `test/build/typecheck.test.ts` pin it; sabotaged by taking the guard out, which fails the
+  JavaScript case and the node_modules one. A `.ts` that is not TypeScript (an MPEG stream) counts; nothing here reads the file.
+
 ### Writing the CLI in sigil
 
 - **The toolchain routes its own commands, and that is what the acceptance test
@@ -6727,9 +6742,9 @@ people's software and will move.
   one path like that is not one to take the other paths from.
 
 - **Every entry is type-checked the way the app that ejects it checks it, and the
-  repository's own `tsc` could not do that (SIG-1119).** `tsconfig.base.json` sets
-  `noImplicitAny: false`, so a component whose source leaves a parameter without a
-  type compiles here and fails TS7006 in an app, whose `sigil new` tsconfig is
+  repository's own `tsc` could not do that (SIG-1119).** `tsconfig.base.json` set
+  `noImplicitAny: false` (SIG-1121 turned it on), so a component whose source left a parameter without a
+  type compiled here and failed TS7006 in an app, whose `sigil new` tsconfig is
   `strict`. `menubar.ts` was that: `Array.isArray(props.menus)` narrows a
   `readonly` array to `any[]`, so `const menus = props.menus` was `any[]` and the
   `findIndex((entry) => ...)` callback on `menu.items` had no contextual type.
@@ -6747,6 +6762,16 @@ people's software and will move.
   and whether a declaration checks under `skipLibCheck: false` is a separate
   question (SIG-1110). If that work lands a compile helper, sharing it with this
   test is a follow-up.
+
+- **`sigil add` without a terminal names `--yes`, in the form `sigil package` names `--runtime`
+  (SIG-1113).** The prompt's own refusal was `Cannot prompt for "Write these files?" because the
+  input is not a terminal`, which names the question and not the flag that answers it. `add` asks
+  `canReadKeys()` -- the definition `confirm()` itself uses, as `askRuntime()` does -- before the
+  prompt and throws a `CLIError` that begins `--yes is required where there is nobody to ask`,
+  the sentence `required()` in `package.ts` begins with. It is asked **after** the plan is
+  printed, since the plan is what `--yes` would write and the person reading a log wants it, and
+  before anything is written. `should name --yes when nobody is there to answer the question` in
+  `test/add.test.ts`; sabotaged by taking the check out, which brings back `Cannot prompt`.
 
 ### `sigil package`: a binary, and which runtime is inside it
 
@@ -7227,6 +7252,13 @@ about what a valid app is would be the worse half of the feature.
   it then fails with `ENOENT` and caches nothing, which is safe. It is silent,
   best effort and per entry: one that cannot be examined or removed -- a dangling
   symlink -- does not stop the ones after it.
+
+  **A removal of the directory that fails never replaces the download's own error, and never
+  fails a runtime that was verified and cached (SIG-1125).** The `finally` goes through
+  `removeScratch()` from `@ttylabs/sigil/extensions/install`, which swallows, and what it leaves is
+  exactly what `sweep()` is for. `compile.ts`'s two temporary directories use it too, with no sweep:
+  they are the operating system's. The reasons and the rest are under `removeScratch()` in
+  `packages/sigil/src/extensions/install/AGENTS.md`.
 
   **A rename over a running executable** is refused on Windows. The other build put
   the same verified bytes there, so `download()` uses what is there if

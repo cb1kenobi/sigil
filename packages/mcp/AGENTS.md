@@ -50,11 +50,33 @@ full.
   `Internal` -- a per-copy `Symbol('sigil.internal')`, by design. Measured with the
   same two layouts: one copy answers `{"region":"us","sure":true}`, two answer
   `isError: true`, `Cannot read properties of undefined (reading 'options')`, with
-  or without arguments. The peer is what keeps an app out of that state; there is
-  **no regression test that two copies fail**, because it would pin a defect rather
-  than a rule -- the manifest assertion is the guard, and the `Symbol.for` slots are
-  why the two the ticket named do not need one. A module-level `let` added to either
-  file would reintroduce the loss the ticket described.
+  or without arguments. The peer is what keeps an app out of that state; the
+  manifest assertion is the guard, and the `Symbol.for` slots are why the two the
+  ticket named need none. A module-level `let` added to either file would
+  reintroduce the loss the ticket described.
+  **Two copies is refused in the prompt, and the server still serves (SIG-1116).**
+  `answerSource()` asks `assertOwnParse()` before it reads a parse: a state whose
+  first context carries another copy's `Internal` -- found by its description, the one
+  thing two copies of the symbol share -- throws `SIGIL_FOREIGN_INTERNAL`, `This prompt
+  was handed a parse that another copy of sigil built`, in place of the `reading
+  'options'` above. `mcp` does not refuse to serve an app whose runtime is not its own:
+  that fails every call, including the commands that read nothing of the parse and work
+  across copies today (`status` and `echo` are asserted to). `Internal` is not made a
+  `Symbol.for` either, which would let a registry accept another copy's built command --
+  the bug `SIGIL_FOREIGN_INTERNAL` was added for -- and would make the parser's whole
+  internal shape a contract between every version that can load together. The test is
+  the reproduction above, built by `twoCopies()` in `test/mcp.test.ts`: the fixture app
+  beside a copy of this package whose own `node_modules/@ttylabs/sigil` is a real copy
+  of the runtime (a symlink resolves to the same module, so it has to be a copy). It
+  fails with the guard removed, with the `reading 'options'` text back. Where two copies
+  still happen: a built host mounting an installed extension that depends on this
+  package, and version skew while everything is on `0.0.x`.
+  **A store's messages follow the same rule one level down, and it is documented
+  rather than fixed (SIG-1116).** The i18n catalog is module state (SIG-1009), so the
+  messages of `@ttylabs/config-xml` and `@ttylabs/config-yaml` are translated by the
+  catalog of the runtime copy the store resolved; a second copy leaves them in English,
+  and it is not a global slot because a catalog is one fact about a copy -- see the
+  entry in each store's `AGENTS.md`.
   **A peer is not installed by every path.** `extensions install` installs an
   extension's dependencies with `--legacy-peer-deps`, `auto-install-peers=false` and
   `--omit=peer` on purpose, so an extension that depends on one of these packages and
