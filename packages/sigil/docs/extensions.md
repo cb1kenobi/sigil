@@ -438,7 +438,7 @@ well as the package. Each of those takes the runtime as a peer, and `extensions 
 not install peers: it installs an extension's `dependencies` with npm's `--legacy-peer-deps`, pnpm's
 `auto-install-peers` off and bun's `--omit=peer`, so that a peer on the runtime never becomes a
 second copy beside the extension. An extension that names only the opt-in package gets the
-package and no runtime for it to import, and fails on first use with `ERR_MODULE_NOT_FOUND`.
+package and no runtime for it to import, and fails when the extension is loaded with `ERR_MODULE_NOT_FOUND`.
 
 ```json title="package.json, the relevant part"
 {
@@ -450,7 +450,8 @@ package and no runtime for it to import, and fails on first use with `ERR_MODULE
 ```
 
 A built extension carries what it imports inside it, as above, so this is for one that is
-not built.
+not built, or one built with a package left external (`sigil.json`'s `external`, or the
+`--external` that `sigil build` suggests for `@ttylabs/pty`).
 
 ### The description
 

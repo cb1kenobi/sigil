@@ -1243,7 +1243,7 @@ scripts it will not run are something a caller has to be told; they arrive as
   `ERR_MODULE_NOT_FOUND`. That failure is loud and names the missing module, and the fix is
   one `dependencies` line at the version the extension was written against. It is documented
   where the author reads it, under "An extension that uses an opt-in package" in
-  `docs/extensions.md`, which the guide replay runs, and in `packages/mcp/AGENTS.md`.
+  `docs/extensions.md` (an excerpt there, so the replay writes and runs nothing of it), and in `packages/mcp/AGENTS.md`.
 - **Refused: adding the runtime when a dependency's peer on it is missing.** The installer
   would walk the installed manifests, choose a version from a peer range (one version at
   `0.0.x`, any 1.x after, and two packages can want different ranges), and install it

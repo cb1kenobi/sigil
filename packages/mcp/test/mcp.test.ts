@@ -463,7 +463,12 @@ describe('two copies of the runtime (SIG-1116)', () => {
    * a copy of the runtime under its own `node_modules`. Node resolves a symlink to its
    * real path, so the second one has to be a real copy to be a second module instance.
    */
+  let built: string | undefined;
   function twoCopies(): string {
+    // once for the file: it copies two builds of the runtime, which is slow where a scanner reads each file
+    if (built !== undefined) {
+      return built;
+    }
     const root = tempDir('sigil-mcp-two-');
     const sigil = join(mcp, '..', 'sigil');
     const modules = join(root, 'node_modules', '@ttylabs');
@@ -486,6 +491,7 @@ describe('two copies of the runtime (SIG-1116)', () => {
     symlinkSync(sigil, join(modules, 'sigil'), 'junction');
     install(mcp, own);
     install(sigil, join(own, 'node_modules', '@ttylabs', 'sigil'));
+    built = root;
     return root;
   }
 

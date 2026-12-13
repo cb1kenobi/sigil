@@ -77,8 +77,8 @@ const READERS = {
  * A prompt that names an `option`, and the command catalog, read a parse's
  * commands at `cmd[Internal]`, which is this copy's symbol: a state another copy
  * built carries that copy's, so the read is `undefined` and what failed was
- * `Cannot read properties of undefined (reading 'options')` -- a property of a
- * symbol the caller cannot see. It is the registries' rule again, refuse rather
+ * `Cannot read properties of undefined` -- a property of a symbol the caller
+ * cannot see. It is the registries' rule again, refuse rather
  * than read, for the same reason: the fields of `Internal` are not a contract
  * between versions, so a reader never reaches through the other copy's key.
  *
