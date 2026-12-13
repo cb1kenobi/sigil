@@ -7313,6 +7313,39 @@ about what a valid app is would be the worse half of the feature.
   download renames over it. Recorded in the "A cached runtime that failed its check and could not be removed is unused" entry of
   `packages/sigil/src/extensions/install/AGENTS.md`.
 
+  **A download writes the record before the executable, and that order stays (SIG-1133).** The
+  alternative -- the executable first -- leaves an entry that is a binary with no record, which is
+  what `distrust()` throws away, for the whole of every download into an empty entry: so any build
+  looking then loses a download in progress, in the ordinary case with no leftover at all. What the
+  order costs is one window, and only where a leftover executable (SIG-1129) sits
+  under the new record. Build A is the download; build B is any `resolve()`:
+
+  1. A moves the new record into the entry. The leftover executable is still the one there.
+  2. B finds the executable, hashes it, and it does not match the record it was just given.
+     B removes the entry, A's record with it, and says so (`fetchNote()`: it no longer matches its
+     verification record, and was removed) -- which is true of what B found.
+  3. A moves the executable. The directory is gone, so the rename answers `ENOENT`.
+
+  What A does is **put the record down again and move the executable once more**, from its own scratch
+  directory, where both still are. A's outcome is the verified runtime, with no message, because
+  nothing was wrong with it. B downloads, which is the whole of what the window costs: one archive
+  that did not need fetching. A second removal in that gap ends in `Could not cache <runtime> <version>:
+  another build removed its cache entry twice` rather than the rename's own `ENOENT`, which says
+  nothing a user can act on, and nothing unverified is used. A scratch directory that is itself gone
+  (`sweep()` of a download suspended for an hour) is not that: `found` is not there, and it ends with the `ENOENT` of whichever step met that
+  first -- the rename's, or the mode's, which is set before it -- and caches nothing, as it always did. **The limit:** B reads the record and then hashes the
+  executable before it removes -- tens of milliseconds for a real runtime (47 ms for 115 MB) -- and
+  if B read the **previous** record, or none, before A's first rename and A's two renames land inside
+  that hash, B removes a complete verified entry that A has already returned. The same is true of a
+  removal that A's executable rename lands in the middle of: the files are unlinked and then the
+  directory, and a rename between the two gets no `ENOENT` and is removed by the retry of the
+  directory's removal. Either ends in a build that cannot find its runtime. Neither is closed, because
+  closing them means B re-judging after the hash, which narrows the first and does not remove it --
+  and what they cost is a rerun. The executable's mode is set before it is moved, so no other step runs between
+  the rename and the return. The test drives A and B in one process through the `node:fs` seam: a
+  download is synchronous from its last `await` to the return, so a hook on the executable's rename
+  is where B starts.
+
   **A rename over a running executable** is refused on Windows. The other build put
   the same verified bytes there, so `download()` uses what is there if
   `distrust()` accepts it and fails with the rename's own error, whether or not the entry could
