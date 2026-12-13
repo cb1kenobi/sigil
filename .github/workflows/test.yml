@@ -132,11 +132,10 @@ jobs:
       matrix:
         node: [22, 24, 26]
         os: [macos-latest, ubuntu-latest, windows-latest]
-        #include:
-        #  - os: macos-latest
-        #    self-hosted: '["self-hosted", "macOS", "bench"]'
-        #  - os: ubuntu-latest
-        #    self-hosted: '["self-hosted", "Linux", "bench"]'
+        # TEMPORARY SIG-1140: Linux only, to measure on the machine the ticket is about
+        include:
+          - os: ubuntu-latest
+            self-hosted: '["self-hosted", "Linux", "bench"]'
 
     steps:
       - name: Checkout repository
