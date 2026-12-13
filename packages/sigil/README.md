@@ -10667,7 +10667,10 @@ The download helpers the installer and `sigil package` share are exported with i
 `timedFetch()` (https only, with a deadline and a redirect policy),
 `parseIntegrity()`, `digestOf()`, `matches()`, `formatIntegrity()`,
 `readBody()` and `redactUrl()`, which takes the userinfo, query and fragment out of
-an address so that it can be printed.
+an address so that it can be printed. `removeScratch()` is exported for the same reason: it
+removes a directory a tool made for itself, retries what a busy file system refuses, and never
+throws, so a `finally` that calls it cannot replace the error it is unwinding. Use it only where
+something else reclaims what it could not remove.
 
 ### `sigil/coerce`
 

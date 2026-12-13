@@ -4475,6 +4475,82 @@ other is refused with numbers.
   the strings in `baked the passthrough a placeholder declared` and the `default` warning cases
   in `test/build/discover.test.ts`.
 
+- **The code a build writes is a protocol with the app's runtime, and the toolchain
+  declares the range it speaks it over (SIG-1114).** What `sigil build` writes imports
+  names out of the app's own installed `@ttylabs/sigil`, and that list is the protocol,
+  read off the emitters rather than from the ticket's (which said eight template helpers and
+  was one wrong): from `@ttylabs/sigil/template`, `rootElement`, `applyProp`, `applyRef`,
+  `applyText`, `appendValue`, `rawElement` and `runComponent` -- seven, since the runtime
+  also exports an `applyProps` that the emitter in `src/template/emit.ts` never writes (its
+  own private `#applyProps` emits `applyProp`); `box` and `text` from
+  `@ttylabs/sigil/element`; from the root, `main`, `errorHandler` and `CLIError`; from
+  `@ttylabs/sigil/i18n`, `loadMountedCatalog` and the `__` tag (`src/build/generate.ts`);
+  and two baked keys, `Symbol.for('@ttylabs/sigil.builtCrashes')` and
+  `Symbol.for('@ttylabs/sigil.bundledExtension')`. **A change to the signature or meaning of
+  any of those is semver-major for both packages.** Everything the generators and emitters
+  write is on that list, so a new import in either is a new entry on it. The toolchain's manifest says so with a
+  `peerDependencies` range on `@ttylabs/sigil` (`workspace:^`, which publishes as
+  `^<version>` -- the shape SIG-1104 gave the opt-in packages), and `inspect()` asks it
+  of the app's copy before it reads anything: `checkRuntime()` in
+  `src/build/runtime-range.ts`, so `check`, `build` and `package` refuse the same way.
+  Out of range, and no runtime installed at all, are each a `CLIError` naming both versions and
+  the install command, exit 1. The type check would otherwise report the missing helpers
+  one at a time, as errors in code the author never wrote.
+
+  **It keeps its own exact dependency on the runtime as well, and what that buys depends on
+  the package manager.** The toolchain runs a runtime of its own -- every command is written
+  in sigil -- while the peer says what the _app's_ must be, so the two declarations answer
+  different questions. It is the one published package that has both. Review measured
+  that pnpm (12.23, with `file:` specs, so not a registry install) hands a package that lists a
+  name as both a dependency and a peer the **app's** copy, so under pnpm the toolchain runs
+  on the app's runtime and the exact dependency is not a second copy; an out-of-range runtime
+  can then break the toolchain at import before it prints the refusal. Left as decided and
+  recorded rather than settled: dropping the dependency is the alternative, and costs the
+  toolchain a copy of its own under managers that would have given it one.
+
+  **Which copy and which range are each read once, from the same place the rest of the
+  build already looks.** The app's is `runtimeVersion()` in `bundled-extensions.ts` -- the
+  nearest `node_modules` above the app's **real** path, which is where the bundler finds it
+  (a symlinked root is resolved first, or a hoisted runtime is not above it), and not
+  `require.resolve()`, which also reads `NODE_PATH` -- and the judgement is `satisfies()`
+  from `@ttylabs/sigil/extensions/install`, the semver reader a host already holds an
+  extension's range against; this adds no second one. The toolchain's range is read from its
+  own manifest by walking up to the package named `@ttylabs/cli`, because the built
+  toolchain runs from `dist/chunks/` and the source from `src/build/`, and a fixed `../`
+  is right for one of them.
+
+  **What it cannot judge it does not refuse, and that is what keeps this repository
+  building.** A range `isRange()` does not read is no range: a checkout's manifest holds
+  `workspace:^`, which only a package manager turns into `^<version>` when it packs, so the
+  examples, the demos and every fixture build against a toolchain with nothing to hold them
+  to -- measured by building all of them. An empty range says nothing either. A
+  **pre-release** is judged, by npm's rule, which is the semver reader's: the toolchain at
+  `1.0.0-rc.2` packs `^1.0.0-rc.2`, and the runtime at that candidate is in range while the one
+  before it, and the final release, are not. A pair published together agrees, and a pair
+  that does not is the thing being refused. Caret on a `0.0.x` is one exact version, which
+  is the same lockstep and is what these packages are while they are on that line.
+
+  Covered by `test/runtime-range.test.ts`: the three cases the ticket names against
+  fabricated apps, the walk from `src/build` and from `dist/chunks`, and `check` and `build`
+  run from a **copy of the built toolchain** whose manifest says a range -- the one path that
+  reads the real chunks. The peer is held to the other packages' by `should declare the
+  runtime as a peer in every package that is built against it` in `test/cli.test.ts`.
+
+- **The `Not type-checked` note is for an app with TypeScript and no `tsconfig.json`, and for
+  nothing else (SIG-1113).** A JavaScript app with no `tsconfig.json` is what `sigil new --lang
+  js` writes and has nothing to type-check, so the note on every `check` and `build` of a
+  correct, fresh app read as a problem with it. `typeCheck()` answers `checked: false` with no
+  `skipped` there, and `reportDiagnostics()` prints nothing for it. Three limits are chosen
+  rather than missed. The note reads `so the app is not type-checked`, since "nothing to type-check" was untrue exactly when it was shown; it is shown for a JS app that `sigil add` has ejected a component into, which is TypeScript with no config and is news. TypeScript is any `.ts`, `.tsx`, `.mts` or `.cts` file under the
+  app's root, a declaration file included -- one is TypeScript with nobody checking it, which is
+  the news -- found by a walk that skips `node_modules`, `dist` and directories starting with a `.`,
+  follows no link, and stops at the first hit. A config **named** with `project` that is not
+  there is still reported whatever the app holds, because the caller asked for that file. And
+  the two other reasons nothing ran (no `typescript` to check with, a config that is there) are
+  untouched. `should skip a JavaScript app without a word` and the two beside it in
+  `test/build/typecheck.test.ts` pin it; sabotaged by taking the guard out, which fails the
+  JavaScript case and the node_modules one. A `.ts` that is not TypeScript (an MPEG stream) counts; nothing here reads the file.
+
 ### Writing the CLI in sigil
 
 - **The toolchain routes its own commands, and that is what the acceptance test
@@ -6666,9 +6742,9 @@ people's software and will move.
   one path like that is not one to take the other paths from.
 
 - **Every entry is type-checked the way the app that ejects it checks it, and the
-  repository's own `tsc` could not do that (SIG-1119).** `tsconfig.base.json` sets
-  `noImplicitAny: false`, so a component whose source leaves a parameter without a
-  type compiles here and fails TS7006 in an app, whose `sigil new` tsconfig is
+  repository's own `tsc` could not do that (SIG-1119).** `tsconfig.base.json` set
+  `noImplicitAny: false` (SIG-1121 turned it on), so a component whose source left a parameter without a
+  type compiled here and failed TS7006 in an app, whose `sigil new` tsconfig is
   `strict`. `menubar.ts` was that: `Array.isArray(props.menus)` narrows a
   `readonly` array to `any[]`, so `const menus = props.menus` was `any[]` and the
   `findIndex((entry) => ...)` callback on `menu.items` had no contextual type.
@@ -6686,6 +6762,16 @@ people's software and will move.
   and whether a declaration checks under `skipLibCheck: false` is a separate
   question (SIG-1110). If that work lands a compile helper, sharing it with this
   test is a follow-up.
+
+- **`sigil add` without a terminal names `--yes`, in the form `sigil package` names `--runtime`
+  (SIG-1113).** The prompt's own refusal was `Cannot prompt for "Write these files?" because the
+  input is not a terminal`, which names the question and not the flag that answers it. `add` asks
+  `canReadKeys()` -- the definition `confirm()` itself uses, as `askRuntime()` does -- before the
+  prompt and throws a `CLIError` that begins `--yes is required where there is nobody to ask`,
+  the sentence `required()` in `package.ts` begins with. It is asked **after** the plan is
+  printed, since the plan is what `--yes` would write and the person reading a log wants it, and
+  before anything is written. `should name --yes when nobody is there to answer the question` in
+  `test/add.test.ts`; sabotaged by taking the check out, which brings back `Cannot prompt`.
 
 ### `sigil package`: a binary, and which runtime is inside it
 
@@ -7166,6 +7252,13 @@ about what a valid app is would be the worse half of the feature.
   it then fails with `ENOENT` and caches nothing, which is safe. It is silent,
   best effort and per entry: one that cannot be examined or removed -- a dangling
   symlink -- does not stop the ones after it.
+
+  **A removal of the directory that fails never replaces the download's own error, and never
+  fails a runtime that was verified and cached (SIG-1125).** The `finally` goes through
+  `removeScratch()` from `@ttylabs/sigil/extensions/install`, which swallows, and what it leaves is
+  exactly what `sweep()` is for. `compile.ts`'s two temporary directories use it too, with no sweep:
+  they are the operating system's. The reasons and the rest are under `removeScratch()` in
+  `packages/sigil/src/extensions/install/AGENTS.md`.
 
   **A rename over a running executable** is refused on Windows. The other build put
   the same verified bytes there, so `download()` uses what is there if

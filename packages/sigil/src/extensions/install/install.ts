@@ -33,6 +33,7 @@ import { resolvePackage, unreachable, wantsToken } from './npm.js';
 import { bearerFor, readNpmrc, type Npmrc } from './npmrc.js';
 import { kindOf, readManifest, type Manifest } from './package.js';
 import { recordedRegistry, registryFor } from './registry.js';
+import { removeScratch } from './remove-scratch.js';
 import { parseSource, type ParsedSource } from './source.js';
 import {
   assertMount,
@@ -696,8 +697,13 @@ async function fromTarball(
         await writeRecord(dir, mount, committed);
       } catch (error) {
         // the version directory is not named by anything, so it would be swept
-        // eventually; removed now, because the failure is what the caller is told
-        rmSync(join(mountPath, path), { force: true, recursive: true });
+        // eventually; removed now, because the failure is what the caller is told. A removal
+        // that fails is the sweep's to do, and never replaces the failure (SIG-1124)
+        try {
+          rmSync(join(mountPath, path), { force: true, recursive: true });
+        } catch {
+          // swept by the next install under this name
+        }
 
         throw error;
       }
@@ -712,7 +718,8 @@ async function fromTarball(
       };
     });
   } finally {
-    rmSync(staging, { force: true, recursive: true });
+    // a directory that will not go never fails the install, and is the sweep's (SIG-1124)
+    removeScratch(staging);
   }
 }
 
@@ -802,7 +809,7 @@ function archiveVersion(bytes: Buffer, dir: string, held: ExtensionRecord, mount
     return inspectUnpacked(staging, bytes, { held, hint: '', name: mount, version: undefined })
       .version;
   } finally {
-    rmSync(staging, { force: true, maxRetries: 5, recursive: true, retryDelay: 100 });
+    removeScratch(staging);
   }
 }
 

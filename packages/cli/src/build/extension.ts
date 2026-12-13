@@ -30,8 +30,9 @@
  * breaks the host.
  */
 
+import { runtimeVersion } from './bundled-extensions.ts';
 import type { Diagnostic } from './diagnostic.ts';
-import type { DiscoveredApp } from './discover.ts';
+import { RUNTIME, type DiscoveredApp } from './discover.ts';
 import { readAppCatalogs } from './i18n.ts';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { isRange } from '@ttylabs/sigil/extensions/install';
@@ -134,7 +135,7 @@ export function checkExtension(app: DiscoveredApp, out: string): Diagnostic[] {
  * @returns Nothing for an app that does not name a shared form.
  */
 function checkShared(app: DiscoveredApp, out: string): string[] {
-  const { peerRange, shared } = app.manifest;
+  const { peerRange, runtimeDependency, shared } = app.manifest;
   if (shared === undefined) {
     return [];
   }
@@ -153,7 +154,7 @@ function checkShared(app: DiscoveredApp, out: string): string[] {
     typeof peerRange === 'string' && isRange(peerRange)
       ? []
       : [
-          'the "sigil.shared" key is declared without a range this can read for the runtime in "peerDependencies" (`"@ttylabs/sigil": "^<version>"`), which is what a host checks its own against before sharing it, so no host would ever use it. Add the peer range, or drop "sigil.shared"',
+          `the "sigil.shared" key is declared without a range this can read for the runtime in "peerDependencies" (\`"${RUNTIME}": "^<version>"\`), which is what a host checks its own against before sharing it, so no host would ever use it. ${removedByNpm(app, peerRange, runtimeDependency)}Add the peer range, or drop "sigil.shared"`,
         ];
 
   // a runtime the two share is one module state, so the host's catalog is the only one
@@ -161,6 +162,36 @@ function checkShared(app: DiscoveredApp, out: string): string[] {
   // would share it, because which host mounts this is not known here -- but not beside
   // the sentence above, which says no host ever will
   return [...found, ...unranged, ...(unranged.length ? [] : catalogNeverLoaded(app))];
+}
+
+/**
+ * The likeliest reason a peer range is missing, and the line that puts it back.
+ *
+ * `npm install @ttylabs/sigil@<x>` -- an ordinary upgrade -- prints `Removing
+ * peerDependencies.@ttylabs/sigil in favor of dependencies.@ttylabs/sigil` and deletes the
+ * range from an app that names the runtime in both, which is what `sigil new` writes
+ * (SIG-1113). Nothing in the warning said so, and an author left with it has no way to tell
+ * a range somebody forgot from one their package manager took. This does not move the range:
+ * where it lives is the extensions subsystem's decision, and the scaffold keeps both.
+ *
+ * Said only when the runtime is in `dependencies` and there is **no** range at all, which is
+ * the state npm leaves; a range that is present and unreadable is a different mistake, and
+ * the plain sentence names it.
+ *
+ * @param app - The app.
+ * @param peerRange - What `peerDependencies["@ttylabs/sigil"]` holds, if anything.
+ * @param runtimeDependency - What `dependencies["@ttylabs/sigil"]` holds, if anything.
+ * @returns The sentences, ending in a space, or nothing.
+ */
+function removedByNpm(app: DiscoveredApp, peerRange: unknown, runtimeDependency: unknown): string {
+  if (peerRange !== undefined || typeof runtimeDependency !== 'string') {
+    return '';
+  }
+
+  const installed = runtimeVersion(app);
+  const range = installed === undefined ? '^<version>' : `^${escapeControls(installed)}`;
+
+  return `${RUNTIME} is in "dependencies" and not in "peerDependencies", which is what \`npm install ${RUNTIME}@<version>\` leaves behind: npm prints "Removing peerDependencies.${RUNTIME} in favor of dependencies.${RUNTIME}" and deletes the range. Put it back with \`"peerDependencies": { "${RUNTIME}": "${range}" }\`. `;
 }
 
 /**

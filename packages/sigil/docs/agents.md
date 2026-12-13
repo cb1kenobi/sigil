@@ -63,6 +63,10 @@ which provides the `sigil` command.
   and `sigil new` puts the key in every app. Delete the key to opt out; keep it
   pointing at that file otherwise. `"shared"` names a second file that leaves the runtime to a host
   that bundles this app, so it holds one runtime; `sigil new` writes it with a peer range.
+  `npm install @ttylabs/sigil@<version>` removes that peer range, printing
+  `Removing peerDependencies.@ttylabs/sigil in favor of dependencies.@ttylabs/sigil`,
+  and `sigil check` then warns about `sigil.shared`. Put it back as
+  `"peerDependencies": { "@ttylabs/sigil": "^<version>" }`.
 - Test with `runCommand()` from `@ttylabs/sigil/testing`, and always pass
   `argv`. `sigil check` reports what is wrong with the app without building it.
 - Docs for this version, as Markdown: {{site}}/llms.txt

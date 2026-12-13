@@ -432,26 +432,7 @@ export interface Command<
    * "what is this command" -- see the refusal in `initCommand()`.
    */
   load?: CommandLoader;
-  hooks?: {
-    /**
-     * Fires after this command's `run()` has returned or thrown, before the
-     * error path has rendered anything. See `AfterRunHook`.
-     */
-    afterRun?: AfterRunHook;
-    beforeError?: BeforeErrorHook;
-    /**
-     * Fires when this command's help is about to be rendered, to contribute
-     * titled sections. See `HelpHook`.
-     */
-    help?: HelpHook;
-    init?: CommandHook;
-    parse?: CommandHook;
-    /**
-     * Fires once each time one of this command's own subcommands finishes
-     * loading. See `SubcommandLoadedHook`.
-     */
-    subcommandLoaded?: SubcommandLoadedHook;
-  };
+  hooks?: CommandHooks;
   name?: string;
   options?: O;
   path?: string;
@@ -685,6 +666,37 @@ export interface SubcommandLoadedHookData {
    * siblings.
    */
   parent: InternalCommand;
+}
+
+/**
+ * The hooks a command declares, and the one definition of them: `Schema.hooks`
+ * is the members of this a root fires or a mounted schema is matched for, plus
+ * its own, so a hook both can declare has one signature.
+ */
+export interface CommandHooks {
+  /**
+   * Fires after this command's `run()` has returned or thrown, before the
+   * error path has rendered anything. See `AfterRunHook`.
+   */
+  afterRun?: AfterRunHook;
+  beforeError?: BeforeErrorHook;
+  /**
+   * Fires when this command's help is about to be rendered, to contribute
+   * titled sections. See `HelpHook`.
+   */
+  help?: HelpHook;
+  /** Fires once the command is built, before it is matched. See `CommandHook`. */
+  init?: CommandHook;
+  /**
+   * Fires when argv matches this command. A run's own root is never matched,
+   * so on a schema it fires only when the schema is mounted as an extension.
+   */
+  parse?: CommandHook;
+  /**
+   * Fires once each time one of this command's own subcommands finishes
+   * loading. See `SubcommandLoadedHook`.
+   */
+  subcommandLoaded?: SubcommandLoadedHook;
 }
 
 export type CommandHook =
@@ -1303,7 +1315,14 @@ export interface Schema {
    * on every run, and that is a decision for the app rather than the framework.
    */
   updateCheck?: boolean | UpdateChecker | UpdateCheckOptions;
-  hooks?: {
+  hooks?: Pick<CommandHooks, 'help' | 'init' | 'parse'> & {
+    /*
+     * `help`, `init` and `parse` are the root command's own, with the signatures
+     * a command's have: the schema is initialized into the root, which fires
+     * `init` as it is built and `help` when its screen renders. `parse` fires
+     * only when the schema is mounted as an extension, where it is the command
+     * argv matched; a run's own root is never matched. See `CommandHooks`.
+     */
     beforeParse?: SchemaHook;
     afterParse?: SchemaHook;
     /**

@@ -115,6 +115,7 @@ export {
   type BundledExtension,
   type ExtensionPlan,
 } from './bundled-extensions.ts';
+export { checkRuntime, ownRuntimeRange, type RuntimeRange } from './runtime-range.ts';
 export {
   checkExtension,
   EXTENSION_FILE,

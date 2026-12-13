@@ -249,14 +249,19 @@ function splitDirs(value: string | undefined): (string | undefined)[] | undefine
   return value?.split(delimiter).map((dir) => baseDir(dir));
 }
 
+/** One platform's base directories: a path, or the candidates to try in order. */
+type Dirs = Readonly<Record<string, string | readonly string[]>>;
+
 function resolveTypePath(type: string) {
   // every platform that is not Windows or macOS follows the XDG spec this file
   // is written from, so Linux is what they get rather than a crash: the table
   // has three keys and `process.platform` has nine values, and `paths.freebsd`
   // is `undefined`, so indexing it threw
-  const dirs = (paths[process.platform] ?? paths.linux)[type];
+  const platforms: Readonly<Partial<Record<string, Dirs>>> = paths;
+  const forPlatform: Dirs = platforms[process.platform] ?? paths.linux;
+  const dirs = forPlatform[type];
 
-  if (Array.isArray(dirs)) {
+  if (typeof dirs === 'object') {
     // a candidate that does not expand is not a candidate. `expand()` leaves
     // `%LOCALAPPDATA%` as it found it when the variable is unset, and the
     // literal is truthy -- so the array stopped at its first entry and

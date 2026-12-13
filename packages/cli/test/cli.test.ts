@@ -469,24 +469,29 @@ describe('@ttylabs/cli', () => {
       expect(pkg.peerDependencies.typescript).toMatch(/^>=/);
     });
 
-    it('should declare the runtime as a peer in every opt-in package, and never as a dependency', () => {
+    it('should declare the runtime as a peer in every package that is built against it', () => {
       // a dependency publishes as an exact version, so an app on any other
       // release of `@ttylabs/sigil` gets a second copy nested under the package
       // (SIG-1104). `workspace:^` publishes as `^<version>` and the dev link
       // keeps the workspace resolving to this checkout
-      // every published package but the runtime and the toolchain
-      const optIn = manifests.filter(
-        ({ path }) =>
-          path.startsWith('packages/') &&
-          path !== 'packages/sigil/package.json' &&
-          path !== 'packages/cli/package.json'
+      // every published package but the runtime itself
+      const peered = manifests.filter(
+        ({ path }) => path.startsWith('packages/') && path !== 'packages/sigil/package.json'
       );
-      expect(optIn.map(({ path }) => path)).toHaveLength(5);
+      expect(peered.map(({ path }) => path)).toHaveLength(6);
 
-      for (const { json, path } of optIn) {
+      for (const { json, path } of peered) {
         expect(json.peerDependencies?.['@ttylabs/sigil'], `${path} peer`).toBe('workspace:^');
-        expect(json.devDependencies?.['@ttylabs/sigil'], `${path} dev link`).toBe('workspace:*');
-        expect(json.dependencies?.['@ttylabs/sigil'], `${path} dependency`).toBeUndefined();
+        // the toolchain is the one that keeps it as a dependency as well, because it
+        // runs a runtime of its own while the peer says what the *app's* must be, and
+        // `sigil build` checks the app's against it (SIG-1114). Everything else is
+        // handed one by the app
+        if (path === 'packages/cli/package.json') {
+          expect(json.dependencies?.['@ttylabs/sigil'], `${path} dependency`).toBe('workspace:*');
+        } else {
+          expect(json.devDependencies?.['@ttylabs/sigil'], `${path} dev link`).toBe('workspace:*');
+          expect(json.dependencies?.['@ttylabs/sigil'], `${path} dependency`).toBeUndefined();
+        }
       }
     });
 
@@ -538,6 +543,30 @@ describe('@ttylabs/cli', () => {
           .filter(({ value }) => unpinned(value) !== undefined)
           .map((u) => `${u.file}: ${u.value}`)
       ).toStrictEqual([]);
+    });
+
+    it('should install pnpm somewhere of its own in a job that can run self-hosted', () => {
+      // each self-hosted machine runs up to three jobs at once under one home
+      // directory, and `pnpm/action-setup` installs into `~/setup-pnpm` unless
+      // told otherwise: two jobs that started together raced on it and one
+      // failed with `ENOTEMPTY` before a test ran (SIG-1139)
+      const steps = workflows.flatMap(({ file, workflow }) =>
+        [...workflow.jobs.values()]
+          .filter(({ head }) => head.some((line) => /^\s+runs-on:.*self-hosted/.test(line)))
+          .flatMap(({ name, steps }) =>
+            steps
+              .filter((s) => s.lines.some((line) => line.includes('uses: pnpm/action-setup@')))
+              .map((s) => ({ job: `${file} ${name}`, lines: s.lines }))
+          )
+      );
+
+      expect(steps.map(({ job }) => job)).toStrictEqual(['test.yml test']);
+      for (const { job, lines } of steps) {
+        expect(
+          lines.some((line) => /^\s+dest: \$\{\{ runner\.temp \}\}\//.test(line)),
+          job
+        ).toBe(true);
+      }
     });
 
     it('should put no expression inside a run block', () => {

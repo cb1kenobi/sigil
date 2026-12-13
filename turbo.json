@@ -24,6 +24,7 @@
       "inputs": [
         "src/**",
         "test/**",
+        "scripts/**/*.d.mts",
         "tsconfig*.json",
         "tsdown.config.ts",
         "vitest.config.ts",

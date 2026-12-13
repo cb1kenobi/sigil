@@ -150,8 +150,11 @@ export interface ExtensionPlan {
 /**
  * The version of `@ttylabs/sigil` the app's own bundle inlines.
  *
- * Found the way the bundler finds it: the nearest `node_modules` above the app that holds
- * the package, and its manifest. `require.resolve()` is not that -- it also reads
+ * Found the way the bundler finds it: the nearest `node_modules` above the app's **real**
+ * path that holds the package, and its manifest. The root is resolved through symlinks first,
+ * because the bundler and node resolve from where a file is and not from how it was reached:
+ * `sigil check link-to-app` has the runtime hoisted above the target, not above the link
+ * (SIG-1114). `require.resolve()` is not that -- it also reads
  * `NODE_PATH`, which pnpm sets to its own store, so it could name a copy the bundler
  * never looks at.
  *
@@ -159,7 +162,14 @@ export interface ExtensionPlan {
  * @returns The version, or `undefined` when the runtime or its version cannot be read.
  */
 export function runtimeVersion(app: DiscoveredApp): string | undefined {
-  for (let dir = resolve(app.root); ; dir = dirname(dir)) {
+  let start = resolve(app.root);
+  try {
+    start = realpathSync(start);
+  } catch {
+    // not there, which the walk reports as no runtime
+  }
+
+  for (let dir = start; ; dir = dirname(dir)) {
     try {
       const file = join(dir, 'node_modules', '@ttylabs', 'sigil', 'package.json');
       const { version } = JSON.parse(readFileSync(file, 'utf8')) as { version?: unknown };

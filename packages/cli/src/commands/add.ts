@@ -46,6 +46,7 @@ import { command, type AnyCommand } from '@ttylabs/sigil';
 import { confirm } from '@ttylabs/sigil/components/prompt';
 import { table } from '@ttylabs/sigil/components/table';
 import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
+import { canReadKeys } from '@ttylabs/sigil/input';
 import { writeOut } from '@ttylabs/sigil/output';
 import { byCodeUnit } from '@ttylabs/sigil/reference';
 import { copyFileSync, mkdirSync } from 'node:fs';
@@ -217,6 +218,17 @@ const add: AnyCommand = command({
     describe(plan, registry, config.shown);
 
     if (!argv.yes) {
+      // asked of `canReadKeys()`, the definition `confirm()` itself uses, so the two cannot
+      // disagree -- and before the question, because the prompt's own refusal names
+      // the question (`Cannot prompt for "Write these files?"`) and says nothing of
+      // the flag that answers it. The plan above is already printed, which is what
+      // `--yes` would have written
+      if (!canReadKeys()) {
+        throw new CLIError(
+          '--yes is required where there is nobody to ask: add writes the files listed above and does not do it unasked.\n  Pass --yes to write them, or run this at a terminal and it will ask.'
+        );
+      }
+
       writeOut('\n');
       if (!(await confirm({ message: 'Write these files?' }))) {
         // through the note writer, so the two outcomes of one dialogue are

@@ -61,7 +61,13 @@ import {
 } from './compile.ts';
 import { renameWithRetrySync } from '@ttylabs/sigil/config';
 import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
-import { digestOf, parseIntegrity, redactUrl, timedFetch } from '@ttylabs/sigil/extensions/install';
+import {
+  digestOf,
+  parseIntegrity,
+  redactUrl,
+  removeScratch,
+  timedFetch,
+} from '@ttylabs/sigil/extensions/install';
 import { cache, isInside } from '@ttylabs/sigil/paths';
 import { isFreshStamp } from '@ttylabs/sigil/updates';
 import { whichSync } from '@ttylabs/sigil/which';
@@ -964,7 +970,10 @@ async function download(runtime: Runtime, version: string, target?: Target): Pro
 
     return binary;
   } finally {
-    rmSync(partial, { force: true, recursive: true });
+    // never over the error the download is failing with, nor over a runtime that was verified and
+    // cached (SIG-1125): what is left is a `.partial-*` directory, which `sweep()` removes once it is
+    // an hour old, at the next download into this cache
+    removeScratch(partial);
   }
 }
 

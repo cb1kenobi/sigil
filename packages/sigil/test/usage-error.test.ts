@@ -2,7 +2,7 @@ import * as errorHandlerEntry from '../src/error-handler.js';
 import { errorExitCode, errorHandler, main, UsageError } from '../src/index.js';
 import { parse } from '../src/parser/parse.js';
 import { runCommand } from '../src/testing/index.js';
-import type { Schema } from '../src/types.js';
+import type { ParseState, Schema } from '../src/types.js';
 import { diagnostic } from '../src/util/diagnostic.js';
 import { Writable } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -186,7 +186,7 @@ describe('a usage error, which is what the user got wrong', () => {
           },
         },
         hooks: {
-          afterParse: (state) => {
+          afterParse: (state: ParseState) => {
             state.argv.mode = 'nope';
           },
         },

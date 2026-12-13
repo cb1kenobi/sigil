@@ -932,7 +932,7 @@ function aliasFor(name: string): Alias | undefined {
   const trimmed = name.trim();
   for (const candidate of [trimmed.toLowerCase(), kebab(trimmed).toLowerCase()]) {
     if (Object.hasOwn(ALIASES, candidate)) {
-      return ALIASES[candidate];
+      return (ALIASES as Readonly<Record<string, Alias>>)[candidate];
     }
   }
   return undefined;
