@@ -123,8 +123,14 @@ export function copyExecutable(from: string, to: string, mode = 0o755): void {
 /**
  * A program that does nothing until it is ended, which is what a test starts to hold a directory
  * as its working directory (SIG-1131): `node -e` it, detached and with no stdio of its own.
+ *
+ * It writes the file `HOLD_READY` names, if it is set, before it waits. A process has its working
+ * directory only once it has started, and Windows opens that handle in the child after the spawn
+ * has returned, so a removal asked for at once is not yet refused (it was not, on node 26). Whoever
+ * starts it waits for that file, and then the directory is held.
  */
-export const HOLD = 'setInterval(() => {}, 1000)';
+export const HOLD =
+  "if (process.env.HOLD_READY) require('node:fs').writeFileSync(process.env.HOLD_READY, '1'); setInterval(() => {}, 1000)";
 
 /**
  * Ends every process whose id is a line of `log`, and waits until each is gone.
@@ -154,8 +160,12 @@ export async function releaseHolders(log: string, within = 10_000): Promise<void
   for (const pid of pids) {
     try {
       process.kill(pid);
-    } catch {
-      // already gone
+    } catch (error) {
+      // already gone is the answer of a process that ended on its own, and anything else is
+      // a process that was not ended, which is said rather than waited for in silence
+      if ((error as NodeJS.ErrnoException).code !== 'ESRCH') {
+        console.info(`could not end ${pid}: ${(error as Error).message}`);
+      }
     }
   }
 

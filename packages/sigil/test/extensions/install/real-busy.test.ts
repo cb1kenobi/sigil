@@ -36,9 +36,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  */
 const WINDOWS = process.platform === 'win32';
 
-/** Opens the file named by the environment with no sharing, says so, and waits to be ended. */
-const LOCK =
-  "$f = [IO.File]::Open($env:HOLD_FILE, 'Open', 'Read', 'None'); Set-Content -LiteralPath $env:HOLD_READY -Value 1; Start-Sleep -Seconds 600";
+/**
+ * Opens the file named by the environment with no sharing and says so, or says why not, in the
+ * file the environment names. It is a script of its own and not a `-Command`, so that a failure to
+ * take the lock is a sentence in a file rather than a process that ended with nothing to show.
+ */
+const LOCK = `$ErrorActionPreference = 'Stop'
+try {
+  $f = [IO.File]::Open($env:HOLD_FILE, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
+  Set-Content -LiteralPath $env:HOLD_LOCKED -Value 'locked'
+  Start-Sleep -Seconds 600
+} catch {
+  Set-Content -LiteralPath $env:HOLD_LOCKED -Value ('failed: ' + $_)
+}
+`;
 
 /** Where Windows PowerShell is, which a manager's `PATH` of its own directory cannot find. */
 const POWERSHELL = join(
@@ -49,33 +60,54 @@ const POWERSHELL = join(
   'powershell.exe'
 );
 
+/** What PowerShell is started with to take the lock: the script, and nothing of the user's. */
+const lockArgs = (script: string): string[] => [
+  '-NoProfile',
+  '-NonInteractive',
+  '-ExecutionPolicy',
+  'Bypass',
+  '-File',
+  script,
+];
+
 /**
  * A package manager that holds something after it has done what the stub does: the working
  * directory it was started in (a process that outlives it, as a build it started would), or
  * `package.json` with no sharing. `HOLD_FAIL` makes it fail once it holds the file.
+ *
+ * It waits until what it started says it holds, since a handle taken after the manager has
+ * returned would be taken after the install has asked for the removal.
  */
 const WRAPPER = `
 const { spawn } = require('node:child_process');
-const { appendFileSync, existsSync } = require('node:fs');
+const { appendFileSync, existsSync, readFileSync } = require('node:fs');
 const env = process.env;
 const argv = process.argv.slice(2);
 const runs = !argv.includes('--version') && argv[0] !== 'config';
-const note = (pid) => appendFileSync(env.HOLD_PIDS, pid + '\\n');
 const hold = (command, args) => {
   const child = spawn(command, args, { detached: true, stdio: 'ignore', windowsHide: true });
   child.unref();
-  note(child.pid);
+  appendFileSync(env.HOLD_PIDS, child.pid + '\\n');
+};
+const waited = (path) => {
+  const until = Date.now() + 60000;
+  let text = '';
+  while (!text && Date.now() < until) {
+    if (existsSync(path)) text = readFileSync(path, 'utf-8').trim();
+    if (!text) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+  }
+  return text;
 };
 
-if (runs && env.HOLD_CWD) hold(env.HOLD_NODE, ['-e', env.HOLD_CODE]);
+if (runs && env.HOLD_CWD) {
+  hold(env.HOLD_NODE, ['-e', env.HOLD_CODE]);
+  waited(env.HOLD_READY);
+}
 require(env.HOLD_STUB);
 if (runs && env.HOLD_LOCK && !argv.includes('--ignore-scripts')) {
-  hold(env.HOLD_SHELL, ['-NoProfile', '-NonInteractive', '-Command', env.HOLD_LOCK]);
-  const until = Date.now() + 60000;
-  while (!existsSync(env.HOLD_READY) && Date.now() < until) {
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
-  }
-  if (!existsSync(env.HOLD_READY)) { process.stderr.write('the lock was never taken'); process.exit(4); }
+  hold(env.HOLD_SHELL, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', env.HOLD_LOCK]);
+  const said = waited(env.HOLD_LOCKED);
+  if (said !== 'locked') { process.stderr.write('the lock was not taken: ' + (said || 'nothing was said')); process.exit(4); }
   if (env.HOLD_FAIL) { process.stderr.write(env.HOLD_FAIL); process.exit(3); }
 }
 `;
@@ -94,8 +126,8 @@ function said(what: string, error: unknown): void {
 /**
  * A package manager called `name` that holds what `env` says, on a `PATH` of its own directory.
  *
- * @param env - `HOLD_CWD` to keep a process in the directory it ran in, `HOLD_LOCK` to take a
- *   file, and whatever the stub reads besides.
+ * @param env - `HOLD_CWD` to keep a process in the directory it ran in, `HOLD_LOCK` (a script) and
+ *   `HOLD_FILE` to take a file, and whatever the stub reads besides.
  */
 function holding(name: string, env: Record<string, string>): void {
   const bin = stubManager(box, name, {
@@ -103,7 +135,8 @@ function holding(name: string, env: Record<string, string>): void {
       HOLD_CODE: HOLD,
       HOLD_NODE: process.execPath,
       HOLD_PIDS: pids,
-      HOLD_READY: join(box, 'ready'),
+      HOLD_LOCKED: join(box, 'locked'),
+      HOLD_READY: join(box, 'held'),
       HOLD_SHELL: POWERSHELL,
       HOLD_STUB: join(box, `bin-${name}`, 'stub.cjs'),
       ...env,
@@ -151,57 +184,76 @@ afterEach(async () => {
   await releaseHolders(pids);
 });
 
+/** Waits for a file to say something, and answers what it said. */
+async function told(path: string, within = 60_000): Promise<string> {
+  const until = Date.now() + within;
+
+  while (Date.now() < until) {
+    const text = existsSync(path) ? readFileSync(path, 'utf-8').trim() : '';
+
+    if (text !== '') {
+      return text;
+    }
+
+    await new Promise((done) => setTimeout(done, 100));
+  }
+
+  return '';
+}
+
+/** What `rmSync()` throws for a directory, with the retries a scratch removal is given. */
+function refusedRemoval(path: string): unknown {
+  try {
+    rmSync(path, { force: true, maxRetries: 5, recursive: true, retryDelay: 100 });
+  } catch (error) {
+    return error;
+  }
+
+  return undefined;
+}
+
 describe.runIf(WINDOWS)('what Windows answers to a removal and a write it refuses', () => {
   it('should refuse the removal of a directory a process is in, after the retries', async () => {
-    const held = join(box, 'held');
+    const held = join(box, 'held-directory');
 
     mkdirSync(held);
     // not through `holding()`: the premise is about the file system and nothing of ours
     const child = spawn(process.execPath, ['-e', HOLD], {
       cwd: held,
       detached: true,
+      env: { ...process.env, HOLD_READY: join(box, 'held') },
       stdio: 'ignore',
       windowsHide: true,
     });
 
     child.unref();
     appendFileSync(pids, `${child.pid}\n`);
+    expect(await told(join(box, 'held'))).toBe('1');
 
-    let caught: unknown;
-
-    try {
-      rmSync(held, { force: true, maxRetries: 5, recursive: true, retryDelay: 100 });
-    } catch (error) {
-      caught = error;
-    }
+    const caught = refusedRemoval(held);
 
     expect(caught).toBeInstanceOf(Error);
     said('removal of a directory a process is in', caught);
     expect(existsSync(held)).toBe(true);
-  });
+  }, 90_000);
 
   it('should refuse the write to a file opened with no sharing', async () => {
     const file = join(box, 'locked.json');
+    const script = join(box, 'lock.ps1');
 
     writeFileSync(file, '{}');
+    writeFileSync(script, LOCK);
 
-    const child = spawn(POWERSHELL, ['-NoProfile', '-NonInteractive', '-Command', LOCK], {
+    const child = spawn(POWERSHELL, lockArgs(script), {
       detached: true,
-      env: { ...process.env, HOLD_FILE: file, HOLD_READY: join(box, 'ready') },
+      env: { ...process.env, HOLD_FILE: file, HOLD_LOCKED: join(box, 'locked') },
       stdio: 'ignore',
       windowsHide: true,
     });
 
     child.unref();
     appendFileSync(pids, `${child.pid}\n`);
-
-    const until = Date.now() + 60_000;
-
-    while (!existsSync(join(box, 'ready')) && Date.now() < until) {
-      await new Promise((done) => setTimeout(done, 100));
-    }
-
-    expect(existsSync(join(box, 'ready'))).toBe(true);
+    expect(await told(join(box, 'locked'))).toBe('locked');
 
     let caught: unknown;
 
@@ -235,21 +287,28 @@ describe.runIf(WINDOWS)('a scratch directory a process still holds', () => {
     // left where the sweep of `.partial-*` finds it, and nothing else is: no mount
     expect(leftovers()).toHaveLength(1);
     expect(readdirSync(dir).filter((name) => !name.startsWith('.partial-'))).toEqual([]);
-  }, 60_000);
+    // and the refusal the install swallowed is a real one
+    const refusal = refusedRemoval(join(dir, leftovers()[0] as string));
+
+    expect(refusal).toBeInstanceOf(Error);
+    said('removal of the scratch directory the install left', refusal);
+  }, 90_000);
 });
 
 describe.runIf(WINDOWS)('a package.json a process still holds', () => {
   /** What the manager is told to do: take the file once its own work is done. */
-  const lock = (more: Record<string, string> = {}): Record<string, string> => ({
-    HOLD_FILE: '',
-    HOLD_LOCK: LOCK,
-    ...more,
-  });
+  const lock = (at: string, more: Record<string, string> = {}): Record<string, string> => {
+    const script = join(box, 'lock.ps1');
+
+    writeFileSync(script, LOCK);
+
+    return { HOLD_FILE: join(at, 'package.json'), HOLD_LOCK: script, ...more };
+  };
 
   it('should fail the install, and say what, when it cannot be put back', async () => {
     const at = bare();
 
-    holding('npm', lock({ HOLD_FILE: join(at, 'package.json') }));
+    holding('npm', lock(at));
 
     const error = await installDependencies(at, { dependencies: { left: '1' } }, SCRIPTS).catch(
       (e: unknown) => e
@@ -266,13 +325,7 @@ describe.runIf(WINDOWS)('a package.json a process still holds', () => {
   it('should keep the manager failure, not the put-back that failed', async () => {
     const at = bare();
 
-    holding(
-      'npm',
-      lock({
-        HOLD_FAIL: 'the manager failed: left is not installed',
-        HOLD_FILE: join(at, 'package.json'),
-      })
-    );
+    holding('npm', lock(at, { HOLD_FAIL: 'the manager failed: left is not installed' }));
 
     const error = await installDependencies(at, { dependencies: { left: '1' } }, SCRIPTS).catch(
       (e: unknown) => e

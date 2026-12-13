@@ -1,6 +1,7 @@
 import { copyExecutable, HOLD, releaseHolders } from '../../sigil/test/executable.ts';
 import { compileWithBun, hostTarget } from '../src/build/compile.ts';
 import { tempDir } from './temp.ts';
+import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -34,6 +35,9 @@ if (process.argv[1] && require('node:path').basename(process.argv[1]) === 'build
   const child = spawn(env.HOLD_NODE, ['-e', env.HOLD_CODE], { detached: true, stdio: 'ignore', windowsHide: true });
   child.unref();
   appendFileSync(env.HOLD_PIDS, child.pid + '\\n');
+  // the directory is held once the process has started, and not before
+  const until = Date.now() + 60000;
+  while (!existsSync(env.HOLD_READY) && Date.now() < until) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
   appendFileSync(env.HOLD_CWDS, process.cwd() + '\\n');
   if (env.HOLD_FAIL) { process.stderr.write(env.HOLD_FAIL); process.exit(1); }
   writeFileSync(process.argv[process.argv.indexOf('--outfile') + 1], Buffer.alloc(1000));
@@ -76,6 +80,7 @@ beforeEach(() => {
   vi.stubEnv('HOLD_CWDS', cwds);
   vi.stubEnv('HOLD_NODE', process.execPath);
   vi.stubEnv('HOLD_PIDS', pids);
+  vi.stubEnv('HOLD_READY', join(box, `held-${Date.now()}`));
 });
 
 afterEach(async () => {
@@ -85,7 +90,24 @@ afterEach(async () => {
   await releaseHolders(pids);
 
   for (const path of ran()) {
-    rmSync(path, { force: true, maxRetries: 10, recursive: true, retryDelay: 100 });
+    try {
+      rmSync(path, { force: true, maxRetries: 10, recursive: true, retryDelay: 100 });
+    } catch (error) {
+      // the operating system's to reclaim, which is the point of the test: said, and not failed
+      // TEMPORARY diagnostic (SIG-1131): who is still there
+      console.info(
+        spawnSync(
+          'powershell.exe',
+          [
+            '-NoProfile',
+            '-Command',
+            "Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'node*' -or $_.Name -like 'bun*' } | Format-List ProcessId,ParentProcessId,Name,CommandLine",
+          ],
+          { encoding: 'utf-8' }
+        ).stdout
+      );
+      console.info(`could not remove ${path} after its holders ended: ${(error as Error).message}`);
+    }
   }
 });
 
