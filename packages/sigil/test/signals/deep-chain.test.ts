@@ -67,8 +67,11 @@ const DEEP = 30_000;
  * pointer whatever the tier, so `PAD` of them is a cost per link that
  * optimizing the graph cannot take away. Measured in a vitest worker at its
  * default 4 MB stack, on node 22, 24 and 26: the longest chain one read finishes
- * is 258 links the first time and 390 to 478 once warm, against the 30,000 a
- * chain has -- a margin of about 60 where the unpadded chain's was 1.
+ * is about 260 to 310 links the first time and 390 to 485 once warm, against the
+ * 30,000 a chain has -- a margin of about 60 where the unpadded chain's was 1.
+ * The engine's overflow now starts in `weigh()` far more often than in the
+ * graph's own code, so the edge cases of where the stack runs out stay with the
+ * child scenarios above, which are unpadded and run across a sweep of stack sizes.
  */
 const PAD = 100;
 
@@ -476,8 +479,9 @@ describe('a deep computed chain', () => {
         return -1;
       }
     });
-    expect(safe.get()).toBe(-1);
+    const answer = safe.get();
     expectTooDeep(thrown);
+    expect(answer).toBe(-1);
 
     for (const link of links) {
       link.get();
@@ -690,6 +694,7 @@ describe('a deep computed chain', () => {
       }
     });
     expect(seen, 'precondition not met: the read of the chain finished').toHaveLength(1);
+    expect(typeof seen[0], 'precondition not met: the read of the chain finished').toBe('string');
     expect(seen[0]).toMatch(
       /^\[SIGIL_COMPUTED_TOO_DEEP\] Computed chain too deep.*outside any computed or effect\nSee /
     );

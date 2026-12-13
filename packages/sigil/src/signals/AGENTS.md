@@ -736,13 +736,13 @@ the entry it belongs to.
   warms up. Measured in a vitest worker: the longest fresh chain one read finishes
   is about 5,600 links the first time and, once the same code has run a few times,
   24,000 to 41,000 depending on the node version and the run. So `DEEP` of 30,000
-  sat between the two, and five tests in `deep-chain.test.ts` failed with `expected
-  30000 to be -1` -- the read finishing -- on some runs on some machines and never
+  sat between the two, and five tests in `deep-chain.test.ts` failed, one of them
+  with `expected 30000 to be -1` -- the read finishing -- on some runs on some machines and never
   in CI. Lengthening the chain moves the line and keeps the dependency, and costs
   the 10 s limit SIG-861 lowered it for. Instead each body of a chain meant to be
   unreadable runs inside `weigh()`, a hundred nested frames, which costs stack in
-  proportion to the chain whatever the tier: 258 links the first time and 390 to
-  478 warm on node 22, 24 and 26, a margin of about 60 against 30,000. Each such
+  proportion to the chain whatever the tier: about 260 to 310 links the first time
+  and 390 to 485 warm on node 22, 24 and 26, a margin of about 60 against 30,000. Each such
   test asserts the read really ran out (`expectTooDeep()`, or its own
   `precondition not met` message) before it asserts what follows, so a read that
   finishes fails as that rather than as a wrong value. Nothing in `src/signals`
