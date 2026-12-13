@@ -9485,5 +9485,8 @@ executable a test in this package writes for something to run -- a fake `bun`, a
   what a link is -- outside a fence, a code span and a comment, inline or a
   reference definition. It imports nothing and is a build and type-check input of
   this package in `turbo.json`, like `executable.ts`. `pack-list.ts` beside the new
-  test is `packList()` out of `cli.test.ts` **copied**, not moved, since another change
-  held that file; deleting the copy there in favor of the import is a follow-up.
+  test is `packList()`, and it is the one definition: it was first **copied** out of
+  `cli.test.ts`, since another change held that file, and SIG-1122 deleted the copy there
+  in favor of the import. The file has to be its own, because `cli.test.ts` runs its
+  suites on import. `markdown-reader.ts` is in `cli.test.ts`'s `reads` table with the
+  other files outside the package that the build's `tsc` compiles.
