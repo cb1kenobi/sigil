@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, constants, copyFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, constants, copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 
 /**
  * Writes an executable a test is about to run, without this process ever
@@ -118,4 +118,63 @@ export function copyExecutable(from: string, to: string, mode = 0o755): void {
   }
 
   chmodSync(to, mode);
+}
+
+/**
+ * A program that does nothing until it is ended, which is what a test starts to hold a directory
+ * as its working directory (SIG-1131): `node -e` it, detached and with no stdio of its own.
+ */
+export const HOLD = 'setInterval(() => {}, 1000)';
+
+/**
+ * Ends every process whose id is a line of `log`, and waits until each is gone.
+ *
+ * What holds a directory on Windows holds it until it is ended, and the removal of the directory
+ * after the test is refused with the very error the test provoked if it is not. A process that is
+ * already gone is not an error, and one that will not go within `within` milliseconds is, because
+ * it would only be found out as a directory the file cannot remove.
+ *
+ * @param log - A file with one process id on each line. A missing file is no processes.
+ * @param within - How long to wait for them all to be gone.
+ */
+export async function releaseHolders(log: string, within = 10_000): Promise<void> {
+  let text = '';
+
+  try {
+    text = readFileSync(log, 'utf-8');
+  } catch {
+    return;
+  }
+
+  const pids = text
+    .split('\n')
+    .map(Number)
+    .filter((pid) => Number.isInteger(pid) && pid > 0);
+
+  for (const pid of pids) {
+    try {
+      process.kill(pid);
+    } catch {
+      // already gone
+    }
+  }
+
+  const until = Date.now() + within;
+  const running = (pid: number): boolean => {
+    try {
+      process.kill(pid, 0);
+
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  while (pids.some(running)) {
+    if (Date.now() > until) {
+      throw new Error(`${pids.filter(running).join(', ')} would not end`);
+    }
+
+    await new Promise((done) => setTimeout(done, 50));
+  }
 }
