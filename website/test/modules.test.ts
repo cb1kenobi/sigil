@@ -142,6 +142,18 @@ describe('the modules list', () => {
   });
 });
 
+/**
+ * Names a module exports at run time and its page does not list, and why.
+ *
+ * A page is drawn from the declarations, and `stripInternal` removes a member the
+ * source marks internal from them (SIG-1110) -- so these two are still on
+ * `dist/i18n.mjs`, where `main()` and the extension mount reach them, and are no
+ * entry on a page an app reads. Whether they should be exports of a public subpath at
+ * all is SIG-1115's. An entry naming something that is not a run-time export fails,
+ * so the list cannot outlive its reason.
+ */
+const STRIPPED: Record<string, string[]> = { i18n: ['mountContext', 'saveLocale'] };
+
 describe('a module page', () => {
   const pages = modulePages();
 
@@ -189,9 +201,18 @@ describe('a module page', () => {
       for (const subpath of entry.subpaths) {
         const loaded = (await import(`@ttylabs/sigil/${subpath}`)) as Record<string, unknown>;
         const listed = new Set(exportsOf(subpath).map((it) => it.name));
-        const missing = Object.keys(loaded).filter((name) => !listed.has(name));
+        const stripped = STRIPPED[subpath] ?? [];
+        const missing = Object.keys(loaded).filter(
+          (name) => !listed.has(name) && !stripped.includes(name)
+        );
 
         assert.deepEqual(missing, [], `${subpath} exports a name its page does not list`);
+        // and nothing stripped is listed or gone: an entry outliving its reason fails
+        assert.deepEqual(
+          stripped.filter((name) => !(name in loaded) || listed.has(name)),
+          [],
+          `${subpath} lists a stripped name that is documented or no longer exported`
+        );
       }
     }
   });

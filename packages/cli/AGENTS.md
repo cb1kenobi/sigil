@@ -4475,6 +4475,82 @@ other is refused with numbers.
   the strings in `baked the passthrough a placeholder declared` and the `default` warning cases
   in `test/build/discover.test.ts`.
 
+- **The code a build writes is a protocol with the app's runtime, and the toolchain
+  declares the range it speaks it over (SIG-1114).** What `sigil build` writes imports
+  names out of the app's own installed `@ttylabs/sigil`, and that list is the protocol,
+  read off the emitters rather than from the ticket's (which said eight template helpers and
+  was one wrong): from `@ttylabs/sigil/template`, `rootElement`, `applyProp`, `applyRef`,
+  `applyText`, `appendValue`, `rawElement` and `runComponent` -- seven, since the runtime
+  also exports an `applyProps` that the emitter in `src/template/emit.ts` never writes (its
+  own private `#applyProps` emits `applyProp`); `box` and `text` from
+  `@ttylabs/sigil/element`; from the root, `main`, `errorHandler` and `CLIError`; from
+  `@ttylabs/sigil/i18n`, `loadMountedCatalog` and the `__` tag (`src/build/generate.ts`);
+  and two baked keys, `Symbol.for('@ttylabs/sigil.builtCrashes')` and
+  `Symbol.for('@ttylabs/sigil.bundledExtension')`. **A change to the signature or meaning of
+  any of those is semver-major for both packages.** Everything the generators and emitters
+  write is on that list, so a new import in either is a new entry on it. The toolchain's manifest says so with a
+  `peerDependencies` range on `@ttylabs/sigil` (`workspace:^`, which publishes as
+  `^<version>` -- the shape SIG-1104 gave the opt-in packages), and `inspect()` asks it
+  of the app's copy before it reads anything: `checkRuntime()` in
+  `src/build/runtime-range.ts`, so `check`, `build` and `package` refuse the same way.
+  Out of range, and no runtime installed at all, are each a `CLIError` naming both versions and
+  the install command, exit 1. The type check would otherwise report the missing helpers
+  one at a time, as errors in code the author never wrote.
+
+  **It keeps its own exact dependency on the runtime as well, and what that buys depends on
+  the package manager.** The toolchain runs a runtime of its own -- every command is written
+  in sigil -- while the peer says what the _app's_ must be, so the two declarations answer
+  different questions. It is the one published package that has both. Review measured
+  that pnpm (12.23, with `file:` specs, so not a registry install) hands a package that lists a
+  name as both a dependency and a peer the **app's** copy, so under pnpm the toolchain runs
+  on the app's runtime and the exact dependency is not a second copy; an out-of-range runtime
+  can then break the toolchain at import before it prints the refusal. Left as decided and
+  recorded rather than settled: dropping the dependency is the alternative, and costs the
+  toolchain a copy of its own under managers that would have given it one.
+
+  **Which copy and which range are each read once, from the same place the rest of the
+  build already looks.** The app's is `runtimeVersion()` in `bundled-extensions.ts` -- the
+  nearest `node_modules` above the app's **real** path, which is where the bundler finds it
+  (a symlinked root is resolved first, or a hoisted runtime is not above it), and not
+  `require.resolve()`, which also reads `NODE_PATH` -- and the judgement is `satisfies()`
+  from `@ttylabs/sigil/extensions/install`, the semver reader a host already holds an
+  extension's range against; this adds no second one. The toolchain's range is read from its
+  own manifest by walking up to the package named `@ttylabs/cli`, because the built
+  toolchain runs from `dist/chunks/` and the source from `src/build/`, and a fixed `../`
+  is right for one of them.
+
+  **What it cannot judge it does not refuse, and that is what keeps this repository
+  building.** A range `isRange()` does not read is no range: a checkout's manifest holds
+  `workspace:^`, which only a package manager turns into `^<version>` when it packs, so the
+  examples, the demos and every fixture build against a toolchain with nothing to hold them
+  to -- measured by building all of them. An empty range says nothing either. A
+  **pre-release** is judged, by npm's rule, which is the semver reader's: the toolchain at
+  `1.0.0-rc.2` packs `^1.0.0-rc.2`, and the runtime at that candidate is in range while the one
+  before it, and the final release, are not. A pair published together agrees, and a pair
+  that does not is the thing being refused. Caret on a `0.0.x` is one exact version, which
+  is the same lockstep and is what these packages are while they are on that line.
+
+  Covered by `test/runtime-range.test.ts`: the three cases the ticket names against
+  fabricated apps, the walk from `src/build` and from `dist/chunks`, and `check` and `build`
+  run from a **copy of the built toolchain** whose manifest says a range -- the one path that
+  reads the real chunks. The peer is held to the other packages' by `should declare the
+  runtime as a peer in every package that is built against it` in `test/cli.test.ts`.
+
+- **The `Not type-checked` note is for an app with TypeScript and no `tsconfig.json`, and for
+  nothing else (SIG-1113).** A JavaScript app with no `tsconfig.json` is what `sigil new --lang
+  js` writes and has nothing to type-check, so the note on every `check` and `build` of a
+  correct, fresh app read as a problem with it. `typeCheck()` answers `checked: false` with no
+  `skipped` there, and `reportDiagnostics()` prints nothing for it. Three limits are chosen
+  rather than missed. The note reads `so the app is not type-checked`, since "nothing to type-check" was untrue exactly when it was shown; it is shown for a JS app that `sigil add` has ejected a component into, which is TypeScript with no config and is news. TypeScript is any `.ts`, `.tsx`, `.mts` or `.cts` file under the
+  app's root, a declaration file included -- one is TypeScript with nobody checking it, which is
+  the news -- found by a walk that skips `node_modules`, `dist` and directories starting with a `.`,
+  follows no link, and stops at the first hit. A config **named** with `project` that is not
+  there is still reported whatever the app holds, because the caller asked for that file. And
+  the two other reasons nothing ran (no `typescript` to check with, a config that is there) are
+  untouched. `should skip a JavaScript app without a word` and the two beside it in
+  `test/build/typecheck.test.ts` pin it; sabotaged by taking the guard out, which fails the
+  JavaScript case and the node_modules one. A `.ts` that is not TypeScript (an MPEG stream) counts; nothing here reads the file.
+
 ### Writing the CLI in sigil
 
 - **The toolchain routes its own commands, and that is what the acceptance test
@@ -5782,7 +5858,8 @@ people's software and will move.
   wrote. The versions are written down in the scaffold now, as carets rather than
   pins: these are tools whose releases this repository does not track, and
   pinning one hands out whatever was current the day it was written. The app's
-  own lockfile is what pins them.
+  own lockfile is what pins them. **Except** where something else the scaffold
+  writes depends on the exact version -- see the entry on a linter being run, below.
 - **Where it goes and what it is called are two questions, so they are two
   inputs.** The argument is validated as an npm package name -- it is the app's
   name and its `bin` as well as its directory -- so it can never hold a
@@ -6365,6 +6442,108 @@ people's software and will move.
   `should say where a crash is shown instead of writing a crashes line into
   sigil.json` holds all three.
 
+- **A scaffolded linter is installed and run, because a config file that exists
+  proves nothing (SIG-1109, 2026-12-12).** The audit scaffolded every linter and ran
+  `npm run lint` on the app it had just written, and two of the three (oxlint was
+  fine) did not pass while linting what they said they linted. eslint's config was
+  `js.configs.recommended` and nothing else: `process` was `no-undef` in the app's own
+  first command, and a flat config reads `.js`, `.mjs` and `.cjs` only, so a `.ts`,
+  `.tsx` or `.jsx` was never matched -- `eslint --print-config` answered
+  `undefined`, and `const unused = 1; debugger;` in `hello.ts` exited 0. biome's
+  script was `biome check .`, which runs the **formatter**, whose defaults are tabs
+  and double quotes where the scaffold writes two spaces and single quotes; it
+  failed on `tsconfig.json`, `src/index.ts`, the workflow and the sorted-imports
+  rule on the full-screen app's test. Each was a green suite over a failing app, because `new.test.ts` reads
+  text and says so. `new-linters.test.ts` installs each linter from the registry
+  into a scaffolded app and runs its `lint` script twice: on the app as written,
+  which has to pass, and again with a `debugger;` in a file of each extension the
+  language writes, which has to fail **naming each one** -- the second half is what
+  says a config matches files and is not merely quiet. Sabotaged both ways: the
+  config with no globals fails every eslint case, with `typescript-eslint` removed
+  fails the TypeScript ones on a parse error, with the match narrowed to `.js`
+  passes the first half and fails the second on `defect.jsx`, and with Biome's
+  formatter settings removed fails every biome case.
+
+  **The config.** eslint's is `defineConfig([{ ignores: ['dist'] }, js.configs.recommended,
+  (TypeScript: tseslint.configs.recommended), { files: every extension,
+  languageOptions: { globals: globals.node, parserOptions: { ecmaFeatures: { jsx:
+  true } } } }])`. `globals` is a dependency of both languages. It is the
+  non-type-aware set on purpose: type-aware rules need a `parserOptions.project`
+  that a scaffold would have to keep in step with the tsconfig. biome keeps
+  `biome check .`, so the formatter is on and the scaffold is written to pass it:
+  `indentStyle: space`, `indentWidth: 2`, `lineWidth: 100`, `quoteStyle: single`,
+  `trailingCommas: es5` (the `ui` templates close a call's last argument without
+  one), `json.formatter.expand: always` (what `JSON.stringify` writes, where
+  Biome collapses an array that fits -- `tsconfig.json`'s `lib`, `types` and
+  `include`) and `yaml.formatter.quoteStyle: single` (Biome formats YAML, and the
+  workflow and dependabot file are single-quoted). Import sorting is **off**
+  (`assist.actions.source.organizeImports`): the scaffold's imports are in this
+  repository's oxfmt order, which `should write a component and a test that are
+  already formatted` holds the templates to, and Biome sorts packages before relative
+  paths and carries a comment above the first import with it -- so the choice was
+  re-sorting every template and breaking that test or leaving Biome's sort out, and
+  an app with no formatter of its own is better off with the second than with
+  templates in an order the repository's own tooling rejects. (The first attempt
+  re-sorted the full-screen app's test and was caught by exactly that test.)
+  `linter.rules.recommended` is not written: it is the default, and 2.6
+  prints a deprecation notice for the field. Biome is **pinned exactly** and the
+  `$schema` URL is built from the same constant, so the file names the version
+  that is installed -- a caret installed 2.6.10 under a file that said 2.0.0, and
+  Biome noted the mismatch on every run.
+
+  **An eslint TypeScript app is written with TypeScript 6, not this toolchain's 7.**
+  Found by installing it: `typescript-eslint` declares `typescript: >=4.8.4
+  <6.1.0`, so `npm install` stops with `ERESOLVE`, and where the pair is forced
+  (`--legacy-peer-deps`) eslint stops with "typescript-eslint does not support TS
+  7.0". TypeScript 7 is the native port and has no JavaScript API until 7.1.
+  `ESLINT_TYPESCRIPT` is therefore `6.0.3`, the newest it accepts, for
+  `--linter eslint --lang ts` alone; every other combination keeps the toolchain's
+  own. The way Microsoft's announcement gives for running both -- `typescript` as an
+  npm alias of `@typescript/typescript6` beside a `@typescript/native` -- was
+  refused: that package ships `tsc6` and not `tsc`, and `sigil build`'s type check
+  resolves `typescript/package.json`'s `bin.tsc`, so the build gate would have gone
+  quiet for the one app that took it. It is also a spelling every manager handles
+  differently. A TypeScript 6 app type-checks, builds and passes its own tests
+  here, measured on a full-screen app. **Move it when `typescript-eslint` reads 7.1**:
+  `should never write typescript-eslint beside a TypeScript it cannot read` is
+  what says the pair is wrong, and it asks the manifest and not the registry, so
+  it will go on passing after the registry has moved on.
+
+  **Which are pinned.** `typescript-eslint`, `globals`, `typescript` and Biome are
+  exact; `eslint`, `@eslint/js` and `oxlint` are still carets, for the reason the
+  entry above gives. The line is whether something else the scaffold writes depends
+  on the exact version: Biome's schema URL, and the three an eslint TypeScript app
+  needs written against one another. It is not a change to the rule that nothing
+  else is pinned.
+
+  **The test's gate.** A real install needs the registry, which nothing else in this
+  package does, so it runs on the **Linux jobs in CI** and anywhere else when
+  `SIGIL_TEST_LINTERS` is set, and skips on Windows whatever is set, where `npm` is a
+  `.cmd` node will not run without a shell and the scaffold's output is the same.
+  It is `describe.skipIf`, so a run says it skipped. Twenty-two cases -- the three
+  linters, both languages, a plain app, the full-screen app in JSX and in the `ui` tag,
+  and a pnpm and a vlt app for Biome, which formats the workflow -- take **8 to 20 s**
+  in all against an empty npm cache, concurrent, which is why it is not behind an
+  opt-in alone. The manifest is cut to what the lint reads before the install
+  (`@ttylabs/*`, `vitest` and the manager's pin are dropped), the npm cache is a
+  directory of the test's own, and nothing is written to the developer's. **What it
+  costs:** it installs what the caret ranges resolve to on the day, so a new
+  `eslint` rule that flags a template turns `main` red -- and the publish workflow's
+  `pnpm test` with it -- with no commit to blame. That is deliberate (a new app
+  installs the same) and is the thing to reconsider if a release is ever blocked by
+  it: pin what the test installs, or leave it out of the publish job. The vlt case
+  installs with npm and so writes no lockfile of its own: the test writes a compact
+  `vlt-lock.json` beside the manifest, which is what vlt writes and what Biome
+  formatted (found in review; `!vlt-lock.json` is in `files.includes`, since Biome
+  leaves npm's and pnpm's lockfiles alone and not vlt's). Each defect file has a name
+  that is not a prefix of another's, because `defect.ts` is inside `defect.tsx`.
+
+  `releaseWorkflow()`'s docblock said the runtime is named in `sigil.json`, which
+  is the opposite of what the scaffold does and of what the entry about
+  `package.runtime` above records: the workflow names `--runtime bun` on its own
+  command line, because CI cannot be asked. The `package` script's comment in the
+  manifest said the same wrong thing and was corrected with it.
+
 ### The registry: what `sigil add` copies
 
 - **`sigil add` is an eject, not an install, and that is the divergence from
@@ -6561,6 +6740,38 @@ people's software and will move.
   refused for the whole plan rather than skipped per file: it is asked while
   planning, so nothing has been written when it throws, and a registry that ships
   one path like that is not one to take the other paths from.
+
+- **Every entry is type-checked the way the app that ejects it checks it, and the
+  repository's own `tsc` could not do that (SIG-1119).** `tsconfig.base.json` sets
+  `noImplicitAny: false`, so a component whose source leaves a parameter without a
+  type compiles here and fails TS7006 in an app, whose `sigil new` tsconfig is
+  `strict`. `menubar.ts` was that: `Array.isArray(props.menus)` narrows a
+  `readonly` array to `any[]`, so `const menus = props.menus` was `any[]` and the
+  `findIndex((entry) => ...)` callback on `menu.items` had no contextual type.
+  Reproduced on `main` before the fix by compiling every entry in a scratch
+  app (`TS7006` at `menubar.ts(252,14)`, nothing else), and fixed in the source
+  component with an annotation on `menus` -- never in `registry/`, which
+  `generate-registry.mjs` writes. `test/registry-typecheck.test.ts` is the guard:
+  it takes `tsconfig.json` and `sigil.json` from `scaffold()` rather than
+  spelling them a second time, lays every entry where `planAdd()` says it lands,
+  links the built `@ttylabs/sigil` into the app's `node_modules` so it resolves
+  through the `exports` map and the `.d.mts`, and runs `tsc` once over the lot.
+  A second case compiles an implicit `any` the same way and requires TS7006, so a
+  harness that compiled nothing is not green for the reason a clean registry is.
+  `skipLibCheck` stays the scaffold's `true`: the question is the ejected file,
+  and whether a declaration checks under `skipLibCheck: false` is a separate
+  question (SIG-1110). If that work lands a compile helper, sharing it with this
+  test is a follow-up.
+
+- **`sigil add` without a terminal names `--yes`, in the form `sigil package` names `--runtime`
+  (SIG-1113).** The prompt's own refusal was `Cannot prompt for "Write these files?" because the
+  input is not a terminal`, which names the question and not the flag that answers it. `add` asks
+  `canReadKeys()` -- the definition `confirm()` itself uses, as `askRuntime()` does -- before the
+  prompt and throws a `CLIError` that begins `--yes is required where there is nobody to ask`,
+  the sentence `required()` in `package.ts` begins with. It is asked **after** the plan is
+  printed, since the plan is what `--yes` would write and the person reading a log wants it, and
+  before anything is written. `should name --yes when nobody is there to answer the question` in
+  `test/add.test.ts`; sabotaged by taking the check out, which brings back `Cannot prompt`.
 
 ### `sigil package`: a binary, and which runtime is inside it
 
@@ -9172,3 +9383,53 @@ executable a test in this package writes for something to run -- a fake `bun`, a
   4 MiB stub meets `EPIPE` on every run on macOS where 10 B and 64 KiB never
   did. So the second test writes 4 MiB, which pins the race rather than leaving
   it to timing.
+
+### A tarball's markdown links only to what the tarball holds (SIG-1111)
+
+- **A link that leaves its package is the repository's own address on `main`,
+  and a link that stays is relative.** The shipped markdown is each package's
+  `README.md` and everything else `pnpm pack` lists, `packages/sigil/docs/` and the
+  skills among it. `docs/full-screen-apps.md` linked `../src/components/panel.ts`
+  and a dozen more, `../../../examples/hello` and the rest of `examples/`, and
+  `getting-started.md` linked the toolchain as `../../cli/README.md`. Every one
+  resolves in a checkout and in no install: `src/` is not in `files`, a sibling
+  package is another tarball, and `examples/` and `demos/` are published nowhere. npm
+  rewrites a README's relative links and nothing rewrites `docs/`, which is what an
+  agent reads out of `node_modules` -- a link that goes nowhere there is a
+  misleading one. Resolving every relative link in every packed `.md` found 39
+  distinct file-and-target pairs in five packages (`@ttylabs/sigil` 33, `@ttylabs/cli` 2,
+  `@ttylabs/screenshot` 2, `@ttylabs/config-yaml` 1, `@ttylabs/pty` 1), and 50 uses
+  of them. They are
+  `https://github.com/cb1kenobi/sigil/blob/main/<path>` for a file and
+  `.../tree/main/<path>` for a directory, with a fragment kept. Only the **target**
+  of each link was edited, never the prose around it, and what is not shipped --
+  `AGENTS.md`, `docs/history/` -- is untouched.
+- **`main`, not a release tag, and that is the known limit.** A link pinned to the
+  installed version would need the version at pack time and there is no tag scheme
+  to name one by, so a shipped link describes the file as it is on the default
+  branch and not as it was in the release being read. It is the same reasoning that
+  keeps the skills off the website, which describes whichever version it is on, and
+  it is the smaller of the two evils: the alternative is a link that resolves
+  nowhere. Pinning is the follow-up, and the `https://github.com/cb1kenobi/sigil/`
+  prefix is one string to find.
+- **Three things read these links, and each answers a different question.**
+  `packages/cli/test/shipped-links.test.ts` asks `pnpm pack --dry-run --json` for
+  each published package, in the manner of `what every package publishes`, and fails
+  a relative link that does not land in the file list -- a directory lands if
+  anything is under it, and a fragment is not read, because the other test reads
+  those. `packages/sigil/test/markdown-links.test.ts` follows the repository's own
+  address back into the tree: the file or directory has to exist, in the form GitHub
+  serves it (`blob` for a file, `tree` for a directory, which is otherwise a
+  redirect), and a fragment has to be a heading. Any other `https:` link is still
+  skipped, as it always was. And the website's `guideLink()` reads the address as
+  the path it names and answers as it did for the relative spelling, so
+  `../src/components/panel.ts` and its absolute form both reach `/docs/components/panel`
+  there: without that the move would have taken the component pages away from the
+  site's guides, which is what its tests caught.
+- **One reader of a link, shared.** `markdown-reader.ts` in `packages/sigil/test/`
+  is what `markdown-links.test.ts` already held, moved so that both tests agree on
+  what a link is -- outside a fence, a code span and a comment, inline or a
+  reference definition. It imports nothing and is a build and type-check input of
+  this package in `turbo.json`, like `executable.ts`. `pack-list.ts` beside the new
+  test is `packList()` out of `cli.test.ts` **copied**, not moved, since another change
+  held that file; deleting the copy there in favor of the import is a follow-up.
