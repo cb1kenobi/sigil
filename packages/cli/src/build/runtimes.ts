@@ -706,13 +706,17 @@ export async function resolve(
   let discarded: Distrusted | undefined;
 
   if (here?.path) {
-    discarded = isOwn(runtime, here.path) ? distrust(runtime, version, here.path) : undefined;
+    const own = isOwn(runtime, here.path);
+
+    // marked **before** it is hashed: the check reads the whole executable, and an entry last used
+    // thirty days ago would look stale to another build's sweep for all of that time
+    if (own) {
+      markUsed(dirname(here.path));
+    }
+
+    discarded = own ? distrust(runtime, version, here.path) : undefined;
 
     if (discarded === undefined) {
-      if (isOwn(runtime, here.path)) {
-        markUsed(dirname(here.path));
-      }
-
       return here.path;
     }
   }
@@ -808,11 +812,11 @@ export async function bunTargetRuntime(
     const at = join(cacheDir(root, 'bun', version), executable('bun', target.platform));
 
     if (existsSync(at)) {
+      // before the check, for the reason `resolve()` marks before it
+      markUsed(dirname(at));
       discarded = distrust('bun', version, at, target);
 
       if (discarded === undefined) {
-        markUsed(dirname(at));
-
         return at;
       }
     }

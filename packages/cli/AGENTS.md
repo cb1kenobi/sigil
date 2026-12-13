@@ -7301,11 +7301,11 @@ about what a valid app is would be the worse half of the feature.
 
   **A cached runtime nothing has used for thirty days is removed, and "no sweep" was never chosen
   (SIG-1134).** The cache said "no sweep" only because `sweep()` was written for `.partial-*`
-  directories, and an app that moves from one Bun release to the next kept every older one -- a few
-  hundred megabytes each -- for good. The rule is last use, which a user can predict: `sweep()`
+  directories, and an app that moves from one Bun release to the next kept every older one -- 60 to 150
+  megabytes each (measured: `node` 147 MB, `bun` 89 MB) -- for good. The rule is last use, which a user can predict: `sweep()`
   removes a `<major>.<minor>.<patch>` directory whose last use is more than thirty days ago. The
   last use is `.sigil-used` in the entry, which `resolve()` and `bunTargetRuntime()` touch with one
-  `utimes` when they hand an entry out of sigil's own cache, and which `download()` touches when it
+  `utimes` when they hand an entry out of sigil's own cache -- _before_ the check that hashes it, so the hash's tens of milliseconds are not spent looking stale to another build's sweep -- and which `download()` touches when it
   lays down a new one. It is the entry's own record because an executable's access time is not
   one: a `noatime` mount never moves it, and `relatime` moves it once a day. Measured, a `utimes`
   is 5 microseconds a build, beside the 25 ms that re-hashing a 60 MB runtime already costs there
@@ -7317,7 +7317,7 @@ about what a valid app is would be the worse half of the feature.
   something is being downloaded into that cache -- a build that finds its runtime cached sweeps nothing,
   and the runtime directory of a `bun-targets/<triple>` is swept only by a download into that triple.
   Best effort and per entry, like it: a directory that cannot be examined or removed is skipped, silently,
-  and what Windows leaves of a half-removed one is an entry `distrust()` already discards. It is
+  and what a Windows lock leaves of a half-removed one is either an entry `distrust()` discards (no record) or a complete one with its marker gone, which the next sweep gives thirty more days. It is
   `rmSync()` once, not `removeScratch()`'s retries, so an entry a scanner holds costs nothing and is tried
   again by the next download. **What it never removes:** an entry with no marker is given one and kept,
   because it is from before the marker existed or has just been made, so the first sweep after an upgrade
@@ -7334,7 +7334,7 @@ about what a valid app is would be the worse half of the feature.
   second build downloading a different version in that instant. If it lands between the record and the
   executable, SIG-1133's `ENOENT` path puts both down again; if it lands before the first `lay()`'s
   record rename, that `lay()` throws the rename's own `ENOENT` and the build is run again. Nothing
-  unverified is used either way. A
+  unverified is used either way. Two more limits, both costing a re-download and nothing else: a cache restored from CI carries its old modification times, so an entry restored at over thirty days is swept by the first download in that run; and `utimes` with an explicit time is the file's owner's to do, so in a cache shared between users a marker the other user owns cannot be touched, and that entry is swept thirty days after the last use by its owner. A
   user can clear the whole cache by hand at any time -- it is only ever a re-download -- and
   the README's "Packaging a binary" says where it is.
 

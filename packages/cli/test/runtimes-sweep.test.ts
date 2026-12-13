@@ -32,6 +32,9 @@ const EXE = process.platform === 'win32' ? 'node.exe' : 'node';
 
 /** Which removals and which marks fail, as a file system that refuses them would. */
 const refuse = vi.hoisted(() => ({
+  /** Runs when a file is read or a rename is made, so a test can look at the entry at that moment. */
+  reading: undefined as ((path: string) => void) | undefined,
+  renaming: undefined as ((to: string) => void) | undefined,
   marking: false,
   removing: (_path: string): boolean => false,
 }));
@@ -41,6 +44,16 @@ vi.mock('node:fs', async (original) => {
 
   return {
     ...actual,
+    readFileSync: (...args: Parameters<typeof actual.readFileSync>) => {
+      refuse.reading?.(String(args[0]));
+
+      return actual.readFileSync(...args);
+    },
+    renameSync: (from: string, to: string) => {
+      refuse.renaming?.(String(to));
+
+      return actual.renameSync(from, to);
+    },
     rmSync: (path: string, options?: Parameters<typeof actual.rmSync>[1]) => {
       if (refuse.removing(String(path))) {
         throw Object.assign(new Error(`EBUSY: resource busy or locked, rmdir '${path}'`), {
@@ -151,6 +164,8 @@ describe('a runtime nothing has used for thirty days (SIG-1134)', () => {
     rmSync(join(box, 'cache'), { force: true, recursive: true });
     refuse.marking = false;
     refuse.removing = () => false;
+    refuse.reading = undefined;
+    refuse.renaming = undefined;
   });
 
   afterEach(() => {
@@ -177,6 +192,24 @@ describe('a runtime nothing has used for thirty days (SIG-1134)', () => {
       expect(Date.now() - usedAt(at)).toBeLessThan(60_000);
     });
 
+    it('should record the use before it hashes the entry, which is as long as the entry looks stale', async () => {
+      // the check reads the whole executable, and another build's sweep landing in that time must
+      // already find the entry used
+      const at = entry('9.9.1', { used: 40 });
+      const ages: number[] = [];
+      refuse.reading = (path) => {
+        if (path === join(at, EXE)) {
+          ages.push(Date.now() - usedAt(at));
+        }
+      };
+      offline();
+
+      await resolve('node', '9.9.1', TARGET);
+
+      expect(ages).toHaveLength(1);
+      expect(ages[0]).toBeLessThan(60_000);
+    });
+
     it("should record the use of a Bun cross target's runtime too", async () => {
       const under = join(box, 'cache', 'sigil/runtimes', 'bun-targets', 'bun-linux-x64');
       const at = join(under, '9.9.1');
@@ -198,7 +231,18 @@ describe('a runtime nothing has used for thirty days (SIG-1134)', () => {
       utimesSync(join(at, MARKER), when, when);
       offline();
 
+      const ages: number[] = [];
+      refuse.reading = (path) => {
+        if (path === join(at, 'bun')) {
+          ages.push(Date.now() - usedAt(at));
+        }
+      };
+
       expect(await bunTargetRuntime('9.9.1', TARGET)).toBe(join(at, 'bun'));
+
+      // and before it was hashed
+      expect(ages).toHaveLength(1);
+      expect(ages[0]).toBeLessThan(60_000);
 
       expect(Date.now() - usedAt(at)).toBeLessThan(60_000);
     });
@@ -234,6 +278,20 @@ describe('a runtime nothing has used for thirty days (SIG-1134)', () => {
         expect(Date.now() - usedAt(join(root(), VERSION))).toBeLessThan(60_000);
       }
     );
+
+    it('should mark the entry it fills before the record is moved into it', COLD, async () => {
+      const marked: boolean[] = [];
+      refuse.renaming = (to) => {
+        if (basename(to) === 'sigil-verified.json') {
+          marked.push(existsSync(join(root(), VERSION, MARKER)));
+        }
+      };
+      origin();
+
+      await resolve('node', VERSION, TARGET);
+
+      expect(marked).toEqual([true]);
+    });
 
     it('should keep an entry with no marker and start its thirty days', COLD, async () => {
       const unmarked = entry('9.9.1');

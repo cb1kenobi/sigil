@@ -143,9 +143,9 @@ entry from before this check has no record and is fetched once more.
 
 **The runtime cache.** Fetched runtimes live in `sigil/runtimes/` under your XDG cache
 directory (`~/.cache` on Linux, `~/Library/Caches` on macOS, `%LOCALAPPDATA%` on Windows):
-`node/<version>`, `bun/<version>` and `bun-targets/<platform-arch>/<version>`, a few
-hundred megabytes each. Each build that uses one notes it, and a runtime no build has used for
-**30 days** is removed the next time `sigil package` downloads one into the same cache, so an
+`node/<version>`, `bun/<version>` and `bun-targets/<triple>/<version>`, 60 to 150
+megabytes each. Each build that uses one notes it, and a runtime no build has used for
+**30 days** is removed the next time `sigil package` downloads a runtime into the same one of those directories, so an
 app that moves from one Bun release to the next does not keep every older one for good. It is
 removed one entry at a time and never stops a build; the cost is a re-download if you ask for
 that version again. Deleting the `sigil/runtimes` directory by hand is always safe, and costs
