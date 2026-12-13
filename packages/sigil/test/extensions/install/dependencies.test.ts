@@ -286,23 +286,46 @@ function bunIn(
 /**
  * How long one read of the process table may take before it is ended and called hung. A listing
  * is a program of its own (PowerShell, on Windows), and a hung one used to leave a test waiting
- * out its own 90 s and failing without saying which wait it was (SIG-1126). Measured on macOS,
- * `ps` answered in 154 ms at the median and 221 ms at the worst of 120 reads started forty at a
- * time on a machine at a load of 4.5; PowerShell's CIM query is the slow one and is unmeasured
- * here. What is known of it is the one slow read on record: the SIG-1123 case was 45.7 s in with a
- * single read that began when git first connected, so a read that ends is no more than about
- * 40 s, and the deadline is that. It is a bound on a read that never ends, and a healthy one
- * that is slower still is the read of a runner that cannot run this test. It is the most one
- * read may have, and a read gets less when the test's budget has less left (`BUDGET`, SIG-1128).
+ * out the test's own timeout and failing without saying which wait it was (SIG-1126).
+ *
+ * **Measured on the hosted Windows runners (SIG-1127)**, over node 22, 24 and 26 on
+ * `windows-latest`, with the whole suite running beside the test. The first read of a job is the
+ * one that varies, and it is a cold start (PowerShell and the first `Get-CimInstance` after
+ * it), where every later read took 0.45 to 0.64 s (twelve of them):
+ *
+ * - with three empty PowerShells started just before it (PR 1083, runs 49091060156 and
+ *   49092930517, six jobs): 1.2 to 3.1 s, median 1.8 s;
+ * - with nothing before it: 3.6 s (node 24 and 26, run 49103947300), **17.2 s** (node 22, same
+ *   run; a second PowerShell started at 10 s beside it answered in the same millisecond, so it
+ *   was the machine and not that process), and **more than 20 s** (node 22, run 49095445702,
+ *   which failed at the 20 s this constant had then, "timed out after 20000 ms and was killed").
+ *
+ * So a cold first read is slow and not hung, 3.6 s at best and 17 s or more at worst, and the
+ * largest is unknown (the failed run stopped at 20 s). 40 s is twice what is known to have
+ * happened, and it is the figure SIG-1126 took from SIG-1123's 45.7 s case, which a cold first
+ * read explains. `ps` on macOS answered in 154 ms at the median and 221 ms at the worst of 120
+ * reads at a load of 4.5.
+ *
+ * It is consistent with `BUDGET`: with `TEST_TIMEOUT` of 120 s the budget is 105 s, and a read
+ * at its deadline leaves `INSTALL_WINDOWS` and `INSTALL_SLACK` for the install with 25 s to spare
+ * for the rest (the test below holds the sum). A read is also given no more than is left of the
+ * budget (`listed()`). A bound on a read that never ends, and not a prediction: a read slower
+ * than this is the read of a runner that cannot run the test.
  */
 const LISTING_DEADLINE = 40_000;
 
+/** The install's own timeout on Windows, where PowerShell starts slowly (the test below). */
+const INSTALL_WINDOWS = 30_000;
+
+/** What ending the tree may add to the install's stop: the manager's own `giveUp`. */
+const INSTALL_SLACK = 10_000;
+
 /** How long vitest gives the real-bun test before it calls it hung. */
-const TEST_TIMEOUT = 90_000;
+const TEST_TIMEOUT = 120_000;
 
 /**
  * How long the real-bun test's steps may take **together**, which ends before `TEST_TIMEOUT` does
- * (SIG-1128). Each step had a limit of its own -- the install's stop, a read's 40 s, the wait for
+ * (SIG-1128). Each step had a limit of its own -- the install's stop, a read's deadline, the wait for
  * a process to end -- and they were not counted against each other, so a run in which every step
  * was slow and one read hung reached vitest's timeout first, and that failure says only that the
  * test timed out: the failure SIG-1126 set out to stop. A deadline the steps share, with 15 s
@@ -2851,12 +2874,12 @@ describe('the real bun', () => {
 
         // a Windows runner starts bun, then git, then reads the process table with
         // PowerShell, and the tree has to be read before the stop
-        const timeout = process.platform === 'win32' ? 30_000 : 8000;
+        const timeout = process.platform === 'win32' ? INSTALL_WINDOWS : 8000;
         // what ending the tree may add to the stop; the install itself gives up on a tree that
         // will not end ten seconds after it (`giveUp`), which is the most it can take
         const stop = 8000;
 
-        spent.need('the install', timeout + 10_000);
+        spent.need('the install', timeout + INSTALL_SLACK);
 
         const started = Date.now();
 
@@ -3313,7 +3336,7 @@ describe('the process tree a test reads from the table', () => {
       const started = Date.now();
 
       // a step that takes 1.2 s of it, and the next has what is left: a listing that would
-      // have had its 40 s, and is not over until the stand-in ends of its own accord at 10 s
+      // have had its whole deadline, and is not over until the stand-in ends of its own accord at 10 s
       await new Promise((done) => setTimeout(done, spent.allow('a pause', 1200)));
 
       const error = await listed(spent, 'the second step', hangs).then(
@@ -3325,7 +3348,7 @@ describe('the process tree a test reads from the table', () => {
 
       expect(error?.message).toMatch(/^the second step failed after it was given \d+ ms: /);
       expect(error?.message).toMatch(/listing the process table .* timed out after \d+ ms/);
-      // what was left, and not the 40 s a listing may have. A timer may fire a few ms early
+      // what was left, and not the deadline a listing may have. A timer may fire a few ms early
       // by `Date.now()`, which is why this is not 2800
       expect(had).toBeGreaterThan(0);
       expect(had).toBeLessThan(3500);
@@ -3351,6 +3374,13 @@ describe('the process tree a test reads from the table', () => {
       expect(error?.message).toMatch(/^the third step had no time left: the 200 ms /);
       // not even started
       expect(existsSync(ran)).toBe(false);
+    });
+
+    it('should leave the install its time after a first read that took the whole deadline (SIG-1127)', () => {
+      // a read that ends by its own deadline must not be what makes the install refuse to start:
+      // the budget leaves the install its stop after a read that took its whole deadline, which is
+      // what the first read of a Windows runner may do (it took 17 s once, and more than 20 s)
+      expect(LISTING_DEADLINE + INSTALL_WINDOWS + INSTALL_SLACK).toBeLessThanOrEqual(BUDGET);
     });
 
     it('should refuse a step that needs more than is left, with what it had', () => {
