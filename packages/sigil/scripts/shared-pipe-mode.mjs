@@ -75,7 +75,8 @@ const says = (dir) => `fs.writeFileSync(${file(dir, 'pid')}, String(process.pid)
 const fill = (dir) => `
   const chunk = 'x'.repeat(1024);
   let writes = 0;
-  while (process.stdout.write(chunk)) writes++;
+  // a terminal's write() never returns false, so the count is what says it has stopped
+  while (process.stdout.write(chunk)) fs.writeFileSync(${file(dir, 'count')}, String(++writes));
   fs.writeFileSync(${file(dir, 'returned')}, String(writes));
   setTimeout(() => { fs.writeFileSync(${file(dir, 'timer')}, ''); process.exit(0); }, 50);
 `;
@@ -216,6 +217,15 @@ for (const [signal, code] of [
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** A number a trial wrote to one of its files, or 0 before it has. */
+const number = (dir, name) => {
+  try {
+    return Number(readFileSync(join(dir, name), 'utf8'));
+  } catch {
+    return 0;
+  }
+};
+
 /** What a trial's directory says about its writer. */
 const verdictOf = (dir) => {
   const seen = new Set(readdirSync(dir));
@@ -248,27 +258,41 @@ const onPipe = async (dir, source) => {
 const onTerminal = async (dir, source) => {
   const started = Date.now();
   let verdict;
-  const tester = Bun.spawn([Bun.which('node') ?? 'node', '-e', source], {
-    terminal: {
-      cols: 80,
-      rows: 24,
-      data() {
-        if (verdict === undefined) {
-          Atomics.wait(
-            new Int32Array(new SharedArrayBuffer(4)),
-            0,
-            0,
-            Math.max(0, WAIT_MS - (Date.now() - started))
-          );
-          verdict = verdictOf(dir);
-        }
+  // under a shell that outlives `outer`: the pty is hung up when its session leader exits, and
+  // a trial where `outer` leaves would then be measuring a hung-up terminal
+  const tester = Bun.spawn(
+    ['sh', '-c', '"$0" -e "$1"; sleep 30', Bun.which('node') ?? 'node', source],
+    {
+      terminal: {
+        cols: 80,
+        rows: 24,
+        data() {
+          if (verdict === undefined) {
+            Atomics.wait(
+              new Int32Array(new SharedArrayBuffer(4)),
+              0,
+              0,
+              Math.max(0, WAIT_MS - (Date.now() - started))
+            );
+            // write() on a terminal never returns `false`, so a held pty is told from a fast
+            // writer by the count standing still: the writer is in write(2), and nothing here
+            // has read the pty since the first chunk
+            const before = number(dir, 'count');
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
+            const after = number(dir, 'count');
+            verdict =
+              after === before && after > 0
+                ? `the writer stopped after ${after} writes: it is blocked in write()`
+                : `the writer was still writing (${before} then ${after} writes)`;
+          }
+        },
       },
-    },
-  });
+    }
+  );
   // a pty's child is a session leader, so its group is its own
   left.push({ dir, group: tester.pid });
   await sleep(WAIT_MS + 1500);
-  return verdict ?? verdictOf(dir);
+  return verdict ?? 'the pty delivered nothing';
 };
 
 /** Reads its stdin and ticks every 20 ms, with a child spawned as `spawned` says, if any. */
@@ -288,23 +312,19 @@ const reader = (dir, spawned) => `
   }
 `;
 
-/** A number a trial wrote to one of its files, or 0 before it has. */
-const number = (dir, name) => {
-  try {
-    return Number(readFileSync(join(dir, name), 'utf8'));
-  } catch {
-    return 0;
-  }
-};
-
 /**
  * What a reader's directory says: bytes arrive a second in, and one more three seconds in.
  * It is sampled twice with nothing arriving, which says whether the loop runs while the
  * pipe is empty, and again once the extra byte has been read and had 300 ms to be acted on.
  */
-const observe = async (dir) => {
+const observe = async (dir, bytes) => {
   const sample = () => ({ bytes: number(dir, 'bytes'), ticks: number(dir, 'ticks') });
-  await sleep(1700);
+  // the first sample is taken once what was written has been read, which a busy runner
+  // delivers late, and not at a time
+  for (let waited = 0; waited < 4000 && number(dir, 'bytes') < bytes; waited += 20) {
+    await sleep(20);
+  }
+  await sleep(200);
   const first = sample();
   await sleep(800);
   const second = sample();
@@ -360,10 +380,12 @@ const read = async (trial) => {
   }
   left.push({ dir, group: tester.pid });
   if (trial.socket) {
+    // the tester may be gone by then if the trial gave up, which is not an error here
+    tester.stdin.on('error', () => {});
     setTimeout(() => tester.stdin.write(Buffer.alloc(trial.bytes)), 1000);
     setTimeout(() => tester.stdin.write('x'), 3000);
   }
-  const verdict = await observe(dir);
+  const verdict = await observe(dir, trial.bytes);
   console.log(`${trial.name.padEnd(46)} ${verdict}`);
   clean();
 };
@@ -379,14 +401,14 @@ const readTerminal = async () => {
   left.push({ dir, group: tester.pid });
   setTimeout(() => tester.terminal.write(Buffer.alloc(65536, 120)), 1000);
   setTimeout(() => tester.terminal.write('x'), 3000);
-  const verdict = await observe(dir);
+  const verdict = await observe(dir, 65536);
   console.log(`${"reader on a terminal, 'inherit', 65536 bytes".padEnd(46)} ${verdict}`);
   clean();
 };
 
 const mode = process.argv[2] ?? '--pipe';
 if (!['--pipe', '--terminal', '--read'].includes(mode)) {
-  console.log('usage: shared-pipe-mode.mjs [--terminal | --read]');
+  console.error('usage: shared-pipe-mode.mjs [--terminal | --read]');
   process.exit(2);
 }
 if (mode === '--terminal' && typeof Bun === 'undefined') {
