@@ -4091,8 +4091,43 @@ written into the name), and each completion rule dropped (the walk, the spec).
   its default before the entry is read, and no argument is inferred (`argv.n` is
   `unknown`, and the entry is refused as `undefined`). It is the same against the
   old `Transformer`, so it is not this change, and an annotated parameter
-  `(v: string) =>` is not affected. An option's `transform` is unaffected either
-  way.
+  `(v: string) =>` is not affected. An option's `transform` was recorded here as
+  unaffected, and that was wrong under `noImplicitAny` (SIG-1136, below).
+
+  **An unannotated `transform` parameter compiles under `strict`, in all three
+  places (SIG-1136).** SIG-1121 turned `noImplicitAny` on and the claim above was
+  false for an option: `command({ options: { '--p <n>': { type: 'int', transform:
+  (v) => ... } } })`, the method form `transform(v) {}`, and a command written under
+  `Schema.commands` were each TS7006. Measured under the package's own strict
+  tsconfig, which is the scaffold's, and the cause is two things rather than the one
+  the ticket guessed. In a `command()` call the arrow is context-sensitive, so
+  TypeScript infers `O` from everything but the arrow and then contextually types the
+  arrow from that inferred `O`, whose `transform` member has no signature to give --
+  `Option` and `Transformer` were never consulted, because the constraint is only a
+  fallback for a parameter with no candidate. The call's parameter is
+  `Command<O, A> & { options?: OptionDeclarations }` for that reason: the intersection
+  puts the constraint back as a second contextual type and changes nothing `O` is
+  inferred from, which `infer.test.ts` and the `argv` assertions beside the new tests
+  confirm. Under `Schema.commands` there is no generic at all: the value is checked
+  against `AnyCommand`, which is `Command<any, any>` on purpose (see its docblock), and
+  `options` on that is `any`, a contextual type for nothing. `Command.options` is
+  `0 extends 1 & O ? OptionDeclarations : O`, so `any` reads as the wide declaration and
+  every other `O` is itself. Narrowing `AnyCommand` to `Command<OptionDeclarations, any>`
+  was tried first and does not work: a command with a narrow `run` is not assignable to
+  one whose `run` takes the wide `argv`, which is the reason for the `any`.
+
+  **The parameter is `any`, and it is not typed from the declared `type`,** which was
+  the ticket's first wish. `type: 'int'` describes what the option lands on _after_
+  coercion, and a transform runs _before_ it: the value is the string argv wrote, so
+  `(v) => v * 2` on an `int` is a string times a number, and a `number` parameter
+  would be a type that is wrong at run time. Typing it from the raw input instead --
+  `string` for a valued option, `boolean` for a flag, a number for a counter -- is
+  honest, and is a breaking change for every transform that reads a property of an
+  `any` or annotates something wider, and it needs the format hint, `choices` and
+  `multiple` read a second time in `infer.ts`. It is not done here; `any` is what
+  `Transformer` has said since SIG-1105. Pinned in `test/transform-types.test.ts`
+  ("an unannotated transform under strict"): `pnpm type-check` is what fails, and
+  reverting either half fails it on the lines that half serves.
 
 - **`Schema.hooks` is the root command's hooks, and declares the ones the
   root fires (SIG-1118).** The schema is initialized into the root command, so

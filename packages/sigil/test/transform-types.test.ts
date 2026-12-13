@@ -2,7 +2,7 @@ import { command } from '../src/command.js';
 import { options } from '../src/options.js';
 import { parse } from '../src/parser/parse.js';
 import type * as Types from '../src/types.js';
-import type { Argument, Option, ParseState, Transformer } from '../src/types.js';
+import type { Argument, Option, ParseState, Schema, Transformer } from '../src/types.js';
 import { describe, expect, it } from 'vitest';
 
 /**
@@ -159,16 +159,14 @@ describe('inference through a transform', () => {
   it('should keep the declared type of the destination whatever a transform returns', () => {
     command({
       options: {
-        // annotated because an unannotated `v` here is TS7006 under strict (SIG-1121), which is a gap in
-        // what `command()` infers rather than something this test is about
-        '--port <n>': { type: 'int', transform: (v: unknown) => String(v) },
-        '--name [n]': { type: 'string', transform: async (v: string) => v.trim() },
-        '--tag [t]': { multiple: true, transform: (v: string) => v },
+        '--port <n>': { type: 'int', transform: (v) => String(v) },
+        '--name [n]': { type: 'string', transform: async (v) => v.trim() },
+        '--tag [t]': { multiple: true, transform: (v) => v },
       },
       // an argument's parameter is annotated: an unannotated one in an `args` entry
       // makes the whole entry context-sensitive and TypeScript falls back to the
       // default for the tuple, so no argument is inferred -- measured against the
-      // old type as well, so it is not this change
+      // old type as well, so it is not this change (see SIG-1136 in `parser/AGENTS.md`)
       args: [{ name: '<count>', type: 'int', transform: (v: string) => `${v}` }],
       run: ({ argv }) => {
         expectType<number>()<typeof argv.port>(true);
@@ -187,6 +185,94 @@ describe('inference through a transform', () => {
       options: declared,
       run: ({ argv }) => {
         expectType<number>()<typeof argv.level>(true);
+      },
+    });
+    expect(true).toBe(true);
+  });
+});
+
+// SIG-1136. An unannotated `transform` parameter was TS7006 under `noImplicitAny`, which
+// `strict` implies and the app `sigil new` scaffolds turns on, in three places: the
+// parameter of a `command()` call, and of a command written as a bare literal under
+// `commands`. This file is compiled `strict` like every package (SIG-1121), so a
+// parameter with no contextual type fails `pnpm type-check` here rather than in an app,
+// and that failure -- not an assertion at run time -- is what these pin.
+describe('an unannotated transform under strict', () => {
+  it('should type the parameter of an arrow in a command() call', () => {
+    command({
+      options: {
+        '--port <n>': {
+          type: 'int',
+          transform: (v) => {
+            expectType<any>()<typeof v>(true);
+            return Number(v) * 2;
+          },
+        },
+      },
+      run: ({ argv }) => {
+        expectType<number>()<typeof argv.port>(true);
+      },
+    });
+    expect(true).toBe(true);
+  });
+
+  it('should type the parameter of a method shorthand in a command() call', () => {
+    command({
+      options: {
+        '--port <n>': {
+          type: 'int',
+          transform(v, state) {
+            expectType<any>()<typeof v>(true);
+            expectType<ParseState>()<typeof state>(true);
+            return Number(v) * 2;
+          },
+        },
+      },
+    });
+    expect(true).toBe(true);
+  });
+
+  it('should type the parameter in a command declared under Schema.commands', async () => {
+    const schema: Schema = {
+      commands: {
+        wrapped: command({
+          options: { '--port <n>': { type: 'int', transform: (v) => Number(v) * 2 } },
+        }),
+        bare: {
+          options: { '--port <n>': { type: 'int', transform: (v) => Number(v) * 3 } },
+        },
+        nested: {
+          commands: {
+            deep: {
+              options: {
+                '--port <n>': {
+                  type: 'int',
+                  transform(v) {
+                    return Number(v) * 4;
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    };
+    expect((await parse({ argv: ['wrapped', '--port', '2'], schema })).argv.port).toBe(4);
+    expect((await parse({ argv: ['bare', '--port', '2'], schema })).argv.port).toBe(6);
+    expect((await parse({ argv: ['nested', 'deep', '--port', '2'], schema })).argv.port).toBe(8);
+  });
+
+  it('should still infer what a command declared, with the transform unannotated', () => {
+    command({
+      options: {
+        '--level <n>': { type: 'int', transform: (v) => Number(v) },
+        '--mode [m]': { choices: ['a', 'b'], transform: (v) => v },
+      },
+      args: ['<entry>'],
+      run: ({ argv }) => {
+        expectType<number>()<typeof argv.level>(true);
+        expectType<'a' | 'b' | undefined>()<typeof argv.mode>(true);
+        expectType<string>()<typeof argv.entry>(true);
       },
     });
     expect(true).toBe(true);

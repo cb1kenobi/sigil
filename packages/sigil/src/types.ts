@@ -434,7 +434,10 @@ export interface Command<
   load?: CommandLoader;
   hooks?: CommandHooks;
   name?: string;
-  options?: O;
+  // `any` is what `AnyCommand` instantiates, and an `any` here is a contextual type for
+  // nothing: a bare command under `Schema.commands` would give an unannotated
+  // `transform` parameter no type (SIG-1136)
+  options?: 0 extends 1 & O ? OptionDeclarations : O;
   path?: string;
   /**
    * Claims the rest of argv: every token after this command's name is handed
