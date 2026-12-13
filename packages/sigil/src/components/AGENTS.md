@@ -14177,6 +14177,16 @@ there is the bars, which are drawn on every line.
   Mac and at 57.29 and 61.58 on node 22, 55.20 and 63.42 on node 24, and 57.21 and
   61.79 on node 26 on the runners, and no other highlighter check failing.
 
+  The same file pins three more of the choices above, each sabotaged to fail: the
+  second look reads over 10 ms and not the caller's span, the wall clock's look
+  stops at seven runs on a clock with a second look (a wait that ends after the
+  seventh run is not read past, and the CPU clock is asked), and a read too fast for
+  the CPU clock to tell from none keeps the wall clock's ratio rather than
+  throwing `the clock read nothing`. Two are argued and not pinned: that `ticks` is
+  the smaller of the two clocks, and that the second look has the extra two seconds
+  -- the fake CPU clock is an exact floor, with no stale reading to be under and no
+  noise to sample past.
+
 - **The read count is sized after a warm-up read and sized again by a batch that
   does not fill the span, because one cold read decided it (SIG-727).**
   `markdown-malformed.test.ts` failed on an Ubuntu job, node 24, in PR #725 -- a PR

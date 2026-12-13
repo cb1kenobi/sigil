@@ -446,6 +446,55 @@ describe('growthOf()', () => {
     );
 
     it.skipIf(typeof process.threadCpuUsage !== 'function')(
+      'should read the CPU clock over a span of ten milliseconds for the second look',
+      async () => {
+        // the small side's longest run of reads in a row is the batches that size the
+        // count, doubling, and the first batch measured after them: a span of three
+        // milliseconds stops at 512 of these, which is 1,536 in a row, and a span of
+        // ten at 1,024, which is 3,071
+        let longest = 0;
+        let run = 0;
+        const clock = await kernel(stalled);
+        const counted = (input: string): number => {
+          run = input === small ? run + 1 : 0;
+          longest = Math.max(longest, run);
+          return clock.read(input);
+        };
+        clock.growthOf(counted, small, large, 8, 'span', SPAN, 24);
+        expect(longest).toBeGreaterThan(2000);
+      }
+    );
+
+    it.skipIf(typeof process.threadCpuUsage !== 'function')(
+      'should look at the CPU clock after seven runs of the wall clock and not after two seconds of it',
+      async () => {
+        // the large side waits in each of the first seven runs and not after, which the
+        // wall clock would read past if it had the extra sampling a clock without a
+        // second look has -- and then the CPU clock would never be asked
+        let turns = 0;
+        let last = '';
+        const clock = await kernel((input) => {
+          const side = input === large ? 'large' : 'small';
+          const wait = side === 'large' && last !== 'large' && ++turns <= 7 ? WAIT : 0;
+          last = side;
+          return { cpu: walk(input), wait };
+        });
+        expect(clock.growthOf(clock.read, small, large, 8, 'early', SPAN, 24)).toBeLessThan(24);
+        expect(clock.cpuReads()).toBeGreaterThan(0);
+      }
+    );
+
+    it.skipIf(typeof process.threadCpuUsage !== 'function')(
+      "should keep the wall clock's ratio for a read too fast for the CPU clock to tell from none",
+      async () => {
+        // a quadratic walk of a tenth of a microsecond: 4096 of the small side are
+        // under a step of the CPU clock, so the second look reads nothing
+        const clock = await kernel((input) => ({ cpu: squared(input) / 100, wait: 0 }));
+        expect(clock.growthOf(clock.read, small, large, 8, 'fast', SPAN, 24)).toBeGreaterThan(24);
+      }
+    );
+
+    it.skipIf(typeof process.threadCpuUsage !== 'function')(
       'should read a quadratic walk as growth however it is waited for',
       async () => {
         const clock = await kernel((input) => ({ cpu: squared(input), wait: 0 }));

@@ -7,7 +7,7 @@
  * `markdown-malformed.test.ts` each had their own, and the one that had not been
  * through SIG-627 and SIG-640 timed out on a macOS runner.
  *
- * Five things make it stable, each one a failure measured on a loaded machine.
+ * Six things make it stable, each one a failure measured on a loaded machine.
  *
  * - **CPU time rather than wall time** where the platform can say it (SIG-627). A
  *   wall-clock best of seven survives a stall that lands on some of the runs and
@@ -52,7 +52,7 @@
  * - **A second look on the CPU clock, over a span it can be read over, where that
  *   clock bills in ticks** (SIG-1140). More samples do not help when every one of
  *   them is cut, which is what the self-hosted Linux runners did to the highlighter's
- *   checks: three runners on a machine of 24 cores, a load average of 17 to 25, a
+ *   checks: three runners on a machine of 24 cores, a load average of 17 to 38, a
  *   CPU clock that moves a millisecond at a step (`cpuStep()` read 0.95 to 1.0
  *   there, and `/proc/thread-self/schedstat` 0.94 to 0.97, so that is not a finer
  *   clock to be had), and so the wall clock. One shape's large side read, in wall
@@ -131,7 +131,11 @@ const FINEST = 0.1;
  * The coarsest step a CPU clock may take and still be read over a span of
  * {@link TICKED_SPAN} (SIG-1140): a scheduler tick of a millisecond is a tenth of
  * it, and the four of a kernel built for a slower tick and the fifteen of Windows
- * are not. Where it is over this the wall clock is all there is.
+ * are not. Where it is over this the wall clock is all there is. It is asked of
+ * `cpuStep()`, which is an average, so a clock of four milliseconds that also moves a
+ * little between its ticks reads as two and is taken for the finer one; a second look
+ * on it is a few milliseconds out over ten, which cannot turn sixty-four into
+ * twenty-four.
  */
 const TICK = 2;
 
@@ -335,7 +339,12 @@ export function growthOf<Input = string>(
   };
   let found = look(plain, span, ticked ? 0 : EXTRA_MS);
   if (ticked && !settled(found.bestSmall, found.bestLarge, limit)) {
-    found = look(ticks, Math.max(span, TICKED_SPAN), EXTRA_MS);
+    const again = look(ticks, Math.max(span, TICKED_SPAN), EXTRA_MS);
+    // a read too fast for a tick clock to tell from none has no second look to give,
+    // and the first one's ratio, which is over the limit, stands
+    if (again.bestSmall > 0) {
+      found = again;
+    }
   }
   return ratioOf(found.bestSmall, found.bestLarge, found.reads, label);
 }
@@ -354,7 +363,10 @@ export function growthOf<Input = string>(
  * clock, but on the wall clock -- Windows and the Linux CI runners -- every
  * `setImmediate` a read yields to is time on **both** sides. A read should
  * therefore yield as little as it can, and a ratio of two sizes that each wait
- * the same is pulled towards one, which can hide growth and cannot invent it.
+ * the same is pulled towards one, which can hide growth and cannot invent it. Where
+ * the CPU clock bills in ticks and the wall clock's ratio is over `limit`, the second
+ * look is on thread time, so a read that is growth in what it waits for rather
+ * than in what it computes is read as the CPU clock reads it, as it is on macOS.
  */
 export async function growthOfAsync<Input = string>(
   read: (input: Input) => unknown,
@@ -410,7 +422,11 @@ export async function growthOfAsync<Input = string>(
   };
   let found = await look(plain, span, ticked ? 0 : EXTRA_MS);
   if (ticked && !settled(found.bestSmall, found.bestLarge, limit)) {
-    found = await look(ticks, Math.max(span, TICKED_SPAN), EXTRA_MS);
+    const again = await look(ticks, Math.max(span, TICKED_SPAN), EXTRA_MS);
+    // for the reason {@link growthOf} gives
+    if (again.bestSmall > 0) {
+      found = again;
+    }
   }
   return ratioOf(found.bestSmall, found.bestLarge, found.reads, label);
 }
