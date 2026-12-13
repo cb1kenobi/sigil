@@ -1,3 +1,4 @@
+import { CODE, links, prose, withoutFences } from './markdown-reader.js';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { dirname, join, posix } from 'node:path';
@@ -68,54 +69,6 @@ function read(name: string): string | undefined {
     // tracked and deleted but not yet staged, which is not this test's business
     return undefined;
   }
-}
-
-/** Every character but a newline as a space, so that offsets keep their line. */
-function blank(text: string): string {
-  return text.replace(/[^\n]/g, ' ');
-}
-
-/**
- * The file with every fenced block blanked. A fence closes on a run of the same
- * character at least as long as the one that opened it, which is what lets a
- * four-backtick block show a three-backtick one.
- */
-function withoutFences(markdown: string): string {
-  let fence: string | undefined;
-  return markdown
-    .split('\n')
-    .map((line) => {
-      const marker = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
-      if (fence === undefined) {
-        if (marker === undefined) {
-          return line;
-        }
-        fence = marker;
-      } else if (
-        marker !== undefined &&
-        marker[0] === fence[0] &&
-        marker.length >= fence.length &&
-        line.trim() === marker
-      ) {
-        fence = undefined;
-      }
-      return blank(line);
-    })
-    .join('\n');
-}
-
-/**
- * A code span: a run of backticks that no backslash escapes, to the next run of
- * exactly as many within the same paragraph -- so a stray backtick cannot
- * swallow the rest of the file.
- */
-const CODE = /(?<![`\\])(`+)(?!`)((?:(?!\n[ \t]*\n)[\s\S])*?)(?<!`)\1(?!`)/g;
-
-/** The file with fences, code spans and HTML comments blanked. */
-function prose(markdown: string): string {
-  return withoutFences(markdown)
-    .replace(/<!--[\s\S]*?-->/g, blank)
-    .replace(CODE, blank);
 }
 
 /** The entities a heading here might plausibly spell; any other is left as typed. */
@@ -213,28 +166,12 @@ function anchors(markdown: string): Set<string> {
   return new Set(taken.keys());
 }
 
-interface Link {
-  readonly line: number;
-  readonly target: string;
-}
-
-/** Every inline link and image, and every reference definition, outside code. */
-function links(markdown: string): Link[] {
-  const text = prose(markdown);
-  const found: { index: number; target: string }[] = [];
-  for (const match of text.matchAll(/\]\(\s*(<[^>\n]*>|[^\s()]*(?:\([^\s()]*\)[^\s()]*)*)/g)) {
-    found.push({ index: match.index, target: match[1]!.replace(/^<(.*)>$/, '$1') });
-  }
-  for (const match of text.matchAll(/^ {0,3}\[[^\]\n]+\]:[ \t]*(<[^>\n]*>|\S+)/gm)) {
-    found.push({ index: match.index, target: match[1]!.replace(/^<(.*)>$/, '$1') });
-  }
-  return found
-    .sort((a, b) => a.index - b.index)
-    .map(({ index, target }) => ({
-      line: text.slice(0, index).split('\n').length,
-      target,
-    }));
-}
+/**
+ * The repository's own address on `main`, which is what a link that leaves its
+ * package becomes in a file that ships (SIG-1111). Only the repository's own
+ * links are followed -- any other `https:` link is skipped, as it always was.
+ */
+const REPO_LINK = /^https:\/\/github\.com\/cb1kenobi\/sigil\/(blob|tree)\/main\/([^#]*)(#.*)?$/;
 
 /**
  * What is wrong with one link, or `undefined` when it lands.
@@ -250,32 +187,53 @@ function check(
   known: ReadonlySet<string>,
   headings: (name: string) => ReadonlySet<string> | undefined
 ): string | undefined {
-  if (/^(?:https?|mailto):/i.test(target)) {
-    return undefined;
-  }
-  if (/^[a-z][a-z\d+.-]*:/i.test(target)) {
-    return 'has a scheme this does not follow';
-  }
-
-  const hash = target.indexOf('#');
-  let path: string;
+  // a link out of a package, in a file a tarball carries, is spelled as this
+  // (SIG-1111) and is the repository's own file all the same: it has to be one,
+  // in the form GitHub gives it -- `blob` for a file and `tree` for a directory
+  const repo = REPO_LINK.exec(target);
+  let resolved: string;
   let fragment: string | undefined;
-  try {
-    path = decodeURI(hash === -1 ? target : target.slice(0, hash));
-    fragment = hash === -1 ? undefined : decodeURIComponent(target.slice(hash + 1));
-  } catch {
-    return 'is not a well-formed URL';
-  }
-  if (posix.isAbsolute(path)) {
-    return 'is absolute, which means something different on GitHub and on npm';
-  }
+  if (repo !== null) {
+    try {
+      resolved = decodeURI(repo[2]!).replace(/\/$/, '');
+      fragment = repo[3] === undefined ? undefined : decodeURIComponent(repo[3].slice(1));
+    } catch {
+      return 'is not a well-formed URL';
+    }
+    if (!known.has(resolved)) {
+      return `points at ${resolved}, which does not exist`;
+    }
+    const directory = [...known].some((name) => name.startsWith(`${resolved}/`));
+    if (directory !== (repo[1] === 'tree')) {
+      return `is a ${directory ? 'directory' : 'file'}, which GitHub serves under /${directory ? 'tree' : 'blob'}/`;
+    }
+  } else {
+    if (/^(?:https?|mailto):/i.test(target)) {
+      return undefined;
+    }
+    if (/^[a-z][a-z\d+.-]*:/i.test(target)) {
+      return 'has a scheme this does not follow';
+    }
 
-  const resolved = path === '' ? from : posix.join(posix.dirname(from), path).replace(/\/$/, '');
-  if (resolved === '..' || resolved.startsWith('../')) {
-    return 'points out of the repository';
-  }
-  if (!known.has(resolved)) {
-    return `points at ${resolved}, which does not exist`;
+    const hash = target.indexOf('#');
+    let path: string;
+    try {
+      path = decodeURI(hash === -1 ? target : target.slice(0, hash));
+      fragment = hash === -1 ? undefined : decodeURIComponent(target.slice(hash + 1));
+    } catch {
+      return 'is not a well-formed URL';
+    }
+    if (posix.isAbsolute(path)) {
+      return 'is absolute, which means something different on GitHub and on npm';
+    }
+
+    resolved = path === '' ? from : posix.join(posix.dirname(from), path).replace(/\/$/, '');
+    if (resolved === '..' || resolved.startsWith('../')) {
+      return 'points out of the repository';
+    }
+    if (!known.has(resolved)) {
+      return `points at ${resolved}, which does not exist`;
+    }
   }
   if (fragment === undefined) {
     return undefined;
@@ -453,5 +411,29 @@ describe('what links in markdown are read as', () => {
     expect(problem('../a.md')).toBe('points out of the repository');
     expect(problem('/a.md')).toMatch(/^is absolute/);
     expect(problem('ftp://example.com')).toBe('has a scheme this does not follow');
+  });
+
+  it('should follow a link to the repository on GitHub into the repository', () => {
+    const known = new Set(['a.md', 'b', 'b/README.md', 'b/x.ts']);
+    const headings = (name: string) =>
+      name.endsWith('.md') ? new Set(name === 'a.md' ? ['top'] : ['readme']) : undefined;
+    const base = 'https://github.com/cb1kenobi/sigil';
+    const problem = (target: string) => check('a.md', target, known, headings);
+
+    expect(problem(`${base}/blob/main/b/x.ts`)).toBeUndefined();
+    expect(problem(`${base}/tree/main/b`)).toBeUndefined();
+    expect(problem(`${base}/tree/main/b/`)).toBeUndefined();
+    expect(problem(`${base}/blob/main/a.md#top`)).toBeUndefined();
+    expect(problem(`${base}/tree/main/b#readme`)).toBeUndefined();
+
+    expect(problem(`${base}/blob/main/gone.ts`)).toBe('points at gone.ts, which does not exist');
+    expect(problem(`${base}/blob/main/b`)).toBe('is a directory, which GitHub serves under /tree/');
+    expect(problem(`${base}/tree/main/b/x.ts`)).toBe('is a file, which GitHub serves under /blob/');
+    expect(problem(`${base}/blob/main/a.md#nope`)).toBe(
+      'points at #nope, which is no heading in a.md'
+    );
+    // another branch, or another repository, is not this repository's tree
+    expect(problem(`${base}/blob/other/gone.ts`)).toBeUndefined();
+    expect(problem('https://github.com/someone/else/blob/main/gone.ts')).toBeUndefined();
   });
 });

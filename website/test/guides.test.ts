@@ -249,6 +249,47 @@ describe('a link in a guide', () => {
   });
 });
 
+describe('a link to the repository on GitHub, as a shipped guide spells one that leaves its package', () => {
+  const blob = `${REPO_URL}/blob/main`;
+  const tree = `${REPO_URL}/tree/main`;
+
+  it('should go where the relative spelling of it goes', () => {
+    // SIG-1111: the tarball's copy of a guide cannot say `../src/components/panel.ts`
+    // and names the file's address on `main` instead; the site reads it back
+    assert.equal(
+      guideLink(`${blob}/packages/sigil/src/components/list-view.ts`),
+      guideLink('../src/components/list-view.ts')
+    );
+    assert.equal(
+      guideLink(`${blob}/packages/sigil/src/components/list-view.ts`),
+      '/docs/components/list-view'
+    );
+    assert.equal(guideLink(`${tree}/packages/sigil/src/components`), COMPONENTS_HREF);
+    assert.equal(guideLink(`${tree}/packages/sigil/src/components/`), COMPONENTS_HREF);
+    assert.equal(
+      guideLink(`${blob}/packages/sigil/docs/parser.md#commands`),
+      '/docs/parser#commands'
+    );
+  });
+
+  it('should leave what it does not map as it was written', () => {
+    assert.equal(guideLink(`${tree}/examples/hello`), `${tree}/examples/hello`);
+    assert.equal(
+      guideLink(`${blob}/packages/cli/README.md#the-command-reference`),
+      `${blob}/packages/cli/README.md#the-command-reference`
+    );
+    assert.equal(
+      guideLink(`${blob}/packages/sigil/src/components/treemap.ts#L10`),
+      `${blob}/packages/sigil/src/components/treemap.ts#L10`
+    );
+    // another branch, or another repository, is another site's link
+    assert.equal(
+      guideLink(`${REPO_URL}/blob/next/packages/sigil/src/components/treemap.ts`),
+      `${REPO_URL}/blob/next/packages/sigil/src/components/treemap.ts`
+    );
+  });
+});
+
 describe('a link to the components index', () => {
   it('should turn the directory of the components into the components index', () => {
     // the one spelling of the index that GitHub can follow as well: it lists
