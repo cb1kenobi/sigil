@@ -7260,9 +7260,17 @@ about what a valid app is would be the worse half of the feature.
   they are the operating system's. The reasons and the rest are under `removeScratch()` in
   `packages/sigil/src/extensions/install/AGENTS.md`.
 
+  **An entry that failed its check and cannot be removed is still never used (SIG-1129).**
+  `distrust()` removes it through `removeScratch()` and answers "not usable" whether or not
+  that worked; it never throws, so it cannot replace an error a caller is already failing with.
+  The entry has no sweep, and is safe to leave because every use asks `distrust()` again and a
+  download renames over it. Recorded in the "A cached runtime that failed its check and could not be removed is unused" entry of
+  `packages/sigil/src/extensions/install/AGENTS.md`.
+
   **A rename over a running executable** is refused on Windows. The other build put
   the same verified bytes there, so `download()` uses what is there if
-  `distrust()` accepts it and fails, with removal of the entry attempted, if not.
+  `distrust()` accepts it and fails with the rename's own error, whether or not the entry could
+  be removed, if not.
 
   **Both renames into the cache retry what Windows refuses as busy (SIG-723).**
   The record's rename and the executable's go through `renameWithRetrySync()` from
