@@ -7465,8 +7465,27 @@ about what a valid app is would be the worse half of the feature.
   downloads in all. Not covered by a test: a cross-target Bun runtime lost between
   `resolveEmbeds()` and the compile, and the `bunVersion()` use, which are the same code with a different
   `again` and need a `bun`. A refetch inside `compileAll()` happens after `clean()` has emptied `--out`,
-  where the first fetch is before it, so a refetch that fails (offline) fails over an emptied directory;
-  before this the same schedule failed with `ENOENT` at the same point.
+  where the first fetch is before it, so a refetch that fails (offline) failed over an emptied directory;
+  before this the same schedule failed with `ENOENT` at the same point. SIG-1190 moved the first look before `clean()` (below).
+
+  **A runtime is looked at once more before `--out` is emptied (SIG-1190).** The paragraph above ends on
+  a refetch that fails over an emptied `--out`, and that was the larger half of it: the runtimes are
+  resolved before the bundle, the bundle takes seconds, and `clean()` follows it, so a runtime another
+  build removed in that time was fetched again **after** the user's previous output had gone -- and
+  offline, nothing replaced it. `sigil package` now runs `holding(leases, () => undefined)` over `exec` and
+  every cross-target embed immediately before `clean()`: the first half of `holding()` is "look at every
+  lease and resolve a cached one that has gone", which is all that is wanted there, so it is the same
+  function with an empty use rather than a second check that could disagree with it. A fetch that fails
+  now fails there, with the previous `--out` untouched and no compile begun. That is also what `--no-clean`
+  gets, for nothing, since the look is an `existsSync()`. **The limit, which is kept:** a loss after that
+  look -- in the few milliseconds before the compile, or during it -- is still fetched again by
+  `compileAll()`, after `clean()`, and a refetch that fails there fails over an emptied directory. It
+  cannot be closed by looking harder, since a runtime can go at any instant, and what would close it is
+  building into a scratch directory and moving it over `--out` on success, which is refused here: the
+  move is a second way for a release to be half in place, and it changes what `--out` holds while a
+  build runs. `package-refetch-before-clean.test.ts` pins both halves (the stand-in bundle removes the
+  entry and `fetch` refuses; the previous release must survive, and a loss during the compile must not,
+  so the limit cannot widen or close unannounced). Removing the call fails the first.
 
   **Not a test: how often it happens unforced**, which is the answer to "reliably". Measured on macOS
   (arm64, node 26.14), 40 runs a row, two builds started a gap apart over an entry holding a stale
