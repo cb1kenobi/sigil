@@ -208,6 +208,39 @@ describe('a cached runtime that is gone by the time it is used (SIG-1156)', () =
     expect([runs, held.asked, archives]).toEqual([2, 1, 1]);
   });
 
+  it('should fetch every lease that is gone in one round, and spend the one refetch on the call', async () => {
+    const one = await lease();
+    const other = await lease();
+    let runs = 0;
+
+    remove();
+
+    await holding([one, other], () => {
+      runs += 1;
+
+      return open(one) + open(other);
+    });
+
+    // both leases name one entry here, and each is asked for once
+    expect([runs, one.asked, other.asked]).toEqual([1, 1, 1]);
+
+    // a second lease that goes after the first was fetched again has no refetch left
+    const first = await lease();
+    const second = await lease();
+
+    remove();
+
+    const error = await holding([first, second], () => {
+      runs += 1;
+      remove();
+
+      return open(second);
+    }).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(CLIError);
+    expect(first.asked + second.asked).toBe(2);
+  });
+
   it("should leave a failure of the use alone when the runtime is still there, and a runtime that is not sigil's", async () => {
     const held = await lease();
     const failure = new Error('compile failed');

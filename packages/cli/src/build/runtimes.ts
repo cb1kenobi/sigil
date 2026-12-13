@@ -860,7 +860,7 @@ function lost(path: string): boolean {
 /** The error for a runtime that went again after it was fetched again. */
 function removed(lease: Lease): CLIError {
   return new CLIError(
-    `The ${lease.name} runtime was removed from sigil's runtime cache while it was in use: ${escapeControls(lease.path)}.\n  Another build probably removed it, or something cleared the cache. Run this again.`
+    `The ${escapeControls(lease.name)} runtime was removed from sigil's runtime cache while it was in use: ${escapeControls(lease.path)}.\n  Another build probably removed it, or something cleared the cache. Run this again.`
   );
 }
 
@@ -872,7 +872,9 @@ function removed(lease: Lease): CLIError {
  * downloads it if nothing is there -- rather than handed to whatever opens the path and fails with
  * a bare `ENOENT`. A runtime that goes **during** `run` is the same case found later: if `run`
  * throws and a lease's path is gone, it is resolved again and `run` is called once more. Once, in
- * total: a second loss is a `CLIError` naming the runtime and saying the entry was removed while in
+ * total **for one call**, which is one use -- a compile of one target -- and not a build: the budget
+ * is shared by every lease the call holds, so a lease that goes after another was fetched again is
+ * reported as removed without having been fetched again itself. A second loss is a `CLIError` naming the runtime and saying the entry was removed while in
  * use, because a build that cannot hold on to its runtime across two fetches is losing it to
  * something that will do it again, and a loop would only make that slower.
  *

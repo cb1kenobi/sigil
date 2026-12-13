@@ -7446,8 +7446,10 @@ about what a valid app is would be the worse half of the feature.
   throw with its path gone, is resolved again and the use is made once more. The path is only
   looked at, not hashed: the hash is the check of what was handed out, and a path that exists is
   what `resolve()` already verified, so a second hash per target would cost tens of milliseconds
-  of every compile for a window it does not narrow. **Once, in total, not in a loop:** a second
-  loss is a `CLIError` -- "The node 25.6.0 runtime was removed from sigil's runtime cache while it
+  of every compile for a window it does not narrow. **Once per use, not in a loop:** a use is one `holding()` call -- a target's compile, or
+  `bunVersion()` -- so a five-target build can fetch up to five times over, each only after a loss; the budget is
+  shared by the leases of one call, so a runtime that goes after another one was fetched again in the same
+  call is reported removed without a fetch of its own. A second loss is a `CLIError` -- "The node 25.6.0 runtime was removed from sigil's runtime cache while it
   was in use" -- because a build that cannot keep a runtime across two fetches is losing it to
   something that will do it again. What is **not** a lost runtime is left alone: a failure of the
   use while the path is there is rethrown as it was, and a runtime from `PATH` or Bun's cache is
@@ -7461,8 +7463,10 @@ about what a valid app is would be the worse half of the feature.
   `runtimes-two-process.test.ts` has the same schedule as SIG-1147's "what is left of form 1" with
   A's use going through `holding()`: A's path is gone, A fetches again, and ends verified, three
   downloads in all. Not covered by a test: a cross-target Bun runtime lost between
-  `resolveEmbeds()` and the compile, which is the same code with a different `again` and needs a
-  `bun`.
+  `resolveEmbeds()` and the compile, and the `bunVersion()` use, which are the same code with a different
+  `again` and need a `bun`. A refetch inside `compileAll()` happens after `clean()` has emptied `--out`,
+  where the first fetch is before it, so a refetch that fails (offline) fails over an emptied directory;
+  before this the same schedule failed with `ENOENT` at the same point.
 
   **Not a test: how often it happens unforced**, which is the answer to "reliably". Measured on macOS
   (arm64, node 26.14), 40 runs a row, two builds started a gap apart over an entry holding a stale
