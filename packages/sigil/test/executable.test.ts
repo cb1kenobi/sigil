@@ -157,6 +157,20 @@ describe('copyExecutable()', () => {
     );
   });
 
+  it.skipIf(!POSIX)(
+    'should end a copy that takes longer than the timeout it was given (SIG-1149)',
+    () => {
+      const dir = tempDir('sigil-executable-');
+      const to = join(dir, 'copy');
+
+      // starting `cp` takes longer than a millisecond, so this one is ended before it is done
+      expect(() => copyExecutable(source(dir), to, 0o755, 1)).toThrow(/ETIMEDOUT/);
+      // and a timeout that is long enough changes nothing
+      copyExecutable(source(dir), to, 0o755, 30_000);
+      expect(readFileSync(to, 'utf-8')).toBe(SAYS('copied'));
+    }
+  );
+
   it.skipIf(!POSIX)('should end with the mode it was asked for, and run', () => {
     const dir = tempDir('sigil-executable-');
     const from = source(dir);

@@ -883,7 +883,7 @@ scripts it will not run are something a caller has to be told; they arrive as
       new message, the new loop passes) and the parentage by removing it; the Windows jobs
       are the only real proof of either.
     - **The real-bun case's steps share one budget, and what runs out first is named (SIG-1128).**
-      SIG-1126's 40 s is a limit on one read, and the case makes several slow steps in a row --
+      SIG-1126's 40 s was a limit on one read (20 s since SIG-1127), and the case makes several slow steps in a row --
       the first read, the install with its stop (30 s on Windows), the reads that wait for bun and
       git to show up, and the wait and read that check the tree is gone -- each with a limit of its
       own and none counted against the others. A run in which each was slow and one read hung
@@ -893,7 +893,7 @@ scripts it will not run are something a caller has to be told; they arrive as
       and two lint runs one deadline), and every read is `listed(spent, step)`: it gets at most
       `LISTING_DEADLINE` and no more than is left, and one that does not answer fails as
       `<step> failed after it was given N ms: listing the process table ... timed out`. A step
-      that begins with nothing left says so (`<step> had no time left`) without starting. The
+      that begins with nothing left says so (`the budget ran out in <step>`, since SIG-1149) without starting. The
       install is checked rather than shortened: `spent.need('the install', timeout + 10_000)` fails
       naming it if less than its stop and the 10 s the manager's own `giveUp` may add is left (it
       checks the start, and the install is bounded by that stop and not by the budget), because an install
@@ -902,26 +902,59 @@ scripts it will not run are something a caller has to be told; they arrive as
       a process and reporting it cost; a budget that ends at 75 s puts a named failure first
       whatever the steps took before it, and a first read of 35 s or more on Windows is refused at
       the install with that number rather than timing out at 90. `copyExecutable()` and the
-      server's `listen` run inside the budget with no limit of their own, as before. A read
-      given only a few ms by a nearly spent budget says it timed out after those ms, which names
-      the step and is blunt about why.
+      server's `listen` ran inside the budget with no limit of their own, and a hang in either
+      ended as vitest's unnamed timeout, as did a read given only a few ms by a nearly spent
+      budget, which said the listing timed out after those ms: both are SIG-1149's, below.
       `expectProcessesGone()` reads the table **once** for every process it checks, where it was
       once for each one still running after its 5 s poll, and each of those was a read that could
       take its whole deadline. **Measured first, on macOS, before building the budget** (three runs
       of the real case at a load of 15 to 21): a read took 42 to 79 ms, and the check read the
       table **0 times** -- every process was gone by the first look or within one 25 ms poll. So
       the multiplication is a failure-path cost (a tree of four, a survivor, four reads of up to
-      40 s each) and one read removes the multiplication and not the risk, which is what the budget
+      40 s each, as the deadline then was) and one read removes the multiplication and not the risk, which is what the budget
       is for. Windows is SIG-1127's, below. **Proved** with stand-ins that use the
       budget up: a pause and then a read that never answers fails naming the second step in the
       budget's time and not the stand-in's 10 s; a step that begins with nothing left fails
-      without starting the listing; `need()` names what the step needed and what was left; and
+      without starting the listing, naming the step; `need()` names what the step needed and what was left; and
       three running processes are judged by one read, a read counted by a file the stand-in
       listing appends to, with no read at all when they are gone. **Sabotaged** both ways, each
       failing only its own: `listed()` giving every read `LISTING_DEADLINE` (the two budget cases
       fail, the stand-in answering empty at 10 s and so not failing at all), and a read per
-      survivor (the count is three). **Not shown:** that the real case is wired to it -- only
-      that the pieces do what is said -- and Windows's reads.
+      survivor (the count is three). **Not shown** then, and shown by SIG-1149 below: that the real
+      case is wired to it. Still not shown: Windows's reads.
+    - **The real-bun case is one function the stand-ins run too, and its two unbounded steps have
+      limits (SIG-1149).** SIG-1128 proved the budget with stand-in steps and left the real case
+      to be read: putting any `listed(spent, ...)` in it back to `processes()` failed no test, since
+      nothing but the real case ran it, and the real case needs bun and, for Windows, a runner.
+      The case's body is `stopRealBun(steps)` now, and the test is a call to it with the real
+      manager; the stand-in tests call it with `listing` (a node program that answers or hangs by
+      how many times it was started, counted in a file), `install` (connects to the server so that
+      bun and git are "running", waits, and says it was stopped), `copy` and `listen`. Every
+      `listed()`, `given()` and `need()` in the sequence is the real case's, so a stand-in that hangs at
+      the Nth read fails a test naming that step, and the real case's own wiring is what is under
+      test rather than a copy of it. **Sabotaged**, each by putting a line of the real case back: the first read, the read of the
+      tree and the last read each as `processes()` fail their own test (the first and the second
+      also fail the green run, whose table is the stand-in's, and the first the minimum's test, for
+      a read that is not out of the budget has none), the last also by not passing the listing on
+      fails only its own; `copy` given an hour, `listen` not bounded and a minimum of 1 ms each fail
+      only their own; `listed()` giving every read `LISTING_DEADLINE` fails both older budget tests
+      and the four of the real case's reads.
+      `copyExecutable()` and `listen` are out of the budget by `given()`: a step is given what is
+      left, at most `COPY_DEADLINE` (10 s) or `LISTEN_DEADLINE` (5 s), and fails as `<step> failed
+      after it was given N ms: ...` naming itself. `copyExecutable()` blocks this process (a
+      `spawnSync` of `cp`), so no timer can end it and it is **told** its limit: its fourth argument
+      is the `timeout` of that `spawnSync`, an `ETIMEDOUT` that `given()` names. **Not bounded:**
+      Windows copies in process (`copyFileSync`), which nothing in this process can end, so a hang
+      there is still vitest's timeout, and a listening that errors rather than waits is not caught
+      either. The two limits are the rest of the budget: `COPY_DEADLINE` + `LISTEN_DEADLINE` +
+      `LISTING_DEADLINE` + the install's stop and slack is 75 s, exactly `BUDGET`, so every step at
+      its own limit still leaves the install its time (the invariant test above holds the sum).
+      A read given less than `MIN_LISTING` (1 s) is not started, and fails as `the budget ran out in
+      <step>: N ms of the T ms ... were left, and it needs at least 1000 ms`: the warmest read
+      measured on Windows took 0.45 s (SIG-1127), so a read given under a second says nothing about
+      the listing, and a "timed out after 40 ms" blamed one that was never given the time. A read
+      given more than that and less than `LISTING_DEADLINE` that still times out says so, and not
+      that the budget ran out: the message gives the milliseconds it had, which is how to tell.
     - **A listing's deadline is 20 s, from a measurement of the hosted Windows runners (SIG-1127).**
       SIG-1126's 40 s was taken from one slow test and not from a read, and nothing had timed
       one on Windows. A temporary diagnostic (a `console.log` of each read's duration, and of an
