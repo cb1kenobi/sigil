@@ -737,6 +737,7 @@ describe('verifying a runtime against its own origin', () => {
         for (const attempt of [1, 2]) {
           const said: (boolean | undefined)[] = [];
           const downloads = calls.length;
+          const before = refused;
 
           const used = await resolve('node', VERSION, TARGET, (_, __, left) =>
             said.push(left)
@@ -748,15 +749,16 @@ describe('verifying a runtime against its own origin', () => {
           // the rename's error, which is an error and so not a path that came back, and not the removal's
           expect(used, `attempt ${attempt}`).toBeInstanceOf(Error);
           expect((used as Error).message, `attempt ${attempt}`).toMatch(/EPERM/);
-          expect((used as Error).message).not.toMatch(/EBUSY|rmdir/);
+          expect((used as Error).message, `attempt ${attempt}`).not.toMatch(/EBUSY|rmdir/);
 
-          // the leftover was seen as left, downloaded over, and refused -- once for each run
+          // the leftover was seen as left, downloaded over, and refused in each run: at least once,
+          // since Windows retries what it refuses as busy, and a count of exactly one would not hold there
           expect(said, `attempt ${attempt}`).toEqual([true]);
           expect(calls.length, `attempt ${attempt}`).toBeGreaterThan(downloads);
-          expect(refused).toBe(attempt);
+          expect(refused, `attempt ${attempt}`).toBeGreaterThan(before);
 
-          // and it is exactly what it was: not replaced, not removed, not taken for the runtime
-          expect(readFileSync(path, 'utf-8')).toBe('TAMPERED');
+          // the premise of the next run: what is left is still the executable that failed its check
+          expect(readFileSync(path, 'utf-8'), `attempt ${attempt}`).toBe('TAMPERED');
         }
       });
 
