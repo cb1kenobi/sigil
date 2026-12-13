@@ -691,7 +691,8 @@ async function fetchJson(url: string): Promise<unknown> {
  * @param target - What is being built.
  * @param onFetch - Called before a download starts, so the caller can say so.
  *   `discarded` is why a cached copy was not used, when one was, and `left` is
- *   whether it could not be removed.
+ *   whether it could not be removed, or `'replaced'` when another build changed it while it was
+ *   checked and nothing was removed.
  * @returns The executable to use.
  * @throws If it is not available and could not be fetched.
  */
@@ -794,7 +795,8 @@ export function bunVersion(exec: string): string {
  * @param target - The platform and architecture being built for.
  * @param onFetch - Called before a download starts, so the caller can say so.
  *   `discarded` is why a cached copy was not used, when one was, and `left` is
- *   whether it could not be removed.
+ *   whether it could not be removed, or `'replaced'` when another build changed it while it was
+ *   checked and nothing was removed.
  * @returns The runtime's executable.
  * @throws If the runtime could not be fetched or did not match what npm
  *   publishes for it.
@@ -1001,9 +1003,9 @@ async function download(runtime: Runtime, version: string, target?: Target): Pro
     } catch (error) {
       // Windows refuses to replace an executable another build is running. That
       // build put the same verified bytes there, so what is there is used if it
-      // still answers to the record -- and its removal is attempted, and this
-      // fails with the rename's own error, whether or not the removal worked
-      // (SIG-1129), if not
+      // still answers to the record -- and its removal is attempted (unless another build changed it
+      // meanwhile, SIG-1148), and this fails with the rename's own error, whether or not
+      // the removal worked (SIG-1129), if not
       if (existsSync(binary) && distrust(runtime, version, binary, target) === undefined) {
         return binary;
       }
@@ -1364,7 +1366,8 @@ function distrust(
  *
  * Their identity and not only their content, because two builds that fetch one version write
  * byte-identical records and executables: a rename puts a new file there with the same text, which
- * a comparison of text cannot see and a file's inode, size and modification time can. A file that is
+ * a comparison of text cannot see and a file's identity can: its id and change time, because `tar`
+ * restores an executable's modification time and the same archive gives the same size. A file that is
  * not there is the empty string, so appearing and vanishing are changes too. The use marker is not
  * observed -- touching it is not another build's work on the entry, and `resolve()` does it first.
  *
@@ -1374,9 +1377,12 @@ function distrust(
 function observe(path: string): string {
   const at = (file: string): string => {
     try {
-      const { ino, mtimeMs, size } = statSync(file);
+      // bigint: a Windows file id is 64 bits and a double keeps 53, so two files in neighbouring
+      // records would compare equal. The change time is what tells two extractions of one archive
+      // apart, since `tar` restores the archive's modification time and so does the size
+      const { ctimeNs, ino, mtimeNs, size } = statSync(file, { bigint: true });
 
-      return `${ino}:${size}:${mtimeMs}`;
+      return `${ino}:${size}:${mtimeNs}:${ctimeNs}`;
     } catch {
       return '';
     }
@@ -1400,7 +1406,8 @@ function observe(path: string): string {
  * @param target - The platform, when it is a cross target's runtime being
  *   fetched, so the line says which of several it is.
  * @param left - Whether the cached copy could not be removed, which the line says
- *   rather than claiming it was (SIG-1129).
+ *   rather than claiming it was (SIG-1129), or `'replaced'` when another build changed it
+ *   while it was checked and no removal was tried (SIG-1148).
  * @returns The line.
  */
 export function fetchNote(

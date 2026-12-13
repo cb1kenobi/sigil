@@ -7376,9 +7376,10 @@ about what a valid app is would be the worse half of the feature.
   executable before it removes -- tens of milliseconds for a real runtime (47 ms for 115 MB) -- and
   if B read the **previous** record, or none, before A's first rename and A's two renames land inside
   that hash, B would remove a complete verified entry that A has already returned. **That form is
-  narrowed (SIG-1148):** `distrust()` observes the record's and the executable's identity (inode,
-  size, modification time -- two builds fetching one version write byte-identical files, so their
-  text cannot say) before it reads and again before it removes, and an entry that is not what it
+  narrowed (SIG-1148):** `distrust()` observes the record's and the executable's identity (file id,
+  size, modification and change time as 64-bit integers -- two builds fetching one version write
+  byte-identical files, and `tar` restores the executable's modification time, so neither the text nor the
+  size nor that time can say; the id and the change time do, which a double would not keep on Windows) before it reads and again before it removes, and an entry that is not what it
   judged is **left**, not judged again, and answered as not usable with `left` of `'replaced'`
   (the note says it was changed by another build, not that it was removed): another build owns it
   now, so the caller downloads, which costs one archive, or finds it verified by its next check. The

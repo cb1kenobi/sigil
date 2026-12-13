@@ -1147,6 +1147,42 @@ describe('verifying a runtime against its own origin', () => {
       expect(existsSync(join(cached('node'), 'sigil-verified.json'))).toBe(true);
     });
 
+    it('should leave an entry whose executable alone was replaced by one of the same size and time', async () => {
+      const path = await failing();
+      const bytes = archive('node', 'REAL');
+      origin({ bytes, digest: sha256(bytes) });
+
+      const removed: string[] = [];
+      unremovable.removing = (target) => {
+        removed.push(target);
+
+        return false;
+      };
+
+      afterRead = (read) => {
+        if (read === path) {
+          afterRead = undefined;
+
+          // `tar` restores an executable's modification time and one archive has one size, so
+          // two builds' executables differ in neither: what is left is the file's own identity
+          const { mtime } = statSync(path);
+          writeFileSync(join(dirname(path), 'exe.other'), 'VERIFIED');
+          utimesSync(join(dirname(path), 'exe.other'), mtime, mtime);
+          renameSync(join(dirname(path), 'exe.other'), path);
+        }
+      };
+
+      expect(statSync(path).size).toBe('VERIFIED'.length);
+
+      const said: [string | undefined, boolean | 'replaced' | undefined][] = [];
+      await resolve('node', VERSION, TARGET, (_, why, left) => said.push([why, left]));
+
+      expect(removed).not.toContain(cached('node'));
+      expect(said).toEqual([
+        ['was changed by another build while it was being checked', 'replaced'],
+      ]);
+    });
+
     it('should leave an entry that was removed during the hash, and fetch it', async () => {
       const path = await failing();
       const bytes = archive('node', 'REAL');
