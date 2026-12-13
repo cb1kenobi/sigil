@@ -40,7 +40,11 @@ const clock = new Int32Array(new SharedArrayBuffer(4));
 
 /** Says this process reached a step. */
 function signal(event: string, text = ''): void {
-  writeFileSync(join(ctl, `${role}.${event}`), text);
+  // written beside and renamed in: a reader polling for the file must never find it empty
+  const file = join(ctl, `${role}.${event}`);
+
+  writeFileSync(`${file}.tmp`, text);
+  fs.renameSync(`${file}.tmp`, file);
 }
 
 /** Blocks, without a turn of the event loop, until the test says go. */
@@ -118,11 +122,11 @@ globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) =>
     init
   )) as typeof fetch;
 
-const { cache } = await import('@ttylabs/sigil/paths');
+const { cache, isInside } = await import('@ttylabs/sigil/paths');
 const root = cache('sigil', 'runtimes', 'node');
 
 // the one thing a stray run must never do is touch the real cache
-if (!root || !root.startsWith(scratch)) {
+if (!root || !isInside(scratch, root)) {
   process.stderr.write(`${role}: the cache is ${root}, which is not under ${scratch}\n`);
   process.exit(3);
 }

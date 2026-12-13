@@ -7358,8 +7358,9 @@ about what a valid app is would be the worse half of the feature.
   return) that **is gone** when A next looks; B's removal said the entry no longer matched, B
   downloaded again, and what it returned is the verified runtime; a third build uses the entry with
   no request, and two downloads were made. In form 2 B's `rmdir` answered `ENOTEMPTY` on macOS
-  (the test accepts the other codes a platform may use) -- no `ENOENT` reached A's rename, which is
-  why the recovery above is not entered, and B's retry of the removal took A's files. **What neither
+  (the test accepts the other codes a platform may use) -- and B's retry of the removal took A's files. By reading the code, and not
+  by anything the test pins, the directory existed throughout, so A's renames met no `ENOENT` and the
+  recovery above was not entered. **What neither
   does is hand out an unverified runtime**: across every run below the path a build was handed held
   the verified bytes whenever it existed, and the entry left at the end always did. What a build
   that loses its runtime sees is its own next read of the path failing with the operating system's
@@ -7376,9 +7377,10 @@ about what a valid app is would be the worse half of the feature.
   build's renames landed **inside** (form 2's window, as far as a probe that cannot see between an
   unlink and a `rmdir` can say) was 2 to 5 of 40 at 20 ms with 150 MB and 4 of 40 with 50 MB, and none
   in the 120 runs over a 4,000 file entry. The path a build was handed was already gone when it looked
-  straight away in 3 of 160 runs at 150 MB and 20 ms (and once more it vanished between a probe's existence check and its read), and the file left at the end was the verified
-  one in every run. So form 1 is **not rare** where two builds start within one hash of each other
-  over a stale executable, which is one build per cache having left a bad entry; the ordinary case
+  straight away in 3 of 160 runs at 150 MB and 20 ms (and once more it vanished between a probe's
+  existence check and its read), and the file left at the end was the verified one in every run. So
+  form 1 is **not rare** where two builds start within one hash of each other over a stale
+  executable, which is a cache a build left a bad entry in; the ordinary case
   of one build, or of a cache with no stale entry, is not touched. A natural-timing test would pass
   or fail on the runner's load, which is the reason the committed tests choose the schedule.
 

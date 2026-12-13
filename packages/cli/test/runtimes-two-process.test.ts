@@ -102,9 +102,10 @@ function holdNext(build: Build): Hold {
       60_000
     );
     // or one that ended without asking, which is the same answer sooner
-    void build.exited.then(() =>
-      fail(new Error('the second build ended without asking for the archive'))
-    );
+    void build.exited.then(() => {
+      clearTimeout(timer);
+      fail(new Error('the second build ended without asking for the archive'));
+    });
 
     arrived = () => {
       clearTimeout(timer);
@@ -112,7 +113,6 @@ function holdNext(build: Build): Hold {
     };
   });
 
-  // or one that ended without asking, which is the same thing sooner
   // the rejection is the awaiting test's to see; a test that failed earlier must not leave it unhandled
   void when.catch(() => undefined);
   held = { arrived, gate };
@@ -170,12 +170,18 @@ class Build {
     });
     this.process.stdout!.on('data', (chunk: Buffer) => void (this.output += chunk.toString()));
     this.process.stderr!.on('data', (chunk: Buffer) => void (this.errors += chunk.toString()));
-    this.exited = new Promise((settle) =>
+    this.exited = new Promise((settle) => {
+      // a spawn that failed has no `close`, and would leave every wait on it to its deadline
+      this.process.on('error', (error) => {
+        this.errors += String(error);
+        this.done = true;
+        settle(null);
+      });
       this.process.on('close', (code) => {
         this.done = true;
         settle(code);
-      })
-    );
+      });
+    });
   }
 
   /** Ends it, for a test that failed with it still waiting. */
