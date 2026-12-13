@@ -7,7 +7,7 @@
  * `markdown-malformed.test.ts` each had their own, and the one that had not been
  * through SIG-627 and SIG-640 timed out on a macOS runner.
  *
- * Four things make it stable, each one a failure measured on a loaded machine.
+ * Five things make it stable, each one a failure measured on a loaded machine.
  *
  * - **CPU time rather than wall time** where the platform can say it (SIG-627). A
  *   wall-clock best of seven survives a stall that lands on some of the runs and
@@ -21,7 +21,8 @@
  *   is not part of. Where it is billed in scheduler ticks -- Windows and the Linux
  *   CI runners, a few milliseconds a step -- it is too coarse to tell sixty-four
  *   from eight on the smallest shapes, so those keep the wall clock, found out by
- *   asking the clock rather than the platform.
+ *   asking the clock rather than the platform. A tick of a millisecond is looked at
+ *   again, which is the fifth of these.
  * - **A span rather than a floor** (SIG-640). The small side is read, over and
  *   over, until it fills {@link SPAN} of the clock, and the large side as often as
  *   makes the same work, so what is compared is the cost of one read of each. A
@@ -48,6 +49,26 @@
  *   being read more -- its best is its cost -- so a quadratic is still sixty-four
  *   and spends the whole budget saying so, where a linear one on a quiet machine
  *   is under the limit at seven and spends nothing.
+ * - **A second look on the CPU clock, over a span it can be read over, where that
+ *   clock bills in ticks** (SIG-1140). More samples do not help when every one of
+ *   them is cut, which is what the self-hosted Linux runners did to the highlighter's
+ *   checks: three runners on a machine of 24 cores, a load average of 17 to 25, a
+ *   CPU clock that moves a millisecond at a step (`cpuStep()` read 0.95 to 1.0
+ *   there, and `/proc/thread-self/schedstat` 0.94 to 0.97, so that is not a finer
+ *   clock to be had), and so the wall clock. One shape's large side read, in wall
+ *   milliseconds, 29.7, 52.1, 51.9, 60.8, 56.9, 103.9 and 31.0 for reads whose
+ *   thread time was 12.8, 13.4, 13.0, 14.1, 12.4, 15.6 and 10.6 -- a read waits two
+ *   to seven times what it costs -- while the small side's samples were as long as
+ *   their thread time, which a span of three milliseconds fits between two
+ *   preemptions. It read 27.47 against 24 and passed on a rerun. A millisecond is a
+ *   fine clock over ten of them, though: `ticks` is the smaller of this thread's
+ *   time and the wall clock, over {@link TICKED_SPAN}, where a reading that is a
+ *   step stale is a tenth of what it measures, and it read 9.88 for that shape. It
+ *   is a look taken when the wall clock's answer is over `limit`, after seven runs
+ *   of it and not two seconds more, so a read that passes on the wall clock costs
+ *   what it did and a quadratic is still sixty-four on both. A clock that bills in
+ *   more than {@link TICK} milliseconds, which is Windows', is not one a span of ten
+ *   can be read over, and keeps the wall clock alone.
  * - **A count sized after a warm-up read, and sized again by a batch that does not
  *   fill the span** (SIG-727). The count was decided once, by the first batch,
  *   which is the code's first run and so a cold one: on a Linux job one cold read of
@@ -122,15 +143,6 @@ const step = typeof process.threadCpuUsage === 'function' ? cpuStep() : Infinity
  * over, and fine over a long one (SIG-1140).
  */
 const ticked = step > FINEST && step <= TICK;
-import fs from 'node:fs'; // DIAG
-import os from 'node:os'; // DIAG
-import * as worker from 'node:worker_threads'; // DIAG
-const diagLog = (text: string): void => {
-  fs.writeSync(2, `GROWTHDIAG ${text}\n`);
-}; // DIAG
-diagLog(
-  `clock step=${step} ticked=${ticked} node=${process.version} load=${os.loadavg().map((n) => n.toFixed(1))} cpus=${os.cpus().length} thread=${worker.threadId}`
-); // DIAG
 
 /**
  * Milliseconds this thread has spent running where the platform can say it finely
@@ -277,18 +289,12 @@ export function growthOf<Input = string>(
   limit: number = Infinity
 ): number {
   const look = (clock: Clock, wide: number, extra: number): Bests => {
-    const diagSamples: string[] = []; // DIAG
     const time = (input: Input, reads: number): number => {
       const stop = clock();
-      const c0 = cpu(); // DIAG
       for (let at = 0; at < reads; at++) {
         read(input);
       }
-      const ms = stop(); // DIAG
-      diagSamples.push(
-        `${input === small ? 's' : 'L'}${reads}:${ms.toFixed(2)}/${(cpu() - c0).toFixed(2)}`
-      ); // DIAG
-      return ms;
+      return stop();
     };
     // The first read is the code's cold one, and a count sized by it is a count for
     // a cost the later reads do not have (SIG-727), so it is made and not timed.
@@ -323,27 +329,14 @@ export function growthOf<Input = string>(
       bestSmall = Math.min(bestSmall, elapsed / smallReads);
       bestLarge = Math.min(bestLarge, time(large, largeReads) / largeReads);
       if (run >= RUNS && (settled(bestSmall, bestLarge, limit) || performance.now() >= until)) {
-        if (limit !== Infinity) {
-          // DIAG
-          diagLog(
-            `look clock=${clock === plain ? 'plain' : 'ticks'} label=${JSON.stringify(label)} ratio=${(bestLarge / bestSmall).toFixed(2)} limit=${limit} smallReads=${smallReads} largeReads=${largeReads} runs=${run} load=${os.loadavg()[0]!.toFixed(1)} thread=${worker.threadId} samples(ms/cpu)=${diagSamples.slice(-30).join(' ')}`
-          ); // DIAG
-        } // DIAG
         return { bestLarge, bestSmall, reads: smallReads };
       }
     }
   };
   let found = look(plain, span, ticked ? 0 : EXTRA_MS);
   if (ticked && !settled(found.bestSmall, found.bestLarge, limit)) {
-    diagLog(
-      `escalate label=${JSON.stringify(label)} first=${(found.bestLarge / found.bestSmall).toFixed(2)}`
-    ); // DIAG
     found = look(ticks, Math.max(span, TICKED_SPAN), EXTRA_MS);
   }
-  if (limit !== Infinity)
-    diagLog(
-      `result label=${JSON.stringify(label)} ratio=${(found.bestLarge / found.bestSmall).toFixed(2)} limit=${limit} ${found.bestLarge / found.bestSmall >= limit ? 'FAIL' : 'ok'}`
-    ); // DIAG
   return ratioOf(found.bestSmall, found.bestLarge, found.reads, label);
 }
 
@@ -421,27 +414,3 @@ export async function growthOfAsync<Input = string>(
   }
   return ratioOf(found.bestSmall, found.bestLarge, found.reads, label);
 }
-
-// DIAG: is /proc/thread-self/schedstat a finer clock than getrusage? (the SIG-681 note says it could not be tried)
-try {
-  // DIAG
-  const readSched = (): number =>
-    Number(fs.readFileSync('/proc/thread-self/schedstat', 'utf8').split(' ')[0]); // DIAG
-  const first = readSched(); // DIAG
-  let last = first; // DIAG
-  let moves = 0; // DIAG
-  for (const end = performance.now() + 40; moves < 50 && performance.now() < end;) {
-    // DIAG
-    const at = readSched(); // DIAG
-    if (at !== last) {
-      last = at;
-      moves++;
-    } // DIAG
-  } // DIAG
-  diagLog(
-    `schedstat moves=${moves} avgStepMs=${moves ? ((last - first) / moves / 1e6).toFixed(4) : 'none'}`
-  ); // DIAG
-} catch (error) {
-  // DIAG
-  diagLog(`schedstat unreadable: ${(error as Error).message}`); // DIAG
-} // DIAG

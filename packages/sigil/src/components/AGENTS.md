@@ -14101,6 +14101,82 @@ there is the bars, which are drawn on every line.
   a millisecond or two against two seconds of budget. The quadratic read with a
   `limit`, beside them, is 64 against 24 on a clock that cannot make it smaller.
 
+- **A clock that bills in ticks is looked at again over a span it can be read over,
+  because more samples do not help when every one is cut (SIG-1140).** The
+  highlighter's linear-time checks failed 8 times in the last 100 `Test` runs on the
+  self-hosted Linux runners and never on macOS or Windows, each time by a little --
+  27.97, 28.07, 25.06, 24.63, 30.18, 26.93 against 24, and 53.46 and 39.05 for the
+  JSON `"a" "a"` shape -- and each time a rerun of the same commit passed. SIG-681's
+  cause was a stall that lands on a long read and not a short one, and its answer
+  was more samples; the ticket for this one guessed the same cause and the
+  same answer was already on, since these checks pass `limit`.
+
+  **What was measured, on the runners, by a temporary commit on the PR that logged
+  it.** `cpuStep()` read **0.95 to 1.0 ms** on all three runners and all three nodes,
+  so `now` is the wall clock there, as the ticket supposed. `/proc/thread-self/schedstat`,
+  which SIG-681 left as untried because there was no Linux to try it on, moves in
+  steps of **0.94 to 0.97 ms** as well -- it is billed at the same scheduler events, so
+  there is no finer thread clock to be had without a native module. And a sample
+  that is long enough to read a tick clock over shows what the wall clock was
+  measuring. One JSON shape, in the wall-clock look, with each sample as
+  milliseconds on the wall and thread time over the same sample: the large side
+  `29.71/12.80`, `52.06/13.37`, `51.93/12.96`, `60.79/14.08`, `56.86/12.38`,
+  `103.93/15.63`, `31.01/10.58` -- a read that costs 10 to 16 ms waited two to seven
+  times that for a CPU -- while the small side, `5.64/6.00`, `5.60/6.00`, `5.79/6.00`,
+  was as long as its thread time. The machine was at a load average of 17 to 38 on 24
+  cores when a job started, with three runners of eight workers each, and the wall
+  clock's best of seven read 27.47 against 24. The same shape over the thread clock,
+  `ticks` below, read **9.88**. So the cause in the ticket is confirmed in its mechanism and
+  corrected in one respect: SIG-681's extra two seconds of samples do not rescue it,
+  because on a runner this oversubscribed it is not some of the large side's samples
+  that are cut but every one of them, for as long as the job lasts.
+
+  **The change is in `growthOf()` and `growthOfAsync()` and nowhere else.** Where the
+  CPU clock is coarse but is a scheduler tick (`0.1 < cpuStep() <= 2` ms), the wall
+  clock is read for seven runs as before and **without** the two extra seconds, and a
+  ratio that is then not under `limit` is measured again on `ticks`: the smaller of
+  this thread's time and the wall clock, over a span of **10 ms** (`TICKED_SPAN`), at
+  which a reading that is one step stale is a tenth of what it measures on both
+  sides alike. The second look's answer is the one returned, and it has the extra
+  two seconds, so a read that grows spends them as it always did. Why the smaller of
+  the two: the wall clock is never under what a read costs and the thread clock can
+  be one step under it, so the smaller is the nearer. A quiet runner, and every
+  caller without a `limit`, pays nothing: a test asserts that a ratio the wall clock
+  already has under the limit reads the CPU clock **zero** times. macOS and any
+  platform whose clock is under 0.1 ms are unchanged, and Windows, whose tick is
+  15.6 ms, is over the 2 ms and keeps the wall clock alone, as it did -- it has
+  never failed one of these, and a span of 150 ms per sample is not a price worth
+  paying to find out.
+
+  **What was not done.** The bound of 24 and the sizes are unchanged: a quadratic
+  reads 62 to 65 on the runners against 24, in the second look as in the first.
+  **Counting the lexer's work, as SIG-870 did**, was not possible for these shapes: that
+  entry counted reads of a state a test could wrap, and what these checks time is a
+  whole `highlightCode()` over a text, which has no seam to count at short of adding
+  a counter to the lexers for a test's sake. **A longer span for every clock** would
+  have made the CPU look the only one, and costs about three times the measurement (a span of 10 ms for 3)
+  on every Linux caller whether or not the machine is loaded. **Fewer runners or a
+  CPU limit per runner** is the other half of the ticket and is the owner's to
+  decide; the fix here holds at a load of 38 and was not made for a quieter machine.
+  **Node 22:** seven of the eight failures were on it, and this could not be
+  explained. In the one run where all three nodes were on the machine at once, 13
+  of 117 first looks were over 14 on node 22, 8 on node 24 and 3 on node 26, so the
+  direction is the same; a read is not slower on 22 (a small read cost 1.09 times
+  node 26's on 22 and 1.18 times on 24), so it is not that its reads are longer
+  and therefore cut more. It is one run.
+
+  **Proved.** `on a clock that bills in steps of a millisecond` in `growth.test.ts`
+  makes both clocks by hand -- the CPU clock in whole steps, the wall clock by that
+  and by a thirty-millisecond wait on every read of the large side -- and reads a
+  linear walk as linear, in the sync and the awaited form; the same file with the old
+  `growth.ts` fails both. The control is a 15 ms tick, which reads the wait as growth
+  (3008) because there is no second look to be had. A quadratic is over 48 in
+  both forms. Sabotaged in the highlighter -- every line of one shell shape
+  re-scanning the text before it, and every token of the JSON `"a" "a"` shape
+  re-scanning its line from the start -- those two checks fail at 62.5 and 63.8 on a
+  Mac and at 57.29 and 61.58 on node 22, 55.20 and 63.42 on node 24, and 57.21 and
+  61.79 on node 26 on the runners, and no other highlighter check failing.
+
 - **The read count is sized after a warm-up read and sized again by a batch that
   does not fill the span, because one cold read decided it (SIG-727).**
   `markdown-malformed.test.ts` failed on an Ubuntu job, node 24, in PR #725 -- a PR
