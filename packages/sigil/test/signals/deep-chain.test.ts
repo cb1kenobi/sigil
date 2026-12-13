@@ -172,8 +172,8 @@ function offsets(height: State<number> | State<number>[]): Computed<number>[] {
  *
  * Unlike the in-process tests this one does not make its links heavy (SIG-1137).
  * Its read runs at 900 KB, where the longest diamond one read finishes was
- * measured at 1,736 to 2,498 links in a cold child and at most about 7,200 once
- * warmed, on node 22, 24 and 26, against its 30,000 -- a margin of 4 or more
+ * measured at 1,736 to 2,498 links in a cold child, up to about 3,200 in the
+ * scenario itself on node 22, and at most about 7,200 once warmed, on node 22, 24 and 26, against its 30,000 -- a margin of 4 or more
  * where the unpadded chain had 1 in the 4 MB worker. So it is left unpadded, as
  * `plain` and `twice` are, which keeps the overflow in the graph's own code
  * rather than in `weigh()`, and the assertion is what says so if a node version
@@ -229,7 +229,7 @@ const scenarios = {
     let threw = 'none';
     try { links[29999].get(); } catch (err) {
       threw = err instanceof RangeError && err.message.startsWith('[SIGIL_COMPUTED_TOO_DEEP]')
-        ? 'deep' : 'other';
+        ? 'deep' : 'other:' + String(err && err.message).split('\\n')[0];
     }
     console.log('threw=' + threw);
     const started = performance.now();
@@ -735,7 +735,11 @@ describe('a deep computed chain', () => {
     const result: string = await atStackSize(900, 'passonce');
     // a read that finished leaves no node incomplete, and the write below is
     // then quick for the wrong reason: the test would pass testing nothing
-    const threw: string | undefined = /threw=(\w+)/.exec(result)?.[1];
+    const threw: string | undefined = /threw=([^\n]+)/.exec(result)?.[1];
+    expect(
+      threw,
+      `precondition not met: the child never reached its read: ${result}`
+    ).toBeDefined();
     expect(threw, `precondition not met: the read of the chain did not run out: ${result}`).toBe(
       'deep'
     );

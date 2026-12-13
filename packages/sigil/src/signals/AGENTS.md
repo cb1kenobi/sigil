@@ -739,7 +739,8 @@ the entry it belongs to.
   `precondition not met` message, so a finished read fails as that. It is not
   padded like the in-process tests, because the child's own margin is wide: at
   `--stack-size=900` the longest diamond one read finishes was measured at 1,736
-  to 2,498 links in a cold child and at most about 7,200 once warmed, on node
+  to 2,498 links in a cold child, up to about 3,200 in the scenario itself (node
+  22, one run in seven), and at most about 7,200 once warmed, on node
   22.23.5, 24.18.0 and 26.14.0, against 30,000 -- 4 or more where the in-process
   chain had 1. Nothing in `src/signals` changed. Sabotaged both ways: a chain of
   1,000 fails the precondition, and removing `sink.incomplete = 0` from
