@@ -755,17 +755,20 @@ the entry it belongs to.
   and nothing about a stack: vitest 5.1 passes a worker no `resourceLimits`, and
   a `--stack-size` in a worker's `execArgv` is a V8 option node does not take per
   thread, so there is no setting to write. The forks pool is a main thread with
-  V8's own default of about 1 MB, where one read finishes 93 to 97 padded links
-  and the graph's `CHAIN_DEPTH` of 64 is the next thing away. So the first test
+  V8's own default of about 1 MB, where one read finishes 55 to 114 padded links
+  (93 to 97 on node 26.14.0; 55 to 114 across 22.23.5, 24.18.0 and 26.14.0, the
+  cold figure on 22 being under 64) and the graph's `CHAIN_DEPTH` of 64 is the next thing away. So the first test
   of the file measures, with `longestRead()`, the most padded links one read
   finishes here -- doubled and then bisected over fresh chains of a few thousand
   links at most, three times so that the last is warm, about 30 ms -- and fails
   naming the figures when it is under `MIN_LINKS` (128, twice the 64) or when
   `DEEP` is under `MIN_MARGIN` (20) times it. Measured in `vitest` on this
   machine: 391 to 485 links on node 22.23.5, 24.18.0 and 26.14.0, so 62 to 77
-  times and 3 times the floor; `--pool=forks` gives 93 to 97 and fails the first
-  bound; a 30 MB main thread gives about 3,100 and fails the second, with the
-  other nineteen tests still passing -- the 20 is a margin, not the edge. It
+  times and 3 times the floor; `--pool=forks` gives 55 to 114 across the three and fails the first
+  bound on each; a 30 MB main thread (`ulimit -s 65520` first, since macOS's 8 MB
+  makes `--stack-size=30000` a SIGSEGV) gives 3,071 to 3,767 and fails the second,
+  in about 0.3 to 0.6 s, with the other nineteen tests still passing -- the 20 is
+  a margin, not the edge. It
   runs first and is not a `beforeAll`, so that its message is the first failure
   in the report. Windows is unmeasured: node's thread stack default is the same
   4 MB there and the figures should not move much, but the thresholds have a

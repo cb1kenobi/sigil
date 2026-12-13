@@ -181,10 +181,12 @@ const MIN_LINKS = 128;
 
 /**
  * How many times longer than one read finishes `DEEP` must be, for the tests
- * that need a read of it to run out. Measured spread is under 2x between a cold
- * worker and a warm one and under 2x between node versions, so 20 is more than
- * five times what has been seen, and it is the margin the tests' precondition
- * assertions fail without.
+ * that need a read of it to run out. The margin seen on the default stack is 62
+ * to 77 and the figure moves under 2x between a cold worker and a warm one and
+ * under 2x between node versions, so 20 is about a third of what is seen: room
+ * for the stack or a link's cost to change a good deal. It is a margin and not
+ * the edge -- the other tests still passed at 10 -- so that a stack growing
+ * past it is reported here before it can make them fail.
  */
 const MIN_MARGIN = 20;
 
@@ -353,7 +355,7 @@ describe('a deep computed chain', () => {
 
     expect(
       fewest,
-      `${where}. That is under ${MIN_LINKS}, too close to the 64 links below which the graph does not call an overflow a chain's. The worker's stack is smaller than the 4 MB these tests were written for: run the file under the threads pool, or make PAD smaller`
+      `${where}. That is under ${MIN_LINKS}, too close to the 64 links below which the graph does not call an overflow a chain's. The worker's stack is smaller than the 4 MB these tests were written for, or a link costs more: run the file under the threads pool, or make PAD smaller`
     ).toBeGreaterThanOrEqual(MIN_LINKS);
     expect(
       DEEP / most,
