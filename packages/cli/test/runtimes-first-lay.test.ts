@@ -117,6 +117,7 @@ describe('an entry removed before the first record is moved in (SIG-1159)', () =
 
     await resolve('node', VERSION, TARGET);
 
+    expect(removed).toBe(1);
     expect(readdirSync(dirname(entry())).filter((name) => name.includes('.partial-'))).toEqual([]);
   });
 

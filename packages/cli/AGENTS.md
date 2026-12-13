@@ -7471,7 +7471,12 @@ about what a valid app is would be the worse half of the feature.
   outlived `renameWithRetrySync()`'s second) also looks at the entry before it fails, and answers with the
   verified runtime if there is one -- which is the answer that catch already gave the executable's rename
   for the same cause, and an entry that does not verify is removed and fails with the rename's own error
-  as before. `runtimes-first-lay.test.ts` removes the entry at the record's first rename (once: the
+  as before. **The limit:** the message says another build removed the entry because that is what two
+  `ENOENT`s in a row almost always are, and it is inferred, not observed: a cache entry that is a dangling
+  symlink makes `mkdir` answer `ENOENT` every time (reproduced by the review), and it is reported the same
+  way, with "run it again" which will not help. Nothing unverified is used and nothing is cached either way,
+  and it is left as it is because telling the two apart would mean a check that is itself racy against a third
+  build recreating the entry. `runtimes-first-lay.test.ts` removes the entry at the record's first rename (once: the
   build ends verified, with no scratch directory left; every time: the clear error), through the
   `node:fs` seam and a cache of the file's own; with the retry taken back out, all three fail on the
   rename's `ENOENT`.
