@@ -895,13 +895,17 @@ scripts it will not run are something a caller has to be told; they arrive as
       `LISTING_DEADLINE` and no more than is left, and one that does not answer fails as
       `<step> failed after it was given N ms: listing the process table ... timed out`. A step
       that begins with nothing left says so (`<step> had no time left`) without starting. The
-      install is checked rather than shortened: `spent.need('the install', timeout + stop)` fails
-      naming it if less than its stop and the time to end the tree is left, because an install
+      install is checked rather than shortened: `spent.need('the install', timeout + 10_000)` fails
+      naming it if less than its stop and the 10 s the manager's own `giveUp` may add is left (it
+      checks the start, and the install is bounded by that stop and not by the budget), because an install
       given less than its stop has less time for bun and git to start and then fails as "no read
       held bun with git under it", which is the wrong thing to blame. The 15 s over is what ending
       a process and reporting it cost; a budget that ends at 75 s puts a named failure first
-      whatever the steps took before it, and a first read of 37 s or more on Windows is refused at
-      the install with that number rather than timing out at 90.
+      whatever the steps took before it, and a first read of 35 s or more on Windows is refused at
+      the install with that number rather than timing out at 90. `copyExecutable()` and the
+      server's `listen` run inside the budget with no limit of their own, as before. A read
+      given only a few ms by a nearly spent budget says it timed out after those ms, which names
+      the step and is blunt about why.
       `expectProcessesGone()` reads the table **once** for every process it checks, where it was
       once for each one still running after its 5 s poll, and each of those was a read that could
       take its whole deadline. **Measured first, on macOS, before building the budget** (three runs

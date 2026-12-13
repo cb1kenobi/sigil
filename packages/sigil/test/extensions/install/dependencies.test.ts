@@ -495,6 +495,11 @@ async function expectProcessesGone(
     expect(Number.isInteger(one.pid) && one.pid > 1, `${what} has a pid (${one.pid})`).toBe(true);
   }
 
+  // nothing is waited for, and no budget asked, when they are gone already
+  if (!checked.some(({ one }) => running(one.pid))) {
+    return;
+  }
+
   const until = Date.now() + spent.allow('the wait for the processes to end', wait);
 
   while (Date.now() < until && checked.some(({ one }) => running(one.pid))) {
@@ -2871,10 +2876,11 @@ describe('the real bun', () => {
         // a Windows runner starts bun, then git, then reads the process table with
         // PowerShell, and the tree has to be read before the stop
         const timeout = process.platform === 'win32' ? 30_000 : 8000;
-        // what the install may take: its stop, and what ending the tree may add to it
+        // what ending the tree may add to the stop; the install itself gives up on a tree that
+        // will not end ten seconds after it (`giveUp`), which is the most it can take
         const stop = 8000;
 
-        spent.need('the install', timeout + stop);
+        spent.need('the install', timeout + 10_000);
 
         const started = Date.now();
 
@@ -3343,9 +3349,10 @@ describe('the process tree a test reads from the table', () => {
 
       expect(error?.message).toMatch(/^the second step failed after it was given \d+ ms: /);
       expect(error?.message).toMatch(/listing the process table .* timed out after \d+ ms/);
-      // what was left, and not the 40 s a listing may have
+      // what was left, and not the 40 s a listing may have. A timer may fire a few ms early
+      // by `Date.now()`, which is why this is not 2800
       expect(had).toBeGreaterThan(0);
-      expect(had).toBeLessThanOrEqual(2800);
+      expect(had).toBeLessThan(3500);
       // the budget is over, and so is the test's own timeout a long way off
       expect(took).toBeLessThan(4000 + 2000);
     }, 15_000);
