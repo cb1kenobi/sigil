@@ -192,9 +192,9 @@ describe('inference through a transform', () => {
 });
 
 // SIG-1136. An unannotated `transform` parameter was TS7006 under `noImplicitAny`, which
-// `strict` implies and the app `sigil new` scaffolds turns on, in three places: the
-// parameter of a `command()` call, and of a command written as a bare literal under
-// `commands`. This file is compiled `strict` like every package (SIG-1121), so a
+// `strict` implies and the app `sigil new` scaffolds turns on, in two kinds
+// of place: the parameter of a `command()` call (arrow and method form), and of a
+// command under `commands`, whether wrapped in `command()` or a bare literal. This file is compiled `strict` like every package (SIG-1121), so a
 // parameter with no contextual type fails `pnpm type-check` here rather than in an app,
 // and that failure -- not an assertion at run time -- is what these pin.
 describe('an unannotated transform under strict', () => {
@@ -276,5 +276,21 @@ describe('an unannotated transform under strict', () => {
       },
     });
     expect(true).toBe(true);
+  });
+});
+
+describe('an unannotated transform in a command that is a bare literal', () => {
+  it('should type the parameter of an argument and of a command in the array form', async () => {
+    const schema: Schema = {
+      commands: [
+        {
+          name: 'listed',
+          options: { '--port <n>': { type: 'int', transform: (v) => Number(v) * 2 } },
+        },
+        { name: 'withArg', args: [{ name: '<n>', transform: (v) => `${v}!` }] },
+      ],
+    };
+    expect((await parse({ argv: ['listed', '--port', '2'], schema })).argv.port).toBe(4);
+    expect((await parse({ argv: ['withArg', '5'], schema })).argv.n).toBe('5!');
   });
 });

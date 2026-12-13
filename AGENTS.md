@@ -1579,10 +1579,13 @@ why rather than what: it is the record of what each round found.
   `Command<O, A> & { options?: OptionDeclarations }`, which hands it `Transformer` as well.
   And a command written as a bare literal under `Schema.commands` was checked against
   `AnyCommand = Command<any, any>`, whose `options` was `any` and so a contextual type
-  for nothing; `options` is now `OptionDeclarations` when `O` is `any`. The parameter is
+  for nothing; `options` and `args` are now the wide declarations when the parameter is `any`, which also
+  means `AnyCommand['options']` reads as `OptionDeclarations | undefined` and no longer as
+  `any`. The parameter is
   `any`, **not** typed from the declared data type, because a transform runs before type
   coercion: an `int`'s transform is handed the string argv wrote. `transform-types.test.ts`
-  has no annotation left and pins all three forms, so `pnpm type-check` is the sabotage. An
+  has no annotation left in its SIG-1121 test and pins the arrow, the method form and a
+  command under `Schema.commands` (map and array), so `pnpm type-check` is the sabotage. An
   unannotated parameter in an `args` entry of a `command()` call is still the limit it was;
   see "A `transform` is `(value: any, state) => unknown`" in
   `packages/sigil/src/parser/AGENTS.md`.

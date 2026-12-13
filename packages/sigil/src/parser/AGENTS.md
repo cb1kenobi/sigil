@@ -4094,8 +4094,9 @@ written into the name), and each completion rule dropped (the walk, the spec).
   `(v: string) =>` is not affected. An option's `transform` was recorded here as
   unaffected, and that was wrong under `noImplicitAny` (SIG-1136, below).
 
-  **An unannotated `transform` parameter compiles under `strict`, in all three
-  places (SIG-1136).** SIG-1121 turned `noImplicitAny` on and the claim above was
+  **An unannotated `transform` parameter compiles under `strict`, in an option of a
+  `command()` call and of a command under `Schema.commands`, and in an argument of the
+  latter (SIG-1136).** SIG-1121 turned `noImplicitAny` on and the claim above was
   false for an option: `command({ options: { '--p <n>': { type: 'int', transform:
   (v) => ... } } })`, the method form `transform(v) {}`, and a command written under
   `Schema.commands` were each TS7006. Measured under the package's own strict
@@ -4108,11 +4109,17 @@ written into the name), and each completion rule dropped (the walk, the spec).
   `Command<O, A> & { options?: OptionDeclarations }` for that reason: the intersection
   puts the constraint back as a second contextual type and changes nothing `O` is
   inferred from, which `infer.test.ts` and the `argv` assertions beside the new tests
-  confirm. Under `Schema.commands` there is no generic at all: the value is checked
+  confirm for a free-standing call. Under `Schema.commands` there is no generic at all: the value is checked
   against `AnyCommand`, which is `Command<any, any>` on purpose (see its docblock), and
   `options` on that is `any`, a contextual type for nothing. `Command.options` is
-  `0 extends 1 & O ? OptionDeclarations : O`, so `any` reads as the wide declaration and
-  every other `O` is itself. Narrowing `AnyCommand` to `Command<OptionDeclarations, any>`
+  `0 extends 1 & O ? OptionDeclarations : O`, and `Command.args` is the same over `A`, so
+  `any` reads as the wide declaration and every other parameter is itself. Two source
+  compatibilities move with it and are accepted: `AnyCommand['options']` (and
+  `InternalCommand['options']`) was `any` and is `OptionDeclarations | undefined`, so
+  `cmd.options!['--x'].type` is now an error that narrowing fixes; and in generic code
+  `Command<O>['options']` is a deferred conditional, not assignable to `O | undefined`
+  (writing `{ options: o }` to a `Command<O>` still compiles). Nothing in the workspace
+  trips either. Narrowing `AnyCommand` to `Command<OptionDeclarations, any>`
   was tried first and does not work: a command with a narrow `run` is not assignable to
   one whose `run` takes the wide `argv`, which is the reason for the `any`.
 
