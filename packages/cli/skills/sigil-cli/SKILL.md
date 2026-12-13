@@ -98,6 +98,13 @@ bundled, and `check --bin` refuses the combinations `build --bin` refuses
 (a commands directory, the `sigil.extension` key). It does not read the file,
 so a missing one is found by the build.
 
+`check`, `build` and `package` first compare the `@ttylabs/sigil` installed for the
+app with the range `@ttylabs/cli` declares as a peer, because the code a build
+writes imports helpers from that runtime. An installed version outside the range,
+or none at all, stops them with a message naming both versions and the install
+command. Fix it by installing the runtime that message names, or the matching
+`@ttylabs/cli`.
+
 The config is read in full, whichever command will use each section, through
 the reader `build` uses: a bad value, a section that is not an object, an
 `updateCheck` that cannot be baked (a `repo` that is not `owner/name`, a
