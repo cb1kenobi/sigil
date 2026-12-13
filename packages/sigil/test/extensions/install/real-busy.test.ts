@@ -71,11 +71,17 @@ const child = spawn(env.HOLD_POWERSHELL, ['-NoProfile', '-NonInteractive', '-Exe
   windowsHide: true,
 });
 child.once('error', (error) => writeFileSync(env.HOLD_LOCKED, 'failed: ' + error.message));
-child.once('exit', (code) => { if (!existsSync(env.HOLD_LOCKED)) writeFileSync(env.HOLD_LOCKED, 'failed: PowerShell ended with ' + code); });
+const told = () => existsSync(env.HOLD_LOCKED + '.said') ? readFileSync(env.HOLD_LOCKED + '.said', 'utf-8').trim() : '';
 const look = setInterval(() => {
-  const said = existsSync(env.HOLD_LOCKED + '.said') ? readFileSync(env.HOLD_LOCKED + '.said', 'utf-8').trim() : '';
+  const said = told();
   if (said) { clearInterval(look); writeFileSync(env.HOLD_LOCKED, said); }
 }, 100);
+// what the script said, which the interval may not have copied yet, before the bare exit code:
+// a lock that failed writes its reason and then ends with 0
+child.once('exit', (code) => {
+  clearInterval(look);
+  if (!existsSync(env.HOLD_LOCKED)) writeFileSync(env.HOLD_LOCKED, told() || 'failed: PowerShell ended with ' + code);
+});
 setTimeout(() => {}, 600000);
 `;
 
