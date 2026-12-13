@@ -215,7 +215,7 @@ manifest itself. Keep the skill out of your formatter: a formatter that realigns
 its tables makes the next check report a skill nobody changed.
 `sigil reference --skill --check` fails when the skill is out of date, which
 makes it a good CI step. See
-[the command reference](../../cli/README.md#the-command-reference-and-the-surface-snapshot).
+[the command reference](https://github.com/cb1kenobi/sigil/blob/main/packages/cli/README.md#the-command-reference-and-the-surface-snapshot).
 
 ## Serve it over MCP: `@ttylabs/mcp`
 
@@ -262,9 +262,9 @@ when the client asks for them. A prompt is asked of the client's user as an
 elicitation, but only when the call's arguments didn't answer it. A client that
 can't elicit gets the same "pass `--region`" error as a run without a terminal.
 
-[demos/mcp/01-server.js](../../../demos/mcp/01-server.js) runs a server and a
+[demos/mcp/01-server.js](https://github.com/cb1kenobi/sigil/blob/main/demos/mcp/01-server.js) runs a server and a
 client together and prints every exchange, and the
-[`@ttylabs/mcp` README](../../mcp/README.md) covers the protocol details.
+[`@ttylabs/mcp` README](https://github.com/cb1kenobi/sigil/blob/main/packages/mcp/README.md) covers the protocol details.
 
 ## Which to use
 
