@@ -44,7 +44,7 @@ import { word } from '../shell.ts';
 import { displayPath, type Diagnostic, type Severity } from './diagnostic.ts';
 import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 
@@ -85,7 +85,12 @@ export interface TypeCheckResult {
   readonly checked: boolean;
   /** What it found, empty when it passed or did not run. */
   readonly diagnostics: readonly Diagnostic[];
-  /** Why no check ran, when none did. */
+  /**
+   * Why no check ran, when none did **and that is news**.
+   *
+   * Absent for a JavaScript app with no `tsconfig.json`, which has nothing to type-check
+   * and nothing to be told about it (SIG-1113): `checked` is `false` there too.
+   */
   readonly skipped?: string;
 }
 
@@ -120,6 +125,47 @@ const GLOBAL_RE = /^(error|warning) (TS\d+: .*)$/;
  */
 const TSC_MAX_OUTPUT = 128 * 1024 * 1024;
 
+/** The extensions that make a file TypeScript, a declaration file included. */
+const TYPESCRIPT_FILE = /\.[cm]?tsx?$/;
+
+/**
+ * Whether the app holds any TypeScript, under its own root.
+ *
+ * `node_modules` and every directory starting with a `.` are not the app's, and a link is
+ * not followed, so a workspace's other packages are never walked into. It stops at the
+ * first file that answers, which for an app that has any is almost always the first
+ * directory read.
+ *
+ * @param root - The app's root.
+ * @returns `true` when a `.ts`, `.tsx`, `.mts` or `.cts` file is there.
+ */
+function hasTypeScript(root: string): boolean {
+  const pending = [root];
+
+  for (let dir = pending.pop(); dir !== undefined; dir = pending.pop()) {
+    let entries;
+
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      // a directory that cannot be read is one with nothing this can say about it
+      continue;
+    }
+
+    for (const entry of entries) {
+      if (entry.isDirectory()) {
+        if (entry.name !== 'node_modules' && !entry.name.startsWith('.')) {
+          pending.push(join(dir, entry.name));
+        }
+      } else if (entry.isFile() && TYPESCRIPT_FILE.test(entry.name)) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
 /**
  * Type-checks an app.
  *
@@ -140,6 +186,14 @@ export function typeCheck(options: TypeCheckOptions): TypeCheckResult {
   // describes a different program entirely, so the build would report errors
   // about files the app does not contain and miss the ones it does
   if (!existsSync(project)) {
+    // said for the config an app **named** and for an app that has TypeScript and no
+    // config, which is news. A JavaScript app with no `tsconfig.json` is correct as it
+    // stands -- `sigil new --lang js` writes exactly that -- and a note on every run
+    // of it reads as something to fix (SIG-1113)
+    if (options.project === undefined && !hasTypeScript(cwd)) {
+      return { checked: false, diagnostics: [] };
+    }
+
     return {
       checked: false,
       diagnostics: [],

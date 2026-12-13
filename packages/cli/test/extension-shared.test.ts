@@ -441,6 +441,61 @@ describe('the shared key naming something the build cannot honour', () => {
     expect(ran.stderr).toContain('1 warning');
   });
 
+  describe('when npm took the peer range', () => {
+    // SIG-1113. `npm install @ttylabs/sigil@<x>` prints `Removing peerDependencies.@ttylabs/sigil
+    // in favor of dependencies.@ttylabs/sigil` and deletes the range from the app `sigil new`
+    // wrote, which names the runtime in both. The warning that follows never said why
+
+    it('should name the upgrade as the likely cause and give the line to put back', async () => {
+      const ran = await run(
+        cli,
+        appWith((json) => {
+          delete json.peerDependencies;
+        }),
+        ['check']
+      );
+
+      expect(ran.code, ran.stderr).toBe(0);
+      expect(ran.stderr).toContain('is in "dependencies" and not in "peerDependencies"');
+      expect(ran.stderr).toContain(
+        'Removing peerDependencies.@ttylabs/sigil in favor of dependencies'
+      );
+      // the version the app has installed, which is the one a range written now would hold
+      expect(ran.stderr).toContain(`\`"peerDependencies": { "@ttylabs/sigil": "^${VERSION}" }\``);
+      expect(ran.stderr).toContain('1 warning');
+    });
+
+    it('should say nothing of npm when the runtime is not a dependency either', async () => {
+      const ran = await run(
+        cli,
+        appWith((json) => {
+          delete json.peerDependencies;
+          json.devDependencies = json.dependencies;
+          json.dependencies = {};
+        }),
+        ['check']
+      );
+
+      expect(ran.code, ran.stderr).toBe(0);
+      expect(ran.stderr).toContain('declared without a range this can read');
+      expect(ran.stderr).not.toContain('npm');
+    });
+
+    it('should say nothing of npm when a range is there and is not one', async () => {
+      const ran = await run(
+        cli,
+        appWith((json) => {
+          json.peerDependencies = { '@ttylabs/sigil': 'latest' };
+        }),
+        ['check']
+      );
+
+      expect(ran.code, ran.stderr).toBe(0);
+      expect(ran.stderr).toContain('declared without a range this can read');
+      expect(ran.stderr).not.toContain('npm');
+    });
+  });
+
   it.each([[true], [''], [42]])('should warn when it is not a path: %j', async (value) => {
     const ran = await run(
       cli,

@@ -306,6 +306,18 @@ describe('the scaffold', () => {
     }
   });
 
+  it('should say that npm removes the peer range, in the README and the agent instructions', () => {
+    // SIG-1113: an ordinary `npm install @ttylabs/sigil@<x>` deletes it, and `sigil check` then
+    // warns about a key the scaffold wrote -- so the two files an author reads say why
+    for (const path of ['README.md', 'AGENTS.md']) {
+      const text = files().get(path) as string;
+
+      expect(text, path).toContain('npm install @ttylabs/sigil@<version>');
+      expect(text, path).toContain('Removing peerDependencies.@ttylabs/sigil in favor of');
+      expect(text, path).toContain('"peerDependencies": { "@ttylabs/sigil": "^<version>" }');
+    }
+  });
+
   it('should write the agent instructions the website tells everyone else to paste', () => {
     // one block for both readers, so an app `new` made and an app somebody
     // pasted the block into are told the same thing -- including where the

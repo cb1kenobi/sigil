@@ -1171,7 +1171,10 @@ returning this app's schema. Delete the key to opt out, and keep it pointing at 
 file otherwise, since \`sigil check\` warns when it does not. \`"shared"\` names a second
 form, \`dist/extension.shared.mjs\`, that leaves \`@ttylabs/sigil\` to the host: an app that
 bundles this one uses it when its runtime satisfies \`peerDependencies\`, and holds one
-runtime instead of two. Do not build with
+runtime instead of two. \`npm install @ttylabs/sigil@<version>\` removes that peer range,
+printing \`Removing peerDependencies.@ttylabs/sigil in favor of dependencies.@ttylabs/sigil\`, and
+\`sigil check\` then warns about \`"shared"\`: put it back as
+\`"peerDependencies": { "@ttylabs/sigil": "^<version>" }\`. Do not build with
 \`--bin\`: an executable of your own calls \`main()\` itself and cannot be mounted.
 \`sigil package\` ignores the key, since extensions stay outside packaged binaries.
 
