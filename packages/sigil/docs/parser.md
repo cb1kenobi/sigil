@@ -4,11 +4,10 @@ The parser is a multi-pass, hierarchical argument parser. It resolves commands,
 subcommands, options, flags, and positional arguments from a declarative schema.
 
 ```js
-import { parse } from '@ttylabs/sigil';
+import { main } from '@ttylabs/sigil';
 
-const state = await parse({
+const state = await main({
   argv: process.argv.slice(2),
-  env: process.env,
   schema: {
     options: {
       '-v, --verbose': 'Print more output',
@@ -26,6 +25,13 @@ const state = await parse({
   },
 });
 ```
+
+`main()` is the one entry point: it parses argv against the schema, runs the command
+that matched and resolves with the [parse state](#parse-state) when the command
+returned nothing. It resolves with the command's own return value when there is
+one, and with `undefined` when it handled an error. `parse()`, named throughout this page, is the phase of `main()`
+that does the parsing; it is not exported, so everything below is written against
+`main()`.
 
 ## How resolution works
 
@@ -641,7 +647,7 @@ can also say `alias` and `default`.
 A path is relative to the file that declared it, the same as an `import` in
 that file: a command module exporting `commands: { all: './all.js' }` is
 answered by the `all.js` sitting next to it, whatever directory the app was run
-from. The schema the app hands `parse()` is the exception, because there is no
+from. The schema the app hands `main()` is the exception, because there is no
 file to be relative to — a path there resolves from the working directory, so
 pass an absolute one, built from `import.meta.url`.
 
@@ -935,20 +941,21 @@ An option takes **one** value per use. `multiple` makes it repeatable, and each
 use appends to an array:
 
 ```js
-parse({
+const { argv } = await main({
   argv: ['--tag', 'a', '--tag', 'b'],
   schema: { options: { '--tag <t>': { multiple: true } } },
 });
-// { tag: ['a', 'b'] }
+// argv is { tag: ['a', 'b'] }
 ```
 
 An option never consumes consecutive values, so `--tag a b` is `tag: ['a']`
-with `b` left as a positional. Consuming consecutive values is what a variadic
+with `b` left as a positional — which is an `Unexpected argument "b"` error
+unless an argument is declared to take it. Consuming consecutive values is what a variadic
 **argument** is for:
 
 ```js
-parse({ argv: ['a', 'b', 'c'], schema: { args: ['<files...>'] } });
-// { files: ['a', 'b', 'c'] }
+const { argv } = await main({ argv: ['a', 'b', 'c'], schema: { args: ['<files...>'] } });
+// argv is { files: ['a', 'b', 'c'] }
 ```
 
 This divides the job cleanly: repetition is unambiguous, while a greedy option
@@ -961,10 +968,16 @@ Because of that, a `...` hint on an option is a promise the parser will not
 keep, so it is refused at schema-build time rather than accepted as decoration:
 
 ```js
-parse({ schema: { options: { '--tag <tags...>': { multiple: true } } } });
-// TypeError: Option "tag" hint cannot be variadic; use `multiple: true` to
-// collect repeated uses into an array
+await main({ schema: { options: { '--tag <tags...>': { multiple: true } } } });
 ```
+
+```
+TypeError: [SIGIL_CONTRADICTORY_DECLARATION] Option "tag" hint cannot be variadic; use `multiple: true` to collect repeated uses into an array
+See node_modules/@ttylabs/sigil/docs/errors.md#sigil_contradictory_declaration
+```
+
+An invalid declaration is a crash rather than a report, so `main()` prints it to
+stderr, with a stack from source after those two lines, and exits 1.
 
 An environment fallback or a scalar `default` on a `multiple` option is wrapped
 in an array, so the value's shape does not depend on where it came from. How many
@@ -978,9 +991,12 @@ already collects repeated uses — into a number rather than an array — so
 value whose shape depended on argv:
 
 ```js
-parse({ schema: { options: { '-v': { type: 'count', multiple: true } } } });
-// TypeError: Option "v" cannot be a counter and collect; `type: 'count'`
-// already counts repeated uses
+await main({ schema: { options: { '-v': { type: 'count', multiple: true } } } });
+```
+
+```
+TypeError: [SIGIL_CONTRADICTORY_DECLARATION] Option "v" cannot be a counter and collect; `type: 'count'` already counts repeated uses
+See node_modules/@ttylabs/sigil/docs/errors.md#sigil_contradictory_declaration
 ```
 
 ### Undeclared options
@@ -1284,8 +1300,8 @@ values — see [Undeclared options](#undeclared-options).
 
 ## Settings
 
-Settings are declared on the schema, as `settings`, or passed to `main()` or
-`parse()`. Both together are merged per key and the call wins; a key the call
+Settings are declared on the schema, as `settings`, or passed to `main()`.
+Both together are merged per key and the call wins; a key the call
 leaves out, or sets to `undefined`, is the schema's. Neither object is modified, and
 `state.settings` is a new object holding the result. Only the keys in the table below
 land on it, and each is read once, when the settings are merged, so a getter runs
@@ -1604,20 +1620,21 @@ and answering with its screen would hide every other command there is.
 
 ### Reading the request yourself
 
-`parse()` sets `state.help` and runs no command; it never writes anything. A
-caller using `parse()` on its own decides what to do with it:
+Parsing sets `state.help` and runs no command; it never writes anything. `main()`
+is what answers: it prints the screen `resolveHelp(state)` builds and
+resolves with the state, so a
+caller that needs to know help was what ran reads `state.help` off the return value
+(`state` is `undefined` when argv was refused, so ask with `?.`):
 
 ```js
-const state = await parse({ argv, schema });
+const state = await main({ argv, schema });
 
-if (state.help) {
-  const { resolveHelp } = await import('sigil/help');
-  process.stdout.write(`${await resolveHelp(state)}\n`);
-  return;
+if (state?.help) {
+  // the help screen is printed and no command ran
 }
 ```
 
-`main()` does exactly that, and then sets `process.exitCode` from
+`main()` also sets `process.exitCode` from
 `settings.helpExitCode` — `0` unless the app says otherwise, since being asked
 what a command does and answering is not a failure. A value that is not an exit
 code is ignored rather than assigned, because assigning it would turn printing
@@ -1964,9 +1981,8 @@ Every error passes through the `beforeError` hooks on its way out, whatever
 threw it: a missing required option, an invalid choice, a value that will not
 coerce, an unknown option, a command module that will not load, a `transform`
 or a `beforeParse` hook of your own that threw, an invalid schema, and an error
-from the command's `run()`. They fire inside `parse()` for everything `parse()`
-throws — so calling `parse()` without `main()` gets the same error path — and
-inside `main()`'s catch for everything else. Either way they fire once.
+from the command's `run()`. They fire inside the parse for everything it
+throws, and inside `main()`'s catch for everything else. Either way they fire once.
 
 They run before the error is rendered, before a custom `errorHandler`, and
 before the `errorHandler: false` opt-out, so the error that leaves is the error
@@ -2328,7 +2344,9 @@ valued twin instead.
 
 ## Parse state
 
-`parse()` resolves to a `ParseState`:
+`main()` resolves with a `ParseState` when no command ran or the command returned
+nothing, and every hook is handed one. (A parse that was refused has none to
+resolve with: `main()` rendered the error and resolves with `undefined`.)
 
 | Field         | Description                                                                                            |
 | ------------- | ------------------------------------------------------------------------------------------------------ |
@@ -2348,7 +2366,7 @@ Each entry in `$` is classified as one of `Command`, `Option`, `UnknownOption`,
 
 ## The schema is read, never written
 
-`parse()` never writes to the schema it is given. The parsed command name, the
+`main()` never writes to the schema it is given. The parsed command name, the
 `hidden` flag, normalized arguments, the data type an option format implies,
 and the `Internal` state all land on objects the parser builds for itself, so:
 

@@ -2175,7 +2175,38 @@ asserted by reading the record and the mount's directory back.
       download). A file of its own rather than a re-export of `store.ts`, because the entry that
       mounts extensions pays for every module its static graph reaches and `store.ts` is
       seventeen kilobytes of the installer. A directory with no sweep that the toolchain **does**
-      own and that matters should not use it, and there is none today.
+      own and that matters should not use it unless something else makes what is left harmless:
+      there is one, the cache entry below.
+    - **A cached runtime that failed its check and could not be removed is unused, and the install
+      carries on (SIG-1129).** `distrust()` in `runtimes.ts` removed the whole entry with a bare
+      `rmSync`, and it has three callers: `resolve()`, `bunTargetRuntime()`, and the rename
+      `catch` in `download()`. On Windows the removal is refused for an entry another build is
+      running, so the `catch` -- which exists _because_ the rename was refused for that very reason --
+      threw `EBUSY ... rmdir '<path>'` over the rename's error it was about to rethrow, and the two
+      other callers failed a build with a raw fs error where the answer was to fetch again.
+      **It answers "not usable" whether or not the removal worked, and never throws**: it
+      returns `{ why, left }`, through `removeScratch()` (the one definition, retries included),
+      with `left` read back by `existsSync()` of the entry so that it is true whatever the
+      removal threw. There is no sweep for it, which is what the entry above says rules
+      `removeScratch()` out, and what makes it safe here is that **nothing can use what is left**:
+      every use of a cached runtime -- the three callers, and `local()` only offers a version -- asks
+      `distrust()` first and is told the same again, so a leftover fails the same check on every
+      run until something replaces it. What replaces it is the next download, which renames the
+      record in first and the executable second. If the executable rename is refused (the entry is
+      still held open), the `catch` checks the leftover **against the new record**, so it is used
+      only if it is the verified bytes, which is the one case where using it is right; otherwise
+      the rename's own error is what the build ends with. A leftover cannot be used unverified, so
+      the alternative -- failing with a `CLIError` naming the runtime and version -- was not needed.
+      The note `sigil package` prints says so rather than claiming a removal that did not
+      happen: `... has no verification record and could not be removed, so it was not used.`
+      (`fetchNote()`'s `left`). `runtimes-integrity.test.ts` refuses the removal of the entry
+      directory for each caller and asserts the error kept (the refusal, or the rename's `EPERM`,
+      never `EBUSY`), that the leftover was not returned (twice running for the refusal, which is
+      the case where a leftover is looked at again), and the success. With the bare `rmSync` put
+      back all four fail. What it costs: `removeScratch()`'s five retries are about 1.5 s of blocking
+      for an entry that really is held, where the bare call gave up at once, and the Windows flow
+      asks twice (`resolve()`, then the `catch`); not measured on Windows. Not run on Windows by its author: that the real answer is `EBUSY` is
+      SIG-1124's evidence.
     - Tests: `dependencies-restore.test.ts` replaces `node:fs`'s `writeFileSync` and `rmSync` for
       the manifest and the `bunfig.toml`; `runtimes-integrity.test.ts` and
       `compile-cleanup.test.ts` in `packages/cli` replace `rmSync` for the scratch directories, and

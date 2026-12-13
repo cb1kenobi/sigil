@@ -38,8 +38,8 @@ That gives the app five commands:
 ```
 mycli extensions install <source> [--name <name>] [--integrity <sri>] [--registry <url>] [--allow-scripts] [--force]
 mycli extensions link <path> [--name <name>]
-mycli extensions list [--json]
-mycli extensions upgrade [name...]
+mycli extensions list [--json | --format <name>]
+mycli extensions upgrade [name...] [--dry-run] [--json | --format <name>]
 mycli extensions uninstall <name>
 ```
 
@@ -312,7 +312,7 @@ follow it.
 
 ```
 <dir>/
-  deploy/extension.json   the record: package, version, kind, source, whether linked
+  deploy/extension.json   the record: name (the package's), version, kind, source, whether linked
   deploy/1.4.0/           one complete install
 ```
 

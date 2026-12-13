@@ -82,7 +82,7 @@ vi.mock('@ttylabs/sigil/paths', async (importOriginal) => ({
   cache: (...paths: string[]) => join(box, 'cache', ...paths),
 }));
 
-const { fetchNote, resolve } = await import('../src/build/runtimes.ts');
+const { bunTargetRuntime, fetchNote, resolve } = await import('../src/build/runtimes.ts');
 
 const VERSION = '9.9.9';
 const TARGET = { arch: 'x64', platform: 'linux' } as const;
@@ -673,6 +673,78 @@ describe('verifying a runtime against its own origin', () => {
       ]);
     });
 
+    describe('that failed its check and cannot be removed (SIG-1129)', () => {
+      /** Whether this is the cache entry itself, which is what `distrust()` removes. */
+      const entry = (path: string): boolean => path === cached('node');
+
+      it('should be fetched again over, and never used, with the removal refused', async () => {
+        const path = await seed();
+        writeFileSync(path, 'TAMPERED');
+        const bytes = archive('node', 'REAL');
+        origin({ bytes, digest: sha256(bytes) });
+        unremovable.removing = entry;
+        const said: [string | undefined, boolean | undefined][] = [];
+
+        const used = await resolve('node', VERSION, TARGET, (_, why, left) =>
+          said.push([why, left])
+        );
+
+        expect(readFileSync(used, 'utf-8')).toBe('REAL');
+        expect(said).toEqual([['no longer matches its verification record', true]]);
+      });
+
+      it("should end with the download's own refusal, and still never use what is left", async () => {
+        const path = await seed();
+        writeFileSync(path, 'TAMPERED');
+        origin({ bytes: Buffer.from('not an archive'), digest: sha256(Buffer.from('x')) });
+        unremovable.removing = entry;
+
+        for (const attempt of [1, 2]) {
+          const refusal = await resolve('node', VERSION, TARGET).catch((error: Error) => error);
+
+          // an error, so it was not used; and the refusal, not the removal's `EBUSY`
+          expect((refusal as Error).message, `attempt ${attempt}`).toMatch(/Refusing node 9\.9\.9/);
+          expect((refusal as Error).message).not.toMatch(/EBUSY|rmdir/);
+        }
+
+        // it is still there, which is why the second attempt is the case that matters
+        expect(readFileSync(path, 'utf-8')).toBe('TAMPERED');
+      });
+
+      // POSIX only, as `runtimes-target.test.ts` is: the fixture archive names the host's executable
+      it.skipIf(process.platform === 'win32')(
+        'should be fetched again over, and never used, for a Bun cross target (SIG-1129)',
+        async () => {
+          const target = { arch: 'x64', platform: 'linux' } as const;
+          const bytes = archive('bun', 'REAL');
+          origin({ bytes, digest: sha512(bytes) });
+          const first = await bunTargetRuntime(VERSION, target);
+
+          writeFileSync(first, 'TAMPERED');
+          unremovable.removing = (path) => path === dirname(first);
+          const said: (boolean | undefined)[] = [];
+
+          const used = await bunTargetRuntime(VERSION, target, (_, __, left) => said.push(left));
+
+          expect(readFileSync(used, 'utf-8')).toBe('REAL');
+          expect(said).toEqual([true]);
+
+          // and with the origin refusing, the refusal is what comes back, twice over
+          writeFileSync(first, 'TAMPERED');
+          origin({ bytes: Buffer.from('not an archive'), digest: sha512(Buffer.from('x')) });
+
+          for (const attempt of [1, 2]) {
+            const refusal = await bunTargetRuntime(VERSION, target).catch((error: Error) => error);
+
+            expect((refusal as Error).message, `attempt ${attempt}`).toMatch(
+              /Refusing bun 9\.9\.9/
+            );
+            expect((refusal as Error).message).not.toMatch(/EBUSY|rmdir/);
+          }
+        }
+      );
+    });
+
     it('should say what happened in the note `sigil package` prints', () => {
       expect(fetchNote('node', '9.9.9')).toBe(
         'Fetching node 9.9.9, which is not on this machine...'
@@ -682,6 +754,10 @@ describe('verifying a runtime against its own origin', () => {
       );
       expect(fetchNote('bun', '9.9.9', 'no longer matches its verification record')).toBe(
         'The cached bun 9.9.9 no longer matches its verification record, so it was removed. Fetching it again...'
+      );
+      // a removal that failed is not claimed (SIG-1129)
+      expect(fetchNote('node', '9.9.9', 'has no verification record', undefined, true)).toBe(
+        'The cached node 9.9.9 has no verification record and could not be removed, so it was not used. Fetching it again...'
       );
     });
 
@@ -797,6 +873,20 @@ describe('verifying a runtime against its own origin', () => {
       await expect(resolve('node', VERSION, TARGET)).rejects.toThrow(/EPERM/);
 
       expect(existsSync(cached('node'))).toBe(false);
+    });
+
+    it("should fail with the rename's own error, not the removal's, when the entry cannot be removed either (SIG-1129)", async () => {
+      const bytes = archive('node', 'REAL');
+      origin({ bytes, digest: sha256(bytes) });
+      refuse('SOMETHING ELSE');
+      unremovable.removing = (path) => path === cached('node');
+
+      const failure = await resolve('node', VERSION, TARGET).catch((error: Error) => error);
+
+      expect((failure as Error).message).toMatch(/EPERM/);
+      expect((failure as Error).message).not.toMatch(/EBUSY|rmdir/);
+      // it did not pass for a runtime: it is still what the other build left
+      expect(readFileSync(join(cached('node'), NAME('node')), 'utf-8')).toBe('SOMETHING ELSE');
     });
   });
 

@@ -589,26 +589,38 @@ describe('@ttylabs/cli', () => {
       }
     });
 
-    it('should read secrets in the publish job of the publish workflow and nowhere else', () => {
+    it('should read no secret in any workflow', () => {
+      // the publish authenticates by trusted publishing (SIG-1117), so the npm
+      // token it used to read is gone, and nothing else ever needed one
       const reads = workflows.flatMap(({ file, workflow }) =>
         [...workflow.jobs.values()].flatMap(({ name, lines }) =>
           lines.some((line) => line.includes('secrets.')) ? [`${file} ${name}`] : []
         )
       );
 
-      expect(reads).toStrictEqual(['publish.yml publish']);
-      // and within it, only the two steps that use the token
-      expect(
-        publishSteps
-          .filter((s) => s.lines.some((line) => line.includes('secrets.')))
-          .map((s) => s.name)
-      ).toStrictEqual(['Check the token can publish', 'Publish to npm']);
-      // and no secret is read anywhere but in one of those steps: not outside a
-      // job, where every job would get it, and not in a job's own keys, before
-      // its steps or after them, where every step would
+      expect(reads).toStrictEqual([]);
+      // and none outside a job either, where every job would get it
       for (const { file, workflow } of workflows) {
         expect(outsideSteps(workflow, /secrets\./), file).toStrictEqual([]);
       }
+    });
+
+    it('should publish by trusted publishing, from a GitHub-hosted runner', () => {
+      // npm's trusted publishing runs only on GitHub's own runners, so the
+      // publish job must not follow the tests onto the self-hosted machines
+      expect(publishJob).toContain('    runs-on: ubuntu-latest');
+      // no token anywhere in the job, and no `registry-url`, whose `.npmrc`
+      // authenticates with `NODE_AUTH_TOKEN` rather than the OIDC exchange
+      expect(
+        publishJob.filter((line) => /NODE_AUTH_TOKEN|NPM_TOKEN|registry-url|_authToken/.test(line))
+      ).toStrictEqual([]);
+      // the publish names the registry `check-release.mjs` asks, so the two
+      // cannot disagree about where the versions are
+      const registry = /const REGISTRY = '([^']+)'/.exec(
+        readFileSync(resolve(root, '../../scripts/check-release.mjs'), 'utf-8')
+      )?.[1];
+      expect(registry).toBe('https://registry.npmjs.org/');
+      expect(runBlocks(step('Publish to npm')).join('\n')).toContain(`--registry ${registry}`);
     });
 
     it('should refuse a secret a job holds after its steps, in each workflow', () => {
@@ -670,7 +682,6 @@ describe('@ttylabs/cli', () => {
         invocations.filter(
           (call) =>
             !/^pnpm -r publish$/.test(call) &&
-            !/^npm (?:whoami|access list packages)\b/.test(call) &&
             !/^node (?:-p|-e)\b/.test(call) &&
             !/^node scripts\/unpack-build-output\.mjs "\$RUNNER_TEMP\/build-output"$/.test(call)
         )
@@ -709,11 +720,8 @@ describe('@ttylabs/cli', () => {
       expect(
         runBlocks(publishJob).filter((block) => /\b(?:tar|unzip|bsdtar|7z)\b/.test(block))
       ).toStrictEqual([]);
-      // in this order: the token check before anything from `build` is on
-      // disk, since `npm whoami` reads a project `.npmrc`, and the publish
-      // after every check of what arrived
+      // in this order: the publish after every check of what arrived
       const order = [
-        'Check the token can publish',
         'Download the build output',
         'Unpack the build output',
         'Check the checkout holds nothing but build output',
@@ -722,7 +730,7 @@ describe('@ttylabs/cli', () => {
       ].map((name) => names.indexOf(name));
       expect(order).toStrictEqual([...order].sort((a, b) => a - b));
       expect(order).not.toContain(-1);
-      expect(text.indexOf('npm whoami')).toBeLessThan(text.indexOf('download-artifact'));
+      expect(text).toContain('download-artifact');
     });
 
     describe.skipIf(process.platform === 'win32')('the checkout backstop, run', () => {
