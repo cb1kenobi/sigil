@@ -4175,10 +4175,10 @@ written into the name), and each completion rule dropped (the walk, the spec).
   repeats int, `choices`, `multiple`, a negated flag, a counter, a spread group, an
   `as const` declaration, arguments with and without options, and a command that
   declares nothing, under `Schema.commands`. Sabotaged both ways: with the return type
-  `Command<O, A>` 11 errors in `infer.test.ts` (`got: unknown`), and with `args`
+  `Command<O, A>` 11 errors in `infer.test.ts` (`got: unknown`) and 1 in `transform-types.test.ts`, and with `args`
   narrowed back to `A` 16 in `transform-types.test.ts`.
 
-  Three things the review of it found, recorded rather than fixed. **The return type is
+  Three things the review of it found; the first two are changed and the third is recorded. **The return type is
   not the built-in `NoInfer`**, which is TypeScript 5.4 and would be an unresolved name in
   the declarations of an app on the 5.0 to 5.3 that `@ttylabs/cli`'s peer range allows; it
   is `Uninferred<T>`, `[T][T extends unknown ? 0 : never]`, written in `command.ts`, which
