@@ -31,8 +31,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  * Windows only, and only CI runs it. A handle opened by `openSync()` would hold nothing: node
  * opens every file with `FILE_SHARE_DELETE`, so it neither stops a removal nor a rename, and a
  * file opened with no sharing can only be had from a program that asks for it, which is
- * PowerShell here. What each premise answered is printed, so that a CI log says what a real
- * refusal looked like.
+ * PowerShell here. A process has its working directory only once it has started, so whoever
+ * starts a holder waits for it to say that it does. What each premise answered is printed, so
+ * that a CI log says what a real refusal looked like, and the premise tests assert it.
  */
 const WINDOWS = process.platform === 'win32';
 
@@ -43,74 +44,38 @@ const WINDOWS = process.platform === 'win32';
 const PS1 = `$ErrorActionPreference = 'Stop'
 try {
   $f = [IO.File]::Open($env:HOLD_FILE, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
-  Set-Content -LiteralPath $env:HOLD_VARIANT -Value 'locked'
+  Set-Content -LiteralPath $env:HOLD_SAID -Value 'locked'
   Start-Sleep -Seconds 600
 } catch {
-  Set-Content -LiteralPath $env:HOLD_VARIANT -Value ('failed: ' + $_)
+  Set-Content -LiteralPath $env:HOLD_SAID -Value ('failed: ' + $_)
 }
 `;
 
 /**
- * What `cmd.exe` runs to take it the other way: a redirect that appends to the file is held open
- * for writing for as long as the block runs, and shares it for reading only, which is the idiom a
- * batch file uses for a lock file. `ping` is the wait, by its full path, since `PATH` here is a
- * manager's directory and nothing else.
- */
-const CMD = `@echo off
->>"%HOLD_FILE%" (
-  echo locked> "%HOLD_VARIANT%"
-  "%SystemRoot%\\System32\\ping.exe" -n 600 127.0.0.1 >nul
-)
-`;
-
-/**
- * A program that takes the lock, by whichever of three ways works, and says which. It is a process
- * of its own so that ending it ends them (`taskkill /T`), and it waits for each way to say it holds
- * the file before it says so itself, so that nobody writes to the file first. Ways that did not
- * work are in `HOLD_LOG`, which is what the one run of CI that could say is for.
+ * A program that starts PowerShell to take the lock, and says so in `HOLD_LOCKED` once PowerShell
+ * has. It is a process of its own so that ending it ends PowerShell too (`taskkill /T`), which a
+ * kill of PowerShell's parent alone does not. PowerShell's own output goes to `HOLD_LOG`.
+ *
+ * Not detached, with its output in a file. Started detached with no output of its own, as a holder
+ * of a directory is, PowerShell wrote nothing and held nothing on all three of CI's Windows jobs
+ * (`-Command` and `-File` alike); this is the change that made it work, and why it does is not known.
  */
 const LOCKER = `
-const { spawn, spawnSync } = require('node:child_process');
-const { appendFileSync, existsSync, openSync, readFileSync, writeFileSync } = require('node:fs');
+const { spawn } = require('node:child_process');
+const { openSync, readFileSync, existsSync, writeFileSync } = require('node:fs');
 const env = process.env;
-const log = (line) => appendFileSync(env.HOLD_LOG, line + '\\n');
-const ways = [
-  ['powershell', env.HOLD_POWERSHELL, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', env.HOLD_PS1], {}],
-  ['powershell, detached', env.HOLD_POWERSHELL, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', env.HOLD_PS1], { detached: true }],
-  ['cmd', env.ComSpec, ['/d', '/s', '/c', '"' + env.HOLD_CMD + '"'], { windowsVerbatimArguments: true }],
-];
-let way = 0;
-const next = () => {
-  if (way >= ways.length) { writeFileSync(env.HOLD_LOCKED, 'failed: no way took the lock'); return; }
-  const [name, command, args, options] = ways[way++];
-  const mine = env.HOLD_LOCKED + '.' + way;
-  const out = openSync(env.HOLD_LOG, 'a');
-  const child = spawn(command, args, { ...options, env: { ...env, HOLD_VARIANT: mine }, stdio: ['ignore', out, out], windowsHide: true });
-  let over = false;
-  const give = (why) => {
-    if (over) return;
-    over = true;
-    log(name + ': ' + why);
-    spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F']);
-    next();
-  };
-  child.once('error', (error) => give('could not be started: ' + error.message));
-  child.once('exit', (code) => give('ended with ' + code + ' before it held the file'));
-  const until = Date.now() + 20000;
-  const look = setInterval(() => {
-    const said = existsSync(mine) ? readFileSync(mine, 'utf-8').trim() : '';
-    if (said === 'locked') {
-      clearInterval(look);
-      over = true;
-      log(name + ': locked');
-      writeFileSync(env.HOLD_LOCKED, 'locked');
-    } else if (said || Date.now() > until) {
-      clearInterval(look);
-      give(said || 'said nothing in 20 s');
-    }
-  }, 100);
-};
-next();
+const out = openSync(env.HOLD_LOG, 'a');
+const child = spawn(env.HOLD_POWERSHELL, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', env.HOLD_PS1], {
+  env: { ...env, HOLD_SAID: env.HOLD_LOCKED + '.said' },
+  stdio: ['ignore', out, out],
+  windowsHide: true,
+});
+child.once('error', (error) => writeFileSync(env.HOLD_LOCKED, 'failed: ' + error.message));
+child.once('exit', (code) => { if (!existsSync(env.HOLD_LOCKED)) writeFileSync(env.HOLD_LOCKED, 'failed: PowerShell ended with ' + code); });
+const look = setInterval(() => {
+  const said = existsSync(env.HOLD_LOCKED + '.said') ? readFileSync(env.HOLD_LOCKED + '.said', 'utf-8').trim() : '';
+  if (said) { clearInterval(look); writeFileSync(env.HOLD_LOCKED, said); }
+}, 100);
 setInterval(() => {}, 1000);
 `;
 
@@ -169,12 +134,27 @@ let box: string;
 let dir: string;
 let pids: string;
 
-/** What a refusal looked like, which is the thing CI is asked to show. */
-function said(what: string, error: unknown): void {
+/**
+ * What a refusal looked like, which a CI log shows, as `code` and `syscall`.
+ *
+ * Measured on GitHub's `windows-latest` (SIG-1131): a **removal** of a directory a process is in is
+ * `EBUSY` from `rmdir` on node 22 and `EPERM` from `rm` on node 24 and 26 (`EPERM, Permission
+ * denied: '<path>'`, which names neither the call nor a busy resource), and a **write** to a file
+ * opened with no sharing is `EBUSY` from `open` on all three.
+ */
+function said(what: string, error: unknown): { code?: string; syscall?: string } {
   const { code, errno, message, syscall } = error as NodeJS.ErrnoException;
 
   console.info(`real ${what}: ${JSON.stringify({ code, errno, syscall, message })}`);
+
+  return { code, syscall };
 }
+
+/** The two answers to a removal that is refused, which node's own `rmSync` changed between 22 and 24. */
+const REMOVAL = [
+  { code: 'EBUSY', syscall: 'rmdir' },
+  { code: 'EPERM', syscall: 'rm' },
+];
 
 /**
  * What the program that takes a lock is told: the file, and where it says what it did. Writes the
@@ -184,11 +164,9 @@ function said(what: string, error: unknown): void {
  */
 function lockEnv(file: string): Record<string, string> {
   writeFileSync(join(box, 'lock.ps1'), PS1);
-  writeFileSync(join(box, 'lock.cmd'), CMD.replace(/\n/gu, '\r\n'));
   writeFileSync(join(box, 'locker.cjs'), LOCKER);
 
   return {
-    HOLD_CMD: join(box, 'lock.cmd'),
     HOLD_FILE: file,
     HOLD_LOCKED: join(box, 'locked'),
     HOLD_LOCKER: join(box, 'locker.cjs'),
@@ -198,11 +176,11 @@ function lockEnv(file: string): Record<string, string> {
   };
 }
 
-/** What the program that took the lock said it did, which is which way worked. */
+/** What PowerShell printed while it took the lock, which is nothing when it went well. */
 function lockedBy(): string {
   const log = join(box, 'locker.log');
 
-  return existsSync(log) ? readFileSync(log, 'utf-8').trim() : '(nothing was said)';
+  return existsSync(log) ? readFileSync(log, 'utf-8').trim() : '';
 }
 
 /**
@@ -313,7 +291,7 @@ describe.runIf(WINDOWS)('what Windows answers to a removal and a write it refuse
     const caught = refusedRemoval(held);
 
     expect(caught).toBeInstanceOf(Error);
-    said('removal of a directory a process is in', caught);
+    expect(REMOVAL).toContainEqual(said('removal of a directory a process is in', caught));
     expect(existsSync(held)).toBe(true);
   }, 90_000);
 
@@ -334,7 +312,7 @@ describe.runIf(WINDOWS)('what Windows answers to a removal and a write it refuse
 
     const locked = await told(join(box, 'locked'));
 
-    console.info(`the lock: ${locked}; ${lockedBy().replace(/\n/gu, ' | ')}`);
+    console.info(`the lock: ${locked}; PowerShell said: ${lockedBy().replace(/\n/gu, ' | ')}`);
     expect(locked).toBe('locked');
 
     let caught: unknown;
@@ -346,7 +324,10 @@ describe.runIf(WINDOWS)('what Windows answers to a removal and a write it refuse
     }
 
     expect(caught).toBeInstanceOf(Error);
-    said('write to a file opened with no sharing', caught);
+    expect(said('write to a file opened with no sharing', caught)).toEqual({
+      code: 'EBUSY',
+      syscall: 'open',
+    });
   }, 120_000);
 });
 
@@ -373,7 +354,9 @@ describe.runIf(WINDOWS)('a scratch directory a process still holds', () => {
     const refusal = refusedRemoval(join(dir, leftovers()[0] as string));
 
     expect(refusal).toBeInstanceOf(Error);
-    said('removal of the scratch directory the install left', refusal);
+    expect(REMOVAL).toContainEqual(
+      said('removal of the scratch directory the install left', refusal)
+    );
   }, 90_000);
 });
 
@@ -395,10 +378,13 @@ describe.runIf(WINDOWS)('a package.json a process still holds', () => {
 
     expect(error).toBeInstanceOf(CLIError);
     expect((error as Error).message).toMatch(
-      /^The package could not be put back as it was shipped after its dependencies' install scripts ran \(\w+\), so nothing was installed\.$/
+      /^The package could not be put back as it was shipped after its dependencies' install scripts ran \(EBUSY\), so nothing was installed\.$/
     );
     expect((error as Error).message).not.toContain(basename(at));
-    said('put-back of a package.json', (error as Error).cause);
+    expect(said('put-back of a package.json', (error as Error).cause)).toEqual({
+      code: 'EBUSY',
+      syscall: 'open',
+    });
   }, 90_000);
 
   it('should keep the manager failure, not the put-back that failed', async () => {

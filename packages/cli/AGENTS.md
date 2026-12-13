@@ -7305,6 +7305,10 @@ about what a valid app is would be the worse half of the feature.
   exactly what `sweep()` is for. `compile.ts`'s two temporary directories use it too, with no sweep:
   they are the operating system's. The reasons and the rest are under `removeScratch()` in
   `packages/sigil/src/extensions/install/AGENTS.md`.
+  `compile-real-busy.test.ts` holds a `sigil-compile-*` directory with a process whose working
+  directory it is, on Windows only, and nothing mocked: the compile's own error is kept, a built
+  binary is the result, and the directory is left -- on node 22 the real removal answers `EBUSY` from
+  `rmdir` and on 24 and 26 `EPERM` from `rm`, which the swallow never reads (SIG-1131).
 
   **An entry that failed its check and cannot be removed is still never used (SIG-1129).**
   `distrust()` removes it through `removeScratch()` and answers "not usable" whether or not
