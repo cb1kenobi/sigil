@@ -1,3 +1,4 @@
+import { writeExecutable } from '../../sigil/test/executable.ts';
 import { tgz } from '../../sigil/test/tar.ts';
 import { tempDir } from './temp.js';
 import { createHash } from 'node:crypto';
@@ -112,7 +113,7 @@ function entry(version: string, { changed, under = root(), used }: Entry = {}): 
   const bytes = 'REAL';
 
   mkdirSync(at, { recursive: true });
-  writeFileSync(join(at, EXE), bytes, { mode: 0o755 });
+  writeExecutable(join(at, EXE), bytes);
   writeFileSync(
     join(at, 'sigil-verified.json'),
     JSON.stringify({
@@ -216,7 +217,7 @@ describe('a runtime nothing has used for thirty days (SIG-1134)', () => {
       const bytes = 'REAL';
 
       mkdirSync(at, { recursive: true });
-      writeFileSync(join(at, 'bun'), bytes, { mode: 0o755 });
+      writeExecutable(join(at, 'bun'), bytes);
       writeFileSync(
         join(at, 'sigil-verified.json'),
         JSON.stringify({
