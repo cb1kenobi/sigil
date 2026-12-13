@@ -27,6 +27,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { createServer, type Server, type Socket } from 'node:net';
+import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -390,6 +391,145 @@ function descendants(all: readonly Proc[], top: Proc): Proc[] {
   return found;
 }
 
+/**
+ * Which row of the table is the bun this test started. The program is a copy in the box, so its
+ * path says it is this test's and no other bun on the machine's -- if the table spells the path
+ * as it was started, or as the system spells it (Windows has a short form for a temporary
+ * directory and macOS `/private` in front of one). Where it spells it neither way, the
+ * process the test itself started under that name is the same row, and `name` is only there on
+ * Windows (SIG-1123: the table was read once and held no bun, and which of the spelling and the
+ * timing it was could not be told from the log, so each is covered).
+ */
+function bunIn(
+  all: readonly Proc[],
+  spellings: readonly string[],
+  name: string,
+  parent: number
+): Proc | undefined {
+  const paths = spellings.map((path) => path.toLowerCase());
+
+  return (
+    all.find((one) => paths.some((path) => one.command.toLowerCase().startsWith(path))) ??
+    all.find((one) => one.ppid === parent && one.name !== '' && one.name.toLowerCase() === name)
+  );
+}
+
+/**
+ * How long one read of the process table may take before it is ended and called hung. A listing
+ * is a program of its own (PowerShell, on Windows), and a hung one used to leave a test waiting
+ * out its own 90 s and failing without saying which wait it was (SIG-1126). Measured on macOS,
+ * `ps` answered in 154 ms at the median and 221 ms at the worst of 120 reads started forty at a
+ * time on a machine at a load of 4.5; PowerShell's CIM query is the slow one and is unmeasured
+ * here. What is known of it is the one slow read on record: the SIG-1123 case was 45.7 s in with a
+ * single read that began when git first connected, so a read that ends is no more than about
+ * 40 s, and the deadline is that. It is a bound on a read that never ends, and a healthy one
+ * that is slower still is the read of a runner that cannot run this test. A hang in the loop
+ * surfaces after the install's own 30 s stop, at about 70 s, under the test's 90 s with its
+ * message; two hangs that each take the whole deadline do not, and are not designed for.
+ */
+const LISTING_DEADLINE = 40_000;
+
+/** A program that lists the process table, and how its answer is read. */
+interface Listing {
+  args: readonly string[];
+  program: string;
+  windows: boolean;
+}
+
+/** What the platform lists the process table with. */
+function systemListing(): Listing {
+  // `ps` has no path for a program and a command line is as good; Windows has no `ps`
+  // and `tasklist` has no parent, so PowerShell is asked, by its full path since `PATH`
+  // is a test's own
+  return process.platform === 'win32'
+    ? {
+        args: [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          '$ProgressPreference = "SilentlyContinue"; Get-CimInstance Win32_Process | ForEach-Object { $made = 0; if ($_.CreationDate) { $made = $_.CreationDate.ToFileTimeUtc() }; "$($_.ProcessId)`t$($_.ParentProcessId)`t$made`t$($_.Name)`t$($_.ExecutablePath)" }',
+        ],
+        program: join(
+          process.env.SystemRoot ?? process.env.SYSTEMROOT ?? 'C:\\Windows',
+          'System32',
+          'WindowsPowerShell',
+          'v1.0',
+          'powershell.exe'
+        ),
+        windows: true,
+      }
+    : { args: ['-axo', 'pid=,ppid=,command='], program: PS ?? 'ps', windows: false };
+}
+
+/**
+ * Every process there is: its pid, its parent's, when it was created, what it is called and
+ * what it was started as. `started` is 0 where `ps` was asked, which has no use for it: it is
+ * Windows' answer to a pid that is given out again. A listing that has not answered by the
+ * deadline is killed and the read fails saying which listing and after how long, rather than
+ * leaving whoever awaited it to wait for the test's own timeout (SIG-1126).
+ */
+function processes(
+  listing: Listing = systemListing(),
+  deadline = LISTING_DEADLINE
+): Promise<Proc[]> {
+  const { windows } = listing;
+
+  return new Promise((done, fail) => {
+    let out = '';
+    const child = spawn(listing.program, [...listing.args], {
+      stdio: ['ignore', 'pipe', 'inherit'],
+    });
+    // the read fails from the timer and not from the listing's `close`: a listing that left
+    // something holding its stdout open would never close, and that is the hang again
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      fail(
+        new Error(
+          `listing the process table with ${basename(listing.program)} timed out after ${deadline} ms and was killed`
+        )
+      );
+    }, deadline);
+
+    child.stdout.on('data', (chunk: Buffer) => void (out += chunk.toString()));
+    child.on('error', (error) => {
+      clearTimeout(timer);
+      fail(error);
+    });
+    // `close`, not `exit`: what a listing printed last is read once its stdio has closed
+    child.on('close', () => {
+      clearTimeout(timer);
+      done(
+        out
+          .split(/\r?\n/)
+          .map((line) =>
+            // tab-separated on Windows, since a name may hold a space and a path may be empty
+            windows
+              ? /^\s*(\d+)\t(\d+)\t(\d+)\t([^\t]*)\t([^\t]*)$/.exec(line)
+              : /^\s*(\d+)\s+(\d+)\s*(.*)$/.exec(line)
+          )
+          .filter((found) => found !== null)
+          .map((found) =>
+            windows
+              ? {
+                  command: found[5]!.trim(),
+                  name: found[4]!,
+                  pid: Number(found[1]),
+                  ppid: Number(found[2]),
+                  started: Number(found[3]),
+                }
+              : {
+                  command: found[3]!,
+                  name: '',
+                  pid: Number(found[1]),
+                  ppid: Number(found[2]),
+                  started: 0,
+                }
+          )
+      );
+    });
+  });
+}
+
 /** A tarball in the box, holding an extension that depends on `left`. */
 function pack(extra: Manifest = {}, files: readonly Member[] = []): string {
   const at = join(box, 'ext.tgz');
@@ -750,6 +890,67 @@ describe('a package whose dependencies are not inside it', () => {
   );
 
   /**
+   * What a host said and how it ended, with `ended` settling on `close` and not on `exit`
+   * (SIG-1101). `exit` fires when the process is gone, and node documents that its stdio
+   * may still be open: a last line written just before it was not always read yet, and a test
+   * that read `said()` on `exit` saw an empty stderr over a host that had reported its
+   * timeout. `close` is after the streams have ended, so everything the host wrote is in
+   * `said()` once `ended` has settled. Every host test goes through this and none listens
+   * for `exit` of its own. `gone()` is what a wait for the host's pids says when the host has
+   * ended first, and is read on the same event for the same reason.
+   */
+  function watchHost(host: ChildProcess): {
+    ended: Promise<{ code: number | null; signal: NodeJS.Signals | null }>;
+    gone: () => string | undefined;
+    said: () => string;
+  } {
+    let said = '';
+    let gone: string | undefined;
+
+    host.stderr?.on('data', (chunk: Buffer) => {
+      said += chunk.toString();
+    });
+
+    const ended = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((done) => {
+      host.once('close', (code, signal) => {
+        gone = `it exited (${code ?? signal}) ${said.trim().split('\n').at(-1) ?? ''}`;
+        done({ code, signal });
+      });
+    });
+
+    return { ended, gone: () => gone, said: () => said };
+  }
+
+  it.skipIf(process.platform === 'win32')(
+    'should hold what a host said until its stdio has closed, and not read it as it exits',
+    async () => {
+      // not on Windows, where a child that is not detached is ended with its parent and never
+      // writes (libuv puts it in a job object): the siblings that need a host are skipped there too
+      // a line written by a process the host started, after the host has gone, is what `exit`
+      // loses every time and a host's own last line lost now and then, under load: the host
+      // ends, and what it wrote is still on its way (SIG-1101)
+      const host = spawn(
+        process.execPath,
+        [
+          '-e',
+          `require('node:child_process').spawn(process.execPath, ['-e', "setTimeout(() => console.error('LAST'), 400)"], { stdio: ['ignore', 'ignore', 'inherit'] }); console.error('FIRST'); process.exit(3);`,
+        ],
+        { stdio: ['ignore', 'ignore', 'pipe'] }
+      );
+      const { ended, said } = watchHost(host);
+
+      try {
+        expect((await ended).code).toBe(3);
+        expect(said()).toContain('FIRST');
+        expect(said()).toContain('LAST');
+      } finally {
+        host.kill('SIGKILL');
+      }
+    },
+    60_000
+  );
+
+  /**
    * A process of its own that installs, from what was built, because the signal has to
    * be real. `before` is the host's own code, run first. The manager ignores `SIGTERM`
    * when `ignore` is set. Its pids are written down once it and its child are running.
@@ -791,29 +992,14 @@ describe('a package whose dependencies are not inside it', () => {
       env: process.env,
       stdio: ['ignore', 'ignore', 'pipe'],
     });
-    let said = '';
-    let gone: string | undefined;
-
-    host.stderr?.on('data', (chunk: Buffer) => {
-      said += chunk.toString();
-    });
-
-    const ended = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((done) => {
-      host.once('exit', (code, signal) => {
-        gone = `it exited (${code ?? signal}) ${said.trim().split('\n').at(-1) ?? ''}`;
-        done({ code, signal });
-      });
-    });
+    const { ended, gone, said } = watchHost(host);
 
     try {
       return {
         ended,
         host,
-        said: () => said,
-        pids: [
-          await pidOf(pids, 'manager', () => gone),
-          await pidOf(pids, 'grandchild', () => gone),
-        ],
+        said,
+        pids: [await pidOf(pids, 'manager', gone), await pidOf(pids, 'grandchild', gone)],
       };
     } catch (error) {
       host.kill('SIGKILL');
@@ -988,28 +1174,16 @@ try {
       env: process.env,
       stdio: ['ignore', 'ignore', 'pipe'],
     });
-    let said = '';
-    let gone: string | undefined;
-
-    host.stderr?.on('data', (chunk: Buffer) => {
-      said += chunk.toString();
-    });
-
-    const ended = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((done) => {
-      host.once('exit', (code, signal) => {
-        gone = `it exited (${code ?? signal}) ${said.trim().split('\n').at(-1) ?? ''}`;
-        done({ code, signal });
-      });
-    });
+    const { ended, gone, said } = watchHost(host);
 
     try {
       const found: number[] = [];
 
       for (const name of dirs) {
-        found.push(await pidOf(pids, name, () => gone));
+        found.push(await pidOf(pids, name, gone));
       }
 
-      return { ended, host, pids: found, said: () => said };
+      return { ended, host, pids: found, said };
     } catch (error) {
       host.kill('SIGKILL');
 
@@ -2586,73 +2760,6 @@ describe('the real bun', () => {
   );
 
   /**
-   * Every process there is: its pid, its parent's, when it was created, what it is called and
-   * what it was started as. `started` is 0 where `ps` was asked, which has no use for it: it is
-   * Windows' answer to a pid that is given out again.
-   */
-  function processes(): Promise<Proc[]> {
-    // `ps` has no path for a program and a command line is as good; Windows has no `ps`
-    // and `tasklist` has no parent, so PowerShell is asked, by its full path since `PATH`
-    // is a test's own
-    const windows = process.platform === 'win32';
-    const [program, args] = windows
-      ? [
-          join(
-            process.env.SystemRoot ?? process.env.SYSTEMROOT ?? 'C:\\Windows',
-            'System32',
-            'WindowsPowerShell',
-            'v1.0',
-            'powershell.exe'
-          ),
-          [
-            '-NoProfile',
-            '-NonInteractive',
-            '-Command',
-            '$ProgressPreference = "SilentlyContinue"; Get-CimInstance Win32_Process | ForEach-Object { $made = 0; if ($_.CreationDate) { $made = $_.CreationDate.ToFileTimeUtc() }; "$($_.ProcessId)`t$($_.ParentProcessId)`t$made`t$($_.Name)`t$($_.ExecutablePath)" }',
-          ],
-        ]
-      : [PS ?? 'ps', ['-axo', 'pid=,ppid=,command=']];
-
-    return new Promise((done, fail) => {
-      let out = '';
-      const child = spawn(program!, args, { stdio: ['ignore', 'pipe', 'inherit'] });
-
-      child.stdout.on('data', (chunk: Buffer) => void (out += chunk.toString()));
-      child.on('error', fail);
-      child.on('close', () =>
-        done(
-          out
-            .split(/\r?\n/)
-            .map((line) =>
-              // tab-separated on Windows, since a name may hold a space and a path may be empty
-              windows
-                ? /^\s*(\d+)\t(\d+)\t(\d+)\t([^\t]*)\t([^\t]*)$/.exec(line)
-                : /^\s*(\d+)\s+(\d+)\s*(.*)$/.exec(line)
-            )
-            .filter((found) => found !== null)
-            .map((found) =>
-              windows
-                ? {
-                    command: found[5]!.trim(),
-                    name: found[4]!,
-                    pid: Number(found[1]),
-                    ppid: Number(found[2]),
-                    started: Number(found[3]),
-                  }
-                : {
-                    command: found[3]!,
-                    name: '',
-                    pid: Number(found[1]),
-                    ppid: Number(found[2]),
-                    started: 0,
-                  }
-            )
-        )
-      );
-    });
-  }
-
-  /**
    * Waits for a process that was read from the table to be gone. A pid in use is not enough to
    * say it is not: Windows gives one out again, so what is running under it is read, and it is
    * only the process that was asked about if it was created when that one was.
@@ -2702,25 +2809,40 @@ describe('the real bun', () => {
       const bin = join(box, 'bin-bun');
       const exe = join(bin, process.platform === 'win32' ? 'bun.exe' : 'bun');
       const sockets = new Set<Socket>();
-      let tree: Promise<Proc[]> | undefined;
+      // the tree, read while it is known to exist: the first read in which bun has git under it
+      const seen: { tree?: Proc[] } = {};
+      let reading: Promise<void> | undefined;
+      let reads = 0;
+      let rows = 0;
+      let ended = false;
       const server: Server = createServer((socket) => {
         sockets.add(socket);
         socket.on('error', () => undefined);
         socket.once('data', () => {
-          // the request is there, so bun and git are running: read the tree now, which is
-          // when it is known to exist, and not after the timeout has ended it
-          tree ??= processes().then((all) => {
-            // spelled as it was started, or as the system spells it (Windows has a short
-            // form for a temporary directory and macOS `/private` in front of one)
-            const spellings = [exe, realpathSync.native(exe)].map((path) => path.toLowerCase());
-            const top = all.find((one) =>
-              spellings.some((path) => one.command.toLowerCase().startsWith(path))
-            );
+          // the request is there, so bun and git are running. Reading the table is a program
+          // of its own (PowerShell, on Windows), and one that starts slowly on a loaded runner
+          // reads it after the stop, when there is no bun to find: so it is read again until
+          // it holds the tree, or the install is over (SIG-1123)
+          reading ??= (async () => {
+            const spellings = [exe, realpathSync.native(exe)];
 
-            return top === undefined ? [] : descendants(all, top);
-          });
+            while (seen.tree === undefined && !ended) {
+              const all = await processes();
+              const top = bunIn(all, spellings, basename(exe).toLowerCase(), process.pid);
+              const tree = top === undefined ? [] : descendants(all, top);
+
+              reads++;
+              rows = all.length;
+
+              if (tree.slice(1).some((one) => /git/i.test(one.command))) {
+                seen.tree = tree;
+              } else {
+                await new Promise((done) => setTimeout(done, 100));
+              }
+            }
+          })();
           // awaited after the install, which is later than a failure here would be reported
-          tree.catch(() => undefined);
+          reading.catch(() => undefined);
         });
       });
 
@@ -2750,6 +2872,16 @@ describe('the real bun', () => {
         vi.stubEnv('XDG_CACHE_HOME', join(box, 'xdg-cache'));
         const manifest = { dependencies: { left: `git+http://127.0.0.1:${port}/left.git` } };
 
+        // the listing works at all, which a table that holds nothing of this process says it
+        // does not -- and the first read of it is the slow one, so it is not the one that is
+        // timed against the stop
+        const before = await processes();
+
+        expect(
+          before.some((one) => one.pid === process.pid),
+          `the process table holds nothing of this process (${before.length} rows)`
+        ).toBe(true);
+
         mkdirSync(join(box, 'slow'));
         writeFileSync(join(box, 'slow', 'package.json'), JSON.stringify(manifest));
 
@@ -2767,21 +2899,24 @@ describe('the real bun', () => {
         expect(Date.now() - started).toBeLessThan(timeout + 8000);
 
         // it was a real tree: bun, and git under it, which are what was ended
-        expect(tree, 'git was never asked for the repository').toBeDefined();
+        expect(reading, 'git was never asked for the repository').toBeDefined();
+        ended = true;
+        await reading;
 
-        const found = await tree!;
-        const said = found.map((one) => row(one)).join('\n');
-
-        expect(found[0]?.pid, `bun was not in the process table: ${said}`).toBeDefined();
         expect(
-          found.slice(1).some((one) => /git/i.test(one.command)),
-          `git was not under bun when the request came:\n${said}`
-        ).toBe(true);
+          seen.tree,
+          `no read of the process table held bun with git under it (${reads} reads, the last of ${rows} rows)`
+        ).toBeDefined();
+
+        const found = seen.tree!;
 
         for (const one of found) {
           await expectProcessGone(one, one === found[0] ? 'bun' : 'a process bun started');
         }
       } finally {
+        // a read that is still going is not left to run on
+        ended = true;
+
         for (const socket of sockets) {
           socket.destroy();
         }
@@ -2824,6 +2959,8 @@ const parent = process.env.TASKKILL_PARENT;
 const end = (pid) => { try { process.kill(pid, 'SIGKILL'); } catch {} };
 const say = (text) => process.stdout.write(text.replaceAll('{m}', manager).replaceAll('{g}', grandchild).replaceAll('{n}', nobody).replaceAll('{p}', parent) + '\\n');
 const mode = process.env.TASKKILL_MODE;
+// the exit the real one used: 128 and 255 are both observed over the same walk (SIG-1100, SIG-1123)
+const code = Number(process.env.TASKKILL_EXIT || 128);
 writeFileSync(join(pids, 'taskkill-argv'), process.argv.slice(2).join(' '));
 if (mode !== 'survivor' && mode !== 'flooded') end(grandchild);
 end(manager);
@@ -2834,30 +2971,35 @@ if (mode === 'raced') {
   say('ERROR: The process with PID {n} (child process of PID {g}) could not be terminated.');
   say('Reason: There is no running instance of the task.');
   say('SUCCESS: The process with PID {m} (child process of PID {p}) has been terminated.');
-  process.exit(128);
+  process.exit(code);
+}
+if (mode === 'killed') {
+  // the walk was cut short before it had said the rest: every number it named is gone, and it
+  // is not an answer
+  say('SUCCESS: The process with PID {g} (child process of PID {m}) has been terminated.');
+  process.kill(process.pid, 'SIGKILL');
 }
 if (mode === 'localized') {
   say('ERREUR : impossible d arreter le processus de PID {n} (processus enfant du PID {g}).');
   say('Raison : aucune instance de la tache en cours.');
   say('REUSSITE : le processus de PID {g} (processus enfant du PID {m}) a ete arrete.');
   say('REUSSITE : le processus de PID {m} (processus enfant du PID {p}) a ete arrete.');
-  process.exit(128);
+  process.exit(code);
 }
 if (mode === 'survivor') {
   say('SUCCESS: The process with PID {m} (child process of PID {p}) has been terminated.');
   say('ERROR: The process with PID {g} (child process of PID {m}) could not be terminated.');
   say('Reason: Access is survivor.');
-  process.exit(128);
+  process.exit(code);
 }
-if (mode === 'other-code') {
-  say('SUCCESS: The process with PID {g} (child process of PID {m}) has been terminated.');
-  say('SUCCESS: The process with PID {m} (child process of PID {p}) has been terminated.');
-  say('ERROR: something else went wrong.');
+if (mode === 'invalid') {
+  // a refusal of the command line: it walked nothing, and names no process
+  say('ERROR: Invalid argument/option - something.');
   process.exit(1);
 }
 if (mode === 'root-only') {
   say('ERROR: The process "{m}" not found.');
-  process.exit(128);
+  process.exit(code);
 }
 if (mode === 'flooded') {
   // more than the install keeps, every line of it about a process that is gone, and the one
@@ -2867,7 +3009,7 @@ if (mode === 'flooded') {
   say('Reason: Access is denied.');
   // not process.exit(), which drops what is still queued once the pipe is full: on Ubuntu's CI
   // the survivor's line never arrived, and what did was too short to have been cut
-  process.exitCode = 128;
+  process.exitCode = code;
 }
 `;
 
@@ -2878,10 +3020,12 @@ if (mode === 'flooded') {
    *
    * `escapes` puts the child in a group of its own, holding the manager's pipes, which is a
    * survivor as Windows has one: nothing the stop sends reaches it, so `close` never comes.
+   * `exit` is what the stand-in exits with where the mode does not say.
    */
   async function stopped(
     mode: string | undefined,
-    escapes = false
+    escapes = false,
+    exit = 128
   ): Promise<{
     argv: string | undefined;
     error: Error;
@@ -2912,6 +3056,7 @@ if (mode === 'flooded') {
         STUB_PIDS: pids,
         STUB_WAIT: join(box, 'never'),
         SystemRoot: root,
+        TASKKILL_EXIT: String(exit),
         TASKKILL_MODE: mode ?? '',
         // what the manager's own line names as its parent, which is this process
         TASKKILL_PARENT: String(process.pid),
@@ -2949,12 +3094,20 @@ if (mode === 'flooded') {
     };
   }
 
-  it.each(['raced', 'localized'])(
-    'should not say something did not end when taskkill exits 128 over a tree that is gone (%s)',
-    async (mode) => {
-      // a child that ended while the tree was walked is a `taskkill` that exits 128, and the
-      // tree is gone: that is what the two Windows runs were (SIG-1100)
-      const { argv, error, grandchild, leader } = await stopped(mode);
+  it.each([
+    ['raced', 128],
+    ['localized', 128],
+    ['raced', 255],
+    ['localized', 255],
+    // whatever the exit: it is the processes that say whether the tree is there (SIG-1123)
+    ['raced', 1],
+  ])(
+    'should not say something did not end when taskkill exits non-zero over a tree that is gone (%s, exit %i)',
+    async (mode, exit) => {
+      // a child that ended while the tree was walked is a `taskkill` that exits non-zero, and
+      // the tree is gone: 128 was the two Windows runs of SIG-1100, and 255 the one of SIG-1123
+      // (`ERROR: ... There is no running instance of the task.` and `SUCCESS` for the rest)
+      const { argv, error, grandchild, leader } = await stopped(mode, false, exit);
 
       expect(argv, 'taskkill was never run').toBe(`/pid ${leader} /T /F`);
       expect(error.message).toMatch(
@@ -2970,20 +3123,45 @@ if (mode === 'flooded') {
     [
       'a process taskkill named that is still running',
       'survivor',
+      128,
       (grandchild: number) => `${grandchild} still running`,
     ],
-    ['an exit that is not 128', 'other-code', () => 'taskkill /T /F exited 1'],
-    ['a tree that names nothing but the manager', 'root-only', () => 'taskkill /T /F exited 128'],
+    [
+      'a process taskkill named that is still running, under the exit of SIG-1123',
+      'survivor',
+      255,
+      (grandchild: number) => `${grandchild} still running`,
+    ],
+    ['a refused command line, which names nobody', 'invalid', 1, () => 'taskkill /T /F exited 1'],
+    [
+      'a tree that names nothing but the manager',
+      'root-only',
+      128,
+      () => 'taskkill /T /F exited 128',
+    ],
+    [
+      'a tree that names nothing but the manager, under the exit of SIG-1123',
+      'root-only',
+      255,
+      () => 'taskkill /T /F exited 255',
+    ],
     [
       'an answer too long to read whole, whose survivor is past the cut',
       'flooded',
+      255,
       () => '(cut at 16 KiB)',
     ],
-    ['a taskkill that cannot be started', undefined, () => 'taskkill could not be run'],
+    [
+      'a taskkill that was killed before it finished, whatever it had named',
+      'killed',
+      128,
+      () => 'taskkill /T /F exited SIGKILL',
+    ],
+    ['a taskkill that cannot be started', undefined, 128, () => 'taskkill could not be run'],
   ])(
     'should say something did not end, with what taskkill said, for %s',
-    async (_kind, mode, shown) => {
-      const { argv, error, grandchild } = await stopped(mode);
+    async (_kind, mode, exit, shown) => {
+      const { argv, error, grandchild } = await stopped(mode, false, exit);
 
       expect(argv === undefined, `taskkill ran: ${argv}`).toBe(mode === undefined);
       expect(error.message).toMatch(
@@ -2991,6 +3169,11 @@ if (mode === 'flooded') {
       );
       expect(error.message).toContain(shown(grandchild));
       expect(error.message).toMatch(/Nothing was installed\.$/);
+
+      if (mode === 'killed') {
+        // the case is only a test of the guard if it had named a process before it was killed
+        expect(error.message).toContain('has been terminated');
+      }
     },
     60_000
   );
@@ -3076,6 +3259,121 @@ process.exit(code);
 });
 
 describe('the process tree a test reads from the table', () => {
+  describe('reading the table (SIG-1126)', () => {
+    /** A listing that is a node program, which is what a stand-in is on every platform. */
+    const standIn = (script: string): Listing => ({
+      args: ['-e', script],
+      program: process.execPath,
+      windows: false,
+    });
+
+    it('should kill a listing that never answers, and say which and after how long', async () => {
+      const pids = join(box, 'pids');
+
+      mkdirSync(pids);
+
+      // it writes its pid, so that it can be asked about afterwards, and then it answers nothing
+      // for far longer than the deadline: a hung PowerShell, which would otherwise be waited on
+      // until the test's own timeout
+      const started = Date.now();
+      const reading = processes(
+        standIn(
+          `require('fs').writeFileSync(${JSON.stringify(join(pids, 'listing'))}, String(process.pid)); setTimeout(() => {}, 10000)`
+        ),
+        2500
+      );
+      const failed = reading.then(
+        () => undefined,
+        (error: Error) => error
+      );
+      let over = false;
+
+      void failed.then(() => (over = true));
+
+      // a node that took longer than the deadline to start was killed before it wrote anything
+      const pid = await pidOf(pids, 'listing', () =>
+        over
+          ? 'it was killed before it started, so the machine is too loaded for the deadline'
+          : undefined
+      );
+      const error = await failed;
+
+      // the stand-in would sleep for 10 s: the kill is what ended it, and so soon
+      expect(Date.now() - started).toBeLessThan(8000);
+      expect(error?.message).toMatch(/listing the process table/);
+      expect(error?.message).toMatch(/timed out after 2500 ms/);
+      expect(error?.message).toContain(basename(process.execPath));
+
+      // killed, and not left running until it ends of its own accord
+      for (let i = 0; i < 200 && running(pid); i++) {
+        await new Promise((done) => setTimeout(done, 25));
+      }
+
+      expect(running(pid), 'the listing that timed out is gone').toBe(false);
+    }, 15_000);
+
+    it('should read a listing that answers after a while, inside the deadline', async () => {
+      const table = await processes(
+        standIn(`setTimeout(() => console.log('4 1 sh -c x'), 150)`),
+        10_000
+      );
+
+      expect(table).toEqual([{ command: 'sh -c x', name: '', pid: 4, ppid: 1, started: 0 }]);
+    });
+
+    it(
+      'should read this process out of the real table',
+      async () => {
+        const table = await processes();
+
+        expect(table.some((one) => one.pid === process.pid)).toBe(true);
+        // the test's own timeout is above the listing's deadline, or the deadline is not what fails
+      },
+      LISTING_DEADLINE + 20_000
+    );
+  });
+
+  describe('bun among its rows', () => {
+    const exe = join(tmpdir(), 'RUNNER~1', 'box', 'bin-bun', 'bun.exe');
+    const long = join(tmpdir(), 'runneradmin', 'box', 'bin-bun', 'bun.exe');
+    const made = (pid: number, ppid: number, name: string, command: string): Proc => ({
+      command,
+      name,
+      pid,
+      ppid,
+      started: 0,
+    });
+
+    it('should find bun by either spelling of its path', () => {
+      const table = [
+        made(1, 0, 'system', ''),
+        made(7, 2, 'bun.exe', join(tmpdir(), 'elsewhere', 'bun.exe')),
+        made(8, 2, 'bun.exe', long.toUpperCase()),
+      ];
+
+      expect(bunIn(table, [exe, long], 'bun.exe', 2)?.pid).toBe(8);
+    });
+
+    it('should find the bun this process started when the table spells its path another way (SIG-1123)', () => {
+      // an empty or a differently spelled path is a row the path cannot say anything of, and
+      // the process this one started under that name is the same row
+      const table = [
+        made(7, 3, 'bun.exe', ''),
+        made(8, 2, 'bun.exe', join(tmpdir(), 'other', 'bun.exe')),
+        made(9, 2, 'powershell.exe', ''),
+      ];
+
+      expect(bunIn(table, [exe, long], 'bun.exe', 2)?.pid).toBe(8);
+    });
+
+    it('should find no bun in a table that holds none, or one of another name', () => {
+      expect(bunIn([], [exe], 'bun.exe', 2)).toBeUndefined();
+      // where a table has no names (`ps`), a parent is no reason to take a row
+      expect(bunIn([made(8, 2, '', 'sh -c x')], [exe], 'bun', 2)).toBeUndefined();
+      expect(bunIn([made(8, 2, 'node.exe', '')], [exe], 'bun.exe', 2)).toBeUndefined();
+    });
+  });
+
   const proc = (pid: number, ppid: number, started: number, name = 'p.exe'): Proc => ({
     command: '',
     name,

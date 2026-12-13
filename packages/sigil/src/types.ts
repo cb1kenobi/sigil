@@ -166,7 +166,20 @@ export type DataType = 'auto' | 'bool' | 'date' | 'int' | 'json' | 'number' | 's
 
 export type ArgDataType = DataType;
 
-export type Transformer = <T>(value: T, state: ParseState) => Promise<T | unknown>;
+/**
+ * A `transform` on an option or an argument: given the value argv wrote and the
+ * parse so far, it returns the value that goes on to type coercion. The value is
+ * a string for a valued option, once per use; an array of them for a variadic
+ * argument; a boolean for a flag; a number for a counter. Synchronous or
+ * asynchronous, because the parser awaits what it returns.
+ *
+ * The value is `any` and not `unknown`: a transform is written against the type
+ * its declaration hands it, `(v: string) => v.trim()`, and a parameter annotated
+ * narrower than `unknown` is not assignable from it. The
+ * result is `unknown` because the destination's type is the declared `type`'s,
+ * not whatever a transform happened to return.
+ */
+export type Transformer = (value: any, state: ParseState) => unknown;
 
 /**
  * A description written as a function, resolved while the declaration is
@@ -263,7 +276,14 @@ export interface Argument {
   name: string;
   required?: boolean;
   transform?: Transformer;
-  type?: ArgDataType | string;
+  /**
+   * An argument's data type's name. Written `| (string & {})` and not `| string` so the
+   * names still complete in an editor -- a bare `string` absorbs them -- while a
+   * schema kept in an unannotated variable, whose literals TypeScript widens to
+   * `string`, still type-checks. A name that is not a data type is refused when the
+   * declaration is initialized, with a message that says so (SIG-1105).
+   */
+  type?: ArgDataType | (string & {});
 }
 
 export interface InternalArgument extends Argument {
@@ -412,26 +432,7 @@ export interface Command<
    * "what is this command" -- see the refusal in `initCommand()`.
    */
   load?: CommandLoader;
-  hooks?: {
-    /**
-     * Fires after this command's `run()` has returned or thrown, before the
-     * error path has rendered anything. See `AfterRunHook`.
-     */
-    afterRun?: AfterRunHook;
-    beforeError?: BeforeErrorHook;
-    /**
-     * Fires when this command's help is about to be rendered, to contribute
-     * titled sections. See `HelpHook`.
-     */
-    help?: HelpHook;
-    init?: CommandHook;
-    parse?: CommandHook;
-    /**
-     * Fires once each time one of this command's own subcommands finishes
-     * loading. See `SubcommandLoadedHook`.
-     */
-    subcommandLoaded?: SubcommandLoadedHook;
-  };
+  hooks?: CommandHooks;
   name?: string;
   options?: O;
   path?: string;
@@ -667,6 +668,37 @@ export interface SubcommandLoadedHookData {
   parent: InternalCommand;
 }
 
+/**
+ * The hooks a command declares, and the one definition of them: `Schema.hooks`
+ * is the members of this a root fires or a mounted schema is matched for, plus
+ * its own, so a hook both can declare has one signature.
+ */
+export interface CommandHooks {
+  /**
+   * Fires after this command's `run()` has returned or thrown, before the
+   * error path has rendered anything. See `AfterRunHook`.
+   */
+  afterRun?: AfterRunHook;
+  beforeError?: BeforeErrorHook;
+  /**
+   * Fires when this command's help is about to be rendered, to contribute
+   * titled sections. See `HelpHook`.
+   */
+  help?: HelpHook;
+  /** Fires once the command is built, before it is matched. See `CommandHook`. */
+  init?: CommandHook;
+  /**
+   * Fires when argv matches this command. A run's own root is never matched,
+   * so on a schema it fires only when the schema is mounted as an extension.
+   */
+  parse?: CommandHook;
+  /**
+   * Fires once each time one of this command's own subcommands finishes
+   * loading. See `SubcommandLoadedHook`.
+   */
+  subcommandLoaded?: SubcommandLoadedHook;
+}
+
 export type CommandHook =
   | (() => Promise<void> | void)
   | ((state: CommandHookData) => Promise<void> | void);
@@ -741,8 +773,6 @@ export interface HelpSections {
   add(section: HelpSection): Promise<void>;
 }
 
-export type DataTransformer = (value: string) => unknown;
-
 export type OptionDataType = DataType | 'count';
 
 /**
@@ -798,7 +828,14 @@ export interface Option {
   negate?: boolean;
   required?: boolean;
   transform?: Transformer;
-  type?: OptionDataType | string;
+  /**
+   * An option's data type's name. Written `| (string & {})` and not `| string` so the
+   * names still complete in an editor -- a bare `string` absorbs them -- while a
+   * schema kept in an unannotated variable, whose literals TypeScript widens to
+   * `string`, still type-checks. A name that is not a data type is refused when the
+   * declaration is initialized, with a message that says so (SIG-1105).
+   */
+  type?: OptionDataType | (string & {});
 }
 
 export interface InternalOption extends Option {
@@ -1278,7 +1315,14 @@ export interface Schema {
    * on every run, and that is a decision for the app rather than the framework.
    */
   updateCheck?: boolean | UpdateChecker | UpdateCheckOptions;
-  hooks?: {
+  hooks?: Pick<CommandHooks, 'help' | 'init' | 'parse'> & {
+    /*
+     * `help`, `init` and `parse` are the root command's own, with the signatures
+     * a command's have: the schema is initialized into the root, which fires
+     * `init` as it is built and `help` when its screen renders. `parse` fires
+     * only when the schema is mounted as an extension, where it is the command
+     * argv matched; a run's own root is never matched. See `CommandHooks`.
+     */
     beforeParse?: SchemaHook;
     afterParse?: SchemaHook;
     /**

@@ -4034,3 +4034,95 @@ written into the name), and each completion rule dropped (the walk, the spec).
   because the positive one's default still applies; an optional argument before a
   required one is promoted; and `multiple`, `required`, `type`, and `choices`
   written out on an argument object are all read.
+
+- **A `transform` is `(value: any, state) => unknown`, and a data type keeps its
+  names visible without refusing a widened string (SIG-1105).**
+  `Transformer` was `<T>(value: T, state) => Promise<T | unknown>`, which refused
+  the plain function the docs write -- `(v) => String(v).toUpperCase()` -- and
+  every parameter annotated narrower than `T`: `async (v: string) => v.trim()`
+  failed with TS2322 against the built declarations, in a repository whose own
+  option transforms were all `async` with an unannotated parameter, or threw, and
+  so never wrote a synchronous one that returns a value or one with a narrowly
+  annotated parameter. The parser awaits what it
+  returns (`parse.ts`, once per use for an option and once for the whole array of a
+  variadic argument), so a synchronous function was always meant to work. The value
+  is `any` and not `unknown` because a parameter is contravariant: `(v: string) =>`
+  is assignable to `(value: any) =>` and not to `(value: unknown) =>`. What it is
+  handed is the declared type's _input_, which is not always a string: a flag's
+  transform receives a boolean and a counter reached with a value a number, so
+  `(v: string) =>` on a flag type-checks and throws. The `any` is what makes the
+  annotation unchecked, and the annotation is the author's to get right.
+  The result is `unknown`: the destination's type is the declared `type`'s, and
+  `src/infer.ts` never reads a `transform`. Two call shapes that compiled against
+  the old type do not now -- `tr(v, s).then(...)` (the result is `unknown`) and an
+  explicit `tr<string>(...)` -- and nothing in the repository makes either; every
+  function assignable to the old type is assignable to the new one. A function that returns `undefined`
+  leaves the value as it was, as the parser has always done. `DataTransformer`,
+  exported and read by nothing, is gone. Pinned in `test/transform-types.test.ts`,
+  which fails `pnpm type-check` and not the runner, as the `routing.test.ts` pin
+  recorded in the root `AGENTS.md` does.
+
+  `type?: OptionDataType | string` collapses to `string`, so the names stop
+  completing, and it is now `OptionDataType | (string & {})` (and the argument's
+  likewise), which keeps them. **It is not narrowed to the names alone, though the
+  runtime refuses every other one and the ticket's first choice was to**, and the
+  reason is a measurement rather than a preference: with `| string` gone, an
+  options object kept in a variable without an annotation widens `type: 'int'` to
+  `string` and stops type-checking where it is passed on. That is not a corner.
+  It is `export default { options: { '-v, --verbose': { type: 'bool' } } }` --
+  the entry `sigil new` writes, and the shape `getting-started.md` and
+  `extensions.md` show -- imported by `dev.ts` and handed to `main({ schema })`.
+  Narrowed, the getting-started guide's own TypeScript fails `tsc` at `dev.ts` (six
+  errors across the two guides; `guides.test.ts`), and so did the scaffold's tests
+  in TypeScript, and so would the first option anybody added to a generated app --
+  with an error that names neither the option nor the fix, where the runtime's
+  `unsupported data type "integr"` names both. About ninety declarations in this
+  suite widened the same way. Catching the misspelling at `tsc` is worth that only
+  once the guides and the scaffold write `export default { ... } satisfies Schema`
+  (`sigil build` reads through `satisfies`; `packages/cli/src/build/literals.ts`),
+  and that is a change to what `sigil new` writes and what the guides teach, which
+  a types ticket does not carry. So `type: 'integr'` still type-checks and is still
+  refused when the declaration is initialized; the follow-up is the `satisfies` and
+  then the narrowing.
+
+  One limit this found and did not cause: an **unannotated** parameter in an
+  `args` entry's `transform` -- `args: [{ name: '<n>', transform: (v) => v }]`
+  inside `command()` -- makes the entry context-sensitive, TypeScript fixes `A` at
+  its default before the entry is read, and no argument is inferred (`argv.n` is
+  `unknown`, and the entry is refused as `undefined`). It is the same against the
+  old `Transformer`, so it is not this change, and an annotated parameter
+  `(v: string) =>` is not affected. An option's `transform` is unaffected either
+  way.
+
+- **`Schema.hooks` is the root command's hooks, and declares the ones the
+  root fires (SIG-1118).** The schema is initialized into the root command, so
+  `initCommand()` fires its `init` as it is built and `resolveHelp()` asks it for
+  `help` when its screen renders, and `Schema.hooks` declared neither: a
+  TypeScript app writing either had a type error, or lost the hook's parameter
+  types, for something the runtime does. Measured on a built package with every
+  hook of `Command.hooks` and `Schema.hooks` declared on one schema and argv of
+  none, a command, `--help` and `sub --help`: `init`, `beforeParse`,
+  `afterParse`, `afterRun` and `subcommandLoaded` fire for the root as
+  documented, `help` fires for the root's own screen only, and **`parse` never
+  fires** for a run's own root -- it runs when argv matches a command, and
+  nothing matches the root.
+  So `Schema.hooks` takes `init` and `help`. `parse` it declares too, and for a
+  different reason than the other two: a run's own root never fires it, but a
+  schema a host **mounts as an extension** is the command argv matched, and
+  `asCommand()` keeps every command hook of it and drops only `beforeParse` and
+  `afterParse` -- measured on a mounted extension, `init`, `parse`, `afterRun`
+  and `subcommandLoaded` all fire. An extension author types the export as
+  `Schema`, so refusing `parse` there was the same defect as the missing `init`.
+  Nothing the schema type declared was unfired, so nothing was removed.
+
+  The members the two share are one definition: `CommandHooks` is what
+  `Command.hooks` is, and `Schema.hooks` is `Pick<CommandHooks, 'help' | 'init' | 'parse'>`
+  with the schema's own beside it, so a signature is never written twice
+  and the two cannot drift. `afterRun`, `beforeError` and `subcommandLoaded`
+  stay declared on the schema with their own documentation, because what they
+  mean there (the last to run, the whole chain) is not what they mean on a
+  command; they are the same named types, which
+  `test/schema-hooks-types.test.ts` asserts member by member. That file is a
+  type test, so `pnpm check` is what fails it: dropping `init` from the `Pick`
+  fails it on the three lines that use it, and dropping `parse` fails the one
+  that types it.

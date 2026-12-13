@@ -954,9 +954,6 @@ const TASKKILL_MAX = 16 * 1024;
 /** How long the processes `taskkill` named are given to be gone, after it has gone. */
 const TREE_GONE_WITHIN = 2000;
 
-/** The exit code observed for a process that was not running when `taskkill` came to it. */
-const TASKKILL_NOT_RUNNING = 128;
-
 /**
  * Ends a manager's tree on Windows, where there is no process group, with `taskkill /T /F`.
  *
@@ -966,17 +963,19 @@ const TASKKILL_NOT_RUNNING = 128;
  * `PATH`, and the caller kills the child itself only afterwards, because taskkill finds
  * the tree through it.
  *
- * **A non-zero exit is not by itself a tree that survived (SIG-1100).** Microsoft documents
- * no exit code for `taskkill`. What is observed, in Buildbot's issue 6140 and again in
- * Codex's plugin issue 423, is `128` for a process that was not running when it came to
+ * **A non-zero exit is not by itself a tree that survived (SIG-1100, SIG-1123).** Microsoft
+ * documents no exit code for `taskkill`. What is observed, in Buildbot's issue 6140 and again
+ * in Codex's plugin issue 423, is `128` for a process that was not running when it came to
  * it, and with `/T` that is a child that ended while the tree was being walked: it
  * printed `ERROR: The process with PID n (child process of PID m) could not be
  * terminated. Reason: There is no running instance of the task.` for it, `SUCCESS` for
- * the rest, and exited `128` over a tree that was gone. That is the case where the
- * exit says more than the tree was, so it is the only one asked about: the exit is
- * `128`, taskkill named a process other than the manager, and every number it named
- * (they are not translated, and its sentences are) is no longer running. Anything else keeps
- * the message, with the exit code and what it printed, so that the next one can be told
+ * the rest, and exited `128` over a tree that was gone. The same walk was then seen to exit
+ * `255`, so the code is **not** what is asked: it says which way `taskkill` failed, and the
+ * processes say whether the tree is still there. What is asked is whether `taskkill` walked a
+ * tree (it named a process other than the manager, and was not itself killed before it
+ * finished) and whether every number it named (they are not translated, and its sentences
+ * are) is no longer running. If so the tree ended, whatever the exit. Anything else keeps the
+ * message, with the exit code and what it printed, so that the next one can be told
  * apart. A process the walk never named is not looked for, which is the trust a zero exit
  * already had, and an answer longer than `TASKKILL_MAX` is never excused: the part that was
  * cut is a part whose pids were never read, so a refusal there would be a survivor reported
@@ -1032,10 +1031,9 @@ function endTree(spawn: typeof spawnProcess, pid: number): Promise<string | unde
         const named = [...new Set((said.match(/\b[1-9]\d{0,9}\b/gu) ?? []).map(Number))].filter(
           (number) => number !== process.pid
         );
-        // it walked a tree, there is something to say about every process it named, and all of
-        // what it said was read
-        const walked =
-          !cut && code === TASKKILL_NOT_RUNNING && named.some((number) => number !== pid);
+        // it walked a tree, there is something to say about every process it named, all of what
+        // it said was read, and it was not killed before it had said it (no exit code of its own)
+        const walked = !cut && code !== null && named.some((number) => number !== pid);
 
         void (walked ? stillRunning(named) : Promise.resolve<number[]>([])).then((left) => {
           const out = said.trim();

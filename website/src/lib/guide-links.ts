@@ -1,6 +1,6 @@
 import { COMPONENTS, COMPONENTS_HREF, componentHref } from './components.ts';
 import { GUIDE_SLUGS, guideHref } from './nav.ts';
-import { repoFileUrl } from './site.ts';
+import { REPO_BRANCH, REPO_URL, repoFileUrl } from './site.ts';
 import { posix } from 'node:path';
 
 /**
@@ -30,7 +30,15 @@ import { posix } from 'node:path';
  *   refuses it.
  * - anything else in the repository -- a README, the toolchain's own README, a
  *   source file -- is that file on GitHub, on `main`.
- * - a fragment on its own, an absolute URL and a `mailto:` are left as written.
+ * - the repository's own address on `main` is read as the path it names, and
+ *   answered as the three above are, because that is how a link that leaves a
+ *   package is written in a file that ships (SIG-1111): `../src/components/panel.ts`
+ *   resolves in the repository and in no install, so the tarball's copy of the
+ *   guide says `${REPO_URL}/blob/main/packages/sigil/src/components/panel.ts`,
+ *   and this site still sends it to the component's page. Anything it does not
+ *   map is the address it was, `blob` or `tree`, as written.
+ * - a fragment on its own, any other absolute URL and a `mailto:` are left as
+ *   written.
  *
  * Left alone rather than rewritten, a `../README.md#typed-argv` would resolve
  * against `/docs/getting-started` as `/README.md`, which is a 404 that no test
@@ -50,11 +58,12 @@ const COMPONENT_SOURCES = 'packages/sigil/src/components';
  * @returns Where it goes.
  */
 export function guideLink(href: string | undefined, from: string = FROM): string | undefined {
+  const own = ownAddress(href);
   if (
     href === undefined ||
     href === '' ||
     href.startsWith('#') ||
-    /^[a-z][a-z\d+.-]*:/iu.test(href)
+    (own === undefined && /^[a-z][a-z\d+.-]*:/iu.test(href))
   ) {
     return href;
   }
@@ -67,7 +76,7 @@ export function guideLink(href: string | undefined, from: string = FROM): string
   const hash = href.indexOf('#');
   const path = decodeURI(hash === -1 ? href : href.slice(0, hash));
   const fragment = hash === -1 ? '' : href.slice(hash);
-  const resolved = posix.join(from, path);
+  const resolved = own ?? posix.join(from, path);
   const slug = posix.basename(resolved, '.md');
 
   if (posix.dirname(resolved) === FROM && resolved.endsWith('.md') && isGuide(slug)) {
@@ -88,7 +97,23 @@ export function guideLink(href: string | undefined, from: string = FROM): string
     return COMPONENTS_HREF;
   }
 
-  return `${repoFileUrl(resolved.replace(/\/$/u, ''))}${fragment}`;
+  return own === undefined ? `${repoFileUrl(resolved.replace(/\/$/u, ''))}${fragment}` : href;
+}
+
+/**
+ * The path from the repository's root that one of its own addresses on `main`
+ * names, `blob` or `tree`, and nothing for any other link.
+ */
+function ownAddress(href: string | undefined): string | undefined {
+  for (const kind of ['blob', 'tree']) {
+    const prefix = `${REPO_URL}/${kind}/${REPO_BRANCH}/`;
+    if (href?.startsWith(prefix)) {
+      const rest = href.slice(prefix.length);
+      const hash = rest.indexOf('#');
+      return posix.normalize(decodeURI(hash === -1 ? rest : rest.slice(0, hash)));
+    }
+  }
+  return undefined;
 }
 
 function isGuide(slug: string): boolean {
