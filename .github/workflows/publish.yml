@@ -75,8 +75,11 @@ on:
 #
 #    npm accepts a new package minutes before it can be read back ("Your
 #    package is being processed"), and until then `npm deprecate` answers
-#    `404`. A `404` straight after the publish means wait, not publish again:
-#    the version exists, and a second publish of it is refused (SIG-1141).
+#    `404` (SIG-1141). So a `404` straight after the publish means wait and
+#    run it again, not publish again: npm accepts a version once. If
+#    `npm view` answers and `npm deprecate` still says `404`, the delay is
+#    over and it is the login, since npm answers an unauthorized request with
+#    `404` too.
 #
 #    The placeholder is `latest` until a release that is not a prerelease moves
 #    the tag off it, since a prerelease publishes as `next`. Deprecating it

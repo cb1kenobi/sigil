@@ -6003,16 +6003,21 @@ people's software and will move.
     publisher with `npm trust github` within the 2 days before the first
     release that uses it (an unused configuration expires), and keep `publish`
     on GitHub's hosted runners, the only ones trusted publishing accepts.
-  - **The placeholder is deprecated when it is made.** It is `latest` until a
+  - **The placeholder is deprecated as soon as npm can read it.** It is `latest` until a
     release that is not a prerelease moves the tag, and a prerelease publishes as
     `next`, so a first release cut as a prerelease would leave
     `npm install @ttylabs/mcp` installing a package with no code. Deprecating
     `0.0.0` makes that install warn. It was chosen over a rule that the first
     release may not be a prerelease, which nothing would enforce. The
     deprecation waits until `npm view` can read the new version, because npm
-    accepts a new package minutes before it can be read back and answers
-    `npm deprecate` with a `404` until then (SIG-1141). That was found on the
-    first real run, for `@ttylabs/config-xml`, whose publish had succeeded.
+    accepts a new package minutes before it can be read back and until then
+    answers `npm deprecate` with `E404 Not Found - GET
+    https://registry.npmjs.org/@ttylabs%2fconfig-xml?write=true` (SIG-1141).
+    That was found on the first real run, on 2026-12-13, for
+    `@ttylabs/config-xml`, whose publish had succeeded. With `npm view`
+    answering as the gate, all five were then deprecated. The gate was seen to
+    work that once, not measured against the write path, so the runbook also
+    says to run a `404` again.
   - **No `registry-url` on `setup-node`.** It writes an `.npmrc` that
     authenticates with `NODE_AUTH_TOKEN` and sets a placeholder when none is
     given, which a publish could try before the OIDC exchange. The publish passes
