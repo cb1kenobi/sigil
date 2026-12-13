@@ -14,15 +14,29 @@
  * toolchain, which is nothing when it is run directly -- the reason `new` stopped reading
  * it. So the app is read, **directory by directory from the app's own upward** -- a workspace
  * keeps its lockfile at the root and the app is a package under it -- and the first directory
- * with an answer wins. In one directory the `packageManager` field, which is what corepack
- * reads and is the app's own statement, beats a lockfile; so a `yarn.lock` in the app's own
- * directory beats a field at the workspace root. Nothing found is `npm`, which ships with node
- * and is what a bare install has always meant.
+ * with an answer wins, so a `yarn.lock` in the app's own directory beats a field at the
+ * workspace root. Nothing found is `npm`, which ships with node and is what a bare install has
+ * always meant.
  *
- * The walk goes to the file system root, as node's resolution does for the runtime, which is
- * right for that and only a convenience here: a stray lockfile in a home directory names the
- * manager of an app under it that has none of its own, and `devEngines.packageManager` is not
- * read. Both are the cost of one rule for every manager.
+ * The walk **stops at a boundary, inclusive**: the nearest directory that holds a `.git` (a
+ * directory, or the file a worktree or a submodule has), a `pnpm-workspace.yaml`, or a
+ * `package.json` with `workspaces` -- a repository's top, or a workspace's root, which is
+ * where the lockfile of everything under it is. It never reads the user's home directory
+ * (unless the app is in it), and never goes above it. That is not how node resolves the
+ * runtime, which goes to the file system root and is another walk (`ancestorsOf()`): a
+ * lockfile or `.pnp.cjs` in a home directory is a stray one, and it named the manager of every
+ * app below it that had none of its own (SIG-1150). What the boundary cannot see is an app with
+ * no repository and no workspace outside a home directory -- `/srv/app` with a `/package-lock.json`
+ * at the root is read, and the limit is recorded rather than guessed around.
+ *
+ * Within one directory the answer is, in order: `devEngines.packageManager` (what npm and pnpm
+ * read to refuse a different manager, so the app's most explicit statement), the
+ * `packageManager` field (corepack's), then a lockfile. A `devEngines` entry or a field naming a
+ * manager this writes no line for is not an answer and the next kind is asked.
+ *
+ * A pnpm app that **is** the workspace root (a `pnpm-workspace.yaml` in its own directory) is told
+ * `pnpm add -w`: pnpm 9 refuses to add to a workspace root without it (`ERR_PNPM_ADDING_TO_ROOT`)
+ * and 10 and later do not mind either way, measured -- see `installCommand()`.
  *
  * The list is its own and not the scaffold's `MANAGERS`: that is what `sigil new` *offers*, a
  * row in a prompt, and this is what an existing app may already be using.
@@ -36,7 +50,8 @@
 
 import { ancestorsOf } from './bundled-extensions.ts';
 import type { DiscoveredApp } from './discover.ts';
-import { readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 /** The package managers an install line is written for. */
@@ -70,22 +85,40 @@ function isFile(path: string): boolean {
   }
 }
 
-/** What `packageManager` in a manifest names, if it names one this writes a line for. */
-function declared(directory: string): Installer | undefined {
+/** The manager a `name@version` string, or a bare name, names, if it is one this writes a line for. */
+function known(name: unknown): Installer | undefined {
+  return typeof name === 'string' ? INSTALLERS.find((manager) => manager === name) : undefined;
+}
+
+/** A directory's `package.json`, or `undefined` when there is none or it does not read. */
+function manifestOf(directory: string): Record<string, unknown> | undefined {
   try {
-    const { packageManager } = JSON.parse(
-      readFileSync(join(directory, 'package.json'), 'utf8')
-    ) as { packageManager?: unknown };
-    if (typeof packageManager !== 'string') {
-      return undefined;
-    }
-    // `pnpm@12.21.0+sha512.abc`: the name is what is before the first `@`
-    const name = packageManager.split('@')[0];
-    return INSTALLERS.find((known) => known === name);
+    const manifest: unknown = JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8'));
+    return typeof manifest === 'object' && manifest !== null && !Array.isArray(manifest)
+      ? (manifest as Record<string, unknown>)
+      : undefined;
   } catch {
     // no manifest here, or not one that reads
     return undefined;
   }
+}
+
+/**
+ * What a manifest declares: `devEngines.packageManager` (an object, or a list of them, of which
+ * the first naming a known manager is the answer), then `packageManager`.
+ */
+function declared(manifest: Record<string, unknown> | undefined): Installer | undefined {
+  const dev = (manifest?.devEngines as { packageManager?: unknown } | undefined)?.packageManager;
+  for (const entry of Array.isArray(dev) ? dev : [dev]) {
+    const found = known((entry as { name?: unknown } | null | undefined)?.name);
+    if (found !== undefined) {
+      return found;
+    }
+  }
+
+  const field = manifest?.packageManager;
+  // `pnpm@12.21.0+sha512.abc`: the name is what is before the first `@`
+  return typeof field === 'string' ? known(field.split('@')[0]) : undefined;
 }
 
 /** What the lockfiles in a directory say, if there is one. */
@@ -93,16 +126,67 @@ function locked(directory: string): Installer | undefined {
   return LOCKFILES.find(([file]) => isFile(join(directory, file)))?.[1];
 }
 
+/** Whether a directory is where the walk stops: a repository's top or a workspace's root. */
+function isBoundary(directory: string, manifest: Record<string, unknown> | undefined): boolean {
+  return (
+    existsSync(join(directory, '.git')) ||
+    isFile(join(directory, 'pnpm-workspace.yaml')) ||
+    (manifest?.workspaces !== undefined && manifest.workspaces !== null)
+  );
+}
+
+/** The user's home directory by its real path, or `undefined` when there is not one to name. */
+function homeDirectory(): string | undefined {
+  try {
+    return realpathSync(homedir());
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether two real paths are one directory: Windows paths are not case sensitive. */
+function same(a: string, b: string): boolean {
+  return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
+/**
+ * The directories an app's package manager is read from: the app's own, then each one above it
+ * up to a boundary (inclusive) or short of the home directory, whichever is nearer.
+ *
+ * @param app - The app.
+ * @returns Each directory with its manifest, which the boundary check had to read anyway.
+ */
+function* managedDirectories(
+  app: DiscoveredApp
+): Generator<{ dir: string; manifest: Record<string, unknown> | undefined }> {
+  const home = homeDirectory();
+  let first = true;
+  for (const dir of ancestorsOf(app)) {
+    if (!first && home !== undefined && same(dir, home)) {
+      return;
+    }
+    first = false;
+
+    const manifest = manifestOf(dir);
+    yield { dir, manifest };
+
+    if (isBoundary(dir, manifest)) {
+      return;
+    }
+  }
+}
+
 /**
  * The package manager an app says it was installed with.
  *
  * @param app - The app.
- * @returns The manager the nearest directory with a `packageManager` field or a lockfile
- *   names, or `undefined` when no directory does.
+ * @returns The manager the nearest directory with a `devEngines.packageManager`, a
+ *   `packageManager` field or a lockfile names, within the walk's boundary, or `undefined` when
+ *   no directory does.
  */
 export function detectedManager(app: DiscoveredApp): Installer | undefined {
-  for (const dir of ancestorsOf(app)) {
-    const found = declared(dir) ?? locked(dir);
+  for (const { dir, manifest } of managedDirectories(app)) {
+    const found = declared(manifest) ?? locked(dir);
     if (found !== undefined) {
       return found;
     }
@@ -137,14 +221,34 @@ export function addCommand(manager: Installer, spec: string): string {
   }
 }
 
+/**
+ * The command that installs the runtime into an app, as its package manager spells it.
+ *
+ * @param app - The app.
+ * @param spec - The package and range, already quoted for the shell it is printed for.
+ * @returns The command line: `addCommand()` for `packageManagerOf()`, with `-w` for a pnpm app
+ *   whose own directory is a pnpm workspace root. Measured on pnpm 9.15.9, 10.34.10, 11.29.1 and
+ *   12.23.0 adding a tarball at a workspace root: 9 exits 1 with `ERR_PNPM_ADDING_TO_ROOT` and
+ *   `-w` is what it asks for, the others add it either way, and all four accept `-w`. Only the
+ *   app's **own** directory takes it, since `-w` adds to the root and a member package that
+ *   asked for it would put the runtime in the wrong manifest.
+ */
+export function installCommand(app: DiscoveredApp, spec: string): string {
+  const manager = packageManagerOf(app);
+  const [root] = ancestorsOf(app);
+  return manager === 'pnpm' && root !== undefined && isFile(join(root, 'pnpm-workspace.yaml'))
+    ? addCommand(manager, `-w ${spec}`)
+    : addCommand(manager, spec);
+}
+
 /** The files Yarn Plug'n'Play writes in place of a `node_modules`, current spelling first. */
 const PNP_FILES = ['.pnp.cjs', '.pnp.js', '.pnp.loader.mjs'] as const;
 
 /**
  * The Yarn Plug'n'Play file an app is installed with, if it is.
  *
- * Looked for beside the app's manifest and in every directory above it, since Yarn writes
- * one for a whole workspace. It says what the app was installed *with*, which is why it is
+ * Looked for beside the app's manifest and in the directories above it that the manager is read
+ * from, since Yarn writes one for a whole workspace. It says what the app was installed *with*, which is why it is
  * read only to explain a runtime that was not found: an app that has both a `.pnp.cjs` and
  * a `node_modules` that holds the runtime builds as it always did. And it is **not** taken
  * for the app's when the app says it uses another manager -- a `.pnp.cjs` left in a home
@@ -159,7 +263,7 @@ export function pnpFileOf(app: DiscoveredApp): string | undefined {
     return undefined;
   }
 
-  for (const dir of ancestorsOf(app)) {
+  for (const { dir } of managedDirectories(app)) {
     for (const file of PNP_FILES) {
       if (isFile(join(dir, file))) {
         return join(dir, file);

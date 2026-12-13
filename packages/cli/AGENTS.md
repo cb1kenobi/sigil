@@ -4564,11 +4564,9 @@ other is refused with numbers.
   `npm install` whatever the app used, which for a pnpm app writes a `package-lock.json`
   beside the `pnpm-lock.yaml`. `packageManagerOf()` in `src/build/package-manager.ts` reads
   directory by directory from the app's real path upward, because a workspace keeps its
-  lockfile at the root: the first directory with a `packageManager` field (which beats a
-  lockfile in the same directory) or a lockfile wins; nothing found is `npm`. The walk runs to
-  the file system root, so a stray lockfile in a home directory names the manager of an app
-  under it that has none, and `devEngines.packageManager` is not read -- the cost of one rule.
-  The vocabulary is its own and not the scaffold's `MANAGERS`, which is what `new` _offers_. The ticket asked for the function `sigil new`
+  lockfile at the root: the first directory with an answer wins, and within one directory the
+  order is `devEngines.packageManager`, then `packageManager`, then a lockfile; nothing found is
+  `npm`. The walk is bounded (SIG-1150, below). The vocabulary is its own and not the scaffold's `MANAGERS`, which is what `new` _offers_. The ticket asked for the function `sigil new`
   detects with, and there is none: `new` asks which managers are **installed** and offers a
   choice, which says nothing about an app that already exists, and `npm_config_user_agent` is
   the manager that invoked the toolchain, which is nothing when it is run directly -- the
@@ -4609,6 +4607,56 @@ other is refused with numbers.
   Covered by `test/runtime-range-followups.test.ts`: each lockfile and the field, the nearest
   directory, a workspace root, a linked app, the line for each manager, and the Plug'n'Play
   cases -- each file name, a root above, and the stale one beside a real runtime.
+
+  **The walk for the package manager stops at a boundary, and the tests plant their own
+  (SIG-1150).** SIG-1120 walked to the file system root, as node does for the runtime, and the
+  nearest answer won -- so a `pnpm-lock.yaml` or `.pnp.cjs` a stray command left in a home
+  directory named the manager of every app below it that had none, and the tests that expect
+  `npm` passed only while nothing above the temp directory held a lockfile (on Windows the temp
+  directory is under the profile, which is where one is). Three things hold now, and the
+  runtime's own walk (`ancestorsOf()`, which `runtimeVersion()` shares) is **not** changed -- it
+  goes to the root on purpose, as node and the bundler do:
+  - **It stops at the nearest directory with a `.git`** (a directory, or the file a worktree and a
+    submodule have), **a `pnpm-workspace.yaml`, or a `package.json` with a `workspaces` field**
+    (an array, or Yarn classic's object), **inclusive**: that directory is read, nothing above
+    it is. A member package therefore still finds the lockfile of its workspace root, which is
+    the reason for walking at all, and an app in a repository never reads past the
+    repository. The Plug'n'Play file is looked for over the same directories.
+  - **It never reads the user's home directory, and never goes above it**, unless the app is in
+    it. A home directory that is a dotfiles repository or a workspace is read by neither rule,
+    since a stray file there is the case being refused. `os.homedir()` is asked on each call, so
+    a test moves it by mocking `node:os` -- `HOME` set in a worker thread does not reach it.
+  - **Within one directory, `devEngines.packageManager` ranks above `packageManager`, which
+    ranks above a lockfile.** `devEngines` is what npm and pnpm read to refuse a different
+    manager, so it is the app's most explicit statement, and a lockfile is what a command left
+    behind. It is an object or a list of them: the first entry naming a manager there is a line
+    for is the answer, and an entry or a field naming another (`deno`) or malformed is no
+    answer and the next kind is asked. Ranking holds only inside one directory: a nearer
+    lockfile still beats a `devEngines` at the workspace root, which is what nearest means.
+
+  What the boundary cannot see, recorded rather than guessed around: an app with no repository
+  and no workspace outside a home directory (`/srv/app` under a `/package-lock.json`) still reads
+  up to the root, and a home path that differs from the real one only in case on a
+  case-insensitive file system (macOS) is not recognized -- the repository and workspace rules
+  are what stop that walk first, in practice. The tests are hermetic by the same rule an author
+  has, not by a seam beside it: `test/boundary.ts` plants a `.git` at the top of each app a test
+  builds, and `should not read a lockfile above the repository the app is in` plants the
+  lockfile above one. Checked with `TMPDIR` pointed under a directory holding a
+  `pnpm-lock.yaml`, a `yarn.lock` and a `.pnp.cjs`: the SIG-1120 file failed three tests there
+  and these pass.
+
+  **`pnpm add` at a workspace root says `-w`, measured (SIG-1150).** Adding a tarball in a
+  scratch workspace (`pnpm-workspace.yaml` plus a member package, a scratch store): **pnpm 9.15.9
+  exits 1 with `ERR_PNPM_ADDING_TO_ROOT`** and asks for `-w`, while **10.34.10, 11.29.1 and 12.23.0
+  add it without** and all four accept `-w`. So `installCommand()` prints `pnpm add -w` for a
+  pnpm app whose **own** directory holds a `pnpm-workspace.yaml`, which is right on every
+  version and needed on one a Node 22 app can still be using, and not for a member package, where
+  `-w` would put the runtime in the root's manifest. The same was measured for the others and
+  nothing was added: npm and bun add to a workspace root as they are, and **Yarn classic
+  (1.22.22) refuses without `-W`** where Yarn 4 has no such flag, so telling them apart needs the
+  version and not only the name -- a Yarn-specific mechanism, which the Plug'n'Play decision
+  above declines, so a Yarn classic workspace root is told `yarn add` and meets the one line
+  of Yarn's own error.
 
 - **The `Not type-checked` note is for an app with TypeScript and no `tsconfig.json`, and for
   nothing else (SIG-1113).** A JavaScript app with no `tsconfig.json` is what `sigil new --lang

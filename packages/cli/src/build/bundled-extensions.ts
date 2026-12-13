@@ -177,9 +177,9 @@ export function runtimeVersion(app: DiscoveredApp): string | undefined {
 
 /**
  * The app's root and every directory above it, nearest first, from the **real** path of the
- * root: the walk the bundler and node make, so the one every reader of "what is installed
- * for this app" shares -- the runtime's version, the package manager that installed it, and a
- * Plug'n'Play file beside it (SIG-1120).
+ * root: the walk the bundler and node make, to the file system root. The runtime's version is
+ * read over all of it; the package manager that installed it and a Plug'n'Play file are read over
+ * the part of it a repository or a workspace bounds (SIG-1120, SIG-1150: `package-manager.ts`).
  *
  * @param app - The app.
  * @returns The directories, ending at the file system root.
