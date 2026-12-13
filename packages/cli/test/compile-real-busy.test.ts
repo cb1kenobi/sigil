@@ -26,6 +26,10 @@ const WINDOWS = process.platform === 'win32';
  * What `node.exe` runs, as a preload, when it is started as `bun build ...`: `build` is a word
  * where a script would be, and no file by that name is there.
  */
+// how long it waits for its holder, half the test's 60 s, so the test's own assertion and not
+// vitest's bare timeout says what went wrong
+const HOLD_WAIT = 30_000;
+
 const PRELOAD = `
 const { appendFileSync, existsSync, writeFileSync } = require('node:fs');
 const { spawn } = require('node:child_process');
@@ -35,7 +39,7 @@ if (process.argv[1] && require('node:path').basename(process.argv[1]) === 'build
   child.unref();
   appendFileSync(env.HOLD_PIDS, child.pid + '\\n');
   // the directory is held once the process has started, and not before
-  const until = Date.now() + 60000;
+  const until = Date.now() + ${HOLD_WAIT};
   while (!existsSync(env.HOLD_READY) && Date.now() < until) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
   appendFileSync(env.HOLD_CWDS, process.cwd() + '\\n');
   if (env.HOLD_FAIL) { process.stderr.write(env.HOLD_FAIL); process.exit(1); }

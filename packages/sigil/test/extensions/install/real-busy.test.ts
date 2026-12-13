@@ -102,6 +102,10 @@ const POWERSHELL = join(
  * It waits until what it started says it holds, since a handle taken after the manager has
  * returned would be taken after the install has asked for the removal.
  */
+// how long it waits for that, which is half the test's 90 s: a wait as long as the test's
+// own timeout loses to it, and vitest's bare timeout replaces "the lock was not taken"
+const HOLD_WAIT = 45_000;
+
 const WRAPPER = `
 const { spawn } = require('node:child_process');
 const { appendFileSync, existsSync, readFileSync } = require('node:fs');
@@ -114,7 +118,7 @@ const hold = (command, args) => {
   appendFileSync(env.HOLD_PIDS, child.pid + '\\n');
 };
 const waited = (path) => {
-  const until = Date.now() + 90000;
+  const until = Date.now() + ${HOLD_WAIT};
   let text = '';
   while (!text && Date.now() < until) {
     if (existsSync(path)) text = readFileSync(path, 'utf-8').trim();
