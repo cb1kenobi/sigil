@@ -421,3 +421,27 @@ export async function growthOfAsync<Input = string>(
   }
   return ratioOf(found.bestSmall, found.bestLarge, found.reads, label);
 }
+
+// DIAG: is /proc/thread-self/schedstat a finer clock than getrusage? (the SIG-681 note says it could not be tried)
+try {
+  // DIAG
+  const readSched = (): number =>
+    Number(fs.readFileSync('/proc/thread-self/schedstat', 'utf8').split(' ')[0]); // DIAG
+  const first = readSched(); // DIAG
+  let last = first; // DIAG
+  let moves = 0; // DIAG
+  for (const end = performance.now() + 40; moves < 50 && performance.now() < end;) {
+    // DIAG
+    const at = readSched(); // DIAG
+    if (at !== last) {
+      last = at;
+      moves++;
+    } // DIAG
+  } // DIAG
+  diagLog(
+    `schedstat moves=${moves} avgStepMs=${moves ? ((last - first) / moves / 1e6).toFixed(4) : 'none'}`
+  ); // DIAG
+} catch (error) {
+  // DIAG
+  diagLog(`schedstat unreadable: ${(error as Error).message}`); // DIAG
+} // DIAG
