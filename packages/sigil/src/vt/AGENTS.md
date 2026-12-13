@@ -743,7 +743,9 @@ interface rather than inventing one. They are written for the surface
     An app that has to run an inheriting child under a piped REPL gives it
     `stdio: ['ignore', 'inherit', 'inherit']` or a pipe of its own for stdin, which leaves
     the descriptor alone (`'ignore'` for every descriptor was measured on both platforms, and
-    this array by hand on macOS, outside the probe). A test of it would be a test of libuv's read loop, which is the reason SIG-1099 chose not to have one; the probe is run by
+    this array by hand on macOS, outside the probe). That is written for an app's author under
+    "A REPL over the app's own commands" in the package README, and the extensions guide
+    points there. A test of it would be a test of libuv's read loop, which is the reason SIG-1099 chose not to have one; the probe is run by
     hand.
 
   **Two immediates, because Bun reads later than Node does.** Node's poll phase is
