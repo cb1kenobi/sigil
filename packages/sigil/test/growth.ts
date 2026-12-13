@@ -62,6 +62,10 @@
  *   ends at {@link MOST_READS} and says so.
  */
 
+import fs from 'node:fs';
+import os from 'node:os';
+import * as worker from 'node:worker_threads';
+
 /** Milliseconds this thread has spent running, in the units the CPU clock keeps. */
 const cpu = (): number => {
   const { system, user } = process.threadCpuUsage();
@@ -113,10 +117,18 @@ const FINEST = 0.1;
  * a span is still better than a step of four milliseconds, and the load that
  * moves it is the thing the CPU clock was for.
  */
+const diagStep = typeof process.threadCpuUsage === 'function' ? cpuStep() : NaN;
 export const now: () => number =
-  typeof process.threadCpuUsage === 'function' && cpuStep() <= FINEST
+  typeof process.threadCpuUsage === 'function' && diagStep <= FINEST
     ? cpu
     : () => performance.now();
+const diagClock = now === cpu ? 'cpu' : 'wall';
+const diagLog = (text: string): void => {
+  fs.writeSync(2, `GROWTHDIAG ${text}\n`);
+};
+diagLog(
+  `clock=${diagClock} step=${diagStep} node=${process.version} load=${os.loadavg().map((n) => n.toFixed(1))} cpus=${os.cpus().length} thread=${worker.threadId}`
+);
 
 /**
  * The shortest span a measurement is taken over, in milliseconds. A read of one
@@ -225,6 +237,8 @@ export function growthOf<Input = string>(
   // already took longer than it has no extra ones; a count sized again within the
   // seven starts it over, one sized again after them does not (SIG-727)
   let until = performance.now() + EXTRA_MS;
+  const diagSmall: number[] = [];
+  const diagLarge: number[] = [];
   for (let run = 1; ; run++) {
     const elapsed = time(small, smallReads);
     if (regrow(elapsed, smallReads, span)) {
@@ -239,10 +253,15 @@ export function growthOf<Input = string>(
       bestSmall = Infinity;
       bestLarge = Infinity;
       run = 0;
+      diagSmall.length = 0;
+      diagLarge.length = 0;
       continue;
     }
+    const largeElapsed = time(large, largeReads);
+    diagSmall.push(elapsed / smallReads);
+    diagLarge.push(largeElapsed / largeReads);
     bestSmall = Math.min(bestSmall, elapsed / smallReads);
-    bestLarge = Math.min(bestLarge, time(large, largeReads) / largeReads);
+    bestLarge = Math.min(bestLarge, largeElapsed / largeReads);
     if (run >= RUNS) {
       if (settled(bestSmall, bestLarge, limit)) {
         break;
@@ -252,7 +271,14 @@ export function growthOf<Input = string>(
       }
     }
   }
-  return ratioOf(bestSmall, bestLarge, smallReads, label);
+  const ratio = ratioOf(bestSmall, bestLarge, smallReads, label);
+  if (limit !== Infinity) {
+    const f = (a: number[]): string => a.map((n) => n.toFixed(4)).join(',');
+    diagLog(
+      `${ratio >= limit ? 'FAIL' : 'ok'} label=${JSON.stringify(label)} clock=${diagClock} ratio=${ratio.toFixed(2)} limit=${limit} smallReads=${smallReads} largeReads=${largeReads} runs=${diagSmall.length} load=${os.loadavg()[0]!.toFixed(1)} thread=${worker.threadId} small=[${f(diagSmall)}] large=[${f(diagLarge)}]`
+    );
+  }
+  return ratio;
 }
 
 /**
