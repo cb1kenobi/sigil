@@ -327,4 +327,185 @@ describe('growthOf()', () => {
       }
     );
   });
+
+  // SIG-1140: the highlighter's linear-time checks failed on the self-hosted Linux
+  // runners, whose CPU clock bills in steps of about a millisecond. That is too coarse
+  // for a span of three milliseconds, so the wall clock was read -- and a runner
+  // with more work than cores adds a wait to every sample of a long read and to
+  // few of a short one, in all of the seven runs and in the two seconds of extra ones.
+  // Both clocks are fake here, and a read advances them by what it costs: the CPU
+  // clock in whole steps, as a kernel bills it, and the wall clock by that and by the
+  // wait the runner adds, which the CPU clock does not see
+  describe('on a clock that bills in steps of a millisecond', () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+      vi.resetModules();
+    });
+
+    /** What a read costs, in microseconds: on a CPU, and waiting for one. */
+    interface Cost {
+      cpu: number;
+      wait: number;
+    }
+
+    /** A linear read, ten microseconds for the small side and eighty for the large. */
+    const walk = (input: string): number => (input.length / 4096) * 10;
+    /** A read whose cost is the square of its length, which is sixty-four times as much at eight. */
+    const squared = (input: string): number => (input.length / 4096) ** 2 * 10;
+    const WAIT = 30_000;
+
+    /**
+     * `growth.ts` is imported over these two clocks. The CPU clock is read in whole
+     * steps of `tick` microseconds, which is what `process.threadCpuUsage()` is on
+     * the Linux runners, and the wall clock is `performance.now()`. While the module
+     * measures its clock at import, every look at either advances both.
+     */
+    const kernel = async (
+      cost: (input: string) => Cost,
+      tick = 1000
+    ): Promise<{
+      cpuReads: () => number;
+      growthOf: typeof growthOf;
+      growthOfAsync: typeof growthOfAsync;
+      read: (input: string) => number;
+    }> => {
+      let cpuUs = 0;
+      let wallUs = 0;
+      let measuring = true;
+      let cpuReads = 0;
+      vi.spyOn(process, 'threadCpuUsage').mockImplementation(() => {
+        cpuReads++;
+        if (measuring) {
+          cpuUs += 50;
+          wallUs += 50;
+        }
+        return { system: 0, user: Math.floor(cpuUs / tick) * tick };
+      });
+      vi.spyOn(performance, 'now').mockImplementation(() => wallUs / 1000);
+      vi.resetModules();
+      const fake = await import('./growth.js');
+      measuring = false;
+      cpuReads = 0;
+      return {
+        cpuReads: () => cpuReads,
+        growthOf: fake.growthOf,
+        growthOfAsync: fake.growthOfAsync,
+        read: (input) => {
+          const spent = cost(input);
+          cpuUs += spent.cpu;
+          wallUs += spent.cpu + spent.wait;
+          return input.length;
+        },
+      };
+    };
+
+    const small = text(4096);
+    const large = text(32768);
+    const stalled = (input: string): Cost => ({
+      cpu: walk(input),
+      wait: input === large ? WAIT : 0,
+    });
+
+    it.skipIf(typeof process.threadCpuUsage !== 'function')(
+      'should read a linear walk whose every large sample waits as linear',
+      async () => {
+        const clock = await kernel(stalled);
+        expect(clock.growthOf(clock.read, small, large, 8, 'waits', SPAN, 24)).toBeLessThan(24);
+      }
+    );
+
+    it.skipIf(typeof process.threadCpuUsage !== 'function')(
+      'should read an awaited linear walk whose every large sample waits as linear',
+      async () => {
+        const clock = await kernel(stalled);
+        const awaited = async (input: string): Promise<number> => clock.read(input);
+        expect(await clock.growthOfAsync(awaited, small, large, 8, 'waits', SPAN, 24)).toBeLessThan(
+          24
+        );
+      }
+    );
+
+    it.skipIf(typeof process.threadCpuUsage !== 'function')(
+      'should read the wait as growth where the CPU clock is too coarse to look at again',
+      async () => {
+        // the control, and the limit of the fix: a step of fifteen milliseconds, which
+        // is Windows', is not a clock a span of ten can be read over, so the wall
+        // clock is all there is and the wait is read as what the read costs
+        const clock = await kernel(stalled, 15_000);
+        expect(clock.growthOf(clock.read, small, large, 8, 'waits', SPAN, 24)).toBeGreaterThan(24);
+      }
+    );
+
+    it.skipIf(typeof process.threadCpuUsage !== 'function')(
+      'should not look at the CPU clock again for a ratio the wall clock already has under the limit',
+      async () => {
+        const clock = await kernel((input) => ({ cpu: walk(input), wait: 0 }));
+        expect(clock.growthOf(clock.read, small, large, 8, 'quiet', SPAN, 24)).toBeLessThan(24);
+        expect(clock.cpuReads()).toBe(0);
+      }
+    );
+
+    it.skipIf(typeof process.threadCpuUsage !== 'function')(
+      'should read the CPU clock over a span of ten milliseconds for the second look',
+      async () => {
+        // the small side's longest run of reads in a row is the batches that size the
+        // count, doubling, and the first batch measured after them: a span of three
+        // milliseconds stops at 512 of these, which is 1,536 in a row, and a span of
+        // ten at 1,024, which is 3,071
+        let longest = 0;
+        let run = 0;
+        const clock = await kernel(stalled);
+        const counted = (input: string): number => {
+          run = input === small ? run + 1 : 0;
+          longest = Math.max(longest, run);
+          return clock.read(input);
+        };
+        clock.growthOf(counted, small, large, 8, 'span', SPAN, 24);
+        expect(longest).toBeGreaterThan(2000);
+      }
+    );
+
+    it.skipIf(typeof process.threadCpuUsage !== 'function')(
+      'should look at the CPU clock after seven runs of the wall clock and not after two seconds of it',
+      async () => {
+        // the large side waits in each of the first seven runs and not after, which the
+        // wall clock would read past if it had the extra sampling a clock without a
+        // second look has -- and then the CPU clock would never be asked
+        let turns = 0;
+        let last = '';
+        const clock = await kernel((input) => {
+          const side = input === large ? 'large' : 'small';
+          const wait = side === 'large' && last !== 'large' && ++turns <= 7 ? WAIT : 0;
+          last = side;
+          return { cpu: walk(input), wait };
+        });
+        expect(clock.growthOf(clock.read, small, large, 8, 'early', SPAN, 24)).toBeLessThan(24);
+        expect(clock.cpuReads()).toBeGreaterThan(0);
+      }
+    );
+
+    it.skipIf(typeof process.threadCpuUsage !== 'function')(
+      "should keep the wall clock's ratio for a read too fast for the CPU clock to tell from none",
+      async () => {
+        // a quadratic walk of a tenth of a microsecond: 4096 of the small side are
+        // under a step of the CPU clock, so the second look reads nothing
+        const clock = await kernel((input) => ({ cpu: squared(input) / 100, wait: 0 }));
+        expect(clock.growthOf(clock.read, small, large, 8, 'fast', SPAN, 24)).toBeGreaterThan(24);
+      }
+    );
+
+    it.skipIf(typeof process.threadCpuUsage !== 'function')(
+      'should read a quadratic walk as growth however it is waited for',
+      async () => {
+        const clock = await kernel((input) => ({ cpu: squared(input), wait: 0 }));
+        expect(clock.growthOf(clock.read, small, large, 8, 'quadratic', SPAN, 24)).toBeGreaterThan(
+          48
+        );
+        const awaited = async (input: string): Promise<number> => clock.read(input);
+        expect(
+          await clock.growthOfAsync(awaited, small, large, 8, 'quadratic', SPAN, 24)
+        ).toBeGreaterThan(48);
+      }
+    );
+  });
 });
