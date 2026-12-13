@@ -730,6 +730,23 @@ the entry it belongs to.
   any computed or effect, rather than catching inside it. See
   `test/signals/deep-chain.test.ts`.
 
+- **The `passonce` child asserts its read ran out, and does not pad its links
+  (SIG-1137).** Its test is about a write passing once through nodes a failed
+  read left incomplete, and a read that finishes leaves none: the second write is
+  then quick for the wrong reason and the test passes testing nothing. The
+  scenario prints `threw=deep` (or `none` or `other`) straight after the read,
+  before the write that could hang, and the test asserts it first with a
+  `precondition not met` message, so a finished read fails as that. It is not
+  padded like the in-process tests, because the child's own margin is wide: at
+  `--stack-size=900` the longest diamond one read finishes was measured at 1,736
+  to 2,498 links in a cold child, up to about 3,200 in the scenario itself (node
+  22, one run in seven), and at most about 7,200 once warmed, on node
+  22.23.5, 24.18.0 and 26.14.0, against 30,000 -- 4 or more where the in-process
+  chain had 1. Nothing in `src/signals` changed. Sabotaged both ways: a chain of
+  1,000 fails the precondition, and removing `sink.incomplete = 0` from
+  `invalidate()` -- the write walking every path again -- passes the
+  precondition and fails the timing, the hang the child exists to survive.
+
 - **A test that needs a read to run out of stack makes each link heavy; it does
   not make the chain long (SIG-1135).** How many links one read gets through is
   the stack over what V8 makes a link cost in frames, and that moves as the graph
