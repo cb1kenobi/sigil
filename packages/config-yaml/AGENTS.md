@@ -497,6 +497,32 @@ Both were better found here than guessed at there, which is what the ticket said
   whatever produced it -- so this store calls neither function, and the saving is
   that it does not have to ask.
 
+#### A store's messages are translated by the catalog of the runtime it resolved (SIG-1116)
+
+- **The catalog is module state, so a second copy of `@ttylabs/sigil` leaves this
+  store's messages in English.** `__` is imported from `@ttylabs/sigil/i18n`, and the
+  catalog it reads is a `let` in that module (SIG-1009). With one copy -- the normal
+  install, since `@ttylabs/sigil` is a peer of this package -- the app's `loadCatalog()`
+  and the store's `__` are one module and a catalog holding the store's keys translates
+  them. With two, the app loaded its catalog into one copy and the store asks the
+  other, which has none, and answers in English. Measured in SIG-1104 with a second
+  copy of the runtime under this package's own `node_modules`.
+- **Not a global slot, on purpose.** Quiet, progress and the remote asker are
+  `Symbol.for` slots because each is one fact about the process. A catalog is one
+  fact about a **copy**: `loadMountedCatalog()` loads a mounted extension's catalog into
+  its own copy and returns at once where host and extension are one copy, because a
+  second `loadCatalog()` into one module replaces the first. A slot every copy
+  reads and writes would put that replacement across every pair of copies and
+  contradict SIG-1009, for a layout the peer dependency exists to remove. The
+  fallback slot, read only by a copy that never loaded, was considered and refused
+  for the same reason: a second channel for one catalog, whose publish and
+  do-not-publish split a later 'simplification' would collapse into the same bug.
+- **What stays true with one copy** is the orphan gap this entry's sibling records:
+  a store key translates only where the app's catalog contains it, and `sigil check`
+  does not know the key is the store's. A second copy is a limit of the same class
+  as an extension sentence the host's catalog does not hold, and is documented rather
+  than fixed.
+
 #### What it costs
 
 - **17.15 kB of its own code over one module**, plus `yaml`, which is about 300 kB

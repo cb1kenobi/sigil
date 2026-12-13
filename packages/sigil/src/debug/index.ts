@@ -23,7 +23,7 @@ class StdioStream extends Writable {
     this.#stream = stream;
   }
 
-  _write(data, _enc, cb) {
+  _write(data: Buffer | string, _enc: BufferEncoding, cb: (error?: Error | null) => void): void {
     if (isEnabled(this.#ns)) {
       const ts = new Date().toISOString();
       const ns = this.#ns ? ` ${this.#ns}` : '';

@@ -545,6 +545,30 @@ describe('@ttylabs/cli', () => {
       ).toStrictEqual([]);
     });
 
+    it('should install pnpm somewhere of its own in a job that can run self-hosted', () => {
+      // each self-hosted machine runs up to three jobs at once under one home
+      // directory, and `pnpm/action-setup` installs into `~/setup-pnpm` unless
+      // told otherwise: two jobs that started together raced on it and one
+      // failed with `ENOTEMPTY` before a test ran (SIG-1139)
+      const steps = workflows.flatMap(({ file, workflow }) =>
+        [...workflow.jobs.values()]
+          .filter(({ head }) => head.some((line) => /^\s+runs-on:.*self-hosted/.test(line)))
+          .flatMap(({ name, steps }) =>
+            steps
+              .filter((s) => s.lines.some((line) => line.includes('uses: pnpm/action-setup@')))
+              .map((s) => ({ job: `${file} ${name}`, lines: s.lines }))
+          )
+      );
+
+      expect(steps.map(({ job }) => job)).toStrictEqual(['test.yml test']);
+      for (const { job, lines } of steps) {
+        expect(
+          lines.some((line) => /^\s+dest: \$\{\{ runner\.temp \}\}\//.test(line)),
+          job
+        ).toBe(true);
+      }
+    });
+
     it('should put no expression inside a run block', () => {
       // an expression is pasted into the script text before the shell parses
       // it, so a value holding a quote becomes shell; pass it through `env`

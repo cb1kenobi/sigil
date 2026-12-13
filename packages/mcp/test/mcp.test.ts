@@ -7,13 +7,22 @@
 import { PROTOCOL_VERSIONS, toolName } from '../src/index.js';
 import { tempDir } from './temp.js';
 import { type ChildProcessWithoutNullStreams, fork, spawn } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 
-const app = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'app');
+const mcp = join(dirname(fileURLToPath(import.meta.url)), '..');
+const app = join(mcp, 'test', 'fixtures', 'app');
 
 interface Response {
   readonly error?: { readonly code: number; readonly message: string };
@@ -34,8 +43,8 @@ class Client {
   onRequest?: (request: Response) => Record<string, unknown>;
   #next = 1;
 
-  constructor() {
-    this.#server = spawn(process.execPath, ['dev.mjs', 'mcp'], { cwd: app });
+  constructor(cwd = app) {
+    this.#server = spawn(process.execPath, ['dev.mjs', 'mcp'], { cwd });
     createInterface({ input: this.#server.stdout }).on('line', (line) => {
       this.lines.push(line);
       // every line on stdout has to be protocol: this throws on anything else,
@@ -102,8 +111,8 @@ afterEach(() => {
 });
 
 /** A server, initialized, with the client capabilities given. */
-async function connect(capabilities: Record<string, unknown> = {}): Promise<Client> {
-  const client = new Client();
+async function connect(capabilities: Record<string, unknown> = {}, cwd?: string): Promise<Client> {
+  const client = new Client(cwd);
   clients.push(client);
   await client.request('initialize', {
     capabilities,
@@ -444,6 +453,68 @@ describe('along a call (SIG-722)', () => {
 
     expect(result.isError).toBe(true);
     expect(result.content[0]!.text).toContain('because the input is not a terminal');
+  });
+});
+
+describe('two copies of the runtime (SIG-1116)', () => {
+  /**
+   * The fixture app, installed the way a second copy of the runtime reaches it: the app
+   * resolves the repository's `@ttylabs/sigil`, and its `@ttylabs/mcp` is a copy with
+   * a copy of the runtime under its own `node_modules`. Node resolves a symlink to its
+   * real path, so the second one has to be a real copy to be a second module instance.
+   */
+  let built: string | undefined;
+  function twoCopies(): string {
+    // once for the file: it copies two builds of the runtime, which is slow where a scanner reads each file
+    if (built !== undefined) {
+      return built;
+    }
+    const root = tempDir('sigil-mcp-two-');
+    const sigil = join(mcp, '..', 'sigil');
+    const modules = join(root, 'node_modules', '@ttylabs');
+    const own = join(modules, 'mcp');
+
+    /** A built package as it is installed: its manifest and its `dist`, and nothing else. */
+    const install = (from: string, to: string): void => {
+      mkdirSync(to, { recursive: true });
+      copyFileSync(join(from, 'package.json'), join(to, 'package.json'));
+      // one whole-tree copy, of a built package and not of a fixture: nothing writes a
+      // scratch directory under `dist`, which is what `copyFixture()` filters against
+      cpSync(join(from, 'dist'), join(to, 'dist'), { recursive: true });
+    };
+
+    mkdirSync(modules, { recursive: true });
+    for (const file of ['dev.mjs', 'index.ts']) {
+      copyFileSync(join(app, file), join(root, file));
+    }
+    writeFileSync(join(root, 'package.json'), '{ "type": "module" }\n');
+    symlinkSync(sigil, join(modules, 'sigil'), 'junction');
+    install(mcp, own);
+    install(sigil, join(own, 'node_modules', '@ttylabs', 'sigil'));
+    built = root;
+    return root;
+  }
+
+  it('should refuse a prompt that reads the parse with the code, and not with a property of an undefined', async () => {
+    // `deploy` calls `select({ option, state })`, and the state was built by mcp's copy
+    const client = await connect({}, twoCopies());
+    const result = await callTool(client, 'deploy', { region: 'eu', yes: true });
+
+    expect(result.isError).toBe(true);
+    expect(result.content[0]!.text).toContain('SIGIL_FOREIGN_INTERNAL');
+    expect(result.content[0]!.text).toContain(
+      'This prompt was handed a parse that another copy of sigil built'
+    );
+    expect(result.content[0]!.text).not.toContain("reading 'options'");
+  });
+
+  it('should go on serving a command that reads nothing of the parse', async () => {
+    const client = await connect({}, twoCopies());
+
+    expect((await callTool(client, 'status')).structuredContent).toEqual({ healthy: true });
+    expect((await callTool(client, 'echo', { value: 'x' })).structuredContent).toEqual({
+      value: 'x',
+    });
   });
 });
 
