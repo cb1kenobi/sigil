@@ -62,10 +62,6 @@
  *   ends at {@link MOST_READS} and says so.
  */
 
-import fs from 'node:fs';
-import os from 'node:os';
-import * as worker from 'node:worker_threads';
-
 /** Milliseconds this thread has spent running, in the units the CPU clock keeps. */
 const cpu = (): number => {
   const { system, user } = process.threadCpuUsage();
@@ -111,27 +107,49 @@ function cpuStep(): number {
 const FINEST = 0.1;
 
 /**
- * Milliseconds this thread has spent running where the platform can say it finely
- * enough, or on the wall clock where it cannot. The wall clock is what SIG-627
- * replaced, and it is what a tick clock has to go back to: a best of seven over
- * a span is still better than a step of four milliseconds, and the load that
- * moves it is the thing the CPU clock was for.
+ * The coarsest step a CPU clock may take and still be read over a span of
+ * {@link TICKED_SPAN} (SIG-1140): a scheduler tick of a millisecond is a tenth of
+ * it, and the four of a kernel built for a slower tick and the fifteen of Windows
+ * are not. Where it is over this the wall clock is all there is.
  */
-const diagStep = typeof process.threadCpuUsage === 'function' ? cpuStep() : NaN;
-export const now: () => number =
-  process.env.GROWTH_CLOCK !== 'wall' &&
-  typeof process.threadCpuUsage === 'function' &&
-  diagStep <= FINEST
-    ? cpu
-    : () => performance.now();
-const diagClock = now === cpu ? 'cpu' : 'wall';
-let diagLastCpu = 0;
+const TICK = 2;
+
+const step = typeof process.threadCpuUsage === 'function' ? cpuStep() : Infinity;
+
+/**
+ * Whether the CPU clock bills in scheduler ticks, which is the Linux CI runners'
+ * (a millisecond a step): too coarse for the small span the wall clock is read
+ * over, and fine over a long one (SIG-1140).
+ */
+const ticked = step > FINEST && step <= TICK;
+import fs from 'node:fs'; // DIAG
+import os from 'node:os'; // DIAG
+import * as worker from 'node:worker_threads'; // DIAG
 const diagLog = (text: string): void => {
   fs.writeSync(2, `GROWTHDIAG ${text}\n`);
-};
+}; // DIAG
 diagLog(
-  `clock=${diagClock} step=${diagStep} node=${process.version} load=${os.loadavg().map((n) => n.toFixed(1))} cpus=${os.cpus().length} thread=${worker.threadId}`
-);
+  `clock step=${step} ticked=${ticked} node=${process.version} load=${os.loadavg().map((n) => n.toFixed(1))} cpus=${os.cpus().length} thread=${worker.threadId}`
+); // DIAG
+
+/**
+ * Milliseconds this thread has spent running where the platform can say it finely
+ * enough, or on the wall clock where it cannot. The wall clock is what SIG-627
+ * replaced, and it is what a tick clock has to go back to for a span of a few
+ * milliseconds: a best of seven over a span is still better than a step of four
+ * milliseconds. A tick clock is asked again over a longer span when the wall
+ * clock's answer is over the limit, which is {@link ticked} and what the
+ * second look is for.
+ */
+export const now: () => number = step <= FINEST ? cpu : () => performance.now();
+
+/**
+ * The span a CPU clock that bills in ticks is read over (SIG-1140): ten of a
+ * millisecond's steps, so that the one step a reading can be stale by is a tenth
+ * of what is measured, in both sides alike. The wall clock is not read over it,
+ * because the load it measures is longer than that.
+ */
+export const TICKED_SPAN = 10;
 
 /**
  * The shortest span a measurement is taken over, in milliseconds. A read of one
@@ -196,6 +214,41 @@ function ratioOf(bestSmall: number, bestLarge: number, reads: number, label: str
 }
 
 /**
+ * A clock a measurement is taken on: asked to start, it hands back what stops it,
+ * which says how many milliseconds have gone. One shape for the two forms of
+ * {@link growthOf}, so that a read that is awaited is timed the way one that is
+ * not is.
+ */
+type Clock = () => () => number;
+
+/** {@link now}: this thread's time where that is fine, and the wall clock where it is not. */
+const plain: Clock = () => {
+  const start = now();
+  return () => now() - start;
+};
+
+/**
+ * The smaller of this thread's time and the wall clock, which is the second look
+ * at a read on a clock that bills in ticks (SIG-1140). Time spent waiting for a
+ * CPU is in the second and not in the first, and a reading of the first can be a
+ * tick stale and so can come out under the real cost by one step, which the wall
+ * clock cannot go under: the smaller of the two is the nearer to what the read
+ * cost, and neither is ever far above it.
+ */
+const ticks: Clock = () => {
+  const at = cpu();
+  const start = performance.now();
+  return () => Math.min(performance.now() - start, cpu() - at);
+};
+
+/** What a run of samples came to: the best of each side, and how often the small side was read. */
+interface Bests {
+  bestLarge: number;
+  bestSmall: number;
+  reads: number;
+}
+
+/**
  * How much more `large` costs `read` than `small` does, where `large` is `factor`
  * times the size: linear is `factor` and quadratic its square. `label` names the
  * shape if the clock reads nothing, which is said aloud because a ratio of zero
@@ -206,6 +259,10 @@ function ratioOf(bestSmall: number, bestLarge: number, reads: number, label: str
  * ratio is not under it the sides go on being read, up to {@link EXTRA_MS} past
  * the seven runs, because a ratio over it may be a stall and only more samples can
  * say (SIG-681). Without one, seven runs are all there are.
+ *
+ * Where the CPU clock bills in ticks, the wall clock is read for seven runs and
+ * no more, and a ratio over `limit` is looked at again on the CPU clock over
+ * {@link TICKED_SPAN} (SIG-1140), whose answer is the one returned.
  *
  * What is read is whatever the two sides are -- a text, a count, a prepared
  * fixture -- and the function only hands it back.
@@ -219,116 +276,75 @@ export function growthOf<Input = string>(
   span: number = SPAN,
   limit: number = Infinity
 ): number {
-  const time = (input: Input, reads: number): number => {
-    const cpuStart = cpu();
-    const start = now();
-    for (let at = 0; at < reads; at++) {
-      read(input);
-    }
-    const spent = now() - start;
-    diagLastCpu = cpu() - cpuStart;
-    return spent;
-  };
-  // The first read is the code's cold one, and a count sized by it is a count for
-  // a cost the later reads do not have (SIG-727), so it is made and not timed.
-  read(small);
-  let smallReads = 1;
-  while (time(small, smallReads) < span && smallReads < MOST_READS) {
-    smallReads *= 2;
-  }
-  let largeReads = largeReadsFor(smallReads, factor);
-  let bestSmall = Infinity;
-  let bestLarge = Infinity;
-  // the budget is counted from the first run, so that a read whose seven runs
-  // already took longer than it has no extra ones; a count sized again within the
-  // seven starts it over, one sized again after them does not (SIG-727)
-  let until = performance.now() + EXTRA_MS;
-  const diagSmall: number[] = [];
-  const diagLarge: number[] = [];
-  const diagSmallCpu: number[] = [];
-  const diagLargeCpu: number[] = [];
-  for (let run = 1; ; run++) {
-    const elapsed = time(small, smallReads);
-    const smallCpu = diagLastCpu;
-    if (regrow(elapsed, smallReads, span)) {
+  const look = (clock: Clock, wide: number, extra: number): Bests => {
+    const diagSamples: string[] = []; // DIAG
+    const time = (input: Input, reads: number): number => {
+      const stop = clock();
+      const c0 = cpu(); // DIAG
+      for (let at = 0; at < reads; at++) {
+        read(input);
+      }
+      const ms = stop(); // DIAG
+      diagSamples.push(
+        `${input === small ? 's' : 'L'}${reads}:${ms.toFixed(2)}/${(cpu() - c0).toFixed(2)}`
+      ); // DIAG
+      return ms;
+    };
+    // The first read is the code's cold one, and a count sized by it is a count for
+    // a cost the later reads do not have (SIG-727), so it is made and not timed.
+    read(small);
+    let smallReads = 1;
+    while (time(small, smallReads) < wide && smallReads < MOST_READS) {
       smallReads *= 2;
-      while (time(small, smallReads) < span && smallReads < MOST_READS) {
+    }
+    let largeReads = largeReadsFor(smallReads, factor);
+    let bestSmall = Infinity;
+    let bestLarge = Infinity;
+    // the budget is counted from the first run, so that a read whose seven runs
+    // already took longer than it has no extra ones; a count sized again within the
+    // seven starts it over, one sized again after them does not (SIG-727)
+    let until = performance.now() + extra;
+    for (let run = 1; ; run++) {
+      const elapsed = time(small, smallReads);
+      if (regrow(elapsed, smallReads, wide)) {
         smallReads *= 2;
+        while (time(small, smallReads) < wide && smallReads < MOST_READS) {
+          smallReads *= 2;
+        }
+        if (run < RUNS) {
+          until = performance.now() + extra;
+        }
+        largeReads = largeReadsFor(smallReads, factor);
+        bestSmall = Infinity;
+        bestLarge = Infinity;
+        run = 0;
+        continue;
       }
-      if (run < RUNS) {
-        until = performance.now() + EXTRA_MS;
-      }
-      largeReads = largeReadsFor(smallReads, factor);
-      bestSmall = Infinity;
-      bestLarge = Infinity;
-      run = 0;
-      diagSmall.length = 0;
-      diagLarge.length = 0;
-      diagSmallCpu.length = 0;
-      diagLargeCpu.length = 0;
-      continue;
-    }
-    const largeElapsed = time(large, largeReads);
-    diagSmall.push(elapsed / smallReads);
-    diagLarge.push(largeElapsed / largeReads);
-    diagSmallCpu.push(smallCpu / smallReads);
-    diagLargeCpu.push(diagLastCpu / largeReads);
-    bestSmall = Math.min(bestSmall, elapsed / smallReads);
-    bestLarge = Math.min(bestLarge, largeElapsed / largeReads);
-    if (run >= RUNS) {
-      if (settled(bestSmall, bestLarge, limit)) {
-        break;
-      }
-      if (performance.now() >= until) {
-        break;
+      bestSmall = Math.min(bestSmall, elapsed / smallReads);
+      bestLarge = Math.min(bestLarge, time(large, largeReads) / largeReads);
+      if (run >= RUNS && (settled(bestSmall, bestLarge, limit) || performance.now() >= until)) {
+        if (limit !== Infinity) {
+          // DIAG
+          diagLog(
+            `look clock=${clock === plain ? 'plain' : 'ticks'} label=${JSON.stringify(label)} ratio=${(bestLarge / bestSmall).toFixed(2)} limit=${limit} smallReads=${smallReads} largeReads=${largeReads} runs=${run} load=${os.loadavg()[0]!.toFixed(1)} thread=${worker.threadId} samples(ms/cpu)=${diagSamples.slice(-30).join(' ')}`
+          ); // DIAG
+        } // DIAG
+        return { bestLarge, bestSmall, reads: smallReads };
       }
     }
-  }
-  const ratio = ratioOf(bestSmall, bestLarge, smallReads, label);
-  if (limit !== Infinity) {
-    const f = (a: number[]): string => a.map((n) => n.toFixed(4)).join(',');
-    diagLog(
-      `${ratio >= limit ? 'FAIL' : 'ok'} label=${JSON.stringify(label)} clock=${diagClock} ratio=${ratio.toFixed(2)} limit=${limit} smallReads=${smallReads} largeReads=${largeReads} runs=${diagSmall.length} load=${os.loadavg()[0]!.toFixed(1)} thread=${worker.threadId} small=[${f(diagSmall)}] large=[${f(diagLarge)}] smallCpu=[${f(diagSmallCpu)}] largeCpu=[${f(diagLargeCpu)}]`
-    );
-  }
-  if (limit !== Infinity && (ratio >= limit * 0.6 || process.env.DIAG_GC)) {
-    void diagGc(label, read as (input: unknown) => unknown, small, large, smallReads);
-  }
-  return ratio;
-}
-
-async function diagGc(
-  label: string,
-  read: (input: unknown) => unknown,
-  small: unknown,
-  large: unknown,
-  smallReads: number
-): Promise<void> {
-  const probe = async (name: string, input: unknown, reads: number): Promise<void> => {
-    const entries: { duration: number; detail?: { kind?: number } }[] = [];
-    const observer = new PerformanceObserver((list) => {
-      entries.push(...(list.getEntries() as unknown as typeof entries));
-    });
-    observer.observe({ entryTypes: ['gc'] });
-    const cpu0 = cpu();
-    const t0 = performance.now();
-    for (let at = 0; at < reads; at++) {
-      read(input);
-    }
-    const wall = performance.now() - t0;
-    const cpuSpent = cpu() - cpu0;
-    await new Promise((resolve) => setImmediate(resolve));
-    await new Promise((resolve) => setImmediate(resolve));
-    observer.disconnect();
-    const total = entries.reduce((sum, entry) => sum + entry.duration, 0);
-    diagLog(
-      `GCPROBE label=${JSON.stringify(label)} side=${name} reads=${reads} wall=${wall.toFixed(2)} cpu=${cpuSpent.toFixed(2)} gcs=${entries.length} gcMs=${total.toFixed(2)} kinds=${entries.map((e) => e.detail?.kind).join(',')} heapUsedMB=${(process.memoryUsage().heapUsed / 1e6).toFixed(0)}`
-    );
   };
-  for (let round = 0; round < 3; round++) {
-    await probe('small', small, Math.max(smallReads, 8));
-    await probe('large', large, 1);
+  let found = look(plain, span, ticked ? 0 : EXTRA_MS);
+  if (ticked && !settled(found.bestSmall, found.bestLarge, limit)) {
+    diagLog(
+      `escalate label=${JSON.stringify(label)} first=${(found.bestLarge / found.bestSmall).toFixed(2)}`
+    ); // DIAG
+    found = look(ticks, Math.max(span, TICKED_SPAN), EXTRA_MS);
   }
+  if (limit !== Infinity)
+    diagLog(
+      `result label=${JSON.stringify(label)} ratio=${(found.bestLarge / found.bestSmall).toFixed(2)} limit=${limit} ${found.bestLarge / found.bestSmall >= limit ? 'FAIL' : 'ok'}`
+    ); // DIAG
+  return ratioOf(found.bestSmall, found.bestLarge, found.reads, label);
 }
 
 /**
@@ -356,52 +372,52 @@ export async function growthOfAsync<Input = string>(
   span: number = SPAN,
   limit: number = Infinity
 ): Promise<number> {
-  const time = async (input: Input, reads: number): Promise<number> => {
-    const start = now();
-    for (let at = 0; at < reads; at++) {
-      await read(input);
-    }
-    return now() - start;
-  };
-  // made and not timed, for the reason {@link growthOf} gives (SIG-727)
-  await read(small);
-  let smallReads = 1;
-  while ((await time(small, smallReads)) < span && smallReads < MOST_READS) {
-    smallReads *= 2;
-  }
-  let largeReads = largeReadsFor(smallReads, factor);
-  let bestSmall = Infinity;
-  let bestLarge = Infinity;
-  // the budget is counted from the first run, so that a read whose seven runs
-  // already took longer than it has no extra ones; a count sized again within the
-  // seven starts it over, one sized again after them does not (SIG-727)
-  let until = performance.now() + EXTRA_MS;
-  for (let run = 1; ; run++) {
-    const elapsed = await time(small, smallReads);
-    if (regrow(elapsed, smallReads, span)) {
+  const look = async (clock: Clock, wide: number, extra: number): Promise<Bests> => {
+    const time = async (input: Input, reads: number): Promise<number> => {
+      const stop = clock();
+      for (let at = 0; at < reads; at++) {
+        await read(input);
+      }
+      return stop();
+    };
+    // made and not timed, for the reason {@link growthOf} gives (SIG-727)
+    await read(small);
+    let smallReads = 1;
+    while ((await time(small, smallReads)) < wide && smallReads < MOST_READS) {
       smallReads *= 2;
-      while ((await time(small, smallReads)) < span && smallReads < MOST_READS) {
+    }
+    let largeReads = largeReadsFor(smallReads, factor);
+    let bestSmall = Infinity;
+    let bestLarge = Infinity;
+    // counted from the first run, and started over by a count sized again within
+    // the seven, for the reasons {@link growthOf} gives
+    let until = performance.now() + extra;
+    for (let run = 1; ; run++) {
+      const elapsed = await time(small, smallReads);
+      if (regrow(elapsed, smallReads, wide)) {
         smallReads *= 2;
+        while ((await time(small, smallReads)) < wide && smallReads < MOST_READS) {
+          smallReads *= 2;
+        }
+        if (run < RUNS) {
+          until = performance.now() + extra;
+        }
+        largeReads = largeReadsFor(smallReads, factor);
+        bestSmall = Infinity;
+        bestLarge = Infinity;
+        run = 0;
+        continue;
       }
-      if (run < RUNS) {
-        until = performance.now() + EXTRA_MS;
-      }
-      largeReads = largeReadsFor(smallReads, factor);
-      bestSmall = Infinity;
-      bestLarge = Infinity;
-      run = 0;
-      continue;
-    }
-    bestSmall = Math.min(bestSmall, elapsed / smallReads);
-    bestLarge = Math.min(bestLarge, (await time(large, largeReads)) / largeReads);
-    if (run >= RUNS) {
-      if (settled(bestSmall, bestLarge, limit)) {
-        break;
-      }
-      if (performance.now() >= until) {
-        break;
+      bestSmall = Math.min(bestSmall, elapsed / smallReads);
+      bestLarge = Math.min(bestLarge, (await time(large, largeReads)) / largeReads);
+      if (run >= RUNS && (settled(bestSmall, bestLarge, limit) || performance.now() >= until)) {
+        return { bestLarge, bestSmall, reads: smallReads };
       }
     }
+  };
+  let found = await look(plain, span, ticked ? 0 : EXTRA_MS);
+  if (ticked && !settled(found.bestSmall, found.bestLarge, limit)) {
+    found = await look(ticks, Math.max(span, TICKED_SPAN), EXTRA_MS);
   }
-  return ratioOf(bestSmall, bestLarge, smallReads, label);
+  return ratioOf(found.bestSmall, found.bestLarge, found.reads, label);
 }
