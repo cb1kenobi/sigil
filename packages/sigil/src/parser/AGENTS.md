@@ -4197,6 +4197,58 @@ written into the name), and each completion rule dropped (the walk, the spec).
   only reachable with explicit type arguments or an annotation, since an inferred `A`
   comes from the list itself, and the runtime reads the list, not `A`.
 
+  **On TypeScript 5.0 a `command()` with `args` inferred `string[]`, and the floor
+  stays 5.0 (SIG-1155).** `@ttylabs/cli` accepts `>=5.0.0`, and on 5.0.4
+  `command({ args: ['<entry>'], run({ argv }) { argv.entry } })` made `A` `string[]`
+  and `argv.entry` `unknown`, where 5.1.6, 5.2.2, 5.3.3, 5.9.3 and 7.0.2 infer
+  `readonly ['<entry>']`. It predates SIG-1151: SIG-1151's second review saw it on
+  the declarations of SIG-1136, and the cause was in neither change. **The cause is
+  `Command.args`, which is a conditional on `A`** (`0 extends 1 & A ? wide : A | wide`,
+  SIG-1136's `any` check), **and 5.0 reads a `const` type parameter through a union and
+  not through a conditional**: the array literal's contextual type is the conditional, 5.0
+  does not see `A` in it, the literal is not read as `const`, and `A` is its widened
+  type. The suspect in the ticket, a mutable-array constraint, is not it: the constraint is
+  already `readonly`. Bisected on 5.0.4 with a reduced `interface C<A> { args?: ... }` and a
+  `const A` function: `A`, `A | wide` and an intersection with `{ args?: A }` (which is worse,
+  `string[]` on 5.1 as well) against the conditional, alone, with and without `Uninferred`
+  on the return. Only the conditional loses it, and an `options`-only
+  command already inferred correctly on 5.0.
+
+  The fix is that `command()`'s **parameter** no longer goes through the conditional.
+  `Command`'s body is now `CommandDeclaration<O, A, Args>`, which takes the type of `args`
+  as a third parameter; `Command<O, A>` extends it with the conditional, so every
+  `Command<O, A>` is the type it was, hovers, annotates and prints exactly as before, and
+  `command()` takes `CommandDeclaration<O, A, A | wide>`, where `args` is the plain union
+  5.0 sees through. A third type parameter on `Command` itself was tried first and works,
+  and prints `Command<{}, readonly ['<entry>'], readonly (string | Argument)[] | readonly
+  ['<entry>']>` for every command in every app, which is why it is not the fix.
+  `CommandDeclaration` is exported only because a declaration file names it, and is not
+  for an app to write.
+
+  **Measured, before and after, on 5.0.4, 5.1.6, 5.2.2, 5.3.3 and 5.9.3** (7.0.2 is the
+  repository's own, and every assertion in `infer.test.ts` and `transform-types.test.ts`
+  runs on it): a probe of twenty-odd `command()` calls -- args alone, with options, with
+  object entries, `as const` and a `const` list, an unannotated `transform` in an entry,
+  and the same under `Schema.commands` and assigned to `AnyCommand` -- with the type of
+  every `argv` member read back as a diagnostic, and the `.d.ts` each version emits for it.
+  After the change **5.1, 5.2, 5.3 and 5.9 are byte-for-byte what they were**, apart from
+  the path of the import; 5.0 now reads the same as 5.1 (the tuple, `string`, `string[] |
+  undefined`, `number`), which is the whole of what changed on 5.0. What 5.0 to 5.2 still
+  differ from 5.3 on is the `options` map, and is not this: an option's `choices` is
+  `string` rather than the literal union and the declaration is not `readonly` before 5.3,
+  which was so before and after, and is recorded rather than fixed. **Raising the floor was
+  not needed, and `NoInfer` is still 5.4**: the floor would have to reach 5.4 to
+  replace `Uninferred`, a separate decision and not one this made.
+
+  **Not pinned by the suite, and why.** Nothing here runs a second TypeScript and the
+  suite does not install one from the network, so the 5.0 inference itself is a measurement
+  recorded above and not a test. What `infer.test.ts` pins is the thing that differs, which
+  any one TypeScript can see: `command()`'s parameter has `args` as `A | wide`, asserted
+  through an instantiation expression over a generic `A`, where the conditional stays
+  deferred and is not the union. Sabotaged by writing the parameter `Command<O, A>` again:
+  `pnpm check` fails on that assertion (and on nothing else), while the tuple assertion
+  beside it still passes, which is what says it needs the first.
+
 - **`Schema.hooks` is the root command's hooks, and declares the ones the
   root fires (SIG-1118).** The schema is initialized into the root command, so
   `initCommand()` fires its `init` as it is built and `resolveHelp()` asks it for
