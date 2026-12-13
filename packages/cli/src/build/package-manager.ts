@@ -21,7 +21,11 @@
  * The walk **stops at a boundary, inclusive**: the nearest directory that holds a `.git` (a
  * directory, or the file a worktree or a submodule has), a `pnpm-workspace.yaml`, or a
  * `package.json` with `workspaces` -- a repository's top, or a workspace's root, which is
- * where the lockfile of everything under it is. It never goes above the user's home directory, and
+ * where the lockfile of everything under it is. A `.git` with a workspace root above it is
+ * **not** a boundary, because a submodule or a clone checked into a workspace is a member of it
+ * and its lockfile is at that root: the walk goes on to the workspace root and stops there. It
+ * does not read the workspace's member globs to ask whether the repository is one of them, so a
+ * clone the workspace does not list is still read as a member. It never goes above the user's home directory, and
  * reads that directory only when the app is in it, where it ends the walk too. That is not how node resolves the
  * runtime, which goes to the file system root and is another walk (`ancestorsOf()`): a
  * lockfile or `.pnp.cjs` in a home directory is a stray one, and it named the manager of every
@@ -131,10 +135,12 @@ function locked(directory: string): Installer | undefined {
   );
 }
 
-/** Whether a directory is where the walk stops: a repository's top or a workspace's root. */
-function isBoundary(directory: string, manifest: Record<string, unknown> | undefined): boolean {
+/** Whether a directory is a workspace's root, which is where the lockfile of every member is. */
+function isWorkspaceRoot(
+  directory: string,
+  manifest: Record<string, unknown> | undefined
+): boolean {
   return (
-    existsSync(join(directory, '.git')) ||
     isFile(join(directory, 'pnpm-workspace.yaml')) ||
     (manifest?.workspaces !== undefined && manifest.workspaces !== null)
   );
@@ -157,7 +163,8 @@ function same(a: string, b: string): boolean {
 /**
  * The directories an app's package manager is read from: the app's own, then each one above it
  * up to a boundary (inclusive) or short of the home directory, whichever is nearer -- except that
- * an app in the home directory reads it and stops there.
+ * an app in the home directory reads it and stops there. A workspace root is a boundary, and so
+ * is a `.git` with no workspace root above it short of the home directory.
  *
  * @param app - The app.
  * @returns Each directory with its manifest, which the boundary check had to read anyway.
@@ -166,19 +173,24 @@ function* managedDirectories(
   app: DiscoveredApp
 ): Generator<{ dir: string; manifest: Record<string, unknown> | undefined }> {
   const home = homeDirectory();
-  let first = true;
-  for (const dir of ancestorsOf(app)) {
-    const isHome = home !== undefined && same(dir, home);
-    if (isHome && !first) {
-      return;
-    }
-    first = false;
+  const dirs = [...ancestorsOf(app)];
+  // the home directory, by its index, which only the app's own directory may be and be read
+  const end = home === undefined ? -1 : dirs.findIndex((dir) => same(dir, home));
+  const within = end === -1 ? dirs : dirs.slice(0, Math.max(end, 1));
 
+  for (const [index, dir] of within.entries()) {
     const manifest = manifestOf(dir);
     yield { dir, manifest };
 
-    // an app in the home directory reads it, and what is above it is not the app's either
-    if (isHome || isBoundary(dir, manifest)) {
+    if (isWorkspaceRoot(dir, manifest)) {
+      return;
+    }
+    // a repository is the boundary unless it is a member of a workspace above it: a submodule,
+    // or a clone checked into one
+    if (
+      existsSync(join(dir, '.git')) &&
+      !within.slice(index + 1).some((above) => isWorkspaceRoot(above, manifestOf(above)))
+    ) {
       return;
     }
   }

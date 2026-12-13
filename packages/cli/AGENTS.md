@@ -4621,7 +4621,14 @@ other is refused with numbers.
     (an array, or Yarn classic's object), **inclusive**: that directory is read, nothing above
     it is. A member package therefore still finds the lockfile of its workspace root, which is
     the reason for walking at all, and an app in a repository never reads past the
-    repository. The Plug'n'Play file is looked for over the same directories.
+    repository. The Plug'n'Play file is looked for over the same directories. **A `.git` with a
+    workspace root above it, short of the home directory, is not a boundary**: a submodule or a
+    clone checked into a workspace is a member, and stopping at its `.git` cut it off from the
+    root lockfile and told it `npm install` inside a pnpm workspace -- the regression SIG-1120
+    fixed, back again from review. The walk goes on to the workspace root and stops there. It
+    does not read the workspace's member globs, so a clone the workspace does not list is read
+    as a member too; and the look for a workspace stops short of the home directory for the
+    reason the walk does, so a stray `pnpm-workspace.yaml` there does not reopen the walk.
   - **It never goes above the user's home directory, and never reads it** unless the app is in
     it -- and then it reads that directory and stops, so `/Users/package-lock.json` is not an
     app in `~`'s either. A home directory that is a dotfiles repository or a workspace is read by neither rule,

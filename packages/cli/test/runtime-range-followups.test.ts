@@ -317,6 +317,45 @@ describe('where the walk for the package manager stops (SIG-1150)', () => {
     expect(packageManagerOf(appIn(join(repo, 'app'), '2.0.0'))).toBe('npm');
   });
 
+  it('should walk past a submodule to the workspace it is a member of', () => {
+    const above = outer({ 'yarn.lock': '' });
+    const workspace = bounded(join(above, 'ws'));
+    writeFileSync(join(workspace, 'pnpm-workspace.yaml'), 'packages:\n  - packages/*\n');
+    writeFileSync(join(workspace, 'pnpm-lock.yaml'), '');
+    const member = bounded(join(workspace, 'packages', 'app'), 'file');
+    // the lockfile is at the root, and the yarn.lock above the root is still not read
+    expect(packageManagerOf(appIn(member, '2.0.0'))).toBe('pnpm');
+    expect(packageManagerOf(appIn(join(member, 'cli'), '2.0.0'))).toBe('pnpm');
+  });
+
+  it.each([
+    ['an array', ['vendor/*']],
+    ['a Yarn classic object', { packages: ['vendor/*'] }],
+  ])('should walk past a clone to a package.json with workspaces as %s', (_, workspaces) => {
+    const above = outer({ 'pnpm-lock.yaml': '' });
+    const workspace = join(above, 'ws');
+    mkdirSync(workspace);
+    writeFileSync(join(workspace, 'package.json'), JSON.stringify({ workspaces }));
+    writeFileSync(join(workspace, 'yarn.lock'), '');
+    const clone = bounded(join(workspace, 'vendor', 'app'));
+    expect(packageManagerOf(appIn(clone, '2.0.0'))).toBe('yarn');
+  });
+
+  it('should still stop at a repository whose only workspace is the home directory or above it', () => {
+    const above = outer({ 'pnpm-workspace.yaml': 'packages:\n  - "**"\n', 'pnpm-lock.yaml': '' });
+    const home = join(above, 'home');
+    mkdirSync(home);
+    writeFileSync(join(home, 'package.json'), JSON.stringify({ workspaces: ['**'] }));
+    writeFileSync(join(home, 'yarn.lock'), '');
+    homes.override = home;
+    // a stray lockfile between the repository and the home directory, which a walk that went
+    // on past the repository would read
+    mkdirSync(join(home, 'projects'));
+    writeFileSync(join(home, 'projects', 'yarn.lock'), '');
+    const repo = bounded(join(home, 'projects', 'repo'), 'file');
+    expect(packageManagerOf(appIn(join(repo, 'app'), '2.0.0'))).toBe('npm');
+  });
+
   it('should stop at a pnpm workspace root with no repository around it', () => {
     const above = outer({ 'yarn.lock': '' });
     const workspace = join(above, 'ws');
