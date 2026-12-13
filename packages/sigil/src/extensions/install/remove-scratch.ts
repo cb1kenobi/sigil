@@ -21,8 +21,10 @@ import { rmSync } from 'node:fs';
  * hour on, and for a runtime download's `.partial-*` the sweep that runs before the next download.
  * Failing an operation that worked over a directory that is cleaned up anyway would only move the
  * failure from the refusal to the success. A caller whose directory has **no** sweep and is not
- * the operating system's to clean (SIG-1125) must not use this; there is none in the tree, which
- * is the thing to check before adding one.
+ * the operating system's to clean (SIG-1125) must not use this unless something else makes what is
+ * left harmless. There is one (SIG-1129): `distrust()` in `@ttylabs/cli` removes a cached runtime
+ * that failed its check, and an entry it could not remove is never used, because every use asks
+ * `distrust()` first and a download renames over it.
  *
  * @param scratch - The directory, which is everything under it as well.
  */
