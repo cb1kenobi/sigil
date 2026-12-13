@@ -29,6 +29,7 @@ const DAY = 24 * 60 * 60 * 1000;
 const VERSION = '9.9.9';
 const EXE = process.platform === 'win32' ? 'node.exe' : 'node';
 const TARGET = { arch: 'x64', platform: 'linux' } as const;
+const BUN = process.platform === 'win32' ? 'bun.exe' : 'bun';
 const MARKER = '.sigil-used';
 
 vi.mock('@ttylabs/sigil/paths', async (importOriginal) => ({
@@ -36,7 +37,7 @@ vi.mock('@ttylabs/sigil/paths', async (importOriginal) => ({
   cache: (...paths: string[]) => join(box, 'cache', ...paths),
 }));
 
-const { resolve } = await import('../src/build/runtimes.ts');
+const { bunTargetRuntime, resolve } = await import('../src/build/runtimes.ts');
 
 const runtimes = (...more: string[]): string => join(box, 'cache', 'sigil/runtimes', ...more);
 
@@ -55,9 +56,9 @@ function entry(under: string, version: string, used: number): string {
 }
 
 /** Serves a Node archive for `VERSION`, and Bun's npm document and package, for any download. */
-function origin(): void {
+function origin(bunName = BUN): void {
   const node = tgz([{ data: 'REAL', path: `./node-v9.9.9-x/bin/${EXE}` }]);
-  const bun = tgz([{ data: 'REAL', path: './package/bin/bun' }]);
+  const bun = tgz([{ data: 'REAL', path: `./package/bin/${bunName}` }]);
   const nodeDigest = createHash('sha256').update(node).digest('hex');
   const integrity = createHash('sha512').update(bun).digest('base64');
 
@@ -105,6 +106,20 @@ describe('a download sweeps the other host runtime too (SIG-1181)', () => {
     expect(existsSync(recent)).toBe(true);
   });
 
+  it('should sweep both when a Bun runtime for another target is downloaded', COLD, async () => {
+    const node = entry(runtimes('node'), '9.9.1', 90);
+    const bun = entry(runtimes('bun'), '9.9.1', 90);
+    const recent = entry(runtimes('bun'), '9.9.2', 5);
+    origin('bun');
+
+    const path = await bunTargetRuntime(VERSION, TARGET);
+
+    expect(existsSync(path)).toBe(true);
+    expect(existsSync(node)).toBe(false);
+    expect(existsSync(bun)).toBe(false);
+    expect(existsSync(recent)).toBe(true);
+  });
+
   it('should remove an unused bun entry when a node runtime is downloaded', COLD, async () => {
     const old = entry(runtimes('bun'), '9.9.1', 90);
     const recent = entry(runtimes('bun'), '9.9.2', 5);
@@ -147,7 +162,7 @@ describe('a download sweeps the other host runtime too (SIG-1181)', () => {
   it('should not sweep the other directory when nothing is downloaded', COLD, async () => {
     const old = entry(runtimes('node'), '9.9.1', 90);
     const at = entry(runtimes('bun'), '9.9.2', 1);
-    const exe = join(at, process.platform === 'win32' ? 'bun.exe' : 'bun');
+    const exe = join(at, BUN);
     writeExecutable(exe, 'REAL');
     writeFileSync(
       join(at, 'sigil-verified.json'),

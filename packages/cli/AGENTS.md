@@ -7365,8 +7365,15 @@ about what a valid app is would be the worse half of the feature.
   directory belongs is not followed (`lstatSync()`), for the reason `sweepTargets()` gives. It is a
   second function beside `sweepTargets()` rather than a widening of it, because the two walk
   different things -- two fixed names and a directory of triples -- and a sibling edit to either
-  (SIG-1182, SIG-1183) then stays in its own function. It adds nothing to the SIG-1158 window: one
-  more `readdir` and a few `stat`s on a download. A build that finds its runtime cached still
+  (SIG-1182, SIG-1183) then stays in its own function. It costs one more `readdir` and a few `stat`s on a download, and it widens the SIG-1158 window again
+  in the same way: a sweep reading an entry in `node/` or `bun/` stale and removing it just after
+  another build marked it could be opened only by a download into that directory, and now any
+  download can open it -- the same microseconds, costing the other build a rerun. One case is new and
+  is recorded rather than guarded: `package` resolves its bundler from `bun/` and then downloads a
+  cross target's runtime, which now sweeps `bun/`; the bundler was marked a moment before, so it is
+  fresh, unless the mark could not be written (a cache shared between users, SIG-1134) and the entry
+  is already stale, when the build removes the bundler it is about to use and fails once -- a rerun
+  fetches it again. A build that finds its runtime cached still
   sweeps nothing. Tested in `runtimes-sweep-hosts.test.ts` both ways, sabotaged by removing the
   call and, for the link, by `statSync()`; the SIG-1134 test "should sweep only the runtime it is
   downloading into" asserted the opposite and was removed from `runtimes-sweep.test.ts`.
