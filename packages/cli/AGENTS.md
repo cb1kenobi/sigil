@@ -7462,11 +7462,30 @@ about what a valid app is would be the worse half of the feature.
   are stand-ins; deleting the `holding()` call in `compileAll()` fails all three), and
   `runtimes-two-process.test.ts` has the same schedule as SIG-1147's "what is left of form 1" with
   A's use going through `holding()`: A's path is gone, A fetches again, and ends verified, three
-  downloads in all. Not covered by a test: a cross-target Bun runtime lost between
-  `resolveEmbeds()` and the compile, and the `bunVersion()` use, which are the same code with a different
-  `again` and need a `bun`. A refetch inside `compileAll()` happens after `clean()` has emptied `--out`,
+  downloads in all. The cross-target Bun runtime and the `bunVersion()` use are
+  `package-bun-lost.test.ts` (SIG-1188, below). A refetch inside `compileAll()` happens after `clean()` has emptied `--out`,
   where the first fetch is before it, so a refetch that fails (offline) fails over an emptied directory;
   before this the same schedule failed with `ENOENT` at the same point.
+
+  **Bun's two uses of `holding()` are tested with a stand-in `bun` (SIG-1188).** The cross-target
+  runtime that is embedded is a second lease beside the `bun` that bundles, and `bunVersion()` is the
+  first use of that `bun`; `package-bun-lost.test.ts` is each, through the command, with the bundle and
+  the compile as stand-ins. Nothing is a real Bun and no case needs one, so none skips when `bun` is
+  not on `PATH`. Both runtimes are **fetched** from a stand-in origin that serves real `.tgz` archives
+  with their npm integrity, and the cache is seeded by the same `resolve()` and `bunTargetRuntime()`
+  the command calls, so each entry carries the record the real code wrote. The cache is a scratch
+  directory (`cache()` mocked), never the user's. The embed cases run everywhere: `bunVersion()` is
+  answered by the plan there, because what they are about is the lease and not the executable. The
+  `bunVersion()` cases are POSIX only, as `runtimes-target.test.ts`'s stand-in is: the `bun` is a shell
+  script that prints `--revision`, and the loss is that script removing its own directory when it is
+  asked, as another build would -- which is what the real loss looks like from inside `bunVersion()`
+  (no version reported, path gone), not a failed spawn. A Windows `bun.exe` cannot be written as
+  text, so those two are not run there. **Not tested: a `bun` that is gone before `resolveEmbeds()`
+  looks at it**, because the command resolves it a statement earlier, with nothing between that a
+  test can act in -- removing the entry first is only a first download, which is `resolve()`'s own. A
+  sabotage of each fails: `holding([exec], ...)` in place of the embed's lease in `compileAll()` fails
+  all three embed cases, and a bare `bunVersion(exec.path)` in place of the one in `resolveEmbeds()`
+  fails both `bunVersion()` cases.
 
   **Not a test: how often it happens unforced**, which is the answer to "reliably". Measured on macOS
   (arm64, node 26.14), 40 runs a row, two builds started a gap apart over an entry holding a stale
