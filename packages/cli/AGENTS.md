@@ -7356,6 +7356,19 @@ about what a valid app is would be the worse half of the feature.
   hashes an archive. A build that finds its runtime cached still sweeps nothing. A link in `bun-targets/` is not followed (`lstatSync()`), since the sweep writes a marker into what it finds and removes it once stale. **What it widens:** the window SIG-1134 records above, a sweep reading an entry stale and removing it just after another build marked it, was one a download _into that triple_ could open, and is now one any download can; it is the same microseconds, costs the other build a rerun, and uses nothing unverified. Tested in
   `runtimes-sweep.test.ts`, sabotaged by removing the call.
 
+  **The sweep follows no link at any level (SIG-1182).** SIG-1158 used `lstatSync()` for what is directly
+  under `bun-targets/`; `sweepUnused()` now does for a version directory and for the marker in it, which
+  were read with `statSync()`. A version directory that is a link, or a marker that is not a regular file,
+  is skipped: not marked, not removed, not read. Measured before the change, on macOS: `utimes` followed a link and
+  put a `.sigil-used` into the directory it pointed at, and a marker that was a dangling link had
+  `markUsed()` create its target through `writeFileSync()`; the thirty-day removal was _not_ a hole,
+  since `rmSync()` removes a link and never what it points at (Windows unmeasured), so the ticket's "target removed" is the
+  one half that did not reproduce -- the link itself was removed, which a skipped link no longer is. A
+  stale `.partial-*` read is `lstatSync()` too, which changes nothing observable (a link is removed as a
+  link either way) and keeps the rule one sentence. Tested in `runtimes-sweep-links.test.ts` with a
+  junction, so Windows makes one without privilege; the dangling file link is skipped on Windows,
+  where a file symlink needs one. Sabotaged by putting `statSync()` back.
+
   **A removal of the directory that fails never replaces the download's own error, and never
   fails a runtime that was verified and cached (SIG-1125).** The `finally` goes through
   `removeScratch()` from `@ttylabs/sigil/extensions/install`, which swallows, and what it leaves is
