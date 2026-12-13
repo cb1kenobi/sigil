@@ -699,7 +699,7 @@ export async function resolve(
   runtime: Runtime,
   version: string,
   target: Target,
-  onFetch?: (version: string, discarded?: string, left?: boolean) => void
+  onFetch?: (version: string, discarded?: string, left?: boolean | 'replaced') => void
 ): Promise<string> {
   const here = local(runtime, target).find((one) => one.version === version);
 
@@ -802,7 +802,7 @@ export function bunVersion(exec: string): string {
 export async function bunTargetRuntime(
   version: string,
   target: Target,
-  onFetch?: (version: string, discarded?: string, left?: boolean) => void
+  onFetch?: (version: string, discarded?: string, left?: boolean | 'replaced') => void
 ): Promise<string> {
   const root = cache(CACHE, TARGETS, bunTriple(target));
 
@@ -1247,8 +1247,12 @@ function isOwn(runtime: Runtime, path: string): boolean {
 
 /** Why a cached runtime failed its check, and whether its entry is still on disk after the removal. */
 interface Distrusted {
-  /** Whether removing the entry failed, which leaves it on disk and **unused**. */
-  readonly left: boolean;
+  /**
+   * Whether removing the entry failed, which leaves it on disk and **unused** -- or `'replaced'`,
+   * when no removal was tried because another build changed the entry while it was being checked
+   * (SIG-1148), which is not the entry that failed.
+   */
+  readonly left: boolean | 'replaced';
   /** What was wrong with it, as a clause for a sentence. */
   readonly why: string;
 }
@@ -1279,6 +1283,14 @@ interface Distrusted {
  * told the same again, and a download renames over the entry, record first, so what is left
  * is checked against the new record and is used only if it is the verified bytes.
  *
+ * **An entry another build changed while it was hashed is left alone (SIG-1148).** The record and
+ * the executable are observed before the hash and again before a removal, and an entry that is
+ * not what was judged -- a record or an executable renamed in, or the whole entry gone -- is
+ * not removed and is not judged again: another build owns it now, so what was read describes
+ * nothing that is there. The answer is still "not usable", with `left` of `'replaced'`, and the
+ * caller downloads, or finds the new one verified by the next check. This narrows the window
+ * to the time between that second observation and the removal; it does not close it.
+ *
  * @param runtime - Which runtime.
  * @param version - The version.
  * @param path - The cached executable.
@@ -1293,6 +1305,7 @@ function distrust(
   target?: Target
 ): Distrusted | undefined {
   let why = 'has no verification record';
+  const before = observe(path);
 
   try {
     let text: string | undefined;
@@ -1335,11 +1348,43 @@ function distrust(
     // says which of them it was as far as it can be known
   }
 
+  if (observe(path) !== before) {
+    return { left: 'replaced', why: 'was changed by another build while it was being checked' };
+  }
+
   const entry = dirname(path);
 
   removeScratch(entry);
 
   return { left: existsSync(entry), why };
+}
+
+/**
+ * What a cache entry's record and executable are right now, as one string to compare with another.
+ *
+ * Their identity and not only their content, because two builds that fetch one version write
+ * byte-identical records and executables: a rename puts a new file there with the same text, which
+ * a comparison of text cannot see and a file's inode, size and modification time can. A file that is
+ * not there is the empty string, so appearing and vanishing are changes too. The use marker is not
+ * observed -- touching it is not another build's work on the entry, and `resolve()` does it first.
+ *
+ * @param path - The cached executable, whose entry holds the record.
+ * @returns The observation.
+ */
+function observe(path: string): string {
+  const at = (file: string): string => {
+    try {
+      const { ino, mtimeMs, size } = statSync(file);
+
+      return `${ino}:${size}:${mtimeMs}`;
+    } catch {
+      return '';
+    }
+  };
+
+  const record = join(dirname(path), RECORD);
+
+  return `${at(record)}|${at(path)}`;
 }
 
 /**
@@ -1363,11 +1408,15 @@ export function fetchNote(
   version: string,
   discarded?: string,
   target?: Target,
-  left?: boolean
+  left?: boolean | 'replaced'
 ): string {
   const what = target
     ? `${runtime} ${version} runtime for ${bunTriple(target)}`
     : `${runtime} ${version}`;
+
+  if (discarded && left === 'replaced') {
+    return `The cached ${what} ${discarded}, so it was not used. Fetching it again...`;
+  }
 
   if (discarded && left) {
     return `The cached ${what} ${discarded} and could not be removed, so it was not used. Fetching it again...`;

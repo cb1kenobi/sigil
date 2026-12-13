@@ -7372,15 +7372,27 @@ about what a valid app is would be the worse half of the feature.
   another build removed its cache entry twice` rather than the rename's own `ENOENT`, which says
   nothing a user can act on, and nothing unverified is used. A scratch directory that is itself gone
   (`sweep()` of a download suspended for an hour) is not that: `found` is not there, and it ends with the `ENOENT` of whichever step met that
-  first -- the rename's, or the mode's, which is set before it -- and caches nothing, as it always did. **The limit:** B reads the record and then hashes the
+  first -- the rename's, or the mode's, which is set before it -- and caches nothing, as it always did. **The limit, in two forms:** (1) B reads the record and then hashes the
   executable before it removes -- tens of milliseconds for a real runtime (47 ms for 115 MB) -- and
   if B read the **previous** record, or none, before A's first rename and A's two renames land inside
-  that hash, B removes a complete verified entry that A has already returned. The same is true of a
-  removal that A's executable rename lands in the middle of: the files are unlinked and then the
-  directory, and a rename between the two gets no `ENOENT` and is removed by the retry of the
-  directory's removal. Either ends in a build that cannot find its runtime. Neither is closed, because
-  closing them means B re-judging after the hash, which narrows the first and does not remove it --
-  and what they cost is a rerun. The executable's mode is set before it is moved, so no other step runs between
+  that hash, B would remove a complete verified entry that A has already returned. **That form is
+  narrowed (SIG-1148):** `distrust()` observes the record's and the executable's identity (inode,
+  size, modification time -- two builds fetching one version write byte-identical files, so their
+  text cannot say) before it reads and again before it removes, and an entry that is not what it
+  judged is **left**, not judged again, and answered as not usable with `left` of `'replaced'`
+  (the note says it was changed by another build, not that it was removed): another build owns it
+  now, so the caller downloads, which costs one archive, or finds it verified by its next check. The
+  observation is two `stat`s, 2.6 microseconds, beside a 25.8 ms hash of 60 MB (measured at load 7.8),
+  so it was worth making. It does not close the form: what is left is the time between the second
+  observation and `rmSync()`'s first unlink, microseconds, and **a record or executable renamed in
+  after it** is that form's remainder. `.sigil-used` is not observed, so `markUsed()`, which runs before
+  the hash, is not taken for another build; and a sweep that removes the entry during the hash is
+  seen as a change -- the hash fails, the files are gone -- and is left to the download that follows.
+  (2) The same is true of a removal that A's executable rename lands in the middle of: the files are
+  unlinked and then the directory, and a rename between the two gets no `ENOENT` and is removed by the
+  retry of the directory's removal. **That one is not narrowed**: it sits inside the removal, after the
+  last point anything can be re-read. Either ends in a build that cannot find its runtime, and what they
+  cost is a rerun. The executable's mode is set before it is moved, so no other step runs between
   the rename and the return. The test drives A and B in one process through the `node:fs` seam: a
   download is synchronous from its last `await` to the return, so a hook on the executable's rename
   is where B starts.
