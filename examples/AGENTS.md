@@ -310,8 +310,9 @@ the `ui` tag run by plain `node`.
   resolves but whose JSX runtime has no types passes `tsc` silently, because
   `tsconfig.base.json` set `noImplicitAny: false` when this was measured, which turned off TS7016 and
   TS7026 (SIG-1121 turned it on, and that was not re-measured against the stub), and the build overrides the import source so it builds too (reviewed
-  with a stub `untyped-jsx` package). Only the tsconfig read below catches that
-  case. So three things guard it, each from a different side: that gate, a cold
+  with a stub `untyped-jsx` package). Only the tsconfig read below caught that
+  case then; with the flag on `tsc` probably reports it too, which has not been measured, and
+  the read stays either way. So three things guard it, each from a different side: that gate, a cold
   vitest cache, and `should name sigil as its JSX import source` in
   `examples.test.ts`, which reads each JSX example's `tsconfig.json` (following a
   relative `extends`) and asks for `jsxImportSource` of `@ttylabs/sigil` and a

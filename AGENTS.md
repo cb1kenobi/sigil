@@ -1548,8 +1548,8 @@ why rather than what: it is the record of what each round found.
   would refuse every app on a different one.
 - **Every package type-checks with `noImplicitAny` on, tests included, because
   the apps it scaffolds do (SIG-1121).** `tsconfig.base.json` carried
-  `"noImplicitAny": false` from the first commit of the old repository this one
-  grew out of (`69d2a3d1`, 2023), with no reason recorded anywhere -- `git log -S`
+  `"noImplicitAny": false` from this repository's first commit (`69d2a3d1`, "Moved
+  files from old repo", 2023), with no reason recorded anywhere -- `git log -S`
   and `-G` find that file, `c5931b77` renaming it, and nothing else. `sigil new`
   writes a `strict` tsconfig, and `strict` implies the flag, so a component
   `sigil add` copies could fail an app's type check while passing ours:
@@ -1570,6 +1570,11 @@ why rather than what: it is the record of what each round found.
   Of the sites the ticket named, `dropdown.ts` was the only one that read the
   narrowed value unannotated; `tabs.ts` and `chart.ts` already annotate or cast
   where they use it.
+  Not fixed here, and found by the test annotation it forced: under `strict`, an unannotated
+  `transform: (v) => ...` inside `command({ options })` is TS7006 although `Transformer` is
+  `(value: any, ...)`, because the option map there has no contextual type; it compiles on
+  a `Schema`-typed top-level `options` and on a `const o: Option`. `transform-types.test.ts`
+  annotates it, which hides that, so it is a follow-up rather than a decision.
   A `.d.mts` in `scripts/` is compiled by the `type-check` of every package whose tests
   import it, so `turbo.json` hashes `scripts/**/*.d.mts` (and `packages/cli` names
   `../sigil/scripts/terminal-probe.d.mts`, which it compiles from outside its package);

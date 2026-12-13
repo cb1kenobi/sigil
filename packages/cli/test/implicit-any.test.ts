@@ -43,4 +43,12 @@ describe('the repository tsconfig', () => {
 
     expect(off).toEqual([]);
   });
+
+  it('should turn strict off in no tsconfig', () => {
+    const off = tracked.filter((file) =>
+      /"strict"\s*:\s*false/.test(readFileSync(join(root, file), 'utf-8'))
+    );
+
+    expect(off).toEqual([]);
+  });
 });

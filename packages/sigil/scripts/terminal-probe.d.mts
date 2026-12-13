@@ -6,7 +6,7 @@
 export interface Probe {
   title: string;
   expect: string;
-  run: (canvas: never) => void;
+  run: (canvas: never, write: never) => unknown;
 }
 
 /** Every probe, in the order the script draws them. */
