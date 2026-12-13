@@ -396,7 +396,7 @@ describe('where the walk for the package manager stops (SIG-1150)', () => {
     expect(refusal(appIn(workspace, undefined))).toContain('pnpm add -w');
   });
 
-  it('should rank the workspace file below a lockfile and a declared manager', () => {
+  it('should rank the workspace file below a lockfile', () => {
     const workspace = outer({ 'pnpm-workspace.yaml': '', 'package-lock.json': '' });
     expect(packageManagerOf(appIn(workspace, '2.0.0'))).toBe('npm');
   });

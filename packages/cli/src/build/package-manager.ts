@@ -122,7 +122,7 @@ function declared(manifest: Record<string, unknown> | undefined): Installer | un
   return typeof field === 'string' ? known(field.split('@')[0]) : undefined;
 }
 
-/** What the lockfiles in a directory say, if there is one. */
+/** What the lockfiles in a directory say, or its `pnpm-workspace.yaml` when there is none. */
 function locked(directory: string): Installer | undefined {
   return (
     LOCKFILES.find(([file]) => isFile(join(directory, file)))?.[1] ??
@@ -156,7 +156,8 @@ function same(a: string, b: string): boolean {
 
 /**
  * The directories an app's package manager is read from: the app's own, then each one above it
- * up to a boundary (inclusive) or short of the home directory, whichever is nearer.
+ * up to a boundary (inclusive) or short of the home directory, whichever is nearer -- except that
+ * an app in the home directory reads it and stops there.
  *
  * @param app - The app.
  * @returns Each directory with its manifest, which the boundary check had to read anyway.
@@ -188,7 +189,7 @@ function* managedDirectories(
  *
  * @param app - The app.
  * @returns The manager the nearest directory with a `devEngines.packageManager`, a
- *   `packageManager` field or a lockfile names, within the walk's boundary, or `undefined` when
+ *   `packageManager` field, a lockfile or a `pnpm-workspace.yaml` names, within the walk's boundary, or `undefined` when
  *   no directory does.
  */
 export function detectedManager(app: DiscoveredApp): Installer | undefined {

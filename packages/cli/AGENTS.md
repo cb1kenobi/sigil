@@ -4565,8 +4565,8 @@ other is refused with numbers.
   beside the `pnpm-lock.yaml`. `packageManagerOf()` in `src/build/package-manager.ts` reads
   directory by directory from the app's real path upward, because a workspace keeps its
   lockfile at the root: the first directory with an answer wins, and within one directory the
-  order is `devEngines.packageManager`, then `packageManager`, then a lockfile; nothing found is
-  `npm`. The walk is bounded (SIG-1150, below). The vocabulary is its own and not the scaffold's `MANAGERS`, which is what `new` _offers_. The ticket asked for the function `sigil new`
+  order is `devEngines.packageManager`, then `packageManager`, then a lockfile, then a
+  `pnpm-workspace.yaml`; nothing found is `npm`. The walk is bounded (SIG-1150, below). The vocabulary is its own and not the scaffold's `MANAGERS`, which is what `new` _offers_. The ticket asked for the function `sigil new`
   detects with, and there is none: `new` asks which managers are **installed** and offers a
   choice, which says nothing about an app that already exists, and `npm_config_user_agent` is
   the manager that invoked the toolchain, which is nothing when it is run directly -- the
