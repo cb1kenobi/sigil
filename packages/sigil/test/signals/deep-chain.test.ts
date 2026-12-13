@@ -67,8 +67,8 @@ function chain(bottomUp: boolean) {
   const links: Computed<number>[] = [];
   let prev: State<number> | Computed<number> = s;
   for (let i = 0; i < DEEP; i++) {
-    const p = prev;
-    const link = new Computed(() => p.get() + 1);
+    const p: State<number> | Computed<number> = prev;
+    const link: Computed<number> = new Computed(() => p.get() + 1);
     links.push(link);
     if (bottomUp) {
       link.get();
@@ -245,8 +245,8 @@ describe('a deep computed chain', () => {
     let prev: State<number> | Computed<number> = s;
     const links: Computed<number>[] = [];
     for (let i = 0; i < DEEP; i++) {
-      const p = prev;
-      const link = new Computed(() => p.get() + 1);
+      const p: State<number> | Computed<number> = prev;
+      const link: Computed<number> = new Computed(() => p.get() + 1);
       link.get();
       links.push(link);
       prev = link;

@@ -14,7 +14,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
  *
  * `registry.test.ts` holds an entry to what this package ships, and the package's
  * own `tsc` holds the source it is generated from to the repository's tsconfig --
- * where `noImplicitAny` is off, which is exactly what let `menubar.ts` ship a
+ * where `noImplicitAny` was off until SIG-1121, which is exactly what let `menubar.ts` ship a
  * parameter with no type: `Array.isArray()` narrows a `readonly` array to
  * `any[]`, nothing in the source said so, and the ejected copy failed TS7006 under
  * the `strict` that `sigil new` writes. Neither check could see it, because the

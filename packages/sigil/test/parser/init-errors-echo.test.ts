@@ -4,7 +4,7 @@ import { initOption } from '../../src/parser/option/init-option.js';
 import { OptionRegistry } from '../../src/parser/option/option-registry.js';
 import { parse } from '../../src/parser/parse.js';
 import { runCommand } from '../../src/testing/command.js';
-import type { Schema } from '../../src/types.js';
+import type { CommandHookData, Schema } from '../../src/types.js';
 import { splitDiagnostic } from '../../src/util/diagnostic.js';
 import { tempDir } from '../temp.js';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -405,7 +405,7 @@ describe('a name `\\s` lets through and a name nothing validates', () => {
     it(`should escape ${kind} in the label of a required option declared by name alone`, async () => {
       const schema: Schema = {
         hooks: {
-          init: async ({ options }) => {
+          init: async ({ options }: CommandHookData) => {
             await options.add({ hint: 'v', name: `x${raw}`, required: true });
           },
         },

@@ -1,6 +1,9 @@
+import { commandCatalog, slotsFor } from '../../src/components/catalog.js';
+import { confirm, select } from '../../src/components/prompt.js';
 import { CommandRegistry } from '../../src/parser/command/command-registry.js';
 import { initCommand } from '../../src/parser/command/init-command.js';
 import { OptionRegistry } from '../../src/parser/option/option-registry.js';
+import { parse } from '../../src/parser/parse.js';
 import { getQuiet, quietGeneration, resolveOutput, setQuiet } from '../../src/style/output.js';
 import { Internal } from '../../src/types.js';
 import { foreignInternal } from '../../src/util/foreign-internal.js';
@@ -13,13 +16,20 @@ afterEach(() => {
 /** A second copy of the modules, which is what an extension built against its own package is. */
 async function otherCopy() {
   vi.resetModules();
-  const [init, option, output, types] = await Promise.all([
+  const [init, option, parser, output, types] = await Promise.all([
     import('../../src/parser/command/init-command.js'),
     import('../../src/parser/option/init-option.js'),
+    import('../../src/parser/parse.js'),
     import('../../src/style/output.js'),
     import('../../src/types.js'),
   ]);
-  return { initCommand: init.initCommand, initOption: option.initOption, output, types };
+  return {
+    initCommand: init.initCommand,
+    initOption: option.initOption,
+    output,
+    parse: parser.parse,
+    types,
+  };
 }
 
 describe('two copies of the runtime', () => {
@@ -130,6 +140,83 @@ describe('two copies of the runtime', () => {
       // `Internal` is described, and that is all two copies of a symbol share
       expect(other.types.Internal.description).toBe(Internal.description);
       expect(other.types.Internal).not.toBe(Internal);
+    });
+  });
+
+  describe('a parse built by the other copy', () => {
+    /** What the other copy's `parse()` hands a command, which is what a mounted extension's `run()` is given. */
+    async function foreignState() {
+      const other = await otherCopy();
+      return await other.parse({
+        argv: ['deploy'],
+        env: {},
+        schema: { commands: { deploy: { options: { '--region [name]': {} }, run() {} } } },
+      });
+    }
+
+    /** A parse of this copy's own, which is the ordinary case. */
+    async function ownState() {
+      return await parse({
+        argv: ['deploy'],
+        env: {},
+        schema: { commands: { deploy: { options: { '--region [name]': {} }, run() {} } } },
+      });
+    }
+
+    it('should be refused by a prompt that reads it, with the code, and not a TypeError about an undefined', async () => {
+      const state = await foreignState();
+      // really another copy's: this copy's key is not on it
+      expect(state.contexts[0]![Internal]).toBeUndefined();
+      expect(foreignInternal(state.contexts[0])).toBe(true);
+
+      for (const ask of [
+        () => select({ choices: ['us', 'eu'], message: 'Region?', option: '--region', state }),
+        () => confirm({ message: 'Sure?', option: '--region', state }),
+      ]) {
+        const err = await ask().then(
+          () => undefined,
+          (thrown: unknown) => thrown
+        );
+
+        expect(err).toBeInstanceOf(TypeError);
+        expect((err as { code?: string }).code).toBe('SIGIL_FOREIGN_INTERNAL');
+        expect((err as Error).message).toMatch(
+          /This prompt was handed a parse that another copy of sigil built/u
+        );
+        expect((err as Error).message).toMatch(/can only read one its own runtime built/u);
+        expect((err as Error).message).toMatch(/two copies of @ttylabs\/sigil/u);
+        expect((err as Error).message).not.toMatch(/reading 'options'/u);
+      }
+    });
+
+    it('should leave a prompt that names no option alone, since it reads nothing of the parse', async () => {
+      const state = await foreignState();
+
+      // no terminal in this process, so it fails as any prompt does there -- and not as a foreign parse
+      const err = await select({ choices: ['us', 'eu'], message: 'Region?', state }).then(
+        () => undefined,
+        (thrown: unknown) => thrown
+      );
+      expect((err as { code?: string } | undefined)?.code).not.toBe('SIGIL_FOREIGN_INTERNAL');
+    });
+
+    it('should be refused by the command catalog, which reads the same key', async () => {
+      const state = await foreignState();
+
+      expect(() => commandCatalog(state)).toThrow(
+        /SIGIL_FOREIGN_INTERNAL\] This command catalog was handed a parse that another copy/u
+      );
+      expect(() => slotsFor(state.contexts)).toThrow(/SIGIL_FOREIGN_INTERNAL/u);
+    });
+
+    it('should leave a parse this copy built alone', async () => {
+      const state = await ownState();
+
+      await expect(
+        select({ choices: ['us', 'eu'], message: 'Region?', option: '--region', state })
+      ).rejects.not.toMatchObject({ code: 'SIGIL_FOREIGN_INTERNAL' });
+      expect(commandCatalog(state).length).toBeGreaterThan(0);
+      expect(slotsFor(state.contexts)).toEqual([]);
     });
   });
 });

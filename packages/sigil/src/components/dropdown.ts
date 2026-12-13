@@ -138,7 +138,11 @@ export function Dropdown<T = unknown>(props: DropdownProps<T>): Element {
   }
   menuClasses(props.menuClass);
 
-  const options: Option<T>[] = props.options.map((entry): Option<T> => {
+  // annotated for the reason `Menubar`'s `menus` is: `Array.isArray()` above narrows a
+  // `readonly` array to `any[]`, and the `entry` of a callback on that is an `any`
+  // nothing declared
+  const entries: readonly ChoiceEntry<T>[] = props.options;
+  const options: Option<T>[] = entries.map((entry): Option<T> => {
     if (typeof entry === 'object' && entry !== null && 'separator' in entry) {
       return { disabled: true, entry, label: '', separator: true, value: undefined };
     }

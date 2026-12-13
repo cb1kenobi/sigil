@@ -124,6 +124,13 @@ describe('copying a fixture', () => {
         'package rather than a fixture, so no build writes a scratch directory ' +
         'under what it copies (SIG-431)',
     },
+    'packages/mcp/test/mcp.test.ts': {
+      count: 1,
+      why:
+        'copies the `dist` of two built packages, to make a second copy of the runtime ' +
+        'for the two-copies test (SIG-1116) -- not a fixture, and nothing writes a ' +
+        'scratch directory under `dist`',
+    },
     'packages/cli/test/update-check.test.ts': {
       count: 2,
       why:
