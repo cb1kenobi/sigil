@@ -874,7 +874,7 @@ scripts it will not run are something a caller has to be told; they arrive as
       the fallback is keyed on this process's pid, which every test file of the threads pool
       shares, so a bun another file started directly at the same moment could match it (it
       would need a `git` under it to be taken, and the failure says what was read); a read of
-      the table has a deadline (20 s since SIG-1127, 40 s before) and is killed when it passes
+      the table has a deadline (40 s, see SIG-1127 below) and is killed when it passes
       it, the failure naming the listing and the time (SIG-1126; `processes()` takes the listing
       and the deadline, so a stand-in that never answers proves it); and a first
       read that takes longer than the whole timeout still misses the tree, which a longer
@@ -889,7 +889,7 @@ scripts it will not run are something a caller has to be told; they arrive as
       own and none counted against the others. A run in which each was slow and one read hung
       reached vitest's 90 s first, and that failure says only that the test timed out, which is
       what SIG-1126 set out to stop. Now `budgetOf(BUDGET)` is made when the case begins, with
-      `BUDGET` the test's 90 s less 15 s (`new-linters.test.ts`'s shape, which gives its install
+      `BUDGET` the test's timeout less 15 s (90 s then, 120 s since SIG-1127; `new-linters.test.ts`'s shape, which gives its install
       and two lint runs one deadline), and every read is `listed(spent, step)`: it gets at most
       `LISTING_DEADLINE` and no more than is left, and one that does not answer fails as
       `<step> failed after it was given N ms: listing the process table ... timed out`. A step
@@ -922,59 +922,53 @@ scripts it will not run are something a caller has to be told; they arrive as
       fail, the stand-in answering empty at 10 s and so not failing at all), and a read per
       survivor (the count is three). **Not shown:** that the real case is wired to it -- only
       that the pieces do what is said -- and Windows's reads.
-    - **A listing's deadline is 20 s, from a measurement of the hosted Windows runners (SIG-1127).**
-      SIG-1126's 40 s was taken from one slow test and not from a read, and nothing had timed
-      one on Windows. A temporary diagnostic (a `console.log` of each read's duration, and of an
-      empty `powershell -Command 1` beside it, removed in `4eceedde7`, before this was written up) ran in two CI runs of
-      PR 1083, **49091060156 (3a171d819) and 49092930517 (042273c1d)**, on node 22.23.5, 24.23.0
-      and 26.15.0 on `windows-latest`, with the whole suite running beside it: eighteen real
-      reads, three per job: the real-bun case's first read and its tree read, and the one in
-      `should read this process out of the real table`. The check that the tree is gone read
-      nothing, as the SIG-1128 entry says it does not when every process is gone already.
-      The three empty PowerShells ran just before the case's first read, so that read was
-      the first to ask for the table and not the first PowerShell started.
-      Read from the job logs with `gh api --allow-escape-sequences repos/cb1kenobi/sigil/actions/jobs/<id>/logs`.
+    - **A listing's deadline is 40 s, and a cold first read is why (SIG-1127).**
+      SIG-1126's 40 s was taken from SIG-1123's 45.7 s case and nothing had timed a read on
+      Windows. A first measurement said 20 s, and the first CI run that used it failed with
+      `the first read of the process table failed after it was given 20000 ms` (run
+      49095445702, node 22): that measurement had **started three empty PowerShells just before
+      the first read**, which the real test does not, and the "up to about 7 s" it guessed for the
+      case without them was wrong. Measured on `windows-latest` with temporary diagnostics (a
+      `console.log` of each read's duration; the first reverted in `4eceedde7`, the second added
+      in `d59f5743e` and reverted in `7242caa53`, and it ran at `d59f5743e` and at `14fa5032f`),
+      with the whole suite running beside the test:
 
-      | read (ms)                     | node 22    | node 24    | node 26    |
-      | ----------------------------- | ---------- | ---------- | ---------- |
-      | first read, run 1             | 1710       | 3068       | 2595       |
-      | first read, run 2             | 1569       | 1800       | 1228       |
-      | later reads, run 1            | 642, 629   | 445, 446   | 574, 595   |
-      | later reads, run 2            | 455, 495   | 445, 474   | 587, 610   |
-      | empty PowerShell, 1st         | 2191, 2018 | 3767, 2646 | 2109, 2149 |
-      | empty PowerShell, 2nd and 3rd | 248 to 277 | 227 to 240 | 303 to 348 |
+      | which read (ms)                                       | node 22             | node 24    | node 26    |
+      | ----------------------------------------------------- | ------------------- | ---------- | ---------- |
+      | first, after three empty PowerShells, run 49091060156 | 1710                | 3068       | 2595       |
+      | first, after three empty PowerShells, run 49092930517 | 1569                | 1800       | 1228       |
+      | first, nothing before it, run 49103947300             | **17179**           | 3628       | 3643       |
+      | first, nothing before it, run 49105289403             | 3685                | 3639       | 3808       |
+      | first, nothing before it, run 49095445702 (failed)    | **more than 20000** | passed     | passed     |
+      | every later read, runs 49091060156 and 49092930517    | 445 to 642          | 445 to 474 | 574 to 610 |
 
-      The first read of a job took 1.2 to 3.1 s (median 1.8 s) and every later one 0.45 to 0.64 s.
-      An empty PowerShell took 2.0 to 3.8 s the first time and 0.23 to 0.35 s after, so **a
-      warm query (`Get-CimInstance`) is 0.2 to 0.3 s over a warm start, and the first read was
-      slow although PowerShell had been started: its cost is a cold first query**. What was not
-      measured is the case's own first read with nothing started before it, which pays both and
-      is up to about 7 s if they add. The ticket asked whether the listing is the slow part and
-      so whether a cheaper one is worth having: the numbers do not say so. Every read after
-      the first is half a second, a replacement would still have to start a program
-      (`tasklist` has no parent, and `wmic` is gone from current Windows, neither checked on a
-      runner here), and what a cheaper one could save is the cold first query, once. No change was
-      made to the listing; measuring the first read with nothing before it, and then a
-      cheaper listing against it, is a follow-up. The slowest of the eighteen was 3.1 s, which
-      is not the 45.7 s of SIG-1123, and the log of that run cannot say whether a listing was
-      any of it: no read here came near it, which is a reason to keep a deadline rather than
-      to raise it.
+      Seven cold first reads, with nothing before them, were taken. Five were 3.6 to 3.8 s, one was
+      **17.2 s**, and one, in the failed run, was past 20 s and is known to be no more. Every read
+      after the first was 0.45 to 0.64 s. Both slow ones were on node 22, and node 22 also had a
+      3.7 s one, so it is two of three jobs on that version and not a finding about the version.
+      In the run that took 17.2 s a second PowerShell started at 10 s beside the first
+      **answered in the same millisecond**, so what stalled was the machine and not that process,
+      and **a retry of a timed-out first read would not have helped**: it would have waited on
+      the same thing. What it was is not measured. A cold first read is therefore slow and not
+      hung, 3.6 s typically and 17 s or more at worst, and **40 s** is what was kept: more than
+      twice the slowest measured, and the figure SIG-1123's 45.7 s case first pointed at, which a
+      cold first read explains.
 
-      **20 s**: about three times the 7 s that a cold first read could be, six times the slowest
-      read seen and thirty times a warm one, and what must hold
-      against SIG-1128's budget: `BUDGET` is 75 s, the install is refused unless
-      `INSTALL_WINDOWS` (30 s) and `INSTALL_SLACK` (10 s, the manager's `giveUp`) are left, so
-      35 s, less what the budget spent before it (copying bun, the server's `listen`), is the
-      most a first read may have without making the install the failure, and 40 s was past
-      it (a first read of 36 s met its deadline and then failed the install, which is a named
-      failure but for the wrong step). A read is still given no more than
-      is left (`listed()`), and what the measurement gives is a bound on a read that never ends,
-      so 20 s rather than 4 s: a loaded runner is slower than two quiet CI runs, and a deadline that
-      fires on a slow read fails a test that would have passed. `should leave the install its
-      time after a first read that took the whole deadline` holds the arithmetic with the two
-      constants the install uses, and was sabotaged with the old 40 s (it fails: 80000 is not at
-      most 75000). **Not shown:** a runner slower than these two; two runs of three were used.
-      A deadline that fires would say so by name, and that is the evidence to raise it from.
+      **The test's timeout went from 90 s to 120 s with it**, and `BUDGET` with it (105 s), because
+      `LISTING_DEADLINE + INSTALL_WINDOWS + INSTALL_SLACK` has to stay inside `BUDGET` for a read
+      that ends at its deadline not to be what makes the install refuse to start, and 40 + 30 + 10
+      is not inside 75. It is 80 of 105 now, which leaves 25 s for what `copyExecutable()` and the
+      server cost and for ending the tree. The timeout is a bound on a failing test (a passing
+      one is not slower), so a longer one costs nothing but a hung test's wait, which the named
+      budget failures arrive before. `should leave the install its time after a first read that took
+      the whole deadline` holds the sum and was sabotaged with a deadline of 70 s (it fails: 110000 is
+      not at most 105000). The first version of this entry chose 20 s (run 49095445702 failed on it)
+      and said no cheaper listing was warranted; that conclusion stands, since the slow part is the
+      machine's first CIM query, which any listing that asks for a parent pid pays.
+      **Not shown:** the slowest cold first read there is (the failed run stopped at 20 s); a
+      40 s deadline that fires would say so by name and is the evidence to raise it from. Whether
+      node 22's jobs are slower because of the image they got is not known.
+
   - **A manager has no controlling terminal, and a git dependency's ssh passphrase cannot
     be typed.** Measured on macOS (Darwin 27, node 24) under a pty from `Bun.spawn({
     terminal })`: a child in the host's session opens `/dev/tty`; a child spawned
