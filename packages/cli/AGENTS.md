@@ -7475,11 +7475,30 @@ about what a valid app is would be the worse half of the feature.
   `ENOENT`s in a row almost always are, and it is inferred, not observed: a cache entry that is a dangling
   symlink makes `mkdir` answer `ENOENT` every time (reproduced by the review), and it is reported the same
   way, with "run it again" which will not help. Nothing unverified is used and nothing is cached either way,
-  and it is left as it is because telling the two apart would mean a check that is itself racy against a third
-  build recreating the entry. `runtimes-first-lay.test.ts` removes the entry at the record's first rename (once: the
+  and it was left as it was because telling the two apart would mean a check that is itself racy against a third
+  build recreating the entry (SIG-1184, below, makes the check and accepts that). `runtimes-first-lay.test.ts` removes the entry at the record's first rename (once: the
   build ends verified, with no scratch directory left; every time: the clear error), through the
   `node:fs` seam and a cache of the file's own; with the retry taken back out, all three fail on the
   rename's `ENOENT`.
+
+  **A link at the entry path is not a removal twice (SIG-1184).** SIG-1159's limit above was that two
+  `ENOENT`s were reported as another build's doing though a dangling symlink at the entry path makes
+  `mkdir` answer `ENOENT` every time. After the second `ENOENT`, `download()` now `lstat`s the entry's
+  directory, never following a link: a **link** (named with its target) or a **file** there ends in
+  `<path> is a link to <target>, and the cache entry has to be a directory there`, with `rm` (or `rmdir`
+  and `del` on Windows) to clear it and no "run it again", and **nothing at the path, or a directory**,
+  which is what a removal leaves and what a third build recreating the entry leaves, keeps the
+  `removed its cache entry twice` message as before. The path and the link's target are echoed through
+  `escapeControls()`, since a link's target is whatever its maker wrote. **The limit that stays:** the
+  `lstat` is a second look and is itself racy against a third build -- a build that recreates the entry
+  between the `ENOENT` and the look is read as a double removal, and one that replaced a link in that
+  window is read as nothing -- which is accepted because the answer is only which message is written:
+  nothing unverified is used and nothing is cached either way, and the link is never removed or
+  followed by the build. Only the entry's directory is looked at; a dangling link at the record or the
+  executable path inside an entry is replaced by the rename onto it and never reached this error.
+  `runtimes-broken-link.test.ts` makes the link (a junction, which needs no privilege on Windows), and
+  with the `lstat` taken out the first two of its three tests fail; with the target left unescaped the
+  second does.
 
   **A rename over a running executable** is refused on Windows. The other build put
   the same verified bytes there, so `download()` uses what is there if
