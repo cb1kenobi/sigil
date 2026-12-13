@@ -340,9 +340,11 @@ the two, for the reason the build's does, and an edit to either helper now moves
 `@ttylabs/cli#type-check` and no task it did not already move. Writing the
 override moved `@ttylabs/cli#build` once as well -- turbo lists a package's own
 `turbo.json` among each task's hashed files whatever `inputs` says -- and the
-examples moved through the cli build they depend on. `should hash every
-TypeScript file outside the package that @ttylabs/cli's type-check compiles` is
-the guard, found by reading the specifiers like its build sibling, and `should
+examples moved through the cli build they depend on. `should hash every file
+that a type-check task compiles` is the guard -- it reads the compiler, so it
+finds the helpers wherever they are imported from, and since SIG-1146 the build
+has the same reader in `should hash every file that @ttylabs/cli's build compiles`
+rather than a list of import specifiers that skipped `.mjs` -- and `should
 let no type-check override drop a root type-check input` is the drift check.
 
 **Two examples type-checked `scripts/`, which their `type-check` did not hash

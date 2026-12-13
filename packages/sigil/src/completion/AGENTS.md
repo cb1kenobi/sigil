@@ -499,9 +499,11 @@ command, wired beside `registerHelp()` and `registerVersion()`.
   the commit that added it (the figures are that change's, and any edit to
   `cli.test.ts` moves them): `@ttylabs/cli#build` was `4d1c00edb22136a2`,
   appending a line to the helper moved it to `d21d9dd8d3ef479c`, and removing
-  the line moved it back to `4d1c00edb22136a2`. Two guards in `cli.test.ts` hold it: the `reads` row for
-  that build names the file, and `should hash every TypeScript file outside the
-  package that @ttylabs/cli's build compiles` reads the relative `from`, `import` and `import()`
+  the line moved it back to `4d1c00edb22136a2`. Two guards in `cli.test.ts` held it, and SIG-1146 replaced both with
+  `should hash every file that @ttylabs/cli's build compiles`, which asks `tsc
+  --listFilesOnly` (what follows is the first version: the `reads` row for
+  that build named the file, and `should hash every TypeScript file outside the
+  package that @ttylabs/cli's build compiles` read the relative `from`, `import` and `import()`
   specifiers under `src/` and `test/` (spelled `.ts`, `.js` or bare) for any that
   resolve to a `.ts` outside the package, one hop and skipping `fixtures/`, so the next one cannot
   be added without an input. `@ttylabs/cli#type-check` compiles the
