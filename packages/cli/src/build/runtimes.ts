@@ -1054,7 +1054,8 @@ async function download(runtime: Runtime, version: string, target?: Target): Pro
  * Asked after the second `ENOENT` of a download's `place()`, because a dangling link makes
  * `mkdir` answer `ENOENT` every time and that is not another build's doing. `lstat`, so a link
  * is seen and not followed. A removal leaves nothing, or a directory a third build made since,
- * so those are the answers it is not. The read is itself racy against a third build, and that
+ * so those are the answers it is not. Only a link is reported: a file there makes `mkdir` answer
+ * `EEXIST`, which ends the build before a second `ENOENT` can be asked about. The read is itself racy against a third build, and that
  * is accepted: the answer is a message, and nothing unverified is used either way.
  *
  * @param path - The entry's directory.
@@ -1062,21 +1063,19 @@ async function download(runtime: Runtime, version: string, target?: Target): Pro
  */
 function leftBy(path: string): string | undefined {
   try {
-    const stat = lstatSync(path);
-
-    if (stat.isSymbolicLink()) {
-      let target = '';
-
-      try {
-        target = ` to ${escapeControls(readlinkSync(path))}`;
-      } catch {
-        // a link that cannot be read is still a link
-      }
-
-      return `a link${target}`;
+    if (!lstatSync(path).isSymbolicLink()) {
+      return undefined;
     }
 
-    return stat.isDirectory() ? undefined : 'a file';
+    let target = '';
+
+    try {
+      target = ` to ${escapeControls(readlinkSync(path))}`;
+    } catch {
+      // a link that cannot be read is still a link
+    }
+
+    return `a link${target}`;
   } catch {
     return undefined;
   }

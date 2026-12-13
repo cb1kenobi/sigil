@@ -1,5 +1,6 @@
 import { tgz } from '../../sigil/test/tar.ts';
 import { tempDir } from './temp.js';
+import { CLIError } from '@ttylabs/sigil/error-handler';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readdirSync, rmSync, symlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -91,13 +92,13 @@ describe('a broken link at the cache entry path (SIG-1184)', () => {
     const failure = await resolve('node', VERSION, TARGET).catch((error: Error) => error);
     const message = (failure as Error).message;
 
-    expect(failure).toBeInstanceOf(Error);
+    expect(failure).toBeInstanceOf(CLIError);
     expect(message).toContain(entry());
     expect(message).toMatch(/is a link to /);
     expect(message).toContain(target);
     expect(message).toMatch(/Remove it \((rm|rmdir) /);
     expect(message).not.toMatch(/removed its cache entry twice/);
-    expect(message).not.toMatch(/Run it again/);
+    expect(message).not.toMatch(/used\. Run it again\./);
     expect(message).not.toMatch(/ENOENT/);
 
     // nothing cached, nothing followed, and the link itself is as it was
@@ -107,14 +108,9 @@ describe('a broken link at the cache entry path (SIG-1184)', () => {
   });
 
   it('should escape a control character in the link target it echoes', async () => {
-    // not a name every filesystem takes, so only where one does
     const target = join(box, 'bad\u001b[31mtarget');
 
-    try {
-      dangle(entry(), target);
-    } catch {
-      return;
-    }
+    dangle(entry(), target);
 
     const failure = await resolve('node', VERSION, TARGET).catch((error: Error) => error);
     const message = (failure as Error).message;

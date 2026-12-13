@@ -7484,12 +7484,15 @@ about what a valid app is would be the worse half of the feature.
   **A link at the entry path is not a removal twice (SIG-1184).** SIG-1159's limit above was that two
   `ENOENT`s were reported as another build's doing though a dangling symlink at the entry path makes
   `mkdir` answer `ENOENT` every time. After the second `ENOENT`, `download()` now `lstat`s the entry's
-  directory, never following a link: a **link** (named with its target) or a **file** there ends in
+  directory, never following a link: a **link** there ends in
   `<path> is a link to <target>, and the cache entry has to be a directory there`, with `rm` (or `rmdir`
-  and `del` on Windows) to clear it and no "run it again", and **nothing at the path, or a directory**,
+  and `del` on Windows) to clear it and the old message's bare "Run it again." gone, and **anything else**,
+  nothing or a directory,
   which is what a removal leaves and what a third build recreating the entry leaves, keeps the
   `removed its cache entry twice` message as before. The path and the link's target are echoed through
-  `escapeControls()`, since a link's target is whatever its maker wrote. **The limit that stays:** the
+  `escapeControls()`, since a link's target is whatever its maker wrote. A file at the path is not asked about: it makes `mkdir` answer `EEXIST`, which fails the build at once
+  with that error, and neither it nor a link to a file reaches a second `ENOENT` (measured by the review;
+  a link to itself is `ELOOP`). **The limit that stays:** the
   `lstat` is a second look and is itself racy against a third build -- a build that recreates the entry
   between the `ENOENT` and the look is read as a double removal, and one that replaced a link in that
   window is read as nothing -- which is accepted because the answer is only which message is written:
