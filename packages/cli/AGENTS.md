@@ -7357,8 +7357,9 @@ about what a valid app is would be the worse half of the feature.
   into it. Form 1 and form 2 both end with: A handed back a verified path (`REAL`, present at the
   return) that **is gone** when A next looks; B's removal said the entry no longer matched, B
   downloaded again, and what it returned is the verified runtime; a third build uses the entry with
-  no request, and two downloads were made. In form 2 B's `rmdir` answered `ENOTEMPTY` on macOS
-  (the test accepts the other codes a platform may use) -- and B's retry of the removal took A's files. By reading the code, and not
+  no request, and two downloads were made. In form 2 B's `rmdir` answered `ENOTEMPTY` on macOS, on ubuntu
+  (node 24 and 26) and on Windows (node 22, 24 and 26), which the test pins -- run 49094790860 of #1092, each platform's two tests in
+  1 to 2 s -- and B's retry of the removal took A's files. By reading the code, and not
   by anything the test pins, the directory existed throughout, so A's renames met no `ENOENT` and the
   recovery above was not entered. **What neither
   does is hand out an unverified runtime**: across every run below the path a build was handed held

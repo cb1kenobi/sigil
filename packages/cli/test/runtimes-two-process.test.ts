@@ -299,7 +299,6 @@ describe('two builds filling one runtime cache, as two processes (SIG-1147)', ()
 
       await first.reached('parked');
       first.go('use');
-      // TEMPORARY-DIAG
       const a = await first.report();
 
       // A's runtime was removed after A was handed it: a build that cannot find its runtime
@@ -307,12 +306,6 @@ describe('two builds filling one runtime cache, as two processes (SIG-1147)', ()
 
       hold.release();
       const b = await second.report();
-      console.info(
-        'SIG1147-DIAG',
-        process.platform,
-        process.version,
-        JSON.stringify({ aUse: a.use, bSaid: b.said, bSeen: b.seen })
-      );
 
       // B downloaded again, and what it ends with is verified and the same path
       expect(b.error).toBeUndefined();
@@ -367,15 +360,9 @@ describe('two builds filling one runtime cache, as two processes (SIG-1147)', ()
 
       hold.release();
       const b = await second.report();
-      console.info(
-        'SIG1147-DIAG',
-        process.platform,
-        process.version,
-        JSON.stringify({ aUse: a.use, bSaid: b.said, bSeen: b.seen })
-      );
 
       // the removal of the directory found it not empty, and what it did next took A's files
-      expect(b.seen.rmdir).toMatch(/^(ENOTEMPTY|EEXIST|EPERM|EACCES|EBUSY)$/);
+      expect(b.seen.rmdir).toBe('ENOTEMPTY');
       expect(b.error).toBeUndefined();
       expect(b.path).toBe(path);
       expect(b.atReturn).toEqual({ content: 'REAL', exists: true });
