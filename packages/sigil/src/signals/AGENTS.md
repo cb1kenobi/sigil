@@ -749,6 +749,27 @@ the entry it belongs to.
   changed. A read **in steps** from the top level has to keep each step inside the
   stack the same way, which is `STEP`. The guarantees themselves are unchanged and
   are recorded in the entry above.
+- **The stack those tests were measured on is checked by the first of them, not
+  set by the config (SIG-1138).** The margin of about 60 above is the 4 MB a
+  worker thread gets by default, and `vitest.config.ts` says `pool: 'threads'`
+  and nothing about a stack: vitest 5.1 passes a worker no `resourceLimits`, and
+  a `--stack-size` in a worker's `execArgv` is a V8 option node does not take per
+  thread, so there is no setting to write. The forks pool is a main thread with
+  V8's own default of about 1 MB, where one read finishes 93 to 97 padded links
+  and the graph's `CHAIN_DEPTH` of 64 is the next thing away. So the first test
+  of the file measures, with `longestRead()`, the most padded links one read
+  finishes here -- doubled and then bisected over fresh chains of a few thousand
+  links at most, three times so that the last is warm, about 30 ms -- and fails
+  naming the figures when it is under `MIN_LINKS` (128, twice the 64) or when
+  `DEEP` is under `MIN_MARGIN` (20) times it. Measured in `vitest` on this
+  machine: 391 to 485 links on node 22.23.5, 24.18.0 and 26.14.0, so 62 to 77
+  times and 3 times the floor; `--pool=forks` gives 93 to 97 and fails the first
+  bound; a 30 MB main thread gives about 3,100 and fails the second, with the
+  other nineteen tests still passing -- the 20 is a margin, not the edge. It
+  runs first and is not a `beforeAll`, so that its message is the first failure
+  in the report. Windows is unmeasured: node's thread stack default is the same
+  4 MB there and the figures should not move much, but the thresholds have a
+  factor of three on each side because nobody has seen one.
 - **A bare `watch()` re-arm looks for what went stale while it was disarmed.** A
   watcher is only told about a node going from clean to dirty, and propagation
   stops at a node already dirty -- so a computed left dirty across a re-arm is

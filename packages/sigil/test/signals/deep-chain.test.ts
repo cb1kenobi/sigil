@@ -72,6 +72,7 @@ const DEEP = 30_000;
  * The engine's overflow now starts in `weigh()` far more often than in the
  * graph's own code, so the edge cases of where the stack runs out stay with the
  * child scenarios above, which are unpadded and run across a sweep of stack sizes.
+ * The 4 MB is the worker's, and the first test measures that it still is.
  */
 const PAD = 100;
 
@@ -114,6 +115,78 @@ function expectTooDeep(thrown: unknown): void {
     TOO_DEEP
   );
 }
+
+/**
+ * Whether one read of a fresh chain of `links` padded computeds finishes, as the
+ * first read of the tail of a `chain(false)` of that length does.
+ *
+ * @param links - How many links the chain has.
+ * @returns `false` if the read ran out of stack, which is the error these tests
+ * need a 30,000-link read to throw.
+ */
+function readFinishes(links: number): boolean {
+  let prev: State<number> | Computed<number> = new State(0);
+  for (let i = 0; i < links; i++) {
+    const p: State<number> | Computed<number> = prev;
+    prev = new Computed<number>(() => weigh(() => p.get() + 1));
+  }
+  try {
+    prev.get();
+    return true;
+  } catch (err) {
+    if (err instanceof RangeError) {
+      return false;
+    }
+    throw err;
+  }
+}
+
+/**
+ * The most links of a padded chain that one read finishes in this worker: the
+ * stack it was given divided by what a link of the chain costs it.
+ *
+ * Doubled until a read runs out and then bisected, over fresh chains at most a
+ * few thousand links long, so it costs a few milliseconds rather than building a
+ * `DEEP`-link chain.
+ *
+ * @returns How many links, to the nearest one.
+ */
+function longestRead(): number {
+  let lo = 1;
+  let hi = 2;
+  while (hi < DEEP && readFinishes(hi)) {
+    lo = hi;
+    hi *= 2;
+  }
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (readFinishes(mid)) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo;
+}
+
+/**
+ * The fewest padded links one read must finish, for the graph to call its
+ * overflow a chain's. It turns the engine's stack overflow into the "too deep"
+ * error only when more than 64 computeds are evaluating one inside the next
+ * (`CHAIN_DEPTH` in `graph.ts`); a stack that runs out sooner throws the engine's
+ * own message, and `expectTooDeep()` then fails as "the error was not too deep".
+ * Twice that, so that the bound is not at the edge of what the stack allows.
+ */
+const MIN_LINKS = 128;
+
+/**
+ * How many times longer than one read finishes `DEEP` must be, for the tests
+ * that need a read of it to run out. Measured spread is under 2x between a cold
+ * worker and a warm one and under 2x between node versions, so 20 is more than
+ * five times what has been seen, and it is the margin the tests' precondition
+ * assertions fail without.
+ */
+const MIN_MARGIN = 20;
 
 /**
  * A chain of computeds over one state, each adding one to the one before it --
@@ -260,6 +333,34 @@ if (process.platform !== 'win32') {
 }
 
 describe('a deep computed chain', () => {
+  it('should be run on a stack whose margin against DEEP holds for the tests below', () => {
+    // the tests that need a read of DEEP links to run out of stack assume the
+    // stack this worker has, which nothing else says: `pool: 'threads'` gives it
+    // node's 4 MB default and vitest has no option to set another. Measured
+    // rather than assumed, so that a different pool, a different node or a
+    // heavier link fails here, naming what to change, and not as five tests
+    // reporting a read that finished. Three times, because the figure grows as
+    // V8 optimizes the graph and the margin against DEEP is smallest at the last
+    const readable: number[] = [];
+    const started = performance.now();
+    for (let i = 0; i < 3; i++) {
+      readable.push(longestRead());
+    }
+    const took = Math.round(performance.now() - started);
+    const fewest = Math.min(...readable);
+    const most = Math.max(...readable);
+    const where = `one read finished ${readable.join(', ')} padded links in this worker (three rounds; ${took} ms)`;
+
+    expect(
+      fewest,
+      `${where}. That is under ${MIN_LINKS}, too close to the 64 links below which the graph does not call an overflow a chain's. The worker's stack is smaller than the 4 MB these tests were written for: run the file under the threads pool, or make PAD smaller`
+    ).toBeGreaterThanOrEqual(MIN_LINKS);
+    expect(
+      DEEP / most,
+      `${where}: DEEP is ${Math.round(DEEP / most)}x the warmest. The tests below need a read of DEEP links to run out, and a margin under ${MIN_MARGIN}x: the stack is bigger than the 4 MB these tests were written for, or a link costs less. Make PAD bigger, or DEEP`
+    ).toBeGreaterThanOrEqual(MIN_MARGIN);
+  });
+
   it('should reach the tail with the second of two writes, which a half-marked graph never did', () => {
     // the write used to overflow part-way through marking: the version was
     // bumped, the upper part of the chain marked and the lower part not, and
