@@ -932,8 +932,9 @@ async function download(runtime: Runtime, version: string, target?: Target): Pro
     // the record goes down **before** the binary, because the binary's presence
     // is what makes a cache entry visible to `local()`: a binary with no record
     // is an entry `distrust()` discards, so a second build looking at the
-    // directory between the two writes would throw away a download in progress
-    mkdirSync(into, { recursive: true });
+    // directory between the two writes would throw away a download in progress.
+    // The order's one cost is the window the other way, and the whole timeline
+    // is under "A download writes the record before the executable" in AGENTS.md
     const record: Record<string, string> = {
       archive: `${expected.algorithm}:${expected.hex}`,
       binary: `sha256:${hashFile(found)}`,
@@ -950,12 +951,40 @@ async function download(runtime: Runtime, version: string, target?: Target): Pro
     // place truncates first, and a build reading the record in that window
     // would take a good entry for a bad one and remove it. Both renames retry
     // what Windows refuses as busy (SIG-723): a scanner holding the target for
-    // a moment must not throw away a download that has already been verified
-    writeFileSync(join(partial, RECORD), `${JSON.stringify(record, null, 2)}\n`);
-    renameWithRetrySync(join(partial, RECORD), join(into, RECORD));
+    // a moment must not throw away a download that has already been verified.
+    // A function because it is run again (SIG-1133): the directory is made
+    // here, and the record is written from the scratch directory each time
+    const text = `${JSON.stringify(record, null, 2)}\n`;
+    const lay = (): void => {
+      mkdirSync(into, { recursive: true });
+      writeFileSync(join(partial, RECORD), text);
+      renameWithRetrySync(join(partial, RECORD), join(into, RECORD));
+    };
+
+    // executable before it is visible, so nothing that finds it can find it
+    // short of its mode. The rename keeps the mode
+    chmodSync(found, 0o755);
+    lay();
+
+    let again = false;
 
     try {
-      renameWithRetrySync(found, binary);
+      try {
+        renameWithRetrySync(found, binary);
+      } catch (error) {
+        // the entry is gone: another build found the leftover executable under
+        // this record, took it for a tampered one, and removed the directory,
+        // record and all (SIG-1133). `found` is still ours, so put the record
+        // down again and the executable after it, once -- and not when it is
+        // `found` that is gone, which is a swept scratch directory and ends as it did
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || !existsSync(found)) {
+          throw error;
+        }
+
+        again = true;
+        lay();
+        renameWithRetrySync(found, binary);
+      }
     } catch (error) {
       // Windows refuses to replace an executable another build is running. That
       // build put the same verified bytes there, so what is there is used if it
@@ -966,10 +995,14 @@ async function download(runtime: Runtime, version: string, target?: Target): Pro
         return binary;
       }
 
+      if (again && (error as NodeJS.ErrnoException).code === 'ENOENT') {
+        throw new CLIError(
+          `Could not cache ${runtime} ${version}: another build removed its cache entry twice while this one was filling it.\n  Nothing unverified was used. Run it again.`
+        );
+      }
+
       throw error;
     }
-
-    chmodSync(binary, 0o755);
 
     return binary;
   } finally {

@@ -18,11 +18,11 @@
  *   was, and the small side is a tenth of a millisecond, which fits between two
  *   preemptions where a large one does not, so load inflates the larger read
  *   alone. `process.threadCpuUsage()` is this thread's time on a CPU, which a wait
- *   is not part of. Where it is billed in scheduler ticks -- Windows and the Linux
- *   CI runners, a few milliseconds a step -- it is too coarse to tell sixty-four
- *   from eight on the smallest shapes, so those keep the wall clock, found out by
- *   asking the clock rather than the platform. A tick of a millisecond is looked at
- *   again, which is the fifth of these.
+ *   is not part of. Where it is billed in scheduler ticks -- Windows' fifteen
+ *   milliseconds a step, and the Linux CI runners' one -- it is too coarse to tell
+ *   sixty-four from eight on the smallest shapes, so those keep the wall clock,
+ *   found out by asking the clock rather than the platform. A tick of a millisecond
+ *   is looked at again, which is the fifth of these.
  * - **A span rather than a floor** (SIG-640). The small side is read, over and
  *   over, until it fills {@link SPAN} of the clock, and the large side as often as
  *   makes the same work, so what is compared is the cost of one read of each. A
@@ -95,10 +95,11 @@ const cpu = (): number => {
  * it advanced by how often it moved. A clock that never moved has no step to speak
  * of. Asked of the clock rather than of the platform (SIG-649):
  * `process.threadCpuUsage()` is microseconds on macOS and bills in scheduler ticks
- * on the Linux CI runners, which is four milliseconds a step, so that a small read
+ * on the Linux CI runners. That was four milliseconds a step when this was written,
+ * and the hosted ones read a millisecond now (see {@link TICK}). At four, a small read
  * of 256 repeats came back as nothing at all -- `the clock read nothing over 256
- * reads` on three Ubuntu jobs of one run -- and a span of three milliseconds is less
- * than one step of it. Windows is the same story in a coarser tick, which is why it
+ * reads` on three Ubuntu jobs of one run -- since a span of three milliseconds was
+ * less than one step of it. Windows is the same story in a coarser tick, which is why it
  * used to be named here; asking covers it and whatever comes after it.
  *
  * An average and not the smallest step, because a clock that also moves a little
@@ -136,6 +137,34 @@ const FINEST = 0.1;
  * little between its ticks reads as two and is taken for the finer one; a second look
  * on it is a few milliseconds out over ten, which cannot turn sixty-four into
  * twenty-four.
+ *
+ * **GitHub-hosted Ubuntu is under it, and needs nothing wider** (SIG-1145). Its
+ * clock was recorded at about four milliseconds a step (SIG-649), which would be
+ * over this and on the wall clock alone, so it was measured again by spinning on the
+ * clock the way `cpuStep()` does and keeping every step, in a test that printed and
+ * was removed. Six spins in each of five jobs -- one run and two reruns of it on
+ * 2026-12-13, on four-core machines at a load average of 2 to 4: a Xeon 6973P-C on
+ * node 22, an EPYC 9V74 on 24 and 26, an EPYC 9V45 on a rerun of 26. `cpuStep()`
+ * read 0.48 to 1.00, and nearly every step was a millisecond, 0.99 to 1.01 (1,090 of 1,295),
+ * with short ones between them on the spins that read under 1, which is why an
+ * average is asked for and not the smallest step. The longest was 2.5, a pause in
+ * the spin and not a coarser tick, and none was near 4. The lowest average, 0.48,
+ * is still five times the {@link FINEST} below which the CPU clock would be read over
+ * the small span. So the hosted Linux runners bill
+ * in the millisecond the self-hosted ones do, are {@link ticked}, and already get
+ * the second look.
+ *
+ * What covering a clock of four would cost was measured on the same jobs, since a
+ * step stale is two fifths of ten and the span would have to be forty to make it a
+ * tenth. The second look read a quadratic at 62 to 75 over spans of 10, 20 and 40
+ * alike, so a wider span does not read it better, and its seven runs took four times
+ * as long over forty as over ten (about one second and four, for a read whose small
+ * side is a tenth of a millisecond) -- where the refusal itself, which runs to
+ * {@link EXTRA_MS}, would go from two seconds to four. A span scaled to the step
+ * would charge that to the one runner with such a clock, and there is none to test it
+ * on, so a clock that bills in a clean four keeps the wall clock alone, and this is
+ * the place to look when one turns up. A clock of four that also moves between its
+ * ticks averages low enough to be {@link ticked} already, as the paragraph above says.
  */
 const TICK = 2;
 
@@ -152,7 +181,7 @@ const ticked = step > FINEST && step <= TICK;
  * Milliseconds this thread has spent running where the platform can say it finely
  * enough, or on the wall clock where it cannot. The wall clock is what SIG-627
  * replaced, and it is what a tick clock has to go back to for a span of a few
- * milliseconds: a best of seven over a span is still better than a step of four
+ * milliseconds: a best of seven over a span is still better than a step of several
  * milliseconds. A tick clock is asked again over a longer span when the wall
  * clock's answer is over the limit, which is {@link ticked} and what the
  * second look is for.

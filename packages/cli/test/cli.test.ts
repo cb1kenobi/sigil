@@ -1,5 +1,6 @@
 import { readSigilConfig } from '../src/config.js';
 import { run, schema, version } from '../src/index.js';
+import { packList } from './pack-list.ts';
 import {
   allLines,
   expressionsInRun,
@@ -835,54 +836,6 @@ describe('@ttylabs/cli', () => {
       })
       .filter(({ manifest }) => manifest.private !== true);
 
-    /**
-     * The files `pnpm pack` would put in the tarball, by their path inside it.
-     *
-     * pnpm rather than npm, because `pnpm -r publish` is what the publish
-     * workflow runs and the two do not agree: npm packs a LICENSE only when it
-     * sits in the package directory, while pnpm packs the workspace root's when
-     * the package has none of its own -- so `npm pack` lists no LICENSE for any
-     * of these and the tarball pnpm publishes holds one. The publisher's own
-     * answer is the one worth asserting.
-     *
-     * `npm_execpath` is pnpm itself whenever pnpm started the run, which is how
-     * `pnpm test` reaches vitest; it is a native binary on pnpm 12 and a script
-     * on older ones. Failing that, `pnpm` off the `PATH`, through a shell on
-     * Windows, where it is a `.cmd` or an `.exe` and only a shell finds both.
-     */
-    function packList(dir: string): string[] {
-      const execpath = process.env.npm_execpath;
-      const args = ['pack', '--dry-run', '--json'];
-      const result =
-        execpath !== undefined && /^pnpm/i.test(basename(execpath))
-          ? /\.[cm]?js$/.test(execpath)
-            ? spawnSync(process.execPath, [execpath, ...args], { cwd: dir, encoding: 'utf-8' })
-            : spawnSync(execpath, args, { cwd: dir, encoding: 'utf-8' })
-          : process.platform === 'win32'
-            ? spawnSync(`pnpm ${args.join(' ')}`, { cwd: dir, encoding: 'utf-8', shell: true })
-            : spawnSync('pnpm', args, { cwd: dir, encoding: 'utf-8' });
-
-      if (result.status !== 0) {
-        throw new Error(`pnpm pack failed in ${dir}: ${result.stderr || result.stdout}`);
-      }
-      // anything printed ahead of the JSON is not the answer. pnpm prints one
-      // object and npm an array of them, so either opening bracket starts it
-      const start = result.stdout.search(/[[{]/);
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(result.stdout.slice(start));
-      } catch {
-        throw new Error(`pnpm pack in ${dir} printed no JSON: ${result.stdout || result.stderr}`);
-      }
-      const pack = (Array.isArray(parsed) ? parsed[0] : parsed) as
-        | { files?: { path: string }[] }
-        | undefined;
-      if (!Array.isArray(pack?.files)) {
-        throw new Error(`pnpm pack in ${dir} listed no files: ${result.stdout}`);
-      }
-      return pack.files.map((file) => file.path.replaceAll('\\', '/'));
-    }
-
     it('should find every package it means to check', () => {
       // a scan that stopped finding them would pass everything below by
       // checking nothing
@@ -1238,13 +1191,18 @@ describe('@ttylabs/cli', () => {
      * are: adding one is then an edit somebody makes on purpose.
      */
     const reads: Record<string, string[]> = {
-      // `../sigil/test/bun-pty.ts`, `../sigil/test/executable.ts` and `../sigil/test/tar.ts` are
-      // files outside the package: the build's `tsc` compiles `test/`, and
-      // `hung-up-terminal.test.ts` imports the first (SIG-865), every test that writes a stub
-      // the second (SIG-1046) and `runtimes-integrity.test.ts` the third (SIG-1083)
+      // `../sigil/test/bun-pty.ts`, `../sigil/test/executable.ts`,
+      // `../sigil/test/markdown-reader.ts`, `../sigil/test/tar.ts` and
+      // `../sigil/scripts/terminal-probe.d.mts` are files outside the package: the build's
+      // `tsc` compiles `test/`, and `hung-up-terminal.test.ts` imports the first (SIG-865),
+      // every test that writes a stub the second (SIG-1046), `shipped-links.test.ts` the third
+      // (SIG-1111), `runtimes-integrity.test.ts` the fourth (SIG-1083) and
+      // `terminal-probe.test.ts` the `.mjs` the fifth is the declaration of
       '@ttylabs/cli#build': [
+        '../sigil/scripts/terminal-probe.d.mts',
         '../sigil/test/bun-pty.ts',
         '../sigil/test/executable.ts',
+        '../sigil/test/markdown-reader.ts',
         '../sigil/test/tar.ts',
         'package.json',
         'sigil.json',
