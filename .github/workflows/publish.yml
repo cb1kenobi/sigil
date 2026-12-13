@@ -68,9 +68,14 @@ on:
 # 1. A trusted publisher can be added only to a package that already exists on
 #    npm. A name that has never been published is created once, by hand, from a
 #    maintainer's machine: `npm login`, then `npm publish --access public` of a
-#    `0.0.0` placeholder holding nothing but a manifest and a README. The next
-#    real release moves `latest` off it. A package added to `packages/` later
-#    needs the same.
+#    `0.0.0` placeholder holding nothing but a manifest and a README, then
+#
+#      npm deprecate @ttylabs/<name>@0.0.0 "placeholder, not a release"
+#
+#    The placeholder is `latest` until a release that is not a prerelease moves
+#    the tag off it, since a prerelease publishes as `next`. Deprecating it
+#    means an install in between warns rather than quietly getting an empty
+#    package. A package added to `packages/` later needs the same.
 # 2. A trusted publisher that has not published within 2 days of being created
 #    expires. So each package's is created just before the first release that
 #    publishes through it, with npm 11.15 or later, as a maintainer with 2FA:

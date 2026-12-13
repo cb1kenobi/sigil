@@ -5984,10 +5984,16 @@ people's software and will move.
   tokens", read 2026-12-12). Decisions, so they are not re-litigated:
   - **The runbook is the workflow's own header comment**, where whoever cuts the
     release reads it: create a never-published name by hand as a `0.0.0`
-    placeholder, add each package's trusted publisher with `npm trust github`
-    within the 2 days before the first release that uses it (an unused
-    configuration expires), and keep `publish` on GitHub's hosted runners, the
-    only ones trusted publishing accepts.
+    placeholder and deprecate that version, add each package's trusted
+    publisher with `npm trust github` within the 2 days before the first
+    release that uses it (an unused configuration expires), and keep `publish`
+    on GitHub's hosted runners, the only ones trusted publishing accepts.
+  - **The placeholder is deprecated when it is made.** It is `latest` until a
+    release that is not a prerelease moves the tag, and a prerelease publishes as
+    `next`, so a first release cut as a prerelease would leave
+    `npm install @ttylabs/mcp` installing a package with no code. Deprecating
+    `0.0.0` makes that install warn. It was chosen over a rule that the first
+    release may not be a prerelease, which nothing would enforce.
   - **No `registry-url` on `setup-node`.** It writes an `.npmrc` that
     authenticates with `NODE_AUTH_TOKEN` and sets a placeholder when none is
     given, which a publish could try before the OIDC exchange. The publish passes
