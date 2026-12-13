@@ -155,7 +155,7 @@ describe('a second look whose removal is refused (SIG-1187)', () => {
   });
 
   it('should still say the first look answered, when the second look removed the entry', async () => {
-    const { again, landed } = await replaced('NOT-THE-VERIFIED-BYTES');
+    const { again } = await replaced('NOT-THE-VERIFIED-BYTES');
     const told: Told[] = [];
 
     const used = await again(told);
