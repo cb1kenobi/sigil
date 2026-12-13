@@ -10,6 +10,16 @@ dependencies, and so does what this produces.
 
 There is no `sigil dev`. This is a resolver and a compiler, not a server.
 
+## Install
+
+```sh
+npx @ttylabs/cli new my-cli    # start an app
+npm i -D @ttylabs/cli          # add the toolchain to an existing one
+```
+
+Both give you the `sigil` command. `sigil new` takes the directory to create as its
+argument and asks about the rest; [Getting started](https://github.com/cb1kenobi/sigil/blob/main/packages/sigil/docs/getting-started.md) walks through what it writes.
+
 ## Commands
 
 | Command                    | What it does                                                                                                                                           |
