@@ -4232,13 +4232,30 @@ written into the name), and each completion rule dropped (the walk, the spec).
   and the same under `Schema.commands` and assigned to `AnyCommand` -- with the type of
   every `argv` member read back as a diagnostic, and the `.d.ts` each version emits for it.
   After the change **5.1, 5.2, 5.3 and 5.9 are byte-for-byte what they were**, apart from
-  the path of the import; 5.0 now reads the same as 5.1 (the tuple, `string`, `string[] |
-  undefined`, `number`), which is the whole of what changed on 5.0. What 5.0 to 5.2 still
+  the path of the import and the one shape the next paragraph records; 5.0 now reads the
+  same as 5.1 (the tuple, `string`, `string[] | undefined`, `number`), which is the whole
+  of what changed on 5.0. What 5.0 to 5.2 still
   differ from 5.3 on is the `options` map, and is not this: an option's `choices` is
   `string` rather than the literal union and the declaration is not `readonly` before 5.3,
   which was so before and after, and is recorded rather than fixed. **Raising the floor was
   not needed, and `NoInfer` is still 5.4**: the floor would have to reach 5.4 to
   replace `Uninferred`, a separate decision and not one this made.
+
+  **Two things the review of it found, both recorded.** One declared shape now differs on
+  every version: `command<X, any>({ args: [{ name: '<n>', transform: (v) => v }] })` --
+  `any` written as the type argument for `A` -- is TS7006 where it compiled, because the
+  parameter's `args` is `any | wide`, which is `any` and gives the arrow no contextual type,
+  where `Command<O, any>` took the conditional's wide branch. Nothing inferred reaches it
+  (`Uninferred` keeps the `AnyCommand` return context from supplying `any`, and a list cast
+  `as any` has no entry to carry a transform), so it is an explicit-type-argument limit,
+  accepted: the annotated `(v: string) =>` is unaffected. And `CommandDeclaration` is public
+  from the package root, through `export * from './types.js'`, and is what a hover or an
+  error on `command(`'s parameter now names where it named `Command<O, A>`; a declaration
+  file has to be able to name it, so that is a consequence rather than a defect. Whether a version reads
+  `const` through a conditional depends on the conditional: a distributive
+  `A extends unknown ? A : never` also gives `string[]` on 5.1 and 5.9, while
+  `[A] extends [never] ? ... : A` and this one give the tuple there, so an edit to
+  `Command.args` cannot assume 5.1 reads through a conditional.
 
   **Not pinned by the suite, and why.** Nothing here runs a second TypeScript and the
   suite does not install one from the network, so the 5.0 inference itself is a measurement
