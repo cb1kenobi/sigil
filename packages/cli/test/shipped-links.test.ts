@@ -35,6 +35,12 @@ import { describe, expect, it } from 'vitest';
  * describes the file as it is on the default branch rather than as it was in
  * the version installed. That is recorded under "A tarball's markdown links
  * only to what the tarball holds" in `packages/cli/AGENTS.md`.
+ *
+ * The markdown and manifests it reads are in no turbo `inputs`, and need not be: turbo runs `build`
+ * and `type-check` only, and this file runs under vitest, which nothing caches, so a broken link
+ * fails the next run. Listing them would make a README edit move `@ttylabs/cli#build`, which the
+ * root `AGENTS.md` records as moving no task hash. `../sigil/test/markdown-reader.ts` is in that
+ * package's inputs because `tsc` compiles it, not because this test reads it.
  */
 
 const packagesDir = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
