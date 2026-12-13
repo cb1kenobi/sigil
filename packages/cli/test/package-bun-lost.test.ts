@@ -146,7 +146,6 @@ function origin(): void {
     return tgz([
       {
         data: content,
-        mode: 0o755,
         path: `./package/bin/${triple.includes('windows') ? 'bun.exe' : 'bun'}`,
       },
     ]);
