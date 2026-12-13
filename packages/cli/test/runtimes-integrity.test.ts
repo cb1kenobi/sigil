@@ -736,7 +736,15 @@ describe('verifying a runtime against its own origin', () => {
       it('should end with the rename, never use the leftover, and do so again on the next run (SIG-1132)', async () => {
         const path = await seed();
         writeFileSync(path, 'TAMPERED');
-        const bytes = archive('node', 'REAL');
+
+        // bytes the seed did not have, so a record for them can only be one this test's download wrote
+        const record = join(cached('node'), 'sigil-verified.json');
+        const verified = (content: string): Record<string, string> => ({
+          binary: `sha256:${sha256(Buffer.from(content))}`,
+        });
+        expect(JSON.parse(readFileSync(record, 'utf-8'))).toMatchObject(verified('REAL'));
+
+        const bytes = archive('node', 'FRESH');
         const calls = origin({ bytes, digest: sha256(bytes) });
         unremovable.removing = entry;
 
@@ -774,7 +782,13 @@ describe('verifying a runtime against its own origin', () => {
           expect(calls.length, `attempt ${attempt}`).toBeGreaterThan(downloads);
           expect(refused, `attempt ${attempt}`).toBeGreaterThan(before);
 
-          // the premise of the next run: what is left is still the executable that failed its check
+          // the premise of the next run: the record went down first and now answers to the new
+          // bytes, while what is left beside it is still the executable that failed its check -- so
+          // the second run starts from a mismatch the first run did not, rather than repeating it
+          expect(JSON.parse(readFileSync(record, 'utf-8')), `attempt ${attempt}`).toMatchObject({
+            ...verified('FRESH'),
+            archive: `sha256:${sha256(bytes)}`,
+          });
           expect(readFileSync(path, 'utf-8'), `attempt ${attempt}`).toBe('TAMPERED');
         }
       });
