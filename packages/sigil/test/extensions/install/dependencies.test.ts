@@ -480,6 +480,32 @@ async function listed(
 ): Promise<Proc[]> {
   const had = spent.allow(step, LISTING_DEADLINE);
 
+  // SIG1127-DIAGNOSTIC: the cold first read, with nothing started before it
+  if (process.platform === 'win32' && step === 'the first read of the process table') {
+    const t0 = Date.now();
+    const log = (m: string) =>
+      console.log(`SIG1127 node=${process.versions.node} +${Date.now() - t0}ms ${m}`);
+    let settled = false;
+    const first = processes(listing, 60_000);
+    first.then(
+      (r) => ((settled = true), log(`first read answered, rows=${r.length}`)),
+      (e: Error) => ((settled = true), log(`first read FAILED ${e.message}`))
+    );
+    const second = new Promise<void>((done) =>
+      setTimeout(() => {
+        if (settled) return done();
+        log('first read still running at 10 s: starting a second one beside it');
+        processes(listing, 30_000).then(
+          (r) => (log(`second read answered, rows=${r.length}`), done()),
+          (e: Error) => (log(`second read FAILED ${e.message}`), done())
+        );
+      }, 10_000)
+    );
+    const rows = await first;
+    await second;
+    return rows;
+  }
+
   try {
     return await processes(listing, had);
   } catch (error) {
