@@ -131,7 +131,7 @@ const TYPESCRIPT_FILE = /\.[cm]?tsx?$/;
 /**
  * Whether the app holds any TypeScript, under its own root.
  *
- * `node_modules` and every directory starting with a `.` are not the app's, and a link is
+ * `node_modules`, `dist` and every directory starting with a `.` are not the app's source, and a link is
  * not followed, so a workspace's other packages are never walked into. It stops at the
  * first file that answers, which for an app that has any is almost always the first
  * directory read.
@@ -154,7 +154,7 @@ function hasTypeScript(root: string): boolean {
 
     for (const entry of entries) {
       if (entry.isDirectory()) {
-        if (entry.name !== 'node_modules' && !entry.name.startsWith('.')) {
+        if (entry.name !== 'node_modules' && entry.name !== 'dist' && !entry.name.startsWith('.')) {
           pending.push(join(dir, entry.name));
         }
       } else if (entry.isFile() && TYPESCRIPT_FILE.test(entry.name)) {
@@ -200,7 +200,7 @@ export function typeCheck(options: TypeCheckOptions): TypeCheckResult {
       // escaped by the producer: this is a note rather than a diagnostic, so no
       // sink escapes it, and it is printed on every run of an app without a
       // tsconfig -- a failed bundle's included (SIG-447)
-      skipped: `no ${escapeControls(options.project ?? TSCONFIG)} in ${escapeControls(cwd)}, so there is nothing to type-check`,
+      skipped: `no ${escapeControls(options.project ?? TSCONFIG)} in ${escapeControls(cwd)}, so the app is not type-checked`,
     };
   }
 

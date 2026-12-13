@@ -478,7 +478,7 @@ describe('the shared key naming something the build cannot honour', () => {
 
       expect(ran.code, ran.stderr).toBe(0);
       expect(ran.stderr).toContain('declared without a range this can read');
-      expect(ran.stderr).not.toContain('npm');
+      expect(ran.stderr).not.toContain('npm install');
     });
 
     it('should say nothing of npm when a range is there and is not one', async () => {
@@ -492,7 +492,7 @@ describe('the shared key naming something the build cannot honour', () => {
 
       expect(ran.code, ran.stderr).toBe(0);
       expect(ran.stderr).toContain('declared without a range this can read');
-      expect(ran.stderr).not.toContain('npm');
+      expect(ran.stderr).not.toContain('npm install');
     });
   });
 

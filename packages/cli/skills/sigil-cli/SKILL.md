@@ -49,7 +49,8 @@ file is the short version plus the things an agent tends to get wrong.
 
 An agent has no terminal to answer a prompt. A prompt with no terminal fails
 with `Cannot prompt for "..." because the input is not a terminal` and exit 1,
-having written nothing. Pass the answer instead:
+having written nothing; `sigil add` and `sigil package` say instead which flag
+answers it (`--yes`, `--runtime`). Pass the answer instead:
 
 ```sh
 sigil new my-cli --yes --no-install --no-git   # every default; the name is required with --yes

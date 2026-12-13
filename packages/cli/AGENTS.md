@@ -4541,15 +4541,15 @@ other is refused with numbers.
   js` writes and has nothing to type-check, so the note on every `check` and `build` of a
   correct, fresh app read as a problem with it. `typeCheck()` answers `checked: false` with no
   `skipped` there, and `reportDiagnostics()` prints nothing for it. Three limits are chosen
-  rather than missed. TypeScript is any `.ts`, `.tsx`, `.mts` or `.cts` file under the
+  rather than missed. The note reads `so the app is not type-checked`, since "nothing to type-check" was untrue exactly when it was shown; it is shown for a JS app that `sigil add` has ejected a component into, which is TypeScript with no config and is news. TypeScript is any `.ts`, `.tsx`, `.mts` or `.cts` file under the
   app's root, a declaration file included -- one is TypeScript with nobody checking it, which is
-  the news -- found by a walk that skips `node_modules` and directories starting with a `.`,
+  the news -- found by a walk that skips `node_modules`, `dist` and directories starting with a `.`,
   follows no link, and stops at the first hit. A config **named** with `project` that is not
   there is still reported whatever the app holds, because the caller asked for that file. And
   the two other reasons nothing ran (no `typescript` to check with, a config that is there) are
   untouched. `should skip a JavaScript app without a word` and the two beside it in
   `test/build/typecheck.test.ts` pin it; sabotaged by taking the guard out, which fails the
-  JavaScript case and the node_modules one.
+  JavaScript case and the node_modules one. A `.ts` that is not TypeScript (an MPEG stream) counts; nothing here reads the file.
 
 ### Writing the CLI in sigil
 
