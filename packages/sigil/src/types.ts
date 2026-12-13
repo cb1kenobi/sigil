@@ -331,7 +331,9 @@ export interface Command<
 > {
   [key: string]: unknown; // custom data
   alias?: string | string[];
-  args?: A;
+  // `any` for the reason `options` below is not: an unannotated `transform` in an argument of
+  // a bare command under `Schema.commands` (SIG-1136)
+  args?: 0 extends 1 & A ? readonly (string | Argument)[] : A;
   /**
    * This command's subcommands, in every shape `Schema.commands` takes -- a
    * path, a list, or a map -- because a command's subcommands are declared the
@@ -434,7 +436,10 @@ export interface Command<
   load?: CommandLoader;
   hooks?: CommandHooks;
   name?: string;
-  options?: O;
+  // `any` is what `AnyCommand` instantiates, and an `any` here is a contextual type for
+  // nothing: a bare command under `Schema.commands` would give an unannotated
+  // `transform` parameter no type (SIG-1136)
+  options?: 0 extends 1 & O ? OptionDeclarations : O;
   path?: string;
   /**
    * Claims the rest of argv: every token after this command's name is handed
