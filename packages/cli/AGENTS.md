@@ -7315,7 +7315,7 @@ about what a valid app is would be the worse half of the feature.
 
   The sweep runs where the `.partial-*` one does, at the top of `download()`, so it only runs when
   something is being downloaded into that cache -- a build that finds its runtime cached sweeps nothing,
-  and the runtime directory of a `bun-targets/<triple>` is swept only by a download into that triple.
+  and a `bun-targets/<triple>` is swept by a download into it and by any other download (SIG-1158, below).
   Best effort and per entry, like it: a directory that cannot be examined or removed is skipped, silently,
   and what a Windows lock leaves of a half-removed one is either an entry `distrust()` discards (no record) or a complete one with its marker gone, which the next sweep gives thirty more days. It is
   `rmSync()` once, not `removeScratch()`'s retries, so an entry a scanner holds costs nothing and is tried
@@ -7337,6 +7337,24 @@ about what a valid app is would be the worse half of the feature.
   unverified is used either way. Two more limits, both costing a re-download and nothing else: a cache restored from CI carries its old modification times, so an entry restored at over thirty days is swept by the first download in that run; and `utimes` with an explicit time is the file's owner's to do, so in a cache shared between users a marker the other user owns cannot be touched, and that entry is swept thirty days after the last use by its owner. A
   user can clear the whole cache by hand at any time -- it is only ever a re-download -- and
   the README's "Packaging a binary" says where it is.
+
+  **A download sweeps every Bun cross target's directory, not only its own (SIG-1158).** SIG-1134's
+  sweep ran over the directory a download writes into, so a `bun-targets/<triple>` for a target the
+  app stopped building for -- never downloaded into again -- kept its last runtimes for ever, which
+  is the one case the sweep exists for. `download()` now also calls `sweepTargets()`, which runs
+  `sweep()` over every other directory in `bun-targets/`, for a download of the host's `node` or
+  `bun` as much as for one into a triple: any download, since the sweep runs where a download runs
+  and it is the only moment sigil is already touching the cache. It is the same rule and the same
+  best effort -- thirty days of disuse, an unmarked entry kept and given its clock, a stale
+  `.partial-*` removed, one entry per catch, silent -- and no setting: the ticket's alternative, to
+  document that abandoned targets are kept, leaves the cost the sweep was written to remove. What it
+  does not do: it does not sweep `node/` or `bun/` on a download into the other, so those two are
+  still swept only by their own downloads; and it does not remove an emptied triple
+  directory, because that removal could land between another build's `mkdirSync()` of the triple and
+  the directory it makes inside it, failing that build for an empty directory. The cost is one
+  `readdir` of `bun-targets/` and one of each triple on a download, which already spawns `tar` and
+  hashes an archive. A build that finds its runtime cached still sweeps nothing. Tested in
+  `runtimes-sweep.test.ts`, sabotaged by removing the call.
 
   **A removal of the directory that fails never replaces the download's own error, and never
   fails a runtime that was verified and cached (SIG-1125).** The `finally` goes through

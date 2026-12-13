@@ -362,4 +362,102 @@ describe('a runtime nothing has used for thirty days (SIG-1134)', () => {
       expect(readdirSync(join(bun, '..'))).toEqual(['9.9.1']);
     });
   });
+  describe('a Bun cross target nobody builds for any more (SIG-1158)', () => {
+    const COLD = { timeout: 30_000 };
+    const targets = (...more: string[]): string =>
+      join(box, 'cache', 'sigil/runtimes', 'bun-targets', ...more);
+
+    /** A Bun target's origin: npm's document for it, and its package. */
+    function npm(): void {
+      const bytes = tgz([{ data: 'REAL', path: './package/bin/bun' }]);
+      const integrity = createHash('sha512').update(bytes).digest('base64');
+
+      vi.stubGlobal('fetch', (url: string) =>
+        Promise.resolve(
+          url.startsWith('https://registry.npmjs.org/@oven%2f')
+            ? Response.json({ dist: { integrity: `sha512-${integrity}` } })
+            : new Response(new Uint8Array(bytes))
+        )
+      );
+    }
+
+    it("should be swept by a download into another target's directory", COLD, async () => {
+      const old = entry('9.9.1', { under: targets('bun-darwin-arm64'), used: 31 });
+      const recent = entry('9.9.2', { under: targets('bun-darwin-arm64'), used: 29 });
+      const older = entry('9.9.3', { under: targets('bun-windows-x64'), used: 90 });
+      npm();
+
+      const path = await bunTargetRuntime(VERSION, TARGET);
+
+      expect(path).toBe(join(targets('bun-linux-x64'), VERSION, 'bun'));
+      expect(existsSync(old)).toBe(false);
+      expect(existsSync(older)).toBe(false);
+      expect(existsSync(recent)).toBe(true);
+      expect(existsSync(path)).toBe(true);
+    });
+
+    it('should be swept by a download of the host runtime too', COLD, async () => {
+      const old = entry('9.9.1', { under: targets('bun-darwin-arm64'), used: 31 });
+      const recent = entry('9.9.2', { under: targets('bun-darwin-arm64'), used: 29 });
+      origin();
+
+      await resolve('node', VERSION, TARGET);
+
+      expect(existsSync(old)).toBe(false);
+      expect(existsSync(recent)).toBe(true);
+    });
+
+    it('should keep an entry with no marker and start its thirty days', COLD, async () => {
+      const unmarked = entry('9.9.1', { under: targets('bun-darwin-arm64') });
+      origin();
+
+      await resolve('node', VERSION, TARGET);
+
+      expect(existsSync(unmarked)).toBe(true);
+      expect(Date.now() - usedAt(unmarked)).toBeLessThan(60_000);
+    });
+
+    it('should remove what an interrupted run left in it', COLD, async () => {
+      const left = join(targets('bun-darwin-arm64'), '9.9.1.partial-abc123');
+      mkdirSync(left, { recursive: true });
+      const when = new Date(Date.now() - 2 * 60 * 60 * 1000);
+      utimesSync(left, when, when);
+      origin();
+
+      await resolve('node', VERSION, TARGET);
+
+      expect(existsSync(left)).toBe(false);
+    });
+
+    it(
+      'should go on past a triple it cannot sweep, leave what is not a triple, and still download',
+      COLD,
+      async () => {
+        const stuck = entry('9.9.1', { under: targets('bun-darwin-arm64'), used: 40 });
+        const next = entry('9.9.2', { under: targets('bun-windows-x64'), used: 40 });
+        const file = targets('a-file');
+        writeFileSync(file, 'a file where a triple belongs');
+        refuse.removing = (path) => path === stuck;
+        origin();
+
+        const path = await resolve('node', VERSION, TARGET);
+
+        expect(existsSync(stuck)).toBe(true);
+        expect(existsSync(next)).toBe(false);
+        expect(existsSync(file)).toBe(true);
+        expect(existsSync(path)).toBe(true);
+      }
+    );
+
+    it('should not sweep anything when there is no download', async () => {
+      const old = entry('9.9.1', { under: targets('bun-darwin-arm64'), used: 90 });
+      const at = entry('9.9.2', { used: 1 });
+      offline();
+
+      await resolve('node', '9.9.2', TARGET);
+
+      expect(existsSync(old)).toBe(true);
+      expect(existsSync(at)).toBe(true);
+    });
+  });
 });

@@ -891,6 +891,7 @@ async function download(runtime: Runtime, version: string, target?: Target): Pro
   // also had two `resolve()` calls in one process sharing one directory
   mkdirSync(root, { recursive: true });
   sweep(root);
+  sweepTargets(root);
   const partial = mkdtempSync(`${into}.partial-`);
 
   try {
@@ -1557,6 +1558,44 @@ function sweepUnused(at: string): void {
 
   if (Date.now() - Math.max(used, own.mtimeMs) > STALE_ENTRY) {
     rmSync(at, { force: true, recursive: true });
+  }
+}
+
+/**
+ * Sweeps every Bun cross target's directory, so a target nobody builds for any more is tidied too
+ * (SIG-1158).
+ *
+ * A download sweeps the directory it writes into, and a `bun-targets/<triple>` that is no longer
+ * downloaded into -- the app stopped targeting it -- would otherwise keep its last runtimes for
+ * good. So any download, for the host or for a target, also sweeps the other triples with the same
+ * rule, the same best effort and the same silence. The triple that was just swept is skipped. An
+ * emptied triple directory is left in place: removing it could land between another build's
+ * `mkdirSync()` and the directory it makes inside it, which would fail that build for the sake of
+ * an empty directory.
+ *
+ * @param swept - The directory `sweep()` has just been run over, which is not swept again.
+ */
+function sweepTargets(swept: string): void {
+  const root = cache(CACHE, TARGETS);
+
+  if (!root) {
+    return;
+  }
+
+  let triples: string[];
+
+  try {
+    triples = readdirSync(root);
+  } catch {
+    return;
+  }
+
+  for (const triple of triples) {
+    const at = join(root, triple);
+
+    if (at !== swept) {
+      sweep(at);
+    }
   }
 }
 
