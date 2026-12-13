@@ -38,8 +38,19 @@
  * has measured. Run `node scripts/shared-pipe-mode.mjs` from `packages/sigil`; it takes
  * about eighteen seconds, and what it started -- each trial is a process group of its own,
  * which is ended whole -- is ended, and its directories removed, when it finishes or is
- * interrupted. Only the write side is looked at: `'inherit'` clears the flag on a shared
- * stdin pipe too, and what a blocking read does to a reader was not examined.
+ * interrupted.
+ *
+ * Two more runs take an argument (SIG-1102), and say what the first does not:
+ *
+ * - `--terminal` runs the same six with the writer's stdout a terminal in place of a pipe: a
+ *   pty made by `Bun.spawn({ terminal })`, so it is run by `bun scripts/shared-pipe-mode.mjs
+ *   --terminal` and is not run under node. A terminal is read by nothing while a trial runs,
+ *   which is what a pipe nobody reads is, and a seventh trial is a reader instead of a writer.
+ * - `--read` is the other side of the pipe: a node process that reads its own stdin as a pipe,
+ *   spawns a child with `stdio: 'inherit'` or without, and is then sent bytes. `'inherit'` clears
+ *   `O_NONBLOCK` on a shared stdin as it does on a shared stdout, and what a blocking file does
+ *   to libuv's read loop is what this looks at: whether the process's own event loop keeps
+ *   running (a timer every 20 ms) once the bytes have been read and nothing more has come.
  */
 import { spawn } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
@@ -203,9 +214,21 @@ for (const [signal, code] of [
   process.on(signal, () => process.exit(code));
 }
 
-for (const trial of trials) {
-  const dir = mkdtempSync(join(tmpdir(), 'sigil-shared-pipe-'));
-  const tester = spawn(process.execPath, ['-e', trial.outer(dir)], {
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** What a trial's directory says about its writer. */
+const verdictOf = (dir) => {
+  const seen = new Set(readdirSync(dir));
+  return seen.has('returned')
+    ? `write() returned false after ${readFileSync(join(dir, 'returned'), 'utf8')} writes, and the timer ${seen.has('timer') ? 'ran' : 'did not run'}`
+    : seen.has('pid')
+      ? 'write() has not returned: the writer is blocked'
+      : 'the writer never started';
+};
+
+/** Runs `outer` with a pipe for its stdout that nothing reads past the stream's read-ahead. */
+const onPipe = async (dir, source) => {
+  const tester = spawn(process.execPath, ['-e', source], {
     stdio: ['ignore', 'pipe', 'inherit'],
     // a group of its own, which is how `clean()` reaches `inner` as well as the writer
     detached: true,
@@ -213,16 +236,174 @@ for (const trial of trials) {
   left.push({ dir, group: tester.pid });
   // the pipe fills because nothing here reads more than the stream's own read-ahead
   tester.stdout.pause();
-  await new Promise((resolve) => setTimeout(resolve, WAIT_MS));
+  await sleep(WAIT_MS);
+  return verdictOf(dir);
+};
 
-  const seen = new Set(readdirSync(dir));
-  const verdict = seen.has('returned')
-    ? `write() returned false after ${readFileSync(join(dir, 'returned'), 'utf8')} writes, and the timer ${seen.has('timer') ? 'ran' : 'did not run'}`
-    : seen.has('pid')
-      ? 'write() has not returned: the writer is blocked'
-      : 'the writer never started';
+/**
+ * Runs `outer` on a pty that nothing reads while the trial runs. The first chunk the pty
+ * delivers holds this process in its callback until the trial is over, and the verdict is
+ * taken there, before the callback returns and the pty is read again.
+ */
+const onTerminal = async (dir, source) => {
+  const started = Date.now();
+  let verdict;
+  const tester = Bun.spawn([Bun.which('node') ?? 'node', '-e', source], {
+    terminal: {
+      cols: 80,
+      rows: 24,
+      data() {
+        if (verdict === undefined) {
+          Atomics.wait(
+            new Int32Array(new SharedArrayBuffer(4)),
+            0,
+            0,
+            Math.max(0, WAIT_MS - (Date.now() - started))
+          );
+          verdict = verdictOf(dir);
+        }
+      },
+    },
+  });
+  // a pty's child is a session leader, so its group is its own
+  left.push({ dir, group: tester.pid });
+  await sleep(WAIT_MS + 1500);
+  return verdict ?? verdictOf(dir);
+};
+
+/** Reads its stdin and ticks every 20 ms, with a child spawned as `spawned` says, if any. */
+const reader = (dir, spawned) => `
+  const fs = require('node:fs');
+  let bytes = 0;
+  let ticks = 0;
+  process.stdin.on('data', (chunk) => {
+    bytes += chunk.length;
+    fs.writeFileSync(${file(dir, 'bytes')}, String(bytes));
+  });
+  setInterval(() => fs.writeFileSync(${file(dir, 'ticks')}, String(++ticks)), 20);
+  ${
+    spawned
+      ? `require('node:child_process').spawn('/bin/sleep', ['30'], { stdio: ${JSON.stringify(spawned)} }).unref();`
+      : ''
+  }
+  setTimeout(() => fs.writeFileSync(${file(dir, 'ready')}, ''), 300);
+`;
+
+/** `--read`: what a reader of a stdin it shares sees, once the file has been made blocking. */
+const readTrials = [
+  { name: 'no child', bytes: 65536 },
+  { name: "child with stdio 'ignore'", spawned: 'ignore', bytes: 65536 },
+  { name: "child with stdio 'inherit', 1 byte", spawned: 'inherit', bytes: 1 },
+  { name: "child with stdio 'inherit', 65536 bytes", spawned: 'inherit', bytes: 65536 },
+  {
+    name: "child with stdio 'inherit', socketpair",
+    spawned: 'inherit',
+    bytes: 65536,
+    socket: true,
+  },
+];
+
+const number = (dir, name) => {
+  try {
+    return Number(readFileSync(join(dir, name), 'utf8'));
+  } catch {
+    return 0;
+  }
+};
+
+const read = async (trial) => {
+  const dir = mkdtempSync(join(tmpdir(), 'sigil-shared-pipe-'));
+  const source = reader(dir, trial.spawned);
+  let tester;
+  if (trial.socket) {
+    // what a parent that is itself node hands a child: a socketpair, written to from here
+    tester = spawn(process.execPath, ['-e', source], {
+      stdio: ['pipe', 'ignore', 'inherit'],
+      detached: true,
+    });
+  } else {
+    // a pipe the shell made, which is what a client that is not node hands one: one write of
+    // `bytes` a second in, and one more byte two seconds after that
+    tester = spawn(
+      'sh',
+      [
+        '-c',
+        '(sleep 1; dd if=/dev/zero bs="$2" count=1 2>/dev/null; sleep 2; printf x; sleep 30) | "$0" -e "$1"',
+        process.execPath,
+        source,
+        String(trial.bytes),
+      ],
+      { stdio: ['ignore', 'ignore', 'inherit'], detached: true }
+    );
+  }
+  left.push({ dir, group: tester.pid });
+  if (trial.socket) {
+    setTimeout(() => tester.stdin.write(Buffer.alloc(trial.bytes)), 1000);
+    setTimeout(() => tester.stdin.write('x'), 3000);
+  }
+  await sleep(1700);
+  const first = { bytes: number(dir, 'bytes'), ticks: number(dir, 'ticks') };
+  await sleep(800);
+  const second = { bytes: number(dir, 'bytes'), ticks: number(dir, 'ticks') };
+  await sleep(1400);
+  const third = { bytes: number(dir, 'bytes'), ticks: number(dir, 'ticks') };
+  const verdict =
+    first.bytes === 0
+      ? 'nothing was read'
+      : `read ${first.bytes}; the loop ${second.ticks > first.ticks ? 'ran' : 'did not run'} while nothing more came, and ${third.ticks > second.ticks ? 'ran' : 'did not run'} after one more byte (${third.bytes} read)`;
   console.log(`${trial.name.padEnd(46)} ${verdict}`);
   clean();
+};
+
+/** `--terminal`'s seventh trial: a reader whose stdin is a terminal, sent a long line. */
+const readTerminal = async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sigil-shared-pipe-'));
+  const source = `${reader(dir, 'inherit')}
+    process.stdin.setRawMode(true);`;
+  const tester = Bun.spawn([Bun.which('node') ?? 'node', '-e', source], {
+    terminal: { cols: 80, rows: 24, data() {} },
+  });
+  left.push({ dir, group: tester.pid });
+  setTimeout(() => tester.terminal.write(Buffer.alloc(65536, 120)), 1000);
+  setTimeout(() => tester.terminal.write('x'), 3000);
+  await sleep(1700);
+  const first = { bytes: number(dir, 'bytes'), ticks: number(dir, 'ticks') };
+  await sleep(800);
+  const second = { bytes: number(dir, 'bytes'), ticks: number(dir, 'ticks') };
+  await sleep(1400);
+  const third = { bytes: number(dir, 'bytes'), ticks: number(dir, 'ticks') };
+  const verdict =
+    first.bytes === 0
+      ? 'nothing was read'
+      : `read ${first.bytes}; the loop ${second.ticks > first.ticks ? 'ran' : 'did not run'} while nothing more came, and ${third.ticks > second.ticks ? 'ran' : 'did not run'} after one more byte (${third.bytes} read)`;
+  console.log(`${"reader on a terminal, 'inherit', 65536 bytes".padEnd(46)} ${verdict}`);
+  clean();
+};
+
+const mode = process.argv[2] ?? '--pipe';
+if (!['--pipe', '--terminal', '--read'].includes(mode)) {
+  console.log('usage: shared-pipe-mode.mjs [--terminal | --read]');
+  process.exit(2);
+}
+if (mode === '--terminal' && typeof Bun === 'undefined') {
+  console.log('not run: --terminal makes a pty with Bun.spawn, so it is run by bun');
+  process.exit(0);
+}
+
+if (mode === '--read') {
+  for (const trial of readTrials) {
+    await read(trial);
+  }
+} else {
+  for (const trial of trials) {
+    const dir = mkdtempSync(join(tmpdir(), 'sigil-shared-pipe-'));
+    const verdict = await (mode === '--terminal' ? onTerminal : onPipe)(dir, trial.outer(dir));
+    console.log(`${trial.name.padEnd(46)} ${verdict}`);
+    clean();
+  }
+  if (mode === '--terminal') {
+    await readTerminal();
+  }
 }
 // nothing is left holding the tester's pipes, but the exit is not left to say so
 process.exit(0);
