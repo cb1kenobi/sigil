@@ -210,34 +210,14 @@ command, wired beside `registerHelp()` and `registerVersion()`.
   _help screen_; it is wrong here, because a single-command CLI with forty options
   is exactly the app that most wants option completion.
 
-- **It is an ordinary command, so a required option is still required -- and the
-  first reason written down for that was false.** `rq completion bash` on an app
-  declaring `'--token <t>'` answers `Missing required options: --token`, where
-  `rq --help` and `rq help` both print help: those two are _detected_ before
-  anything is validated, which is written down as help having to win because
-  "answering 'you did not say' is not an answer". The same sentence reads true of
-  a script, so the asymmetry needs a reason.
-
-  The reason first given was that suppressing validation is all-or-nothing, so a
-  `state.completion` beside `state.help` would take the `<shell>` argument's own
-  `choices` with it and a wrong shell would fall from the parser's message to the
-  emitter's. **That is not what the code does.** `!state.help` gates only the two
-  _missing-value_ throws -- `validateArgs()`'s `missingArguments` and
-  `validateOptions()`'s `missingOptions` -- while both `assertChoices()` calls run
-  unconditionally. Measured: `ch zzz --help`, on an app whose `[mode]` has
-  `choices: ['a', 'b']`, answers `Invalid value "zzz" for argument <mode>` rather
-  than printing help. So the surgical version is available and would work.
-
-  What it costs is the actual reason, and it is a shape this file refuses
-  elsewhere: a field on `ParseState` and a change to what `parse()` validates,
-  for **every** app, taken inside a ticket about a printer -- which is the same
-  call as narrowing the toolchain's type check inside a caching ticket, and as
-  the frame change refused inside a ticket about a list and then taken in one of
-  its own. Against it: the failure is loud, it names exactly what to pass, and
-  `rq --token x completion bash` works. So it stays an ordinary command, and
-  whoever picks the follow-up up has the mechanism written down -- gate the two
-  missing-value throws and nothing else, because the choices checks are already
-  unconditional.
+- **It was an ordinary command, so a required option was still required -- and
+  that was superseded by "A missing required value is not an error for this
+  command".** `rq completion bash` on an app declaring `'--token <t>'` used to
+  answer `Missing required options: --token`, on a first reason that was false
+  (that the missing-value checks could not be separated from the choices checks)
+  and a second that was a cost rather than a reason (a field on `ParseState`).
+  `needsNoValues` is that field, kept internal, and that entry is what it did;
+  `rq completion bash` now prints the script.
 
 - **The walk imports every command module, and that is the one place it is
   right.** A description and `hidden` live inside a module and an option lives

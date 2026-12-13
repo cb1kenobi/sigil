@@ -689,7 +689,8 @@ async function fetchJson(url: string): Promise<unknown> {
  * @param version - The version, without a leading `v`.
  * @param target - What is being built.
  * @param onFetch - Called before a download starts, so the caller can say so.
- *   `discarded` is why a cached copy was removed first, when one was.
+ *   `discarded` is why a cached copy was not used, when one was, and `left` is
+ *   whether it could not be removed.
  * @returns The executable to use.
  * @throws If it is not available and could not be fetched.
  */
@@ -697,11 +698,11 @@ export async function resolve(
   runtime: Runtime,
   version: string,
   target: Target,
-  onFetch?: (version: string, discarded?: string) => void
+  onFetch?: (version: string, discarded?: string, left?: boolean) => void
 ): Promise<string> {
   const here = local(runtime, target).find((one) => one.version === version);
 
-  let discarded: string | undefined;
+  let discarded: Distrusted | undefined;
 
   if (here?.path) {
     discarded = isOwn(runtime, here.path) ? distrust(runtime, version, here.path) : undefined;
@@ -711,7 +712,7 @@ export async function resolve(
     }
   }
 
-  onFetch?.(version, discarded);
+  onFetch?.(version, discarded?.why, discarded?.left);
 
   return download(runtime, version);
 }
@@ -783,7 +784,8 @@ export function bunVersion(exec: string): string {
  *   the caller for every target rather than once per target.
  * @param target - The platform and architecture being built for.
  * @param onFetch - Called before a download starts, so the caller can say so.
- *   `discarded` is why a cached copy was removed first, when one was.
+ *   `discarded` is why a cached copy was not used, when one was, and `left` is
+ *   whether it could not be removed.
  * @returns The runtime's executable.
  * @throws If the runtime could not be fetched or did not match what npm
  *   publishes for it.
@@ -791,11 +793,11 @@ export function bunVersion(exec: string): string {
 export async function bunTargetRuntime(
   version: string,
   target: Target,
-  onFetch?: (version: string, discarded?: string) => void
+  onFetch?: (version: string, discarded?: string, left?: boolean) => void
 ): Promise<string> {
   const root = cache(CACHE, TARGETS, bunTriple(target));
 
-  let discarded: string | undefined;
+  let discarded: Distrusted | undefined;
 
   if (root) {
     const at = join(cacheDir(root, 'bun', version), executable('bun', target.platform));
@@ -809,7 +811,7 @@ export async function bunTargetRuntime(
     }
   }
 
-  onFetch?.(version, discarded);
+  onFetch?.(version, discarded?.why, discarded?.left);
 
   return download('bun', version, target);
 }
@@ -958,7 +960,8 @@ async function download(runtime: Runtime, version: string, target?: Target): Pro
       // Windows refuses to replace an executable another build is running. That
       // build put the same verified bytes there, so what is there is used if it
       // still answers to the record -- and its removal is attempted, and this
-      // fails, if not
+      // fails with the rename's own error, whether or not the removal worked
+      // (SIG-1129), if not
       if (existsSync(binary) && distrust(runtime, version, binary, target) === undefined) {
         return binary;
       }
@@ -1196,9 +1199,17 @@ function isOwn(runtime: Runtime, path: string): boolean {
   return root !== undefined && isInside(root, path);
 }
 
+/** Why a cached runtime failed its check, and whether its entry is still on disk after the removal. */
+interface Distrusted {
+  /** Whether removing the entry failed, which leaves it on disk and **unused**. */
+  readonly left: boolean;
+  /** What was wrong with it, as a clause for a sentence. */
+  readonly why: string;
+}
+
 /**
  * Whether a runtime in sigil's cache is still the one that was verified, and if
- * it is not, why -- having removed it.
+ * it is not, why -- having tried to remove it.
  *
  * A cached runtime is the thing every binary built afterwards embeds, so it is
  * not trusted for being there. It is re-hashed on every use against the sha256
@@ -1213,19 +1224,28 @@ function isOwn(runtime: Runtime, path: string): boolean {
  * and **not** anyone who can write that directory, who can write the record
  * too. That is the same trust the user's own cache directory already carries.
  *
+ * **A removal that fails changes nothing about the answer (SIG-1129).** The entry failed its
+ * check, so it is not usable whether or not it could be taken away, and that is what is
+ * returned, with `left` saying which. It never throws: two callers have an error of their
+ * own to deliver (`download()`'s rename `catch` is one), and a removal's own `EBUSY` over a
+ * path would replace it. Nothing can use what is left, because every use of a cached runtime
+ * -- `resolve()`, `bunTargetRuntime()` and the rename `catch` -- asks here first and is
+ * told the same again, and a download renames over the entry, record first, so what is left
+ * is checked against the new record and is used only if it is the verified bytes.
+ *
  * @param runtime - Which runtime.
  * @param version - The version.
  * @param path - The cached executable.
  * @param target - The platform it is for, when it is a cross target's.
- * @returns `undefined` when it may be used; otherwise what was wrong with it,
- *   as a clause for a sentence. It has been removed in that case.
+ * @returns `undefined` when it may be used; otherwise what was wrong with it, and whether
+ *   the entry is still on disk.
  */
 function distrust(
   runtime: Runtime,
   version: string,
   path: string,
   target?: Target
-): string | undefined {
+): Distrusted | undefined {
   let why = 'has no verification record';
 
   try {
@@ -1269,9 +1289,11 @@ function distrust(
     // says which of them it was as far as it can be known
   }
 
-  rmSync(dirname(path), { force: true, recursive: true });
+  const entry = dirname(path);
 
-  return why;
+  removeScratch(entry);
+
+  return { left: existsSync(entry), why };
 }
 
 /**
@@ -1283,20 +1305,27 @@ function distrust(
  *
  * @param runtime - Which runtime.
  * @param version - The version.
- * @param discarded - Why a cached copy was removed first, when one was.
+ * @param discarded - Why a cached copy was not used, when one was.
  * @param target - The platform, when it is a cross target's runtime being
  *   fetched, so the line says which of several it is.
+ * @param left - Whether the cached copy could not be removed, which the line says
+ *   rather than claiming it was (SIG-1129).
  * @returns The line.
  */
 export function fetchNote(
   runtime: Runtime,
   version: string,
   discarded?: string,
-  target?: Target
+  target?: Target,
+  left?: boolean
 ): string {
   const what = target
     ? `${runtime} ${version} runtime for ${bunTriple(target)}`
     : `${runtime} ${version}`;
+
+  if (discarded && left) {
+    return `The cached ${what} ${discarded} and could not be removed, so it was not used. Fetching it again...`;
+  }
 
   return discarded
     ? `The cached ${what} ${discarded}, so it was removed. Fetching it again...`

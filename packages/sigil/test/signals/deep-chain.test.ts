@@ -40,26 +40,88 @@ beforeAll(() => {
 }, 120000);
 
 /**
- * A chain this long is far past any native stack this package runs on: the
- * write path used to overflow at a few thousand levels and a read at about two
- * thousand, and the three Node versions CI runs on do not agree on where. So the
- * assertions are about outcomes that hold whatever the limit is -- a value that
- * arrives, or the clear error with nothing cached -- and never about where the
- * stack runs out.
+ * How many links the chains are, for the tests that are about a long chain: a
+ * write that marks every link, a settle, the liveness counts. 30,000 (SIG-861,
+ * from 100,000) is what those cost against a 10 s limit, and they hold at any
+ * length past the graph's own `SHALLOW` bound.
  *
- * 30,000 (SIG-861, from 100,000): the graph's own recursion overflows a worker at
- * about 7,900 links, so this is nearly four times what it takes, and a test of it
- * costs less than a third of what 100,000 did, against a 10 s limit. At 6,000 nine
- * of these fail, which is what says it is still deep enough.
+ * It is **not** what makes a read too deep (SIG-1135). How many links one read
+ * gets through is the stack divided by what a link costs it in frames, and V8
+ * changes that cost as the graph's functions warm up. Measured in a vitest
+ * worker, the longest fresh chain one read finishes is about 5,600 links the
+ * first time and, once the same code has run a few times, anything from 24,000
+ * to 41,000 depending on the node version and the run -- either side of 30,000.
+ * So 30,000 was too deep for the first test to ask and not for the tenth, and
+ * which tests came first, how loaded the machine was and how soon the optimizer
+ * caught up decided whether five of them failed. A chain a test needs unreadable
+ * in one read is therefore built by `chain(false)` and `offsets()` with
+ * `weigh()` in each body, which puts a number of frames on every link that no
+ * tier can make small, and each of those tests asserts that the read really did
+ * run out before it asserts anything that follows.
  */
 const DEEP = 30_000;
+
+/**
+ * How many frames each link of a chain meant to be too deep to read sits on top
+ * of its source's. A frame costs at least a return address and a saved frame
+ * pointer whatever the tier, so `PAD` of them is a cost per link that
+ * optimizing the graph cannot take away. Measured in a vitest worker at its
+ * default 4 MB stack, on node 22, 24 and 26: the longest chain one read finishes
+ * is about 260 to 310 links the first time and 390 to 485 once warm, against the
+ * 30,000 a chain has -- a margin of about 60 where the unpadded chain's was 1.
+ * The engine's overflow now starts in `weigh()` far more often than in the
+ * graph's own code, so the edge cases of where the stack runs out stay with the
+ * child scenarios above, which are unpadded and run across a sweep of stack sizes.
+ */
+const PAD = 100;
+
+/**
+ * How many links apart a read in steps puts its reads. Each step reads the
+ * unevaluated links between it and the last one, nested, and a `weigh()`ed link
+ * costs several kilobytes of stack: a step has to fit in a worker's stack, which
+ * the 500 it was while links were cheap does not.
+ */
+const STEP = 20;
+
+/**
+ * Runs `read` at the bottom of `PAD` nested frames. Called from a link's body
+ * before it reads its source, it is what makes reading the chain cost stack in
+ * proportion to its length by something other than how big V8 makes the graph's
+ * own frames.
+ *
+ * @param read - What the body does.
+ * @param frames - How many frames still to add.
+ * @returns What `read` returned.
+ */
+function weigh<T>(read: () => T, frames = PAD): T {
+  return frames === 0 ? read() : weigh(read, frames - 1);
+}
+
+/** The first line of the error a read that ran out of stack throws. */
+const TOO_DEEP = /^\[SIGIL_COMPUTED_TOO_DEEP\] Computed chain too deep/;
+
+/**
+ * States that a read ran out of stack: the precondition of every test whose
+ * subject is what follows one. Asserted first, so that a read which finished
+ * -- the chain was shorter than the stack, or V8 had shrunk its frames -- fails
+ * as the precondition not being met rather than as a wrong value further on.
+ *
+ * @param thrown - What the read threw, or `undefined` if it did not.
+ */
+function expectTooDeep(thrown: unknown): void {
+  expect(thrown, 'precondition not met: the read of the chain finished').toBeInstanceOf(RangeError);
+  expect((thrown as Error).message, 'precondition not met: the error was not too deep').toMatch(
+    TOO_DEEP
+  );
+}
 
 /**
  * A chain of computeds over one state, each adding one to the one before it --
  * the shape of a running offset per row of a long list.
  *
  * @param bottomUp - Read each link as it is made, so every read is one level
- * deep and the chain ends up evaluated, with every edge in place.
+ * deep and the chain ends up evaluated, with every edge in place. Otherwise
+ * each link is `weigh()`ed, so that reading the tail in one go cannot finish.
  * @returns The state, every link in order, and the tail.
  */
 function chain(bottomUp: boolean) {
@@ -68,7 +130,9 @@ function chain(bottomUp: boolean) {
   let prev: State<number> | Computed<number> = s;
   for (let i = 0; i < DEEP; i++) {
     const p: State<number> | Computed<number> = prev;
-    const link: Computed<number> = new Computed(() => p.get() + 1);
+    const link: Computed<number> = new Computed(
+      bottomUp ? () => p.get() + 1 : () => weigh(() => p.get() + 1)
+    );
     links.push(link);
     if (bottomUp) {
       link.get();
@@ -76,6 +140,26 @@ function chain(bottomUp: boolean) {
     prev = link;
   }
   return { s, links, tail: links[links.length - 1] };
+}
+
+/**
+ * A chain whose every link reads `height` as well as the one above it, so a
+ * write to `height` dirties every link and settling the tail reruns every body,
+ * one inside the next. Evaluated bottom-up as it is made, with every body
+ * `weigh()`ed so that the rerun cannot finish.
+ *
+ * @param height - What every link reads.
+ * @returns Every link, in order.
+ */
+function offsets(height: State<number> | State<number>[]): Computed<number>[] {
+  const links: Computed<number>[] = [];
+  for (let i = 0; i < DEEP; i++) {
+    const above = links[i - 1];
+    const h = Array.isArray(height) ? height[i] : height;
+    links.push(new Computed(() => weigh(() => (above ? above.get() : 0) + h.get())));
+    links[i].get();
+  }
+  return links;
 }
 
 /**
@@ -279,10 +363,7 @@ describe('a deep computed chain', () => {
     } catch (err) {
       first = err;
     }
-    expect(first).toBeInstanceOf(RangeError);
-    expect((first as Error).message).toMatch(
-      /^\[SIGIL_COMPUTED_TOO_DEEP\] Computed chain too deep/
-    );
+    expectTooDeep(first);
     expect((first as Error & { code?: string }).code).toBe('SIGIL_COMPUTED_TOO_DEEP');
     expect((first as Error).cause).toBeInstanceOf(RangeError);
 
@@ -293,9 +374,7 @@ describe('a deep computed chain', () => {
     } catch (err) {
       second = err;
     }
-    expect((second as Error).message).toMatch(
-      /^\[SIGIL_COMPUTED_TOO_DEEP\] Computed chain too deep/
-    );
+    expectTooDeep(second);
     expect(second).not.toBe(first);
 
     // and the same chain read from the bottom up is perfectly readable
@@ -342,10 +421,8 @@ describe('a deep computed chain', () => {
     own.flush();
 
     expect(runs).toBe(2);
-    expect(errors).toHaveLength(1);
-    expect((errors[0] as Error).message).toMatch(
-      /^\[SIGIL_COMPUTED_TOO_DEEP\] Computed chain too deep/
-    );
+    expect(errors, 'precondition not met: the read of the chain finished').toHaveLength(1);
+    expectTooDeep(errors[0]);
 
     for (const link of links) {
       link.get();
@@ -364,13 +441,8 @@ describe('a deep computed chain', () => {
     const errors: string[] = [];
     own.setErrorHandler((err) => errors.push((err as Error).message));
     const heights = Array.from({ length: DEEP }, () => new State(1));
-    const offsets: Computed<number>[] = [];
-    for (let i = 0; i < DEEP; i++) {
-      const above = offsets[i - 1];
-      offsets.push(new Computed(() => (above ? above.get() : 0) + heights[i].get()));
-      offsets[i].get();
-    }
-    const tail = offsets[DEEP - 1];
+    const rows = offsets(heights);
+    const tail = rows[DEEP - 1];
     const seen: number[] = [];
     own.effect(() => {
       seen.push(tail.get());
@@ -380,13 +452,13 @@ describe('a deep computed chain', () => {
       height.set(2);
     }
     own.flush();
-    expect(errors).toHaveLength(1);
-    expect(errors[0]).toMatch(/^\[SIGIL_COMPUTED_TOO_DEEP\] Computed chain too deep/);
+    expect(errors, 'precondition not met: the settle of the chain finished').toHaveLength(1);
+    expect(errors[0]).toMatch(TOO_DEEP);
 
     // the effect kept its edge, so the next write that reaches it once the
     // chain is readable runs it again
-    for (const offset of offsets) {
-      offset.get();
+    for (const row of rows) {
+      row.get();
     }
     heights[0].set(5);
     own.flush();
@@ -400,14 +472,18 @@ describe('a deep computed chain', () => {
     // and no write could ever reach it again. The fallback is the body's answer
     // and is cached like one; what changed is that it is no longer final
     const { s, links, tail } = chain(false);
+    let thrown: unknown;
     const safe = new Computed(() => {
       try {
         return tail.get();
-      } catch {
+      } catch (err) {
+        thrown = err;
         return -1;
       }
     });
-    expect(safe.get()).toBe(-1);
+    const answer = safe.get();
+    expectTooDeep(thrown);
+    expect(answer).toBe(-1);
 
     for (const link of links) {
       link.get();
@@ -429,6 +505,7 @@ describe('a deep computed chain', () => {
         seen.push('failed');
       }
     });
+    expect(seen, 'precondition not met: the read of the chain finished').toEqual(['failed']);
 
     for (const link of links) {
       link.get();
@@ -467,6 +544,10 @@ describe('a deep computed chain', () => {
           seen.push('failed');
         }
       });
+      expect(
+        seen,
+        `precondition not met: the read of the chain finished (catching: ${catching})`
+      ).toEqual([catching ? -1 : 'failed']);
 
       for (const link of links) {
         link.get();
@@ -494,12 +575,7 @@ describe('a deep computed chain', () => {
       own.setErrorHandler((err) => errors.push(err));
       const height = new State(1);
       const trigger = new State(0);
-      const links: Computed<number>[] = [];
-      for (let i = 0; i < DEEP; i++) {
-        const above = links[i - 1];
-        links.push(new Computed(() => (above ? above.get() : 0) + height.get()));
-        links[i].get();
-      }
+      const links = offsets(height);
       const tail = links[DEEP - 1];
       // reading the trigger dirties it directly, so its body runs and catches;
       // without, it is CHECK and the error comes out of asking its sources
@@ -531,6 +607,13 @@ describe('a deep computed chain', () => {
       height.set(2);
       trigger.set(1);
       own.flush();
+      const failed = mode === 'derivation' ? -1 : 'failed';
+      const unfinished = `precondition not met: the read of the chain finished (${mode})`;
+      if (mode === 'plain effect') {
+        expect(errors, unfinished).toHaveLength(1);
+      } else {
+        expect(seen, unfinished).toEqual([DEEP, failed]);
+      }
       // back to the value the chain held, and readable again
       height.set(1);
       for (const link of links) {
@@ -538,7 +621,6 @@ describe('a deep computed chain', () => {
       }
       own.flush();
 
-      const failed = mode === 'derivation' ? -1 : 'failed';
       expect(seen).toEqual(mode === 'plain effect' ? [DEEP, DEEP] : [DEEP, failed, DEEP]);
       expect(errors).toHaveLength(mode === 'plain effect' ? 1 : 0);
     }
@@ -557,12 +639,7 @@ describe('a deep computed chain', () => {
     // every link reads `height` itself, so a write dirties every one of them and
     // settling the tail reruns every body, nested -- which is what runs out
     const height = new State(1);
-    const links: Computed<number>[] = [];
-    for (let i = 0; i < DEEP; i++) {
-      const above = links[i - 1];
-      links.push(new Computed(() => (above ? above.get() : 0) + height.get()));
-      links[i].get();
-    }
+    const links = offsets(height);
     const tail = links[DEEP - 1];
     const mid = new Computed(() => flag.get() + tail.get());
     // the effect reads `trigger` so that it is dirtied directly and its own body
@@ -582,6 +659,7 @@ describe('a deep computed chain', () => {
     height.set(2);
     trigger.set(1);
     own.flush();
+    expect(seen, 'precondition not met: the settle of `mid` finished').toEqual([DEEP, 'failed']);
     // the chain read in steps from the top level, then `mid`'s own source written
     for (const link of links) {
       link.get();
@@ -608,7 +686,7 @@ describe('a deep computed chain', () => {
         seen.push(tail.get());
       } catch {
         try {
-          for (let i = 0; i < DEEP; i += 500) {
+          for (let i = 0; i < DEEP; i += STEP) {
             links[i].get();
           }
           seen.push(tail.get());
@@ -617,12 +695,13 @@ describe('a deep computed chain', () => {
         }
       }
     });
-    expect(seen).toHaveLength(1);
+    expect(seen, 'precondition not met: the read of the chain finished').toHaveLength(1);
+    expect(typeof seen[0], 'precondition not met: the read of the chain finished').toBe('string');
     expect(seen[0]).toMatch(
       /^\[SIGIL_COMPUTED_TOO_DEEP\] Computed chain too deep.*outside any computed or effect\nSee /
     );
 
-    for (let i = 0; i < DEEP; i += 500) {
+    for (let i = 0; i < DEEP; i += STEP) {
       links[i].get();
     }
     s.set(1);
