@@ -81,6 +81,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  rmdirSync,
   rmSync,
   statSync,
   utimesSync,
@@ -890,10 +891,9 @@ async function download(runtime: Runtime, version: string, target?: Target): Pro
   // emptying: `findBinary()` then picked a stale executable over the one from
   // the verified archive, and it was hashed into the record as verified. It
   // also had two `resolve()` calls in one process sharing one directory
-  mkdirSync(root, { recursive: true });
   sweep(root);
   sweepTargets(root);
-  const partial = mkdtempSync(`${into}.partial-`);
+  const partial = scratch(runtime, version, root, `${into}.partial-`);
 
   try {
     const url = downloadUrl(runtime, version, target);
@@ -1027,6 +1027,53 @@ async function download(runtime: Runtime, version: string, target?: Target): Pro
     // cached (SIG-1125): what is left is a `.partial-*` directory, which `sweep()` removes once it is
     // an hour old, at the next download into this cache
     removeScratch(partial);
+  }
+}
+
+/**
+ * Makes the directory a download works in, beside where the entry will go, and makes the cache
+ * directory that holds it if it is not there (SIG-1183).
+ *
+ * The cache directory is made here rather than earlier because a `bun-targets/<triple>` that has
+ * been empty for thirty days is removed by `sweepTargets()` -- by any build's, not only the one
+ * downloading into it -- and a build that made it first could find it gone again by the time it
+ * made what goes inside, with an `ENOENT` for a directory it had just made. So the directory is
+ * made as late as it can be, after both sweeps, and when the make inside it still finds it gone
+ * the directory is made again and the make is retried **once**. The directory just made is new, so
+ * no sweep would take it for dormant; a second loss is something else removing it, and is an error
+ * that says so rather than a loop. Nothing unverified is used either way: what is retried is the
+ * creation of an empty directory.
+ *
+ * @param runtime - Which runtime, for the message.
+ * @param version - The version, for the message.
+ * @param root - The cache directory the entry goes into.
+ * @param prefix - The scratch directory's name, without the random part.
+ * @returns The scratch directory, which exists.
+ * @throws If the cache directory was removed twice while it was being filled.
+ */
+function scratch(runtime: Runtime, version: string, root: string, prefix: string): string {
+  mkdirSync(root, { recursive: true });
+
+  try {
+    return mkdtempSync(prefix);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      throw error;
+    }
+  }
+
+  mkdirSync(root, { recursive: true });
+
+  try {
+    return mkdtempSync(prefix);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      throw error;
+    }
+
+    throw new CLIError(
+      `Could not cache ${runtime} ${version}: another build removed its cache directory twice while this one was making it.\n  Nothing was downloaded. Run it again.`
+    );
   }
 }
 
@@ -1569,10 +1616,17 @@ function sweepUnused(at: string): void {
  * A download sweeps the directory it writes into, and a `bun-targets/<triple>` that is no longer
  * downloaded into -- the app stopped targeting it -- would otherwise keep its last runtimes for
  * good. So any download, for the host or for a target, also sweeps the other triples with the same
- * rule, the same best effort and the same silence. The triple that was just swept is skipped, and so is anything in `bun-targets/` that is not a real directory: a link there is not followed, because the sweep writes into and removes what it finds. An
- * emptied triple directory is left in place: removing it could land between another build's
- * `mkdirSync()` and the directory it makes inside it, which would fail that build for the sake of
- * an empty directory.
+ * rule, the same best effort and the same silence. The triple that was just swept is skipped, and
+ * so is anything in `bun-targets/` that is not a real directory: a link there is not followed,
+ * because the sweep writes into and removes what it finds.
+ *
+ * A triple directory that is empty once it has been swept, and has not changed for thirty days, is
+ * removed (SIG-1183), with `rmdirSync()`, which refuses a directory that holds anything. The
+ * thirty days are the directory's own modification time, which moves whenever an entry is made or
+ * removed in it: so the sweep that empties a triple does not remove it, and only a target nobody has
+ * built for a month is removed -- which is the only case where another build could be about to make
+ * it. What is left is a build reviving such a target in the microseconds between its `mkdirSync()`
+ * and the scratch directory inside it, and `scratch()` makes it again.
  *
  * @param swept - The directory `sweep()` has just been run over, which is not swept again.
  */
@@ -1599,10 +1653,27 @@ function sweepTargets(swept: string): void {
       // cache: the sweep writes a marker into what it finds and removes what has gone stale
       if (at !== swept && lstatSync(at).isDirectory()) {
         sweep(at);
+        removeDormant(at);
       }
     } catch {
       // tidying is not the job
     }
+  }
+}
+
+/**
+ * Removes a `bun-targets` triple directory that nothing is in and nothing has changed in for
+ * thirty days (SIG-1183).
+ *
+ * `rmdirSync()` and never `rmSync()`: a directory another build has just put something in is
+ * refused, and so is one that is not a directory. Best effort and silent, for the caller's catch.
+ *
+ * @param at - The triple directory, which `sweep()` has just been run over.
+ * @throws Whatever the file system throws, for the caller's per-entry catch.
+ */
+function removeDormant(at: string): void {
+  if (Date.now() - statSync(at).mtimeMs > STALE_ENTRY) {
+    rmdirSync(at);
   }
 }
 
