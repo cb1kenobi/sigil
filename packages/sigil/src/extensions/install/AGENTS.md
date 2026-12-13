@@ -874,10 +874,9 @@ scripts it will not run are something a caller has to be told; they arrive as
       the fallback is keyed on this process's pid, which every test file of the threads pool
       shares, so a bun another file started directly at the same moment could match it (it
       would need a `git` under it to be taken, and the failure says what was read); a read of
-      the table has a deadline of 40 s and is killed when it passes it, the failure naming the
-      listing and the time (SIG-1126; `processes()` takes the listing and the deadline, so a
-      stand-in that never answers proves it). 40 s is a bound taken from the one slow read on
-      record above and not a measurement of PowerShell, which is unmeasured off Windows; and a first
+      the table has a deadline (20 s since SIG-1127, 40 s before) and is killed when it passes
+      it, the failure naming the listing and the time (SIG-1126; `processes()` takes the listing
+      and the deadline, so a stand-in that never answers proves it); and a first
       read that takes longer than the whole timeout still misses the tree, which a longer
       timeout and not a better read would fix, and nothing says it was that slow. The retry is
       sabotaged on macOS by making the first read empty (the old single read fails with the
@@ -913,7 +912,7 @@ scripts it will not run are something a caller has to be told; they arrive as
       table **0 times** -- every process was gone by the first look or within one 25 ms poll. So
       the multiplication is a failure-path cost (a tree of four, a survivor, four reads of up to
       40 s each) and one read removes the multiplication and not the risk, which is what the budget
-      is for. Windows is unmeasured here and is SIG-1127's. **Proved** with stand-ins that use the
+      is for. Windows is SIG-1127's, below. **Proved** with stand-ins that use the
       budget up: a pause and then a read that never answers fails naming the second step in the
       budget's time and not the stand-in's 10 s; a step that begins with nothing left fails
       without starting the listing; `need()` names what the step needed and what was left; and
@@ -923,6 +922,48 @@ scripts it will not run are something a caller has to be told; they arrive as
       fail, the stand-in answering empty at 10 s and so not failing at all), and a read per
       survivor (the count is three). **Not shown:** that the real case is wired to it -- only
       that the pieces do what is said -- and Windows's reads.
+    - **A listing's deadline is 20 s, from a measurement of the hosted Windows runners (SIG-1127).**
+      SIG-1126's 40 s was taken from one slow test and not from a read, and nothing had timed
+      one on Windows. A temporary diagnostic (a `console.log` of each read's duration, and of an
+      empty `powershell -Command 1` beside it, removed before the PR was marked ready) ran in two CI runs of
+      PR 1083, **49091060156 (3a171d819) and 49092930517 (042273c1d)**, on node 22.23.5, 24.23.0
+      and 26.15.0 on `windows-latest`, with the whole suite running beside it: eighteen real
+      reads, three per job (the first read, the tree read, the check that the tree is gone).
+      Read from the job logs with `gh api --allow-escape-sequences repos/cb1kenobi/sigil/actions/jobs/<id>/logs`.
+
+      | read (ms)                     | node 22    | node 24    | node 26    |
+      | ----------------------------- | ---------- | ---------- | ---------- |
+      | first read, run 1             | 1710       | 3068       | 2595       |
+      | first read, run 2             | 1569       | 1800       | 1228       |
+      | later reads, run 1            | 642, 629   | 445, 446   | 574, 595   |
+      | later reads, run 2            | 455, 495   | 445, 474   | 587, 610   |
+      | empty PowerShell, 1st         | 2191, 2018 | 3767, 2646 | 2109, 2149 |
+      | empty PowerShell, 2nd and 3rd | 248 to 277 | 227 to 240 | 303 to 348 |
+
+      The first read of a job took 1.2 to 3.1 s (median 1.8 s) and every later one 0.45 to 0.64 s.
+      An empty PowerShell took 2.0 to 3.8 s the first time and 0.23 to 0.35 s after, so **the
+      first read is PowerShell's cold start and the query itself (`Get-CimInstance`) is 0.2 to
+      0.3 s**. The ticket asked whether the listing is the slow part and so whether a cheaper one
+      is worth having: it is not. What is slow is starting PowerShell once, a cheaper listing
+      (`tasklist` has no parent; `wmic` is gone from current Windows) would have to start a program
+      too, and the warm read already costs about half a second. No change was made to the
+      listing. The slowest of the eighteen was 3.1 s, which is not the 45.7 s of SIG-1123: that
+      run's time was not a listing (the log cannot say what it was), which is a reason to keep
+      a deadline rather than to raise it.
+
+      **20 s**: six times the slowest read seen and thirty times a warm one, and what must hold
+      against SIG-1128's budget: `BUDGET` is 75 s, the install is refused unless
+      `INSTALL_WINDOWS` (30 s) and `INSTALL_SLACK` (10 s, the manager's `giveUp`) are left, so
+      35 s is the most a first read may have without making the install the failure, and 40 s
+      was past it (a first read of 36 s passed its deadline and then failed the install, which
+      is the failure that is named, but for the wrong step). A read is still given no more than
+      is left (`listed()`), and what the measurement gives is a bound on a read that never ends,
+      so 20 s rather than 4 s: a loaded runner is slower than two quiet CI runs, and a deadline that
+      fires on a slow read fails a test that would have passed. `should leave the install its
+      time after a first read that took the whole deadline` holds the arithmetic with the two
+      constants the install uses, and was sabotaged with the old 40 s (it fails: 80000 is not at
+      most 75000). **Not shown:** a runner slower than these two; two runs of three were used.
+      A deadline that fires would say so by name, and that is the evidence to raise it from.
   - **A manager has no controlling terminal, and a git dependency's ssh passphrase cannot
     be typed.** Measured on macOS (Darwin 27, node 24) under a pty from `Bun.spawn({
     terminal })`: a child in the host's session opens `/dev/tty`; a child spawned
