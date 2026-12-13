@@ -674,7 +674,7 @@ interface rather than inventing one. They are written for the surface
   `scripts/shared-pipe-mode.mjs` (no argument is the six above, `--terminal` and `--read`
   are the new two; see its header). None of them exposes a site in the repository, and nothing
   is changed.
-  - **Linux.** The six trials on GitHub's `ubuntu-latest` (x64, kernel 7.0.0-1018 and 7.0.0-1020, run
+  - **Linux.** The six trials on GitHub's `ubuntu-latest` (x64, kernel 7.0.0-1018-aws and 7.0.0-1020-azure, run
     49092803046, one job per node): node 22.23.5 (libuv 1.51.0), 24.22.3 and 26.13.1 (both
     libuv 1.52.1) gave the same answer in each, and the same as macOS with node 26.14: the
     writer returns `false` and its timer runs when nobody exits, when the other process
@@ -684,8 +684,15 @@ interface rather than inventing one. They are written for the surface
     Linux is the fork path of libuv's spawn and macOS the `posix_spawn` one, so the claim above
     that both clear the flag is now measured on both. The audit's conclusion stands.
   - **A terminal.** The same six with the writer's stdout a pty (`Bun.spawn({ terminal })`,
-    Bun 1.4.4, read by nothing while a trial runs) block in **all six**, trial 1 included,
-    on macOS and on Linux with the three nodes. A terminal needs no spawn or exit to be
+    Bun 1.4.4, read by nothing after its first chunk) stop **in all six**, trial 1 included,
+    on macOS (after 2 writes) and on Linux with the three nodes (after 19 writes, 21 once; run
+    49094891532, the last version of the probe). `write()` on a terminal never returns
+    `false` -- a pty read continuously took 598,331 writes in 1.5 s without one, in review --
+    so "blocked" is the writer's count of writes standing still between two samples half a
+    second apart, and not the `false` the pipe trials look for. (The first version said
+    "blocked" for a writer that was merely fast, and ran trials 2 and 3 on a pty that had
+    been hung up, because a pty goes when its session leader exits. The writer now runs under
+    a shell that outlives it.) A terminal needs no spawn or exit to be
     blocking: `tty.WriteStream`'s constructor calls `setBlocking(true)` (read off
     `require('tty').WriteStream.toString()`), which is node's own rule for a terminal, so
     `inherit` has nothing to take away and `components/editor.ts` cannot be relying on a
@@ -700,33 +707,43 @@ interface rather than inventing one. They are written for the surface
     more byte two seconds later: with no child, with a child spawned `stdio: 'ignore'`, and
     with an inheriting child and **one** byte, the timer runs throughout; with an inheriting
     child and **65,536** bytes, it stops after the read -- the bytes arrive, the timers do
-    not -- and runs again with the next byte. Measured on macOS (node 26.14) and Linux (the
-    three nodes above), over a shell pipe and over a socketpair (what a node parent hands a
+    not -- and runs again with the next byte. It takes a read that exactly fills the buffer with nothing left
+    behind it: 65,535 bytes did not stall (a reviewer's run). Measured on macOS (node 26.14) and Linux (the
+    three nodes above, in both runs; a slow runner once ran the tick after the extra byte late,
+    which the probe now waits for), over a shell pipe and over a socketpair (what a node parent hands a
     child), the same each time. A terminal is not like that: the reader on a pty fed 65,536
-    bytes stays alive on both, and why was not looked into.
+    bytes stays alive on both, but that trial cannot reach the condition above, because a read
+    from a terminal is not expected to fill a 64 kB buffer (not measured), so it shows only
+    that nothing else about `inherit` stalls a terminal reader.
   - **What reads a piped stdin in this repository, and spawns `inherit` afterwards.** Searched
     over tracked files for `process.stdin`, `createInterface`, `stdin` options and every
     `inherit`: `mcp/src/server.ts` reads a pipe with `readline` and never spawns `inherit` --
     each tool call is a child with `stdio: ['ignore', 'pipe', 'pipe', 'ipc']`; the terminal
     wrapper and `editor.ts` read a terminal; `cli/src/commands/new.ts` spawns after its
-    prompts and reads nothing after; `extensions/spawn.ts` ends the process with the child's exit.
-    The one site that can be put in the position is `repl()`'s line mode
-    (`components/repl.ts`), which reads a piped stdin with `readline` and then runs
-    whatever `onSubmit` does. Reproduced there with the real `repl()`: `onSubmit` spawning
+    prompts and reads nothing after; `extensions/spawn.ts` sets the exit code and returns, so a caller that goes on reading
+    is the one that can be hurt. That caller is `repl()`'s line mode (`components/repl.ts`),
+    which reads a piped stdin with `readline` and then runs whatever `onSubmit` does --
+    and `commandRepl()` (`components/command-repl.ts`) is first-party code that makes
+    `onSubmit` run each line through `main()`, so `echo 'deploy prod' | mycli repl` over a
+    mounted extension reaches `runProgram()` and its `stdio: 'inherit'` and then reads on (read
+    off the code, not run through `commandRepl()`). Reproduced there with the real `repl()`: `onSubmit` spawning
     `/bin/sleep` with `stdio: 'inherit'` on its first line, fed 65,536 bytes of lines by a shell
-    pipe, froze the timer from the read until the next byte arrived (46 ticks at 1.8 s and again at 2.6 s,
+    pipe (a throwaway script, not kept), froze the timer from the read until the next byte arrived (46 ticks at 1.8 s and again at 2.6 s,
     93 at 4.0 s, after the closing line at 3 s) where the same REPL without the spawn kept ticking.
-    That is a `repl()` whose `onSubmit` runs an extension, whose child then reads the same
-    script from the same stdin, so it is a setup that was already wrong before the stall.
+    The child of that extension reads the same script from the same stdin, so the setup was
+    already wrong before the stall: it takes the lines the REPL was going to run.
   - **Not fixed, and why.** The cost is a pause until the writer sends another byte or ends,
     and it is a deadlock only for an interactive writer that sends a whole buffer at once and
     waits for a reply. The one way found to take it back is `handle.setBlocking(false)` on
     `process.stdin._handle` (not tried), which is not public API, and `inherit` is documented as handing
     the child the terminal, so a piped stdin is outside what `extensions/spawn.ts` promises.
+    The decision covers `commandRepl()` too, and is the one to overrule if a piped REPL over
+    extensions is meant to work: a fix would give `runProgram()` a stdin of its own when its
+    own is not a terminal.
     An app that has to run an inheriting child under a piped REPL gives it
     `stdio: ['ignore', 'inherit', 'inherit']` or a pipe of its own for stdin, which leaves
     the descriptor alone (`'ignore'` for every descriptor was measured on both platforms, and
-    this array on macOS). A test of it would be a test of libuv's read loop, which is the reason SIG-1099 chose not to have one; the probe is run by
+    this array by hand on macOS, outside the probe). A test of it would be a test of libuv's read loop, which is the reason SIG-1099 chose not to have one; the probe is run by
     hand.
 
   **Two immediates, because Bun reads later than Node does.** Node's poll phase is

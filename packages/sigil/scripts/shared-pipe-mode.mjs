@@ -315,7 +315,7 @@ const reader = (dir, spawned) => `
 /**
  * What a reader's directory says: bytes arrive a second in, and one more three seconds in.
  * It is sampled twice with nothing arriving, which says whether the loop runs while the
- * pipe is empty, and again once the extra byte has been read and had 300 ms to be acted on.
+ * pipe is empty, and again once the extra byte has been read and a tick has been waited for.
  */
 const observe = async (dir, bytes) => {
   const sample = () => ({ bytes: number(dir, 'bytes'), ticks: number(dir, 'ticks') });
@@ -332,7 +332,10 @@ const observe = async (dir, bytes) => {
   for (let waited = 0; waited < 4000 && number(dir, 'bytes') <= first.bytes; waited += 20) {
     await sleep(20);
   }
-  await sleep(300);
+  // a runner that is busy runs the next tick late, so it is given two seconds to run one at all
+  for (let waited = 0; waited < 2000 && number(dir, 'ticks') <= second.ticks; waited += 20) {
+    await sleep(20);
+  }
   const third = sample();
   return first.bytes === 0
     ? 'nothing was read'
