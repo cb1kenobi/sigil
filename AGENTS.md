@@ -1586,8 +1586,9 @@ why rather than what: it is the record of what each round found.
   coercion: an `int`'s transform is handed the string argv wrote. `transform-types.test.ts`
   has no annotation left in its SIG-1121 test and pins the arrow, the method form and a
   command under `Schema.commands` (map and array), so `pnpm type-check` is the sabotage. An
-  unannotated parameter in an `args` entry of a `command()` call is still the limit it was;
-  see "A `transform` is `(value: any, state) => unknown`" in
+  unannotated parameter in an `args` entry of a `command()` call has the same type since
+  SIG-1151, and so does `argv` for a `command()` under `Schema.commands`; see "A `command()`
+  under `Schema.commands` infers its options and its arguments" in
   `packages/sigil/src/parser/AGENTS.md`.
   A `.d.mts` in `scripts/` is compiled by the `type-check` of every package whose tests
   import it, so `turbo.json` hashes `scripts/**/*.d.mts` (and `packages/cli` names

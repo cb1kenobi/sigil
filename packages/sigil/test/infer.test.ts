@@ -538,3 +538,100 @@ describe('the values match the types', () => {
     });
   });
 });
+
+// SIG-1151. A `command()` written as a value of `Schema.commands` is called with the
+// schema's `AnyCommand` as its contextual return type, and TypeScript reads a return
+// type's context as an inference site: `A` -- which nothing in a command with no
+// `args` constrains -- took `any` from it, and one `any` part makes the whole `argv`
+// wide. So `argv.port` was `unknown` there and `number` in a free-standing call, and
+// adding `args: []` fixed it by giving `A` a candidate of its own. Each of these is
+// the shape that failed, with the answers the free-standing form gives; `pnpm
+// type-check` is what fails when one is wrong, and `unknown` satisfies nothing here.
+describe('a command declared under Schema.commands', () => {
+  it('should infer its options with no `args` declared', () => {
+    const schema: Schema = {
+      commands: {
+        a: command({
+          options: {
+            '--port <n>': { type: 'int' },
+            '--mode [m]': { choices: ['dev', 'prod'] },
+            '--tag [t]': { multiple: true },
+            '--no-color': null,
+            '-v': { type: 'count' },
+            '--out [file]': null,
+          },
+          run({ argv }) {
+            expectType<number>()<typeof argv.port>(true);
+            expectType<'dev' | 'prod' | undefined>()<typeof argv.mode>(true);
+            expectType<string[] | undefined>()<typeof argv.tag>(true);
+            expectType<boolean>()<typeof argv.color>(true);
+            expectType<number>()<typeof argv.v>(true);
+            expectType<string | undefined>()<typeof argv.out>(true);
+            // what it did not declare stays what it is in a free-standing call
+            expectType<unknown>()<typeof argv.verbose>(true);
+          },
+        }),
+      },
+    };
+    expect(Object.keys(schema.commands as object)).toEqual(['a']);
+  });
+
+  it('should infer a spread group and an `as const` declaration', () => {
+    const declared = { '--level <n>': { type: 'int' } } as const;
+    const schema: Schema = {
+      commands: {
+        spread: command({
+          options: { ...global, '-w, --watch': null },
+          run({ argv }) {
+            expectType<boolean>()<typeof argv.watch>(true);
+            expectType<boolean>()<typeof argv.verbose>(true);
+            expectType<number>()<typeof argv.port>(true);
+          },
+        }),
+        constant: command({
+          options: declared,
+          run({ argv }) {
+            expectType<number>()<typeof argv.level>(true);
+          },
+        }),
+      },
+    };
+    expect(Object.keys(schema.commands as object)).toEqual(['spread', 'constant']);
+  });
+
+  it('should infer arguments, with and without options beside them', () => {
+    const schema: Schema = {
+      commands: {
+        both: command({
+          options: { '--target [name]': { choices: ['node', 'browser'] } },
+          args: ['<entry>', '[extras...]'],
+          run({ argv }) {
+            expectType<string>()<typeof argv.entry>(true);
+            expectType<string[] | undefined>()<typeof argv.extras>(true);
+            expectType<'node' | 'browser' | undefined>()<typeof argv.target>(true);
+          },
+        }),
+        only: command({
+          args: [{ name: '<count>', type: 'int' }],
+          run({ argv }) {
+            expectType<number>()<typeof argv.count>(true);
+          },
+        }),
+      },
+    };
+    expect(Object.keys(schema.commands as object)).toEqual(['both', 'only']);
+  });
+
+  it('should leave a command that declares nothing with the wide argv', () => {
+    const schema: Schema = {
+      commands: {
+        bare: command({
+          run({ argv }) {
+            expectType<unknown>()<typeof argv.anything>(true);
+          },
+        }),
+      },
+    };
+    expect(Object.keys(schema.commands as object)).toEqual(['bare']);
+  });
+});

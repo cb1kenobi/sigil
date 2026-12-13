@@ -4085,7 +4085,8 @@ written into the name), and each completion rule dropped (the walk, the spec).
   refused when the declaration is initialized; the follow-up is the `satisfies` and
   then the narrowing.
 
-  One limit this found and did not cause: an **unannotated** parameter in an
+  One limit this found and did not cause, **fixed by SIG-1151 (below)**: an
+  **unannotated** parameter in an
   `args` entry's `transform` -- `args: [{ name: '<n>', transform: (v) => v }]`
   inside `command()` -- makes the entry context-sensitive, TypeScript fixes `A` at
   its default before the entry is read, and no argument is inferred (`argv.n` is
@@ -4135,6 +4136,46 @@ written into the name), and each completion rule dropped (the walk, the spec).
   `Transformer` has said since SIG-1105. Pinned in `test/transform-types.test.ts`
   ("an unannotated transform under strict"): `pnpm type-check` is what fails, and
   reverting either half fails it on the lines that half serves.
+
+  **A `command()` under `Schema.commands` infers its options and its arguments, and an
+  `args` entry's unannotated `transform` has a type (SIG-1151).** Two limits SIG-1136
+  recorded, and they are two causes rather than one inference order, so it took two
+  changes. Reproduced under the package's strict tsconfig, which is the scaffold's:
+  `command({ options: { '--port <n>': { type: 'int' } }, run({ argv }) { argv.port } })`
+  as a value of `Schema.commands` made `argv.port` `unknown`, and `number` free-standing
+  or with `args: []` added.
+
+  The first is the **return type**. A call under `Schema.commands` has `AnyCommand` as
+  its contextual return type, TypeScript reads a return type's context as an inference
+  site, and `A` -- which a command with no `args` gives nothing to infer from -- took
+  `any` from it; one `any` part makes the whole `argv` wide (`InferArgv`). `args: []`
+  worked because it gave `A` a candidate of its own. So `command()` returns
+  `Command<NoInfer<O>, NoInfer<A>>`, which stops the context being an inference site
+  for either parameter and leaves every candidate read from the argument as it was. The
+  body casts to that type: `Command<O, A>` is not assignable to it, because the
+  `InferArgv` it carries is a deferred conditional over a generic that `NoInfer` makes a
+  different one.
+
+  The second is the **contextual type of an `args` entry**. An entry holding an
+  unannotated `transform` is context-sensitive, so `A` has no candidate when the arrow's
+  parameter is typed, the default `[]` stands in, and its element 0 is `undefined` --
+  the entry was refused and `v` was TS7006. `Command.args` is now `A | readonly (string |
+  Argument)[]` (the wide list alone for `AnyCommand`, as before), so the entry has a
+  contextual type, and `A` is still inferred from the entry once its arrow has one:
+  `argv.n` is the argument's own type. The intersection `command()` uses for `options`
+  does not work here and was tried first: intersected with `[]` the element is `never`.
+  What changes for a reader is that `cmd.args` on a command with a narrow `A` reads as
+  the wide list as well, and nothing in the workspace reads it that way. The parameter is
+  still `any` (SIG-1136's decision, and SIG-1154's to revisit), so this adds a type
+  where there was an error and does not type the value.
+
+  `argv` inference is unchanged where it already worked: every `infer.test.ts` assertion
+  passes untouched, and the new "a command declared under Schema.commands" block there
+  repeats int, `choices`, `multiple`, a negated flag, a counter, a spread group, an
+  `as const` declaration, arguments with and without options, and a command that
+  declares nothing, under `Schema.commands`. Sabotaged both ways: with the return type
+  `Command<O, A>` 11 errors in `infer.test.ts` (`got: unknown`), and with `args`
+  narrowed back to `A` 16 in `transform-types.test.ts`.
 
 - **`Schema.hooks` is the root command's hooks, and declares the ones the
   root fires (SIG-1118).** The schema is initialized into the root command, so

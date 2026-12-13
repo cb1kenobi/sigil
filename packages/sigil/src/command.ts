@@ -48,6 +48,13 @@ import type { Argument, Command, OptionDeclarations } from './types.js';
  * intersection adds a second contextual type and no inference site `O` was not
  * already read from.
  *
+ * The return type is `NoInfer` for a different reason (SIG-1151). A call under
+ * `Schema.commands` has `AnyCommand` as its contextual return type, TypeScript reads
+ * that as an inference site, and a parameter nothing else constrains -- `A` in a
+ * command with no `args` -- took `any` from it, which widens the whole `argv`.
+ * `Command.args` takes the wide list beside `A` so that an `args` entry holding an
+ * unannotated `transform` has a contextual type before `A` has a candidate.
+ *
  * @param decl - The command declaration.
  * @returns The same object.
  */
@@ -57,6 +64,6 @@ export function command<
   // the wide type, and one wide part makes the whole `argv` wide again.
   const O extends OptionDeclarations = {},
   const A extends readonly (string | Argument)[] = [],
->(decl: Command<O, A> & { options?: OptionDeclarations }): Command<O, A> {
-  return decl;
+>(decl: Command<O, A> & { options?: OptionDeclarations }): Command<NoInfer<O>, NoInfer<A>> {
+  return decl as Command<NoInfer<O>, NoInfer<A>>;
 }

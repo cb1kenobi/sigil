@@ -332,8 +332,10 @@ export interface Command<
   [key: string]: unknown; // custom data
   alias?: string | string[];
   // `any` for the reason `options` below is not: an unannotated `transform` in an argument of
-  // a bare command under `Schema.commands` (SIG-1136)
-  args?: 0 extends 1 & A ? readonly (string | Argument)[] : A;
+  // a bare command under `Schema.commands` (SIG-1136). And the wide list beside `A`, so an
+  // entry with an unannotated `transform` has a contextual type before `A` has a candidate:
+  // the default `[]` has no element 0, and the entry was refused as `undefined` (SIG-1151)
+  args?: 0 extends 1 & A ? readonly (string | Argument)[] : A | readonly (string | Argument)[];
   /**
    * This command's subcommands, in every shape `Schema.commands` takes -- a
    * path, a list, or a map -- because a command's subcommands are declared the
