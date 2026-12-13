@@ -18,6 +18,11 @@ const config: ViteUserConfig = defineConfig({
     environment: 'node',
     globals: false,
     include: ['test/**/*.test.ts'],
+    // a worker thread gets node's 4 MB stack, and `test/signals/deep-chain.test.ts`
+    // is written against it: its tests build chains whose read must run out of
+    // stack, and its first test measures that the margin holds. Vitest has no
+    // option to set a thread's stack size, so a change of pool is caught there
+    // rather than prevented here
     pool: 'threads',
     reporters: ['verbose'],
     setupFiles: ['./test/setup.ts'],
