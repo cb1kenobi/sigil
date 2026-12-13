@@ -1,3 +1,4 @@
+import { writeExecutable } from '../../sigil/test/executable.ts';
 import { tgz } from '../../sigil/test/tar.ts';
 import { tempDir } from './temp.js';
 import { createHash } from 'node:crypto';
@@ -165,6 +166,66 @@ describe('a link in a runtime cache (SIG-1182)', () => {
 
       expect(existsSync(elsewhere)).toBe(false);
       expect(existsSync(at)).toBe(true);
+    }
+  );
+
+  it('should keep an entry whose marker is not a regular file, however stale', COLD, async () => {
+    const at = root('9.9.1');
+    mkdirSync(join(at, MARKER), { recursive: true });
+    age(join(at, MARKER), 90);
+    age(at, 90);
+    origin();
+
+    await resolve('node', VERSION, TARGET);
+
+    expect(existsSync(join(at, MARKER))).toBe(true);
+  });
+
+  // the sweep skips a dangling marker, and then the download that fills the entry marks it
+  it.skipIf(process.platform === 'win32')(
+    'should not create what the marker of an entry being filled points at',
+    COLD,
+    async () => {
+      const at = root(VERSION);
+      const elsewhere = join(outside(), 'created-by-a-marker');
+      mkdirSync(at, { recursive: true });
+      mkdirSync(outside(), { recursive: true });
+      symlinkSync(elsewhere, join(at, MARKER));
+      origin();
+
+      await resolve('node', VERSION, TARGET);
+
+      expect(existsSync(elsewhere)).toBe(false);
+    }
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'should not move the time of what the marker of a cached entry points at',
+    COLD,
+    async () => {
+      const at = root('9.9.1');
+      const bytes = 'REAL';
+      const file = join(outside(), 'a-file');
+      mkdirSync(at, { recursive: true });
+      mkdirSync(outside(), { recursive: true });
+      writeExecutable(join(at, EXE), bytes);
+      writeFileSync(
+        join(at, 'sigil-verified.json'),
+        JSON.stringify({
+          binary: `sha256:${createHash('sha256').update(bytes).digest('hex')}`,
+          runtime: 'node',
+          version: '9.9.1',
+        })
+      );
+      writeFileSync(file, '');
+      age(file, 90);
+      const before = statSync(file).mtimeMs;
+      symlinkSync(file, join(at, MARKER));
+      vi.stubGlobal('fetch', () => Promise.reject(new Error('the cache should have answered')));
+
+      expect(await resolve('node', '9.9.1', TARGET)).toBe(join(at, EXE));
+
+      expect(statSync(file).mtimeMs).toBe(before);
     }
   );
 });

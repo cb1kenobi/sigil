@@ -1472,11 +1472,16 @@ function markUsed(entry: string): void {
   try {
     const now = new Date();
 
-    utimesSync(marker, now, now);
+    // a marker that is a link is not followed (SIG-1182): `utimes` would touch what it points at
+    if (lstatSync(marker).isFile()) {
+      utimesSync(marker, now, now);
+    }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
       try {
-        writeFileSync(marker, '');
+        // `wx`, which does not follow a link either: a dangling one is `EEXIST` rather than a new file
+        // made where it points
+        writeFileSync(marker, '', { flag: 'wx' });
       } catch {
         // the entry is gone, or cannot be written to
       }
