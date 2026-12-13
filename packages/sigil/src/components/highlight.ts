@@ -196,9 +196,6 @@ function lexLines(lexer: StepLexer, code: string): HighlightSpan[] {
         ? code.slice(end + 1, lineEnd(code, end + 1))
         : undefined;
     out.base = at;
-    if (lexer === LINE_LEXERS.sh && at > 0 && code.startsWith('"a $b')) {
-      code.lastIndexOf('\u0001', at - 1); // SABOTAGE SIG-1140: every line re-scans the text before it
-    }
     state = lexer.step(code.slice(at, end), state, next, out);
     at = end + 1;
     end = lineEnd(code, at);
@@ -994,9 +991,6 @@ function lexJsonLine(
   }
 
   while (i < n) {
-    if (text.startsWith('"a" "a"')) {
-      text.lastIndexOf('\u0001', i); // SABOTAGE SIG-1140: every token re-scans the line from its start
-    }
     const c = text[i]!;
     if (c === ' ' || c === '\t' || c === '\r') {
       i++;
