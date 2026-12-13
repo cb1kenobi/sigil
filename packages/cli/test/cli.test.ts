@@ -1192,12 +1192,14 @@ describe('@ttylabs/cli', () => {
      */
     const reads: Record<string, string[]> = {
       // `../sigil/test/bun-pty.ts`, `../sigil/test/executable.ts`,
-      // `../sigil/test/markdown-reader.ts` and `../sigil/test/tar.ts` are files outside the
-      // package: the build's `tsc` compiles `test/`, and `hung-up-terminal.test.ts` imports the
-      // first (SIG-865), every test that writes a stub the second (SIG-1046),
-      // `shipped-links.test.ts` the third (SIG-1111) and `runtimes-integrity.test.ts` the
-      // fourth (SIG-1083)
+      // `../sigil/test/markdown-reader.ts`, `../sigil/test/tar.ts` and
+      // `../sigil/scripts/terminal-probe.d.mts` are files outside the package: the build's
+      // `tsc` compiles `test/`, and `hung-up-terminal.test.ts` imports the first (SIG-865),
+      // every test that writes a stub the second (SIG-1046), `shipped-links.test.ts` the third
+      // (SIG-1111), `runtimes-integrity.test.ts` the fourth (SIG-1083) and
+      // `terminal-probe.test.ts` the `.mjs` the fifth is the declaration of
       '@ttylabs/cli#build': [
+        '../sigil/scripts/terminal-probe.d.mts',
         '../sigil/test/bun-pty.ts',
         '../sigil/test/executable.ts',
         '../sigil/test/markdown-reader.ts',
