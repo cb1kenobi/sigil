@@ -88,6 +88,13 @@ Object.assign(fs, {
     // the removal of the entry, written out one step at a time: every file is unlinked, then
     // this stops, then the directory is removed. The files and the directory are the real ones,
     // and so is what another process does to them while it waits
+    // the removal about to start, after the build has judged the entry and looked at it again
+    if (pause === 'remove' && !paused && inEntry(join(path, exeName))) {
+      paused = true;
+      signal('remove');
+      waitFor('remove');
+    }
+
     if (pause === 'unlinked' && !paused && inEntry(join(path, exeName))) {
       paused = true;
 
@@ -133,7 +140,7 @@ if (!root || !isInside(scratch, root)) {
 
 const entry = join(root, VERSION);
 const { resolve } = await import('../src/build/runtimes.ts');
-const said: { left: boolean | undefined; why: string | undefined }[] = [];
+const said: { left: boolean | 'replaced' | undefined; why: string | undefined }[] = [];
 const target = { arch: 'x64', platform: 'linux' } as const;
 let path: string | undefined;
 let error: { message: string; name: string } | undefined;

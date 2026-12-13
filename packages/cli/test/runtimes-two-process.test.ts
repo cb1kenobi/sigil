@@ -126,7 +126,7 @@ interface Report {
   entry: string;
   error: { message: string; name: string } | undefined;
   path: string | undefined;
-  said: { left: boolean | undefined; why: string | undefined }[];
+  said: { left: boolean | 'replaced' | undefined; why: string | undefined }[];
   seen: Record<string, string>;
   use?: { content: string | undefined; exists: boolean };
 }
@@ -145,7 +145,7 @@ class Build {
   constructor(
     private readonly role: string,
     private readonly dir: string,
-    options: { park?: boolean; pause?: 'read' | 'unlinked' } = {}
+    options: { park?: boolean; pause?: 'read' | 'remove' | 'unlinked' } = {}
   ) {
     const home = join(dir, 'home');
 
@@ -267,59 +267,86 @@ afterEach(() => {
 describe('two builds filling one runtime cache, as two processes (SIG-1147)', () => {
   const SLOW = { timeout: 120_000 };
 
-  // Form 1. Build B has read the record and the executable of a cached runtime that fails its
-  // check, and has not yet said so. Build A, which found the same entry, removed it and downloaded
-  // the runtime. B then judges what it read, which does not match, and removes the entry -- and
-  // the entry it removes is A's, finished and verified.
+  /**
+   * Form 1: build B is stopped at `pause` while it judges a stale executable, and build A, which
+   * found the same entry, removes it, downloads and returns. B then goes on, with its own download
+   * held, so that what it did to A's entry can be looked at before anything is put back.
+   */
+  async function form1(pause: 'read' | 'remove') {
+    const dir = scenario();
+    const path = await stale(dir);
+    const before = archives;
+
+    const second = new Build('B', dir, { pause });
+    await second.reached(pause);
+
+    const first = new Build('A', dir, { park: true });
+    const returned = JSON.parse(await first.reached('returned')) as Report;
+
+    // verified, as handed back: the one thing that must always be true of a path
+    expect(returned.atReturn).toEqual({ content: 'REAL', exists: true });
+    expect(returned.path).toBe(path);
+    expect(returned.error).toBeUndefined();
+    expect(archives - before).toBe(1);
+
+    const hold = holdNext(second);
+    second.go(pause);
+    await hold.arrived;
+
+    await first.reached('parked');
+    first.go('use');
+    const a = await first.report();
+
+    hold.release();
+    const b = await second.report();
+
+    // B downloaded, whatever it did to A's entry, and what it ends with is verified
+    expect(b.error).toBeUndefined();
+    expect(b.path).toBe(path);
+    expect(b.atReturn).toEqual({ content: 'REAL', exists: true });
+    expect(archives - before).toBe(2);
+
+    // nothing is left that fails its check: a third build uses it with no request
+    const third = await new Build('C', dir).report();
+
+    expect(third.atReturn).toEqual({ content: 'REAL', exists: true });
+    expect(third.said).toEqual([]);
+    expect(archives - before).toBe(2);
+
+    return { a, b };
+  }
+
+  // Form 1, as it was found (SIG-1147) and as SIG-1148 closed it. B has read the record and the
+  // executable of a cached runtime that fails its check, and has not yet judged them. A, which
+  // found the same entry, removes it, downloads and returns. B then judges what it read, which does
+  // not match -- but B looked at the entry again before removing, and it is not the entry B read,
+  // so B leaves it alone. It downloads anyway, which costs a download and nothing else.
   it(
-    'should end with a verified runtime for the build that removed the entry, and a path gone from the one that had just been handed it',
+    'should leave the entry another build replaced while it was being checked, and say why',
     SLOW,
     async () => {
-      const dir = scenario();
-      const path = await stale(dir);
-      const before = archives;
+      const { a, b } = await form1('read');
 
-      const second = new Build('B', dir, { pause: 'read' });
-      await second.reached('read');
+      // A's runtime is where A was told, throughout: nothing removed it
+      expect(a.use).toEqual({ content: 'REAL', exists: true });
+      expect(b.said).toEqual([
+        { left: 'replaced', why: 'was changed by another build while it was being checked' },
+      ]);
+    }
+  );
 
-      // A runs to the end while B is deciding
-      const first = new Build('A', dir, { park: true });
-      const returned = JSON.parse(await first.reached('returned')) as Report;
-
-      // verified, as handed back: the one thing that must always be true of a path
-      expect(returned.atReturn).toEqual({ content: 'REAL', exists: true });
-      expect(returned.path).toBe(path);
-      expect(returned.error).toBeUndefined();
-      expect(archives - before).toBe(1);
-
-      // B decides, and its own download is held so that the entry is gone and not yet back
-      const hold = holdNext(second);
-      second.go('read');
-      await hold.arrived;
-
-      await first.reached('parked');
-      first.go('use');
-      const a = await first.report();
+  // What SIG-1148 left of form 1: the time between B's second look and its removal. B has judged
+  // the entry, looked again and found it as it read it, and is about to remove it. A replaces it
+  // in that time, and B removes an entry that is A's, finished and verified.
+  it(
+    'should still remove a finished entry that appears between the second look and the removal',
+    SLOW,
+    async () => {
+      const { a, b } = await form1('remove');
 
       // A's runtime was removed after A was handed it: a build that cannot find its runtime
       expect(a.use).toEqual({ content: undefined, exists: false });
-
-      hold.release();
-      const b = await second.report();
-
-      // B downloaded again, and what it ends with is verified and the same path
-      expect(b.error).toBeUndefined();
-      expect(b.path).toBe(path);
-      expect(b.atReturn).toEqual({ content: 'REAL', exists: true });
-      expect(b.said.map((one) => one.why)).toEqual(['no longer matches its verification record']);
-      expect(archives - before).toBe(2);
-
-      // nothing is left that fails its check: a third build uses it with no request
-      const third = await new Build('C', dir).report();
-
-      expect(third.atReturn).toEqual({ content: 'REAL', exists: true });
-      expect(third.said).toEqual([]);
-      expect(archives - before).toBe(2);
+      expect(b.said).toEqual([{ left: false, why: 'no longer matches its verification record' }]);
     }
   );
 

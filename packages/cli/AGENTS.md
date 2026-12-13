@@ -7398,44 +7398,58 @@ about what a valid app is would be the worse half of the feature.
   download is synchronous from its last `await` to the return, so a hook on the executable's rename
   is where B starts.
 
-  **Both forms of the limit happen between two real processes, and each ends the same way
+  **Both forms were reproduced between two real processes, and what is left of each is pinned
   (SIG-1147).** `runtimes-two-process.test.ts` runs A and B as two node processes over a scratch
   cache and a stand-in origin that holds a response on request; `runtimes-two-process-child.ts`
   pauses one of them at a named step, so the **schedule is chosen** and every file operation is the
   kernel's -- what a rename does to a directory another process is removing, and what a removal does
-  to a file just moved in, is the platform's answer and not a mock's. Form 1 pauses B after it has
-  read the stale executable and the record, runs A to the end, then lets B judge. Form 2 pauses B in
-  its removal of the entry after the files are unlinked and before the directory is, and A downloads
-  into it. Form 1 and form 2 both end with: A handed back a verified path (`REAL`, present at the
-  return) that **is gone** when A next looks; B's removal said the entry no longer matched, B
-  downloaded again, and what it returned is the verified runtime; a third build uses the entry with
-  no request, and two downloads were made. In form 2 B's `rmdir` answered `ENOTEMPTY` on macOS, on ubuntu
-  (node 24 and 26) and on Windows (node 22, 24 and 26), which the test pins -- run 49094790860 of #1092, each platform's two tests in
-  1 to 2 s -- and B's retry of the removal took A's files. By reading the code, and not
-  by anything the test pins, the directory existed throughout, so A's renames met no `ENOENT` and the
-  recovery above was not entered. **What neither
-  does is hand out an unverified runtime**: across every run below the path a build was handed held
-  the verified bytes whenever it existed, and the entry left at the end always did. What a build
-  that loses its runtime sees is its own next read of the path failing with the operating system's
-  `ENOENT`, which names the path and nothing about why -- the case for a re-check before a use is a
-  follow-up, and not a thing this entry closed. **Not a test: how often it happens unforced**, which
-  is the answer to "reliably". Measured on macOS (arm64, node 26.14), 40 runs a row, two builds
-  started a gap apart over an entry holding a stale executable of the given size, with a probe that
-  was deleted, not committed -- load average 4 to 17, so the counts move with the machine. A removal
-  of a **finished** verified entry (form 1) happened in 0 of 240 runs with a 5-byte executable
-  (gaps of 0, 20 and 60 ms, and with 4,000 files in the entry), and with a 150 MB one in 0 of 40
-  at a gap of 0 (both hash at once and both remove the stale entry), 27 to 33 of 40 at 20 ms, 39 or 40
-  of 40 at 30 ms and 40 of 40 at 45 ms, and 0 of 40 at 100 ms (the first build had finished before the
-  second looked). With 50 MB it was 0 of 40 at 10 ms and 20 of 40 at 20 ms. A removal that another
-  build's renames landed **inside** (form 2's window, as far as a probe that cannot see between an
-  unlink and a `rmdir` can say) was 2 to 5 of 40 at 20 ms with 150 MB and 4 of 40 with 50 MB, and none
-  in the 120 runs over a 4,000 file entry. The path a build was handed was already gone when it looked
-  straight away in 3 of 160 runs at 150 MB and 20 ms (and once more it vanished between a probe's
-  existence check and its read), and the file left at the end was the verified one in every run. So
-  form 1 is **not rare** where two builds start within one hash of each other over a stale
-  executable, which is a cache a build left a bad entry in; the ordinary case
-  of one build, or of a cache with no stale entry, is not touched. A natural-timing test would pass
-  or fail on the runner's load, which is the reason the committed tests choose the schedule.
+  to a file just moved in, is the platform's answer and not a mock's. Three tests, over an entry whose
+  executable fails its check:
+
+  - **Form 1, as SIG-1148 narrowed it.** B is paused after it read the stale executable and the record,
+    A runs to the end, B goes on. B judges what it read, finds the entry is not the one it looked at,
+    and **leaves A's entry alone** (`left: 'replaced'`, "was changed by another build while it was being
+    checked"). A's path is still there and verified when A looks. B downloads anyway, so a download is
+    all it cost, and B and a third build end on the verified runtime. Before SIG-1148 this same schedule
+    removed A's entry, and the test failed by that: disabling the second observation fails this test
+    and no other.
+  - **What is left of form 1.** B is paused in `rmSync()` of the entry, before its first unlink, which is
+    after the second observation. A runs to the end and B removes A's finished entry: A's path is **gone**
+    when A next looks, B's note says the entry no longer matched, B downloads and ends verified, and a
+    third build uses the entry with no request. That is the window SIG-1148 records as microseconds; it is
+    pinned so that a change that closes it has to say so.
+  - **Form 2, which SIG-1148 does not touch.** B is paused inside its removal, after the files are
+    unlinked and before the directory is, and A downloads into it. A's renames get no `ENOENT` -- by
+    reading the code, and not by anything the test pins -- so the recovery above is not entered; B's
+    `rmdir` answers `ENOTEMPTY`, and B's retry of the removal takes A's files. A's path is gone, B
+    downloads and ends verified. `ENOTEMPTY` is pinned because every platform said it: macOS, ubuntu
+    (node 24 and 26) and Windows (node 22, 24 and 26), run 49094790860 of #1092, each platform's
+    tests in 1 to 2 s.
+
+  **What none of the three does is hand out an unverified runtime**: across every run below the path a
+  build was handed held the verified bytes whenever it existed, and the entry left at the end always
+  did. What a build that loses its runtime sees is its own next read of the path failing with the
+  operating system's `ENOENT`, which names the path and nothing about why -- the case for a re-check
+  before a use is a follow-up, and not a thing this entry closed.
+
+  **Not a test: how often it happens unforced**, which is the answer to "reliably". Measured on macOS
+  (arm64, node 26.14), 40 runs a row, two builds started a gap apart over an entry holding a stale
+  executable of the given size, with a probe that was deleted, not committed -- load average 4 to 17,
+  so the counts move with the machine. **Before SIG-1148**, a removal of a finished verified entry
+  (form 1) happened in 0 of 240 runs with a 5-byte executable (gaps of 0, 20 and 60 ms, and with 4,000
+  files in the entry), and with a 150 MB one in 0 of 40 at a gap of 0 (both hash at once and both remove
+  the stale entry), 27 to 33 of 40 at 20 ms, 39 or 40 of 40 at 30 ms and 40 of 40 at 45 ms, and 0 of 40
+  at 100 ms (the first build had finished before the second looked); with 50 MB it was 0 of 40 at 10 ms
+  and 20 of 40 at 20 ms. Another build's renames landing **inside** a removal (form 2's window, as far
+  as a probe that cannot see between an unlink and a `rmdir` can say) was 2 to 5 of 40 at 20 ms with
+  150 MB and 4 of 40 with 50 MB. The path a build was handed was already gone when it looked straight
+  away in 3 of 160 runs at 150 MB and 20 ms, and the file left at the end was the verified one in every
+  run. **After SIG-1148**, on the merged tree: 0 of 240 for form 1 and 0 of 240 for a renames-inside
+  removal, at 150 MB with gaps of 20, 20, 30, 45 and 60 ms and at 50 MB with 20 ms, no path gone at the
+  return, and the final entry verified in every run. Every one of those builds still downloaded (two
+  archives a run), which is what `'replaced'` costs. So the remainders are real and were not seen
+  unforced in 240 runs: a natural-timing test would pass or fail on the runner's load, which is the
+  reason the committed tests choose the schedule.
 
   **A rename over a running executable** is refused on Windows. The other build put
   the same verified bytes there, so `download()` uses what is there if
