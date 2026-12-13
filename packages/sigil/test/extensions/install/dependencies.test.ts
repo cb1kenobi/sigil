@@ -394,6 +394,8 @@ function processes(
 
   return new Promise((done, fail) => {
     let out = '';
+    const t0 = Date.now(); // SIG1127-DIAGNOSTIC
+    let firstByte = -1; // SIG1127-DIAGNOSTIC
     const child = spawn(listing.program, [...listing.args], {
       stdio: ['ignore', 'pipe', 'inherit'],
     });
@@ -401,6 +403,7 @@ function processes(
     // something holding its stdout open would never close, and that is the hang again
     const timer = setTimeout(() => {
       child.kill('SIGKILL');
+      console.log(`SIG1127 listing TIMEOUT node=${process.versions.node} ms=${Date.now() - t0}`); // SIG1127-DIAGNOSTIC
       fail(
         new Error(
           `listing the process table with ${basename(listing.program)} timed out after ${deadline} ms and was killed`
@@ -408,7 +411,10 @@ function processes(
       );
     }, deadline);
 
-    child.stdout.on('data', (chunk: Buffer) => void (out += chunk.toString()));
+    child.stdout.on('data', (chunk: Buffer) => {
+      if (firstByte < 0) firstByte = Date.now() - t0; // SIG1127-DIAGNOSTIC
+      out += chunk.toString();
+    });
     child.on('error', (error) => {
       clearTimeout(timer);
       fail(error);
@@ -416,6 +422,10 @@ function processes(
     // `close`, not `exit`: what a listing printed last is read once its stdio has closed
     child.on('close', () => {
       clearTimeout(timer);
+      // SIG1127-DIAGNOSTIC
+      console.log(
+        `SIG1127 listing node=${process.versions.node} platform=${process.platform} ms=${Date.now() - t0} firstByteMs=${firstByte} rows=${out.split('\n').length} deadline=${deadline}`
+      );
       done(
         out
           .split(/\r?\n/)
@@ -2764,6 +2774,20 @@ describe('the real bun', () => {
       // every step is out of this one budget, which ends before the test's own timeout, so that
       // what runs out first fails with its name (SIG-1128)
       const spent = budgetOf(BUDGET);
+      // SIG1127-DIAGNOSTIC: what an empty PowerShell costs, against the listing
+      if (process.platform === 'win32') {
+        for (let i = 0; i < 3; i++) {
+          const t = Date.now();
+          const r = spawnSync(
+            systemListing().program,
+            ['-NoProfile', '-NonInteractive', '-Command', '1'],
+            { stdio: 'ignore' }
+          );
+          console.log(
+            `SIG1127 empty-powershell node=${process.versions.node} ms=${Date.now() - t} status=${r.status}`
+          );
+        }
+      }
 
       const bin = join(box, 'bin-bun');
       const exe = join(bin, process.platform === 'win32' ? 'bun.exe' : 'bun');
