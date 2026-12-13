@@ -2115,12 +2115,18 @@ The reasoning for each is in the deliberate-decisions list in `AGENTS.md`.
 
 Schema-level hooks are functions on `schema.hooks` -- one each, not a list:
 
-| Hook          | When                                                              |
-| ------------- | ----------------------------------------------------------------- |
-| `beforeParse` | Before argv is walked                                             |
-| `afterParse`  | After the values exist, before any of them is judged              |
-| `afterRun`    | After the matched command's `run()` returned or threw — see below |
-| `beforeError` | On the way out of any error — see [Errors](#errors)               |
+| Hook          | When                                                                                 |
+| ------------- | ------------------------------------------------------------------------------------ |
+| `init`        | When the schema is initialized into the root command — before `beforeParse`          |
+| `beforeParse` | Before argv is walked                                                                |
+| `afterParse`  | After the values exist, before any of them is judged                                 |
+| `afterRun`    | After the matched command's `run()` returned or threw — see below                    |
+| `beforeError` | On the way out of any error — see [Errors](#errors)                                  |
+| `help`        | Before the root's own help is rendered — see [sections](#contributing-help-sections) |
+
+The schema is the root command, so `init` and `help` are the ones a command has,
+with the same parameters. There is no `parse`: it fires when argv matches a
+command, and argv never matches the root.
 
 Command-level hooks live on `command.hooks`:
 

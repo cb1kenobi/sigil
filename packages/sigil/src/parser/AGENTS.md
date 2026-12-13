@@ -4093,3 +4093,30 @@ written into the name), and each completion rule dropped (the walk, the spec).
   old `Transformer`, so it is not this change, and an annotated parameter
   `(v: string) =>` is not affected. An option's `transform` is unaffected either
   way.
+
+- **`Schema.hooks` is the root command's hooks, and declares exactly the ones the
+  root fires (SIG-1118).** The schema is initialized into the root command, so
+  `initCommand()` fires its `init` as it is built and `resolveHelp()` asks it for
+  `help` when its screen renders, and `Schema.hooks` declared neither: a
+  TypeScript app writing either had a type error, or lost the hook's parameter
+  types, for something the runtime does. Measured on a built package with every
+  hook of `Command.hooks` and `Schema.hooks` declared on one schema and argv of
+  none, a command, `--help` and `sub --help`: `init`, `beforeParse`,
+  `afterParse`, `afterRun` and `subcommandLoaded` fire for the root as
+  documented, `help` fires for the root's own screen only, and **`parse` never
+  fires** -- it runs when argv matches a command, and nothing matches the root.
+  So `Schema.hooks` takes `init` and `help` and still has no `parse`, which is
+  the same rule as `Command.hooks` read against what the root is. Nothing the
+  schema type declared was unfired, so nothing was removed.
+
+  The members the two share are one definition: `CommandHooks` is what
+  `Command.hooks` is, and `Schema.hooks` is `Pick<CommandHooks, 'help' | 'init'>`
+  with the schema's own five beside it, so a signature is never written twice
+  and the two cannot drift. `afterRun`, `beforeError` and `subcommandLoaded`
+  stay declared on the schema with their own documentation, because what they
+  mean there (the last to run, the whole chain) is not what they mean on a
+  command; they are the same named types, which
+  `test/schema-hooks-types.test.ts` asserts member by member. That file is a
+  type test, so `pnpm check` is what fails it: dropping `init` from the `Pick`
+  fails it on the three lines that use it, and adding `parse` fails it on the
+  `@ts-expect-error` that says a schema has none.
