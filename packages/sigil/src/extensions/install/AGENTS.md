@@ -938,7 +938,12 @@ scripts it will not run are something a caller has to be told; they arrive as
       a read that is not out of the budget has none), the last also by not passing the listing on
       fails only its own; `copy` given an hour, `listen` not bounded and a minimum of 1 ms each fail
       only their own; `listed()` giving every read `LISTING_DEADLINE` fails both older budget tests
-      and the four of the real case's reads.
+      and the four of the real case's reads. The real `copyExecutable()` is shown twice, with a named
+      pipe that nothing writes to for three seconds (`cp` blocks opening it): by itself, ended by its
+      `timeout`, and as the default `copy` of `stopRealBun()`, which fails naming the copy; each fails if
+      the limit is dropped, as a copy that finishes at three seconds and not as a hang, which is
+      what a pipe nobody ever wrote to would have done. A 1 ms timeout was the first test of it and is
+      not one: `cp` completed within 1 ms in about a fifth of 3000 warm spawns.
       `copyExecutable()` and `listen` are out of the budget by `given()`: a step is given what is
       left, at most `COPY_DEADLINE` (10 s) or `LISTEN_DEADLINE` (5 s), and fails as `<step> failed
       after it was given N ms: ...` naming itself. `copyExecutable()` blocks this process (a

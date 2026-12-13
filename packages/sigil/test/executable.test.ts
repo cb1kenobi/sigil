@@ -1,6 +1,6 @@
 import { copyExecutable, writeExecutable } from './executable.js';
 import { tempDir } from './temp.js';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -161,13 +161,28 @@ describe('copyExecutable()', () => {
     'should end a copy that takes longer than the timeout it was given (SIG-1149)',
     () => {
       const dir = tempDir('sigil-executable-');
-      const to = join(dir, 'copy');
+      const fifo = join(dir, 'fifo');
 
-      // starting `cp` takes longer than a millisecond, so this one is ended before it is done
-      expect(() => copyExecutable(source(dir), to, 0o755, 1)).toThrow(/ETIMEDOUT/);
+      // `cp` blocks opening a named pipe until something writes to it, so this one does not
+      // finish for three seconds: a millisecond would be a race against how fast `cp` starts,
+      // and that is won sometimes. The writer is what ends a `cp` that was given no limit, so
+      // that a copy that ignores its timeout fails here instead of hanging this worker
+      expect(spawnSync('mkfifo', [fifo]).status).toBe(0);
+
+      const writer = spawn(process.execPath, [
+        '-e',
+        `setTimeout(() => require('fs').writeFileSync(${JSON.stringify(fifo)}, 'late'), 3000)`,
+      ]);
+
+      try {
+        expect(() => copyExecutable(fifo, join(dir, 'copy'), 0o755, 300)).toThrow(/ETIMEDOUT/);
+      } finally {
+        writer.kill('SIGKILL');
+      }
+
       // and a timeout that is long enough changes nothing
-      copyExecutable(source(dir), to, 0o755, 30_000);
-      expect(readFileSync(to, 'utf-8')).toBe(SAYS('copied'));
+      copyExecutable(source(dir), join(dir, 'copy'), 0o755, 30_000);
+      expect(readFileSync(join(dir, 'copy'), 'utf-8')).toBe(SAYS('copied'));
     }
   );
 

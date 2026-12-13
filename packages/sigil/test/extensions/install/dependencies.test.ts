@@ -303,8 +303,9 @@ function bunIn(
  * warm one. It is also
  * what keeps this consistent with `BUDGET`: the install is refused unless `INSTALL_WINDOWS` and
  * `INSTALL_SLACK` are left after the first read, and a deadline of `BUDGET` less those (35 s)
- * is the most that cannot refuse it, so a first read that ends by its own deadline never makes
- * the install the thing that fails. The 40 s it replaces was taken from one slow test and not
+ * is the most that cannot refuse it, less what the copy and the server took before it (their own
+ * limits, 15 s together, are why 20 s and not 35: with them the sum is `BUDGET` exactly), so a
+ * first read that ends by its own deadline never makes the install the thing that fails. The 40 s it replaces was taken from one slow test and not
  * from a read, and it is past that bound. A read is also given no more than is left of the
  * budget (`listed()`). A bound on a read that never ends, and not a prediction: a healthy one
  * slower than this is the read of a runner that cannot run the test.
@@ -3558,9 +3559,9 @@ describe('the process tree a test reads from the table', () => {
         modes: readonly ('hang' | 'table')[],
         {
           over = {},
-          spent,
           stop = false,
-        }: { over?: Partial<RealBunSteps>; spent: Budget; stop?: boolean }
+          total,
+        }: { over?: Partial<RealBunSteps>; stop?: boolean; total: number }
       ): Promise<RealBunSteps> {
         const bunish = await sleeper();
         const gitish = await sleeper();
@@ -3601,7 +3602,8 @@ describe('the process tree a test reads from the table', () => {
             `const fs = require('fs'); let n = ''; try { n = fs.readFileSync(${JSON.stringify(count)}, 'utf8') } catch {}; fs.appendFileSync(${JSON.stringify(count)}, 'r'); const modes = ${JSON.stringify(modes)}; if (modes[Math.min(n.length, modes.length - 1)] === 'hang') setTimeout(() => {}, 10000); else console.log(${JSON.stringify(table)})`
           ),
           slack: 500,
-          spent,
+          // begun when the sleepers are, so that starting them is not out of the budget under test
+          spent: budgetOf(total),
           timeout: 1000,
           wait: 100,
           ...over,
@@ -3610,9 +3612,7 @@ describe('the process tree a test reads from the table', () => {
 
       it('should run every step of the real case to its end, and read the table twice, not three times', async () => {
         const error = await failure(
-          stopRealBun(
-            await rig(['table', 'table', 'table'], { spent: budgetOf(30_000), stop: true })
-          )
+          stopRealBun(await rig(['table', 'table', 'table'], { total: 30_000, stop: true }))
         );
 
         // the install says it was stopped and the stand-ins are gone, so nothing is left to read
@@ -3621,7 +3621,7 @@ describe('the process tree a test reads from the table', () => {
       }, 30_000);
 
       it('should fail naming the first read, when that read does not answer', async () => {
-        const error = await failure(stopRealBun(await rig(['hang'], { spent: budgetOf(2500) })));
+        const error = await failure(stopRealBun(await rig(['hang'], { total: 2500 })));
 
         expect(error?.message).toMatch(
           /^the first read of the process table failed after it was given \d+ ms: listing the process table with \S+ timed out/
@@ -3630,9 +3630,7 @@ describe('the process tree a test reads from the table', () => {
       }, 15_000);
 
       it('should fail naming the read of the tree, when that read does not answer', async () => {
-        const error = await failure(
-          stopRealBun(await rig(['table', 'hang'], { spent: budgetOf(3500) }))
-        );
+        const error = await failure(stopRealBun(await rig(['table', 'hang'], { total: 3500 })));
 
         expect(error?.message).toMatch(
           /^reading the tree while the install ran failed after it was given \d+ ms: listing the process table with \S+ timed out/
@@ -3642,7 +3640,7 @@ describe('the process tree a test reads from the table', () => {
 
       it('should fail naming the last read, when that read does not answer', async () => {
         const error = await failure(
-          stopRealBun(await rig(['table', 'table', 'hang'], { spent: budgetOf(3500) }))
+          stopRealBun(await rig(['table', 'table', 'hang'], { total: 3500 }))
         );
 
         expect(error?.message).toMatch(
@@ -3653,9 +3651,7 @@ describe('the process tree a test reads from the table', () => {
 
       it('should say the budget ran out, naming the step, when a read is given too little to mean anything', async () => {
         // less than a read may have, whatever the steps before it took
-        const error = await failure(
-          stopRealBun(await rig(['table'], { spent: budgetOf(MIN_LISTING - 1) }))
-        );
+        const error = await failure(stopRealBun(await rig(['table'], { total: MIN_LISTING - 1 })));
 
         expect(error?.message).toMatch(
           new RegExp(
@@ -3683,7 +3679,7 @@ describe('the process tree a test reads from the table', () => {
                   }
                 },
               },
-              spent: budgetOf(1500),
+              total: 1500,
             })
           )
         );
@@ -3694,12 +3690,41 @@ describe('the process tree a test reads from the table', () => {
         expect(counted()).toBe(0);
       }, 15_000);
 
+      it.skipIf(process.platform === 'win32')(
+        'should hand the copy of bun the limit it was given, with the real `copyExecutable()`',
+        async () => {
+          const fifo = join(box, 'fifo');
+
+          // a bun that cannot be copied for three seconds, because `cp` blocks opening it until
+          // something writes: with no stand-in `copy` the real one runs, and it ends by the time
+          // it was given, or a copy that was not given one finishes and the test fails
+          expect(spawnSync('mkfifo', [fifo]).status).toBe(0);
+
+          const writer = spawn(process.execPath, [
+            '-e',
+            `setTimeout(() => require('fs').writeFileSync(${JSON.stringify(fifo)}, 'late'), 3000)`,
+          ]);
+
+          try {
+            const steps = await rig(['table'], { total: 1500 });
+            const error = await failure(stopRealBun({ ...steps, bun: fifo, copy: undefined }));
+
+            expect(error?.message).toMatch(
+              /^copying bun into the box failed after it was given \d+ ms: .*ETIMEDOUT/
+            );
+          } finally {
+            writer.kill('SIGKILL');
+          }
+        },
+        15_000
+      );
+
       it('should fail naming the server, when it does not start', async () => {
         const error = await failure(
           stopRealBun(
             await rig(['table'], {
               over: { listen: () => new Promise<void>(() => undefined) },
-              spent: budgetOf(1500),
+              total: 1500,
             })
           )
         );
