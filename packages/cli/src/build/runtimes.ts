@@ -692,7 +692,8 @@ async function fetchJson(url: string): Promise<unknown> {
  * @param onFetch - Called before a download starts, so the caller can say so.
  *   `discarded` is why a cached copy was not used, when one was, and `left` is
  *   whether it could not be removed, or `'replaced'` when another build changed it while it was
- *   checked and nothing was removed.
+ *   checked, which is not the entry that was judged: what is there is checked once more
+ *   (SIG-1157) and the cached copy is used when it passes, so this is said only when a download follows.
  * @returns The executable to use.
  * @throws If it is not available and could not be fetched.
  */
@@ -796,7 +797,8 @@ export function bunVersion(exec: string): string {
  * @param onFetch - Called before a download starts, so the caller can say so.
  *   `discarded` is why a cached copy was not used, when one was, and `left` is
  *   whether it could not be removed, or `'replaced'` when another build changed it while it was
- *   checked and nothing was removed.
+ *   checked, which is not the entry that was judged: what is there is checked once more
+ *   (SIG-1157) and the cached copy is used when it passes, so this is said only when a download follows.
  * @returns The runtime's executable.
  * @throws If the runtime could not be fetched or did not match what npm
  *   publishes for it.
@@ -1251,8 +1253,9 @@ function isOwn(runtime: Runtime, path: string): boolean {
 interface Distrusted {
   /**
    * Whether removing the entry failed, which leaves it on disk and **unused** -- or `'replaced'`,
-   * when no removal was tried because another build changed the entry while it was being checked
-   * (SIG-1148), which is not the entry that failed.
+   * when another build changed the entry while it was being checked (SIG-1148), which is not
+   * the entry that failed. Nothing was removed on that account; what `distrustOnce()` does with what
+   * is there afterwards is its own.
    */
   readonly left: boolean | 'replaced';
   /** What was wrong with it, as a clause for a sentence. */
@@ -1288,8 +1291,8 @@ interface Distrusted {
  * **An entry another build changed while it was hashed is left alone (SIG-1148).** The record and
  * the executable are observed before the hash and again before a removal, and an entry that is
  * not what was judged -- a record or an executable renamed in, or the whole entry gone -- is
- * not removed and is not judged again: another build owns it now, so what was read describes
- * nothing that is there. The answer is still "not usable", with `left` of `'replaced'`, and the
+ * not removed on that judgment and not judged again by it: another build owns it now, so what was read describes
+ * nothing that is there (`distrustOnce()` looks at what is there, once). The answer is still "not usable", with `left` of `'replaced'`, and the
  * caller downloads, or finds the new one verified by the next check. This narrows the window
  * to the time between that second observation and the removal; it does not close it.
  *
@@ -1370,8 +1373,7 @@ function distrust(
  * checked against its own record by the same `distrust()` -- the same record, the same hash, and a
  * removal if it fails -- and used if it passes, which saves the download the first answer would
  * have started. **Once**: a second `'replaced'` is another build at work again, and chasing it is
- * a loop with no end, so the caller downloads as it did before. An entry that is not there at all
- * has nothing to look at and is not looked at.
+ * a loop with no end, so the caller downloads as it did before.
  *
  * What the caller is told when it does download is the **first** answer, which is the true one:
  * the entry it judged was changed by another build. The second check is only a reason it did not
@@ -1392,7 +1394,7 @@ function distrustOnce(
 ): Distrusted | undefined {
   const first = distrust(runtime, version, path, target);
 
-  if (first?.left !== 'replaced' || !existsSync(path)) {
+  if (first?.left !== 'replaced') {
     return first;
   }
 
@@ -1445,7 +1447,7 @@ function observe(path: string): string {
  *   fetched, so the line says which of several it is.
  * @param left - Whether the cached copy could not be removed, which the line says
  *   rather than claiming it was (SIG-1129), or `'replaced'` when another build changed it
- *   while it was checked and no removal was tried (SIG-1148).
+ *   while it was checked, which is the answer to the entry it judged (SIG-1148, SIG-1157).
  * @returns The line.
  */
 export function fetchNote(

@@ -195,27 +195,6 @@ describe('an entry another build replaced while it was being checked (SIG-1157)'
     expect(readFileSync(used, 'utf-8')).toBe('REAL');
   });
 
-  it('should not look again when the entry is gone', async () => {
-    const { downloads, path, urls } = await failing('node', resolveNode);
-    let hashed = 0;
-
-    afterRead = (read) => {
-      if (read === path) {
-        hashed++;
-        rmSync(dirname(path), { force: true, recursive: true });
-      }
-    };
-
-    const said: unknown[] = [];
-    await resolve('node', VERSION, TARGET, (...told) => said.push(told));
-
-    afterRead = undefined;
-
-    expect(hashed).toBe(1);
-    expect(said).toHaveLength(1);
-    expect(urls.length).toBeGreaterThan(downloads);
-  });
-
   // POSIX only, as `runtimes-target.test.ts` is: the fixture archive names the host's executable
   it.skipIf(process.platform === 'win32')('should use it for a Bun cross target too', async () => {
     const { downloads, path, urls } = await failing('bun', () => bunTargetRuntime(VERSION, TARGET));

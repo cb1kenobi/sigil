@@ -269,8 +269,8 @@ describe('two builds filling one runtime cache, as two processes (SIG-1147)', ()
 
   /**
    * Form 1: build B is stopped at `pause` while it judges a stale executable, and build A, which
-   * found the same entry, removes it, downloads and returns. B then goes on, with its own download
-   * held, so that what it did to A's entry can be looked at before anything is put back.
+   * found the same entry, removes it, downloads and returns. B then goes on -- with its own download
+   * held, for `'remove'`, which still downloads (SIG-1157) -- so that what it did to A's entry can be looked at before anything is put back.
    */
   async function form1(pause: 'read' | 'remove') {
     const dir = scenario();

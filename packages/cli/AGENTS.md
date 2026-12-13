@@ -7464,17 +7464,21 @@ about what a valid app is would be the worse half of the feature.
   `'replaced'`, `distrust()` again -- the same record, the same hash, and the same removal if that one
   fails -- and the entry is used if the second look passes, with no request and no "Fetching it
   again" line. **Once and never a loop**: a second `'replaced'` is another build at work again, and
-  the build downloads as it did before. An entry that is not there is not looked at (nothing to
-  hash), and an entry that fails its record the second time is removed by that second look and
+  the build downloads as it did before. An entry that fails its record the second time is removed by that second look and
   fetched, with the **first** answer as what the note says -- `'replaced'`, "was changed by another
   build while it was being checked", which is true -- because the second look is only the reason a
   download did not start, and has nothing to say when one did. The one place it is not applied is the
   rename `catch` in `download()` (Windows, a rename over a running executable), which asks `distrust()`
   directly and fails with the rename's own error on a `'replaced'`: it is inside what SIG-1159 is
-  changing, and it never downloaded, so it is not the case the ticket named; recorded as a follow-up.
+  changing, and it never downloaded, so it is not the case the ticket named; recorded as a follow-up. The second look is a check that judges and removes, run when another build is known to be
+  writing, so it can be the SIG-1133 step-2 remover itself: with a leftover executable under a record
+  another build has just laid, a second look that observes before that build's executable rename
+  removes its record, and that build recovers through its `ENOENT` path. In almost every timing the
+  rename lands inside the second hash and the answer is `'replaced'` again. Nothing unverified is
+  handed out either way; it is one more entrant to a window recorded above, not a new one.
   Pinned in `runtimes-reuse.test.ts` (one download, not two, for a Node runtime and a Bun cross
   target; the bad replacement downloads; a replacement that lands again is looked at twice and not
-  three times; a vanished entry is not looked at) and, between two real processes, by form 1 above:
+  three times;) and, between two real processes, by form 1 above:
   `archives - before` is **1** where it was 2, and `runtimes-two-process.test.ts` says so. Disabling
   the second look fails six tests: three of `runtimes-reuse.test.ts`, form 1, and the two
   `runtimes-integrity.test.ts` ones that asserted the download.

@@ -1161,7 +1161,7 @@ describe('verifying a runtime against its own origin', () => {
       expect(existsSync(join(cached('node'), 'sigil-verified.json'))).toBe(true);
     });
 
-    it('should leave an entry whose executable alone was replaced by one of the same size and time', async () => {
+    it('should not remove an entry on the first judgment when its executable alone was replaced by one of the same size and time', async () => {
       const path = await failing();
       const bytes = archive('node', 'REAL');
       origin({ bytes, digest: sha256(bytes) });
