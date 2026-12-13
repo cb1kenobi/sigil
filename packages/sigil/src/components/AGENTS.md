@@ -14187,6 +14187,78 @@ there is the bars, which are drawn on every line.
   -- the fake CPU clock is an exact floor, with no stale reading to be under and no
   noise to sample past.
 
+- **The timing checks outside `growthOf()` were listed again against SIG-1140's load,
+  and none needed changing (SIG-1144).** SIG-1140 measured a read waiting two to
+  seven times its CPU time on an oversubscribed runner, which `growthOf()` copes
+  with and a test that times something itself does not. Every test in the
+  repository that reads `performance.now()`, `Date.now()` or `process.hrtime`
+  and asserts on the difference was read, in `packages/*/test`, `examples/*/test`
+  and `website/test`, and the ones that bound a wall-clock time were **measured at
+  a load average of 17 to 49** -- which is the loaded case already, so a headroom
+  below is against a measurement that carries SIG-1140's inflation and not an idle
+  one. The list of fifty-odd files that read a clock falls into five kinds, and
+  four of them are safe by construction:
+
+  - **A deadline in a polling loop** (`Date.now() + 20_000`, then poll until a
+    screen shows something): it ends a wait and compares nothing, and the only way
+    load breaks it is a runner that cannot draw the screen in 5 to 20 seconds,
+    which is SIG-861's question. `examples/*/test`, `packages/pty/test`,
+    `packages/mcp/test`, `components/editor.test.ts`, `vt/spawn.test.ts`'s own
+    `waitFor`s, `new-linters.test.ts`' shared `BUDGET`, `tty-child.ts` (a quiet
+    period with a cap, which is a synchronization rule and not an assertion).
+  - **A lower bound over a real wait** (`ms >= 10` after a 15 ms sleep, `waited >=
+    1900` against a 2,000 ms cap, `took > DELAY + 4000` in the git client):
+    contention only makes the measured time longer, so it cannot fail in the
+    direction load pushes. `after-run*.test.ts`, `util/sleep-sync.test.ts`,
+    `git-client`'s `took`, `vt/spawn.test.ts`.
+  - **A fake clock**: `repl-history-stuck-lock.test.ts` and
+    `repl-history-takeover.test.ts` fake `Date` and advance it from `sleepSync()`, so
+    their 3,000, 3,600 and 1,000 to 1,500 are the clock's and not the machine's.
+    `frame-timer.test.ts` injects its clock, and `website/test/highlight.test.ts`
+    jumps `Date.now()` on purpose.
+  - **A timestamp compared with a timestamp a minute away**: `trash.test.ts`'s
+    `deleted` against `Date.now() +- 60_000`, `updates*.test.ts` and
+    `runtimes-cache.test.ts` stamping a cache, `after-run`'s `ms < 60_000` (which
+    exists to tell a duration from an epoch reading, 29 million times under one).
+  - **An upper bound on work the test makes happen**, which is where a loaded
+    runner could matter, and is the table below. Each is a bound on a wall-clock
+    time against a limit written beside it; none compares two measured times.
+
+  | Test                                                                                               | Bound                                 | Measured at load 17 to 49                                      | Headroom                    | Verdict                                                                                                                                                        |
+  | -------------------------------------------------------------------------------------------------- | ------------------------------------- | -------------------------------------------------------------- | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | `completion-live.test.ts` (cli), a list of 20,000 in bash                                          | 15,000 ms                             | 1,337 to 2,304 ms                                              | 6.5x                        | safe, the thinnest: the quadratic was 40 s on bash 3.2, 2.7x over the bound, so a wider bound loses more than it buys; a ratio needs a second spawn per sample |
+  | `completion-live.test.ts` (cli), the five kills (hang, block, slow start, ignores TERM, held pipe) | 20,000 to 30,000 ms                   | 3,038 to 3,076 ms                                              | 6.5 to 10x                  | safe: 3 s of it is the script's own watchdog, a timer and not CPU, and what is left is a shell start                                                           |
+  | `completion-live.test.ts` (cli), `hang`                                                            | 20,000 ms                             | 1,047 ms                                                       | 19x                         | safe                                                                                                                                                           |
+  | `completion-live-interrupt.test.ts`, Ctrl-C back at the prompt                                     | 2,000 ms                              | 10 to 55 ms                                                    | 36x                         | safe; the bound is under the watchdog's 3 s, which is what an app left to it reads                                                                             |
+  | `completion-live.test.ts` (sigil), a source that never answers                                     | 5,000 ms                              | 32 ms, for a 30 ms timeout                                     | 150x                        | safe                                                                                                                                                           |
+  | `vt/spawn.test.ts` and the Bun host, the wait at the cap                                           | 1,900 to 5,000 ms                     | 2,004 to 2,500 ms                                              | 2x the design's own ceiling | safe: 2,500 is the cap and the 500 ms read after it, so a stall of 2.5 s past that is what it takes                                                            |
+  | `vt/keys.test.ts`, a 20,000-deep paste marker                                                      | 1,000 ms                              | 4 ms                                                           | 250x                        | safe; the quadratic is seconds                                                                                                                                 |
+  | `ansi/strip.test.ts`, 100,000 C1 characters                                                        | 2,000 ms                              | 32 ms                                                          | 62x                         | safe; the quadratic was ten seconds                                                                                                                            |
+  | `png/decode.test.ts`, the inflate bomb                                                             | 1,000 ms                              | 2 ms                                                           | 500x                        | safe, SIG-657's hang guard                                                                                                                                     |
+  | `screenshot/rasterize.test.ts`, refusing a 4000 x 4000 grid                                        | 250 ms                                | under 1 ms                                                     | over 250x                   | safe, and `read` is asserted 0, which is the work counted                                                                                                      |
+  | `screenshot/rasterize.test.ts`, a glyph off the 16-bit plane                                       | 2,000 ms                              | under 1 ms                                                     | over 2,000x                 | safe                                                                                                                                                           |
+  | `components/repl-history-windows.test.ts`, no wait for a stale lock                                | 2,000 ms                              | 1 ms                                                           | 2,000x                      | safe: a stall of two seconds is what a wait of three would have been                                                                                           |
+  | `extensions/install/lock.test.ts`, fail at once                                                    | 2,000 ms                              | under 1 ms                                                     | 2,000x                      | safe, and `not.toBeInstanceOf(CLIError)` is the wait counted: waiting out five seconds is a `CLIError`                                                         |
+  | `extensions/install/git.test.ts`, a `git` that never stops writing                                 | 20,000 ms                             | 107 ms                                                         | 190x                        | safe                                                                                                                                                           |
+  | `cli/test/repl-history.test.ts`, a trim and an append against `STALE_LOCK`                         | median 1,500, p95 3,000, p99 1,500 ms | median 3.9 ms and p95 6.3 for the trim, p99 3.1 for the append | 240x or more                | safe: sized from Windows jobs already, and a median and a percentile rather than a maximum                                                                     |
+  | `signals/deep-chain.test.ts`, `passonce`                                                           | 2,000 ms                              | 0 ms                                                           | none to speak of            | safe: it is a hang guard, a write that never returns                                                                                                           |
+  | `examples/chat/test/assistant.test.ts`, an abort over a 60 s pace                                  | 5,000 ms                              | 11 ms                                                          | 450x                        | safe                                                                                                                                                           |
+  | `website/test/nearest-route.test.ts`, an enormous address                                          | 500 ms                                | 0.7 ms                                                         | 700x                        | safe                                                                                                                                                           |
+
+  `extensions/install/dependencies.test.ts` holds three more (`timeout + 5000`,
+  `timeout + 8000`, `< 8000` over a stand-in that sleeps 10 s and a 2.5 s deadline).
+  They are not assessed here: another ticket's stack is rewriting that file's
+  listing budget (SIG-1127, SIG-1128), and the margins are listed with that work.
+
+  What was **not** changed, and why it is not a gap. A `growthOf()` over a few of
+  the linear-time bounds above (`strip`, `keys`, `nearest-route`) would be a better
+  test than a bound and was left, because each already has two orders of magnitude
+  of headroom against a loaded machine and a quadratic is another order over that, so
+  a ratio would buy a margin that is not short. The shells' bounds read 3 s
+  whatever the load because that is the script's own watchdog, a timer and not CPU.
+  Not looked at: a test with a timeout and no clock, which is SIG-861's, and a
+  test that races two real timers without reading a clock.
+
 - **The read count is sized after a warm-up read and sized again by a batch that
   does not fill the span, because one cold read decided it (SIG-727).**
   `markdown-malformed.test.ts` failed on an Ubuntu job, node 24, in PR #725 -- a PR

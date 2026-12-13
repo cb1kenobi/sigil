@@ -443,6 +443,9 @@ describe('spawnInEmulator', () => {
 
       expect(reads).toBeGreaterThan(0);
       expect(waited).toBeGreaterThanOrEqual(1900);
+      // the cap is 2,000 ms and the wait ends at most 500 ms past it, so 2,500 is the design's
+      // own ceiling and this is twice that (SIG-1144): 2,004 to 2,500 at a load average of 17
+      // to 49. It is a bound on a hang, which the test's timeout is the other end of
       expect(waited).toBeLessThan(5000);
       // `afterEach` waits for the close, which is the assertion that it comes
       await closes.get(child);
