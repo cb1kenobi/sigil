@@ -286,31 +286,35 @@ function bunIn(
 /**
  * How long one read of the process table may take before it is ended and called hung. A listing
  * is a program of its own (PowerShell, on Windows), and a hung one used to leave a test waiting
- * out its own 90 s and failing without saying which wait it was (SIG-1126).
+ * out the test's own timeout and failing without saying which wait it was (SIG-1126).
  *
- * **Measured on the hosted Windows runners (SIG-1127)**, in two CI runs of this test over node 22,
- * 24 and 26 (PR 1083, runs 49091060156 and 49092930517), by logging how long each read took with
- * the whole suite running beside it: eighteen real reads. The first read of a job took 1.2 to
- * 3.1 s (median 1.8 s) and every later read 0.45 to 0.64 s. An empty PowerShell (`-Command 1`),
- * started three times just before that first read, took 2.0 to 3.8 s the first time and 0.23 to
- * 0.35 s after. So the first read was slow although PowerShell had been started, which is a cold
- * query, and a warm one is 0.2 to 0.3 s over a warm start. **Not measured:** the first read
- * with nothing started before it, which pays the cold start and the cold query together and is
- * up to about 7 s if the two add (3.8 s and 3.1 s). `ps` on macOS answered in 154 ms at the
- * median and 221 ms at the worst of 120 reads at a load of 4.5.
+ * **Measured on the hosted Windows runners (SIG-1127)**, over node 22, 24 and 26 on
+ * `windows-latest`, with the whole suite running beside the test. The first read of a job is the
+ * one that varies, and it is a cold start (PowerShell and the first `Get-CimInstance` after
+ * it), where every later read took 0.45 to 0.64 s (twelve of them):
  *
- * 20 s is about three times that sum, six times the slowest read seen (3.1 s) and thirty times a
- * warm one. It is also
- * what keeps this consistent with `BUDGET`: the install is refused unless `INSTALL_WINDOWS` and
- * `INSTALL_SLACK` are left after the first read, and a deadline of `BUDGET` less those (35 s)
- * is the most that cannot refuse it, less what the copy and the server took before it (their own
- * limits, 15 s together, are why 20 s and not 35: with them the sum is `BUDGET` exactly), so a
- * first read that ends by its own deadline never makes the install the thing that fails. The 40 s it replaces was taken from one slow test and not
- * from a read, and it is past that bound. A read is also given no more than is left of the
- * budget (`listed()`). A bound on a read that never ends, and not a prediction: a healthy one
- * slower than this is the read of a runner that cannot run the test.
+ * - with three empty PowerShells started just before it (PR 1083, runs 49091060156 and
+ *   49092930517, six jobs): 1.2 to 3.1 s, median 1.8 s;
+ * - with nothing before it: 3.6 s (node 24 and 26, run 49103947300), **17.2 s** (node 22, same
+ *   run; a second PowerShell started at 10 s beside it answered in the same millisecond, so it
+ *   was the machine and not that process), and **more than 20 s** (node 22, run 49095445702,
+ *   which failed at the 20 s this constant had then, "timed out after 20000 ms and was killed").
+ *
+ * So a cold first read is slow and not hung, 3.6 s at best and 17 s or more at worst, and the
+ * largest is unknown (the failed run stopped at 20 s). 40 s is twice what is known to have
+ * happened, and it is the figure SIG-1126 took from SIG-1123's 45.7 s case, which a cold first
+ * read explains. `ps` on macOS answered in 154 ms at the median and 221 ms at the worst of 120
+ * reads at a load of 4.5.
+ *
+ * It is consistent with `BUDGET`: with `TEST_TIMEOUT` of 120 s the budget is 105 s, and a read
+ * at its deadline, after the copy and the server took their own limits (`COPY_DEADLINE` and
+ * `LISTEN_DEADLINE`, 15 s), leaves `INSTALL_WINDOWS` and `INSTALL_SLACK` for the install with
+ * 10 s to spare for the rest (the test below holds the sum). A read is also given no more than is left of the
+ * budget (`listed()`). A bound on a read that never ends, and not a prediction: a read slower
+ * than this is the read of a runner that cannot run the test.
+
  */
-const LISTING_DEADLINE = 20_000;
+const LISTING_DEADLINE = 40_000;
 
 /** The install's own timeout on Windows, where PowerShell starts slowly (the test below). */
 const INSTALL_WINDOWS = 30_000;
@@ -330,15 +334,16 @@ const MIN_LISTING = 1_000;
 /**
  * What copying bun into the box may take, and what the server's `listen` may. Neither had a limit
  * of its own inside the budget, so a hang in either ended as vitest's unnamed timeout (SIG-1149).
- * They are sized with the rest, and `LISTING_DEADLINE` + these + the install's stop and slack is
- * `BUDGET` exactly (the test below holds it), so that the first read at its deadline after both at
- * theirs still leaves the install its time.
+ * They are sized with the rest: these, `LISTING_DEADLINE` and the install's stop and slack come to
+ * 95 s of the 105 s `BUDGET` (the test below holds it, and the 10 s over is room and not a figure
+ * to spend), so that the first read at its deadline after both at theirs still leaves the install
+ * its time.
  */
 const COPY_DEADLINE = 10_000;
 const LISTEN_DEADLINE = 5_000;
 
 /** How long vitest gives the real-bun test before it calls it hung. */
-const TEST_TIMEOUT = 90_000;
+const TEST_TIMEOUT = 120_000;
 
 /**
  * How long the real-bun test's steps may take **together**, which ends before `TEST_TIMEOUT` does
@@ -3515,7 +3520,9 @@ describe('the process tree a test reads from the table', () => {
 
     it('should leave the install its time after a first read that took the whole deadline (SIG-1127)', () => {
       // a read that ends by its own deadline must not be what makes the install refuse to start:
-      // 40 s was past this and a first read of 36 s failed the install, not the read
+      // the budget leaves the install its stop after the copy, the server and a read that took its
+      // whole deadline, which is what the first read of a Windows runner may do (it took 17 s once,
+      // and more than 20 s)
       expect(
         COPY_DEADLINE + LISTEN_DEADLINE + LISTING_DEADLINE + INSTALL_WINDOWS + INSTALL_SLACK
       ).toBeLessThanOrEqual(BUDGET);
