@@ -162,14 +162,7 @@ export interface ExtensionPlan {
  * @returns The version, or `undefined` when the runtime or its version cannot be read.
  */
 export function runtimeVersion(app: DiscoveredApp): string | undefined {
-  let start = resolve(app.root);
-  try {
-    start = realpathSync(start);
-  } catch {
-    // not there, which the walk reports as no runtime
-  }
-
-  for (let dir = start; ; dir = dirname(dir)) {
+  for (const dir of ancestorsOf(app)) {
     try {
       const file = join(dir, 'node_modules', '@ttylabs', 'sigil', 'package.json');
       const { version } = JSON.parse(readFileSync(file, 'utf8')) as { version?: unknown };
@@ -177,9 +170,33 @@ export function runtimeVersion(app: DiscoveredApp): string | undefined {
     } catch {
       // not here, or not readable: the next directory up is where the bundler looks
     }
+  }
+
+  return undefined;
+}
+
+/**
+ * The app's root and every directory above it, nearest first, from the **real** path of the
+ * root: the walk the bundler and node make, so the one every reader of "what is installed
+ * for this app" shares -- the runtime's version, the package manager that installed it, and a
+ * Plug'n'Play file beside it (SIG-1120).
+ *
+ * @param app - The app.
+ * @returns The directories, ending at the file system root.
+ */
+export function* ancestorsOf(app: DiscoveredApp): Generator<string> {
+  let start = resolve(app.root);
+  try {
+    start = realpathSync(start);
+  } catch {
+    // not there, which every walk reports as nothing found
+  }
+
+  for (let dir = start; ; dir = dirname(dir)) {
+    yield dir;
 
     if (dirname(dir) === dir) {
-      return undefined;
+      return;
     }
   }
 }
