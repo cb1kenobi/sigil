@@ -211,12 +211,13 @@ command, wired beside `registerHelp()` and `registerVersion()`.
   is exactly the app that most wants option completion.
 
 - **It was an ordinary command, so a required option was still required -- and
-  that was superseded by the entry above.** `rq completion bash` on an app declaring
-  `'--token <t>'` used to answer `Missing required options: --token`, on a first
-  reason that was false (that the missing-value checks could not be separated from
-  the choices checks) and a second that was a cost rather than a reason (a field on
-  `ParseState`). `needsNoValues` is that field, kept internal, and the entry above is
-  what it did; `rq completion bash` now prints the script.
+  that was superseded by "A missing required value is not an error for this
+  command".** `rq completion bash` on an app declaring `'--token <t>'` used to
+  answer `Missing required options: --token`, on a first reason that was false
+  (that the missing-value checks could not be separated from the choices checks)
+  and a second that was a cost rather than a reason (a field on `ParseState`).
+  `needsNoValues` is that field, kept internal, and that entry is what it did;
+  `rq completion bash` now prints the script.
 
 - **The walk imports every command module, and that is the one place it is
   right.** A description and `hidden` live inside a module and an option lives
