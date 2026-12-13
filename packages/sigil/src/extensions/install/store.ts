@@ -389,28 +389,6 @@ export function makeScratch(dir: string): string {
 }
 
 /**
- * Removes a scratch directory from {@link makeScratch}, and never fails (SIG-1124).
- *
- * It is called from a `finally`, and a `finally` that throws replaces what the `try` was
- * throwing. Windows answers `EBUSY` for a directory a process has only just let go of -- the
- * scanner, or a handle outliving the child -- after the retries have run out, so an install
- * refused for being too large was told `EBUSY ... rmdir '<scratch>'` instead of why. A directory
- * that cannot be removed is left where it is whether or not an error is in flight: it is a
- * `.partial-*` directory, and {@link sweepPartials} removes it once it is an hour old, at the next
- * install that unpacks something. Failing an operation that worked over a directory that is
- * cleaned up anyway would only move the failure from the refusal to the success.
- *
- * @param scratch - The directory from {@link makeScratch}.
- */
-export function removeScratch(scratch: string): void {
-  try {
-    rmSync(scratch, { force: true, maxRetries: 5, recursive: true, retryDelay: 100 });
-  } catch {
-    // swept by a later install
-  }
-}
-
-/**
  * What to do about a store that cannot be written, which depends on why (SIG-1080).
  *
  * `EACCES` and `EPERM` are about who is asking, `EROFS` about where the directory is, and

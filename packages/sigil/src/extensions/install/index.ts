@@ -34,6 +34,7 @@ export type {
   TimedFetchOptions,
 } from './download.js';
 export { isRange, satisfies } from './range.js';
+export { removeScratch } from './remove-scratch.js';
 // the record's own types are `@ttylabs/sigil/extensions`', which reads it back
 export type {
   InstalledExtension,
