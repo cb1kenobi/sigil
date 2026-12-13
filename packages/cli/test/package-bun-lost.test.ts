@@ -46,6 +46,10 @@ const plan = vi.hoisted(() => ({
   compiles: [] as { embed: string | undefined; embedThere: boolean }[],
   /** What `bunVersion()` answers, or `undefined` to run the executable it was handed. */
   version: undefined as string | undefined,
+  /** Runs once `resolve()` has answered with an executable, before the command looks at it. */
+  afterResolve: undefined as ((exec: string) => void) | undefined,
+  /** Runs when `bunVersion()` is called, before the executable it was handed is run. */
+  beforeVersion: undefined as ((exec: string) => void) | undefined,
 }));
 
 vi.mock('@ttylabs/sigil/paths', async (importOriginal) => ({
@@ -58,7 +62,18 @@ vi.mock('../src/build/runtimes.ts', async (original) => {
 
   return {
     ...actual,
-    bunVersion: (exec: string) => plan.version ?? actual.bunVersion(exec),
+    bunVersion: (exec: string) => {
+      plan.beforeVersion?.(exec);
+
+      return plan.version ?? actual.bunVersion(exec);
+    },
+    resolve: async (...args: Parameters<typeof actual.resolve>) => {
+      const found = await actual.resolve(...args);
+
+      plan.afterResolve?.(found);
+
+      return found;
+    },
   };
 });
 
@@ -131,9 +146,8 @@ const VANISHES = `#!/bin/sh\nrm -rf "$(dirname "$0")"\n`;
  */
 let served: string[] = [GOOD];
 
-/** How many archives each `@oven/bun-<triple>` package has been sent, and in what order asked. */
+/** How many archives each `@oven/bun-<triple>` package has been sent. */
 const sent: Record<string, number> = {};
-let requests: string[] = [];
 
 /** Stubs `fetch` as npm: the document with the integrity, then the archive it describes. */
 function origin(): void {
@@ -152,8 +166,6 @@ function origin(): void {
   };
 
   vi.stubGlobal('fetch', (url: string) => {
-    requests.push(url);
-
     const document = /\/@oven%2f(bun-[^/]+)\//.exec(url);
 
     if (document) {
@@ -222,11 +234,10 @@ describe('sigil package, with a Bun runtime removed while it is in use (SIG-1188
   /** What another build does to a cache entry: removes the directory the runtime is in. */
   const remove = (path: string): void => rmSync(dirname(path), { force: true, recursive: true });
 
-  /** Seeds both entries as a finished build would have left them, then forgets that it did. */
+  /** Seeds both entries as a finished build would have left them. */
   async function seed(): Promise<void> {
     exec = await resolve('bun', VERSION, HOST);
     embed = await bunTargetRuntime(VERSION, CROSS_TARGET);
-    requests = [];
   }
 
   beforeEach(() => {
@@ -235,11 +246,12 @@ describe('sigil package, with a Bun runtime removed while it is in use (SIG-1188
     for (const key of Object.keys(sent)) {
       delete sent[key];
     }
-    requests = [];
     served = [GOOD];
     plan.afterBundle = undefined;
     plan.compiling = undefined;
     plan.compiles.length = 0;
+    plan.afterResolve = undefined;
+    plan.beforeVersion = undefined;
     plan.version = VERSION;
     origin();
     app = linkedFixture(join(fixtures, 'buildable'), 'sigil-package-bun-lost-app-');
@@ -323,6 +335,41 @@ describe('sigil package, with a Bun runtime removed while it is in use (SIG-1188
       // the build went on to compile for the target, with the embed it resolved
       expect(plan.compiles).toHaveLength(1);
       expect(plan.compiles[0]?.embedThere).toBe(true);
+    }, 60_000);
+
+    it('should fetch the bun again, before asking it, when it went as the command resolved it', async () => {
+      await seed();
+      // after the fetch of the `bun` and before the first use of it, which is the one in `resolveEmbeds()`
+      plan.afterResolve = (found) => {
+        plan.afterResolve = undefined;
+        remove(found);
+      };
+
+      const err = await pack();
+
+      expect(err).not.toContain('Failed to run bun');
+      expect(err).not.toContain('ENOENT');
+      expect(process.exitCode).toBe(exitCode);
+      expect(archives(HOST)).toBe(2);
+      expect(plan.compiles).toHaveLength(1);
+    }, 60_000);
+
+    it('should fetch the bun again when it could not even be started, because it went as it was asked', async () => {
+      await seed();
+      // the path is gone when it is spawned, so the spawn itself fails: a different error from a
+      // `bun` that ran and said nothing, and the same recovery
+      plan.beforeVersion = (found) => {
+        plan.beforeVersion = undefined;
+        remove(found);
+      };
+
+      const err = await pack();
+
+      expect(err).not.toContain('Failed to run bun');
+      expect(err).not.toContain('ENOENT');
+      expect(process.exitCode).toBe(exitCode);
+      expect(archives(HOST)).toBe(2);
+      expect(plan.compiles).toHaveLength(1);
     }, 60_000);
 
     it('should name the runtime, and say the entry was removed while in use, when it goes twice', async () => {

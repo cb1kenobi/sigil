@@ -7477,15 +7477,17 @@ about what a valid app is would be the worse half of the feature.
   directory (`cache()` mocked), never the user's. The embed cases run everywhere: `bunVersion()` is
   answered by the plan there, because what they are about is the lease and not the executable. The
   `bunVersion()` cases are POSIX only, as `runtimes-target.test.ts`'s stand-in is: the `bun` is a shell
-  script that prints `--revision`, and the loss is that script removing its own directory when it is
-  asked, as another build would -- which is what the real loss looks like from inside `bunVersion()`
-  (no version reported, path gone), not a failed spawn. A Windows `bun.exe` cannot be written as
-  text, so those two are not run there. **Not tested: a `bun` that is gone before `resolveEmbeds()`
-  looks at it**, because the command resolves it a statement earlier, with nothing between that a
-  test can act in -- removing the entry first is only a first download, which is `resolve()`'s own. A
-  sabotage of each fails: `holding([exec], ...)` in place of the embed's lease in `compileAll()` fails
-  all three embed cases, and a bare `bunVersion(exec.path)` in place of the one in `resolveEmbeds()`
-  fails both `bunVersion()` cases.
+  script that prints `--revision`, and a Windows `bun.exe` cannot be written as text. The loss is
+  driven in three shapes, because `holding()` does not look at what the use threw and each is a
+  different route into it: the script removes its own directory when it is asked and says nothing
+  (a version never reported, path gone: the `catch` of `holding()`), the entry is removed after
+  `resolve()` has answered and before the first use (the check before `run`, reached by wrapping
+  `resolve()` in the module mock), and the entry is removed just before `bunVersion()` spawns, so the
+  spawn fails with `ENOENT` (`Failed to run bun`). A real `bun` unlinked while it is already running
+  keeps its inode and reports its version, so that schedule is no loss at all. A sabotage of each
+  fails: `holding([exec], ...)` in place of the embed's lease in `compileAll()` fails all three embed
+  cases, and a bare `bunVersion(exec.path)` in place of the one in `resolveEmbeds()` fails all four
+  `bunVersion()` cases.
 
   **Not a test: how often it happens unforced**, which is the answer to "reliably". Measured on macOS
   (arm64, node 26.14), 40 runs a row, two builds started a gap apart over an entry holding a stale
