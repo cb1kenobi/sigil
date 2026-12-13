@@ -711,6 +711,55 @@ describe('verifying a runtime against its own origin', () => {
         expect(readFileSync(path, 'utf-8')).toBe('TAMPERED');
       });
 
+      // The Windows shape SIG-1129 was probed against and no test held (SIG-1132): all three in one
+      // run. The entry fails its check and its removal is refused, so it is left; the download's
+      // rename over the left executable is refused too, because it is still held open; and the
+      // rename's `catch` asks `distrust()` again and is told the same. Each of the three has a test
+      // of its own above and below, and none of them reaches the `catch` with a leftover in it.
+      it('should end with the rename, never use the leftover, and do so again on the next run (SIG-1132)', async () => {
+        const path = await seed();
+        writeFileSync(path, 'TAMPERED');
+        const bytes = archive('node', 'REAL');
+        const calls = origin({ bytes, digest: sha256(bytes) });
+        unremovable.removing = entry;
+
+        // refused without touching what is there: the other build is not the one that wrote it
+        let refused = 0;
+        beforeRename = (to) => {
+          if (to === path) {
+            refused += 1;
+            throw Object.assign(new Error('EPERM: operation not permitted, rename'), {
+              code: 'EPERM',
+            });
+          }
+        };
+
+        for (const attempt of [1, 2]) {
+          const said: (boolean | undefined)[] = [];
+          const downloads = calls.length;
+
+          const used = await resolve('node', VERSION, TARGET, (_, __, left) =>
+            said.push(left)
+          ).then(
+            (value) => value,
+            (error: Error) => error
+          );
+
+          // the rename's error, which is an error and so not a path that came back, and not the removal's
+          expect(used, `attempt ${attempt}`).toBeInstanceOf(Error);
+          expect((used as Error).message, `attempt ${attempt}`).toMatch(/EPERM/);
+          expect((used as Error).message).not.toMatch(/EBUSY|rmdir/);
+
+          // the leftover was seen as left, downloaded over, and refused -- once for each run
+          expect(said, `attempt ${attempt}`).toEqual([true]);
+          expect(calls.length, `attempt ${attempt}`).toBeGreaterThan(downloads);
+          expect(refused).toBe(attempt);
+
+          // and it is exactly what it was: not replaced, not removed, not taken for the runtime
+          expect(readFileSync(path, 'utf-8')).toBe('TAMPERED');
+        }
+      });
+
       // POSIX only, as `runtimes-target.test.ts` is: the fixture archive names the host's executable
       it.skipIf(process.platform === 'win32')(
         'should be fetched again over, and never used, for a Bun cross target (SIG-1129)',
