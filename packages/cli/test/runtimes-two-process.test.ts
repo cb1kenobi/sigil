@@ -287,6 +287,10 @@ describe('two builds filling one runtime cache, as two processes (SIG-1147)', ()
     expect(returned.atReturn).toEqual({ content: 'REAL', exists: true });
     expect(returned.path).toBe(path);
     expect(returned.error).toBeUndefined();
+    // A removed the stale entry itself, in both schedules
+    expect(returned.said).toEqual([
+      { left: false, why: 'no longer matches its verification record' },
+    ]);
     expect(archives - before).toBe(1);
 
     const hold = holdNext(second);
@@ -316,7 +320,7 @@ describe('two builds filling one runtime cache, as two processes (SIG-1147)', ()
     return { a, b };
   }
 
-  // Form 1, as it was found (SIG-1147) and as SIG-1148 closed it. B has read the record and the
+  // Form 1, as it was found (SIG-1147) and as SIG-1148 narrowed it. B has read the record and the
   // executable of a cached runtime that fails its check, and has not yet judged them. A, which
   // found the same entry, removes it, downloads and returns. B then judges what it read, which does
   // not match -- but B looked at the entry again before removing, and it is not the entry B read,

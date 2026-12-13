@@ -7423,8 +7423,11 @@ about what a valid app is would be the worse half of the feature.
     reading the code, and not by anything the test pins -- so the recovery above is not entered; B's
     `rmdir` answers `ENOTEMPTY`, and B's retry of the removal takes A's files. A's path is gone, B
     downloads and ends verified. `ENOTEMPTY` is pinned because every platform said it: macOS, ubuntu
-    (node 24 and 26) and Windows (node 22, 24 and 26), run 49094790860 of #1092, each platform's
-    tests in 1 to 2 s.
+    (node 24 and 26) and Windows (node 22, 24 and 26), run 49094790860 of #1092, which ran the
+    two tests that existed then, each in 1 to 2 s. What the three read of the observation is only
+    that there is a second one: which of its fields matter (a file id, a change time, because two
+    builds write byte-identical files) is `runtimes-integrity.test.ts`'s, and these tests would pass
+    on a size alone, because the stale executable and the real one differ in size.
 
   **What none of the three does is hand out an unverified runtime**: across every run below the path a
   build was handed held the verified bytes whenever it existed, and the entry left at the end always
@@ -7446,7 +7449,9 @@ about what a valid app is would be the worse half of the feature.
   away in 3 of 160 runs at 150 MB and 20 ms, and the file left at the end was the verified one in every
   run. **After SIG-1148**, on the merged tree: 0 of 240 for form 1 and 0 of 240 for a renames-inside
   removal, at 150 MB with gaps of 20, 20, 30, 45 and 60 ms and at 50 MB with 20 ms, no path gone at the
-  return, and the final entry verified in every run. Every one of those builds still downloaded (two
+  return, and the final entry verified in every run. That form 2's figure fell although SIG-1148 does not touch it is not a contradiction: the ordinary way
+  into it was a late removal by a build that had hashed a stale executable, which the second observation now
+  skips once the other build has replaced the entry. Every one of those builds still downloaded (two
   archives a run), which is what `'replaced'` costs. So the remainders are real and were not seen
   unforced in 240 runs: a natural-timing test would pass or fail on the runner's load, which is the
   reason the committed tests choose the schedule.

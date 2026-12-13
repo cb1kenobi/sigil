@@ -85,9 +85,6 @@ Object.assign(fs, {
     return data;
   },
   rmSync: (path: string, options?: fs.RmOptions) => {
-    // the removal of the entry, written out one step at a time: every file is unlinked, then
-    // this stops, then the directory is removed. The files and the directory are the real ones,
-    // and so is what another process does to them while it waits
     // the removal about to start, after the build has judged the entry and looked at it again
     if (pause === 'remove' && !paused && inEntry(join(path, exeName))) {
       paused = true;
@@ -95,6 +92,9 @@ Object.assign(fs, {
       waitFor('remove');
     }
 
+    // the removal of the entry, written out one step at a time: every file is unlinked, then
+    // this stops, then the directory is removed. The files and the directory are the real ones,
+    // and so is what another process does to them while it waits
     if (pause === 'unlinked' && !paused && inEntry(join(path, exeName))) {
       paused = true;
 
