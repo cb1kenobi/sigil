@@ -68,6 +68,14 @@ const WAIT_MS = 3000;
 /** The path of one of a trial's marker files, as source text. */
 const file = (dir, name) => JSON.stringify(join(dir, name));
 
+/**
+ * Replaces one of a trial's counter files, as source text. `writeFileSync()` empties a file
+ * before it writes, and a read in between is `''`, which `Number()` makes `0`: a control
+ * trial would report a stall that did not happen. A rename is never seen half done.
+ */
+const put = (dir, name, value) =>
+  `fs.writeFileSync(${file(dir, `${name}.tmp`)}, String(${value})); fs.renameSync(${file(dir, `${name}.tmp`)}, ${file(dir, name)});`;
+
 /** Says which process is the writer, so that the trial can end it. */
 const says = (dir) => `fs.writeFileSync(${file(dir, 'pid')}, String(process.pid));`;
 
@@ -76,8 +84,8 @@ const fill = (dir) => `
   const chunk = 'x'.repeat(1024);
   let writes = 0;
   // a terminal's write() never returns false, so the count is what says it has stopped
-  while (process.stdout.write(chunk)) fs.writeFileSync(${file(dir, 'count')}, String(++writes));
-  fs.writeFileSync(${file(dir, 'returned')}, String(writes));
+  while (process.stdout.write(chunk)) { ${put(dir, 'count', '++writes')} }
+  ${put(dir, 'returned', 'writes')}
   setTimeout(() => { fs.writeFileSync(${file(dir, 'timer')}, ''); process.exit(0); }, 50);
 `;
 
@@ -306,9 +314,9 @@ const reader = (dir, spawned) => `
   let ticks = 0;
   process.stdin.on('data', (chunk) => {
     bytes += chunk.length;
-    fs.writeFileSync(${file(dir, 'bytes')}, String(bytes));
+    ${put(dir, 'bytes', 'bytes')}
   });
-  setInterval(() => fs.writeFileSync(${file(dir, 'ticks')}, String(++ticks)), 20);
+  setInterval(() => { ${put(dir, 'ticks', '++ticks')} }, 20);
   ${
     spawned
       ? `require('node:child_process').spawn('/bin/sleep', ['30'], { stdio: ${JSON.stringify(spawned)} }).unref();`
