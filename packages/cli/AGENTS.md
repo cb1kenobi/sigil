@@ -7299,6 +7299,45 @@ about what a valid app is would be the worse half of the feature.
   best effort and per entry: one that cannot be examined or removed -- a dangling
   symlink -- does not stop the ones after it.
 
+  **A cached runtime nothing has used for thirty days is removed, and "no sweep" was never chosen
+  (SIG-1134).** The cache said "no sweep" only because `sweep()` was written for `.partial-*`
+  directories, and an app that moves from one Bun release to the next kept every older one -- 60 to 150
+  megabytes each (measured: `node` 147 MB, `bun` 89 MB) -- for good. The rule is last use, which a user can predict: `sweep()`
+  removes a `<major>.<minor>.<patch>` directory whose last use is more than thirty days ago. The
+  last use is `.sigil-used` in the entry, which `resolve()` and `bunTargetRuntime()` touch with one
+  `utimes` when they hand an entry out of sigil's own cache -- _before_ the check that hashes it, so the hash's tens of milliseconds are not spent looking stale to another build's sweep -- and which `download()` touches when it
+  lays down a new one. It is the entry's own record because an executable's access time is not
+  one: a `noatime` mount never moves it, and `relatime` moves it once a day. Measured, a `utimes`
+  is 5 microseconds a build, beside the 25 ms that re-hashing a 60 MB runtime already costs there
+  (`distrust()`, on every use, on a machine at load 22). Why not a version count per runtime and
+  target: a count removes what the user chose last month because they installed three newer ones to try,
+  where a time cannot.
+
+  The sweep runs where the `.partial-*` one does, at the top of `download()`, so it only runs when
+  something is being downloaded into that cache -- a build that finds its runtime cached sweeps nothing,
+  and the runtime directory of a `bun-targets/<triple>` is swept only by a download into that triple.
+  Best effort and per entry, like it: a directory that cannot be examined or removed is skipped, silently,
+  and what a Windows lock leaves of a half-removed one is either an entry `distrust()` discards (no record) or a complete one with its marker gone, which the next sweep gives thirty more days. It is
+  `rmSync()` once, not `removeScratch()`'s retries, so an entry a scanner holds costs nothing and is tried
+  again by the next download. **What it never removes:** an entry with no marker is given one and kept,
+  because it is from before the marker existed or has just been made, so the first sweep after an upgrade
+  starts everyone's thirty days instead of ending them; and the age is the later of the marker's and the
+  directory's own modification time, so an entry a download is renaming into is as recent as that
+  rename. A name that is not a version, and anything that is not a directory, is left alone, and so is
+  a runtime from `PATH` or Bun's own cache, which sigil never wrote. **The limit, and how it sits beside the two windows of SIG-1133 below:** the sweep is a third way
+  for another build to remove an entry, and it does not widen either of those. A build _using_ an entry
+  has just touched it, so it is thirty days from stale, and the only entry a download fills that can be
+  stale is a leftover (SIG-1129) that could not be removed -- which `lay()` touches, and renames a record
+  into, before the executable moves, so the sweep reads it as fresh from then on. What is left is a
+  sweep that read that leftover's marker and directory before `lay()` and removes it after: a
+  window of a few milliseconds, against the tens a hash takes, needing a thirty-day-old leftover and a
+  second build downloading a different version in that instant. If it lands between the record and the
+  executable, SIG-1133's `ENOENT` path puts both down again; if it lands before the first `lay()`'s
+  record rename, that `lay()` throws the rename's own `ENOENT` and the build is run again. Nothing
+  unverified is used either way. Two more limits, both costing a re-download and nothing else: a cache restored from CI carries its old modification times, so an entry restored at over thirty days is swept by the first download in that run; and `utimes` with an explicit time is the file's owner's to do, so in a cache shared between users a marker the other user owns cannot be touched, and that entry is swept thirty days after the last use by its owner. A
+  user can clear the whole cache by hand at any time -- it is only ever a re-download -- and
+  the README's "Packaging a binary" says where it is.
+
   **A removal of the directory that fails never replaces the download's own error, and never
   fails a runtime that was verified and cached (SIG-1125).** The `finally` goes through
   `removeScratch()` from `@ttylabs/sigil/extensions/install`, which swallows, and what it leaves is
@@ -7309,8 +7348,8 @@ about what a valid app is would be the worse half of the feature.
   **An entry that failed its check and cannot be removed is still never used (SIG-1129).**
   `distrust()` removes it through `removeScratch()` and answers "not usable" whether or not
   that worked; it never throws, so it cannot replace an error a caller is already failing with.
-  The entry has no sweep, and is safe to leave because every use asks `distrust()` again and a
-  download renames over it. Recorded in the "A cached runtime that failed its check and could not be removed is unused" entry of
+  The entry is safe to leave because every use asks `distrust()` again and a download renames over it,
+  and the sweep above removes it once it has gone thirty days unused. Recorded in the "A cached runtime that failed its check and could not be removed is unused" entry of
   `packages/sigil/src/extensions/install/AGENTS.md`.
 
   **A download writes the record before the executable, and that order stays (SIG-1133).** The
@@ -7333,15 +7372,28 @@ about what a valid app is would be the worse half of the feature.
   another build removed its cache entry twice` rather than the rename's own `ENOENT`, which says
   nothing a user can act on, and nothing unverified is used. A scratch directory that is itself gone
   (`sweep()` of a download suspended for an hour) is not that: `found` is not there, and it ends with the `ENOENT` of whichever step met that
-  first -- the rename's, or the mode's, which is set before it -- and caches nothing, as it always did. **The limit:** B reads the record and then hashes the
+  first -- the rename's, or the mode's, which is set before it -- and caches nothing, as it always did. **The limit, in two forms:** (1) B reads the record and then hashes the
   executable before it removes -- tens of milliseconds for a real runtime (47 ms for 115 MB) -- and
   if B read the **previous** record, or none, before A's first rename and A's two renames land inside
-  that hash, B removes a complete verified entry that A has already returned. The same is true of a
-  removal that A's executable rename lands in the middle of: the files are unlinked and then the
-  directory, and a rename between the two gets no `ENOENT` and is removed by the retry of the
-  directory's removal. Either ends in a build that cannot find its runtime. Neither is closed, because
-  closing them means B re-judging after the hash, which narrows the first and does not remove it --
-  and what they cost is a rerun. The executable's mode is set before it is moved, so no other step runs between
+  that hash, B would remove a complete verified entry that A has already returned. **That form is
+  narrowed (SIG-1148):** `distrust()` observes the record's and the executable's identity (file id,
+  size, modification and change time as 64-bit integers -- two builds fetching one version write
+  byte-identical files, and `tar` restores the executable's modification time, so neither the text nor the
+  size nor that time can say; the id and the change time do, which a double would not keep on Windows) before it reads and again before it removes, and an entry that is not what it
+  judged is **left**, not judged again, and answered as not usable with `left` of `'replaced'`
+  (the note says it was changed by another build, not that it was removed): another build owns it
+  now, so the caller downloads, which costs one archive, or finds it verified by its next check. The
+  observation is two `stat`s, 2.6 microseconds, beside a 25.8 ms hash of 60 MB (measured at load 7.8),
+  so it was worth making. It does not close the form: what is left is the time between the second
+  observation and `rmSync()`'s first unlink, microseconds, and **a record or executable renamed in
+  after it** is that form's remainder. `.sigil-used` is not observed, so `markUsed()`, which runs before
+  the hash, is not taken for another build; and a sweep that removes the entry during the hash is
+  seen as a change -- the hash fails, the files are gone -- and is left to the download that follows.
+  (2) The same is true of a removal that A's executable rename lands in the middle of: the files are
+  unlinked and then the directory, and a rename between the two gets no `ENOENT` and is removed by the
+  retry of the directory's removal. **That one is not narrowed**: it sits inside the removal, after the
+  last point anything can be re-read. Either ends in a build that cannot find its runtime, and what they
+  cost is a rerun. The executable's mode is set before it is moved, so no other step runs between
   the rename and the return. The test drives A and B in one process through the `node:fs` seam: a
   download is synchronous from its last `await` to the return, so a hook on the executable's rename
   is where B starts.

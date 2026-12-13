@@ -82,6 +82,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
@@ -690,7 +691,8 @@ async function fetchJson(url: string): Promise<unknown> {
  * @param target - What is being built.
  * @param onFetch - Called before a download starts, so the caller can say so.
  *   `discarded` is why a cached copy was not used, when one was, and `left` is
- *   whether it could not be removed.
+ *   whether it could not be removed, or `'replaced'` when another build changed it while it was
+ *   checked and nothing was removed.
  * @returns The executable to use.
  * @throws If it is not available and could not be fetched.
  */
@@ -698,14 +700,22 @@ export async function resolve(
   runtime: Runtime,
   version: string,
   target: Target,
-  onFetch?: (version: string, discarded?: string, left?: boolean) => void
+  onFetch?: (version: string, discarded?: string, left?: boolean | 'replaced') => void
 ): Promise<string> {
   const here = local(runtime, target).find((one) => one.version === version);
 
   let discarded: Distrusted | undefined;
 
   if (here?.path) {
-    discarded = isOwn(runtime, here.path) ? distrust(runtime, version, here.path) : undefined;
+    const own = isOwn(runtime, here.path);
+
+    // marked **before** it is hashed: the check reads the whole executable, and an entry last used
+    // thirty days ago would look stale to another build's sweep for all of that time
+    if (own) {
+      markUsed(dirname(here.path));
+    }
+
+    discarded = own ? distrust(runtime, version, here.path) : undefined;
 
     if (discarded === undefined) {
       return here.path;
@@ -785,7 +795,8 @@ export function bunVersion(exec: string): string {
  * @param target - The platform and architecture being built for.
  * @param onFetch - Called before a download starts, so the caller can say so.
  *   `discarded` is why a cached copy was not used, when one was, and `left` is
- *   whether it could not be removed.
+ *   whether it could not be removed, or `'replaced'` when another build changed it while it was
+ *   checked and nothing was removed.
  * @returns The runtime's executable.
  * @throws If the runtime could not be fetched or did not match what npm
  *   publishes for it.
@@ -793,7 +804,7 @@ export function bunVersion(exec: string): string {
 export async function bunTargetRuntime(
   version: string,
   target: Target,
-  onFetch?: (version: string, discarded?: string, left?: boolean) => void
+  onFetch?: (version: string, discarded?: string, left?: boolean | 'replaced') => void
 ): Promise<string> {
   const root = cache(CACHE, TARGETS, bunTriple(target));
 
@@ -803,6 +814,8 @@ export async function bunTargetRuntime(
     const at = join(cacheDir(root, 'bun', version), executable('bun', target.platform));
 
     if (existsSync(at)) {
+      // before the check, for the reason `resolve()` marks before it
+      markUsed(dirname(at));
       discarded = distrust('bun', version, at, target);
 
       if (discarded === undefined) {
@@ -840,7 +853,8 @@ export async function bunTargetRuntime(
  * (`sweep()`), because Ctrl-C ends the process without running a `finally`. A
  * live download touches its directory far more often than that, so only one
  * suspended for an hour or more can lose its directory -- and it then fails
- * having cached nothing.
+ * having cached nothing. The same sweep removes a runtime no build has used for thirty days, by the
+ * marker each use touches (`USED`).
  *
  * Nothing is extracted until the archive has hashed to the digest its own origin
  * publishes (`originDigest()`), and what lands in the cache carries a record of
@@ -957,6 +971,7 @@ async function download(runtime: Runtime, version: string, target?: Target): Pro
     const text = `${JSON.stringify(record, null, 2)}\n`;
     const lay = (): void => {
       mkdirSync(into, { recursive: true });
+      markUsed(into);
       writeFileSync(join(partial, RECORD), text);
       renameWithRetrySync(join(partial, RECORD), join(into, RECORD));
     };
@@ -988,9 +1003,9 @@ async function download(runtime: Runtime, version: string, target?: Target): Pro
     } catch (error) {
       // Windows refuses to replace an executable another build is running. That
       // build put the same verified bytes there, so what is there is used if it
-      // still answers to the record -- and its removal is attempted, and this
-      // fails with the rename's own error, whether or not the removal worked
-      // (SIG-1129), if not
+      // still answers to the record -- and its removal is attempted (unless another build changed it
+      // meanwhile, SIG-1148), and this fails with the rename's own error, whether or not
+      // the removal worked (SIG-1129), if not
       if (existsSync(binary) && distrust(runtime, version, binary, target) === undefined) {
         return binary;
       }
@@ -1234,8 +1249,12 @@ function isOwn(runtime: Runtime, path: string): boolean {
 
 /** Why a cached runtime failed its check, and whether its entry is still on disk after the removal. */
 interface Distrusted {
-  /** Whether removing the entry failed, which leaves it on disk and **unused**. */
-  readonly left: boolean;
+  /**
+   * Whether removing the entry failed, which leaves it on disk and **unused** -- or `'replaced'`,
+   * when no removal was tried because another build changed the entry while it was being checked
+   * (SIG-1148), which is not the entry that failed.
+   */
+  readonly left: boolean | 'replaced';
   /** What was wrong with it, as a clause for a sentence. */
   readonly why: string;
 }
@@ -1266,6 +1285,14 @@ interface Distrusted {
  * told the same again, and a download renames over the entry, record first, so what is left
  * is checked against the new record and is used only if it is the verified bytes.
  *
+ * **An entry another build changed while it was hashed is left alone (SIG-1148).** The record and
+ * the executable are observed before the hash and again before a removal, and an entry that is
+ * not what was judged -- a record or an executable renamed in, or the whole entry gone -- is
+ * not removed and is not judged again: another build owns it now, so what was read describes
+ * nothing that is there. The answer is still "not usable", with `left` of `'replaced'`, and the
+ * caller downloads, or finds the new one verified by the next check. This narrows the window
+ * to the time between that second observation and the removal; it does not close it.
+ *
  * @param runtime - Which runtime.
  * @param version - The version.
  * @param path - The cached executable.
@@ -1280,6 +1307,7 @@ function distrust(
   target?: Target
 ): Distrusted | undefined {
   let why = 'has no verification record';
+  const before = observe(path);
 
   try {
     let text: string | undefined;
@@ -1322,11 +1350,47 @@ function distrust(
     // says which of them it was as far as it can be known
   }
 
+  if (observe(path) !== before) {
+    return { left: 'replaced', why: 'was changed by another build while it was being checked' };
+  }
+
   const entry = dirname(path);
 
   removeScratch(entry);
 
   return { left: existsSync(entry), why };
+}
+
+/**
+ * What a cache entry's record and executable are right now, as one string to compare with another.
+ *
+ * Their identity and not only their content, because two builds that fetch one version write
+ * byte-identical records and executables: a rename puts a new file there with the same text, which
+ * a comparison of text cannot see and a file's identity can: its id and change time, because `tar`
+ * restores an executable's modification time and the same archive gives the same size. A file that is
+ * not there is the empty string, so appearing and vanishing are changes too. The use marker is not
+ * observed -- touching it is not another build's work on the entry, and `resolve()` does it first.
+ *
+ * @param path - The cached executable, whose entry holds the record.
+ * @returns The observation.
+ */
+function observe(path: string): string {
+  const at = (file: string): string => {
+    try {
+      // bigint: a Windows file id is 64 bits and a double keeps 53, so two files in neighbouring
+      // records would compare equal. The change time is what tells two extractions of one archive
+      // apart, since `tar` restores the archive's modification time and so does the size
+      const { ctimeNs, ino, mtimeNs, size } = statSync(file, { bigint: true });
+
+      return `${ino}:${size}:${mtimeNs}:${ctimeNs}`;
+    } catch {
+      return '';
+    }
+  };
+
+  const record = join(dirname(path), RECORD);
+
+  return `${at(record)}|${at(path)}`;
 }
 
 /**
@@ -1342,7 +1406,8 @@ function distrust(
  * @param target - The platform, when it is a cross target's runtime being
  *   fetched, so the line says which of several it is.
  * @param left - Whether the cached copy could not be removed, which the line says
- *   rather than claiming it was (SIG-1129).
+ *   rather than claiming it was (SIG-1129), or `'replaced'` when another build changed it
+ *   while it was checked and no removal was tried (SIG-1148).
  * @returns The line.
  */
 export function fetchNote(
@@ -1350,11 +1415,15 @@ export function fetchNote(
   version: string,
   discarded?: string,
   target?: Target,
-  left?: boolean
+  left?: boolean | 'replaced'
 ): string {
   const what = target
     ? `${runtime} ${version} runtime for ${bunTriple(target)}`
     : `${runtime} ${version}`;
+
+  if (discarded && left === 'replaced') {
+    return `The cached ${what} ${discarded}, so it was not used. Fetching it again...`;
+  }
 
   if (discarded && left) {
     return `The cached ${what} ${discarded} and could not be removed, so it was not used. Fetching it again...`;
@@ -1369,7 +1438,53 @@ export function fetchNote(
 const STALE_PARTIAL = 60 * 60 * 1000;
 
 /**
- * Removes the scratch directories interrupted runs left in a runtime's cache.
+ * How long a cached runtime may go unused before `sweep()` removes it: thirty days.
+ *
+ * A rule a user can predict, and long enough that nobody who builds once a month loses a
+ * runtime to it. What it costs is a re-download of one version, the next time it is asked for.
+ */
+const STALE_ENTRY = 30 * 24 * 60 * 60 * 1000;
+
+/**
+ * The file in a cache entry whose modification time is when a build last used it (SIG-1134).
+ *
+ * Recorded by the entry rather than read off the executable's access time, which a `noatime`
+ * mount never moves. It is not the verification record: that is renamed into place and read as
+ * evidence of what was verified, and a use is not a thing to rewrite it for.
+ */
+const USED = '.sigil-used';
+
+/**
+ * Records that a build is using a cache entry now: one `utimes` of `USED` inside it.
+ *
+ * Best effort and silent, like every step of a sweep: an entry that cannot be marked is only one
+ * whose clock does not restart, and a failed mark must never fail the build that is using it. A
+ * marker that is not there yet is made, which is how an entry from before this existed starts its
+ * thirty days rather than being removed on the first sweep that finds it.
+ *
+ * @param entry - The cache entry's directory.
+ */
+function markUsed(entry: string): void {
+  const marker = join(entry, USED);
+
+  try {
+    const now = new Date();
+
+    utimesSync(marker, now, now);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      try {
+        writeFileSync(marker, '');
+      } catch {
+        // the entry is gone, or cannot be written to
+      }
+    }
+  }
+}
+
+/**
+ * Removes what a runtime's cache no longer needs: the scratch directories interrupted runs left,
+ * and the runtimes nothing has used for thirty days.
  *
  * Ctrl-C ends node without running a `finally`, and every run has a directory
  * of its own now, so each interrupted one left one for good -- up to a few
@@ -1377,10 +1492,14 @@ const STALE_PARTIAL = 60 * 60 * 1000;
  * directory at least every few minutes, since each step is capped by `TIMEOUT`,
  * so only a process suspended for an hour or more -- Ctrl-Z, a sleeping laptop --
  * or a cache on a network file system with a skewed clock can lose its directory;
- * it then fails with `ENOENT` and caches nothing, which is safe. Best effort and
- * silent, and **per entry**: one that cannot be examined or removed, a dangling
- * symlink or a directory that cannot be deleted, must not stop the rest being
- * tidied.
+ * it then fails with `ENOENT` and caches nothing, which is safe.
+ *
+ * A version directory is removed once it has gone thirty days without a build using it, which is
+ * the later of its `USED` marker's modification time and the directory's own -- so an entry
+ * somebody is writing into is as recent as that write. An entry with no marker is given one and
+ * kept, since it is either from before the marker existed or has just been made. Best effort and silent, and **per
+ * entry**: one that cannot be examined or removed, a dangling symlink or a directory that cannot
+ * be deleted, must not stop the rest being tidied.
  *
  * @param root - The runtime's cache directory.
  */
@@ -1402,10 +1521,42 @@ function sweep(root: string): void {
         Date.now() - statSync(at).mtimeMs > STALE_PARTIAL
       ) {
         rmSync(at, { force: true, recursive: true });
+      } else if (isVersion(entry)) {
+        sweepUnused(at);
       }
     } catch {
       // tidying is not the job
     }
+  }
+}
+
+/**
+ * Removes a cache entry whose last use is more than `STALE_ENTRY` ago, or starts its clock.
+ *
+ * @param at - The version directory.
+ * @throws Whatever the file system throws, for `sweep()`'s per-entry catch.
+ */
+function sweepUnused(at: string): void {
+  const own = statSync(at);
+
+  if (!own.isDirectory()) {
+    return;
+  }
+
+  let used: number;
+
+  try {
+    used = statSync(join(at, USED)).mtimeMs;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      markUsed(at);
+    }
+
+    return;
+  }
+
+  if (Date.now() - Math.max(used, own.mtimeMs) > STALE_ENTRY) {
+    rmSync(at, { force: true, recursive: true });
   }
 }
 
