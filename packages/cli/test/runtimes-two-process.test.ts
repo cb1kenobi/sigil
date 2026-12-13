@@ -145,7 +145,7 @@ class Build {
   constructor(
     private readonly role: string,
     private readonly dir: string,
-    options: { park?: boolean; pause?: 'read' | 'remove' | 'unlinked' } = {}
+    options: { hold?: boolean; park?: boolean; pause?: 'read' | 'remove' | 'unlinked' } = {}
   ) {
     const home = join(dir, 'home');
 
@@ -158,6 +158,7 @@ class Build {
         HOME: home,
         LOCALAPPDATA: home,
         TWO_CTL: join(dir, 'ctl'),
+        TWO_HOLD: options.hold ? '1' : '0',
         TWO_PARK: options.park ? '1' : '0',
         TWO_PAUSE: options.pause ?? '',
         TWO_PORT: String(port),
@@ -272,7 +273,7 @@ describe('two builds filling one runtime cache, as two processes (SIG-1147)', ()
    * found the same entry, removes it, downloads and returns. B then goes on, with its own download
    * held, so that what it did to A's entry can be looked at before anything is put back.
    */
-  async function form1(pause: 'read' | 'remove') {
+  async function form1(pause: 'read' | 'remove', through = false) {
     const dir = scenario();
     const path = await stale(dir);
     const before = archives;
@@ -280,7 +281,7 @@ describe('two builds filling one runtime cache, as two processes (SIG-1147)', ()
     const second = new Build('B', dir, { pause });
     await second.reached(pause);
 
-    const first = new Build('A', dir, { park: true });
+    const first = new Build('A', dir, { hold: through, park: true });
     const returned = JSON.parse(await first.reached('returned')) as Report;
 
     // verified, as handed back: the one thing that must always be true of a path
@@ -308,14 +309,17 @@ describe('two builds filling one runtime cache, as two processes (SIG-1147)', ()
     expect(b.error).toBeUndefined();
     expect(b.path).toBe(path);
     expect(b.atReturn).toEqual({ content: 'REAL', exists: true });
-    expect(archives - before).toBe(2);
+    // and A's own fetch again, when A used its runtime through `holding()`
+    const downloads = through ? 3 : 2;
+
+    expect(archives - before).toBe(downloads);
 
     // nothing is left that fails its check: a third build uses it with no request
     const third = await new Build('C', dir).report();
 
     expect(third.atReturn).toEqual({ content: 'REAL', exists: true });
     expect(third.said).toEqual([]);
-    expect(archives - before).toBe(2);
+    expect(archives - before).toBe(downloads);
 
     return { a, b };
   }
@@ -351,6 +355,20 @@ describe('two builds filling one runtime cache, as two processes (SIG-1147)', ()
       // A's runtime was removed after A was handed it: a build that cannot find its runtime
       expect(a.use).toEqual({ content: undefined, exists: false });
       expect(b.said).toEqual([{ left: false, why: 'no longer matches its verification record' }]);
+    }
+  );
+
+  // What SIG-1156 does about the window above. A is handed its runtime, B removes it, and A's use
+  // goes through `holding()`, which looks at the path before the use and resolves again: A ends on a
+  // verified runtime, not on the bare `ENOENT` the test above pins for a use that does not look.
+  it(
+    'should fetch a runtime again that another build removed after it was handed out',
+    SLOW,
+    async () => {
+      const { a } = await form1('remove', true);
+
+      expect(a.error).toBeUndefined();
+      expect(a.use).toEqual({ content: 'REAL', exists: true });
     }
   );
 

@@ -7435,6 +7435,35 @@ about what a valid app is would be the worse half of the feature.
   operating system's `ENOENT`, which names the path and nothing about why -- the case for a re-check
   before a use is a follow-up, and not a thing this entry closed.
 
+  **A runtime that is gone by the time it is used is resolved again, once (SIG-1156).** `resolve()`
+  and `bunTargetRuntime()` answer with a path checked at that moment, and `sigil package` uses it
+  seconds later, after the bundle, in `compileAll()`: the window the paragraph above ends on, and
+  the one a build can be in for as long as bundling takes, not microseconds. The fix is on the use
+  and not on the check. A build holds each runtime as a `Lease` -- the path and what resolves it
+  again -- and `holding()` runs the use: every lease is looked at first, and a cached runtime that is
+  gone is resolved again (which downloads it, as any build with nothing cached does) instead of
+  being handed to whatever opens the path; a runtime that goes **during** the use, which shows as a
+  throw with its path gone, is resolved again and the use is made once more. The path is only
+  looked at, not hashed: the hash is the check of what was handed out, and a path that exists is
+  what `resolve()` already verified, so a second hash per target would cost tens of milliseconds
+  of every compile for a window it does not narrow. **Once, in total, not in a loop:** a second
+  loss is a `CLIError` -- "The node 25.6.0 runtime was removed from sigil's runtime cache while it
+  was in use" -- because a build that cannot keep a runtime across two fetches is losing it to
+  something that will do it again. What is **not** a lost runtime is left alone: a failure of the
+  use while the path is there is rethrown as it was, and a runtime from `PATH` or Bun's cache is
+  never "gone" here, since it is not sigil's to fetch again and its user already gets the error
+  they always did. Which is also why the compile sits inside `holding()` rather than a check before
+  it: an `existsSync()` before the spawn narrows the window to microseconds and leaves a bare
+  `ENOENT` in it. `resolveEmbeds()` runs `bunVersion()` through it too, since that is the first
+  thing to execute the `bun` just fetched. `runtimes-lost.test.ts` is `holding()` over a scratch
+  cache, `package-runtime-lost.test.ts` is that the command goes through it (the bundle and compile
+  are stand-ins; deleting the `holding()` call in `compileAll()` fails all three), and
+  `runtimes-two-process.test.ts` has the same schedule as SIG-1147's "what is left of form 1" with
+  A's use going through `holding()`: A's path is gone, A fetches again, and ends verified, three
+  downloads in all. Not covered by a test: a cross-target Bun runtime lost between
+  `resolveEmbeds()` and the compile, which is the same code with a different `again` and needs a
+  `bun`.
+
   **Not a test: how often it happens unforced**, which is the answer to "reliably". Measured on macOS
   (arm64, node 26.14), 40 runs a row, two builds started a gap apart over an entry holding a stale
   executable of the given size, with a probe that was deleted, not committed -- load average 4 to 17,
