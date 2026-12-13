@@ -1,4 +1,4 @@
-import type { Argument, Command, OptionDeclarations } from './types.js';
+import type { Argument, Command, CommandDeclaration, OptionDeclarations } from './types.js';
 
 /**
  * `T`, read by no inference. It is `NoInfer<T>` written out: the built-in is TypeScript
@@ -63,6 +63,10 @@ type Uninferred<T> = [T][T extends unknown ? 0 : never];
  * `Command.args` takes the wide list beside `A` so that an `args` entry holding an
  * unannotated `transform` has a contextual type before `A` has a candidate.
  *
+ * The parameter is `CommandDeclaration` with `args` spelled as that union, not `Command`,
+ * whose `args` is a conditional on `A`: TypeScript 5.0 reads a `const` type parameter through
+ * a union and not through a conditional, and inferred `string[]` for `A` (SIG-1155).
+ *
  * @param decl - The command declaration.
  * @returns The same object.
  */
@@ -72,6 +76,10 @@ export function command<
   // the wide type, and one wide part makes the whole `argv` wide again.
   const O extends OptionDeclarations = {},
   const A extends readonly (string | Argument)[] = [],
->(decl: Command<O, A> & { options?: OptionDeclarations }): Command<Uninferred<O>, Uninferred<A>> {
+>(
+  decl: CommandDeclaration<O, A, A | readonly (string | Argument)[]> & {
+    options?: OptionDeclarations;
+  }
+): Command<Uninferred<O>, Uninferred<A>> {
   return decl as Command<Uninferred<O>, Uninferred<A>>;
 }

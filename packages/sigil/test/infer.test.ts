@@ -3,7 +3,7 @@ import { options } from '../src/options.js';
 import type { CommandRegistry } from '../src/parser/command/command-registry.js';
 import { initCommand } from '../src/parser/command/init-command.js';
 import { parse } from '../src/parser/parse.js';
-import type { AnyCommand, Schema } from '../src/types.js';
+import type { AnyCommand, Argument, Command, Schema } from '../src/types.js';
 import { describe, expect, it } from 'vitest';
 
 /**
@@ -650,5 +650,35 @@ describe('a command() handed to the places that hold any command', () => {
       void held;
     }
     expect(hand).toBeTypeOf('function');
+  });
+});
+
+// SIG-1155. TypeScript 5.0 reads a `const` type parameter through a union and not through a
+// conditional type, and `Command.args` is a conditional (the `any` check of SIG-1136), so a
+// `command()` whose parameter was `Command<O, A>` inferred `string[]` there, where 5.1 and
+// later infer the tuple. The parameter is `CommandDeclaration`, with `args` as the plain
+// union. This suite compiles under one TypeScript, so it cannot see the 5.0 inference itself;
+// what it pins is the declared parameter, which is the thing that differs, and the tuple
+// every version agrees on. The measured versions are in `src/parser/AGENTS.md`.
+describe('the args list command() infers', () => {
+  it('should be declared as a union beside the wide list, which TypeScript 5.0 reads through', () => {
+    function parameter<const A extends readonly (string | Argument)[]>(
+      decl: Parameters<typeof command<{}, A>>[0]
+    ): void {
+      expectType<A | readonly (string | Argument)[] | undefined>()<(typeof decl)['args']>(true);
+    }
+    expect(parameter).toBeTypeOf('function');
+  });
+
+  it('should be the tuple the declaration wrote', () => {
+    const held = command({
+      args: ['<entry>', '[rest...]'],
+      run: ({ argv }) => {
+        expectType<string>()<typeof argv.entry>(true);
+        expectType<string[] | undefined>()<typeof argv.rest>(true);
+      },
+    });
+    expectType<Command<{}, readonly ['<entry>', '[rest...]']>>()<typeof held>(true);
+    expect(held.args).toEqual(['<entry>', '[rest...]']);
   });
 });
