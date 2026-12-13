@@ -44,9 +44,10 @@ if (process.argv[1] && require('node:path').basename(process.argv[1]) === 'build
 }
 `;
 
-const box = tempDir('sigil-real-busy-');
-const pids = join(box, 'holders.log');
-const cwds = join(box, 'cwds.log');
+// made in a hook, since a directory made at the top of a file that skips is never removed
+let box: string;
+let pids: string;
+let cwds: string;
 
 /** Every directory the stand-in ran in, which is each `sigil-compile-*` the compile made. */
 function ran(): string[] {
@@ -73,6 +74,9 @@ function bun(): string {
 }
 
 beforeEach(() => {
+  box = tempDir('sigil-real-busy-');
+  pids = join(box, 'holders.log');
+  cwds = join(box, 'cwds.log');
   writeFileSync(pids, '');
   writeFileSync(cwds, '');
   vi.stubEnv('HOLD_CODE', HOLD);
@@ -99,7 +103,7 @@ afterEach(async () => {
 });
 
 describe.runIf(WINDOWS)('a compile whose temporary directory a process still holds', () => {
-  it('should keep the error the compile threw, not the removal that failed', async () => {
+  it('should fail with the error of a bun that failed when the directory cannot be removed', async () => {
     vi.stubEnv('HOLD_FAIL', 'bun refused');
 
     const exec = bun();
@@ -152,5 +156,9 @@ describe.runIf(WINDOWS)('a compile whose temporary directory a process still hol
       `real removal of the directory: ${JSON.stringify({ code, errno, syscall, message })}`
     );
     expect(refusal).toBeInstanceOf(Error);
+    expect([
+      { code: 'EBUSY', syscall: 'rmdir' },
+      { code: 'EPERM', syscall: 'rm' },
+    ]).toContainEqual({ code, syscall });
   }, 60_000);
 });

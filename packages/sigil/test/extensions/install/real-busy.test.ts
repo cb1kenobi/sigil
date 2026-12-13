@@ -76,7 +76,7 @@ const look = setInterval(() => {
   const said = existsSync(env.HOLD_LOCKED + '.said') ? readFileSync(env.HOLD_LOCKED + '.said', 'utf-8').trim() : '';
   if (said) { clearInterval(look); writeFileSync(env.HOLD_LOCKED, said); }
 }, 100);
-setInterval(() => {}, 1000);
+setTimeout(() => {}, 600000);
 `;
 
 /** Where Windows PowerShell is, which a manager's `PATH` of its own directory cannot find. */
@@ -271,7 +271,7 @@ function refusedRemoval(path: string): unknown {
 }
 
 describe.runIf(WINDOWS)('what Windows answers to a removal and a write it refuses', () => {
-  it('should refuse the removal of a directory a process is in, after the retries', async () => {
+  it('should refuse the removal of a directory a process is in', async () => {
     const held = join(box, 'held-directory');
 
     mkdirSync(held);

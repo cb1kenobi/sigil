@@ -2244,8 +2244,10 @@ asserted by reading the record and the mount's directory back.
       never `EBUSY`), that the leftover was not returned (twice running for the refusal, which is
       the case where a leftover is looked at again), and the success. With the bare `rmSync` put
       back all four fail. What it costs: `removeScratch()`'s five retries are about 1.5 s of blocking
-      for an entry that really is held, where the bare call gave up at once, and the Windows flow
-      asks twice (`resolve()`, then the `catch`); not measured on Windows. Not run against a real refusal: SIG-1131's tests hold a scratch
+      for an entry that really is held, where the bare call gave up at once. SIG-1131's Windows jobs
+      suggest that holds on node 24 and 26 and not on node 22: the files that refuse three or more
+      removals took about 9 s there against 2 s on 22 (inferred from timings, not measured per call).
+      The Windows flow asks twice (`resolve()`, then the `catch`); not measured on Windows. Not run against a real refusal: SIG-1131's tests hold a scratch
       directory and a file, and not a cached runtime's entry, so that real answer (`EBUSY` on node 22,
       `EPERM` on 24 and 26) is the same removal's and is not this site's own.
     - Tests: `dependencies-restore.test.ts` replaces `node:fs`'s `writeFileSync` and `rmSync` for
@@ -2263,8 +2265,8 @@ asserted by reading the record and the mount's directory back.
       there on node 22, 24 and 26, which is the whole of their evidence). **What holds what.** A
       removal of a directory is refused by a process that has it as its working directory
       (`HOLD` in `test/executable.ts`, `node -e` with nothing to do, detached). A write to a file is
-      refused by a handle opened with **no sharing**, which only PowerShell can ask for
-      (`[IO.FileShare]::None`): `openSync()` holds nothing, because node opens every file with
+      refused by a handle opened with **no sharing**, which PowerShell can ask for
+      (`[IO.FileShare]::None`) and node cannot: `openSync()` holds nothing, because node opens every file with
       `FILE_SHARE_DELETE`, which is why the ticket's own suggestion was not used. **What each
       answered**, measured on `windows-latest`: the removal is `EBUSY` from `rmdir` (errno -4082) on
       node 22 and **`EPERM` from `rm` (errno 1, `EPERM, Permission denied: '<path>'`) on node 24 and 26**,

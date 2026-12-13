@@ -125,13 +125,14 @@ export function copyExecutable(from: string, to: string, mode = 0o755): void {
  * A program that does nothing until it is ended, which is what a test starts to hold a directory
  * as its working directory (SIG-1131): `node -e` it, detached and with no stdio of its own.
  *
- * It writes the file `HOLD_READY` names, if it is set, before it waits. A process has its working
+ * It ends by itself after ten minutes, so a test run that was killed leaves nothing for long. It
+ * writes the file `HOLD_READY` names, if it is set, before it waits. A process has its working
  * directory only once it has started, and Windows opens that handle in the child after the spawn
  * has returned, so a removal asked for at once is not yet refused (it was not, on node 26). Whoever
  * starts it waits for that file, and then the directory is held.
  */
 export const HOLD =
-  "if (process.env.HOLD_READY) require('node:fs').writeFileSync(process.env.HOLD_READY, '1'); setInterval(() => {}, 1000)";
+  "if (process.env.HOLD_READY) require('node:fs').writeFileSync(process.env.HOLD_READY, '1'); setTimeout(() => {}, 600000)";
 
 /**
  * Ends every process whose id is a line of `log`, and waits until each is gone.
