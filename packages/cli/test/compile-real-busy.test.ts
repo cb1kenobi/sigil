@@ -1,7 +1,6 @@
 import { copyExecutable, HOLD, releaseHolders } from '../../sigil/test/executable.ts';
 import { compileWithBun, hostTarget } from '../src/build/compile.ts';
 import { tempDir } from './temp.ts';
-import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -94,18 +93,6 @@ afterEach(async () => {
       rmSync(path, { force: true, maxRetries: 10, recursive: true, retryDelay: 100 });
     } catch (error) {
       // the operating system's to reclaim, which is the point of the test: said, and not failed
-      // TEMPORARY diagnostic (SIG-1131): who is still there
-      console.info(
-        spawnSync(
-          'powershell.exe',
-          [
-            '-NoProfile',
-            '-Command',
-            "Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'node*' -or $_.Name -like 'bun*' } | Format-List ProcessId,ParentProcessId,Name,CommandLine",
-          ],
-          { encoding: 'utf-8' }
-        ).stdout
-      );
       console.info(`could not remove ${path} after its holders ended: ${(error as Error).message}`);
     }
   }

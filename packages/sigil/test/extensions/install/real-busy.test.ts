@@ -37,18 +37,81 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const WINDOWS = process.platform === 'win32';
 
 /**
- * Opens the file named by the environment with no sharing and says so, or says why not, in the
- * file the environment names. It is a script of its own and not a `-Command`, so that a failure to
- * take the lock is a sentence in a file rather than a process that ended with nothing to show.
+ * What PowerShell runs to take the lock: the file with no sharing, and a sentence in the file the
+ * environment names, whether it worked or why it did not.
  */
-const LOCK = `$ErrorActionPreference = 'Stop'
+const PS1 = `$ErrorActionPreference = 'Stop'
 try {
   $f = [IO.File]::Open($env:HOLD_FILE, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
-  Set-Content -LiteralPath $env:HOLD_LOCKED -Value 'locked'
+  Set-Content -LiteralPath $env:HOLD_VARIANT -Value 'locked'
   Start-Sleep -Seconds 600
 } catch {
-  Set-Content -LiteralPath $env:HOLD_LOCKED -Value ('failed: ' + $_)
+  Set-Content -LiteralPath $env:HOLD_VARIANT -Value ('failed: ' + $_)
 }
+`;
+
+/**
+ * What `cmd.exe` runs to take it the other way: a redirect that appends to the file is held open
+ * for writing for as long as the block runs, and shares it for reading only, which is the idiom a
+ * batch file uses for a lock file. `ping` is the wait, by its full path, since `PATH` here is a
+ * manager's directory and nothing else.
+ */
+const CMD = `@echo off
+>>"%HOLD_FILE%" (
+  echo locked> "%HOLD_VARIANT%"
+  "%SystemRoot%\\System32\\ping.exe" -n 600 127.0.0.1 >nul
+)
+`;
+
+/**
+ * A program that takes the lock, by whichever of three ways works, and says which. It is a process
+ * of its own so that ending it ends them (`taskkill /T`), and it waits for each way to say it holds
+ * the file before it says so itself, so that nobody writes to the file first. Ways that did not
+ * work are in `HOLD_LOG`, which is what the one run of CI that could say is for.
+ */
+const LOCKER = `
+const { spawn, spawnSync } = require('node:child_process');
+const { appendFileSync, existsSync, openSync, readFileSync, writeFileSync } = require('node:fs');
+const env = process.env;
+const log = (line) => appendFileSync(env.HOLD_LOG, line + '\\n');
+const ways = [
+  ['powershell', env.HOLD_POWERSHELL, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', env.HOLD_PS1], {}],
+  ['powershell, detached', env.HOLD_POWERSHELL, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', env.HOLD_PS1], { detached: true }],
+  ['cmd', env.ComSpec, ['/d', '/s', '/c', '"' + env.HOLD_CMD + '"'], { windowsVerbatimArguments: true }],
+];
+let way = 0;
+const next = () => {
+  if (way >= ways.length) { writeFileSync(env.HOLD_LOCKED, 'failed: no way took the lock'); return; }
+  const [name, command, args, options] = ways[way++];
+  const mine = env.HOLD_LOCKED + '.' + way;
+  const out = openSync(env.HOLD_LOG, 'a');
+  const child = spawn(command, args, { ...options, env: { ...env, HOLD_VARIANT: mine }, stdio: ['ignore', out, out], windowsHide: true });
+  let over = false;
+  const give = (why) => {
+    if (over) return;
+    over = true;
+    log(name + ': ' + why);
+    spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F']);
+    next();
+  };
+  child.once('error', (error) => give('could not be started: ' + error.message));
+  child.once('exit', (code) => give('ended with ' + code + ' before it held the file'));
+  const until = Date.now() + 20000;
+  const look = setInterval(() => {
+    const said = existsSync(mine) ? readFileSync(mine, 'utf-8').trim() : '';
+    if (said === 'locked') {
+      clearInterval(look);
+      over = true;
+      log(name + ': locked');
+      writeFileSync(env.HOLD_LOCKED, 'locked');
+    } else if (said || Date.now() > until) {
+      clearInterval(look);
+      give(said || 'said nothing in 20 s');
+    }
+  }, 100);
+};
+next();
+setInterval(() => {}, 1000);
 `;
 
 /** Where Windows PowerShell is, which a manager's `PATH` of its own directory cannot find. */
@@ -59,16 +122,6 @@ const POWERSHELL = join(
   'v1.0',
   'powershell.exe'
 );
-
-/** What PowerShell is started with to take the lock: the script, and nothing of the user's. */
-const lockArgs = (script: string): string[] => [
-  '-NoProfile',
-  '-NonInteractive',
-  '-ExecutionPolicy',
-  'Bypass',
-  '-File',
-  script,
-];
 
 /**
  * A package manager that holds something after it has done what the stub does: the working
@@ -90,7 +143,7 @@ const hold = (command, args) => {
   appendFileSync(env.HOLD_PIDS, child.pid + '\\n');
 };
 const waited = (path) => {
-  const until = Date.now() + 60000;
+  const until = Date.now() + 90000;
   let text = '';
   while (!text && Date.now() < until) {
     if (existsSync(path)) text = readFileSync(path, 'utf-8').trim();
@@ -104,8 +157,8 @@ if (runs && env.HOLD_CWD) {
   waited(env.HOLD_READY);
 }
 require(env.HOLD_STUB);
-if (runs && env.HOLD_LOCK && !argv.includes('--ignore-scripts')) {
-  hold(env.HOLD_SHELL, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', env.HOLD_LOCK]);
+if (runs && env.HOLD_FILE && !argv.includes('--ignore-scripts')) {
+  hold(env.HOLD_NODE, [env.HOLD_LOCKER]);
   const said = waited(env.HOLD_LOCKED);
   if (said !== 'locked') { process.stderr.write('the lock was not taken: ' + (said || 'nothing was said')); process.exit(4); }
   if (env.HOLD_FAIL) { process.stderr.write(env.HOLD_FAIL); process.exit(3); }
@@ -124,10 +177,39 @@ function said(what: string, error: unknown): void {
 }
 
 /**
+ * What the program that takes a lock is told: the file, and where it says what it did. Writes the
+ * scripts it runs, which are the same for every lock.
+ *
+ * @param file - What is to be held with no sharing.
+ */
+function lockEnv(file: string): Record<string, string> {
+  writeFileSync(join(box, 'lock.ps1'), PS1);
+  writeFileSync(join(box, 'lock.cmd'), CMD.replace(/\n/gu, '\r\n'));
+  writeFileSync(join(box, 'locker.cjs'), LOCKER);
+
+  return {
+    HOLD_CMD: join(box, 'lock.cmd'),
+    HOLD_FILE: file,
+    HOLD_LOCKED: join(box, 'locked'),
+    HOLD_LOCKER: join(box, 'locker.cjs'),
+    HOLD_LOG: join(box, 'locker.log'),
+    HOLD_POWERSHELL: POWERSHELL,
+    HOLD_PS1: join(box, 'lock.ps1'),
+  };
+}
+
+/** What the program that took the lock said it did, which is which way worked. */
+function lockedBy(): string {
+  const log = join(box, 'locker.log');
+
+  return existsSync(log) ? readFileSync(log, 'utf-8').trim() : '(nothing was said)';
+}
+
+/**
  * A package manager called `name` that holds what `env` says, on a `PATH` of its own directory.
  *
- * @param env - `HOLD_CWD` to keep a process in the directory it ran in, `HOLD_LOCK` (a script) and
- *   `HOLD_FILE` to take a file, and whatever the stub reads besides.
+ * @param env - `HOLD_CWD` to keep a process in the directory it ran in, `lockEnv()` to take a
+ *   file, and whatever the stub reads besides.
  */
 function holding(name: string, env: Record<string, string>): void {
   const bin = stubManager(box, name, {
@@ -135,9 +217,7 @@ function holding(name: string, env: Record<string, string>): void {
       HOLD_CODE: HOLD,
       HOLD_NODE: process.execPath,
       HOLD_PIDS: pids,
-      HOLD_LOCKED: join(box, 'locked'),
       HOLD_READY: join(box, 'held'),
-      HOLD_SHELL: POWERSHELL,
       HOLD_STUB: join(box, `bin-${name}`, 'stub.cjs'),
       ...env,
     },
@@ -239,21 +319,23 @@ describe.runIf(WINDOWS)('what Windows answers to a removal and a write it refuse
 
   it('should refuse the write to a file opened with no sharing', async () => {
     const file = join(box, 'locked.json');
-    const script = join(box, 'lock.ps1');
 
     writeFileSync(file, '{}');
-    writeFileSync(script, LOCK);
 
-    const child = spawn(POWERSHELL, lockArgs(script), {
+    const child = spawn(process.execPath, [join(box, 'locker.cjs')], {
       detached: true,
-      env: { ...process.env, HOLD_FILE: file, HOLD_LOCKED: join(box, 'locked') },
+      env: { ...process.env, ...lockEnv(file) },
       stdio: 'ignore',
       windowsHide: true,
     });
 
     child.unref();
     appendFileSync(pids, `${child.pid}\n`);
-    expect(await told(join(box, 'locked'))).toBe('locked');
+
+    const locked = await told(join(box, 'locked'));
+
+    console.info(`the lock: ${locked}; ${lockedBy().replace(/\n/gu, ' | ')}`);
+    expect(locked).toBe('locked');
 
     let caught: unknown;
 
@@ -265,7 +347,7 @@ describe.runIf(WINDOWS)('what Windows answers to a removal and a write it refuse
 
     expect(caught).toBeInstanceOf(Error);
     said('write to a file opened with no sharing', caught);
-  }, 90_000);
+  }, 120_000);
 });
 
 describe.runIf(WINDOWS)('a scratch directory a process still holds', () => {
@@ -297,13 +379,10 @@ describe.runIf(WINDOWS)('a scratch directory a process still holds', () => {
 
 describe.runIf(WINDOWS)('a package.json a process still holds', () => {
   /** What the manager is told to do: take the file once its own work is done. */
-  const lock = (at: string, more: Record<string, string> = {}): Record<string, string> => {
-    const script = join(box, 'lock.ps1');
-
-    writeFileSync(script, LOCK);
-
-    return { HOLD_FILE: join(at, 'package.json'), HOLD_LOCK: script, ...more };
-  };
+  const lock = (at: string, more: Record<string, string> = {}): Record<string, string> => ({
+    ...lockEnv(join(at, 'package.json')),
+    ...more,
+  });
 
   it('should fail the install, and say what, when it cannot be put back', async () => {
     const at = bare();

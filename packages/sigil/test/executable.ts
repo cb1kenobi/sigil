@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { chmodSync, constants, copyFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 /**
  * Writes an executable a test is about to run, without this process ever
@@ -158,6 +159,16 @@ export async function releaseHolders(log: string, within = 10_000): Promise<void
     .filter((pid) => Number.isInteger(pid) && pid > 0);
 
   for (const pid of pids) {
+    if (process.platform === 'win32') {
+      // the tree, since a holder can have started one of its own and a process that is ended
+      // leaves its children where they were
+      spawnSync(
+        join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe'),
+        ['/pid', String(pid), '/T', '/F'],
+        { stdio: 'ignore', windowsHide: true }
+      );
+    }
+
     try {
       process.kill(pid);
     } catch (error) {
