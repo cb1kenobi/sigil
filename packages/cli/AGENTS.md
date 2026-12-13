@@ -7447,7 +7447,7 @@ about what a valid app is would be the worse half of the feature.
   looked at, not hashed: the hash is the check of what was handed out, and a path that exists is
   what `resolve()` already verified, so a second hash per target would cost tens of milliseconds
   of every compile for a window it does not narrow. **Once per use, not in a loop:** a use is one `holding()` call -- a target's compile, or
-  `bunVersion()` -- so a five-target build can fetch up to five times over, each only after a loss; the budget is
+  `bunVersion()` -- so a five-target build can fetch up to five times over (six with SIG-1190's look before `clean()`), each only after a loss; the budget is
   shared by the leases of one call, so a runtime that goes after another one was fetched again in the same
   call is reported removed without a fetch of its own. A second loss is a `CLIError` -- "The node 25.6.0 runtime was removed from sigil's runtime cache while it
   was in use" -- because a build that cannot keep a runtime across two fetches is losing it to
@@ -7465,7 +7465,7 @@ about what a valid app is would be the worse half of the feature.
   downloads in all. Not covered by a test: a cross-target Bun runtime lost between
   `resolveEmbeds()` and the compile, and the `bunVersion()` use, which are the same code with a different
   `again` and need a `bun`. A refetch inside `compileAll()` happens after `clean()` has emptied `--out`,
-  where the first fetch is before it, so a refetch that fails (offline) failed over an emptied directory;
+  where the first fetch is before it, so a refetch that fails (offline) fails over an emptied directory;
   before this the same schedule failed with `ENOENT` at the same point. SIG-1190 moved the first look before `clean()` (below).
 
   **A runtime is looked at once more before `--out` is emptied (SIG-1190).** The paragraph above ends on
@@ -7486,6 +7486,8 @@ about what a valid app is would be the worse half of the feature.
   build runs. `package-refetch-before-clean.test.ts` pins both halves (the stand-in bundle removes the
   entry and `fetch` refuses; the previous release must survive, and a loss during the compile must not,
   so the limit cannot widen or close unannounced). Removing the call fails the first.
+
+  **A second limit, found in review:** `clean()` is also where a `--out` that holds a module of the bundle's graph is refused, and that one cannot be asked without emptying it, so the look comes before that refusal. With a runtime lost during the bundle **and** such an `--out`, the build fetches (online) or fails on the fetch (offline) where it would have refused. Nothing is lost -- the previous output is untouched either way -- and splitting `clean()` to ask first would change a function `sigil build` shares, for two rare conditions at once; it is recorded rather than done.
 
   **Not a test: how often it happens unforced**, which is the answer to "reliably". Measured on macOS
   (arm64, node 26.14), 40 runs a row, two builds started a gap apart over an entry holding a stale

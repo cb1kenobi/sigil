@@ -367,6 +367,7 @@ const pkg: AnyCommand = command({
       // every lease before its use and the use is empty. What is still after `clean()` is a loss
       // in the milliseconds before the compile and one during it, which `compileAll()` fetches
       // again over an emptied `out`
+      // (and before `clean()`'s own refusal of an `out` that holds a module, which only it can ask)
       try {
         await holding([exec, ...embeds.values()], () => undefined);
       } catch (error) {
