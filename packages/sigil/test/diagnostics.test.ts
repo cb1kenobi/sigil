@@ -174,7 +174,7 @@ describe('where a code is raised', () => {
     raised.SIGIL_COMPUTED_TOO_DEEP = code(() => {
       let tail: State<number> | Computed<number> = new State(0);
       for (let i = 0; i < 30_000; i++) {
-        const previous = tail;
+        const previous: State<number> | Computed<number> = tail;
         tail = new Computed(() => previous.get() + 1);
       }
       tail.get();

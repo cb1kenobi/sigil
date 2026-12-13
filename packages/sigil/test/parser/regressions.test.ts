@@ -2792,6 +2792,8 @@ describe('regressions', () => {
       ['a declared path', { commands: { list: path.join(dir, 'list.js') } }, ['list'], 'ls'],
       [
         'a loader',
+        // the fixture is plain JavaScript on purpose, which has no declaration to find
+        // @ts-expect-error TS7016
         { commands: { list: { load: () => import('./fixtures/module-name-string/list.js') } } },
         ['list'],
         'ls',

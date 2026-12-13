@@ -308,8 +308,8 @@ the `ui` tag run by plain `node`.
   gate: set to `react`, `sigil build` fails with `TS2875`, and `pnpm test` builds
   first. That gate does not catch every wrong source, though: a package that
   resolves but whose JSX runtime has no types passes `tsc` silently, because
-  `tsconfig.base.json` sets `noImplicitAny: false`, which turns off TS7016 and
-  TS7026, and the build overrides the import source so it builds too (reviewed
+  `tsconfig.base.json` set `noImplicitAny: false` when this was measured, which turned off TS7016 and
+  TS7026 (SIG-1121 turned it on, and that was not re-measured against the stub), and the build overrides the import source so it builds too (reviewed
   with a stub `untyped-jsx` package). Only the tsconfig read below catches that
   case. So three things guard it, each from a different side: that gate, a cold
   vitest cache, and `should name sigil as its JSX import source` in

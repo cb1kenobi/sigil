@@ -1546,6 +1546,34 @@ why rather than what: it is the record of what each round found.
   dependency is deliberately left one, since it declares what the toolchain
   accepts from an app rather than what it installs, and pinning `typescript`
   would refuse every app on a different one.
+- **Every package type-checks with `noImplicitAny` on, tests included, because
+  the apps it scaffolds do (SIG-1121).** `tsconfig.base.json` carried
+  `"noImplicitAny": false` from the first commit of the old repository this one
+  grew out of (`69d2a3d1`, 2023), with no reason recorded anywhere -- `git log -S`
+  and `-G` find that file, `c5931b77` renaming it, and nothing else. `sigil new`
+  writes a `strict` tsconfig, and `strict` implies the flag, so a component
+  `sigil add` copies could fail an app's type check while passing ours:
+  `menubar.ts` did (SIG-1119). The line is deleted rather than set to `true`, so
+  `strict` says it, and `should turn noImplicitAny off in no tsconfig` in
+  `packages/cli/test/implicit-any.test.ts` fails if any tracked tsconfig writes it
+  back. Measured with it on, before fixing: `packages/sigil` 26 errors (6 in
+  `src/`, 20 in `test/`), `packages/cli` 2 (both in `test/`), every other package
+  and every example 0; the website does not extend the base and was already
+  strict. That is small enough that tests stayed in rather than being deferred.
+  Fixed with real types or a narrowing, and **no explicit `any` was written**:
+  the three `.mjs` scripts a test imports got a sibling `.d.mts`, a plain-JS
+  fixture a test imports got a `.d.ts` or an `@ts-expect-error TS7016` with its
+  reason, and a circular `const` got the annotation that breaks the cycle.
+  `Array.isArray()` on a `readonly` array narrows it to `any[]`, which the flag
+  does not report where the result is only read through a callback -- `Dropdown`
+  took its `entry` from one -- so that site is annotated like `menubar.ts`'s.
+  Of the sites the ticket named, `dropdown.ts` was the only one that read the
+  narrowed value unannotated; `tabs.ts` and `chart.ts` already annotate or cast
+  where they use it.
+  A `.d.mts` in `scripts/` is compiled by the `type-check` of every package whose tests
+  import it, so `turbo.json` hashes `scripts/**/*.d.mts` (and `packages/cli` names
+  `../sigil/scripts/terminal-probe.d.mts`, which it compiles from outside its package);
+  `should hash every file that a type-check task compiles` is what found that.
 - **Every tarball carries the root `LICENSE`, and pnpm is what puts it there.**
   MIT asks for the notice to go with every copy. No package directory holds a
   `LICENSE`, so `npm pack` lists none -- but the publish workflow runs

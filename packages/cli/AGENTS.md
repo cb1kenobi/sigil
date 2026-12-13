@@ -6727,9 +6727,9 @@ people's software and will move.
   one path like that is not one to take the other paths from.
 
 - **Every entry is type-checked the way the app that ejects it checks it, and the
-  repository's own `tsc` could not do that (SIG-1119).** `tsconfig.base.json` sets
-  `noImplicitAny: false`, so a component whose source leaves a parameter without a
-  type compiles here and fails TS7006 in an app, whose `sigil new` tsconfig is
+  repository's own `tsc` could not do that (SIG-1119).** `tsconfig.base.json` set
+  `noImplicitAny: false` (SIG-1121 turned it on), so a component whose source left a parameter without a
+  type compiled here and failed TS7006 in an app, whose `sigil new` tsconfig is
   `strict`. `menubar.ts` was that: `Array.isArray(props.menus)` narrows a
   `readonly` array to `any[]`, so `const menus = props.menus` was `any[]` and the
   `findIndex((entry) => ...)` callback on `menu.items` had no contextual type.

@@ -159,7 +159,7 @@ describe('inference through a transform', () => {
   it('should keep the declared type of the destination whatever a transform returns', () => {
     command({
       options: {
-        '--port <n>': { type: 'int', transform: (v) => String(v) },
+        '--port <n>': { type: 'int', transform: (v: unknown) => String(v) },
         '--name [n]': { type: 'string', transform: async (v: string) => v.trim() },
         '--tag [t]': { multiple: true, transform: (v: string) => v },
       },

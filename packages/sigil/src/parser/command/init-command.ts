@@ -330,7 +330,7 @@ export async function initCommand(
   // recover the module it came from -- and the directory its paths were
   // resolved against, which is the file that declared the command rather than
   // the file its `path` resolved to, and is not recoverable from that file
-  const dirty = it[Internal];
+  const dirty = Internal in it ? (it as InternalCommand)[Internal] : undefined;
   if (dirty) {
     entryFile ??= dirty.path;
     baseDir ??= dirty.baseDir;
