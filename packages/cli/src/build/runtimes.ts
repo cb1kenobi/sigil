@@ -1040,8 +1040,9 @@ async function download(runtime: Runtime, version: string, target?: Target): Pro
  * made what goes inside, with an `ENOENT` for a directory it had just made. So the directory is
  * made as late as it can be, after both sweeps, and when the make inside it still finds it gone
  * the directory is made again and the make is retried **once**. The directory just made is new, so
- * no sweep would take it for dormant; a second loss is something else removing it, and is an error
- * that says so rather than a loop. Nothing unverified is used either way: what is retried is the
+ * a sweep that reads it afresh would not take it for dormant; a second loss is a third build that
+ * had read the old directory's age before the first removal, and is an error that says so rather
+ * than a loop. Nothing unverified is used either way: what is retried is the
  * creation of an empty directory.
  *
  * @param runtime - Which runtime, for the message.

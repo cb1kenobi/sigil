@@ -7371,7 +7371,8 @@ about what a valid app is would be the worse half of the feature.
   outlives its last entry by thirty days, and a cache restored from CI with old modification times
   loses its empty directories at the first download. **Three:** `scratch()` makes the cache
   directory as late as it can be, after both sweeps (it was before them), and when the make inside it
-  finds the directory gone it makes it again and retries once; a second loss is a `CLIError` that
+  finds the directory gone it makes it again and retries once; a second loss -- a third build that
+  read the old directory's age before the first removal -- is a `CLIError` that
   says another build removed its cache directory twice, and an error that is not an `ENOENT` is the
   caller's as it was. It is not SIG-1159's `place()`, which retries the two `lay()`s that put a
   record and an executable into an entry: this retries the creation of an empty directory, so
@@ -7381,7 +7382,10 @@ about what a valid app is would be the worse half of the feature.
   as delete-pending, in which case creating inside it fails with `EPERM` rather than `ENOENT` and is
   not retried; the dormancy rule is what keeps that to a target revived after a month at the very
   moment another build lists the same empty directory, and CI's three Windows jobs only prove the
-  ordinary path. `node/` and `bun/` are never removed: they are not triples and each is the cache
+  ordinary path. Nor does the second rule hold on a file system that does not move a directory's
+  modification time when an entry is made or removed (FAT, some network mounts): there the sweep that
+  empties a triple removes it in the same pass, which is still safe, because of the first and third
+  rules, and only costs the build the retry. `node/` and `bun/` are never removed: they are not triples and each is the cache
   of a runtime this machine uses. Tested in `runtimes-triples.test.ts` -- the race is made through
   the `node:fs` seam at the moment the scratch directory is made -- and sabotaged four ways: the
   retry removed, `rmSync()` for `rmdirSync()`, the age check removed, and the call removed.

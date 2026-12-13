@@ -24,6 +24,8 @@ const TARGET = { arch: 'x64', platform: 'linux' } as const;
 const seam = vi.hoisted(() => ({
   /** Runs when a scratch directory is about to be made, with the prefix it is made under. */
   making: undefined as ((prefix: string) => void) | undefined,
+  /** Every directory `rmdirSync()` was asked to remove. */
+  removed: [] as string[],
 }));
 
 vi.mock('node:fs', async (original) => {
@@ -31,6 +33,11 @@ vi.mock('node:fs', async (original) => {
 
   return {
     ...actual,
+    rmdirSync: (...args: Parameters<typeof actual.rmdirSync>) => {
+      seam.removed.push(String(args[0]));
+
+      return actual.rmdirSync(...args);
+    },
     mkdtempSync: (...args: Parameters<typeof actual.mkdtempSync>) => {
       seam.making?.(String(args[0]));
 
@@ -99,6 +106,7 @@ describe('an emptied bun-targets triple directory (SIG-1183)', () => {
   beforeEach(() => {
     rmSync(join(box, 'cache'), { force: true, recursive: true });
     seam.making = undefined;
+    seam.removed = [];
   });
 
   afterEach(() => {
@@ -167,6 +175,8 @@ describe('an emptied bun-targets triple directory (SIG-1183)', () => {
 
       expect(path).toBe(join(own, VERSION, 'bun'));
       expect(existsSync(path)).toBe(true);
+      // it would be made again and the path would still be right, so the removal is what is asked
+      expect(seam.removed).not.toContain(own);
     });
   });
 
