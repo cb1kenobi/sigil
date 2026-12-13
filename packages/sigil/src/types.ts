@@ -670,8 +670,8 @@ export interface SubcommandLoadedHookData {
 
 /**
  * The hooks a command declares, and the one definition of them: `Schema.hooks`
- * is the members of this the root command fires, plus its own two, so a hook
- * both can declare has one signature.
+ * is the members of this a root fires or a mounted schema is matched for, plus
+ * its own, so a hook both can declare has one signature.
  */
 export interface CommandHooks {
   /**
@@ -688,8 +688,8 @@ export interface CommandHooks {
   /** Fires once the command is built, before it is matched. See `CommandHook`. */
   init?: CommandHook;
   /**
-   * Fires when argv matches this command. The root is never matched, so a
-   * schema has no `parse`.
+   * Fires when argv matches this command. A run's own root is never matched,
+   * so on a schema it fires only when the schema is mounted as an extension.
    */
   parse?: CommandHook;
   /**
@@ -1315,12 +1315,13 @@ export interface Schema {
    * on every run, and that is a decision for the app rather than the framework.
    */
   updateCheck?: boolean | UpdateChecker | UpdateCheckOptions;
-  hooks?: Pick<CommandHooks, 'help' | 'init'> & {
+  hooks?: Pick<CommandHooks, 'help' | 'init' | 'parse'> & {
     /*
-     * `help` and `init` are the root command's own, with the signatures a
-     * command's have: the schema is initialized into the root, which fires
-     * `init` as it is built and `help` when its screen renders. `parse` is not
-     * here because the root is never matched, so it never fires.
+     * `help`, `init` and `parse` are the root command's own, with the signatures
+     * a command's have: the schema is initialized into the root, which fires
+     * `init` as it is built and `help` when its screen renders. `parse` fires
+     * only when the schema is mounted as an extension, where it is the command
+     * argv matched; a run's own root is never matched. See `CommandHooks`.
      */
     beforeParse?: SchemaHook;
     afterParse?: SchemaHook;

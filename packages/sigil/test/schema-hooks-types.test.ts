@@ -58,6 +58,7 @@ describe('the hooks a schema declares', () => {
   it('should share the one definition of the hooks the root and a command both fire', () => {
     type SchemaHooks = NonNullable<Schema['hooks']>;
     expectType<CommandHooks['init']>()<SchemaHooks['init']>(true);
+    expectType<CommandHooks['parse']>()<SchemaHooks['parse']>(true);
     expectType<CommandHooks['help']>()<SchemaHooks['help']>(true);
     expectType<CommandHooks['afterRun']>()<SchemaHooks['afterRun']>(true);
     expectType<CommandHooks['beforeError']>()<SchemaHooks['beforeError']>(true);
@@ -65,11 +66,16 @@ describe('the hooks a schema declares', () => {
     expect(true).toBe(true);
   });
 
-  it('should refuse a parse hook on the schema, since the root is never matched', () => {
+  // a run's own root is never matched, but a schema a host mounts as an extension is the command
+  // argv matched, and its `parse` fires (`extensions/extension.ts` keeps every command hook)
+  it('should type a parse hook on the schema as a command parse hook', () => {
     const schema: Schema = {
-      // @ts-expect-error -- `parse` fires when argv matches a command, and argv never matches the root
-      hooks: { parse() {} },
+      hooks: {
+        parse({ cmd }) {
+          expectType<Command>()<typeof cmd>(true);
+        },
+      },
     };
-    expect(schema.hooks).toBeDefined();
+    expect(schema.hooks?.parse).toBeTypeOf('function');
   });
 });
