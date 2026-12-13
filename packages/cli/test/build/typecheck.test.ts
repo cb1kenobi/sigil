@@ -57,14 +57,40 @@ describe('type-checking an app', () => {
   });
 
   describe('when there is nothing to check', () => {
-    it('should skip a JavaScript app rather than failing it', () => {
+    it('should skip a JavaScript app without a word, rather than failing it or telling it', () => {
       // an app with no tsconfig has nothing to type-check, which is not a
-      // thing to be wrong about
+      // thing to be wrong about -- and `sigil new --lang js` writes exactly this app,
+      // so a note on every run of it reads as a problem with a correct app (SIG-1113)
       const result = typeCheck({ cwd: join(fixtures, 'js-only') });
 
       expect(result.checked).to.equal(false);
       expect(result.diagnostics).to.deep.equal([]);
-      expect(result.skipped).to.contain('nothing to type-check');
+      expect(result.skipped).to.equal(undefined);
+    });
+
+    it('should say so when an app has TypeScript and no tsconfig, which is news', () => {
+      const away = tempDir('sigil-typecheck-');
+      mkdirSync(join(away, 'src'), { recursive: true });
+      writeFileSync(join(away, 'src', 'index.ts'), 'export const x: number = 1;\n', 'utf-8');
+
+      const result = typeCheck({ cwd: away });
+
+      expect(result.checked).to.equal(false);
+      expect(result.skipped).to.contain('so the app is not type-checked');
+    });
+
+    it("should not count TypeScript that is not the app's own", () => {
+      // a dependency's declarations, and a dot directory's, are not the app's source
+      const away = tempDir('sigil-typecheck-');
+      mkdirSync(join(away, 'node_modules', 'dep'), { recursive: true });
+      mkdirSync(join(away, '.cache'), { recursive: true });
+      writeFileSync(join(away, 'node_modules', 'dep', 'index.d.ts'), 'export {};\n', 'utf-8');
+      writeFileSync(join(away, '.cache', 'x.ts'), 'export {};\n', 'utf-8');
+      writeFileSync(join(away, 'index.js'), 'export {};\n', 'utf-8');
+      mkdirSync(join(away, 'dist'), { recursive: true });
+      writeFileSync(join(away, 'dist', 'index.d.ts'), 'export {};\n', 'utf-8');
+
+      expect(typeCheck({ cwd: away }).skipped).to.equal(undefined);
     });
 
     it('should say so when a config names a file that is not there', () => {
@@ -74,6 +100,13 @@ describe('type-checking an app', () => {
       });
 
       expect(result.checked).to.equal(false);
+      expect(result.skipped).to.contain('tsconfig.nope.json');
+    });
+
+    it('should say so for a named config that is not there, whatever the app holds', () => {
+      // the caller asked for that file, so it is not a JavaScript app being left alone
+      const result = typeCheck({ cwd: join(fixtures, 'js-only'), project: 'tsconfig.nope.json' });
+
       expect(result.skipped).to.contain('tsconfig.nope.json');
     });
 

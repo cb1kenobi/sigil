@@ -176,6 +176,14 @@ export interface AppManifest {
    */
   readonly peerRange?: unknown;
   /**
+   * What `dependencies["@ttylabs/sigil"]` holds, as written and unread (SIG-1113).
+   *
+   * Only `dependencies`, not `devDependencies` or the peer: it is what says an app installed
+   * the runtime the way `npm install @ttylabs/sigil@<x>` does, which is what removes the
+   * peer range `sigil.shared` needs, so a warning that the range is missing can name that.
+   */
+  readonly runtimeDependency?: unknown;
+  /**
    * What `"sigil": { "shared" }` holds, as written and unread (SIG-1013).
    *
    * Present when the manifest names a second form of the extension that leaves the
@@ -325,6 +333,12 @@ export function readManifest(root: string): AppManifest {
       ? (peers as Record<string, unknown>)['@ttylabs/sigil']
       : undefined;
 
+  const deps = json.dependencies;
+  const runtimeDependency =
+    deps && typeof deps === 'object' && !Array.isArray(deps)
+      ? (deps as Record<string, unknown>)[RUNTIME]
+      : undefined;
+
   return {
     bin: binName(json.bin),
     dependencies: [...dependencies],
@@ -333,6 +347,7 @@ export function readManifest(root: string): AppManifest {
     name: typeof json.name === 'string' ? json.name : undefined,
     path,
     ...(peerRange !== undefined && { peerRange }),
+    ...(runtimeDependency !== undefined && { runtimeDependency }),
     ...(shared !== undefined && { shared }),
     version: typeof json.version === 'string' ? json.version : undefined,
   };

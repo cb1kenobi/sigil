@@ -49,7 +49,8 @@ file is the short version plus the things an agent tends to get wrong.
 
 An agent has no terminal to answer a prompt. A prompt with no terminal fails
 with `Cannot prompt for "..." because the input is not a terminal` and exit 1,
-having written nothing. Pass the answer instead:
+having written nothing; `sigil add` and `sigil package` say instead which flag
+answers it (`--yes`, `--runtime`). Pass the answer instead:
 
 ```sh
 sigil new my-cli --yes --no-install --no-git   # every default; the name is required with --yes
@@ -168,6 +169,11 @@ These are the runtime's routing rules (its skill explains them); this is what
   extension keeps its own. It is raised only when the `shared` key is otherwise usable,
   so not beside the warning above about a missing or unreadable peer range, which
   already says no host would ever share.
+- **Warning:** a `sigil.shared` key with no readable peer range. When `@ttylabs/sigil` is in
+  `dependencies` and there is no peer range at all, it names the likely cause:
+  `npm install @ttylabs/sigil@<version>` prints `Removing peerDependencies.@ttylabs/sigil in
+  favor of dependencies.@ttylabs/sigil` and deletes the range `sigil new` wrote. The fix is
+  the line it gives, `"peerDependencies": { "@ttylabs/sigil": "^<installed version>" }`.
 - A module whose name starts with `_` (`_util.ts`) is not a command, which is
   how to keep a helper inside `src/commands/`.
 
@@ -180,9 +186,10 @@ command as the app's `type-check` script, so:
 - **A type error in a test fails the build** whenever the tsconfig's `include`
   covers `test/`, as the scaffold's does. Fix the test; do not narrow the
   tsconfig to get a build through.
-- With no `tsconfig.json` in the app root (a JavaScript app), or no
-  `typescript` installed, it prints `Not type-checked: ...` and carries on.
-  That is a note, not a failure.
+- With TypeScript files and no `tsconfig.json` in the app root, or no `typescript`
+  installed, it prints `Not type-checked: ...` and carries on. That is a note, not a
+  failure. A JavaScript app with no `tsconfig.json` and no TypeScript file, which is what
+  `sigil new --lang js` writes, has nothing to type-check and prints nothing.
 
 ## `sigil build`
 
