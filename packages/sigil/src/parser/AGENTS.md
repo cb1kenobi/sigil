@@ -4113,8 +4113,9 @@ written into the name), and each completion rule dropped (the walk, the spec).
   confirm for a free-standing call. Under `Schema.commands` there is no generic at all: the value is checked
   against `AnyCommand`, which is `Command<any, any>` on purpose (see its docblock), and
   `options` on that is `any`, a contextual type for nothing. `Command.options` is
-  `0 extends 1 & O ? OptionDeclarations : O`, and `Command.args` is the same over `A`, so
-  `any` reads as the wide declaration and every other parameter is itself. Two source
+  `0 extends 1 & O ? OptionDeclarations : O`, and `Command.args` is the same over `A` (and, for a parameter that is not `any`, the wide
+  list beside it since SIG-1151), so `any` reads as the wide declaration and every other
+  parameter is itself. Two source
   compatibilities move with it and are accepted: `AnyCommand['options']` (and
   `InternalCommand['options']`) was `any` and is `OptionDeclarations | undefined`, so
   `cmd.options!['--x'].type` is now an error that narrowing fixes; and in generic code
@@ -4150,10 +4151,10 @@ written into the name), and each completion rule dropped (the walk, the spec).
   site, and `A` -- which a command with no `args` gives nothing to infer from -- took
   `any` from it; one `any` part makes the whole `argv` wide (`InferArgv`). `args: []`
   worked because it gave `A` a candidate of its own. So `command()` returns
-  `Command<NoInfer<O>, NoInfer<A>>`, which stops the context being an inference site
+  `Command<Uninferred<O>, Uninferred<A>>` (below), which stops the context being an inference site
   for either parameter and leaves every candidate read from the argument as it was. The
   body casts to that type: `Command<O, A>` is not assignable to it, because the
-  `InferArgv` it carries is a deferred conditional over a generic that `NoInfer` makes a
+  `InferArgv` it carries is a deferred conditional over a generic that `Uninferred` makes a
   different one.
 
   The second is the **contextual type of an `args` entry**. An entry holding an
@@ -4176,6 +4177,25 @@ written into the name), and each completion rule dropped (the walk, the spec).
   declares nothing, under `Schema.commands`. Sabotaged both ways: with the return type
   `Command<O, A>` 11 errors in `infer.test.ts` (`got: unknown`), and with `args`
   narrowed back to `A` 16 in `transform-types.test.ts`.
+
+  Three things the review of it found, recorded rather than fixed. **The return type is
+  not the built-in `NoInfer`**, which is TypeScript 5.4 and would be an unresolved name in
+  the declarations of an app on the 5.0 to 5.3 that `@ttylabs/cli`'s peer range allows; it
+  is `Uninferred<T>`, `[T][T extends unknown ? 0 : never]`, written in `command.ts`, which
+  does the same and is the type itself for a type that is not generic, so `typeof held`
+  shows `Command<{ ... }, readonly ["<entry>"]>` with no wrapper. **A `command()` that
+  declares neither options nor args is no longer assignable to a `Command`-typed slot**,
+  as `const c: Command = command({ run() {} })` was: it used to take the wide parameters
+  from the return context, which is the mechanism removed, and it is not assignable now
+  because `Command` is invariant in `A`, so `Command<{}, []>` is not `Command<wide, wide>`.
+  The two public places that took one -- `CommandRegistry.add()` and what `initCommand()`
+  reads -- take `AnyCommand`, which is what its docblock says it is for, and a variable
+  that holds a command whatever it declared is annotated `AnyCommand`. A command with
+  options or args in those slots was already refused, so this is the last of the same
+  class and not a new one. **`Command.args` now takes any list beside `A`**, so
+  `const c: Command<{}, ['<a>']> = { args: ['<b>'] }` compiles where it did not; it is
+  only reachable with explicit type arguments or an annotation, since an inferred `A`
+  comes from the list itself, and the runtime reads the list, not `A`.
 
 - **`Schema.hooks` is the root command's hooks, and declares the ones the
   root fires (SIG-1118).** The schema is initialized into the root command, so

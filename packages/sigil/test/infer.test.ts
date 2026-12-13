@@ -1,7 +1,9 @@
 import { command } from '../src/command.js';
 import { options } from '../src/options.js';
+import type { CommandRegistry } from '../src/parser/command/command-registry.js';
+import { initCommand } from '../src/parser/command/init-command.js';
 import { parse } from '../src/parser/parse.js';
-import type { Schema } from '../src/types.js';
+import type { AnyCommand, Schema } from '../src/types.js';
 import { describe, expect, it } from 'vitest';
 
 /**
@@ -633,5 +635,20 @@ describe('a command declared under Schema.commands', () => {
       },
     };
     expect(Object.keys(schema.commands as object)).toEqual(['bare']);
+  });
+});
+
+// SIG-1151. A `command()` that declares neither options nor args is `Command<{}, []>`,
+// which `Command` itself refuses (it is invariant in `A`) and `AnyCommand` takes. These
+// are the places a hook or a host puts one.
+describe('a command() handed to the places that hold any command', () => {
+  it('should be accepted by the registry, by initCommand() and by AnyCommand', () => {
+    async function hand(registry: CommandRegistry): Promise<void> {
+      await registry.add(command({ name: 'x', run() {} }));
+      await initCommand(command({ name: 'y', desc: 'nothing declared' }));
+      const held: AnyCommand = command({ run() {} });
+      void held;
+    }
+    expect(hand).toBeTypeOf('function');
   });
 });
