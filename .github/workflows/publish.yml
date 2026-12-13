@@ -14,14 +14,14 @@ on:
 # version already on the registry, so re-running a release is a no-op rather
 # than an error.
 #
-# It is two jobs, and the line between them is the npm token. `build` installs
-# the workspace and runs `pnpm check`, `pnpm test` and `pnpm build`, which is
-# every devDependency's code -- tsdown, rolldown, vitest, oxlint, turbo and what
-# they pull in -- so it holds neither the token nor `id-token: write`. `publish`
-# holds both and runs no package code at all: no `pnpm install`, and
-# `--ignore-scripts` on the publish, because every package's `prepublishOnly` is
-# `pnpm run build` and would otherwise rebuild everything with the token in the
-# environment.
+# It is two jobs, and the line between them is the right to publish, which is
+# `id-token: write` (see "How the publish authenticates" below). `build`
+# installs the workspace and runs `pnpm check`, `pnpm test` and `pnpm build`,
+# which is every devDependency's code -- tsdown, rolldown, vitest, oxlint, turbo
+# and what they pull in -- so it does not hold it. `publish` holds it and runs
+# no package code at all: no `pnpm install`, and `--ignore-scripts` on the
+# publish, because every package's `prepublishOnly` is `pnpm run build` and
+# would otherwise rebuild everything in a job that can publish.
 #
 # What `publish` ships is what `build` built and tested, handed over as a
 # workflow artifact rather than rebuilt: the build's outputs -- every
@@ -37,7 +37,7 @@ on:
 # it can write any archive it likes, member names and types included, and
 # upload it under this artifact's name. Extracted blindly over the checkout it
 # could replace the tracked `.npmrc`, a manifest or `pnpm-workspace.yaml`, and
-# send the token wherever it chose. So `publish` never unzips or untars it with
+# publish whatever it chose with this job's right to. So `publish` never unzips or untars it with
 # a tool: the artifact is one file uploaded unzipped and downloaded with
 # `skip-decompress` into `$RUNNER_TEMP`, and `scripts/unpack-build-output.mjs`
 # -- read from the checkout, not from the artifact -- parses it itself and
@@ -47,11 +47,51 @@ on:
 # any other way. `publish` runs on a fresh runner, so the node and git it uses
 # are not ones `build` could have touched.
 #
-# What the split protects is the token, and with it every package and version
-# this release does not publish. What it cannot protect is this release's own
-# `dist/` and `registry/` bytes: `build` produced them, so a compromised
-# devDependency still decides what they contain. That is inherent in
-# publishing what was built and tested.
+# What the split protects is the right to publish, and with it every package
+# and version this release does not publish. What it cannot protect is this
+# release's own `dist/` and `registry/` bytes: `build` produced them, so a
+# compromised devDependency still decides what they contain. That is inherent
+# in publishing what was built and tested.
+#
+# How the publish authenticates: npm trusted publishing, and no token (SIG-1117).
+# There is no npm token and no secret anywhere in this file. `publish` holds
+# `id-token: write`, and pnpm trades the job's OIDC token for a short-lived
+# publish token per package, which npm issues only for a package whose trusted
+# publisher names this repository and this file. Provenance comes with it. Every
+# manifest's `repository.url` has to name this repository for npm to accept
+# the attestation. The token route was not kept beside it: npm removes direct
+# publishing with a granular token in January 2027, and a token that bypasses
+# 2FA can no longer manage anything else.
+#
+# npm's rules decide the order a release is done in:
+#
+# 1. A trusted publisher can be added only to a package that already exists on
+#    npm. A name that has never been published is created once, by hand, from a
+#    maintainer's machine: `npm login`, then `npm publish --access public` of a
+#    `0.0.0` placeholder holding nothing but a manifest and a README, then
+#
+#      npm deprecate @ttylabs/<name>@0.0.0 "placeholder, not a release"
+#
+#    The placeholder is `latest` until a release that is not a prerelease moves
+#    the tag off it, since a prerelease publishes as `next`. Deprecating it
+#    means an install in between warns rather than quietly getting an empty
+#    package. A package added to `packages/` later needs the same.
+# 2. A trusted publisher that has not published within 2 days of being created
+#    expires. So each package's is created just before the first release that
+#    publishes through it, with npm 11.15 or later, as a maintainer with 2FA:
+#
+#      npm trust github @ttylabs/<name> --file publish.yml --repo cb1kenobi/sigil --allow-publish -y
+#
+#    with a pause of a couple of seconds between packages, which npm asks for.
+#    `npm trust list @ttylabs/<name>` shows one that already exists. Once a
+#    configuration has published, later releases use it as it is.
+# 3. Trusted publishing runs only on GitHub's hosted runners, so `publish`
+#    stays on `ubuntu-latest` whatever the tests run on.
+#
+# A package with no trusted publisher fails its own publish (npm answers an
+# unauthorized publish with `404`, not `401`), after `pnpm -r publish` has
+# published the packages before it. Add the missing configuration and re-run
+# the failed job, which skips what is already on the registry.
 
 permissions:
   contents: read
@@ -202,9 +242,10 @@ jobs:
 
     permissions:
       contents: read
-      # npm provenance: attests that these files were built by this workflow
-      # from this commit, which is the one claim a consumer cannot make for
-      # themselves
+      # trusted publishing: the job's OIDC token is what authenticates the
+      # publish, and what npm provenance signs with, attesting that these files
+      # were built by this workflow from this commit, which is the one claim a
+      # consumer cannot make for themselves
       id-token: write
 
     steps:
@@ -213,68 +254,18 @@ jobs:
         with:
           persist-credentials: false
 
+      # No `registry-url`: it writes an `.npmrc` that authenticates with
+      # `NODE_AUTH_TOKEN`, and a token is what this job no longer has. The
+      # publish names the registry itself, the one `check-release.mjs` asks.
       - name: Setup node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
-          registry-url: 'https://registry.npmjs.org/'
-
-      # npm answers an unauthorized publish with `404 Not Found` rather than a
-      # 401, deliberately, so that the registry does not confirm whether a
-      # package exists -- and reaching that at the end of the run, after the
-      # tarball has been built and its provenance signed, is the least
-      # actionable place to learn it. This says who the token is before any of
-      # that. It runs after `build` now, because the token lives only in this
-      # job; a bad token costs the build and the suite, and once the secret is
-      # fixed, re-running the failed job publishes the artifact `build` already
-      # made rather than building again.
-      #
-      # It is not a proof that the publish will work, and cannot be: a
-      # **read-only** token answers `whoami` perfectly happily, and the only
-      # thing that truly tests write access is a write. What it does catch is
-      # a missing, malformed or expired token, and a token belonging to an
-      # account nobody expected -- which is most of the ways this goes wrong.
-      # The first failure it was written for was none of those: the org
-      # existed and the account owned it, and the token was the wrong kind,
-      # because a granular token can only name packages that already exist and
-      # a first publish has none to name.
-      #
-      # That is the situation the next release is in. `@ttylabs/sigil` and
-      # `@ttylabs/cli` are on npm, and `config-xml`, `config-yaml`, `mcp`, `pty`
-      # and `screenshot` are not, so a token scoped to a list of packages
-      # (the two that exist, or all seven by name) cannot create the other five:
-      # the publish answers `404`, the same as an unauthorized one. The first
-      # release needs a token that may create packages under the scope -- a
-      # granular token with read and write on the whole `@ttylabs` scope rather
-      # than on named packages (npm no longer issues classic or automation
-      # tokens, so a granular one is the only kind). Trusted publishing is not
-      # a way round it: it is set up per package, in that package's settings on
-      # npmjs.com, so it too needs the package to exist. Once all seven are on
-      # npm the token can be narrowed to them. `NPM_TOKEN` is not changed by
-      # anything in this file.
-      - name: Check the token can publish
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: |
-          scope=$(node -p "require('./packages/sigil/package.json').name.split('/')[0]")
-          if ! who=$(npm whoami 2>&1); then
-            echo "::error::NPM_TOKEN is not a valid npm token ($who)"
-            exit 1
-          fi
-          echo "authenticated as $who"
-          if npm access list packages "$scope" >/dev/null 2>&1; then
-            echo "$who can see packages in $scope"
-          else
-            echo "::warning::$who cannot list packages in $scope. If the publish"
-            echo "::warning::fails with 404, that is why: the org must exist and"
-            echo "::warning::this account must have publish rights to it."
-          fi
 
       - name: Install pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
-      # Everything from here on handles what `build` produced, which is why the
-      # token check above comes first: `npm whoami` reads a project `.npmrc`.
+      # Everything from here on handles what `build` produced.
       #
       # Downloaded outside the checkout, and not decompressed: the artifact is
       # an uploaded file rather than a zip, and `skip-decompress` keeps it that
@@ -340,13 +331,14 @@ jobs:
             }
           '
 
+      # Authenticated by trusted publishing, so there is no token in `env`.
       - name: Publish to npm
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           DIST_TAG: ${{ github.event.release.prerelease && 'next' || 'latest' }}
         run: >
           pnpm -r publish
           --no-git-checks
           --ignore-scripts
           --provenance
+          --registry https://registry.npmjs.org/
           --tag "$DIST_TAG"
