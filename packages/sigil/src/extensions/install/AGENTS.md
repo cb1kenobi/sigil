@@ -1490,8 +1490,10 @@ scripts it will not run are something a caller has to be told; they arrive as
   reader sets the wrong one. The SIG-1167 measurement docblock moved to the helper beside `git()`;
   the three files say only what is theirs. The helper's `repositoryIn()` is how every one of them
   makes a repository, which is why it is there. Other 90 s in this directory are not this budget and were left:
-  `real-busy.test.ts` and `dependencies.test.ts` write `90_000` inline for a locker and a build
-  budget that have their own entries, and `upgrade.test.ts` has no `git` of its own.
+  `real-busy.test.ts` writes `90_000` inline for the locker's cases, which have their own entries,
+  `dependencies.test.ts` for one install-script case that runs a real package manager, and
+  `upgrade.test.ts` has no `git` of its own. The guard below sees only a top-level `const`, so
+  those inline ones pass it by design.
 
   `git-budget.test.ts` holds two things. The budget is below the installer's, read out of the
   source text of `git.ts` with the declaration and its use as the spawn's `timeout` both
