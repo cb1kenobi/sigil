@@ -81,6 +81,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   rmdirSync,
   rmSync,
   statSync,
@@ -694,7 +695,8 @@ async function fetchJson(url: string): Promise<unknown> {
  * @param onFetch - Called before a download starts, so the caller can say so.
  *   `discarded` is why a cached copy was not used, when one was, and `left` is
  *   whether it could not be removed, or `'replaced'` when another build changed it while it was
- *   checked and nothing was removed.
+ *   checked, which is not the entry that was judged: what is there is checked once more
+ *   (SIG-1157) and the cached copy is used when it passes, so this is said only when a download follows.
  * @returns The executable to use.
  * @throws If it is not available and could not be fetched.
  */
@@ -717,7 +719,7 @@ export async function resolve(
       markUsed(dirname(here.path));
     }
 
-    discarded = own ? distrust(runtime, version, here.path) : undefined;
+    discarded = own ? distrustOnce(runtime, version, here.path) : undefined;
 
     if (discarded === undefined) {
       return here.path;
@@ -798,7 +800,8 @@ export function bunVersion(exec: string): string {
  * @param onFetch - Called before a download starts, so the caller can say so.
  *   `discarded` is why a cached copy was not used, when one was, and `left` is
  *   whether it could not be removed, or `'replaced'` when another build changed it while it was
- *   checked and nothing was removed.
+ *   checked, which is not the entry that was judged: what is there is checked once more
+ *   (SIG-1157) and the cached copy is used when it passes, so this is said only when a download follows.
  * @returns The runtime's executable.
  * @throws If the runtime could not be fetched or did not match what npm
  *   publishes for it.
@@ -818,7 +821,7 @@ export async function bunTargetRuntime(
     if (existsSync(at)) {
       // before the check, for the reason `resolve()` marks before it
       markUsed(dirname(at));
-      discarded = distrust('bun', version, at, target);
+      discarded = distrustOnce('bun', version, at, target);
 
       if (discarded === undefined) {
         return at;
@@ -982,19 +985,22 @@ async function download(runtime: Runtime, version: string, target?: Target): Pro
     // executable before it is visible, so nothing that finds it can find it
     // short of its mode. The rename keeps the mode
     chmodSync(found, 0o755);
-    lay();
 
     let again = false;
 
-    try {
+    // the record and then the executable, as one step that is run again once if the entry
+    // was removed under it (SIG-1133, SIG-1159): another build found the leftover executable
+    // under this record, took it for a tampered one, or a sweep took the directory, and removed
+    // it, record and all. `found` is still ours, so put the record down again and the
+    // executable after it, once -- whichever of the two met the removal, since the first
+    // `lay()` can lose the directory between its `mkdir` and its rename just as the executable's
+    // rename can. Not when it is `found` that is gone, which is a swept scratch directory and
+    // ends as it did
+    const place = (): void => {
       try {
+        lay();
         renameWithRetrySync(found, binary);
       } catch (error) {
-        // the entry is gone: another build found the leftover executable under
-        // this record, took it for a tampered one, and removed the directory,
-        // record and all (SIG-1133). `found` is still ours, so put the record
-        // down again and the executable after it, once -- and not when it is
-        // `found` that is gone, which is a swept scratch directory and ends as it did
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || !existsSync(found)) {
           throw error;
         }
@@ -1003,6 +1009,10 @@ async function download(runtime: Runtime, version: string, target?: Target): Pro
         lay();
         renameWithRetrySync(found, binary);
       }
+    };
+
+    try {
+      place();
     } catch (error) {
       // Windows refuses to replace an executable another build is running. That
       // build put the same verified bytes there, so what is there is used if it
@@ -1014,6 +1024,16 @@ async function download(runtime: Runtime, version: string, target?: Target): Pro
       }
 
       if (again && (error as NodeJS.ErrnoException).code === 'ENOENT') {
+        // two `ENOENT`s are a removal twice only if what is at the entry path is what a removal
+        // leaves: nothing, or a directory a third build made. A link there is not (SIG-1184)
+        const left = leftBy(into);
+
+        if (left) {
+          throw new CLIError(
+            `Could not cache ${runtime} ${version}: ${escapeControls(into)} is ${left}, and the cache entry has to be a directory there.\n  Nothing unverified was used and nothing was cached. Remove it (${removeHint(into)}) and run it again.`
+          );
+        }
+
         throw new CLIError(
           `Could not cache ${runtime} ${version}: another build removed its cache entry twice while this one was filling it.\n  Nothing unverified was used. Run it again.`
         );
@@ -1029,6 +1049,49 @@ async function download(runtime: Runtime, version: string, target?: Target): Pro
     // an hour old, at the next download into this cache
     removeScratch(partial);
   }
+}
+
+/**
+ * What is at a cache entry's path that no removal leaves behind, as the words that finish
+ * "<path> is ...", or `undefined` when it is what a removal leaves (SIG-1184).
+ *
+ * Asked after the second `ENOENT` of a download's `place()`, because a dangling link makes
+ * `mkdir` answer `ENOENT` every time and that is not another build's doing. `lstat`, so a link
+ * is seen and not followed. A removal leaves nothing, or a directory a third build made since,
+ * so those are the answers it is not. Only a link is reported: a file there makes `mkdir` answer
+ * `EEXIST`, which ends the build before a second `ENOENT` can be asked about. The read is itself racy against a third build, and that
+ * is accepted: the answer is a message, and nothing unverified is used either way.
+ *
+ * @param path - The entry's directory.
+ * @returns A description of what is there, escaped, or `undefined`.
+ */
+function leftBy(path: string): string | undefined {
+  try {
+    if (!lstatSync(path).isSymbolicLink()) {
+      return undefined;
+    }
+
+    let target = '';
+
+    try {
+      target = ` to ${escapeControls(readlinkSync(path))}`;
+    } catch {
+      // a link that cannot be read is still a link
+    }
+
+    return `a link${target}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/** How to remove what `leftBy()` found, in the words of the platform the user is on. */
+function removeHint(path: string): string {
+  const quoted = `"${escapeControls(path)}"`;
+
+  return process.platform === 'win32'
+    ? `rmdir ${quoted}, or del ${quoted} for a file`
+    : `rm ${quoted}`;
 }
 
 /**
@@ -1302,8 +1365,9 @@ function isOwn(runtime: Runtime, path: string): boolean {
 interface Distrusted {
   /**
    * Whether removing the entry failed, which leaves it on disk and **unused** -- or `'replaced'`,
-   * when no removal was tried because another build changed the entry while it was being checked
-   * (SIG-1148), which is not the entry that failed.
+   * when another build changed the entry while it was being checked (SIG-1148), which is not
+   * the entry that failed. Nothing was removed on that account; what `distrustOnce()` does with what
+   * is there afterwards is its own.
    */
   readonly left: boolean | 'replaced';
   /** What was wrong with it, as a clause for a sentence. */
@@ -1339,8 +1403,8 @@ interface Distrusted {
  * **An entry another build changed while it was hashed is left alone (SIG-1148).** The record and
  * the executable are observed before the hash and again before a removal, and an entry that is
  * not what was judged -- a record or an executable renamed in, or the whole entry gone -- is
- * not removed and is not judged again: another build owns it now, so what was read describes
- * nothing that is there. The answer is still "not usable", with `left` of `'replaced'`, and the
+ * not removed on that judgment and not judged again by it: another build owns it now, so what was read describes
+ * nothing that is there (`distrustOnce()` looks at what is there, once). The answer is still "not usable", with `left` of `'replaced'`, and the
  * caller downloads, or finds the new one verified by the next check. This narrows the window
  * to the time between that second observation and the removal; it does not close it.
  *
@@ -1413,6 +1477,56 @@ function distrust(
 }
 
 /**
+ * `distrust()`, and one more look at an entry another build replaced while it was being checked
+ * (SIG-1157).
+ *
+ * `'replaced'` says the entry that was judged is gone, not that what is there now is bad: another
+ * build put it there, and it is very likely the runtime that build has just verified. So it is
+ * checked against its own record by the same `distrust()` -- the same record, the same hash, and a
+ * removal if it fails -- and used if it passes, which saves the download the first answer would
+ * have started. **Once**: a second `'replaced'` is another build at work again, and chasing it is
+ * a loop with no end, so the caller downloads as it did before.
+ *
+ * What the caller is told when it does download is the **first** answer, which is the true one:
+ * the entry it judged was changed by another build. The second check is only a reason it did not
+ * download, and it has nothing to say when it did -- **except one thing (SIG-1187)**: when the
+ * second look's own removal was refused (`left: true`, SIG-1129), its answer is returned instead,
+ * so the note says the entry "could not be removed, so it was not used" with the second look's
+ * `why`. A second look that removed the entry, or found it replaced again, says nothing more
+ * than the first answer did. Nothing unverified is used either way: every use checks again.
+ *
+ * @param runtime - Which runtime.
+ * @param version - The version.
+ * @param path - The cached executable.
+ * @param target - The platform it is for, when it is a cross target's.
+ * @returns `undefined` when it may be used, whether at once or on the second look; otherwise
+ *   what `distrust()` first said, or what the second look said when it could not remove the entry.
+ */
+function distrustOnce(
+  runtime: Runtime,
+  version: string,
+  path: string,
+  target?: Target
+): Distrusted | undefined {
+  const first = distrust(runtime, version, path, target);
+
+  if (first?.left !== 'replaced') {
+    return first;
+  }
+
+  const second = distrust(runtime, version, path, target);
+
+  if (second === undefined) {
+    return undefined;
+  }
+
+  // a refused removal is the one thing the second look knows that the first answer cannot say: the
+  // entry it judged is on disk, unused, and the note must not claim a state the build did not
+  // reach (SIG-1187). Its own answer is the one told, with its own `why`
+  return second.left === true ? second : first;
+}
+
+/**
  * What a cache entry's record and executable are right now, as one string to compare with another.
  *
  * Their identity and not only their content, because two builds that fetch one version write
@@ -1458,7 +1572,7 @@ function observe(path: string): string {
  *   fetched, so the line says which of several it is.
  * @param left - Whether the cached copy could not be removed, which the line says
  *   rather than claiming it was (SIG-1129), or `'replaced'` when another build changed it
- *   while it was checked and no removal was tried (SIG-1148).
+ *   while it was checked, which is the answer to the entry it judged (SIG-1148, SIG-1157).
  * @returns The line.
  */
 export function fetchNote(

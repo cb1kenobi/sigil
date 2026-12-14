@@ -12,7 +12,7 @@ const config: ViteUserConfig = defineConfig({
     include: ['test/**/*.test.ts'],
     pool: 'threads',
     reporters: ['verbose'],
-    setupFiles: ['./test/setup.ts'],
+    setupFiles: ['./test/setup.ts', '../sigil/test/timeout-report.ts'],
     silent: false,
     testTimeout: 10000,
     watch: false,
