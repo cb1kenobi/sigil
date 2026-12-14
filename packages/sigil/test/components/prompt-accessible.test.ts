@@ -28,6 +28,7 @@ import { toggle } from '../../src/components/toggle.js';
 import { directoryTree, selectTree } from '../../src/components/tree.js';
 import { baseDir } from '../../src/paths.js';
 import { settleKeys } from '../../src/testing/index.js';
+import { REMOVAL_TIMEOUT } from '../temp.js';
 import { type ScreenHarness, screenSetup, settleOutput, tick } from './helpers.js';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -1114,6 +1115,12 @@ describe('a line path() asking before a long list', () => {
 
   const QUESTION_AT = 'Display all 100 possibilities? (y/N)';
 
+  // Three hundred files, written at once. Where nothing has stalled that is 80 to 180 ms on Windows
+  // (three jobs, 2026-12-14), and one job in 79 ran the hook past the 10 s it is given by default
+  // (SIG-1167), which is Defender reading every file as it is made. How long that one took is not
+  // known, vitest stopped it at 10 s, so 10 s is the slowest measured and three times it is 30 s.
+  const SETUP_TIMEOUT = 30_000;
+
   beforeAll(async () => {
     fixture = await mkdtemp(join(tmpdir(), 'sigil-accessible-many-'));
     // one under the threshold, at it, and one over
@@ -1125,11 +1132,12 @@ describe('a line path() asking before a long list', () => {
       await mkdir(join(fixture, dir));
       await Promise.all(names(count).map((name) => writeFile(join(fixture, dir, name), '')));
     }
-  });
+  }, SETUP_TIMEOUT);
 
+  // the same files read again to be removed, so it is given what `tempDir()` gives its own
   afterAll(async () => {
     await rm(fixture, { force: true, recursive: true });
-  });
+  }, REMOVAL_TIMEOUT);
 
   /** Tab, Tab, and waits for the question or the list. */
   async function tabTab(ui: ScreenHarness): Promise<void> {

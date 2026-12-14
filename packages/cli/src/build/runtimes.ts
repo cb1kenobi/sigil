@@ -893,6 +893,7 @@ async function download(runtime: Runtime, version: string, target?: Target): Pro
   // also had two `resolve()` calls in one process sharing one directory
   sweep(root);
   sweepTargets(root);
+  sweepHosts(root);
   const partial = scratch(runtime, version, root, `${into}.partial-`);
 
   try {
@@ -1675,6 +1676,32 @@ function sweepTargets(swept: string): void {
 function removeDormant(at: string): void {
   if (Date.now() - statSync(at).mtimeMs > STALE_ENTRY) {
     rmdirSync(at);
+  }
+}
+
+/**
+ * Sweeps the other host runtime directory, `node/` and `bun/`, so a download of either tidies both
+ * (SIG-1181).
+ *
+ * An app that moves from Node to Bun, or back, downloads into one of the two only and would
+ * otherwise keep the other's last runtimes for ever, which is the case `sweepTargets()` closes for
+ * the cross targets. Same rule, same best effort, same silence, no setting; the directory that was
+ * just swept is skipped, and one that is not a real directory is not followed, for the reason
+ * `sweepTargets()` gives.
+ *
+ * @param swept - The directory `sweep()` has just been run over, which is not swept again.
+ */
+function sweepHosts(swept: string): void {
+  for (const runtime of ['node', 'bun'] as const) {
+    const at = cache(CACHE, runtime);
+
+    try {
+      if (at && at !== swept && lstatSync(at).isDirectory()) {
+        sweep(at);
+      }
+    } catch {
+      // tidying is not the job
+    }
   }
 }
 
