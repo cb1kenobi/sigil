@@ -1653,6 +1653,105 @@ times it failed. Its header says the rest of what a number is.
   different number. Sabotaged: the percentile's rank, a state mapped wrong, and
   the config's list each fail one test.
 
+### A Windows runner stalls once, about eleven minutes after it boots, and it is the Storage Service (SIG-1219)
+
+Windows CI jobs now and then ran a stretch of tests at a fraction of their
+speed, and timing budgets set in SIG-1167 and SIG-1215 were sized to an unknown
+number of seconds of it. The one cause that was found and reproduced is a burst
+by Windows' Storage Service, once per boot, which slows the OS disk that the
+tests' temporary directories are on. It lasts 22 to 56 s, and the stalls in the
+logs run longer than that and are not all explained by it (the second bullet).
+All figures are as of 2026-12-14.
+
+- **How often, and how long.** Read from 2,356 distinct Windows jobs logged
+  between 2026-12-09 and 2026-12-14 (every `windows-latest` job of the logs held
+  for SIG-1206 and SIG-1215), of which 1,019 started after 20:00 UTC on 12-10 and
+  printed at least a hundred test files -- the set used, because the Bun-gated
+  tests were skipped on node 22 and 24 before about 19:00 on 12-10 and the jobs
+  before that looked slow, with the hour after left out to be safe. A stall is a window of at least 15 s in which the
+  files running took on average more than three times their median for that node
+  and day, over at least three files. By that definition **46 of 1,019 jobs
+  (4.5%) had one**: median 19 s, 90th percentile 90 s, longest 316 s; of at least
+  30 s, 10 jobs (1.0%) with a median of 89 s; those are 50 windows in the 46
+  jobs. The `pnpm coverage` step is the
+  only one that stalls: of 2,212 `pnpm install` steps one was slow, and
+  `pnpm lint` and `pnpm type-check` did not.
+- **Not what it looked like.** Node version (3.7%, 5.5%, 4.3% for 22, 24 and
+  26), runner image (3.6% on 20261129, 4.6% on 20261207), day and time of day
+  made no difference that a sample of this size can show, and a window is
+  shared with another job's only as often as chance would put one there (4 of 50
+  against 4 expected), so it is a property of one VM and not of the network or
+  of GitHub's side. It starts a median **8.4 minutes after the job's log
+  begins** (31 of 50 between 8 and 10 minutes, the other 19 between 3 and 11),
+  which is about eleven after the VM boots for the burst below. **What the burst
+  does not explain:** it lasts at most 56 s while a window reaches 316 s, and it
+  was seen in most jobs of the probes (15 of 16, 9 of 12, 3 of 4 controls) while
+  a stall was found in 4.5% of the logged ones, which fits a burst that costs
+  something only when files that make small files and processes run through it,
+  and says nothing about the long ones. The longer windows and the ones outside 8
+  to 10 minutes are unattributed, and a stall in a job does not mean this burst. The CPU model changes the length of a whole job -- the test step
+  ran in about 450 s on an EPYC 9V45 and about 700 s on a 7763 -- and has
+  nothing to do with a stall.
+- **It is not a freeze.** The windows are selective: files that make many small
+  files and processes in `os.tmpdir()` (`path.test.ts`, `install.test.ts`,
+  `config/write`, the completion installers, `command.test.ts`) ran over their
+  median 3 to 9% of the time, and a file that is only CPU work (`app.test.ts`,
+  `build-command`, `highlight`) essentially never did. Inside a window the
+  non-victim files with at least 2 s of work ran at a median of 0.96 times their
+  usual duration against 4.14 for the victims. A heartbeat on a 50 ms timer saw
+  no gap over 250 ms in any probe job, so the VM was not paused.
+- **Where it is: the OS disk.** `%TEMP%` is on `C:`, which is a network
+  attached premium disk, while the workspace and `RUNNER_TEMP` are on `D:`, a
+  local NVMe. A probe timed a small-file round trip (create a directory, three
+  writes, a rename, a read of the directory, remove it) every second on each:
+  `C:` mean 5.6 to 16 ms with outliers up to 1.4 s, `D:` mean 0.9 to 1.8 ms with
+  almost none over 100 ms. In the 16 jobs that had a burst, a ten-second tick of
+  the probe that overlapped it averaged 26.6 ms on `C:` against 7.9 ms
+  outside it and 1.2 ms on `D:` both times. Repeated passes over the 14 files
+  that stall most gave **49 slow runs of 2,100 (23.3 per 1,000) with `TEMP` on
+  `C:` and 4 of 3,122 (1.3 per 1,000) with `TEMP` on `D:`**.
+- **What runs: `svchost` hosting `StorSvc`.** `typeperf` showed one `svchost` at
+  65 to 145% of a core for 22 to 56 s with the disk at 20 to 47 MB/s and 10 to
+  20 ms latency, in 15 of 16 jobs; a sampler that lists the hosted services of
+  any process over 40% CPU named it, in 9 of 12 jobs of the next probe. Slow
+  file runs during one: **140 of 588 (24%), against 53 of 15,330 (0.35%) outside
+  any burst**, 24 jobs. It begins 10.8 to 11.3 minutes after the VM boots in
+  every job that had one.
+- **Stopping it removes it, and tasks of those names are not what starts it.**
+  In 12 jobs, four each: with `Stop-Service StorSvc -Force` and `sc.exe config
+  StorSvc start= disabled` at the start, **no burst in 4 of 4 and 11 slow runs of
+  3,038 (3.6 per 1,000)**; control, a burst in 3 of 4 and 42 of 3,080 (13.6 per
+  1,000); with every scheduled task whose path or name matched
+  `Defrag|Storage|DiskCleanup|DiskFootprint|Maintenance|Retrim|Idle` disabled, a burst in 4 of 4 and 50 of
+  2,688 (18.6 per 1,000). What started the burst was not found: Task Scheduler's
+  log did not name a task, and the Volume Shadow Copy service started at the same
+  moment in the one job that was looked at. The 11 slow runs left coincided with
+  `TiWorker` and `taskhostw` activity in one job, which is the same shape from a
+  different service and not measured further.
+- **Not the cause: Defender.** The image has real-time protection off, tamper
+  protection off and `C:\` and `D:\` excluded, in the jobs of every probe (the
+  control arms and the others), with nothing to turn off.
+- **What `test.yml` does about it.** A Windows-only step, on GitHub's runners
+  and straight after checkout, disables and then stops `StorSvc`; it fails the job
+  if it cannot, so that an image that stops allowing it is seen rather than
+  skipped. The alternative, setting `TEMP` and `TMP` on `D:`, took the
+  slow runs from 23.3 to 1.3 per 1,000 without touching a service (against 3.6 for
+  the service stop, from a different probe, and it would also have sidestepped
+  the `TiWorker` residue), and was left out because it moves what every test exercises from the disk a user's
+  machine has to one it does not. A **decision to confirm** is whether to keep
+  the service step, since it is a change to the runner's own configuration
+  and it was measured on victim files over eleven minutes, not on a full suite
+  over a week.
+- **What it means for the budgets.** A test on a Windows runner can lose
+  22 to 56 s to the burst, 7 to 10 minutes into a job, and a stall longer than
+  that to something else, and `dependencies.test.ts`, the
+  process-tree tests and anything that spawns a PowerShell are the likeliest to
+  be there. A budget of under a minute is below a stall, which is what
+  SIG-1198's failed attempt looked like (a timeout at 10.2 minutes into the job
+  beside two detected windows, though a second at 13.4 minutes was not
+  explained). SIG-1162, SIG-1212 and SIG-1213 were not shown to be this: their
+  timing fits, and no probe reproduced those symptoms.
+
 ### What each entry loads at import, and what it only asks for (SIG-328)
 
 SIG-326 put the PNG codec, and `node:zlib` with it, on `@ttylabs/sigil/components`

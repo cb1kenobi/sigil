@@ -146,6 +146,25 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # A Windows runner has a burst of about 20 to 55 seconds, around eleven
+      # minutes after the VM boots: Windows' Storage Service (svchost hosting
+      # StorSvc) runs at over a core and saturates the OS disk, which is where
+      # `%TEMP%` is, so every test that makes small files or processes there runs
+      # five to ten times slower while it lasts (SIG-1219). Stopping it before the
+      # tests start removed the burst in the 4 jobs that tried, and the tests that
+      # ran without it ran normally. It is disabled first and stopped second, so
+      # that nothing can start it again in between. Only GitHub's runners, which
+      # are a fresh VM per job: it is a change to the machine, and a failure here
+      # fails the job on purpose, so that an image that stops allowing it is seen.
+      # `packages/sigil/src/testing/AGENTS.md` has the measurements.
+      - name: Stop the Windows Storage Service
+        if: runner.os == 'Windows' && runner.environment == 'github-hosted'
+        shell: pwsh
+        run: |
+          sc.exe config StorSvc start= disabled
+          Stop-Service -Name StorSvc -Force
+          Get-Service -Name StorSvc | Format-Table Name, Status, StartType
+
       - name: Use Node.js ${{ matrix.node }}
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
