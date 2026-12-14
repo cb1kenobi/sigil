@@ -95,14 +95,20 @@ export function writeExecutable(path: string, contents: string | Uint8Array, mod
  * @param from - The file to copy. It is only read.
  * @param to - Where the copy goes. Its directory must exist.
  * @param mode - The permission bits the copy ends with on POSIX.
+ * @param timeout - How long `cp` may take, in ms, before it is killed and the copy fails
+ *   (SIG-1149). Unset, it is waited for. Windows copies in process, which nothing can end, so
+ *   there it is not applied.
  */
-export function copyExecutable(from: string, to: string, mode = 0o755): void {
+export function copyExecutable(from: string, to: string, mode = 0o755, timeout?: number): void {
   if (process.platform === 'win32') {
     copyFileSync(from, to, constants.COPYFILE_FICLONE);
     return;
   }
 
-  const copied = spawnSync('/bin/cp', ['--', from, to], { encoding: 'utf-8' });
+  const copied = spawnSync('/bin/cp', ['--', from, to], {
+    encoding: 'utf-8',
+    timeout,
+  });
 
   if (copied.error) {
     throw copied.error;

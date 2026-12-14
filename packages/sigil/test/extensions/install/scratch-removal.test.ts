@@ -8,7 +8,7 @@ import { tempDir } from '../../temp.js';
 import { built, repositoryIn, sigilPkg } from './helpers.js';
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
  * A scratch directory that cannot be removed (SIG-1124).
@@ -71,9 +71,37 @@ function leftovers(): string[] {
   return left().filter((name) => name.startsWith('.partial-'));
 }
 
+/**
+ * What a case that fetches from a repository is given on Windows, and what the hook that makes the
+ * repositories is (SIG-1167).
+ *
+ * The slowest measured is one case that made a repository and fetched from it, ten `git` spawns,
+ * which ran past 10 s on a stalled Windows runner; on a healthy one the whole file is 2.4 to 3.8 s.
+ * The same ten spawns took 30 s in `git.test.ts` on two stalled jobs (see its `GIT_TIMEOUT`),
+ * which is the figure three times is taken of: 90 s.
+ */
+const GIT_TIMEOUT = 90_000;
+
 describe.skipIf(whichSync('git') === undefined)(
   'a git fetch whose scratch repository stays',
+  { timeout: GIT_TIMEOUT },
   () => {
+    // Fetching from a repository writes nothing to it, so the cases that fetch share the two they
+    // need. Each used to make its own inside the 10 s a test is given, five `git` spawns apiece
+    // before the fetch's own five.
+    let big: string;
+    let small: string;
+
+    beforeAll(() => {
+      const root = tempDir('sigil-ext-scratch-repos-');
+
+      big = repositoryIn(root, 'big', {
+        ...built('ext', '1.0.0'),
+        'blob.bin': 'x'.repeat(2 * 1024 * 1024),
+      }).address;
+      small = repositoryIn(root, 'small', built('ext', '1.0.0')).address;
+    }, GIT_TIMEOUT);
+
     /** A parsed `git+file://` source for a repository. */
     function sourceOf(address: string): Extract<ParsedSource, { kind: 'git' }> {
       const parsed = parseSource(address);
@@ -86,11 +114,7 @@ describe.skipIf(whichSync('git') === undefined)(
     }
 
     it('should keep the refusal for a tree larger than the limit, not the removal that failed', async () => {
-      const { address } = repositoryIn(box, 'big', {
-        ...built('ext', '1.0.0'),
-        'blob.bin': 'x'.repeat(2 * 1024 * 1024),
-      });
-      const error = await fetchGit(sourceOf(address), dir, 1024 * 1024).catch((e: unknown) => e);
+      const error = await fetchGit(sourceOf(big), dir, 1024 * 1024).catch((e: unknown) => e);
 
       expect(error).toBeInstanceOf(CLIError);
       expect((error as Error).message).toMatch(
@@ -111,10 +135,8 @@ describe.skipIf(whichSync('git') === undefined)(
     });
 
     it('should remove the scratch repository when nothing refuses', async () => {
-      const { address } = repositoryIn(box, 'plain', built('ext', '1.0.0'));
-
       refuse.when = () => false;
-      await expect(fetchGit(sourceOf(address), dir, 1024 * 1024)).resolves.toHaveProperty('commit');
+      await expect(fetchGit(sourceOf(small), dir, 1024 * 1024)).resolves.toHaveProperty('commit');
 
       // the removal was asked for, which holds everywhere. That it then succeeded is not
       // asserted on Windows: a directory a git child has only just let go of can still answer
@@ -126,9 +148,7 @@ describe.skipIf(whichSync('git') === undefined)(
     });
 
     it('should succeed when the removal fails after a fetch that worked, and leave the directory', async () => {
-      const { address } = repositoryIn(box, 'small', built('ext', '1.0.0'));
-
-      await expect(fetchGit(sourceOf(address), dir, 1024 * 1024)).resolves.toHaveProperty('commit');
+      await expect(fetchGit(sourceOf(small), dir, 1024 * 1024)).resolves.toHaveProperty('commit');
       // left for the sweep of `.partial-*`, which removes it once it is an hour old
       expect(leftovers()).toHaveLength(1);
     });
