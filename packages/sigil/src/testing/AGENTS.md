@@ -1452,6 +1452,91 @@ tsdown through it.
   `pnpm test` fails both cases in each package, and `pnpm coverage` fails the
   config case and passes the spawned one. With it restored, both runs pass.
 
+### A test that timed out says how long it really took (SIG-1204)
+
+Vitest reports a test that times out as having taken its limit -- `Test timed
+out in 10000ms`, a duration of 10,000 -- and stops waiting while the work goes
+on. SIG-1167 set 90 s and 30 s budgets for Windows tests whose real length on a
+stalled runner nobody knew, because no log held it: the only real numbers it
+had were two cases whose work was a chain of synchronous spawns, which cannot be
+stopped, so they ran to the end and vitest printed what they took (30.4 s and
+31 s). `test/timeout-report.ts` is a setup file in every package's
+`vitest.config.ts`, and every line it writes starts with `[timed-out test]`.
+
+**Where to look in a CI log: the `Run tests` step of the `Test on ...` job,
+searching for `[timed-out test]`.** The lines are written straight to file
+descriptor 2, so they appear where the work happened and not after the
+reporter's summary, and a run with no timeout has none of them.
+
+- **What vitest 5.1.2 lets a setup file see, and what it does not.** A reporter
+  (the main process) gets `onTestCaseResult` with a duration equal to the limit
+  and an error, and nothing after: it never sees the body again. A setup file
+  gets `beforeEach`, `afterEach` and `afterAll` in the worker, and in
+  `afterEach` the test's `result.errors` holds the timeout. When the limit
+  fires, vitest aborts the test's `signal`, runs `onTestFinished` and
+  `afterEach` **at once, with the body's promise still pending**, and goes on to
+  the next test. The promise itself is not reachable: `test()` stores the handler
+  inside `withTimeout(withCancel(withAwaitAsyncAssertions(withFixtures(handler))))`
+  in a `WeakMap`, and `runner.runTask` and `onBeforeTryTask` are handed only that
+  outer function. So a reporter cannot do this at all, and a setup file cannot
+  wrap the body.
+- **The worker does not live long enough to see a stall end, which is the
+  finding the rest follows from.** A thread is torn down when its file's last
+  hook has run. A test with a 500 ms limit and a 1.5 s body, followed by one with a 200 ms
+  limit, ended its file 0.7 s after it started: the body was never seen to end. So `afterAll` holds the file open, up to `WAIT` (60 s, after the file's
+  last test), for as long as anything it stopped waiting for is unfinished, and
+  the work says how long it ran when it ends. That costs a **failing** run up to a
+  minute per file with a stalled test, and a run with no timeout nothing, which
+  is the only run it exists for. The hold is `afterAll`'s own timeout plus ten
+  seconds, so it can never be what fails a file. It is also why `afterAll` takes
+  `({}, suite)`: vitest reads a suite hook's first parameter for the fixtures it
+  names and refuses a rest element, a plain identifier, and every name nothing
+  defines, so the empty pattern is the one that works and `no-empty-pattern` is
+  switched off for that line.
+- **Three things are seen, each for what it is.**
+  1. **A child process**, by `ChildProcess.prototype.spawn`, which `spawn`,
+     `exec`, `execFile` and `fork` all go through. Each is recorded with its
+     start, and `exit` and `close` listeners end it; there is no `error`
+     listener, because that is the one that changes behavior (node stops
+     throwing for an unhandled one). When a test is stopped the children it had
+     started are named with how long each had run, and each says how long it ran
+     when it exits. This is the number the Windows stalls are about: a `git`
+     that sat for 40 s.
+  2. **The body's own end**, by an accessor on `task.promises`, which vitest reads
+     right after a body returns, to wait for an assertion nobody awaited. That
+     read is the one place a body's end can be seen after its timeout has failed
+     it. The same property is read when an assertion is made, so a read after
+     the limit means "returned, or asserted again".
+  3. **A synchronous body** needs neither: it cannot be stopped, so vitest finds
+     it overdue only when it returns, and the line says how long it ran.
+- **What it does not see.** A body that **throws** after its limit is never seen
+  to end, because nothing is read after a throw; it ends with "not seen to
+  finish in N s", which is a floor. A chain of spawns follows only the one in
+  flight when the test was stopped, not the ones the body starts after, because
+  nothing says which test a later `spawn` belongs to. A `spawnSync` is not
+  tracked. Something that is neither a child process nor an `await` that
+  returns -- a `fetch`, a file system call -- shows only as a body that ended or
+  did not. A hook (`beforeAll`, `beforeEach`) has no body to see, so it is
+  reported with the children that were running for it. `examples/*` have no
+  vitest config of their own, so their tests are not covered. Timing is
+  measured on the worker's event loop, so a synchronous stretch in the same file
+  delays an `exit` event and makes a child look as long as the stretch.
+- **It changes nothing about a result and prints nothing on a passing run,
+  and both are asserted.** `timeout-report.test.ts` runs a vitest of its own
+  over `test/fixtures/timeout-report/`, whose limits are 300 ms and each of which
+  fails on purpose, with the setup file and without it, and compares the two
+  runs' results test by test. A third run of a passing file asserts that stderr
+  is empty. Cost on a passing run: per test, one accessor and one `WeakMap`
+  entry; per spawn, two listeners. Measured as three alternating runs with and
+  without it, on a run of 2,629 tests (1.34, 1.02 and 1.24 s without; 1.17,
+  1.05 and 1.00 s with) and on three spawning files (35.77, 35.85 and 35.72 s
+  without; 35.75, 35.90 and 35.60 s with); the difference is smaller than the spread.
+- **A decision to confirm: the hold.** Without it the worker is gone before most
+  stalls end, and a stall that ends after the file has is the usual case.
+  Dropping it leaves the line at "stopped at its limit" plus a floor. `WAIT` is
+  `SIGIL_TIMEOUT_REPORT_WAIT` (milliseconds) for the test of this file, which
+  gives its fixtures two seconds.
+
 ### What each entry loads at import, and what it only asks for (SIG-328)
 
 SIG-326 put the PNG codec, and `node:zlib` with it, on `@ttylabs/sigil/components`
