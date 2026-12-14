@@ -3618,8 +3618,11 @@ describe('the process tree a test reads from the table', () => {
       }
 
       it('should run every step of the real case to its end, and read the table twice, not three times', async () => {
+        // the budget is half the test's 30 s, because it starts only once the stand-ins have
+        // spawned: a budget as long as the timeout would lose to it, and a hang here would end as
+        // vitest's bare timeout instead of the budget's named failure. The run takes under a second
         const error = await failure(
-          stopRealBun(await rig(['table', 'table', 'table'], { total: 30_000, stop: true }))
+          stopRealBun(await rig(['table', 'table', 'table'], { total: 15_000, stop: true }))
         );
 
         // the install says it was stopped and the stand-ins are gone, so nothing is left to read
