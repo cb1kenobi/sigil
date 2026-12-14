@@ -25,7 +25,7 @@ const config: ViteUserConfig = defineConfig({
     // rather than prevented here
     pool: 'threads',
     reporters: ['verbose'],
-    setupFiles: ['./test/setup.ts'],
+    setupFiles: ['./test/setup.ts', './test/timeout-report.ts'],
     silent: false,
     testTimeout: 10000,
     watch: false,
