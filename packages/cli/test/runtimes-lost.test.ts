@@ -4,7 +4,7 @@ import { tempDir } from './temp.js';
 import { CLIError } from '@ttylabs/sigil/error-handler';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -224,21 +224,42 @@ describe('a cached runtime that is gone by the time it is used (SIG-1156)', () =
     // both leases name one entry here, and each is asked for once
     expect([runs, one.asked, other.asked]).toEqual([1, 1, 1]);
 
-    // a second lease that goes after the first was fetched again has no refetch left
+    // a second lease that goes after the first was fetched again has no refetch left: they are
+    // two entries, and only the first is gone when the call starts. With a refetch for each
+    // lease the second would be fetched again and the use would pass.
     const first = await lease();
-    const second = await lease();
+    const elsewhere = join(ENTRY, '..', 'other', EXE);
+    const second: Lease & { asked: number } = {
+      again: () => {
+        second.asked += 1;
+        mkdirSync(dirname(elsewhere), { recursive: true });
+        writeExecutable(elsewhere, 'REAL');
 
+        return Promise.resolve(elsewhere);
+      },
+      asked: 0,
+      name: 'node other',
+      path: elsewhere,
+    };
+
+    mkdirSync(dirname(elsewhere), { recursive: true });
+    writeExecutable(elsewhere, 'REAL');
     remove();
+    runs = 0;
 
     const error = await holding([first, second], () => {
       runs += 1;
-      remove();
 
-      return open(second);
+      if (runs === 1) {
+        rmSync(dirname(elsewhere), { force: true, recursive: true });
+      }
+
+      return open(first) + open(second);
     }).catch((e: unknown) => e);
 
     expect(error).toBeInstanceOf(CLIError);
-    expect(first.asked + second.asked).toBe(2);
+    expect((error as Error).message).toContain('The node other runtime was removed');
+    expect([runs, first.asked, second.asked]).toEqual([1, 1, 0]);
   });
 
   it("should leave a failure of the use alone when the runtime is still there, and a runtime that is not sigil's", async () => {
