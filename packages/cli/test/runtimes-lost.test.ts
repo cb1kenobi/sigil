@@ -208,6 +208,50 @@ describe('a cached runtime that is gone by the time it is used (SIG-1156)', () =
     expect([runs, held.asked, archives]).toEqual([2, 1, 1]);
   });
 
+  it('should spend the one refetch on a failed use whose entry is back before the next look', async () => {
+    // another build removes the entry and renames a fresh download back in: gone when the failed
+    // use is looked at, and back by the next look. Each look is a read of the path, so the lease
+    // puts the entry back on the read after one that found it gone. Counting only a loss found
+    // before a use ran this with no limit; the cap turns that into a plain error to fail on.
+    const held = await lease();
+    let at = held.path;
+    let back = false;
+    let runs = 0;
+    const flicker: Lease = {
+      again: held.again,
+      name: held.name,
+      get path() {
+        if (back) {
+          entry();
+          back = false;
+        }
+
+        back = !existsSync(at);
+
+        return at;
+      },
+      set path(next: string) {
+        at = next;
+      },
+    };
+
+    const error = await holding([flicker], () => {
+      runs += 1;
+
+      if (runs > 5) {
+        throw new Error('run again with no limit');
+      }
+
+      remove();
+
+      return readFileSync(at, 'utf-8');
+    }).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(CLIError);
+    expect((error as Error).message).toContain(`node ${VERSION} runtime was removed`);
+    expect([runs, held.asked]).toEqual([2, 1]);
+  });
+
   it('should fetch every lease that is gone in one round, and spend the one refetch on the call', async () => {
     const one = await lease();
     const other = await lease();
