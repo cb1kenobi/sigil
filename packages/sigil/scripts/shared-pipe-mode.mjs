@@ -236,24 +236,31 @@ const number = (dir, name) => {
   }
 };
 
-/** What a trial's directory says about its writer. */
-const verdictOf = (dir) => {
+/**
+ * What a trial's directory says about its writer, given its count of writes half a second ago.
+ * A writer that has not returned is blocked only if the count has stood still since: one that
+ * is still writing is merely slow, which is what a loaded runner makes of a fast one.
+ */
+const verdictOf = (dir, before) => {
   const seen = new Set(readdirSync(dir));
-  return seen.has('returned')
-    ? `write() returned false after ${readFileSync(join(dir, 'returned'), 'utf8')} writes, and the timer ${seen.has('timer') ? 'ran' : 'did not run'}`
-    : seen.has('count')
-      ? 'write() has not returned: the writer is blocked'
-      : seen.has('pid')
-        ? 'the writer never wrote'
-        : 'the writer never started';
+  if (seen.has('returned')) {
+    return `write() returned false after ${readFileSync(join(dir, 'returned'), 'utf8')} writes, and the timer ${seen.has('timer') ? 'ran' : 'did not run'}`;
+  }
+  const after = number(dir, 'count');
+  if (after === 0) {
+    return seen.has('pid') ? 'the writer never wrote' : 'the writer never started';
+  }
+  return after === before
+    ? `write() has not returned and the count stood at ${after} writes: the writer is blocked`
+    : `write() has not returned, but the writer was still writing (${before} then ${after} writes)`;
 };
 
 /** Runs `outer` with a pipe for its stdout that nothing reads past the stream's read-ahead. */
 const onPipe = async (dir, source) => {
   // under a shell that outlives `outer`. When a spawned child exits, node resumes whatever
   // of its `stdio: 'pipe'` streams is not flowing and reads it to the end (`flushStdio()` in
-  // `lib/child_process.js`), `pause()` or not -- so a tester that left was a pipe somebody
-  // had begun to read, and the trials where it leaves (2, 3, 4) measured a writer against a
+  // `lib/internal/child_process.js`), `pause()` or not -- so a tester that left was a pipe somebody
+  // had begun to read, and the trials where it leaves (2, 3) measured a writer against a
   // reader instead of against a pipe nobody reads. A writer that is quicker than the reader
   // returns `false` and one that is slower never does, in either mode of the file.
   const tester = spawn('sh', ['-c', '"$0" -e "$1"; sleep 30', process.execPath, source], {
@@ -264,8 +271,10 @@ const onPipe = async (dir, source) => {
   left.push({ dir, group: tester.pid });
   // the pipe fills because nothing here reads more than the stream's own read-ahead
   tester.stdout.pause();
-  await sleep(WAIT_MS);
-  return verdictOf(dir);
+  await sleep(WAIT_MS - 500);
+  const before = number(dir, 'count');
+  await sleep(500);
+  return verdictOf(dir, before);
 };
 
 /**

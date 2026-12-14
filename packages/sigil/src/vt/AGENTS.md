@@ -612,7 +612,7 @@ interface rather than inventing one. They are written for the surface
   `sample` put it in `write` under `uv__try_write`), and does nothing until the reader
   reads. `packages/sigil/scripts/shared-pipe-mode.mjs` runs six cases and prints what each
   did; run on macOS with node 26.14 four times, every case answered the same each time (the
-  second, third and fourth with a harness that began reading the pipe when `outer` left,
+  second and third with a harness that began reading the pipe when `outer` left,
   which SIG-1102 found and removed: "Trial 2 was measured against a reader", below). The
   writer returns `false` and its timer runs when nobody exits, and when the other process
   leaves **before** the writer opens its stdout, which is SIG-1097's wait for `ppid` to
@@ -689,27 +689,30 @@ interface rather than inventing one. They are written for the surface
   - **Trial 2 was measured against a reader, and is not any more** (found by re-measuring
     it). When a child exits, node resumes whatever of its `stdio: 'pipe'` streams is not
     flowing and reads it to the end, `pause()` or not (`flushStdio()` in
-    `lib/child_process.js`; a paused pipe whose child exited was empty 500 ms later, 1 MB
-    read, on node 26.14). The tester **is** `outer`, so in the trials where `outer` leaves (2,
-    3 and 4) the harness began reading the pipe the moment it did, and a writer was then
+    `lib/internal/child_process.js`; a paused pipe whose child exited was empty 500 ms later, 1 MB
+    read, on node 26.14). The tester **is** `outer`, so in the trials where `outer` leaves (2
+    and 3) the harness began reading the pipe the moment it did, and a writer was then
     racing a drain: one that outran it returned `false` after hundreds or thousands of writes,
     and one that did not never returned. Which it was depended on how fast the writer went and
     how loaded the machine was, and not on the file's mode. That is why trial 2 read "returns"
     in run 49092803046 (530 to 2,437 writes, with the probe of that run) and "blocked" on the
     same nodes in run 49094891532 and in all twelve runs on a loaded Mac (node 26.14, load 12 to
     34, before and after the probe's counters became a rename), with nothing changed but how
-    much the writer did per write -- and why a trial 3 or 4 that said "blocked" was not shown to
+    much the writer did per write -- and why a trial 3 that said "blocked" was not shown to
     be: its count was growing, at about 9 MB/s, through the whole three seconds. The tester is
     now `sh -c '"$0" -e "$1"; sleep 30'`, the way the terminal trials already were, so nothing
     drains: trial 2 returns after 191 writes on macOS (the pipe's read-ahead; 40 of 40 runs at
     load 3 to 9, 25 of 25 beside 24 busy loops, load 7 to 28, and 23 of 24 at load 11 to 27
     before the verdict below existed: the other said "blocked" and nothing recorded how much
-    it had written, and it was not seen again in the 65 runs after) and after 184 on Linux,
-    and the
-    count of a writer in trial 3, 4 or 6 stands still (128, 134, 128 writes) for the whole
-    wait. A writer that has written nothing is now `the writer never wrote`, so a runner that
-    started it too late is not called blocked. Nothing in the audit rested on 2, 3 or 4
-    alone: 6 never had an `outer` that left, and 3 and 4 now block with a count that stops.
+    it had written, and it was not seen again in the 65 runs after) and after 184 on Linux, and the count of a
+    writer in trial 3, 4 or 6 stands still (128 writes, 134 once) for the whole wait. The
+    verdict now says so itself: "blocked" is a count that did not move in the last half second
+    (printed with it), a writer still counting is "still writing", and one that has written
+    nothing is `the writer never wrote`, so a runner that started it too late is not called
+    blocked. Trial 4 was never measured against a reader -- its `outer` is the writer and
+    stays until the fill returns, so the tester did not leave -- and 6 never had an `outer`
+    that left, so the audit's blocking claims for the exit rest on trial 3 alone and on 4 as
+    it was.
   - **A terminal.** The same six with the writer's stdout a pty (`Bun.spawn({ terminal })`,
     Bun 1.4.4, read by nothing after its first chunk) stop **in all six**, trial 1 included,
     on macOS (after 2 writes) and on Linux with the three nodes (after 19 writes, 21 once; run
