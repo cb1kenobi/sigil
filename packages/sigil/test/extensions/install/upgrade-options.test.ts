@@ -772,7 +772,7 @@ describe('extensions upgrade --dry-run, a GitHub record', () => {
  * upgrade it answers for, so the time was the moment in the run and not the command.
  *
  * It was 30 s until SIG-1206 read every Windows job of the Test workflow since the describe was added
- * (2026-12-10 to 2026-12-14, 753 jobs, 5271 cases). Of those, 560 jobs ran it with 30 s and none
+ * (2026-12-10 to 2026-12-14, 753 jobs, 5271 cases). Of those, at least 569 jobs ran it with 30 s and none
  * failed: the one failure was at the 10 s it had before SIG-1095. But four jobs ran a case for
  * 21.5 s, 20.5 s, 16.0 s and 15.6 s, each passing, which is half to three quarters of the budget, and on those jobs
  * `git.test.ts` took 11.8 s to 14.0 s, its usual, so the stall that reaches this file is not only

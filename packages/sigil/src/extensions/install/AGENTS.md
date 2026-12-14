@@ -1275,7 +1275,7 @@ scripts it will not run are something a caller has to be told; they arrive as
   build and type-check input of `packages/cli` in its `turbo.json`.
 
 - **The upgrade tests make a repository per case, no case can share a live one, and the
-  git cases are given 30 s (SIG-1095).** Asked after SIG-1083 whether `upgrade.test.ts` and
+  git cases are given 30 s (SIG-1095; 90 s since SIG-1206, below).** Asked after SIG-1083 whether `upgrade.test.ts` and
   `upgrade-options.test.ts` could read one repository the way nine cases of `git.test.ts` do.
   `upgrade.test.ts` makes none: its "GitHub record" cases answer `api.github.com` from an
   in-process route table and hand the installer a `tgz()` archive, so there is no `git` spawn in
@@ -1408,24 +1408,25 @@ scripts it will not run are something a caller has to be told; they arrive as
 
 - **The git cases of `upgrade-options.test.ts` are given 90 s, because a stalled Windows job ran one
   for 21.5 s of its 30 (SIG-1206).** The ticket asked for two weeks of runs after SIG-1167 merged;
-  it had not, so the history was read instead, which is a stronger test than waiting. Every Windows
+  it had not merged, so the history was read instead, which is a stronger test than waiting. Every Windows
   `Test on ...` job of the `Test` workflow from 2026-12-09 to 2026-12-14 04:31 UTC was listed,
-  2,487 of them over 861 run attempts, and the log of every one that has one was read: 2,202
+  2,487 of them, from the job lists of 861 run attempts, and the log of every one that has one was read: 2,202
   distinct jobs once the copies a re-run keeps are counted once, 2,198 with a log (the rest were
   cancelled in the queue). The describe was added on 2026-12-10 (#1001), so 753 of them printed its
   cases, 5,271 in all, with vitest's own time for each. That is every job the logs hold that could
-  have run it and not a sample: the first Windows job after it merged started 2026-12-10 17:00 UTC.
+  have run it and not a sample: the first job to run it started 2026-12-10 17:00 UTC, on #1001's own branch, four hours before it merged.
 
   Exactly one case failed, and it is the one SIG-1095 was written for: run 48722655021, node 24,
-  at the 10 s the describe had before it. None failed at 30 s: 560 of those jobs ran with it, by
-  the commit tested or the one it was merged into. What decides the ticket is how near one came.
+  at the 10 s the describe had before it. None failed at 30 s: at least 569 of those jobs ran with it (560 by the ancestry of
+  SIG-1095's merge, nine more on its own branch before the merge). What decides the ticket is how near one came.
   Of the 5,271 cases the median is 1.5 s, the 90th percentile 2.5 s and the 99th 6.7 s, and four,
   each on node 22, passed after more than 15 s: 21.5 s (run 49166991877), 20.5 s (49098205550),
   16.0 s (49036372628) and 15.6 s (49206500361). Another fifteen took 10 s to 15 s, on nodes 22,
   24 and 26. A whole file's time had a median of 12 s and a worst of 61 s.
 
   **The stalled jobs SIG-1167 found do not say whether 30 s held, and the four above are the better
-  evidence.** On the eight Windows jobs it named, the describe's cases took 0.9 s to 4.7 s each
+  evidence.** On the eight Windows jobs of SIG-1167's failures (runs 49147245628, 49148271764, 49148278918,
+  49148541123, 49152026759, 49152687909, 49167629757 and 49183018513, attempt 1), the describe's cases took 0.9 s to 4.7 s each
   and the file 10 s to 15 s, though `git.test.ts` ran 32 s to 73 s beside them on six: a stall lands
   on whichever file is running when it comes. And the four slowest cases of the describe came on
   jobs where `git.test.ts` took 11.8 s to 14.0 s, its usual, with this file taking 43 s to 61 s. So
