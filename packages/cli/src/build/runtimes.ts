@@ -889,42 +889,45 @@ function removed(lease: Lease): CLIError {
 export async function holding<T>(leases: readonly Lease[], run: () => T): Promise<T> {
   let spare = true;
 
-  for (;;) {
-    const gone = leases.filter((lease) => lost(lease.path));
-
-    if (gone.length > 0) {
-      const first = gone[0] as Lease;
-
-      if (!spare) {
-        throw removed(first);
-      }
-
-      spare = false;
-
-      for (const lease of gone) {
-        lease.path = await lease.again();
-
-        // the answer was verified when it was given, and is checked once more here: a second loss
-        // before the first use is the one this error is for
-        if (lost(lease.path)) {
-          throw removed(lease);
-        }
-      }
+  // every look that finds a lease gone spends the call's one refetch, the look after a failed use
+  // as much as the one before the first: counting only the second let a run that failed with its
+  // entry gone, and found it back before the next look, be run again with no limit
+  const refetch = async (gone: readonly Lease[]): Promise<void> => {
+    if (!spare) {
+      throw removed(gone[0] as Lease);
     }
 
+    spare = false;
+
+    for (const lease of gone) {
+      lease.path = await lease.again();
+
+      // the answer was verified when it was given, and is checked once more here: a second loss
+      // before the next use is the one this error is for
+      if (lost(lease.path)) {
+        throw removed(lease);
+      }
+    }
+  };
+
+  const before = leases.filter((lease) => lost(lease.path));
+
+  if (before.length > 0) {
+    await refetch(before);
+  }
+
+  for (;;) {
     try {
       return run();
     } catch (error) {
-      const first = leases.find((lease) => lost(lease.path));
+      const gone = leases.filter((lease) => lost(lease.path));
 
       // not this: a failure of the use itself, which is the caller's to report as it always was
-      if (first === undefined) {
+      if (gone.length === 0) {
         throw error;
       }
 
-      if (!spare) {
-        throw removed(first);
-      }
+      await refetch(gone);
     }
   }
 }
