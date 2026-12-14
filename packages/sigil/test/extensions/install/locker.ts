@@ -1,6 +1,8 @@
+import { worstCase } from './retry-stalled.cjs';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 /**
  * The program that takes a file with no sharing on Windows, and what it records while it does
@@ -24,17 +26,21 @@ import { join } from 'node:path';
  */
 export const PS_WAIT: number = 15_000;
 
+/** How many PowerShells the locker starts for one lock: the first, and one more if it reported nothing. */
+export const ATTEMPTS: number = 2;
+
 /**
  * How long whoever started the locker waits for it to say how it went, given how long a PowerShell
- * may say nothing for: the locker's two attempts, the five seconds it gives the first to be gone, and
- * ten more for the ends and the start, so that the locker's own answer arrives before this wait gives
- * up. For `PS_WAIT` it is 45 s, half of the 90 s a test is given: a wait as long as the test's own
- * timeout loses to it, and vitest's bare timeout would replace the step that was reached.
+ * may say nothing for: the longest `retryStalled()` takes to give up on `ATTEMPTS` of them (each
+ * one's window and the end that follows it), and five seconds more to start the locker and have it
+ * write the answer, so that the locker's own answer arrives before this wait gives up. For `PS_WAIT`
+ * it is 45 s, half of the 90 s a test is given: a wait as long as the test's own timeout loses to it,
+ * and vitest's bare timeout would replace the step that was reached.
  *
  * @param wait - What the locker was told `HOLD_PS_WAIT` is.
  */
 export function lockWait(wait: number): number {
-  return 2 * wait + 15_000;
+  return worstCase(wait, ATTEMPTS) + 5000;
 }
 
 /** `lockWait()` of the default, which is what a package manager stand-in waits. */
@@ -88,18 +94,17 @@ try {
 }
 `;
 
-/** How many PowerShells the locker starts for one lock: the first, and one more if it reported nothing. */
-export const ATTEMPTS: number = 2;
-
 /**
  * A program that starts PowerShell to take the lock, and says so in `HOLD_LOCKED` once PowerShell
  * has. It is a process of its own so that ending it ends PowerShell too (`taskkill /T`), which a
  * kill of PowerShell's parent alone does not. PowerShell's own output goes to `HOLD_LOG`.
  *
- * A PowerShell that has said nothing within `HOLD_PS_WAIT` is ended by its pid and started again,
- * once, since the one that hung on PR #1086 did so on a runner that took the same lock in under two
- * seconds in every other job. Each PowerShell's pid is in `HOLD_PIDS` as it is started, so that
- * `releaseHolders()` ends it if the end here did not.
+ * A PowerShell that has said nothing within `HOLD_PS_WAIT` is ended and started again, once, by
+ * `retryStalled()` (`HOLD_RETRY`: the one definition of that, which the process listing in
+ * `dependencies.test.ts` uses too), since the one that hung on PR #1086 did so on a runner that took
+ * the same lock in under two seconds in every other job. What it says is a line in a file of its own
+ * (`HOLD_SAID`), which is why `heard` is a read of it. Each PowerShell's pid is in `HOLD_PIDS` if
+ * it was not seen to go, so that `releaseHolders()` ends it.
  *
  * Not detached, with its output in a file. Started detached with no output of its own, as a holder
  * of a directory is, PowerShell wrote nothing and held nothing on all three of CI's Windows jobs
@@ -107,15 +112,14 @@ export const ATTEMPTS: number = 2;
  * known (SIG-1162).
  */
 const LOCKER = `
-const { spawn, spawnSync } = require('node:child_process');
+const { spawn } = require('node:child_process');
 const { appendFileSync, existsSync, openSync, readFileSync, writeFileSync } = require('node:fs');
-const { join } = require('node:path');
 const env = process.env;
 const marks = require(env.HOLD_MARKS);
+const { retryStalled } = require(env.HOLD_RETRY);
 const base = env.HOLD_LOCKED;
 const wait = Number(env.HOLD_PS_WAIT);
 const out = openSync(env.HOLD_LOG, 'a');
-let attempt = 0;
 let done = false;
 
 marks.mark(base, 'started', process.pid);
@@ -128,76 +132,39 @@ const finish = (text, scripted) => {
   writeFileSync(base, text);
 };
 const said = (n) => existsSync(base + '.raw' + n) ? readFileSync(base + '.raw' + n, 'utf-8').trim() : '';
-// the tree, since PowerShell can have started something of its own. A taskkill that does not
-// answer is not waited for for ever: the locker is what reports, and it must stay able to
-const end = (child) => {
-  if (process.platform === 'win32') {
-    spawnSync(join(env.SystemRoot || 'C:\\\\Windows', 'System32', 'taskkill.exe'), ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', timeout: 10000, windowsHide: true });
-  } else {
-    child.kill('SIGKILL');
-  }
-};
 
-function start() {
-  const n = ++attempt;
-  const child = spawn(env.HOLD_POWERSHELL, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', env.HOLD_PS1], {
+retryStalled({
+  attempts: ${ATTEMPTS},
+  stall: wait,
+  start: (n) => spawn(env.HOLD_POWERSHELL, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', env.HOLD_PS1], {
     env: { ...env, HOLD_ATTEMPT: String(n), HOLD_BEGAN: base + '.began', HOLD_SAID: base + '.raw' + n },
     stdio: ['ignore', out, out],
     windowsHide: true,
-  });
-  let gone = false;
-  let ours = false;
-  let look;
-
-  // no pid is a program that did not start, and 'error' says why
-  if (child.pid !== undefined) marks.mark(base, 'spawned', child.pid);
-  child.once('error', (error) => {
-    clearInterval(look);
-    if (!ours) finish('failed: ' + error.message);
-  });
-  // what the script said, which the interval may not have copied yet, before the bare exit code:
-  // a lock that failed writes its reason and then ends with 0
-  child.once('exit', (code) => {
-    gone = true;
-    if (ours) {
-      marks.mark(base, 'ended', child.pid);
-      return;
-    }
-    clearInterval(look);
-    const text = said(n);
-    finish(text || 'failed: PowerShell ended with ' + code, text !== '');
-  });
-
-  const since = Date.now();
-  look = setInterval(() => {
-    const text = said(n);
-    if (text) {
-      clearInterval(look);
-      finish(text, true);
-    } else if (Date.now() - since > wait) {
-      clearInterval(look);
-      ours = true;
-      end(child);
-      if (n >= ${ATTEMPTS}) {
-        finish('failed: PowerShell said nothing for ' + wait + ' ms, ' + n + ' times');
-        return;
-      }
-      // the next one starts once this one is gone, or after five seconds if it is not, in which
-      // case it is a holder to end after the test, which is what its pid in HOLD_PIDS is for
-      let next = false;
-      const go = () => { if (!next) { next = true; start(); } };
-      child.once('exit', go);
-      setTimeout(() => {
-        if (!gone) appendFileSync(env.HOLD_PIDS, child.pid + '\\n');
-        go();
-      }, 5000);
-    }
-  }, 100);
-}
-
-start();
+  }),
+  heard: (n) => said(n) !== '',
+  onStep: (step) => {
+    if (step.event === 'spawned') marks.mark(base, 'spawned', step.pid);
+    else if (step.event === 'heard') finish(said(step.attempt), true);
+    else if (step.event === 'ended') marks.mark(base, 'ended', step.pid);
+    // not seen to go, so it is a holder to end after the test
+    else if (step.event === 'left') appendFileSync(env.HOLD_PIDS, step.pid + '\\n');
+  },
+}).then((result) => {
+  if (result.outcome === 'stalled') {
+    finish('failed: PowerShell said nothing for ' + wait + ' ms, ' + result.attempts + ' times');
+  } else if (result.outcome === 'failed') {
+    finish('failed: ' + result.error.message);
+  } else {
+    // what the script said, before the bare exit code: a lock that failed writes its reason and then ends with 0
+    const text = said(result.attempt);
+    finish(text || 'failed: PowerShell ended with ' + result.code, text !== '');
+  }
+});
 setTimeout(() => {}, 600000);
 `;
+
+/** The helper the locker ends and restarts a PowerShell with, which it `require()`s from where it is. */
+const RETRY = fileURLToPath(new URL('./retry-stalled.cjs', import.meta.url));
 
 /** Where Windows PowerShell is, which a manager's `PATH` of its own directory cannot find. */
 const POWERSHELL = join(
@@ -235,6 +202,7 @@ export function lockEnv(
     HOLD_PIDS: options.pids,
     HOLD_POWERSHELL: options.powershell ?? POWERSHELL,
     HOLD_PS1: join(box, 'lock.ps1'),
+    HOLD_RETRY: RETRY,
     HOLD_PS_WAIT: String(options.wait ?? PS_WAIT),
     ...(options.stall === undefined ? {} : { HOLD_STALL: options.stall }),
   };
