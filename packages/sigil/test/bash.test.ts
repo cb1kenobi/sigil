@@ -1,0 +1,298 @@
+import { ADD_ITEM, BASH_ATTEMPTS, execBashSync, spawnBashSync, type BashOptions } from './bash.js';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, describe, expect, it } from 'vitest';
+
+/**
+ * The retry of a Git Bash that did not start (SIG-1212).
+ *
+ * The stand-in is a node script behind `process.execPath`, which is a real spawn on every platform
+ * with nothing to install: a `.cmd` cannot be started without a shell on Windows, and a shell
+ * script cannot be started there at all. What it does is what the CI log shows a Git Bash doing:
+ * the `add_item` line on stderr, nothing on stdout, a non-zero exit. A log file it appends a byte
+ * to says how many times it ran.
+ */
+
+const dir = mkdtempSync(join(tmpdir(), 'sigil-bash-test-'));
+
+afterAll(() => {
+  rmSync(dir, { force: true, recursive: true });
+});
+
+/** The line of a CI log (run 49249973608), as a Git Bash writes it. */
+const CRASH =
+  '      0 [main] bash (8784) C:\\Program Files\\Git\\bin\\..\\usr\\bin\\bash.exe: *** fatal error - ' +
+  'add_item ("\\??\\C:\\Program Files\\Git", "/", ...) failed, errno 1\n';
+
+/** The stand-in: what it does is chosen by its second argument, and it counts its runs in a file. */
+const STAND_IN = `
+const { appendFileSync, readFileSync } = require('node:fs');
+const [log, mode] = process.argv.slice(2);
+appendFileSync(log, 'x');
+const run = readFileSync(log, 'utf8').length;
+const crash = () => {
+  process.stderr.write('[run ' + run + '] ' + process.env.STAND_IN_CRASH);
+  process.exit(5);
+};
+const other = () => {
+  process.stderr.write('[run ' + run + '] bash: nope: command not found\\n');
+  process.exit(127);
+};
+const answer = () => process.stdout.write('ran ' + run + ' ' + process.env.STAND_IN_MARK + '\\n');
+const modes = {
+  once: () => (run === 1 ? crash() : answer()),
+  always: crash,
+  other,
+  stdout: () => { process.stdout.write(process.env.STAND_IN_CRASH); process.exit(1); },
+  clean: () => { process.stderr.write(process.env.STAND_IN_CRASH); process.exit(0); },
+  'then-other': () => (run === 1 ? crash() : other()),
+  hang: () => setInterval(() => {}, 1000),
+};
+modes[mode]();
+`;
+const program = join(dir, 'stand-in.cjs');
+
+writeFileSync(program, STAND_IN);
+
+let counter = 0;
+
+/** A run of the stand-in in a mode, with a log of its own. */
+function standIn(mode: string, options: BashOptions = {}) {
+  const log = join(dir, `runs-${counter++}`);
+
+  return {
+    args: [program, log, mode],
+    options: {
+      ...options,
+      env: { ...process.env, STAND_IN_CRASH: CRASH, STAND_IN_MARK: 'marked' },
+    },
+    /** How many times it ran. */
+    runs: () => (existsSync(log) ? readFileSync(log, 'utf8').length : 0),
+  };
+}
+
+/** Starts the stand-in through `spawnBashSync()`. */
+function start(mode: string, options: BashOptions = {}) {
+  const stand = standIn(mode, options);
+
+  return { result: spawnBashSync(process.execPath, stand.args, stand.options), runs: stand.runs() };
+}
+
+/** What `execBashSync()` throws for the stand-in. */
+function failure(mode: string): Error {
+  const stand = standIn(mode);
+
+  try {
+    execBashSync(process.execPath, stand.args, stand.options);
+  } catch (error) {
+    return error as Error;
+  }
+
+  throw new Error(`the stand-in did not fail in mode ${mode}`);
+}
+
+describe('a Git Bash that crashed at startup', () => {
+  it('should be started again, and answer with the attempt that ran', () => {
+    const { result, runs } = start('once');
+
+    expect(result.status).toBe(0);
+    // the environment reached the second attempt, which is the one that printed it
+    expect(result.stdout).toBe('ran 2 marked\n');
+    expect(result.stderr).toBe('');
+    expect(runs).toBe(2);
+    // the crash is kept, with what it said, for whoever wants to know it happened
+    expect(result.attempts.map((attempt) => attempt.status)).toEqual([5, 0]);
+    expect(result.attempts[0]?.stderr).toContain('add_item');
+  });
+
+  it('should be started at most BASH_ATTEMPTS times, and still fail when every one crashed', () => {
+    const { result, runs } = start('always');
+
+    // the number is written out: "two more attempts" is a limit somebody should have to change
+    // on purpose
+    expect(BASH_ATTEMPTS).toBe(3);
+    expect(runs).toBe(3);
+    expect(result.attempts).toHaveLength(3);
+    expect(result.status).toBe(5);
+    expect(result.stderr).toMatch(ADD_ITEM);
+  });
+
+  it('should fail with the stderr of every attempt in the message', () => {
+    const { message } = failure('always');
+
+    expect(message).toContain(
+      'The program was started 3 times and crashed at startup (add_item) in 3 of them'
+    );
+    for (const n of [1, 2, 3]) {
+      expect(message).toContain(`[run ${n}] ${CRASH.trimEnd()}`);
+      expect(message).toContain(`--- attempt ${n}, exit 5,`);
+    }
+  });
+});
+
+describe('anything else', () => {
+  it('should not be started again for a failure of its own', () => {
+    const { result, runs } = start('other');
+
+    expect(runs).toBe(1);
+    expect(result.attempts).toHaveLength(1);
+    expect(result.status).toBe(127);
+    expect(result.stderr).toContain('command not found');
+  });
+
+  it('should say only what the program said, where it did not crash', () => {
+    const { message } = failure('other');
+
+    expect(message).toContain('command not found');
+    expect(message).not.toContain('was started');
+  });
+
+  it('should not be started again for the line on stdout', () => {
+    const { result, runs } = start('stdout');
+
+    // the signature is a thing bash says on stderr, and a script that prints it is its own business
+    expect(runs).toBe(1);
+    expect(result.status).toBe(1);
+  });
+
+  it('should not be started again for an exit of zero', () => {
+    const { result, runs } = start('clean');
+
+    expect(runs).toBe(1);
+    expect(result.status).toBe(0);
+    expect(result.stderr).toMatch(ADD_ITEM);
+  });
+
+  it('should not be started again for a different failure after a crash', () => {
+    const { result, runs } = start('then-other');
+
+    // a second attempt that fails some other way is the answer, and a third would be a retry of it
+    expect(runs).toBe(2);
+    expect(result.attempts.map((attempt) => attempt.status)).toEqual([5, 127]);
+    expect(result.status).toBe(127);
+  });
+
+  it('should not be started again where there is no such program', () => {
+    const result = spawnBashSync(join(dir, 'no-such-bash'), []);
+
+    expect(result.attempts).toHaveLength(1);
+    expect((result.error as NodeJS.ErrnoException | undefined)?.code).toBe('ENOENT');
+  });
+});
+
+describe('the timeout', () => {
+  it('should be the bound of every attempt together, a retry having what is left', () => {
+    // what each attempt was given is what is asserted, so no clock is waited on and none can make
+    // it flaky: the bound is a minute and a start would have to take that long to spoil it
+    const { result } = start('once', { timeout: 60_000 });
+
+    expect(result.attempts).toHaveLength(2);
+    expect(result.attempts[0]?.timeout).toBe(60_000);
+    expect(result.attempts[1]?.timeout).toBeLessThan(60_000);
+    expect(result.attempts[1]?.timeout).toBeGreaterThan(0);
+  });
+
+  it('should end a spawn that hangs, and not start it again', () => {
+    // a hang is not the crash: it is ended by the bound, and that is the answer
+    const { result, runs } = start('hang', { timeout: 1000 });
+
+    expect(runs).toBe(1);
+    expect(result.attempts).toHaveLength(1);
+    expect((result.error as NodeJS.ErrnoException | undefined)?.code).toBe('ETIMEDOUT');
+  }, 30_000);
+
+  it('should give each attempt nothing to wait for where the caller set none', () => {
+    const { result } = start('once');
+
+    expect(result.attempts.map((attempt) => attempt.timeout)).toEqual([undefined, undefined]);
+  });
+
+  it('should treat zero as no bound, as spawnSync() does', () => {
+    const { result } = start('once', { timeout: 0 });
+
+    expect(result.attempts).toHaveLength(2);
+    expect(result.status).toBe(0);
+  });
+});
+
+/**
+ * Every test that starts a real bash goes through the helper, which is what "one definition" asks
+ * and what keeps the next test from starting one the old way. Read from the source, like the other
+ * guards over what the tests are made of.
+ */
+describe('every spawn of a bash in a test', () => {
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+  // a heuristic, and a narrow one: a spawn whose program is `bash`, a variable of that name, or a
+  // `shell` (which is what a test that takes either name is handed). `exec()`, `shell: true`, a bash
+  // under another variable name and `.mjs` fixtures are not seen; a sweep found none that run on
+  // Windows
+  const START =
+    /\b(?:spawnSync|spawn|execFileSync|execFile)\(\s*(?:['"`](?:\/bin\/)?bash['"`]|bash\b|shell\b)/u;
+
+  /**
+   * What starts a shell some other way, and why it may. A named entry so that the next one is a
+   * decision somebody makes, and one that is held to still being true.
+   */
+  const ALLOWED = new Map<string, string>([
+    [
+      join('packages', 'sigil', 'test', 'completion-words.test.ts'),
+      'it reads the shell as bytes, which the helper cannot give, and never runs on Windows ' +
+        '(findShells() finds nothing there), where the crash is',
+    ],
+  ]);
+
+  /** Every `.ts` file under a package's `test/`. */
+  function tests(): string[] {
+    const found: string[] = [];
+
+    for (const entry of readdirSync(join(root, 'packages'), { withFileTypes: true })) {
+      const under = join(root, 'packages', entry.name, 'test');
+
+      if (!entry.isDirectory() || !existsSync(under)) {
+        continue;
+      }
+
+      for (const file of readdirSync(under, { recursive: true, withFileTypes: true })) {
+        const path = join(file.parentPath, file.name);
+
+        if (file.isFile() && file.name.endsWith('.ts') && !path.includes('node_modules')) {
+          found.push(path);
+        }
+      }
+    }
+
+    return found;
+  }
+
+  it('should go through spawnBashSync() or execBashSync()', () => {
+    const outside = tests()
+      .filter((path) => path !== fileURLToPath(import.meta.url))
+      .filter((path) => START.test(readFileSync(path, 'utf8')))
+      .map((path) => relative(root, path))
+      .filter((path) => !ALLOWED.has(path));
+
+    expect(outside).toEqual([]);
+  });
+
+  it('should name only what still starts a shell some other way', () => {
+    const files = new Set(tests().map((path) => relative(root, path)));
+
+    for (const [path, why] of ALLOWED) {
+      expect(files.has(path), `${path} is gone, so its entry (${why}) is too`).toBe(true);
+      expect(START.test(readFileSync(join(root, path), 'utf8')), path).toBe(true);
+    }
+  });
+
+  it('should be what the two tests that failed on Windows use', () => {
+    // by name, because a file that stopped using it for a spelling START does not know would be
+    // starting a bash the old way again
+    for (const file of [
+      join('packages', 'cli', 'test', 'completion-live.test.ts'),
+      join('packages', 'cli', 'test', 'command-surface.test.ts'),
+    ]) {
+      expect(readFileSync(join(root, file), 'utf8'), file).toMatch(/\bspawnBashSync\(/u);
+    }
+  });
+});

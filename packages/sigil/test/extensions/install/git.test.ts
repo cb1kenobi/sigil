@@ -7,7 +7,16 @@ import { whichSync } from '../../../src/which.js';
 import { writeExecutable } from '../../executable.js';
 import { tgz, type Member } from '../../tar.js';
 import { tempDir } from '../../temp.js';
-import { answer, built, commit, git, readRecords, repositoryIn, sigilPkg } from './helpers.js';
+import {
+  answer,
+  built,
+  commit,
+  git,
+  GIT_TEST_TIMEOUT,
+  readRecords,
+  repositoryIn,
+  sigilPkg,
+} from './helpers.js';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
@@ -613,30 +622,16 @@ function repo(
   return repositoryIn(root, name, files);
 }
 
-/**
- * What a case that runs `git` is given on Windows, and what the hook that makes its repositories
- * is (SIG-1167).
- *
- * Read from the logs of 79 Windows jobs between 2026-12-12 and 2026-12-14 (UTC). On a healthy runner
- * a `git` spawn is 25 to 150 ms, a repository 190 to 510 ms, an install 0.4 to 1 s, and the hook
- * below 0.4 to 0.7 s -- nowhere near 10 s. The failures are another regime, a runner that stalled:
- * there the hook, ten spawns, took about 30 s on one job (a spawn costing three seconds), and a
- * case that made its own repository and then installed took 30.4 s on two others, with the whole
- * file at 47 s to 73 s where a healthy run is 14 s. 30 s is the slowest measured, so three times
- * it is taken as 90 s: long enough that a stalled runner is not a failure, and short of the 180 s
- * `git` is itself given, so a `git` that hangs still fails here first. Every case of the
- * block that runs on Windows gets it, rather than the five that were seen to fail: other cases
- * of the block ran to 6 s on the same jobs, and the one with three fetches to 9.1 s. The two
- * cases with 30 s below do not run there.
- */
-const GIT_TIMEOUT = 90_000;
-
 const describeGit = describe.skipIf(whichSync('git') === undefined);
 
-describeGit('installExtension() through git', { timeout: GIT_TIMEOUT }, () => {
-  // The hook `GIT_TIMEOUT` was measured on, which was ten `git` spawns and is eight now that a
+// `GIT_TEST_TIMEOUT` (`helpers.ts`) is every case of this block, which is every one that runs on
+// Windows, rather than the five that were seen to fail: other cases of the block ran to 6 s on the
+// same jobs, and the one with three fetches to 9.1 s (SIG-1167). The two cases with 30 s below do
+// not run there.
+describeGit('installExtension() through git', { timeout: GIT_TEST_TIMEOUT }, () => {
+  // The hook the budget was measured on, which was ten `git` spawns and is eight now that a
   // repository costs four (SIG-1205). It was 30 s (SIG-1069) and failed at that on one job.
-  const SETUP_TIMEOUT = GIT_TIMEOUT;
+  const SETUP_TIMEOUT = GIT_TEST_TIMEOUT;
 
   // The repositories the cases below only read. Each case used to make its own, five
   // `git` spawns apiece, and a case whose subject is an install paid for them inside
@@ -942,7 +937,7 @@ describeGit('installExtension() through git', { timeout: GIT_TIMEOUT }, () => {
 
     // three whole fetches, each five `git` processes, which a loaded Windows runner took
     // longer than the default ten seconds over (9.1 s on a stalled job, run 49152026759) -- it
-    // is given the block's `GIT_TIMEOUT`, which is room for fifteen spawns at three seconds each
+    // is given the block's `GIT_TEST_TIMEOUT`, which is room for fifteen spawns at three seconds each
     it('should take a tree that is the limit and no more, as the download does', async () => {
       const { address } = shared;
       const { bytes } = await fetchGit(sourceOf(address), dir);
@@ -1194,9 +1189,17 @@ describe.skipIf(process.platform === 'win32' || whichSync('git') === undefined)(
  * (`GIT_SSH_COMMAND`, and `sh` ships with Git for Windows as well), and this one runs git again to
  * say where it was started -- no `ssh` stub, which is a POSIX script, so this runs on every job,
  * the Windows ones included, where the ssh tests above are skipped.
+ *
+ * Its one case is given `GIT_TEST_TIMEOUT` (SIG-1215), though it has not failed. It is three `git`
+ * spawns of the installer's and the two the transport starts, and 876 Windows jobs since 2026-12-10
+ * ran it without one failure; the slowest was 3.4 s (node 26, run 48821910342), about ten times its
+ * median of 0.35 s, on the job where the whole file took 140 s. Three
+ * times that is 10.2 s, which is the rule SIG-1167 took a budget from, and that run is a stall
+ * landing on this case.
  */
 describe.skipIf(whichSync('git') === undefined)(
   'what git itself prints of the scratch repository',
+  { timeout: GIT_TEST_TIMEOUT },
   () => {
     it('should not name the scratch directory in what git says of where it was run', async () => {
       vi.stubEnv('GIT_SSH', undefined);
