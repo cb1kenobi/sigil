@@ -1,5 +1,6 @@
 import { checkRuntime, ownRuntimeRange } from '../src/build/runtime-range.ts';
 import { word } from '../src/shell.ts';
+import { bounded } from './boundary.ts';
 import { copyFixture, linkedFixture } from './copy-fixture.ts';
 import { run } from './spawned.ts';
 import { tempDir } from './temp.ts';
@@ -39,7 +40,8 @@ const RUNTIME_VERSION = (
 
 /** An app in a fresh directory, with a `@ttylabs/sigil` at `version` installed, or none. */
 function appWith(version: string | undefined): Parameters<typeof checkRuntime>[0] {
-  const root = tempDir('sigil-runtime-range-');
+  // a repository's top, so a lockfile above the temp directory is not the app's (SIG-1150)
+  const root = bounded(tempDir('sigil-runtime-range-'));
   if (version !== undefined) {
     const pkg = join(root, 'node_modules', '@ttylabs', 'sigil');
     mkdirSync(pkg, { recursive: true });
@@ -229,7 +231,7 @@ describe('sigil check, from the built toolchain', () => {
   const fixture = join(here, 'fixtures', 'buildable');
 
   it('should refuse an app whose runtime is outside the range, and exit 1', async () => {
-    const app = linkedFixture(fixture, 'sigil-runtime-range-app-');
+    const app = bounded(linkedFixture(fixture, 'sigil-runtime-range-app-'));
     const bin = toolchainWith('^99.0.0');
 
     const ran = await run(bin, app, ['check']);
@@ -241,7 +243,7 @@ describe('sigil check, from the built toolchain', () => {
   });
 
   it('should refuse a build the same way, and write no dist', async () => {
-    const app = linkedFixture(fixture, 'sigil-runtime-range-build-');
+    const app = bounded(linkedFixture(fixture, 'sigil-runtime-range-build-'));
     const ran = await run(toolchainWith('^99.0.0'), app, ['build']);
 
     expect(ran.code).toBe(1);
@@ -250,7 +252,7 @@ describe('sigil check, from the built toolchain', () => {
   });
 
   it('should refuse an app that has no runtime installed', async () => {
-    const app = tempDir('sigil-runtime-range-none-');
+    const app = bounded(tempDir('sigil-runtime-range-none-'));
     writeFileSync(
       join(app, 'package.json'),
       JSON.stringify({ dependencies: { '@ttylabs/sigil': '*' }, name: 'none', type: 'module' })
