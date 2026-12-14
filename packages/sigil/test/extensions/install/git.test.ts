@@ -1189,6 +1189,15 @@ describe.skipIf(process.platform === 'win32' || whichSync('git') === undefined)(
  * (`GIT_SSH_COMMAND`, and `sh` ships with Git for Windows as well), and this one runs git again to
  * say where it was started -- no `ssh` stub, which is a POSIX script, so this runs on every job,
  * the Windows ones included, where the ssh tests above are skipped.
+ *
+ * Its one case keeps vitest's 10 s and is not given `GIT_TEST_TIMEOUT` (SIG-1215). It is three
+ * `git` spawns of the installer's and the two the transport starts, half of what the cases that
+ * failed on a stalled runner made, and 1,054 Windows jobs since 2026-12-10 ran it without one
+ * failure: the slowest was 3.4 s (node 26, run 48821910342, the job where the whole file took
+ * 140 s), and the 99th percentile 1.4 s, so 10 s is about three times the worst. On the 27 jobs
+ * where the file took 40 s or more -- the stalls -- it took 1.7 s at most apart from that one, and
+ * on the jobs SIG-1167 read, where a case beside it ran for 30 s, 1.7 s at most. If it ever fails
+ * at 10 s, give it the budget.
  */
 describe.skipIf(whichSync('git') === undefined)(
   'what git itself prints of the scratch repository',

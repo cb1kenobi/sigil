@@ -1505,6 +1505,52 @@ scripts it will not run are something a caller has to be told; they arrive as
   above say `GIT_CASE` and "its `GIT_TIMEOUT`" because those were the names when they were measured, and are
   left as written.
 
+- **`repository-in.test.ts` is given `GIT_TEST_TIMEOUT`, and the case of `git.test.ts` that
+  shows what git prints of the scratch repository keeps vitest's 10 s (SIG-1215).** Two places
+  that spawn a real `git` on Windows were left at the 10 s a test is given when SIG-1167 and
+  SIG-1214 set the budget for the rest, and neither had failed. The rule applied is SIG-1167's own,
+  which is a budget of about three times the slowest measured: a case whose slowest run is clearly more
+  than a third of 10 s needs one, and a case near or under that does not. It was read from the logs of the Windows
+  `Test on ...` jobs SIG-1206 downloaded (2026-12-09 to 2026-12-14 04:31 UTC) and of every Windows
+  job since, to 2026-12-14 10:19 UTC: 2,356 distinct jobs, once the copies a re-run keeps are
+  counted once. Vitest prints a case's time only when it is 300 ms or more, so the figure is of the
+  jobs that printed one, and the others are `< 300 ms` and are counted.
+
+  | case                                                        | `git` spawns             | jobs that ran it | printed a time | median | p99   | slowest         | failed |
+  | ----------------------------------------------------------- | ------------------------ | ---------------- | -------------- | ------ | ----- | --------------- | ------ |
+  | `repository-in`, four spawns                                | 4                        | 63               | 43             | 0.35 s | 1.0 s | 1.0 s (node 26) | 0      |
+  | `repository-in`, on main whatever `init.defaultBranch` says | 8                        | 63               | 63             | 0.56 s | 1.6 s | 4.1 s (node 26) | 0      |
+  | `git.test.ts`, what git says of where it was run            | 3 and 2 by the transport | 1,054            | 537            | 0.35 s | 1.4 s | 3.4 s (node 26) | 0      |
+
+  Per node, the second `repository-in` case is 0.52 s, 0.58 s and 0.58 s at the median on 22, 24
+  and 26 (slowest 0.67 s, 0.71 s and 4.1 s), and the `git.test.ts` case 0.36 s, 0.35 s and 0.35 s
+  (slowest 1.4 s, 2.4 s and 3.4 s). The `repository-in` file was in 63 jobs on 20 runs, from
+  2026-12-14 04:10 UTC, which is when #1113 added it; the `git.test.ts` case in jobs since
+  2026-12-10 18:55 UTC, when #1020 did.
+
+  `repository-in.test.ts` is given the budget, on the whole `describe`: its slowest case is 4.1 s,
+  three times that is 12 s, and the two cases are one shape (a `repositoryIn()`, then a few
+  spawns), so a case-by-case budget would be two numbers for one decision. Its second case is eight
+  spawns where the `git.test.ts` cases that failed were nine and ten, and a spawn on a stalled
+  runner was three seconds.
+
+  The `git.test.ts` case stays at 10 s. Its slowest, 3.4 s, is 2.9 times under the 10 s, so
+  the 10 s is about three times it, and that is one run: the 99th percentile is 1.4 s. The case is three
+  installer spawns (`init`, `config`, `fetch`) and the two the transport starts (`sh`, then the
+  `git rev-parse` it runs), half of what the failing cases made. The evidence that a stall does not
+  reach it is better than the count: on the 27 jobs where `git.test.ts` took 40 s or more it ran
+  3.4 s at most (that is the slowest above, on the one job where the file took 140 s), and 1.7 s at
+  most on the rest, and on the 24 jobs of SIG-1167's own failures, where a case of the same file ran
+  for 30 s, it ran at most 1.7 s. A stall lands where the runner stops and this case is a few
+  percent of the file's time, which is why it has not been hit. That is a reading of 1,054 jobs
+  and not a guarantee, so if it ever fails at 10 s it is the first such failure, and the fix is
+  its `describe`'s `{ timeout: GIT_TEST_TIMEOUT }`, one line.
+
+  Nothing else was changed, and `repository-in.test.ts`'s three `-c` pairs (SIG-1207) were left
+  alone. The first case there is the count of spawns `repositoryIn()` makes (SIG-1205), so its
+  budget is a tolerance for the stall and not a measurement of the count. The figures are the read,
+  and not a claim about later runs.
+
 #### The installer does not add `@ttylabs/sigil` for an extension that uses an opt-in package (SIG-1116)
 
 - **An extension that depends on `@ttylabs/mcp`, `config-xml`, `config-yaml`, `pty` or
