@@ -7452,7 +7452,7 @@ about what a valid app is would be the worse half of the feature.
 
   The sweep runs where the `.partial-*` one does, at the top of `download()`, so it only runs when
   something is being downloaded into that cache -- a build that finds its runtime cached sweeps nothing,
-  and the runtime directory of a `bun-targets/<triple>` is swept only by a download into that triple.
+  and a `bun-targets/<triple>` is swept by a download into it and by any other download (SIG-1158, below).
   Best effort and per entry, like it: a directory that cannot be examined or removed is skipped, silently,
   and what a Windows lock leaves of a half-removed one is either an entry `distrust()` discards (no record) or a complete one with its marker gone, which the next sweep gives thirty more days. It is
   `rmSync()` once, not `removeScratch()`'s retries, so an entry a scanner holds costs nothing and is tried
@@ -7470,10 +7470,96 @@ about what a valid app is would be the worse half of the feature.
   window of a few milliseconds, against the tens a hash takes, needing a thirty-day-old leftover and a
   second build downloading a different version in that instant. If it lands between the record and the
   executable, SIG-1133's `ENOENT` path puts both down again; if it lands before the first `lay()`'s
-  record rename, that `lay()` throws the rename's own `ENOENT` and the build is run again. Nothing
+  record rename, that is retried the same way (SIG-1159, below). Nothing
   unverified is used either way. Two more limits, both costing a re-download and nothing else: a cache restored from CI carries its old modification times, so an entry restored at over thirty days is swept by the first download in that run; and `utimes` with an explicit time is the file's owner's to do, so in a cache shared between users a marker the other user owns cannot be touched, and that entry is swept thirty days after the last use by its owner. A
   user can clear the whole cache by hand at any time -- it is only ever a re-download -- and
   the README's "Packaging a binary" says where it is.
+
+  **A download sweeps every Bun cross target's directory, not only its own (SIG-1158).** SIG-1134's
+  sweep ran over the directory a download writes into, so a `bun-targets/<triple>` for a target the
+  app stopped building for -- never downloaded into again -- kept its last runtimes for ever, which
+  is the one case the sweep exists for. `download()` now also calls `sweepTargets()`, which runs
+  `sweep()` over every other directory in `bun-targets/`, for a download of the host's `node` or
+  `bun` as much as for one into a triple: any download, since the sweep runs where a download runs
+  and it is the only moment sigil is already touching the cache. It is the same rule and the same
+  best effort -- thirty days of disuse, an unmarked entry kept and given its clock, a stale
+  `.partial-*` removed, one entry per catch, silent -- and no setting: the ticket's alternative, to
+  document that abandoned targets are kept, leaves the cost the sweep was written to remove. What it
+  does not do: it does not sweep `node/` or `bun/` (SIG-1181 adds that, below); and it does not remove a triple
+  directory the same sweep emptied (SIG-1183 removes a dormant one, below). The cost is one
+  `readdir` of `bun-targets/` and one of each triple on a download, which already spawns `tar` and
+  hashes an archive. A build that finds its runtime cached still sweeps nothing. A link in `bun-targets/` is not followed (`lstatSync()`), since the sweep writes a marker into what it finds and removes it once stale. **What it widens:** the window SIG-1134 records above, a sweep reading an entry stale and removing it just after another build marked it, was one a download _into that triple_ could open, and is now one any download can; it is the same microseconds, costs the other build a rerun, and uses nothing unverified. Tested in
+  `runtimes-sweep.test.ts`, sabotaged by removing the call.
+
+  **A download sweeps `node/` and `bun/` both, so moving an app from one runtime to the other does
+  not strand the old one's cache (SIG-1181).** SIG-1158 reached every `bun-targets/<triple>` and
+  left the two host directories to their own downloads, so an app that switched from Node to Bun
+  (or back) never downloaded into the one it left and kept its runtimes -- 147 MB a Node, 89 MB a
+  Bun -- for ever: the case the sweep exists for, by another route. `download()` now also calls
+  `sweepHosts()`, which runs `sweep()` over whichever of `node/` and `bun/` it has not just swept.
+  The same rule, best effort and silence as the triples, no setting, and a link where either
+  directory belongs is not followed (`lstatSync()`), for the reason `sweepTargets()` gives. It is a
+  second function beside `sweepTargets()` rather than a widening of it, because the two walk
+  different things -- two fixed names and a directory of triples -- and a sibling edit to either
+  (SIG-1182, SIG-1183) then stays in its own function. It costs one more `readdir` and a few `stat`s on a download, and it widens the SIG-1158 window again
+  in the same way: a sweep reading an entry in `node/` or `bun/` stale and removing it just after
+  another build marked it could be opened only by a download into that directory, and now any
+  download can open it -- the same microseconds, costing the other build a rerun. One case is new and
+  is recorded rather than guarded: `package` resolves its bundler from `bun/` and then downloads a
+  cross target's runtime, which now sweeps `bun/`; the bundler was marked a moment before, so it is
+  fresh, unless the mark could not be written (a cache shared between users, SIG-1134) and the entry
+  is already stale, when the build removes the bundler it is about to use and fails once -- a rerun
+  fetches it again. A build that finds its runtime cached still
+  sweeps nothing. Tested in `runtimes-sweep-hosts.test.ts` both ways, sabotaged by removing the
+  call and, for the link, by `statSync()`; the SIG-1134 test "should sweep only the runtime it is
+  downloading into" asserted the opposite and was removed from `runtimes-sweep.test.ts`.
+
+  **The sweep follows no link below the directory it sweeps, and neither does a mark (SIG-1182).** SIG-1158 used `lstatSync()` for what is directly
+  under `bun-targets/`; `sweepUnused()` now does for a version directory and for the marker in it, which
+  were read with `statSync()`. A version directory that is a link, or a marker that is not a regular file,
+  is skipped: not marked, not removed, not read -- so an entry whose marker is a directory or a link is kept for ever, which a marker that is not a file has no business being. `markUsed()` follows no link either: it `lstat`s the marker before `utimes`, and creates a missing one with `wx`, which fails on a dangling link instead of making its target, because the use path (`resolve()`, `bunTargetRuntime()`, and a download filling an entry) would otherwise do what the sweep no longer does. The directory a sweep is _given_ is still followed: a download writes into it anyway. Measured before the change, on macOS: `utimes` followed a link and
+  put a `.sigil-used` into the directory it pointed at, and a marker that was a dangling link had
+  `markUsed()` create its target through `writeFileSync()`; the thirty-day removal was _not_ a hole,
+  since `rmSync()` removes a link and never what it points at (Windows unmeasured), so the ticket's "target removed" is the
+  one half that did not reproduce -- the link itself was removed, which a skipped link no longer is. A
+  stale `.partial-*` is read with `lstatSync()` too: a link is aged by its own time rather than its target's, and removed as a link, never through it. Tested in `runtimes-sweep-links.test.ts` with a
+  junction, so Windows makes one without privilege; the dangling file link is skipped on Windows,
+  where a file symlink needs one. Sabotaged by putting `statSync()` back.
+
+  **An empty `bun-targets/<triple>` directory is removed once it has been dormant, and a build whose
+  directory vanishes makes it again (SIG-1183).** SIG-1158 left the directory of a target the sweep
+  had emptied, because removing it could land between another build's `mkdirSync()` of it and the
+  scratch directory that build makes inside, failing that build with an `ENOENT` for a directory it
+  had just made. Three rules make the removal safe, and none needs a lock. **One:** `sweepTargets()`
+  removes a triple with `rmdirSync()`, never `rmSync()`, so a directory that holds anything -- an
+  entry another build made a moment ago, a file nobody here wrote -- is refused by the file system
+  rather than judged by a listing that may be stale; and only after `sweep()` has been run over it.
+  **Two:** only a triple that is empty and whose own modification time is more than thirty days old
+  is removed. A directory's modification time moves when an entry is made or removed in it, so the
+  sweep that empties a triple starts its thirty days instead of ending them, and a target somebody
+  built for last week is not a candidate: the only build that can be about to make a triple is one
+  reviving a target nobody has built for a month. The cost is that an abandoned target's directory
+  outlives its last entry by thirty days, and a cache restored from CI with old modification times
+  loses its empty directories at the first download. **Three:** `scratch()` makes the cache
+  directory as late as it can be, after the sweeps (it was before them), and when the make inside it
+  finds the directory gone it makes it again and retries once; a second loss -- a third build that
+  read the old directory's age before the first removal -- is a `CLIError` that
+  says another build removed its cache directory twice, and an error that is not an `ENOENT` is the
+  caller's as it was. It is not SIG-1159's `place()`, which retries the two `lay()`s that put a
+  record and an executable into an entry: this retries the creation of an empty directory, so
+  nothing in it needs the entry's record put down again, and the two do not share a helper -- they
+  guard different steps, and the only line they share is "once". Nothing unverified is used either
+  way. **Not verified:** Windows. A directory removed while another process holds it open can linger
+  as delete-pending, in which case creating inside it fails with `EPERM` rather than `ENOENT` and is
+  not retried; the dormancy rule is what keeps that to a target revived after a month at the very
+  moment another build lists the same empty directory, and CI's three Windows jobs only prove the
+  ordinary path. Nor does the second rule hold on a file system that does not move a directory's
+  modification time when an entry is made or removed (FAT, some network mounts): there the sweep that
+  empties a triple removes it in the same pass, which is still safe, because of the first and third
+  rules, and only costs the build the retry. `node/` and `bun/` are never removed: they are not triples and each is the cache
+  of a runtime this machine uses. Tested in `runtimes-triples.test.ts` -- the race is made through
+  the `node:fs` seam at the moment the scratch directory is made -- and sabotaged four ways: the
+  retry removed, `rmSync()` for `rmdirSync()`, the age check removed, and the call removed.
 
   **A removal of the directory that fails never replaces the download's own error, and never
   fails a runtime that was verified and cached (SIG-1125).** The `finally` goes through
@@ -7648,6 +7734,96 @@ about what a valid app is would be the worse half of the feature.
   archives a run), which is what `'replaced'` costs. So the remainders are real and were not seen
   unforced in 240 runs: a natural-timing test would pass or fail on the runner's load, which is the
   reason the committed tests choose the schedule.
+
+  **The first record is retried like the executable (SIG-1159).** SIG-1133 put the recovery around the
+  executable's rename and left the `lay()` before it outside, so a removal of the entry between that
+  `lay()`'s `mkdir` and its record rename -- a sweep of a thirty-day-old leftover, or another build that
+  took the leftover for a tampered one -- failed the build with the rename's own `ENOENT`, which names a
+  path and nothing a user can act on. Both are now one step, `place()` in `download()`: `lay()` and then
+  the executable's rename, and **if either answers `ENOENT` while `found` is still there, the whole step
+  is run once more**. One helper rather than a second copy of the recovery, and once rather than in a
+  loop: the second removal is the `Could not cache ... removed its cache entry twice` error the
+  executable's already ended in, whichever of the two met it, and a scratch directory that is itself
+  gone (so `found` is too) is still not retried and still ends with its own `ENOENT`. What the change
+  moves beyond that: the first `lay()` is now inside the `try` whose `catch` uses a verified executable
+  another build left there, so a **non-`ENOENT`** failure of the first record rename (a Windows lock that
+  outlived `renameWithRetrySync()`'s second) also looks at the entry before it fails, and answers with the
+  verified runtime if there is one -- which is the answer that catch already gave the executable's rename
+  for the same cause, and an entry that does not verify is removed and fails with the rename's own error
+  as before. **The limit:** the message says another build removed the entry because that is what two
+  `ENOENT`s in a row almost always are, and it is inferred, not observed: a cache entry that is a dangling
+  symlink makes `mkdir` answer `ENOENT` every time (reproduced by the review), and it is reported the same
+  way, with "run it again" which will not help. Nothing unverified is used and nothing is cached either way,
+  and it was left as it was because telling the two apart would mean a check that is itself racy against a third
+  build recreating the entry (SIG-1184, below, makes the check and accepts that). `runtimes-first-lay.test.ts` removes the entry at the record's first rename (once: the
+  build ends verified, with no scratch directory left; every time: the clear error), through the
+  `node:fs` seam and a cache of the file's own; with the retry taken back out, all three fail on the
+  rename's `ENOENT`.
+
+  **A link at the entry path is not a removal twice (SIG-1184).** SIG-1159's limit above was that two
+  `ENOENT`s were reported as another build's doing though a dangling symlink at the entry path makes
+  `mkdir` answer `ENOENT` every time. After the second `ENOENT`, `download()` now `lstat`s the entry's
+  directory, never following a link: a **link** there ends in
+  `<path> is a link to <target>, and the cache entry has to be a directory there`, with `rm` (or `rmdir`
+  and `del` on Windows) to clear it and the old message's bare "Run it again." gone, and **anything else**,
+  nothing or a directory,
+  which is what a removal leaves and what a third build recreating the entry leaves, keeps the
+  `removed its cache entry twice` message as before. The path and the link's target are echoed through
+  `escapeControls()`, since a link's target is whatever its maker wrote. A file at the path is not asked about: it makes `mkdir` answer `EEXIST`, which fails the build at once
+  with that error, and neither it nor a link to a file reaches a second `ENOENT` (measured by the review;
+  a link to itself is `ELOOP`). **The limit that stays:** the
+  `lstat` is a second look and is itself racy against a third build -- a build that recreates the entry
+  between the `ENOENT` and the look is read as a double removal, and one that replaced a link in that
+  window is read as nothing -- which is accepted because the answer is only which message is written:
+  nothing unverified is used and nothing is cached either way, and the link is never removed or
+  followed by the build. Only the entry's directory is looked at; a dangling link at the record or the
+  executable path inside an entry is replaced by the rename onto it and never reached this error.
+  `runtimes-broken-link.test.ts` makes the link (a junction, which needs no privilege on Windows), and
+  with the `lstat` taken out the first two of its three tests fail; with the target left unescaped the
+  second does.
+
+  **An entry another build replaced is looked at once more, and used if it passes (SIG-1157).** The
+  sentences above that say a `'replaced'` build "downloads, which costs one archive" are the state
+  before this. `'replaced'` says the entry that was judged is gone, not that what is there is bad:
+  another build put it there, and it is very likely a runtime that build has just verified. So
+  `resolve()` and `bunTargetRuntime()` ask `distrustOnce()`, which is `distrust()` and, after a
+  `'replaced'`, `distrust()` again -- the same record, the same hash, and the same removal if that one
+  fails -- and the entry is used if the second look passes, with no request and no "Fetching it
+  again" line. **Once and never a loop**: a second `'replaced'` is another build at work again, and
+  the build downloads as it did before. An entry that fails its record the second time is removed by that second look and
+  fetched, with the **first** answer as what the note says -- `'replaced'`, "was changed by another
+  build while it was being checked", which is true -- except when that removal is refused (SIG-1187, below) -- because the second look is only the reason a
+  download did not start, and has nothing to say when one did. The one place it is not applied is the
+  rename `catch` in `download()` (Windows, a rename over a running executable), which asks `distrust()`
+  directly and fails with the rename's own error on a `'replaced'`: it is inside what SIG-1159 is
+  changing, and it never downloaded, so it is not the case the ticket named; recorded as a follow-up. The second look is a check that judges and removes, run when another build is known to be
+  writing, so it can be the SIG-1133 step-2 remover itself: with a leftover executable under a record
+  another build has just laid, a second look that observes before that build's executable rename
+  removes its record, and that build recovers through its `ENOENT` path. In almost every timing the
+  rename lands inside the second hash and the answer is `'replaced'` again. Nothing unverified is
+  handed out either way; it is one more entrant to a window recorded above, not a new one.
+  Pinned in `runtimes-reuse.test.ts` (one download, not two, for a Node runtime and a Bun cross
+  target; the bad replacement downloads; a replacement that lands again is looked at twice and not
+  three times;) and, between two real processes, by form 1 above:
+  `archives - before` is **1** where it was 2, and `runtimes-two-process.test.ts` says so. Disabling
+  the second look fails six tests: three of `runtimes-reuse.test.ts`, form 1, and the two
+  `runtimes-integrity.test.ts` ones that asserted the download.
+
+  **A second look whose removal is refused says so (SIG-1187).** The paragraph above says the note
+  after a second look is always the first answer, `'replaced'`. That holds except for one case: the
+  second look is a `distrust()` and removes an entry that fails its record, and when that removal
+  is refused (`left: true`, SIG-1129 -- Windows' `EBUSY` over a directory a scanner holds) the entry
+  is on disk, unused, and "was changed by another build ... so it was not used" would leave the
+  refusal unmentioned. So `distrustOnce()` returns the **second** look's answer when its `left` is
+  `true`, and the note is SIG-1129's: "could not be removed, so it was not used", with the second
+  look's `why`. A second look that removed the entry, or found it replaced again, still says the
+  first answer, which is the true one. `left` is `existsSync(entry)` after the removal, as it always was, so
+  if another build recreates the entry between the two the note can say "could not be removed" of
+  an entry that was removed; that is the wording of a note and nothing else, a window recorded
+  rather than closed. Nothing unverified was ever used on the strength of either
+  note, because every use checks again and the download lays the verified record and executable
+  over what was left. Pinned in `runtimes-second-look.test.ts`; returning the first answer
+  instead fails its one test of the refusal.
 
   **A rename over a running executable** is refused on Windows. The other build put
   the same verified bytes there, so `download()` uses what is there if
