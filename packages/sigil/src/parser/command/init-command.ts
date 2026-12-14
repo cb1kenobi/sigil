@@ -2,6 +2,7 @@ import debug from '../../debug/index.js';
 import { MOUNT_CHAIN, MOUNTED, mountChains, mountExtension } from '../../extensions/extension.js';
 import { normalizeDeclaration } from '../../extensions/manifest.js';
 import {
+  type AnyCommand,
   Command,
   Internal,
   InternalCommand,
@@ -74,7 +75,7 @@ const BUILT_IN_NAMES: ReadonlySet<string> = new Set(['completion', 'help', 'sche
  */
 // const optionFormatRE = /^(?:-(\w)(?:[ ,|]+)?)?(?:--(no-)?([^\s=]+))?(?:[\s=]+(.+))?$/;
 
-type CommandsLike = Command | InternalCommand | Schema;
+type CommandsLike = AnyCommand | InternalCommand | Schema;
 
 /**
  * Builds an internal command from a declaration.
