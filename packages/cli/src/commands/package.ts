@@ -38,6 +38,7 @@ import {
   bundleApp,
   bunTargetRuntime,
   bunVersion,
+  holding,
   readSchemaUpdateCheck,
   updateCheckVerdict,
   compileWithBun,
@@ -65,6 +66,7 @@ import {
   local,
   parseSpec,
   resolve,
+  type Lease,
   type Spec,
   fetchNote,
 } from '../build/index.ts';
@@ -379,7 +381,7 @@ const pkg: AnyCommand = command({
         throw quoting(error);
       }
 
-      const compiled = compileAll(runtime, {
+      const compiled = await compileAll(runtime, {
         embeds,
         entry: result.bin,
         exec,
@@ -643,7 +645,7 @@ async function askRuntime(target: Target): Promise<Spec> {
  * @param target - What is being built, for naming Bun's cached runtimes.
  * @returns The executable to compile with.
  */
-async function resolveExec(spec: Spec, target: Target): Promise<string> {
+async function resolveExec(spec: Spec, target: Target): Promise<Lease> {
   if (spec.version !== undefined) {
     return fetchIfAbsent(spec.runtime, spec.version, target);
   }
@@ -661,7 +663,10 @@ async function resolveExec(spec: Spec, target: Target): Promise<string> {
   // something found on `PATH`; the type permits its absence because a version
   // the registry offered is a `Found` too.
   if (here?.path && (spec.runtime === 'bun' || canBuildSea(here.version))) {
-    return here.path;
+    const path = here.path;
+
+    // not sigil's to fetch again: it is the one this machine has, and `holding()` never calls this
+    return { again: async () => path, name: `${spec.runtime} ${here.version}`, path };
   }
 
   // nothing usable here, so pick the newest the registry offers. This is the
@@ -688,16 +693,19 @@ async function resolveExec(spec: Spec, target: Target): Promise<string> {
  * @param runtime - Which runtime.
  * @param version - The version to use.
  * @param target - What is being built.
- * @returns The executable.
+ * @returns The executable, with what resolves it again if another build removes it (SIG-1156).
  */
-async function fetchIfAbsent(runtime: Runtime, version: string, target: Target): Promise<string> {
-  return resolve(runtime, version, target, (which, discarded, left) => {
-    // said rather than left silent: fetching a runtime is tens of megabytes and
-    // several seconds, and a build that appears to hang is worse than a slow one.
-    // A copy that was not used says so, and whether it could be removed, because "not on this machine" is
-    // untrue of it and the next question is where it went
-    writeNote([fetchNote(runtime, which, discarded, undefined, left)], process.stderr);
-  });
+async function fetchIfAbsent(runtime: Runtime, version: string, target: Target): Promise<Lease> {
+  const again = (): Promise<string> =>
+    resolve(runtime, version, target, (which, discarded, left) => {
+      // said rather than left silent: fetching a runtime is tens of megabytes and
+      // several seconds, and a build that appears to hang is worse than a slow one.
+      // A copy that was not used says so, and whether it could be removed, because "not on this machine" is
+      // untrue of it and the next question is where it went
+      writeNote([fetchNote(runtime, which, discarded, undefined, left)], process.stderr);
+    });
+
+  return { again, name: `${runtime} ${version}`, path: await again() };
 }
 
 /**
@@ -795,15 +803,15 @@ function assertSignable(identity: string | undefined, targets: readonly Target[]
  * @param runtime - Which runtime is being embedded.
  * @param exec - The `bun` that does the bundling.
  * @param targets - What is being built.
- * @returns The runtime to embed, by target label.
+ * @returns The runtime to embed, by target label, each with what resolves it again (SIG-1156).
  * @throws If one could not be fetched or did not match what npm publishes.
  */
 async function resolveEmbeds(
   runtime: Runtime,
-  exec: string,
+  exec: Lease,
   targets: readonly Target[]
-): Promise<Map<string, string>> {
-  const embeds = new Map<string, string>();
+): Promise<Map<string, Lease>> {
+  const embeds = new Map<string, Lease>();
   const cross = runtime === 'bun' ? targets.filter((target) => !isHostTarget(target)) : [];
 
   if (cross.length === 0) {
@@ -811,15 +819,20 @@ async function resolveEmbeds(
   }
 
   // once for the run: it is the bundler's, and it is the same for every target
-  const version = bunVersion(exec);
+  // read through `holding()`: it runs the executable, and another build may have removed it
+  const version = await holding([exec], () => bunVersion(exec.path));
 
   for (const target of cross) {
-    embeds.set(
-      label(target),
-      await bunTargetRuntime(version, target, (which, discarded, left) => {
+    const again = (): Promise<string> =>
+      bunTargetRuntime(version, target, (which, discarded, left) => {
         writeNote([fetchNote('bun', which, discarded, target, left)], process.stderr);
-      })
-    );
+      });
+
+    embeds.set(label(target), {
+      again,
+      name: `bun ${version} for ${label(target)}`,
+      path: await again(),
+    });
   }
 
   return embeds;
@@ -844,18 +857,18 @@ async function resolveEmbeds(
  * @param options - The bundle, the targets, and where they go.
  * @returns What was produced, in the order the targets were named.
  */
-function compileAll(
+async function compileAll(
   runtime: Runtime,
   options: {
-    readonly embeds: ReadonlyMap<string, string>;
+    readonly embeds: ReadonlyMap<string, Lease>;
     readonly entry: string;
-    readonly exec: string;
+    readonly exec: Lease;
     readonly identity: string | undefined;
     readonly name: string;
     readonly out: string;
     readonly targets: readonly Target[];
   }
-): Built[] {
+): Promise<Built[]> {
   const { embeds, entry, exec, identity, name, out, targets } = options;
   const compiled: Built[] = [];
 
@@ -865,18 +878,22 @@ function compileAll(
     try {
       const one = runtime === 'bun' ? compileWithBun : compileWithNode;
 
-      compiled.push({
-        ...one({
-          embed: embeds.get(label(target)),
+      const embed = embeds.get(label(target));
+
+      // the runtimes were resolved before the bundle, and the compile is where they are used: a
+      // cache entry another build removed in between is fetched again, once (SIG-1156)
+      const result = await holding(embed ? [exec, embed] : [exec], () =>
+        one({
+          embed: embed?.path,
           entry,
-          exec,
+          exec: exec.path,
           out: join(out, file),
           sign: identity,
           target,
-        }),
-        file,
-        target,
-      });
+        })
+      );
+
+      compiled.push({ ...result, file, target });
     } catch (e) {
       // the failing target's own file first, then the ones before it. Only the
       // *sign* failure cleans up after itself inside `signed()`; a compiler
