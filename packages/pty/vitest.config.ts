@@ -14,6 +14,7 @@ const config: ViteUserConfig = defineConfig({
     // child, and an app holds one on its main thread, which is what this measures
     pool: 'forks',
     reporters: ['verbose'],
+    setupFiles: ['../sigil/test/timeout-report.ts'],
     silent: false,
     testTimeout: 15000,
     watch: false,
