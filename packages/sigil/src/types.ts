@@ -328,12 +328,31 @@ export type AnyCommand = Command<any, any>;
 export interface Command<
   O extends OptionDeclarations = OptionDeclarations,
   A extends readonly (string | Argument)[] = readonly (string | Argument)[],
+> extends CommandDeclaration<
+  O,
+  A,
+  // `any` for the reason `options` below is not: an unannotated `transform` in an argument of
+  // a bare command under `Schema.commands` (SIG-1136). And the wide list beside `A`, so an
+  // entry with an unannotated `transform` has a contextual type before `A` has a candidate:
+  // the default `[]` has no element 0, and the entry was refused as `undefined` (SIG-1151)
+  0 extends 1 & A ? readonly (string | Argument)[] : A | readonly (string | Argument)[]
+> {}
+
+/**
+ * Everything a `Command` declares, with the type of `args` handed in rather than computed
+ * from `A`. It exists for `command()`, whose parameter is this with `A | readonly (string |
+ * Argument)[]` for `Args`: TypeScript 5.0 does not read a `const` type parameter through the
+ * conditional `Command` computes it with, so it inferred `string[]` where 5.1 and later infer
+ * the tuple (SIG-1155). Not for an app to name; `Command` is the type.
+ */
+export interface CommandDeclaration<
+  O extends OptionDeclarations = OptionDeclarations,
+  A extends readonly (string | Argument)[] = readonly (string | Argument)[],
+  Args = readonly (string | Argument)[],
 > {
   [key: string]: unknown; // custom data
   alias?: string | string[];
-  // `any` for the reason `options` below is not: an unannotated `transform` in an argument of
-  // a bare command under `Schema.commands` (SIG-1136)
-  args?: 0 extends 1 & A ? readonly (string | Argument)[] : A;
+  args?: Args;
   /**
    * This command's subcommands, in every shape `Schema.commands` takes -- a
    * path, a list, or a map -- because a command's subcommands are declared the
