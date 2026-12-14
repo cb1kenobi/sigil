@@ -2356,21 +2356,23 @@ asserted by reading the record and the mount's directory back.
       reached: `started` (the locker's pid, its first act), `spawned` (each PowerShell's pid),
       `began` (a PowerShell's pid, from the script's **first statement**, written with .NET rather
       than a cmdlet so that it is not a module load that is waited for) and `said` (`locked`, or
-      why not). A wait that ends prints them -- `the lock was not taken: nothing was said (steps:
-      started 4120; spawned 4188, 5012; began never; said never; the last one reached: spawned)` --
+      why not), and `ended` (a PowerShell the locker ended, once it was seen to be gone). A wait that ends prints them -- `the lock was not taken: nothing was said (steps:
+      started 4120; spawned 4188, 5012; began never; said never; ended 4188; the last one reached: spawned)` --
       from the wrapper's message and from the premise test's assertion, so the next hang names its
       step. **The retry:** a PowerShell that has said nothing for `PS_WAIT` (15 s: eight times the
       slowest of the twelve measured starts, 1.8 s) is ended by its pid (`taskkill /T /F /PID`),
-      waited for, and started once more -- one retry, not a loop, `ATTEMPTS` in `locker.ts` -- with
-      each pid in `HOLD_PIDS` the moment it is started, so that `releaseHolders()` still ends it if the
-      end failed. After the second the locker writes `failed: PowerShell said nothing for 15000 ms,
-      2 times`. The waits above it are `LOCK_WAIT`, three times `PS_WAIT` (45 s, half of the test's
-      90 s): two attempts and the end between them fit in it, so the locker's own answer and the
+      waited for (up to five seconds, after which the second is started anyway), and started once more
+      -- one retry, not a loop, `ATTEMPTS` in `locker.ts`, and the `taskkill` has a timeout of its own so
+      that the locker is never the thing that hangs. A PowerShell that was **not** seen to go goes into
+      `HOLD_PIDS`, so that `releaseHolders()` still ends it; one that was is left out, since its pid
+      may be somebody else's by the time that runs. After the second the locker writes `failed: PowerShell said nothing for 15000 ms,
+      2 times`. The waits above it are `lockWait()` of it, two attempts and 15 s over (45 s for `PS_WAIT`,
+      half of the test's 90 s): two attempts and the ends between them fit in it, so the locker's own answer and the
       step report arrive before vitest's bare timeout does. **The retry is proved on every Windows
       job, not once:** "should end a PowerShell that reported nothing and take the lock with a
       second" sets `HOLD_STALL=1`, which makes the first PowerShell sleep before its script's first
       line (a hung one, as far as anything outside can tell), with a `wait` of 8 s, and asserts two
-      were spawned, only the second `began`, the first is gone and the write is refused. The
+      were spawned, only the second `began`, the locker saw the first go and the write is refused. The
       locker's logic was also run on macOS against a stand-in that stalls, to see it end the first and
       give up after the second. **The cause is not known** and nothing here claims one: the first
       time a CI log carries `spawned` with no `began` it is PowerShell not reaching its script, and

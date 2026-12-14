@@ -5,7 +5,7 @@ import { HOLD, releaseHolders } from '../../executable.js';
 import { tgz } from '../../tar.js';
 import { tempDir } from '../../temp.js';
 import { sigilPkg, stubManager } from './helpers.js';
-import { LOCK_WAIT, lockEnv, lockedBy, pidsOf, PS_WAIT, stepsOf } from './locker.js';
+import { LOCK_WAIT, lockEnv, lockedBy, lockWait, pidsOf, PS_WAIT, stepsOf } from './locker.js';
 import { spawn } from 'node:child_process';
 import {
   appendFileSync,
@@ -186,7 +186,7 @@ async function told(path: string, within = 60_000): Promise<string> {
   return '';
 }
 
-/** How long the test of the locker lets a PowerShell say nothing: four times the slowest start measured. */
+/** How long the test of the locker lets a PowerShell say nothing: more than four times the slowest start measured (1.8 s). */
 const STALL_WAIT = 8000;
 
 /**
@@ -211,7 +211,7 @@ async function lockedByLocker(
   child.unref();
   appendFileSync(pids, `${child.pid}\n`);
 
-  const locked = await told(join(box, 'locked'), 3 * (options.wait ?? PS_WAIT));
+  const locked = await told(join(box, 'locked'), lockWait(options.wait ?? PS_WAIT));
 
   console.info(
     `the lock: ${locked || 'nothing'}; ${stepsOf(box)}; PowerShell said: ${lockedBy(box).replace(/\n/gu, ' | ')}`
@@ -288,10 +288,10 @@ describe.runIf(WINDOWS)('what Windows answers to a removal and a write it refuse
     const spawned = pidsOf(box, 'spawned');
 
     expect(locked, `the lock was not taken: ${stepsOf(box)}`).toBe('locked');
-    // two were started, only the second ran a line of its script, and the first is gone
+    // two were started, only the second ran a line of its script, and the locker saw the first go
     expect(spawned).toHaveLength(2);
     expect(pidsOf(box, 'began')).toEqual([spawned[1]]);
-    expect(() => process.kill(spawned[0] as number, 0)).toThrow();
+    expect(pidsOf(box, 'ended')).toEqual([spawned[0]]);
     // and the lock is the second's
     expect(refusedWrite(file)).toEqual({ code: 'EBUSY', syscall: 'open' });
   }, 90_000);
