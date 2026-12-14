@@ -1,0 +1,86 @@
+/**
+ * A vitest reporter that writes every test's duration to one JSON file, for
+ * `scripts/test-durations.mjs` to read. It is a second reporter beside the
+ * default one and prints nothing.
+ *
+ * It is on only when `SIGIL_TEST_DURATIONS` names a file, which is what the
+ * `Test` workflow sets and what a person can set to see the numbers of a local
+ * run: the root `vitest.config.ts` adds it to `reporters` then and not
+ * otherwise, so a run without the variable is exactly the run it was.
+ *
+ * The file is one JSON document: `{ format, node, platform, vitest, reason,
+ * modules }`, where each module is `{ project, file, ms, tests }` and each test
+ * is `[name, state, ms, retries]`. `state` is `p`, `f`, `s` (skipped) or `t`
+ * (a todo), `ms` is the test's own duration to 0.01 ms, and `retries` is the
+ * number of retries it took. A file holds the project and the path once and
+ * not once per test, and the names are a describe path joined by ` > `, so it is the
+ * names that take the room. See "Every test's duration is kept in CI" in
+ * packages/sigil/src/testing/AGENTS.md.
+ *
+ * A failure to write is a line on stderr and never a failed run: a reporter
+ * that fails the suite over its own file would make the thing that measures the
+ * run the thing that breaks it.
+ */
+
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+
+const STATES = { passed: 'p', failed: 'f', skipped: 's', pending: 's' };
+
+export default class TestDurationsReporter {
+  vitest = '';
+
+  /** @param {import('vitest/node').Vitest} vitest */
+  onInit(vitest) {
+    this.vitest = vitest.version;
+  }
+
+  /**
+   * @param {ReadonlyArray<import('vitest/node').TestModule>} testModules
+   * @param {ReadonlyArray<unknown>} _unhandledErrors
+   * @param {string} reason
+   */
+  onTestRunEnd(testModules, _unhandledErrors, reason) {
+    const file = process.env.SIGIL_TEST_DURATIONS;
+    if (!file) {
+      return;
+    }
+    try {
+      const modules = [];
+      for (const module of testModules) {
+        const tests = [];
+        for (const test of module.children.allTests()) {
+          const diagnostic = test.diagnostic();
+          tests.push([
+            test.fullName,
+            STATES[test.result().state] ?? '?',
+            Math.round((diagnostic?.duration ?? 0) * 100) / 100,
+            diagnostic?.retryCount ?? 0,
+          ]);
+        }
+        modules.push({
+          project: module.project.name,
+          file: module.relativeModuleId,
+          ms: Math.round(module.diagnostic().duration),
+          tests,
+        });
+      }
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(
+        file,
+        JSON.stringify({
+          format: 1,
+          node: process.versions.node,
+          platform: process.platform,
+          vitest: this.vitest,
+          reason,
+          modules,
+        })
+      );
+    } catch (error) {
+      process.stderr.write(
+        `[test durations] could not write ${file}: ${error?.message ?? error}\n`
+      );
+    }
+  }
+}
