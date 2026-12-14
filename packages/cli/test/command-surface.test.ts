@@ -1,3 +1,4 @@
+import { BASH_BOUND, BASH_TEST, bashError, spawnBashSync } from '../../sigil/test/bash.ts';
 import { displayPath } from '../src/build/diagnostic.ts';
 import { readRoutes } from '@ttylabs/sigil/internal/routes';
 import { spawnSync } from 'node:child_process';
@@ -139,7 +140,12 @@ function commandLine(stderr: string): string {
  *
  * A shell that is not installed answers nothing rather than failing, because
  * `zsh` is not on a Windows runner. Each caller says what it does about that,
- * and every claim that needs no shell is asserted outside this.
+ * and every claim that needs no shell is asserted outside this. One that was
+ * there and failed throws, with its stderr -- a non-zero exit, or a spawn error
+ * that is not `ENOENT`, such as the `ETIMEDOUT` of a bash that ran out of
+ * `BASH_BOUND`: a Git Bash that crashed at startup
+ * is started again first (SIG-1212), and one that crashed on every attempt
+ * says so, where an empty list would have failed as "no `--out`".
  *
  * @param line - The command, from `commandLine()`.
  * @param shell - Which shell to parse it with.
@@ -148,9 +154,20 @@ function commandLine(stderr: string): string {
  */
 function passed(line: string, shell = 'bash'): string[] | undefined {
   const script = `sigil() { printf '%s\\n' "$@"; }\n${line}`;
-  const out = spawnSync(shell, ['-c', script], { encoding: 'utf-8' });
+  const args = ['-c', script];
+  const out = spawnBashSync(shell, args, { timeout: BASH_BOUND });
 
-  return out.error === undefined ? out.stdout.split('\n').slice(0, -1) : undefined;
+  // only a shell that is not there is "not installed": one that ran out of its bound, or could
+  // not be started for another reason, is a failure, and it says so with what it printed
+  if ((out.error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') {
+    return undefined;
+  }
+
+  if (out.error !== undefined || out.status !== 0) {
+    throw bashError(shell, args, out);
+  }
+
+  return out.stdout.split('\n').slice(0, -1);
 }
 
 /**
@@ -288,7 +305,9 @@ describe('the committed command surface', () => {
   });
 });
 
-describe('a reference with nowhere to go', () => {
+// `BASH_TEST` rather than the 10 s of the config: a Git Bash that crashed at startup is 15 s, and
+// the case that started it again would fail as a timeout with none of the stderr (SIG-1212)
+describe('a reference with nowhere to go', { timeout: BASH_TEST }, () => {
   it('should refuse a --check that has nothing to compare', () => {
     // with no destination a plain run prints one document to stdout, and
     // `--check` has nothing to compare it against -- so it says what to set

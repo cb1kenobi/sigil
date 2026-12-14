@@ -1,3 +1,4 @@
+import { spawnBashSync } from '../../sigil/test/bash.ts';
 import { readSigilConfig } from '../src/config.js';
 import { run, schema, version } from '../src/index.js';
 import { packList } from './pack-list.ts';
@@ -759,7 +760,7 @@ describe('@ttylabs/cli', () => {
       }
 
       function backstop() {
-        return spawnSync('bash', ['-e', '-c', script], { cwd: repo, encoding: 'utf-8' });
+        return spawnBashSync('bash', ['-e', '-c', script], { cwd: repo });
       }
 
       beforeEach(() => {

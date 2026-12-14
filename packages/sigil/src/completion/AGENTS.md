@@ -2529,7 +2529,7 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   after which the hook timed out at 10 s as well. (3) `bash.exe: *** fatal error - add_item ("\??\C:\Program
   Files\Git", "/", ...) failed, errno 1` from Git Bash itself, after about 15 s a case, for
   six cases in one job and for seven in a cancelled one: a shell that did not start, which no
-  number here makes pass, and which is a follow-up and not this entry's.
+  number here makes pass, and which SIG-1212 is for (the entry after this one).
 
   So `BASH_CASE` is 60 s, a describe-level `timeout` that is also the bound `tab()` gives its
   spawn: 23.2 s tripled is 70 s, and a limit above what `tab()` waits would never be the one
@@ -2537,12 +2537,83 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   own error (the one runner slow throughout read 99.7 s for it, so the bound is not exact there).
   Two cases call `tab()` twice, so they can wait longer than the 60 s; their slowest was 4.3 s
   and 2.1 s. The 15.1 s rows above are mostly kind (3), the shell that did not start. A case's own `timeout` argument wins over it, which is why the four that have one
-  on Windows are unchanged, and a describe's does not reach a hook (SIG-1167):
+  on Windows were unchanged -- SIG-1212 took those four's 40 s off, for the reason in the next entry -- and a describe's does not reach a hook (SIG-1167):
   `afterEach` stays at 10 s, having timed out once, after (2). The zsh block does not run on Windows (zsh is not on the
   runner; 150 cases skipped in the logs) and has no figure. Sabotaged by taking the option
   out and adding a case that waits 12 s: it fails with `Test timed out in 10000ms` at 12.1 s
   and passes with it. The test lives in `@ttylabs/cli` because it needs the built package
   (see above), and is recorded here because its subject is these scripts, not the toolchain.
+
+- **A Git Bash that crashed at startup is started again, by one helper that every test starting a
+  bash goes through, and it is bounded (SIG-1212).** On Windows CI a Git Bash sometimes dies before it
+  reads its script: `bash.exe: *** fatal error - add_item ("\??\C:\Program Files\Git", "/", ...)
+  failed, errno 1` on stderr, exit status 3221225477 (`0xC0000005`), nothing on stdout, and after
+  15.1 s to 15.9 s. It is Git for Windows' mount table setup and not a test or the app, which is
+  why the case that spawns it can only fail. Three Windows jobs read for this had it, and a rerun
+  of each passed: run 49090787722 (2026-12-13, node 26: six cases of `command-surface.test.ts` and
+  seven of `completion-live.test.ts`), run 49219751930 (PR #1116's first attempt, node 26: four and
+  five) and run 49249973608 (PR #1102, node 24: five and six). A fourth, cancelled, is the one the
+  SIG-1208 entry counts. In each the failures were **spawns in a row in two files at once**,
+  nine to thirteen of them, which made each file 75 s to 107 s longer than its median (the file was
+  117 s, 107 s and 139 s against 32 s), and the later cases of the same files passed.
+
+  `packages/sigil/test/bash.ts` is the helper -- `spawnBashSync()`, which answers like `spawnSync()`,
+  `execBashSync()`, which throws like `execFileSync()`, and `bashError()` -- and it starts the
+  program again **only** for a non-zero exit whose stderr holds `fatal error - add_item (`. A
+  script that fails, a bash that is not there, a timeout, an exit of zero that wrote the line and the
+  line on stdout are the test's answer at the first try, each pinned by a stand-in. It starts at most
+  `BASH_ATTEMPTS` (3) times, and a bash that crashes on every one fails with the stderr of
+  **every** attempt in the message, not only the last. `timeout` is the bound of the whole call: a
+  retry has what the attempts before it left, and none is made once it is spent, so the 60 s `tab()`
+  gives its spawn is still what the case waits. There is no pause between attempts, because a
+  crashed attempt is 15 s long. The helper lives in `packages/sigil/test/` because both packages'
+  tests use it, as `executable.ts` is, so `packages/cli/turbo.json` names it in the `build` and
+  `type-check` inputs, which the guards in `cli.test.ts` fail without (sabotaged).
+
+  **Which spawns, and which not.** Routed: `completion-live.test.ts`'s `tab()` and
+  `command-surface.test.ts`'s `passed()` (every shell it is given, which is free for zsh) --
+  the two that failed -- `completion.test.ts`'s `driveBash()` and its three `-n` and one `-c` bash
+  checks, `completion-escape.test.ts`'s two and `cli.test.ts`'s backstop script. The last two
+  only run off Windows, and are routed so that "every test that starts a bash" is one claim.
+  Left: `completion-words.test.ts` (it reads the shell's output as bytes, which the helper does not
+  give, and `findShells()` finds nothing on Windows), every zsh spawn (zsh is not on the runner), and
+  `completion-live-interrupt.test.ts` (a bun harness starts the shell, and bun is not used on
+  Windows there). `bash.test.ts` reads the tests' source and fails for a spawn of `bash`, or of a
+  `shell` that may be one, that is not the helper's, with that one file named and its reason held.
+
+  **The budget, with the retry in it.** One retry costs 16 s and the answer: 17 s at the median
+  and 39.2 s with the slowest stalled answer (23.2 s). Both retries cost 32 s and the answer: 55.2 s
+  with that stall and 40.5 s with the slowest of the cases that wait on a timer (8.5 s), both
+  inside the 60 s of `BASH_CASE` and **over the 40 s** those four cases (the source that blocks, the
+  slow app, the one that ignores `TERM`, the list of 20,000) had, so they have the describe's 60 s now
+  and not a number of their own. Three crashes end the case at about 48 s with every stderr.
+  What they assert about time (`< 30_000`, `< 15_000`) is read on the attempt that answered
+  (`answered`) and not on the call: the 16 s before it is a crash, and says nothing about a source
+  that never returns.
+
+  **A retry needs a limit it fits in, and the two other files had the config's 10 s.** A crashed start
+  is 15 s, and vitest cannot end a synchronous spawn: it fails the case once the spawn returns, as
+  `Test timed out in 10000ms` with none of the stderr. So a crash that was started again still
+  failed `command-surface.test.ts`'s "a reference with nowhere to go" and every bash case of
+  `completion.test.ts`'s "the scripts as shell programs" -- the first review of this found it, and
+  reproduced it with a `bash` first on `PATH` that crashed once after 11 s. Both describes have
+  `BASH_TEST` (90 s, in `bash.ts`) now, and their calls have `BASH_BOUND` (60 s, the helper's bound
+  for the whole call): three crashed starts are 48 s, and the 30 s left over is for the case's
+  other spawns of node (a `sigil reference` is a second or two; a stalled Windows spawn is 10 s to
+  23 s). Neither figure is measured on those files, which have no Windows times of their own: they
+  are `completion-live`'s 60 s with that headroom, and 3 x 16 s + 30 s is under 90 s. Run again
+  with the same `bash`, they pass over a crash of 11 s.
+
+  **What it does not do.** Three attempts are about 48 s, and the runs on record were nine to
+  thirteen crashes, 75 s to 107 s of extra time in a file, so a case that starts early in such a run still fails, now with
+  three stderr and not one, and the cases after it can pass: the retry is for an isolated crash. The
+  logs cannot say whether a run is a stretch of time or of spawns, so no wait or count was chosen
+  to outlast one; a longer run in a future job is what to read first. Sabotaged seven ways, each
+  failing the test written for it: retrying any non-zero exit, no retry, a full timeout for every
+  attempt, a fourth attempt, zero read as a bound, an exit of zero retried, and a bash spawned the
+  old way. Run end to end on a Mac with a `bash` first on `PATH` that crashed once for each script
+  and then was the real one: all 29 cases of the block passed, and each of the 35 scripts was
+  started twice.
 
 ### Completing inside a mounted extension: the app is asked at every level (SIG-1026)
 
