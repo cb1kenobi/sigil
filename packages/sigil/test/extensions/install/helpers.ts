@@ -101,7 +101,8 @@ export function withoutNpmConfig(): void {
 
 /**
  * What a test that runs `git` is given, and the hook that makes its repositories: one budget for
- * `git.test.ts`, `scratch-removal.test.ts` and `upgrade-options.test.ts` (SIG-1167, SIG-1214).
+ * `git.test.ts`, `scratch-removal.test.ts`, `upgrade-options.test.ts` and `repository-in.test.ts` (SIG-1167,
+ * SIG-1214, SIG-1215).
  *
  * Read from the logs of 79 Windows jobs between 2026-12-12 and 2026-12-14 (UTC). On a healthy runner
  * a `git` spawn is 25 to 150 ms, a repository 190 to 510 ms, an install 0.4 to 1 s, and

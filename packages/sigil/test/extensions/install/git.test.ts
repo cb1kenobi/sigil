@@ -1189,9 +1189,17 @@ describe.skipIf(process.platform === 'win32' || whichSync('git') === undefined)(
  * (`GIT_SSH_COMMAND`, and `sh` ships with Git for Windows as well), and this one runs git again to
  * say where it was started -- no `ssh` stub, which is a POSIX script, so this runs on every job,
  * the Windows ones included, where the ssh tests above are skipped.
+ *
+ * Its one case is given `GIT_TEST_TIMEOUT` (SIG-1215), though it has not failed. It is three `git`
+ * spawns of the installer's and the two the transport starts, and 876 Windows jobs since 2026-12-10
+ * ran it without one failure; the slowest was 3.4 s (node 26, run 48821910342), about ten times its
+ * median of 0.35 s, on the job where the whole file took 140 s. Three
+ * times that is 10.2 s, which is the rule SIG-1167 took a budget from, and that run is a stall
+ * landing on this case.
  */
 describe.skipIf(whichSync('git') === undefined)(
   'what git itself prints of the scratch repository',
+  { timeout: GIT_TEST_TIMEOUT },
   () => {
     it('should not name the scratch directory in what git says of where it was run', async () => {
       vi.stubEnv('GIT_SSH', undefined);
