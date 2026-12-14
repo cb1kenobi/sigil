@@ -1,3 +1,4 @@
+import { bashError, spawnBashSync } from '../../sigil/test/bash.ts';
 import { displayPath } from '../src/build/diagnostic.ts';
 import { readRoutes } from '@ttylabs/sigil/internal/routes';
 import { spawnSync } from 'node:child_process';
@@ -139,7 +140,10 @@ function commandLine(stderr: string): string {
  *
  * A shell that is not installed answers nothing rather than failing, because
  * `zsh` is not on a Windows runner. Each caller says what it does about that,
- * and every claim that needs no shell is asserted outside this.
+ * and every claim that needs no shell is asserted outside this. One that was
+ * there and failed throws, with its stderr: a Git Bash that crashed at startup
+ * is started again first (SIG-1212), and one that crashed on every attempt
+ * says so, where an empty list would have failed as "no `--out`".
  *
  * @param line - The command, from `commandLine()`.
  * @param shell - Which shell to parse it with.
@@ -148,9 +152,18 @@ function commandLine(stderr: string): string {
  */
 function passed(line: string, shell = 'bash'): string[] | undefined {
   const script = `sigil() { printf '%s\\n' "$@"; }\n${line}`;
-  const out = spawnSync(shell, ['-c', script], { encoding: 'utf-8' });
+  const args = ['-c', script];
+  const out = spawnBashSync(shell, args);
 
-  return out.error === undefined ? out.stdout.split('\n').slice(0, -1) : undefined;
+  if (out.error !== undefined) {
+    return undefined;
+  }
+
+  if (out.status !== 0) {
+    throw bashError(shell, args, out);
+  }
+
+  return out.stdout.split('\n').slice(0, -1);
 }
 
 /**

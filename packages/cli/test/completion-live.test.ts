@@ -1,3 +1,4 @@
+import { bashError, spawnBashSync } from '../../sigil/test/bash.ts';
 import { whichSync } from '@ttylabs/sigil/which';
 import { execFileSync } from 'node:child_process';
 import {
@@ -286,7 +287,7 @@ afterEach(() => {
 
 /**
  * What a case of the bash block is given, which is what `tab()` itself waits (SIG-1208). A `tab()`
- * starts a Git Bash on Windows and a node for each line it asks about, and `execFileSync()` holds
+ * starts a Git Bash on Windows and a node for each line it asks about, and `spawnSync()` holds
  * the thread for all of it: vitest cannot end a case early, it can only mark it failed once the
  * spawn returns. So a limit under what `tab()` waits says that the runner stalled and nothing about
  * the case, and 10 s was that.
@@ -294,8 +295,8 @@ afterEach(() => {
  * Read from the logs of the 1,734 Windows jobs that ran this file between 2026-12-09 and
  * 2026-12-14 (UTC): 569 on node 22, 578 on node 24, 587 on node 26. A case without a limit of its
  * own is at its median 0.3 to 2.3 s and at its p99 0.6 to 3.9 s (the first, 3.7 s; a long answer,
- * 3.9 s). The cases that wait on a timer, and the list of 20,000, read up to 8.5 s with 40 s of
- * their own, and the list's own bound is 15 s. A stall is a few slow spawns in a block that is
+ * 3.9 s). The cases that wait on a timer, and the list of 20,000, read up to 8.5 s (they had 40 s of
+ * their own until SIG-1212, below), and the list's own bound is 15 s. A stall is a few slow spawns in a block that is
  * otherwise at its usual, and the two blocks before it, which spawn no shell, never read over 1.3 s
  * in any of the slow jobs. 15 jobs had a case at 5 s or more (3 on node 22, 6 on node 24, 6 on
  * node 26, so it is not a node 22 matter), and five failed, three ways (a sixth was cancelled in
@@ -308,20 +309,45 @@ afterEach(() => {
  * - `bash.exe: *** fatal error - add_item ("\\??\\C:\\Program Files\\Git", "/", ...) failed`,
  *   from Git Bash itself after 15 s, for six cases in a row in one job and, by the same times,
  *   seven in a cancelled one. That is a shell that did not start, not a case that was slow,
- *   and no number here is for it.
+ *   and no number here is for it: it is started again (SIG-1212, below).
  *
  * The slowest case of the first kind is 23.2 s, so three times it is 70 s -- more than `tab()`
  * waits, and `tab()` is what ends a shell that hangs. So it is 60 s, which is that bound and is one
  * constant for both, 2.6 times the slowest: a stall that ends is a pass, and a hang fails with the
  * spawn's own error (though a runner that is slow throughout read 99.7 s for a 60 s bound). Two
- * cases call `tab()` twice and so can wait longer; they read 4.3 s and 2.1 s at the slowest. A case
- * with a limit of its own below keeps it, and the one hook is left at 10 s: the one time it timed
- * out was after `tab()`'s 60 s on the runner that was slow throughout.
+ * cases call `tab()` twice and so can wait longer; they read 4.3 s and 2.1 s at the slowest. The
+ * cases that are POSIX only keep a limit of their own, and the one hook is left at 10 s: the one
+ * time it timed out was after `tab()`'s 60 s on the runner that was slow throughout.
+ *
+ * A shell that did not start is started again (SIG-1212), by `spawnBashSync()`: twice more at the
+ * most, for that line on stderr with a non-zero exit and for nothing else, and the 60 s is the bound
+ * of the whole call, the retries in it, so what is left of it is all a retry is given. A crashed
+ * attempt is 15.1 s to 15.9 s in the logs (the 15.1 s rows above are mostly this kind), call it
+ * 16 s, and the budget is that and the answer:
+ *
+ * - one retry: 16 s and the answer -- 17 s at the median, and 39.2 s with the slowest stalled answer
+ *   (23.2 s). Under 60 s.
+ * - both retries: 32 s and the answer -- 55.2 s with that stalled answer, and 40.5 s with the
+ *   slowest of the cases that wait on a timer (8.5 s). Under 60 s, and over the 40 s those four cases
+ *   had, which is why they have the describe's 60 s now.
+ * - three crashes fail the case with every attempt's stderr, at about 48 s, which is under 60 s
+ *   too. A case that calls `tab()` twice and has both calls crash twice reads 64 s and the
+ *   answer, over its limit, and that is a run of crashes the retry was not going to ride out.
+ *
+ * The `< 30_000`, `< 20_000` and `< 15_000` below are asserted on the attempt that answered
+ * (`answered`) and not on the call, because the 16 s before it is a crash and says nothing about a
+ * source that never returns or a list that is quadratic. A run of crashes is not a figure here: the
+ * three jobs on record had 9 to 13 in a row, 75 s to 107 s of extra time in a file, which three
+ * attempts (about 48 s) do not span, and the logs cannot say whether such a run is a stretch of time
+ * or of spawns. What the retry buys is an isolated crash; a longer run still fails.
  */
 const BASH_CASE = 60_000;
 
 describe.skipIf(!bash)('in bash', { timeout: BASH_CASE }, () => {
   const MARK = '@@end@@';
+
+  /** How long the attempt that answered the last `tab()` took, which is not the crashes before it. */
+  let answered = 0;
 
   /** What `COMPREPLY` holds after a tab at the end of each word list. */
   function tab(cases: readonly (readonly string[])[], program = PROGRAM): string[][] {
@@ -341,14 +367,20 @@ describe.skipIf(!bash)('in bash', { timeout: BASH_CASE }, () => {
         ]),
       ].join('\n')
     );
-    const out = execFileSync(bash!, ['-u', file], {
-      encoding: 'utf8',
+    const args = ['-u', file];
+    const ran = spawnBashSync(bash!, args, {
       env: ENV,
       stdio: ['ignore', 'pipe', 'pipe'],
       // a script with no bound of its own would wait on a hung app for as long as it
-      // runs, which here is a failure rather than a worker that never comes back
+      // runs, which here is a failure rather than a worker that never comes back. It is the
+      // bound of the whole call, a Git Bash that did not start (SIG-1212) included
       timeout: BASH_CASE,
     });
+    if (ran.error !== undefined || ran.status !== 0) {
+      throw bashError(bash!, args, ran);
+    }
+    answered = ran.attempts.at(-1)!.ms;
+    const out = ran.stdout;
     return (
       out
         .split(`${MARK}\n`)
@@ -437,7 +469,6 @@ describe.skipIf(!bash)('in bash', { timeout: BASH_CASE }, () => {
   });
 
   it('should give up on a source that blocks the thread, which only the script can bound', () => {
-    const started = performance.now();
     expect(
       tab([
         ['liveapp', 'block', ''],
@@ -445,25 +476,23 @@ describe.skipIf(!bash)('in bash', { timeout: BASH_CASE }, () => {
       ])
     ).toEqual([[], ['x', 'y']]);
     // an upper bound: the source never returns, so only the kill ends it
-    expect(performance.now() - started).toBeLessThan(30_000);
-  }, 40_000);
+    expect(answered).toBeLessThan(30_000);
+  });
 
   it('should give up on an app that is slow to start, and carry on', () => {
     // the program is a function that does not answer, and the child it starts is the
     // thing that has to be ended with it
-    const started = performance.now();
     expect(tab([['liveapp', 'get', '']], 'liveapp() { sleep 120; }')).toEqual([[]]);
-    expect(performance.now() - started).toBeLessThan(30_000);
-  }, 40_000);
+    expect(answered).toBeLessThan(30_000);
+  });
 
   it.skipIf(process.platform === 'win32')(
     'should not wait for a descendant that holds the output past the kill (SIG-864)',
     () => {
       // the tab used to last as long as the `sleep` did, because it held the pipe
       // `$(...)` was reading: forty seconds here
-      const started = performance.now();
       expect(tab([['liveapp', 'get', '']], WRAPPED)).toEqual([[]]);
-      expect(performance.now() - started).toBeLessThan(20_000);
+      expect(answered).toBeLessThan(20_000);
     },
     60_000
   );
@@ -494,15 +523,13 @@ describe.skipIf(!bash)('in bash', { timeout: BASH_CASE }, () => {
   );
 
   it('should end an app that ignores TERM, which is why the kill is not a TERM', () => {
-    const started = performance.now();
     expect(tab([['liveapp', 'get', '']], "liveapp() { trap '' TERM; sleep 120; }")).toEqual([[]]);
-    expect(performance.now() - started).toBeLessThan(30_000);
-  }, 40_000);
+    expect(answered).toBeLessThan(30_000);
+  });
 
   it('should take a list of 20,000 in linear time', () => {
     // each value is one call to the function that quotes it, and bash 3.2 copied the
     // caller's whole argument list for every one of them: this took 40 seconds
-    const started = performance.now();
     const [offered] = tab([['liveapp', 'huge', '']]);
     expect(offered).toHaveLength(20_000);
     expect(offered!.at(-1)).toBe('value-number-19999');
@@ -511,8 +538,8 @@ describe.skipIf(!bash)('in bash', { timeout: BASH_CASE }, () => {
     // 3.2, which is where the quadratic read 40 s. So this is 6.5 times what a loaded
     // machine reads and the quadratic is 2.7 times over it; a ratio would need a second
     // spawn per sample, and a wider bound would have the quadratic nearer to it
-    expect(performance.now() - started).toBeLessThan(15_000);
-  }, 40_000);
+    expect(answered).toBeLessThan(15_000);
+  });
 
   it('should ignore what a source printed, and take only the answer', () => {
     expect(tab([['liveapp', 'noisy', '']])).toEqual([['real']]);
