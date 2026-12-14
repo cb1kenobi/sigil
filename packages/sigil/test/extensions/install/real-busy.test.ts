@@ -189,6 +189,28 @@ async function told(path: string, within = 60_000): Promise<string> {
   return '';
 }
 
+/**
+ * How long vitest gives each case below before it calls it hung (SIG-1131 gave them all 90 s, and
+ * SIG-1216 named it): twice `LOCK_WAIT`, which is the longest a case waits for a PowerShell it started.
+ * The arithmetic, with `PS_WAIT` 15 s, `ATTEMPTS` 2 and `END_WAIT` 5 s: `LOCK_WAIT` is
+ * 2 x (15 s + 5 s) + 5 s, 45 s, so this is 90 s. All six cases are this one budget and not six,
+ * because they share the reason, that every wait ends before vitest does, and differ only in how long the wait is:
+ *
+ * - the write and the three package manager cases wait `LOCK_WAIT` for the locker or the holder
+ *   (the wrapper's `waited()` and `lockedByLocker()`), 45 s;
+ * - the stall case waits `lockWait(STALL_WAIT)`, 2 x (8 s + 5 s) + 5 s, 31 s;
+ * - the removal case waits for a plain `node`, which is no PowerShell, for up to `told()`'s 60 s
+ *   (a default of its own, not derived from `LOCK_WAIT`), and then removes with node's linear
+ *   backoff of at most 1.5 s: the one wait that is not `LOCK_WAIT`, and it leaves 28 s.
+ *
+ * A wait as long as the timeout loses to it, and vitest's bare timeout would replace the step that
+ * was reached (the failure SIG-1131 was written to stop), so each wait ends before this does and
+ * names its step. Derived and not written as `90_000`, so that a change to `PS_WAIT` or `ATTEMPTS`
+ * moves it, and `git-budget.test.ts` (SIG-1214) has no literal to refuse: that guard is for the
+ * git budget, and this is a different one with the same number.
+ */
+const CASE_TIMEOUT = 2 * LOCK_WAIT;
+
 /** How long the test of the locker lets a PowerShell say nothing: more than four times the slowest start measured (1.8 s). */
 const STALL_WAIT = 8000;
 
@@ -246,87 +268,103 @@ function refusedRemoval(path: string): unknown {
 }
 
 describe.runIf(WINDOWS)('what Windows answers to a removal and a write it refuses', () => {
-  it('should refuse the removal of a directory a process is in', async () => {
-    const held = join(box, 'held-directory');
+  it(
+    'should refuse the removal of a directory a process is in',
+    async () => {
+      const held = join(box, 'held-directory');
 
-    mkdirSync(held);
-    // not through `holding()`: the premise is about the file system and nothing of ours
-    const child = spawn(process.execPath, ['-e', HOLD], {
-      cwd: held,
-      detached: true,
-      env: { ...process.env, HOLD_READY: join(box, 'held') },
-      stdio: 'ignore',
-      windowsHide: true,
-    });
+      mkdirSync(held);
+      // not through `holding()`: the premise is about the file system and nothing of ours
+      const child = spawn(process.execPath, ['-e', HOLD], {
+        cwd: held,
+        detached: true,
+        env: { ...process.env, HOLD_READY: join(box, 'held') },
+        stdio: 'ignore',
+        windowsHide: true,
+      });
 
-    child.unref();
-    appendFileSync(pids, `${child.pid}\n`);
-    expect(await told(join(box, 'held'))).toBe('1');
+      child.unref();
+      appendFileSync(pids, `${child.pid}\n`);
+      expect(await told(join(box, 'held'))).toBe('1');
 
-    const caught = refusedRemoval(held);
+      const caught = refusedRemoval(held);
 
-    expect(caught).toBeInstanceOf(Error);
-    expect(REMOVAL).toContainEqual(said('removal of a directory a process is in', caught));
-    expect(existsSync(held)).toBe(true);
-  }, 90_000);
+      expect(caught).toBeInstanceOf(Error);
+      expect(REMOVAL).toContainEqual(said('removal of a directory a process is in', caught));
+      expect(existsSync(held)).toBe(true);
+    },
+    CASE_TIMEOUT
+  );
 
-  it('should refuse the write to a file opened with no sharing', async () => {
-    const file = join(box, 'locked.json');
+  it(
+    'should refuse the write to a file opened with no sharing',
+    async () => {
+      const file = join(box, 'locked.json');
 
-    writeFileSync(file, '{}');
+      writeFileSync(file, '{}');
 
-    const locked = await lockedByLocker(file);
+      const locked = await lockedByLocker(file);
 
-    expect(locked, `the lock was not taken: ${stepsOf(box)}`).toBe('locked');
-    expect(refusedWrite(file)).toEqual({ code: 'EBUSY', syscall: 'open' });
-  }, 90_000);
+      expect(locked, `the lock was not taken: ${stepsOf(box)}`).toBe('locked');
+      expect(refusedWrite(file)).toEqual({ code: 'EBUSY', syscall: 'open' });
+    },
+    CASE_TIMEOUT
+  );
 
-  it('should end a PowerShell that reported nothing and take the lock with a second', async () => {
-    const file = join(box, 'locked.json');
+  it(
+    'should end a PowerShell that reported nothing and take the lock with a second',
+    async () => {
+      const file = join(box, 'locked.json');
 
-    writeFileSync(file, '{}');
+      writeFileSync(file, '{}');
 
-    // the first PowerShell sleeps before the first line of its script, as a hung one does
-    const locked = await lockedByLocker(file, { stall: '1', wait: STALL_WAIT });
-    const spawned = pidsOf(box, 'spawned');
+      // the first PowerShell sleeps before the first line of its script, as a hung one does
+      const locked = await lockedByLocker(file, { stall: '1', wait: STALL_WAIT });
+      const spawned = pidsOf(box, 'spawned');
 
-    expect(locked, `the lock was not taken: ${stepsOf(box)}`).toBe('locked');
-    // two were started, only the second ran a line of its script, and the locker saw the first go
-    expect(spawned).toHaveLength(2);
-    expect(pidsOf(box, 'began')).toEqual([spawned[1]]);
-    expect(pidsOf(box, 'ended')).toEqual([spawned[0]]);
-    // and the lock is the second's
-    expect(refusedWrite(file)).toEqual({ code: 'EBUSY', syscall: 'open' });
-  }, 90_000);
+      expect(locked, `the lock was not taken: ${stepsOf(box)}`).toBe('locked');
+      // two were started, only the second ran a line of its script, and the locker saw the first go
+      expect(spawned).toHaveLength(2);
+      expect(pidsOf(box, 'began')).toEqual([spawned[1]]);
+      expect(pidsOf(box, 'ended')).toEqual([spawned[0]]);
+      // and the lock is the second's
+      expect(refusedWrite(file)).toEqual({ code: 'EBUSY', syscall: 'open' });
+    },
+    CASE_TIMEOUT
+  );
 });
 
 describe.runIf(WINDOWS)('a scratch directory a process still holds', () => {
-  it('should keep the manager failure, not the removal, and leave the directory for the sweep', async () => {
-    // the manager started something that outlives it, in the directory it ran in
-    holding('npm', { HOLD_CWD: '1', STUB_EXIT: '1' });
+  it(
+    'should keep the manager failure, not the removal, and leave the directory for the sweep',
+    async () => {
+      // the manager started something that outlives it, in the directory it ran in
+      holding('npm', { HOLD_CWD: '1', STUB_EXIT: '1' });
 
-    const pack = join(box, 'ext.tgz');
+      const pack = join(box, 'ext.tgz');
 
-    writeFileSync(pack, tgz(sigilPkg('ext', '1.0.0', { dependencies: { left: '^1' } })));
+      writeFileSync(pack, tgz(sigilPkg('ext', '1.0.0', { dependencies: { left: '^1' } })));
 
-    const error = await installExtension(pack, { dir }).catch((e: unknown) => e);
+      const error = await installExtension(pack, { dir }).catch((e: unknown) => e);
 
-    expect(error).toBeInstanceOf(CLIError);
-    expect((error as Error).message).toMatch(/npm could not install .*\(exit 1\)/);
-    expect((error as Error).message).not.toMatch(/EBUSY|EPERM|EACCES|rmdir|\.partial-/);
-    // something was started, so what is left is what it holds and not an accident of timing
-    expect(readFileSync(pids, 'utf-8').trim()).not.toBe('');
-    // left where the sweep of `.partial-*` finds it, and nothing else is: no mount
-    expect(leftovers()).toHaveLength(1);
-    expect(readdirSync(dir).filter((name) => !name.startsWith('.partial-'))).toEqual([]);
-    // and the refusal the install swallowed is a real one
-    const refusal = refusedRemoval(join(dir, leftovers()[0] as string));
+      expect(error).toBeInstanceOf(CLIError);
+      expect((error as Error).message).toMatch(/npm could not install .*\(exit 1\)/);
+      expect((error as Error).message).not.toMatch(/EBUSY|EPERM|EACCES|rmdir|\.partial-/);
+      // something was started, so what is left is what it holds and not an accident of timing
+      expect(readFileSync(pids, 'utf-8').trim()).not.toBe('');
+      // left where the sweep of `.partial-*` finds it, and nothing else is: no mount
+      expect(leftovers()).toHaveLength(1);
+      expect(readdirSync(dir).filter((name) => !name.startsWith('.partial-'))).toEqual([]);
+      // and the refusal the install swallowed is a real one
+      const refusal = refusedRemoval(join(dir, leftovers()[0] as string));
 
-    expect(refusal).toBeInstanceOf(Error);
-    expect(REMOVAL).toContainEqual(
-      said('removal of the scratch directory the install left', refusal)
-    );
-  }, 90_000);
+      expect(refusal).toBeInstanceOf(Error);
+      expect(REMOVAL).toContainEqual(
+        said('removal of the scratch directory the install left', refusal)
+      );
+    },
+    CASE_TIMEOUT
+  );
 });
 
 describe.runIf(WINDOWS)('a package.json a process still holds', () => {
@@ -336,37 +374,56 @@ describe.runIf(WINDOWS)('a package.json a process still holds', () => {
     ...more,
   });
 
-  it('should fail the install, and say what, when it cannot be put back', async () => {
-    const at = bare();
+  it(
+    'should fail the install, and say what, when it cannot be put back',
+    async () => {
+      const at = bare();
 
-    holding('npm', lock(at));
+      holding('npm', lock(at));
 
-    const error = await installDependencies(at, { dependencies: { left: '1' } }, SCRIPTS).catch(
-      (e: unknown) => e
-    );
+      const error = await installDependencies(at, { dependencies: { left: '1' } }, SCRIPTS).catch(
+        (e: unknown) => e
+      );
 
-    expect(error).toBeInstanceOf(CLIError);
-    expect((error as Error).message).toMatch(
-      /^The package could not be put back as it was shipped after its dependencies' install scripts ran \(EBUSY\), so nothing was installed\.$/
-    );
-    expect((error as Error).message).not.toContain(basename(at));
-    expect(said('put-back of a package.json', (error as Error).cause)).toEqual({
-      code: 'EBUSY',
-      syscall: 'open',
-    });
-  }, 90_000);
+      expect(error).toBeInstanceOf(CLIError);
+      expect((error as Error).message).toMatch(
+        /^The package could not be put back as it was shipped after its dependencies' install scripts ran \(EBUSY\), so nothing was installed\.$/
+      );
+      expect((error as Error).message).not.toContain(basename(at));
+      expect(said('put-back of a package.json', (error as Error).cause)).toEqual({
+        code: 'EBUSY',
+        syscall: 'open',
+      });
+    },
+    CASE_TIMEOUT
+  );
 
-  it('should keep the manager failure, not the put-back that failed', async () => {
-    const at = bare();
+  it(
+    'should keep the manager failure, not the put-back that failed',
+    async () => {
+      const at = bare();
 
-    holding('npm', lock(at, { HOLD_FAIL: 'the manager failed: left is not installed' }));
+      holding('npm', lock(at, { HOLD_FAIL: 'the manager failed: left is not installed' }));
 
-    const error = await installDependencies(at, { dependencies: { left: '1' } }, SCRIPTS).catch(
-      (e: unknown) => e
-    );
+      const error = await installDependencies(at, { dependencies: { left: '1' } }, SCRIPTS).catch(
+        (e: unknown) => e
+      );
 
-    expect(error).toBeInstanceOf(CLIError);
-    expect((error as Error).message).toMatch(/the manager failed: left is not installed/);
-    expect((error as Error).message).not.toMatch(/EBUSY|EPERM|EACCES|put back/);
-  }, 90_000);
+      expect(error).toBeInstanceOf(CLIError);
+      expect((error as Error).message).toMatch(/the manager failed: left is not installed/);
+      expect((error as Error).message).not.toMatch(/EBUSY|EPERM|EACCES|put back/);
+    },
+    CASE_TIMEOUT
+  );
+});
+
+describe('the budget of the cases above (SIG-1216)', () => {
+  it('should be twice what the locker is waited for, so that every wait ends with its step named', () => {
+    // 2 x (15 s + 5 s) + 5 s is 45 s, and twice that is the 90 s SIG-1131 gave each case
+    expect(LOCK_WAIT).toBe(45_000);
+    expect(CASE_TIMEOUT).toBe(90_000);
+    expect(CASE_TIMEOUT).toBe(2 * LOCK_WAIT);
+    // the stall case asks for a shorter window, and its wait is inside that
+    expect(lockWait(STALL_WAIT)).toBeLessThanOrEqual(LOCK_WAIT);
+  });
 });

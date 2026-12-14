@@ -2643,7 +2643,7 @@ asserted by reading the record and the mount's directory back.
       `HOLD_PIDS`, so that `releaseHolders()` still ends it; one that was is left out, since its pid
       may be somebody else's by the time that runs. After the second the locker writes `failed: PowerShell said nothing for 15000 ms,
       2 times`. The waits above it are `lockWait()` of it, two attempts and 15 s over (45 s for `PS_WAIT`,
-      half of the test's 90 s): two attempts and the ends between them fit in it, so the locker's own answer and the
+      half of `CASE_TIMEOUT`, 90 s: SIG-1216): two attempts and the ends between them fit in it, so the locker's own answer and the
       step report arrive before vitest's bare timeout does. **The retry is proved on every Windows
       job, not once:** "should end a PowerShell that reported nothing and take the lock with a
       second" sets `HOLD_STALL=1`, which makes the first PowerShell sleep before its script's first
@@ -2718,6 +2718,30 @@ asserted by reading the record and the mount's directory back.
       script, and only while the item is still where it was; it has no window and ends nothing, so
       a PowerShell that never ends hangs it. A test helper's retry of silence and a production
       retry of an end are not one mechanism, and merging runtime and test code was not asked for.
+
+      **The 90 s budgets that were written inline have names, and they are two budgets and not
+      one (SIG-1216).** `real-busy.test.ts` wrote `90_000` six times and `dependencies.test.ts` once,
+      none with its source, and SIG-1214's `GIT_TEST_TIMEOUT` is a third, for `git`, that they must
+      not share a name with. **`CASE_TIMEOUT`** (`real-busy.test.ts`, SIG-1131's number) is
+      `2 * LOCK_WAIT`, which is 2 x 45 s: the longest any case waits for a PowerShell it
+      started is `LOCK_WAIT` (45 s = 2 x (`PS_WAIT` 15 s + `END_WAIT` 5 s) + 5 s), the stall case's
+      `lockWait(8 s)` is 31 s, and the removal case's wait for a plain `node` is `told()`'s 60 s (its own default, not derived
+      from `LOCK_WAIT`, and the one case with 28 s over rather than 45 s), so each
+      ends, and names its step, before vitest's bare timeout does. They share one reason, so one
+      name; it is derived, so a change to `PS_WAIT` or `ATTEMPTS` moves it, and `should be twice what
+      the locker is waited for` pins 45 s, 90 s and the factor so that the move is a decision.
+      **`REAL_MANAGER_TIMEOUT`** (`dependencies.test.ts`, in the budget block, after `BUDGET`) is the other: the
+      real npm, pnpm and bun install-script cases, SIG-1045's 90 s, which had no measurement. Measured
+      now: 1.1 to 1.8 s for npm (1.806 s the slowest) and under 0.3 s to 1.3 s for pnpm on the six ubuntu and macOS jobs of run
+      49263658508 (bun under vitest's 0.3 s print threshold), and 0.54, 0.22 and 0.12 s locally. It is
+      50 x the slowest taken as 1.8 s, which is back-solved to 90 s and not derived from anything else, so it is still 90 s: a bound on a manager that hangs (the installer's own
+      timeout is ten minutes, so vitest's is what ends one), not a prediction, which is why the
+      factor is large. It is **not** part of `BUDGET`'s sum, because nothing else waits beside it, so
+      there is no sum to check; `should stay 90 s...` pins the product instead. **No value changed.**
+      Neither is written as `const NAME = 90_000;`, which `git-budget.test.ts` refuses outside
+      `helpers.ts` for being how the git budget got written in several files: a derived value
+      is not that, and the guard stays purely syntactic, so a budget written as a product also passes it, and extending
+      it is SIG-1218's.
   - **The URL decision, and the wording it moved.** Keeping the skip was the other answer, and
     it was refused: a URL record is the one kind a dry run could say nothing about, and an
     answer that costs one download -- which the upgrade it predicts makes anyway -- is better

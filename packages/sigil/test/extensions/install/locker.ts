@@ -22,7 +22,7 @@ import { fileURLToPath } from 'node:url';
  * Measured, not guessed: on PR #1086's twelve Windows jobs, eleven took the lock in 0.5 to 1.8 s and
  * one hung (run 49206822455). Fifteen seconds is eight times the
  * slowest of those, which is long enough that a slow start is not mistaken for a hang, and short
- * enough that two attempts and the end between them fit in a test's 90 s with half of it to spare.
+ * enough that two attempts and the end between them fit in a case's `CASE_TIMEOUT` (90 s, in `real-busy.test.ts`) with half of it to spare.
  */
 export const PS_WAIT: number = 15_000;
 
@@ -34,8 +34,9 @@ export const ATTEMPTS: number = 2;
  * may say nothing for: the longest `retryStalled()` takes to give up on `ATTEMPTS` of them (each
  * one's window and the end that follows it), and five seconds more to start the locker and have it
  * write the answer, so that the locker's own answer arrives before this wait gives up. For `PS_WAIT`
- * it is 45 s, half of the 90 s a test is given: a wait as long as the test's own timeout loses to it,
- * and vitest's bare timeout would replace the step that was reached.
+ * it is 45 s, and `real-busy.test.ts` gives its cases twice that (`CASE_TIMEOUT`, 90 s): a wait as
+ * long as the test's own timeout loses to it, and vitest's bare timeout would replace the step that
+ * was reached.
  *
  * @param wait - What the locker was told `HOLD_PS_WAIT` is.
  */
