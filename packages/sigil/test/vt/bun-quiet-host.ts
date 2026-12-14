@@ -1,5 +1,6 @@
 import type { Emulator } from '../../src/vt/emulator.js';
 import { spawnInEmulator } from '../../src/vt/spawn.js';
+import { floodParent, seenExit } from './flood.js';
 
 /**
  * A grandchild that never stops writing, with Bun as the host, run by `spawn.test.ts`
@@ -26,17 +27,17 @@ const vt = {
   },
   on: () => () => {},
 } as unknown as Emulator;
-// writes as fast as the pipe takes it and no faster, so it costs the machine nothing when
-// nobody reads
-// the grandchild says on stderr, a pipe to its parent alone, that it has written, and the parent
-// exits on that, so the exit never races the grandchild's start (SIG-1144)
-const chatter = `const b = 'x'.repeat(4096); const go = () => { while (process.stdout.write(b)); }; process.stdout.on('drain', go); process.stdout.write(b); process.stderr.write('r'); go();`;
-const parent = `const c = require('node:child_process').spawn(${JSON.stringify(execPath)}, ['-e', ${JSON.stringify(chatter)}], { stdio: ['inherit', 'inherit', 'pipe'] }); c.stderr.once('data', () => process.exit(0));`;
 const baseline = ['exit', 'SIGINT', 'SIGTERM', 'SIGHUP'].reduce(
   (n, e) => n + process.listenerCount(e),
   0
 );
-const child = spawnInEmulator(vt, execPath, ['-e', parent]);
+// the grandchild writes as fast as the pipe takes it and no faster, so it costs the machine nothing
+// when nobody reads, and not before this host has seen the exit (`flood.ts`)
+const child = spawnInEmulator(vt, execPath, ['-e', floodParent(execPath)]);
+// the test reads these, on the pipe it runs this host over, to say what a host that never
+// finished was waiting for: its pid, to take the group down, and how far it got
+const trace = (line: string): void => void process.stderr.write(`${line}\n`);
+trace(`child ${child.process.pid}`);
 // `close` may come as soon as the pipes are given up, so it is listened for from the start
 let closedAt: (closed: boolean) => void = () => {};
 const closed = new Promise<boolean>((resolve) => {
@@ -46,8 +47,11 @@ const closed = new Promise<boolean>((resolve) => {
 let exitedAt = 0;
 child.process.once('exit', () => {
   exitedAt = performance.now();
+  trace('exit');
+  seenExit(child.process);
 });
 await child.exited;
+trace('exited');
 // timed from here, since `close` follows the exit by the wait itself
 setTimeout(() => closedAt(false), 5000).unref();
 const waited = Math.round(performance.now() - exitedAt);
