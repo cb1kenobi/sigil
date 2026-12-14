@@ -284,7 +284,43 @@ afterEach(() => {
   }
 });
 
-describe.skipIf(!bash)('in bash', () => {
+/**
+ * What a case of the bash block is given, which is what `tab()` itself waits (SIG-1208). A `tab()`
+ * starts a Git Bash on Windows and a node for each line it asks about, and `execFileSync()` holds
+ * the thread for all of it: vitest cannot end a case early, it can only mark it failed once the
+ * spawn returns. So a limit under what `tab()` waits says that the runner stalled and nothing about
+ * the case, and 10 s was that.
+ *
+ * Read from the logs of the 1,734 Windows jobs that ran this file between 2026-12-09 and
+ * 2026-12-14 (UTC): 569 on node 22, 578 on node 24, 587 on node 26. A case without a limit of its
+ * own is at its median 0.3 to 2.3 s and at its p99 0.6 to 3.9 s (the first, 3.7 s; a long answer,
+ * 3.9 s). The cases that wait on a timer, and the list of 20,000, read up to 8.5 s with 40 s of
+ * their own, and the list's own bound is 15 s. A stall is a few slow spawns in a block that is
+ * otherwise at its usual, and the two blocks before it, which spawn no shell, never read over 1.3 s
+ * in any of the slow jobs. 15 jobs had a case at 5 s or more (3 on node 22, 6 on node 24, 6 on
+ * node 26, so it is not a node 22 matter), and five failed, three ways (a sixth was cancelled in
+ * the third):
+ *
+ * - at vitest's 10 s, in three jobs, one on each node, the case ending at 10.2 s to 23.2 s; a
+ *   fourth, on node 22, passed one at 9.8 s;
+ * - `spawnSync ... bash.EXE ETIMEDOUT`, once: `tab()`'s own 60 s, on a runner that was slow
+ *   throughout (the file took 135 s where its median is 32 s);
+ * - `bash.exe: *** fatal error - add_item ("\\??\\C:\\Program Files\\Git", "/", ...) failed`,
+ *   from Git Bash itself after 15 s, for six cases in a row in one job and, by the same times,
+ *   seven in a cancelled one. That is a shell that did not start, not a case that was slow,
+ *   and no number here is for it.
+ *
+ * The slowest case of the first kind is 23.2 s, so three times it is 70 s -- more than `tab()`
+ * waits, and `tab()` is what ends a shell that hangs. So it is 60 s, which is that bound and is one
+ * constant for both, 2.6 times the slowest: a stall that ends is a pass, and a hang fails with the
+ * spawn's own error (though a runner that is slow throughout read 99.7 s for a 60 s bound). Two
+ * cases call `tab()` twice and so can wait longer; they read 4.3 s and 2.1 s at the slowest. A case
+ * with a limit of its own below keeps it, and the one hook is left at 10 s: the one time it timed
+ * out was after `tab()`'s 60 s on the runner that was slow throughout.
+ */
+const BASH_CASE = 60_000;
+
+describe.skipIf(!bash)('in bash', { timeout: BASH_CASE }, () => {
   const MARK = '@@end@@';
 
   /** What `COMPREPLY` holds after a tab at the end of each word list. */
@@ -311,7 +347,7 @@ describe.skipIf(!bash)('in bash', () => {
       stdio: ['ignore', 'pipe', 'pipe'],
       // a script with no bound of its own would wait on a hung app for as long as it
       // runs, which here is a failure rather than a worker that never comes back
-      timeout: 60_000,
+      timeout: BASH_CASE,
     });
     return (
       out

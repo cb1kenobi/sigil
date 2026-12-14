@@ -763,13 +763,23 @@ describe('extensions upgrade --dry-run, a GitHub record', () => {
 
 /**
  * What a case that runs `git` is given, where vitest's 10 s is not enough on a Windows runner
- * that stalls (SIG-1095). A case here is about fifteen spawns -- `repositoryIn()`'s five, an
- * install's and an upgrade's -- and took 0.7 s to 1.9 s on the Windows jobs of an idle run. On one
+ * that stalls (SIG-1095), and the 90 s that `git.test.ts` and `scratch-removal.test.ts` have
+ * (SIG-1167, SIG-1206). A case here is about fourteen spawns -- `repositoryIn()`'s four, an
+ * install's and an upgrade's -- and took 0.7 s to 1.9 s on the Windows jobs of an idle run, when
+ * `repositoryIn()` still spent five and a case was fifteen (SIG-1205 took one off). On one
  * job the two `--dry-run` cases took 9.9 s and 10.0 s, the second failing, while every other file
  * touching the file system ran ten times slower beside them. A dry run spawns no more than the
  * upgrade it answers for, so the time was the moment in the run and not the command.
+ *
+ * It was 30 s until SIG-1206 read every Windows job of the Test workflow since the describe was added
+ * (2026-12-10 to 2026-12-14, 753 jobs, 5271 cases). Of those, at least 569 jobs ran it with 30 s and none
+ * failed: the one failure was at the 10 s it had before SIG-1095. But four jobs ran a case for
+ * 21.5 s, 20.5 s, 16.0 s and 15.6 s, each passing, which is half to three quarters of the budget, and on those jobs
+ * `git.test.ts` took 11.8 s to 14.0 s, its usual, so the stall that reaches this file is not only
+ * the one SIG-1167 measured in `git.test.ts`. Three times 21.5 s is 64 s, and 90 s is what the other
+ * two files have, so there is one budget for a Windows case that runs `git`.
  */
-const GIT_CASE = 30_000;
+const GIT_CASE = 90_000;
 
 describe.skipIf(whichSync('git') === undefined)(
   'extensions upgrade, a real git repository',

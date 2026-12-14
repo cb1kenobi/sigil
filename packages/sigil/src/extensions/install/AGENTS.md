@@ -883,28 +883,28 @@ scripts it will not run are something a caller has to be told; they arrive as
       new message, the new loop passes) and the parentage by removing it; the Windows jobs
       are the only real proof of either.
     - **The real-bun case's steps share one budget, and what runs out first is named (SIG-1128).**
-      SIG-1126's 40 s is a limit on one read, and the case makes several slow steps in a row --
+      SIG-1126's 40 s is a limit on one read (it was 20 s for a while, which a cold first read on node 22 failed; see SIG-1127), and the case makes several slow steps in a row --
       the first read, the install with its stop (30 s on Windows), the reads that wait for bun and
       git to show up, and the wait and read that check the tree is gone -- each with a limit of its
       own and none counted against the others. A run in which each was slow and one read hung
-      reached vitest's 90 s first, and that failure says only that the test timed out, which is
+      reached vitest's timeout (90 s then) first, and that failure says only that the test timed out, which is
       what SIG-1126 set out to stop. Now `budgetOf(BUDGET)` is made when the case begins, with
       `BUDGET` the test's timeout less 15 s (90 s then, 120 s since SIG-1127; `new-linters.test.ts`'s shape, which gives its install
       and two lint runs one deadline), and every read is `listed(spent, step)`: it gets at most
       `LISTING_DEADLINE` and no more than is left, and one that does not answer fails as
       `<step> failed after it was given N ms: listing the process table ... timed out`. A step
-      that begins with nothing left says so (`<step> had no time left`) without starting. The
+      that begins with nothing left says so (`the budget ran out in <step>`, since SIG-1149) without starting. The
       install is checked rather than shortened: `spent.need('the install', timeout + 10_000)` fails
       naming it if less than its stop and the 10 s the manager's own `giveUp` may add is left (it
       checks the start, and the install is bounded by that stop and not by the budget), because an install
       given less than its stop has less time for bun and git to start and then fails as "no read
       held bun with git under it", which is the wrong thing to blame. The 15 s over is what ending
-      a process and reporting it cost; a budget that ends at 75 s puts a named failure first
-      whatever the steps took before it, and a first read of 35 s or more on Windows is refused at
-      the install with that number rather than timing out at 90. `copyExecutable()` and the
-      server's `listen` run inside the budget with no limit of their own, as before. A read
-      given only a few ms by a nearly spent budget says it timed out after those ms, which names
-      the step and is blunt about why.
+      a process and reporting it cost; a budget that ends before the test's timeout puts a named failure first
+      whatever the steps took before it, and a first read that leaves the install less than its stop is refused at
+      the install with that number rather than timing out at the test's timeout. `copyExecutable()` and the
+      server's `listen` ran inside the budget with no limit of their own, and a hang in either
+      ended as vitest's unnamed timeout, as did a read given only a few ms by a nearly spent
+      budget, which said the listing timed out after those ms: both are SIG-1149's, below.
       `expectProcessesGone()` reads the table **once** for every process it checks, where it was
       once for each one still running after its 5 s poll, and each of those was a read that could
       take its whole deadline. **Measured first, on macOS, before building the budget** (three runs
@@ -915,13 +915,53 @@ scripts it will not run are something a caller has to be told; they arrive as
       is for. Windows is SIG-1127's, below. **Proved** with stand-ins that use the
       budget up: a pause and then a read that never answers fails naming the second step in the
       budget's time and not the stand-in's 10 s; a step that begins with nothing left fails
-      without starting the listing; `need()` names what the step needed and what was left; and
+      without starting the listing, naming the step; `need()` names what the step needed and what was left; and
       three running processes are judged by one read, a read counted by a file the stand-in
       listing appends to, with no read at all when they are gone. **Sabotaged** both ways, each
       failing only its own: `listed()` giving every read `LISTING_DEADLINE` (the two budget cases
       fail, the stand-in answering empty at 10 s and so not failing at all), and a read per
-      survivor (the count is three). **Not shown:** that the real case is wired to it -- only
-      that the pieces do what is said -- and Windows's reads.
+      survivor (the count is three). **Not shown** then, and shown by SIG-1149 below: that the real
+      case is wired to it. Still not shown: Windows's reads.
+    - **The real-bun case is one function the stand-ins run too, and its two unbounded steps have
+      limits (SIG-1149).** SIG-1128 proved the budget with stand-in steps and left the real case
+      to be read: putting any `listed(spent, ...)` in it back to `processes()` failed no test, since
+      nothing but the real case ran it, and the real case needs bun and, for Windows, a runner.
+      The case's body is `stopRealBun(steps)` now, and the test is a call to it with the real
+      manager; the stand-in tests call it with `listing` (a node program that answers or hangs by
+      how many times it was started, counted in a file), `install` (connects to the server so that
+      bun and git are "running", waits, and says it was stopped), `copy` and `listen`. Every
+      `listed()`, `given()` and `need()` in the sequence is the real case's, so a stand-in that hangs at
+      the Nth read fails a test naming that step, and the real case's own wiring is what is under
+      test rather than a copy of it. **Sabotaged**, each by putting a line of the real case back: the first read, the read of the
+      tree and the last read each as `processes()` fail their own test (the first and the second
+      also fail the green run, whose table is the stand-in's, and the first the minimum's test, for
+      a read that is not out of the budget has none), the last also by not passing the listing on
+      fails only its own; `copy` given an hour, `listen` not bounded and a minimum of 1 ms each fail
+      only their own; `listed()` giving every read `LISTING_DEADLINE` fails both older budget tests
+      and the four of the real case's reads. The real `copyExecutable()` is shown twice, with a named
+      pipe that nothing writes to for three seconds (`cp` blocks opening it): by itself, ended by its
+      `timeout`, and as the default `copy` of `stopRealBun()`, which fails naming the copy; each fails if
+      the limit is dropped, as a copy that finishes at three seconds and not as a hang, which is
+      what a pipe nobody ever wrote to would have done. A 1 ms timeout was the first test of it and is
+      not one: `cp` completed within 1 ms in about a fifth of 3000 warm spawns.
+      `copyExecutable()` and `listen` are out of the budget by `given()`: a step is given what is
+      left, at most `COPY_DEADLINE` (10 s) or `LISTEN_DEADLINE` (5 s), and fails as `<step> failed
+      after it was given N ms: ...` naming itself. `copyExecutable()` blocks this process (a
+      `spawnSync` of `cp`), so no timer can end it and it is **told** its limit: its fourth argument
+      is the `timeout` of that `spawnSync`, an `ETIMEDOUT` that `given()` names. **Not bounded:**
+      Windows copies in process (`copyFileSync`), which nothing in this process can end, so a hang
+      there is still vitest's timeout, and a listening that errors rather than waits is not caught
+      either. The two limits are the rest of the budget: `COPY_DEADLINE` + `LISTEN_DEADLINE` +
+      `LISTING_DEADLINE` + the install's stop and slack is 95 s of the 105 s `BUDGET` (75 s of 75 s when
+      the deadline was 20 s and the test's timeout 90 s), so every step at its own limit still leaves
+      the install its time, with 10 s over that is room and not a figure to spend (the invariant test
+      holds the sum).
+      A read given less than `MIN_LISTING` (1 s) is not started, and fails as `the budget ran out in
+      <step>: N ms of the T ms ... were left, and it needs at least 1000 ms`: the warmest read
+      measured on Windows took 0.45 s (SIG-1127), so a read given under a second says nothing about
+      the listing, and a "timed out after 40 ms" blamed one that was never given the time. A read
+      given more than that and less than `LISTING_DEADLINE` that still times out says so, and not
+      that the budget ran out: the message gives the milliseconds it had, which is how to tell.
     - **A listing's deadline is 40 s, and a cold first read is why (SIG-1127).**
       SIG-1126's 40 s was taken from SIG-1123's 45.7 s case and nothing had timed a read on
       Windows. A first measurement said 20 s, and the first CI run that used it failed with
@@ -1275,7 +1315,7 @@ scripts it will not run are something a caller has to be told; they arrive as
   build and type-check input of `packages/cli` in its `turbo.json`.
 
 - **The upgrade tests make a repository per case, no case can share a live one, and the
-  git cases are given 30 s (SIG-1095).** Asked after SIG-1083 whether `upgrade.test.ts` and
+  git cases are given 30 s (SIG-1095; 90 s since SIG-1206, below).** Asked after SIG-1083 whether `upgrade.test.ts` and
   `upgrade-options.test.ts` could read one repository the way nine cases of `git.test.ts` do.
   `upgrade.test.ts` makes none: its "GitHub record" cases answer `api.github.com` from an
   in-process route table and hand the installer a `tgz()` archive, so there is no `git` spawn in
@@ -1309,7 +1349,8 @@ scripts it will not run are something a caller has to be told; they arrive as
   six minutes before. It is a stall of the runner's file system or process creation, of about
   fifteen seconds, and what a case spawns cannot show it and no product code is making it
   worse. The `describe` is given `GIT_CASE`, 30 s, which is three times the limit the worst
-  case hit and sixteen or more times an idle case. A case that is slow on an idle runner is a
+  case hit and sixteen or more times an idle case (30 s was this entry's number; it is 90 s since
+  SIG-1206). A case that is slow on an idle runner is a
   defect and this does not hide it: 30 s is a bound for a stalled one. `git.test.ts` has the
   same exposure and kept vitest's 10 s; its slowest case was 7.1 s in SIG-1083's own
   measurement and 5.1 s on an idle job, so the next stall that lands on it fails the same way.
@@ -1375,11 +1416,69 @@ scripts it will not run are something a caller has to be told; they arrive as
   shape -- a repository made and then fetched from, per case -- but none of its cases was among the
   nine failures in these 79 jobs, and its cases take 0.7 s to 1.9 s on a healthy one, so 30 s is
   already sixteen times that (see the entry before this one). If one fails at 30 s, it has the
-  evidence this entry has and should be read the same way.
+  evidence this entry has and should be read the same way. (SIG-1206 read the jobs since and
+  gave it 90 s: see the entry after the next one.)
 
   Not a measurement of the stall itself: how long the runner stalls is not in any log, because
   vitest reports a timed-out case at its limit. If a case fails at 90 s, that is the first
   evidence of how long, and the number should be read again rather than raised.
+
+- **`repositoryIn()` makes its repository with four `git` spawns, and the branch is `main`
+  because the flag says so (SIG-1205).** It was `init`, `symbolic-ref HEAD refs/heads/main`,
+  `add`, `commit` and `rev-parse`; `init --quiet --initial-branch=main` is the first two in
+  one. The flag wins over `init.defaultBranch` from every source, which is what the
+  `symbolic-ref` was there for, and it needs git 2.28 (2020), where the test's `GIT_CONFIG_COUNT` needs 2.31. The Test workflow's jobs on
+  `main`'s run 49206500361 print `git version 2.56.1` on macOS and Ubuntu and
+  `2.56.1.windows.2` on Windows, on every node. `repository-in.test.ts` pins both halves:
+  the four commands are counted through the real `execFileSync`, and the branch is `main`
+  with `init.defaultBranch=trunk` set, checked against a plain `init` (no flag) in the same environment
+  so the test cannot pass because nothing set it. That is set through `GIT_CONFIG_COUNT` and
+  its `KEY_0` and `VALUE_0`, because `git()` sets `GIT_CONFIG_GLOBAL` to nothing and a file
+  named there would be ignored. Sabotaged both ways: the old two spawns fail the count and a
+  bare `init` fails the branch.
+
+  What the entries above say about `repositoryIn()`'s five spawns is the count at the time
+  and is left as written: SIG-1095's "five `repositoryIn()` spawns" and "40 of the file's 127"
+  were measured when it was five. With it at four the file is 119 spawns (eight repositories,
+  one fewer each), and the saving a template would buy is 32 of them, a little over a quarter
+  and not a third.
+  `upgrade-options.test.ts`'s `GIT_CASE` docblock, which says what a case costs now, says
+  fourteen and names the change; its value was left alone, because SIG-1206 is the ticket that decides it,
+  and it did: see the next entry.
+
+- **The git cases of `upgrade-options.test.ts` are given 90 s, because a stalled Windows job ran one
+  for 21.5 s of its 30 (SIG-1206).** The ticket asked for two weeks of runs after SIG-1167 merged;
+  it had not merged, so the history was read instead, which is a stronger test than waiting. Every Windows
+  `Test on ...` job of the `Test` workflow from 2026-12-09 to 2026-12-14 04:31 UTC was listed,
+  2,487 of them, from the job lists of 861 run attempts, and the log of every one that has one was read: 2,202
+  distinct jobs once the copies a re-run keeps are counted once, 2,198 with a log (the rest were
+  cancelled in the queue). The describe was added on 2026-12-10 (#1001), so 753 of them printed its
+  cases, 5,271 in all, with vitest's own time for each. That is every job the logs hold that could
+  have run it and not a sample: the first job to run it started 2026-12-10 17:00 UTC, on #1001's own branch, four hours before it merged.
+
+  Exactly one case failed, and it is the one SIG-1095 was written for: run 48722655021, node 24,
+  at the 10 s the describe had before it. None failed at 30 s: at least 569 of those jobs ran with it (560 by the ancestry of
+  SIG-1095's merge, nine more on its own branch before the merge). What decides the ticket is how near one came.
+  Of the 5,271 cases the median is 1.5 s, the 90th percentile 2.5 s and the 99th 6.7 s, and four,
+  each on node 22, passed after more than 15 s: 21.5 s (run 49166991877), 20.5 s (49098205550),
+  16.0 s (49036372628) and 15.6 s (49206500361). Another fifteen took 10 s to 15 s, on nodes 22,
+  24 and 26. A whole file's time had a median of 12 s and a worst of 61 s.
+
+  **The stalled jobs SIG-1167 found do not say whether 30 s held, and the four above are the better
+  evidence.** On the eight Windows jobs of SIG-1167's failures (runs 49147245628, 49148271764, 49148278918,
+  49148541123, 49152026759, 49152687909, 49167629757 and 49183018513, attempt 1), the describe's cases took 0.9 s to 4.7 s each
+  and the file 10 s to 15 s, though `git.test.ts` ran 32 s to 73 s beside them on six: a stall lands
+  on whichever file is running when it comes. And the four slowest cases of the describe came on
+  jobs where `git.test.ts` took 11.8 s to 14.0 s, its usual, with this file taking 43 s to 61 s. So
+  `upgrade-options.test.ts` has stalls of its own, and the worst one in these jobs spent 72% of the
+  budget. A stall half as long again fails a case at 30 s, and SIG-1167 measured 30.4 s for one
+  case of `git.test.ts`. So `GIT_CASE` is 90 s, the number the other two files have, three times the
+  slowest measured with room to spare (64 s), and one budget for a Windows case that runs `git`.
+
+  Nothing else was changed: the describe has no hook, so there is no second number to move, and no
+  other file's timeout was touched. A case that fails at 90 s is the first evidence of how long this
+  file's stall is, and `git` itself is given 180 s by the installer, so a hung `git` still fails
+  here first. The figures are that read, and not a claim about later runs.
 
 #### The installer does not add `@ttylabs/sigil` for an extension that uses an opt-in package (SIG-1116)
 
@@ -2286,8 +2385,8 @@ asserted by reading the record and the mount's directory back.
     answer `EBUSY` after every retry, which is the leftover this rule excuses. That control is why
     `git.test.ts`'s `left()` leaves `.partial-*` out: Windows would fail its
     "nothing left" assertions on the very leftover this rule excuses. The record case is skipped
-    on Windows, its forced failure being a rename onto a directory. It could not be run on Windows by its author: that the real `EBUSY` is what
-    Windows answers is the ticket's evidence, not this suite's.
+    on Windows, its forced failure being a rename onto a directory. It was first written without Windows, and SIG-1131's `real-busy.test.ts` has since run the
+    same rule against a real refusal, which answered differently from the mock: see "A real refusal" below.
   - **The same defect in four other `finally` blocks, and what a failure means at each one
     (SIG-1125).** The rule is SIG-1124's -- a cleanup that fails never replaces the error in flight --
     and what it means with **no** error is decided by what the leftover costs, which differs:
@@ -2352,16 +2451,99 @@ asserted by reading the record and the mount's directory back.
       never `EBUSY`), that the leftover was not returned (twice running for the refusal, which is
       the case where a leftover is looked at again), and the success. With the bare `rmSync` put
       back all four fail. What it costs: `removeScratch()`'s five retries are about 1.5 s of blocking
-      for an entry that really is held, where the bare call gave up at once, and the Windows flow
-      asks twice (`resolve()`, then the `catch`); not measured on Windows. Not run on Windows by its author: that the real answer is `EBUSY` is
-      SIG-1124's evidence.
+      for an entry that really is held, where the bare call gave up at once. SIG-1131's Windows jobs
+      suggest that holds on node 24 and 26 and not on node 22: the files that refuse three or more
+      removals took about 9 s there against 2 s on 22 (inferred from timings, not measured per call).
+      The Windows flow asks twice (`resolve()`, then the `catch`); not measured on Windows. Not run against a real refusal: SIG-1131's tests hold a scratch
+      directory and a file, and not a cached runtime's entry, so that real answer (`EBUSY` on node 22,
+      `EPERM` on 24 and 26) is the same removal's and is not this site's own.
     - Tests: `dependencies-restore.test.ts` replaces `node:fs`'s `writeFileSync` and `rmSync` for
       the manifest and the `bunfig.toml`; `runtimes-integrity.test.ts` and
       `compile-cleanup.test.ts` in `packages/cli` replace `rmSync` for the scratch directories, and
       the mock reaches `removeScratch()` through the built package (it is inlined). Each site has an
       error-kept case, a success case and a control that nothing refusing leaves nothing; with the
-      plain `finally` put back each site's error-kept and success cases fail. Not run on Windows by
-      its author: that the real answer is `EBUSY` is SIG-1124's evidence.
+      plain `finally` put back each site's error-kept and success cases fail. The mock is the only
+      thing those files hold: what Windows really answers is the next bullet.
+    - **A real refusal, from something really held, on Windows (SIG-1131).** Every test above
+      replaces `rmSync` or `writeFileSync` with a function that throws an `EBUSY`-shaped error, which
+      proves each decision on every platform and nothing about what Windows says. `real-busy.test.ts`
+      here and `compile-real-busy.test.ts` in `packages/cli` hold a thing for real and mock nothing
+      (`it.runIf`/`describe.runIf` `win32`; only the three Windows jobs run them, and they were run
+      there on node 22, 24 and 26, which is the whole of their evidence). **What holds what.** A
+      removal of a directory is refused by a process that has it as its working directory
+      (`HOLD` in `test/executable.ts`, `node -e` with nothing to do, detached). A write to a file is
+      refused by a handle opened with **no sharing**, which PowerShell can ask for
+      (`[IO.FileShare]::None`) and node cannot: `openSync()` holds nothing, because node opens every file with
+      `FILE_SHARE_DELETE`, which is why the ticket's own suggestion was not used. **What each
+      answered**, measured on `windows-latest`: the removal is `EBUSY` from `rmdir` (errno -4082) on
+      node 22 and **`EPERM` from `rm` (errno 1, `EPERM, Permission denied: '<path>'`) on node 24 and 26**,
+      where `rmSync` moved into C++ -- a message that names neither the call nor a busy resource, so
+      nothing may read the removal's `code` or its words. Nothing does: `removeScratch()` swallows
+      whatever it is, and `distrust()` reads the leftover back with `existsSync()`. The one code a
+      message does carry (`withDependenciesOnly()`'s) is a put-back's, which is a **write**, and a
+      write to a file held with no sharing answered `EBUSY` from `open` (errno -4082) on all three. The premise tests assert those answers, so a node that
+      changes them fails there and says so rather than in a decision.
+      **What each site showed.** `fromTarball()`: a manager that outlives its install in the scratch
+      directory, failing the install (exit 1), leaves the manager's error, one `.partial-*` in the
+      extensions directory and no mount, and the real removal of that leftover is refused as above.
+      `withDependenciesOnly()`: with `package.json` held, a successful second install fails with
+      `... could not be put back as it was shipped ... (EBUSY), so nothing was installed` and the
+      error's `cause` is the real `EBUSY` from `open`; a failing one reports the manager's error and
+      nothing of the put-back. `compile.ts` (`compileWithBun()`, the `sigil-compile-*` directory): a
+      `bun` that fails keeps its own error and leaves the directory, one that succeeds returns the
+      binary (1000 bytes) and leaves it, and the real removal of the directory is refused.
+      **What a test cannot reach.** The success path of `fromTarball()` with the removal refused:
+      `moveInto()` renames the scratch directory itself, which a held working directory refuses
+      too, so an install that works leaves nothing to remove and one that cannot move fails with the
+      mount's `CLIError`. The decision is reachable only where nothing is moved -- an upgrade that
+      finds nothing newer, and a dry run -- and neither runs a package manager to start a holder, so
+      those two stay mock-only (`scratch-removal.test.ts`). `fetchedGit()` is the same
+      `removeScratch()` behind a `git` child and was not given a case of its own. **How a holder is
+      kept honest.** A process has its working directory only once it has started, and Windows opens
+      that handle after `spawn()` returns, so the first run saw the removal succeed on node 26: every
+      holder writes `HOLD_READY` and its starter waits for it. PowerShell started detached with no
+      output of its own wrote nothing on any of the three jobs, with `-Command` and `-File` both, and
+      started not detached with its output in a file it worked on all three (why is not known); it
+      is started by a small node program of its own so that `taskkill /T` ends the pair, which
+      `releaseHolders()` does before the directory is removed.
+      **A PowerShell that reports nothing is named and ended (SIG-1131, SIG-1162).** On PR #1086's
+      first attempt (run 49206822455, node 22) the premise "should refuse the write to a file opened
+      with no sharing" waited its 60 s and read an empty `locked` file and an empty log: no `locked`,
+      no `failed:`, no exit, no spawn `error`, on a runner that ran 217 other tests at their usual
+      speed that minute, while the other eleven of the branch's twelve Windows jobs took the lock in
+      0.5 to 1.8 s and two later tests in that same file did in about 1 s. Nothing in it said which
+      of the three programs had not done its part, so `locker.ts` (one definition of the locker, the
+      PowerShell script and the wrapper's marks, for both users) records each step in a file as it is
+      reached: `started` (the locker's pid, its first act), `spawned` (each PowerShell's pid),
+      `began` (a PowerShell's pid, from the script's **first statement**, written with .NET rather
+      than a cmdlet so that it is not a module load that is waited for) and `said` (`locked`, or
+      why not), and `ended` (a PowerShell the locker ended, once it was seen to be gone). A wait that ends prints them -- `the lock was not taken: nothing was said (steps:
+      started 4120; spawned 4188, 5012; began never; said never; ended 4188; the last one reached: spawned)` --
+      from the wrapper's message and from the premise test's assertion, so the next hang names its
+      step. **The retry:** a PowerShell that has said nothing for `PS_WAIT` (15 s: eight times the
+      slowest of the twelve measured starts, 1.8 s) is ended by its pid (`taskkill /T /F /PID`),
+      waited for (up to five seconds, after which the second is started anyway), and started once more
+      -- one retry, not a loop, `ATTEMPTS` in `locker.ts`, and the `taskkill` has a timeout of its own so
+      that the locker is never the thing that hangs. A PowerShell that was **not** seen to go goes into
+      `HOLD_PIDS`, so that `releaseHolders()` still ends it; one that was is left out, since its pid
+      may be somebody else's by the time that runs. After the second the locker writes `failed: PowerShell said nothing for 15000 ms,
+      2 times`. The waits above it are `lockWait()` of it, two attempts and 15 s over (45 s for `PS_WAIT`,
+      half of the test's 90 s): two attempts and the ends between them fit in it, so the locker's own answer and the
+      step report arrive before vitest's bare timeout does. **The retry is proved on every Windows
+      job, not once:** "should end a PowerShell that reported nothing and take the lock with a
+      second" sets `HOLD_STALL=1`, which makes the first PowerShell sleep before its script's first
+      line (a hung one, as far as anything outside can tell), with a `wait` of 8 s, and asserts two
+      were spawned, only the second `began`, the locker saw the first go and the write is refused. The
+      locker's logic was also run on macOS against a stand-in that stalls, to see it end the first and
+      give up after the second. **The cause is not known** and nothing here claims one: the first
+      time a CI log carries `spawned` with no `began` it is PowerShell not reaching its script, and
+      `began` with no `said` is the open itself (SIG-1162 is the open question). A holder of a
+      directory that never writes `HOLD_READY` is named the same way: the wrapper and the compile
+      preload stop with `the holder never started` and exit 5 rather than go on with nothing held,
+      which would have failed later on an assertion about a leftover that was never there.
+      **What stays mock-only:** a removal
+      that is refused after a success, for the two reasons above, and every platform that is not
+      Windows.
   - **The URL decision, and the wording it moved.** Keeping the skip was the other answer, and
     it was refused: a URL record is the one kind a dry run could say nothing about, and an
     answer that costs one download -- which the upgrade it predicts makes anyway -- is better

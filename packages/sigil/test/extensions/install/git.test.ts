@@ -634,8 +634,8 @@ const GIT_TIMEOUT = 90_000;
 const describeGit = describe.skipIf(whichSync('git') === undefined);
 
 describeGit('installExtension() through git', { timeout: GIT_TIMEOUT }, () => {
-  // Ten `git` spawns, which is the hook `GIT_TIMEOUT` was measured on. It was 30 s (SIG-1069)
-  // and failed at that on one job.
+  // The hook `GIT_TIMEOUT` was measured on, which was ten `git` spawns and is eight now that a
+  // repository costs four (SIG-1205). It was 30 s (SIG-1069) and failed at that on one job.
   const SETUP_TIMEOUT = GIT_TIMEOUT;
 
   // The repositories the cases below only read. Each case used to make its own, five
