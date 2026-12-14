@@ -655,8 +655,14 @@ interface rather than inventing one. They are written for the surface
   - The tests that spawn `['ignore', 'pipe', 'inherit']`, and
     `website/scripts/lib/home-capture.ts`, make their own process's stderr blocking, which
     is harmless because its reader keeps reading. `demos/mcp/01-server.js` is the same.
-  - In `vt/spawn.test.ts`, `stall-host.ts` and `bun-quiet-host.ts`, every grandchild but
-    the cap test's is the plain `chatter` writer (the host's cap and `destroy()` end it
+  - The cap tests' flood grandchild (`test/vt/flood.ts`, SIG-1202) is the one reader of a
+    shared stdin: it waits on it for end of file and reads no data, and libuv reads only
+    after the file is ready, so its parent exiting and putting the file back to blocking
+    cannot stall it. It opens stdout only after that end, when its parent is gone, so it is
+    not a writer that a later reset can block either. Measured by the review: the handshake
+    held in every run on node 26.14 and Bun 1.4.4 on macOS; Linux is by reading.
+  - In `vt/spawn.test.ts`, `stall-host.ts` and `bun-quiet-host.ts`, every other grandchild
+    is the plain `chatter` writer (the host's cap and `destroy()` end it
     however it is blocked, and the assertions are about the host), a timer that writes
     nothing, or a few bytes into a pipe the host is reading (`stall-host.ts`'s `tail`,
     which is `fs.writeSync(1, ...)` and never opens `process.stdout`, and the `go`
@@ -752,6 +758,50 @@ interface rather than inventing one. They are written for the surface
   the path is not platform-gated, there is no process group to hang up there, and what a
   grandchild holding a destroyed pipe does is the platform's (the Node test is skipped
   there, the Bun test has no Windows job).
+
+  **A Bun host does not hear a child exit once a pipe it reads is flooded, and the cap test
+  holds the flood back until it has** (SIG-1202). SIG-1144 made the parent of the never-quiet
+  grandchild wait for the grandchild's `r` on stderr before it exited, so that the exit could
+  not race the grandchild's start -- and that put the flood _before_ the exit. The Bun test then
+  failed on about half the GitHub-hosted macOS jobs, with the 40 s timeout and not the cap.
+  **Reproduced on an idle machine (load 3 to 5), ten runs in ten**: the parent logged that it
+  had the `r` and was exiting, the host logged its first read at 45 ms, and the child's `exit`
+  event **never came** in the 12 s the run was given, so `exited` had nothing to resolve
+  and the host could not even act on a `SIGTERM`. It is the starvation `STARVED_MS` is
+  written for, one step earlier: that bound is set by the `exit` listener (`overdue`), and
+  the exit is itself one of the things Bun's pipe reads starve. Before SIG-1144 the parent
+  `unref()`ed the grandchild and left at once, the exit was reported while the grandchild was
+  still starting, and the flood began after it; that was the order the cap was written for, and
+  was also the race SIG-1144 closed from the other end, so neither order alone is right.
+  `test/vt/flood.ts` is both: the grandchild is up (`r`) before the parent leaves, and it
+  opens stdout only when its stdin ends, which is the host's pipe to the child, ended when the
+  host handles the child's `exit` (`seenExit()`; `child_process` does that itself, and the
+  test says it in the listener so the order is written where a reader looks). So the flood
+  starts strictly after the host has the exit, with no wait of any length, and a runner slow to
+  start the grandchild only delays the flood. **One window is left**: the host's grace is
+  already running when the grandchild is told, so the flood has to reach the host within
+  `DRAIN_MS` (250 ms) of the exit, or the host gives up at the grace with nothing read, which is
+  SIG-1144's failure moved from a process start to the wake of an idle process (a flood delayed
+  300 ms in a scratch copy gave `waited: 251, read: false`). It was 0.5 to 1.1 ms idle and 0.7 to
+  8.8 ms at a load average of 43, so about 30 times the margin on a 18-core machine; a hosted
+  3-core runner was not measured. Closing it would take the SIG-1097 hold, which is another
+  mechanism, so it is recorded instead. `bun-quiet-host.ts` and the Node cap test share
+  that one definition. The Bun test now runs the host with a 20 s limit, kills the group of the
+  child it started if it is hit, and fails naming the step the host reached (`child`, `exit`,
+  `exited`) and what it was waiting for, where it was a bare 40 s timeout. Measured after:
+  `exited` at 2.57 s in 24 of 24 runs at a load average of 16 to 18, six at a time, with 16
+  busy loops beside them on 18 cores. Sabotaged: putting the flood back at the grandchild's
+  start fails the Bun test with `still waiting for the child's `exit` event ... it reached [child N]`
+  at 20 s, ten of ten reproduced by hand. **The shape before SIG-1144 had the same
+  dependence and failed less**: its parent left at once, so the exit was normally seen before
+  the grandchild had started, and it hung only when the host was descheduled across the flood
+  start (one hang in about 50 runs with the host stopped for 400 to 600 ms with `SIGSTOP`, none in
+  64 with the machine at a load average of 27 and no stop) -- which is the 1 in 39 macOS jobs
+  that failed without SIG-1144 (#1084). The new order has no such window. **What is not fixed, and is a Bun limit**: a Bun host
+  whose child exits while a grandchild is already flooding a pipe it reads gets no `exit`
+  until the flood ends, which `spawn.ts` cannot bound because it is not told. Nothing in sigil
+  runs that way; a real fix would need a way to ask Bun whether a pid is gone from a loop
+  that is only serving reads, and is a follow-up if anything comes to need it.
 
 ### Follow-ups, and what is deliberately not here
 
