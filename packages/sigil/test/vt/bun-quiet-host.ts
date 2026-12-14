@@ -27,12 +27,12 @@ const vt = {
   },
   on: () => () => {},
 } as unknown as Emulator;
-// the grandchild writes as fast as the pipe takes it and no faster, so it costs the machine nothing
-// when nobody reads, and not before this host has seen the exit (`flood.ts`)
 const baseline = ['exit', 'SIGINT', 'SIGTERM', 'SIGHUP'].reduce(
   (n, e) => n + process.listenerCount(e),
   0
 );
+// the grandchild writes as fast as the pipe takes it and no faster, so it costs the machine nothing
+// when nobody reads, and not before this host has seen the exit (`flood.ts`)
 const child = spawnInEmulator(vt, execPath, ['-e', floodParent(execPath)]);
 // the test reads these, on the pipe it runs this host over, to say what a host that never
 // finished was waiting for: its pid, to take the group down, and how far it got

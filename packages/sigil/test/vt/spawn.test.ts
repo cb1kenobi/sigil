@@ -71,7 +71,9 @@ async function runQuietHost(): Promise<string> {
     const { stderr = '', killed } = error as { stderr?: string; killed?: boolean };
     const trace = stderr.split('\n').filter(Boolean);
     const pid = Number(/^child (\d+)$/m.exec(stderr)?.[1]);
-    if (pid > 0 && process.platform !== 'win32') {
+    // only a host that was killed left its child behind; one that failed by itself took it down, and
+    // a pid read from output is not one to signal for a group that is already gone
+    if (killed && pid > 0 && process.platform !== 'win32') {
       try {
         // the host was killed with nothing to take its child down, and the grandchild writes for ever
         process.kill(-pid, 'SIGKILL');
@@ -82,9 +84,13 @@ async function runQuietHost(): Promise<string> {
     if (!killed) {
       throw error;
     }
-    const waitingFor = trace.includes('exit')
-      ? '`exited` to resolve, which is the cap (2 s, and 500 ms more where the loop is starved)'
-      : "the child's `exit` event, which the grandchild's flood is held back for";
+    const waitingFor = trace.includes('exited')
+      ? "the host's `close` and its last write, which follow `exited`"
+      : trace.includes('exit')
+        ? '`exited` to resolve, which is the cap (2 s, and 500 ms more where the loop is starved)'
+        : trace.some((line) => line.startsWith('child '))
+          ? "the child's `exit` event, which the grandchild's flood is held back for"
+          : 'the child to be started';
     throw new Error(
       `the Bun host was killed after ${QUIET_HOST_MS} ms still waiting for ${waitingFor}; it reached [${trace.join(', ')}]`
     );
