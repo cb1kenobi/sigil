@@ -15,8 +15,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arm: [control, temp-on-d, workers-2]
-        rep: [1, 2, 3]
+        arm: [victims-c, victims-d]
+        rep: [1, 2, 3, 4]
     env:
       ARM: ${{ matrix.arm }}
       PROBE: ${{ github.workspace }}\probe-out
@@ -42,6 +42,9 @@ jobs:
         with:
           bun-version: 1.4.4
 
+      - name: Build sigil
+        run: pnpm exec turbo run build --filter=@ttylabs/sigil
+
       - name: Machine and Defender, before
         shell: pwsh
         continue-on-error: true
@@ -60,7 +63,7 @@ jobs:
           Get-Process | Sort-Object CPU -Descending | Select-Object -First 8 Name,Id,CPU | Format-Table | Out-String
 
       - name: Arm, temp on D
-        if: matrix.arm == 'temp-on-d'
+        if: matrix.arm == 'victims-d'
         shell: pwsh
         run: |
           $t = 'D:\a\_tmp1219'
@@ -73,19 +76,28 @@ jobs:
       - name: Run tests under samplers
         shell: pwsh
         env:
-          VITEST_MAX_WORKERS: ${{ matrix.arm == 'workers-2' && '2' || '' }}
+          NO_COLOR: "1"
         run: |
           $hb = Start-Process -PassThru -NoNewWindow -FilePath node -ArgumentList ".github/probe-1219/heartbeat.mjs","$env:PROBE\heartbeat.jsonl"
           $fsp = Start-Process -PassThru -NoNewWindow -FilePath node -ArgumentList ".github/probe-1219/fsprobe.mjs","$env:PROBE\fsprobe.jsonl","C:\Users\RUNNER~1\AppData\Local\Temp\fsprobe1219","D:\a\_fsprobe1219"
           $sys = Start-Process -PassThru -NoNewWindow -FilePath typeperf -ArgumentList '"\Processor(_Total)\% Processor Time"','"\Processor(_Total)\% Privileged Time"','"\Processor(_Total)\% DPC Time"','"\Processor(_Total)\% Interrupt Time"','"\System\Processor Queue Length"','"\Memory\Available MBytes"','"\Memory\Pages/sec"','"\LogicalDisk(C:)\Avg. Disk sec/Transfer"','"\LogicalDisk(D:)\Avg. Disk sec/Transfer"','"\LogicalDisk(C:)\Current Disk Queue Length"','"\LogicalDisk(D:)\Current Disk Queue Length"','"\LogicalDisk(C:)\Disk Transfers/sec"','"\LogicalDisk(D:)\Disk Transfers/sec"','"\LogicalDisk(C:)\Disk Bytes/sec"','"\LogicalDisk(D:)\Disk Bytes/sec"','-si','1','-o',"$env:PROBE\sys.csv",'-y'
           $prc = Start-Process -PassThru -NoNewWindow -FilePath typeperf -ArgumentList '"\Process(*)\% Processor Time"','-si','2','-o',"$env:PROBE\proc.csv",'-y'
           Start-Sleep -Seconds 3
-          pnpm coverage
-          $code = $LASTEXITCODE
+          $files = 'components/path','extensions/install/install','config/write','completion-install','completion','extensions/install/upgrade','extensions/install/command','components/editor','config/atomic-busy','extensions/install/record-registry','components/file-picker','extensions/install/npmrc','extensions/install/remote','config/atomic-temp' | ForEach-Object { "packages/sigil/test/$_.test.ts" }
+          $deadline = (Get-Date).AddSeconds(540)
+          $pass = 0
+          while ((Get-Date) -lt $deadline) {
+            $pass++
+            "### pass $pass start $((Get-Date).ToUniversalTime().ToString('o'))" | Out-File -Append -Encoding utf8 "$env:PROBE\passes.log"
+            pnpm exec vitest run --coverage $files 2>&1 | Out-File -Append -Encoding utf8 "$env:PROBE\passes.log"
+            "### pass $pass end $((Get-Date).ToUniversalTime().ToString('o'))" | Out-File -Append -Encoding utf8 "$env:PROBE\passes.log"
+          }
+          $code = 0
           Stop-Process -Id $hb.Id,$fsp.Id,$sys.Id,$prc.Id -ErrorAction SilentlyContinue
           Start-Sleep -Seconds 1
           Get-Process MsMpEng -ErrorAction SilentlyContinue | Select-Object Id,CPU,WS | Format-Table | Out-String
           node .github/probe-1219/summarize.mjs $env:PROBE
+          node .github/probe-1219/victims-summary.mjs $env:PROBE
           exit $code
 
       - name: Upload samples
