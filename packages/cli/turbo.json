@@ -6,6 +6,7 @@
       "inputs": [
         "src/**",
         "test/**",
+        "../sigil/test/bash.ts",
         "../sigil/test/bun-pty.ts",
         "../sigil/test/executable.ts",
         "../sigil/test/markdown-reader.ts",
@@ -25,6 +26,7 @@
         "src/**",
         "test/**",
         "scripts/**/*.d.mts",
+        "../sigil/test/bash.ts",
         "../sigil/test/bun-pty.ts",
         "../sigil/test/executable.ts",
         "../sigil/test/markdown-reader.ts",

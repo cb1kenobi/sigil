@@ -12,7 +12,7 @@ import {
 } from '../src/completion/installer.js';
 import { parse } from '../src/parser/parse.js';
 import type { ParseState } from '../src/types.js';
-import { execFileSync } from 'node:child_process';
+import { execBashSync } from './bash.js';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -265,7 +265,7 @@ describe.skipIf(!POSIX)('the command, under a directory with a control character
     expect(rm).toBeDefined();
     const word = (rm ?? '').trimStart().slice('rm '.length);
     expect(word.startsWith("$'")).toBe(true);
-    expect(execFileSync('bash', ['-c', `printf %s ${word}`], { encoding: 'utf8' })).toBe(t.file);
+    expect(execBashSync('bash', ['-c', `printf %s ${word}`])).toBe(t.file);
   });
 
   it('should print an rm that names the file where the character is not one byte', async () => {
@@ -295,7 +295,7 @@ describe.skipIf(!POSIX)('the command, under a directory with a control character
     // the word is ASCII, so it reads the same in every locale
     expect(/^[\x20-\x7e]+$/u.test(word)).toBe(true);
     for (const shell of ['/bin/bash', 'bash']) {
-      expect(execFileSync(shell, ['-c', `printf %s ${word}`], { encoding: 'utf8' })).toBe(t.file);
+      expect(execBashSync(shell, ['-c', `printf %s ${word}`])).toBe(t.file);
     }
   });
 
