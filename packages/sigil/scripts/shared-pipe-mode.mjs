@@ -239,14 +239,22 @@ const verdictOf = (dir) => {
   const seen = new Set(readdirSync(dir));
   return seen.has('returned')
     ? `write() returned false after ${readFileSync(join(dir, 'returned'), 'utf8')} writes, and the timer ${seen.has('timer') ? 'ran' : 'did not run'}`
-    : seen.has('pid')
+    : seen.has('count')
       ? 'write() has not returned: the writer is blocked'
-      : 'the writer never started';
+      : seen.has('pid')
+        ? 'the writer never wrote'
+        : 'the writer never started';
 };
 
 /** Runs `outer` with a pipe for its stdout that nothing reads past the stream's read-ahead. */
 const onPipe = async (dir, source) => {
-  const tester = spawn(process.execPath, ['-e', source], {
+  // under a shell that outlives `outer`. When a spawned child exits, node resumes whatever
+  // of its `stdio: 'pipe'` streams is not flowing and reads it to the end (`flushStdio()` in
+  // `lib/child_process.js`), `pause()` or not -- so a tester that left was a pipe somebody
+  // had begun to read, and the trials where it leaves (2, 3, 4) measured a writer against a
+  // reader instead of against a pipe nobody reads. A writer that is quicker than the reader
+  // returns `false` and one that is slower never does, in either mode of the file.
+  const tester = spawn('sh', ['-c', '"$0" -e "$1"; sleep 30', process.execPath, source], {
     stdio: ['ignore', 'pipe', 'inherit'],
     // a group of its own, which is how `clean()` reaches `inner` as well as the writer
     detached: true,
