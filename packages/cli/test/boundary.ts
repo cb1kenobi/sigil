@@ -10,6 +10,13 @@ import { join } from 'node:path';
  * under the profile, which is where one is. Planting the boundary is a ceiling the test sets
  * for itself, and it is the same rule an app's author has rather than a seam beside it.
  *
+ * It is a ceiling only while no workspace root -- a `pnpm-workspace.yaml`, or a `package.json`
+ * with `workspaces` -- is above the temp directory short of home: the walk goes past a `.git`
+ * with one above it, which is how a submodule or a clone inside a workspace finds it. So a
+ * `TMPDIR` inside a workspace breaks it. `runtime-range-followups.test.ts` mocks home to the
+ * temp directory, which closes that; a test that spawns the toolchain cannot mock `node:os` and
+ * relies on the `.git` alone.
+ *
  * @param dir - The directory, made if it is not there.
  * @param how - `directory` for a `.git` directory, `file` for what a worktree and a
  *   submodule have in its place.

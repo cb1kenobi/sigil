@@ -4654,7 +4654,11 @@ other is refused with numbers.
   builds, and `should not read a lockfile above the repository the app is in` plants the
   lockfile above one. Checked with `TMPDIR` pointed under a directory holding a
   `pnpm-lock.yaml`, a `yarn.lock` and a `.pnp.cjs`: the SIG-1120 file failed three tests there
-  and these pass.
+  and these pass. A planted `.git` is no ceiling under a **workspace root**, though, since the
+  walk goes past a `.git` with one above it: so `runtime-range-followups.test.ts` also mocks home
+  to the temp directory unless a test names another, and nothing at or above `TMPDIR` is read.
+  The spawned toolchain tests in `runtime-range.test.ts` cannot mock `node:os` and have the
+  `.git` alone, so a `TMPDIR` inside a pnpm or Yarn workspace can still break those.
 
   **`pnpm add` at a workspace root says `-w`, measured (SIG-1150).** Adding a tarball in a
   scratch workspace (`pnpm-workspace.yaml` plus a member package, a scratch store): **pnpm 9.15.9

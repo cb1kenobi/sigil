@@ -12,8 +12,9 @@ import { word } from '../src/shell.ts';
 import { bounded } from './boundary.ts';
 import { tempDir } from './temp.ts';
 import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
  * The home directory the walk is asked about, when a test names one. `os.homedir()` is mocked
@@ -40,6 +41,11 @@ vi.mock('node:os', async (original) => {
  * repository or workspace root, so a test that plants one at its own top has a ceiling it set
  * and does not depend on what sits above it -- on Windows the temp directory is under the
  * profile, which is where a stray lockfile is. `bounded()` is the one place that says so.
+ *
+ * **And the home directory is the temp directory unless a test names another.** A `.git` is no
+ * boundary when a workspace root is above it short of home, so a `TMPDIR` inside a pnpm or Yarn
+ * workspace -- a `tmp/` in a monorepo -- would carry every planted ceiling up to that root's
+ * lockfile. With home at the temp directory, nothing at or above it is read or asked about.
  */
 
 const own = { range: '^1.2.0', version: '1.4.0' };
@@ -49,8 +55,11 @@ function repoIn(prefix: string): string {
   return bounded(tempDir(prefix));
 }
 
-afterEach(() => {
-  homes.override = undefined;
+/** The temp directory by its real path, which the walk compares to home by. */
+const TEMP_HOME = realpathSync(tmpdir());
+
+beforeEach(() => {
+  homes.override = TEMP_HOME;
 });
 
 /** What `checkRuntime()` says about an app, or `undefined` when it lets it through. */
