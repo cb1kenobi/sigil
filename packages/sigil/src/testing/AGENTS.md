@@ -1482,17 +1482,20 @@ reporter's summary, and a run with no timeout has none of them.
   wrap the body.
 - **The worker does not live long enough to see a stall end, which is the
   finding the rest follows from.** A thread is torn down when its file's last
-  hook has run. A test with a 500 ms limit and a 1.5 s body, followed by one with a 200 ms
-  limit, ended its file 0.7 s after it started: the body was never seen to end. So `afterAll` holds the file open, up to `WAIT` (60 s, after the file's
-  last test), for as long as anything it stopped waiting for is unfinished, and
-  the work says how long it ran when it ends. That costs a **failing** run up to a
-  minute per file with a stalled test, and a run with no timeout nothing, which
-  is the only run it exists for. The hold is `afterAll`'s own timeout plus ten
-  seconds, so it can never be what fails a file. It is also why `afterAll` takes
-  `({}, suite)`: vitest reads a suite hook's first parameter for the fixtures it
-  names and refuses a rest element, a plain identifier, and every name nothing
-  defines, so the empty pattern is the one that works and `no-empty-pattern` is
-  switched off for that line.
+  hook has run. A test with a 500 ms limit and a 1.5 s body, followed by one with
+  a 200 ms limit, ended its file 0.7 s after it started: the body was never seen
+  to end. So `afterAll` holds the file open while anything it stopped waiting
+  for is unfinished: for as long as a child process is running, up to `WAIT` (60
+  s after the file's last test), and for `GRACE` (3 s) after the last one has
+  exited, which is long enough for a chain of spawns to start its next and short
+  enough that a body only waiting on a promise, which nothing here can see end,
+  costs 3 s and not a minute. That costs a **failing** run, and a run with no
+  timeout nothing, which is the only run it exists for. The hold is
+  `afterAll`'s own timeout plus ten seconds, so it can never be what fails a
+  file. It is also why `afterAll` takes `({}, suite)`: vitest reads a suite
+  hook's first parameter for the fixtures it names and refuses a rest element, a
+  plain identifier, and every name nothing defines, so the empty pattern is the
+  one that works and `no-empty-pattern` is switched off for that line.
 - **Three things are seen, each for what it is.**
   1. **A child process**, by `ChildProcess.prototype.spawn`, which `spawn`,
      `exec`, `execFile` and `fork` all go through. Each is recorded with its
@@ -1501,36 +1504,53 @@ reporter's summary, and a run with no timeout has none of them.
      throwing for an unhandled one). When a test is stopped the children it had
      started are named with how long each had run, and each says how long it ran
      when it exits. This is the number the Windows stalls are about: a `git`
-     that sat for 40 s.
+     that sat for 40 s. A command is written by the program's name and cut at 120
+     characters, and every control and format character in it or in a test's name
+     is written as `\uXXXX`, so a line is one line and starts with the prefix.
   2. **The body's own end**, by an accessor on `task.promises`, which vitest reads
-     right after a body returns, to wait for an assertion nobody awaited. That
-     read is the one place a body's end can be seen after its timeout has failed
-     it. The same property is read when an assertion is made, so a read after
-     the limit means "returned, or asserted again".
+     once, right after a body returns, to wait for an assertion nobody awaited.
+     That read is the one place a body's end can be seen after its timeout has
+     failed it. A body that makes an assertion vitest tracks (`.resolves`,
+     `.rejects`, `expect.poll`) reads and writes the same property while it runs,
+     and the write is how that is known: such a body's reads are not taken for
+     its end. The clock starts in this setup file's `beforeEach`, which runs before
+     the test file's own, so a slow `beforeEach` of the file's is counted in a
+     body's time though vitest's limit does not count it.
   3. **A synchronous body** needs neither: it cannot be stopped, so vitest finds
-     it overdue only when it returns, and the line says how long it ran.
+     it overdue only when it returns, and the line says how long it took. The
+     same line is written for a body that was ended by its own `afterEach`.
 - **What it does not see.** A body that **throws** after its limit is never seen
   to end, because nothing is read after a throw; it ends with "not seen to
-  finish in N s", which is a floor. A chain of spawns follows only the one in
-  flight when the test was stopped, not the ones the body starts after, because
-  nothing says which test a later `spawn` belongs to. A `spawnSync` is not
+  finish in N s", which is a floor, and so does a body that made a tracked
+  assertion. A chain of spawns follows only the child in flight when the test
+  was stopped, not the ones the body starts after, because nothing says which
+  test a later `spawn` belongs to; for the same reason **concurrent tests**
+  (`it.concurrent`) are charged with each other's children. A `spawnSync` is not
   tracked. Something that is neither a child process nor an `await` that
   returns -- a `fetch`, a file system call -- shows only as a body that ended or
   did not. A hook (`beforeAll`, `beforeEach`) has no body to see, so it is
-  reported with the children that were running for it. `examples/*` have no
-  vitest config of their own, so their tests are not covered. Timing is
-  measured on the worker's event loop, so a synchronous stretch in the same file
-  delays an `exit` event and makes a child look as long as the stretch.
+  reported with the children that were running for it, from the end of its file
+  for a suite hook. A test file's own `afterEach` or `afterAll` that fails stops
+  vitest running the rest, and this file's runs last, so a timeout in one of
+  those is not reported. A test that passes on a `retry` says so once, for the
+  attempt that timed out, and a test marked `fails` is left alone. `isolate:
+  false` would keep the first file's state for the next: no config sets it.
+  `examples/*` have no vitest config of their own, so their tests are not
+  covered. Timing is measured on the worker's event loop, so a synchronous
+  stretch in the same file delays an `exit` event and makes a child look as long
+  as the stretch.
 - **It changes nothing about a result and prints nothing on a passing run,
   and both are asserted.** `timeout-report.test.ts` runs a vitest of its own
   over `test/fixtures/timeout-report/`, whose limits are 300 ms and each of which
   fails on purpose, with the setup file and without it, and compares the two
-  runs' results test by test. A third run of a passing file asserts that stderr
-  is empty. Cost on a passing run: per test, one accessor and one `WeakMap`
-  entry; per spawn, two listeners. Measured as three alternating runs with and
-  without it, on a run of 2,629 tests (1.34, 1.02 and 1.24 s without; 1.17,
-  1.05 and 1.00 s with) and on three spawning files (35.77, 35.85 and 35.72 s
-  without; 35.75, 35.90 and 35.60 s with); the difference is smaller than the spread.
+  runs' results test by test; a run of a passing file asserts that no line was
+  written. The nested run's results and vite's cache go to a `tempDir()`, since
+  both default to the working tree. Cost on a passing run: per test, one accessor
+  and one `WeakMap` entry; per spawn, two listeners. Measured as three
+  alternating runs with and without it, on a run of 2,629 tests (1.34, 1.02 and
+  1.24 s without; 1.17, 1.05 and 1.00 s with) and on three spawning files (35.77,
+  35.85 and 35.72 s without; 35.75, 35.90 and 35.60 s with); the difference is
+  smaller than the spread.
 - **A decision to confirm: the hold.** Without it the worker is gone before most
   stalls end, and a stall that ends after the file has is the usual case.
   Dropping it leaves the line at "stopped at its limit" plus a floor. `WAIT` is

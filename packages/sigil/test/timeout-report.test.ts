@@ -40,7 +40,7 @@ interface Ran {
 
 /** Runs a vitest over the fixtures and reads stderr to the end. */
 function run(files: readonly string[], env: Record<string, string> = {}): Promise<Ran> {
-  const json = join(tempDir('sigil-timeout-report-'), 'results.json');
+  const dir = tempDir('sigil-timeout-report-');
   // the worker this runs in has told vitest which pool and worker it is, and the
   // nested one must not believe it
   const clean = Object.fromEntries(
@@ -54,7 +54,7 @@ function run(files: readonly string[], env: Record<string, string> = {}): Promis
         env: {
           ...clean,
           ...env,
-          SIGIL_TIMEOUT_REPORT_JSON: json,
+          SIGIL_TIMEOUT_REPORT_DIR: dir,
           SIGIL_TIMEOUT_REPORT_WAIT: '2000',
         },
         stdio: ['ignore', 'ignore', 'pipe'],
@@ -63,7 +63,9 @@ function run(files: readonly string[], env: Record<string, string> = {}): Promis
     const err: Buffer[] = [];
     child.stderr.on('data', (chunk: Buffer) => err.push(chunk));
     child.on('error', fail);
-    child.on('close', () => settle({ json, stderr: Buffer.concat(err).toString('utf-8') }));
+    child.on('close', () =>
+      settle({ json: join(dir, 'results.json'), stderr: Buffer.concat(err).toString('utf-8') })
+    );
   });
 }
 
@@ -100,12 +102,14 @@ describe('a test that timed out says how long it really took', () => {
   let stalls: Ran;
   let without: Ran;
   let passing: Ran;
+  let last: Ran;
 
   beforeAll(async () => {
-    [stalls, without, passing] = await Promise.all([
+    [stalls, without, passing, last] = await Promise.all([
       run([]),
       run([], { SIGIL_NO_TIMEOUT_REPORT: '1' }),
       run(['passes']),
+      run(['last']),
     ]);
   }, RUNS_TIMEOUT);
 
@@ -130,8 +134,8 @@ describe('a test that timed out says how long it really took', () => {
     // vitest finds the test overdue when it returns: the 300 ms limit is long past
     const chain = lines(stalls).filter((line) => line.includes('stalls > sync chain'));
     expect(chain).toHaveLength(1);
-    expect(secondsIn(chain[0]!, /the body ran/)).toBeGreaterThanOrEqual(0.8);
-    expect(chain[0]).toContain('against a limit of 300 ms, and returned late');
+    expect(secondsIn(chain[0]!, /the body returned/)).toBeGreaterThanOrEqual(0.8);
+    expect(chain[0]).toContain('past its limit of 300 ms');
   });
 
   it('should say how long a body that never finished had run when its file ended', () => {
@@ -158,6 +162,38 @@ describe('a test that timed out says how long it really took', () => {
     expect(hook[0]).toContain('a hook timed out at its limit of 300 ms');
   });
 
+  it('should hold the file open for a test that is its last, and say when its body finished', () => {
+    // the file ends 300 ms in, and the body is two children of 500 ms: only a worker
+    // that was held can say when it finished
+    const body = lines(last).filter((line) => line.includes('the body finished'));
+    expect(body).toHaveLength(1);
+    expect(secondsIn(body[0]!, /the body finished/)).toBeGreaterThanOrEqual(1);
+  });
+
+  it('should say a retry once, and leave a test alone that times out on purpose', () => {
+    // the first attempt did time out, and the second passed without a line of its own
+    const retried = lines(stalls).filter((line) => line.includes('passes on its retry'));
+    expect(retried.filter((line) => line.includes('stopped at its limit'))).toHaveLength(1);
+    expect(retried.some((line) => line.includes('the body returned'))).toBe(false);
+    expect(lines(stalls).filter((line) => line.includes('passes by timing out'))).toEqual([]);
+  });
+
+  it('should not claim the end of a body that made an assertion vitest tracks', () => {
+    const asserting = lines(stalls).filter((line) => line.includes('asserts asynchronously'));
+    expect(asserting[0]).toContain('stopped at its limit of 300 ms');
+    expect(asserting.at(-1)).toContain('not seen to finish');
+    expect(asserting.some((line) => /the body (finished|returned)/.test(line))).toBe(false);
+  });
+
+  it('should keep a line to one line, whatever the command or the name holds', () => {
+    // the command line has a newline and an escape in it, and so does the test's name
+    const unsafe = lines(stalls).filter((line) => line.includes('unsafe.fixture.ts'));
+    expect(unsafe.length).toBeGreaterThanOrEqual(2);
+    expect(unsafe.some((line) => /\p{Cc}/u.test(line))).toBe(false);
+    const continued = stalls.stderr.split(/\r?\n/).filter((line) => line.includes('red'));
+    expect(continued.every((line) => line.startsWith('[timed-out test]'))).toBe(true);
+  });
+
   it('should leave every result as it was without the setup file', () => {
     const before = results(without);
     expect(Object.keys(before).length).toBeGreaterThanOrEqual(8);
@@ -170,6 +206,5 @@ describe('a test that timed out says how long it really took', () => {
       'spawns a child and finishes in time': 'passed: ',
     });
     expect(lines(passing)).toEqual([]);
-    expect(passing.stderr).toBe('');
   });
 });

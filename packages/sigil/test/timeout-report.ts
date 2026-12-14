@@ -1,5 +1,6 @@
 import { ChildProcess } from 'node:child_process';
 import { writeSync } from 'node:fs';
+import { basename } from 'node:path';
 import { afterAll, afterEach, beforeEach } from 'vitest';
 import type { RunnerTask as Task, RunnerTestSuite as Suite } from 'vitest';
 
@@ -28,6 +29,14 @@ const PREFIX = '[timed-out test]';
  */
 const WAIT = Number(process.env.SIGIL_TIMEOUT_REPORT_WAIT ?? 60_000);
 
+/**
+ * How long the hold lasts after the last child process has exited, when nothing
+ * the file stopped waiting for has finished: a body that is only waiting on a
+ * promise has nothing this file can see end, so it is not held for the whole of
+ * `WAIT`. Long enough for a chain of spawns to start its next one.
+ */
+const GRACE = Math.min(3000, WAIT);
+
 /** A child process a test started: when, and until when. */
 interface Child {
   command: string;
@@ -51,7 +60,11 @@ interface Stopped {
 
 /** The test now running, whose body this file is waiting to see finish. */
 interface Running {
-  /** The last time vitest read `task.promises`, which it does when a body returns. */
+  /** Whether the test made an assertion vitest tracks, which also reads `task.promises`. */
+  asserted?: boolean;
+  /** How many errors this task had before this attempt, because retries keep them. */
+  errors: number;
+  /** When vitest read `task.promises`, which it does once, as a body returns. */
   read?: number;
   start: number;
   stopped?: Stopped;
@@ -71,6 +84,8 @@ const seconds = (ms: number): string => `${(ms / 1000).toFixed(1)} s`;
 const live = new Set<Child>();
 const slowest: Child[] = [];
 const watching: Stopped[] = [];
+/** When a child process last exited, which is what `GRACE` is counted from. */
+let lastExit = 0;
 
 /**
  * One line to the real stderr. It goes through `writeSync()` rather than
@@ -83,6 +98,18 @@ function say(line: string): void {
   } catch {
     // a closed stderr is no reason to fail a test
   }
+}
+
+/**
+ * Text that is safe to put in a log line. A command line or a test name can hold
+ * a control or format character, which would end the line or move the cursor,
+ * and a line that does not start with the prefix cannot be searched for.
+ */
+function plain(text: string): string {
+  return text.replace(
+    /[\p{Cc}\p{Cf}]/gu,
+    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`
+  );
 }
 
 function listChildren(children: Iterable<Child>, at: number): string {
@@ -110,12 +137,12 @@ function nameOf(task: Task): string {
   ) {
     names.unshift(at.name);
   }
-  return names.join(' > ');
+  return plain(names.join(' > '));
 }
 
-/** The timeout vitest recorded against a task, if it did. */
-function timeoutOf(task: Task): { hook: boolean; limit: number } | undefined {
-  for (const error of task.result?.errors ?? []) {
+/** The timeout vitest recorded against a task, if it did, from its `from`th error on. */
+function timeoutOf(task: Task, from = 0): { hook: boolean; limit: number } | undefined {
+  for (const error of task.result?.errors?.slice(from) ?? []) {
     const match = TIMED_OUT.exec(error.message);
     if (match) {
       return { hook: match[1] === 'Hook', limit: Number(match[2]) };
@@ -129,12 +156,10 @@ function isOver(watched: Stopped): boolean {
   if (watched.finished !== undefined) {
     return true;
   }
-  // a body that throws is never seen to end, but the children it was waiting on
-  // are, and it has no more to say once they have gone
-  return (
-    (!watched.body || watched.children.size > 0) &&
-    [...watched.children].every((child) => child.end !== undefined)
-  );
+  // a hook has no body to see end, and has nothing more to say once its children
+  // have gone. A body is over only when it is seen to finish: the children it
+  // was waiting on are not the end of a chain of spawns
+  return !watched.body && [...watched.children].every((child) => child.end !== undefined);
 }
 
 const GUARD = Symbol.for('sigil.timeout-report');
@@ -155,7 +180,12 @@ if (!proto[GUARD]) {
   proto.spawn = function (this: ChildProcess, ...args: unknown[]): unknown {
     const result = spawn.apply(this, args);
     const child: Child = {
-      command: this.spawnargs.join(' ').slice(0, 120),
+      // the program by its name, because the path to node is most of 120 characters
+      command: plain(
+        [...[basename(this.spawnargs[0] ?? ''), ...this.spawnargs.slice(1)].join(' ')]
+          .slice(0, 120)
+          .join('')
+      ),
       pid: this.pid,
       start: now(),
     };
@@ -165,6 +195,7 @@ if (!proto[GUARD]) {
         return;
       }
       child.end = now();
+      lastExit = child.end;
       live.delete(child);
       slowest.push(child);
       slowest.sort((a, b) => b.end! - b.start - (a.end! - a.start));
@@ -187,18 +218,25 @@ if (!proto[GUARD]) {
 const entries = new WeakMap<Task, Running>();
 
 beforeEach(({ task }) => {
-  const entry: Running = { start: now() };
+  // this setup file's `beforeEach` runs before the test file's own, so a body is
+  // timed from before its file's hooks: a test with a slow one reads longer than
+  // vitest's limit, which counts the body alone
+  const entry: Running = { errors: task.result?.errors?.length ?? 0, start: now() };
   entries.set(task, entry);
-  // vitest reads `task.promises` right after a body returns, to wait for an
-  // assertion nobody awaited, and that read is the one place the end of a body
-  // can be seen once the timeout has already failed it. A body that throws is
-  // never seen to end. The property is read when an assertion is made as well,
-  // so a read after the limit is "returned, or asserted again", which is close
-  // enough to say how long a stall was
+  // vitest reads `task.promises` once, right after a body returns, to wait for
+  // an assertion nobody awaited, and that read is the one place the end of a
+  // body can be seen once the timeout has already failed it. A body that throws
+  // is never seen to end. A body that makes an assertion vitest tracks
+  // (`.resolves`, `.rejects`, `expect.poll`) reads and writes it as well, and
+  // the setter is how that is known: such a body cannot be told apart from its
+  // own end, so its reads are not taken for it
   let promises: unknown;
   Object.defineProperty(task, 'promises', {
     configurable: true,
     get() {
+      if (entry.asserted) {
+        return promises;
+      }
       entry.read = now();
       const watched = entry.stopped;
       if (watched && watched.finished === undefined) {
@@ -210,24 +248,30 @@ beforeEach(({ task }) => {
       return promises;
     },
     set(value: unknown) {
+      // the read that came just before this write was the assertion looking for the list
+      entry.asserted = true;
+      entry.read = undefined;
       promises = value;
     },
   });
 });
 
 afterEach(({ task }) => {
-  const timeout = timeoutOf(task);
   const entry = entries.get(task);
+  // a test that is meant to fail passes by timing out, and a retry that passes
+  // keeps the errors of the attempt before it: neither is a stall to explain
+  const timeout = entry === undefined || task.fails ? undefined : timeoutOf(task, entry.errors);
   if (timeout === undefined || entry === undefined) {
     return;
   }
   const { limit } = timeout;
   const at = now();
-  if (!timeout.hook && entry.read !== undefined && entry.read - entry.start >= limit) {
-    // a body that never yields cannot be stopped: the timer waits until it
-    // returns, and vitest then fails it for being late
+  if (!timeout.hook && entry.read !== undefined) {
+    // the body had already returned when vitest found it overdue: one that never
+    // yields cannot be stopped, since the timer waits for it, and one that was
+    // ended by its own `afterEach` returns before this runs
     say(
-      `${nameOf(task)}: the body ran ${seconds(entry.read - entry.start)} against a limit of ${limit} ms, and returned late`
+      `${nameOf(task)}: the body returned ${seconds(entry.read - entry.start)} after the test started, past its limit of ${limit} ms`
     );
     return;
   }
@@ -280,17 +324,26 @@ afterAll(async ({}, suite) => {
   }
   // a worker is torn down when its file ends, which is before a stall is over:
   // holding it is what lets the work that outlived its limit say how long it ran
-  while (watching.some((watched) => !isOver(watched)) && now() - ended < WAIT) {
+  // for as long as a child process is running, and for `GRACE` after the last
+  // one: a body that is only waiting on a promise has nothing here to see end
+  while (
+    watching.some((watched) => !isOver(watched)) &&
+    now() - ended < WAIT &&
+    (live.size > 0 || now() - Math.max(ended, lastExit) < GRACE)
+  ) {
     await new Promise((resolve) => later(resolve, 50));
   }
   const at = now();
   for (const watched of watching) {
     if (!isOver(watched)) {
+      const still = running(
+        [...watched.children].filter((child) => child.end === undefined),
+        at
+      );
       say(
-        `${watched.name}: not seen to finish in the ${seconds(at - watched.start)} after it started, ${seconds(at - ended)} of them after its file ended.${running(
-          [...watched.children].filter((child) => child.end === undefined),
-          at
-        )}`
+        watched.body
+          ? `${watched.name}: not seen to finish in the ${seconds(at - watched.start)} after it started, ${seconds(at - ended)} of them after its file ended.${still}`
+          : `${watched.name}: a hook's child processes were still running ${seconds(at - ended)} after its file ended.${still}`
       );
     }
   }
