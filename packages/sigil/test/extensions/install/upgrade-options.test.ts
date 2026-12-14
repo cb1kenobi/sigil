@@ -763,8 +763,9 @@ describe('extensions upgrade --dry-run, a GitHub record', () => {
 
 /**
  * What a case that runs `git` is given, where vitest's 10 s is not enough on a Windows runner
- * that stalls (SIG-1095). A case here is about fifteen spawns -- `repositoryIn()`'s five, an
- * install's and an upgrade's -- and took 0.7 s to 1.9 s on the Windows jobs of an idle run. On one
+ * that stalls (SIG-1095). A case here is about fourteen spawns -- `repositoryIn()`'s four, an
+ * install's and an upgrade's -- and took 0.7 s to 1.9 s on the Windows jobs of an idle run, when
+ * `repositoryIn()` still spent five and a case was fifteen (SIG-1205 took one off). On one
  * job the two `--dry-run` cases took 9.9 s and 10.0 s, the second failing, while every other file
  * touching the file system ran ten times slower beside them. A dry run spawns no more than the
  * upgrade it answers for, so the time was the moment in the run and not the command.

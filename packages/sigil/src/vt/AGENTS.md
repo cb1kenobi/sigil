@@ -611,7 +611,9 @@ interface rather than inventing one. They are written for the surface
   A writer that finds its file blocking sits in `write()` once the pipe is full (macOS
   `sample` put it in `write` under `uv__try_write`), and does nothing until the reader
   reads. `packages/sigil/scripts/shared-pipe-mode.mjs` runs six cases and prints what each
-  did; run on macOS with node 26.14 four times, every case answered the same each time. The
+  did; run on macOS with node 26.14 four times, every case answered the same each time (the
+  second and third with a harness that began reading the pipe when `outer` left,
+  which SIG-1102 found and removed: "Trial 2 was measured against a reader", below). The
   writer returns `false` and its timer runs when nobody exits, and when the other process
   leaves **before** the writer opens its stdout, which is SIG-1097's wait for `ppid` to
   change. It blocks when the other leaves **after** it -- measured with the writer waiting
@@ -621,9 +623,8 @@ interface rather than inventing one. They are written for the surface
   direction -- the parent is the writer, and its node child leaves after the parent opened
   stdout -- blocks too, and the same parent with the child still running returns, which is
   what separates the exit from the spawn. A parent that opens stdout and then spawns an
-  inheriting child blocks with nobody exiting at all. Linux is not measured: `ResetStdio()`
-  is the same code under `__POSIX__` and the flag is the file's on both, so it is expected
-  to behave the same, and the script is how to find out. (A `stdio: 'pipe'` stream is a
+  inheriting child blocks with nobody exiting at all. Linux was measured afterwards and
+  answers the same in all six (SIG-1102, below). (A `stdio: 'pipe'` stream is a
   socketpair on POSIX, and the probe's pipe is one, so "pipe" here is the file and not a
   kind.)
 
@@ -631,7 +632,7 @@ interface rather than inventing one. They are written for the surface
   because blocking is what any program does there and the reader is what ends it. So a site
   is exposed when it is a node process whose stdout or stderr is a pipe, that makes the
   pipe blocking by spawning with `inherit` or by a node process sharing it exiting, and
-  that must then act while the pipe is full. Only the write side was examined: `inherit` clears the flag on a shared stdin pipe as well, and what that does to a reader was not. Searched over tracked files: `stdio: 'inherit'`
+  that must then act while the pipe is full. Only the write side was examined here: the read side of a shared stdin, which `inherit` also makes blocking, is SIG-1102's entry below. Searched over tracked files: `stdio: 'inherit'`
   and the array form, `.unref()` on a spawned child, `detached` (`vt/spawn.ts` and
   `dependencies.ts`, whose children have pipes), `writableNeedDrain` and `'drain'` (the
   SIG-1097 test and the `chatter` writers only), `process.stdout.write` inside `-e`
@@ -649,14 +650,21 @@ interface rather than inventing one. They are written for the surface
   - `extensions/spawn.ts` and `components/editor.ts` spawn with `inherit` and wait, so the
     parent's own pipe is blocking from the spawn on; nothing is written while the child
     runs and nothing afterwards needs a timer while it is full (the editor is on a tty,
-    which was not measured). `cli/src/commands/new.ts`, `scripts/temp-leaks.mjs` and
+    which node always writes blocking, so a spawn changes nothing: SIG-1102, below).
+    `cli/src/commands/new.ts`, `scripts/temp-leaks.mjs` and
     `packages/sigil/scripts/base-checkout.mjs` are `spawnSync` or an awaited `close` with
     the same wait.
   - The tests that spawn `['ignore', 'pipe', 'inherit']`, and
     `website/scripts/lib/home-capture.ts`, make their own process's stderr blocking, which
     is harmless because its reader keeps reading. `demos/mcp/01-server.js` is the same.
-  - In `vt/spawn.test.ts`, `stall-host.ts` and `bun-quiet-host.ts`, every grandchild but
-    the cap test's is the plain `chatter` writer (the host's cap and `destroy()` end it
+  - The cap tests' flood grandchild (`test/vt/flood.ts`, SIG-1202) is the one reader of a
+    shared stdin: it waits on it for end of file and reads no data, and libuv reads only
+    after the file is ready, so its parent exiting and putting the file back to blocking
+    cannot stall it. It opens stdout only after that end, when its parent is gone, so it is
+    not a writer that a later reset can block either. Measured by the review: the handshake
+    held in every run on node 26.14 and Bun 1.4.4 on macOS; Linux is by reading.
+  - In `vt/spawn.test.ts`, `stall-host.ts` and `bun-quiet-host.ts`, every other grandchild
+    is the plain `chatter` writer (the host's cap and `destroy()` end it
     however it is blocked, and the assertions are about the host), a timer that writes
     nothing, or a few bytes into a pipe the host is reading (`stall-host.ts`'s `tail`,
     which is `fs.writeSync(1, ...)` and never opens `process.stdout`, and the `go`
@@ -668,6 +676,113 @@ interface rather than inventing one. They are written for the surface
   and needs it to act while a pipe is full has to make that grandchild open its stdout only
   once nothing else sharing the pipe will leave or spawn with `inherit` after it, the way
   SIG-1097's does with `ppid`.
+
+  **Linux answers as macOS does, a terminal is always blocking, and a reader of a shared
+  stdin pipe can stall** (SIG-1102). The three things SIG-1099 left unmeasured, by
+  `scripts/shared-pipe-mode.mjs` (no argument is the six above, `--terminal` and `--read`
+  are the new two; see its header). None of them exposes a site in the repository, and nothing
+  is changed.
+  - **Linux.** The six trials on GitHub's `ubuntu-latest` (x64, kernel 7.0.0-1018-aws and
+    7.0.0-1020-azure, run 49185071549, three runs of the six in each of three jobs, one per
+    node): node 22.23.5 (libuv 1.51.0), 24.22.3 and 26.13.1 (both libuv 1.52.1) gave the same
+    answer in each of the nine, and the same as macOS with node 26.14: the writer returns
+    `false` after 184 writes (187 once) and its timer runs when nobody exits, when the other
+    process leaves before it opens stdout, and when the other is still running (trials 1, 2,
+    5), and blocks when the other leaves after it opened stdout, when the other is its node
+    child that leaves, and when it spawns an inheriting child with nothing exiting (3, 4, 6).
+    Linux is the fork path of libuv's spawn and macOS the `posix_spawn` one, so the claim above
+    that both clear the flag is now measured on both. The audit's conclusion stands.
+  - **Trial 2 was measured against a reader, and is not any more** (found by re-measuring
+    it). When a child exits, node resumes whatever of its `stdio: 'pipe'` streams is not
+    flowing and reads it to the end, `pause()` or not (`flushStdio()` in
+    `lib/internal/child_process.js`; a paused pipe whose child exited was empty 500 ms later, 1 MB
+    read, on node 26.14). The tester **is** `outer`, so in the trials where `outer` leaves (2
+    and 3) the harness began reading the pipe the moment it did, and a writer was then
+    racing a drain: one that outran it returned `false` after hundreds or thousands of writes,
+    and one that did not never returned. Which it was depended on how fast the writer went and
+    how loaded the machine was, and not on the file's mode. That is why trial 2 read "returns"
+    in run 49092803046 (530 to 2,437 writes, with the probe of that run) and "blocked" on the
+    same nodes in run 49094891532 and in all twelve runs on a loaded Mac (node 26.14, load 12 to
+    34, before and after the probe's counters became a rename), with nothing changed but how
+    much the writer did per write -- and why a trial 3 that said "blocked" was not shown to
+    be: its count was growing, at about 9 MB/s, through the whole three seconds. The tester is
+    now `sh -c '"$0" -e "$1"; sleep 30'`, the way the terminal trials already were, so nothing
+    drains: trial 2 returns after 191 writes on macOS (the pipe's read-ahead; 40 of 40 runs at
+    load 3 to 9, 25 of 25 beside 24 busy loops, load 7 to 28, and 23 of 24 at load 11 to 27
+    before the verdict below existed: the other said "blocked" and nothing recorded how much
+    it had written, and it was not seen again in the 65 runs after) and after 184 on Linux, and the count of a
+    writer in trial 3, 4 or 6 stands still (128 writes, 134 once) for the whole wait. The
+    verdict now says so itself: "blocked" is a count that did not move in the last half second
+    (printed with it), a writer still counting is "still writing", and one that has written
+    nothing is `the writer never wrote`, so a runner that started it too late is not called
+    blocked. Trial 4 was never measured against a reader -- its `outer` is the writer and
+    stays until the fill returns, so the tester did not leave -- and 6 never had an `outer`
+    that left, so the audit's blocking claims for the exit rest on trial 3 alone and on 4 as
+    it was.
+  - **A terminal.** The same six with the writer's stdout a pty (`Bun.spawn({ terminal })`,
+    Bun 1.4.4, read by nothing after its first chunk) stop **in all six**, trial 1 included,
+    on macOS (after 2 writes) and on Linux with the three nodes (after 19 writes, 21 once; run
+    49094891532, the last version of the probe). `write()` on a terminal never returns
+    `false` -- a pty read continuously took 598,331 writes in 1.5 s without one, in review --
+    so "blocked" is the writer's count of writes standing still between two samples half a
+    second apart, and not the `false` the pipe trials look for. (The first version said
+    "blocked" for a writer that was merely fast, and ran trials 2 and 3 on a pty that had
+    been hung up, because a pty goes when its session leader exits. The writer now runs under
+    a shell that outlives it.) A terminal needs no spawn or exit to be
+    blocking: `tty.WriteStream`'s constructor calls `setBlocking(true)` (read off
+    `require('tty').WriteStream.toString()`), which is node's own rule for a terminal, so
+    `inherit` has nothing to take away and `components/editor.ts` cannot be relying on a
+    write that does not block -- it never had one. The terminal is not a pipe's file in
+    another form, and the pipe audit's exposure rule does not apply to it.
+  - **A reader of a shared stdin.** `inherit` clears `O_NONBLOCK` on a stdin pipe, and a
+    node process that is **reading** that pipe then stalls its whole event loop when a read
+    fills libuv's buffer: with the file blocking, the next read has no `EAGAIN` to stop on and
+    waits in `read()` for another byte, which is the behaviour the measurement is consistent
+    with (it is libuv's `uv__read` reading again after a full buffer; not read off the
+    source). A reader with one timer every 20 ms, fed one 65,536 byte write a second in and one
+    more byte two seconds later: with no child, with a child spawned `stdio: 'ignore'`, and
+    with an inheriting child and **one** byte, the timer runs throughout; with an inheriting
+    child and **65,536** bytes, it stops after the read -- the bytes arrive, the timers do
+    not -- and runs again with the next byte. It takes a read that exactly fills the buffer with nothing left
+    behind it: 65,535 bytes did not stall (a reviewer's run). Measured on macOS (node 26.14) and Linux (the
+    three nodes above, in both runs; a slow runner once ran the tick after the extra byte late,
+    which the probe now waits for), over a shell pipe and over a socketpair (what a node parent hands a
+    child), the same each time. A terminal is not like that: the reader on a pty fed 65,536
+    bytes stays alive on both, but that trial cannot reach the condition above, because a read
+    from a terminal is not expected to fill a 64 kB buffer (not measured), so it shows only
+    that nothing else about `inherit` stalls a terminal reader.
+  - **What reads a piped stdin in this repository, and spawns `inherit` afterwards.** Searched
+    over tracked files for `process.stdin`, `createInterface`, `stdin` options and every
+    `inherit`: `mcp/src/server.ts` reads a pipe with `readline` and never spawns `inherit` --
+    each tool call is a child with `stdio: ['ignore', 'pipe', 'pipe', 'ipc']`; the terminal
+    wrapper and `editor.ts` read a terminal; `cli/src/commands/new.ts` spawns after its
+    prompts and reads nothing after; `extensions/spawn.ts` sets the exit code and returns, so a caller that goes on reading
+    is the one that can be hurt. That caller is `repl()`'s line mode (`components/repl.ts`),
+    which reads a piped stdin with `readline` and then runs whatever `onSubmit` does --
+    and `commandRepl()` (`components/command-repl.ts`) is first-party code that makes
+    `onSubmit` run each line through `main()`, so `echo 'deploy prod' | mycli repl` over a
+    mounted extension reaches `runProgram()` and its `stdio: 'inherit'` and then reads on (read
+    off the code, not run through `commandRepl()`). Reproduced there with the real `repl()`: `onSubmit` spawning
+    `/bin/sleep` with `stdio: 'inherit'` on its first line, fed 65,536 bytes of lines by a shell
+    pipe (a throwaway script, not kept), froze the timer from the read until the next byte arrived (46 ticks at 1.8 s and again at 2.6 s,
+    93 at 4.0 s, after the closing line at 3 s) where the same REPL without the spawn kept ticking.
+    The child of that extension reads the same script from the same stdin, so the setup was
+    already wrong before the stall: it takes the lines the REPL was going to run.
+  - **Not fixed, and why.** The cost is a pause until the writer sends another byte or ends,
+    and it is a deadlock only for an interactive writer that sends a whole buffer at once and
+    waits for a reply. The one way found to take it back is `handle.setBlocking(false)` on
+    `process.stdin._handle` (not tried), which is not public API, and `inherit` is documented as handing
+    the child the terminal, so a piped stdin is outside what `extensions/spawn.ts` promises.
+    The decision covers `commandRepl()` too, and is the one to overrule if a piped REPL over
+    extensions is meant to work: a fix would give `runProgram()` a stdin of its own when its
+    own is not a terminal.
+    An app that has to run an inheriting child under a piped REPL gives it
+    `stdio: ['ignore', 'inherit', 'inherit']` or a pipe of its own for stdin, which leaves
+    the descriptor alone (`'ignore'` for every descriptor was measured on both platforms, and
+    this array by hand on macOS, outside the probe). That is written for an app's author under
+    "A REPL over the app's own commands" in the package README, and the extensions guide
+    points there. A test of it would be a test of libuv's read loop, which is the reason SIG-1099 chose not to have one; the probe is run by
+    hand.
 
   **Two immediates, because Bun reads later than Node does.** Node's poll phase is
   between the timers and the first `setImmediate`, so one yield reaches the pipe. Bun
@@ -752,6 +867,50 @@ interface rather than inventing one. They are written for the surface
   the path is not platform-gated, there is no process group to hang up there, and what a
   grandchild holding a destroyed pipe does is the platform's (the Node test is skipped
   there, the Bun test has no Windows job).
+
+  **A Bun host does not hear a child exit once a pipe it reads is flooded, and the cap test
+  holds the flood back until it has** (SIG-1202). SIG-1144 made the parent of the never-quiet
+  grandchild wait for the grandchild's `r` on stderr before it exited, so that the exit could
+  not race the grandchild's start -- and that put the flood _before_ the exit. The Bun test then
+  failed on about half the GitHub-hosted macOS jobs, with the 40 s timeout and not the cap.
+  **Reproduced on an idle machine (load 3 to 5), ten runs in ten**: the parent logged that it
+  had the `r` and was exiting, the host logged its first read at 45 ms, and the child's `exit`
+  event **never came** in the 12 s the run was given, so `exited` had nothing to resolve
+  and the host could not even act on a `SIGTERM`. It is the starvation `STARVED_MS` is
+  written for, one step earlier: that bound is set by the `exit` listener (`overdue`), and
+  the exit is itself one of the things Bun's pipe reads starve. Before SIG-1144 the parent
+  `unref()`ed the grandchild and left at once, the exit was reported while the grandchild was
+  still starting, and the flood began after it; that was the order the cap was written for, and
+  was also the race SIG-1144 closed from the other end, so neither order alone is right.
+  `test/vt/flood.ts` is both: the grandchild is up (`r`) before the parent leaves, and it
+  opens stdout only when its stdin ends, which is the host's pipe to the child, ended when the
+  host handles the child's `exit` (`seenExit()`; `child_process` does that itself, and the
+  test says it in the listener so the order is written where a reader looks). So the flood
+  starts strictly after the host has the exit, with no wait of any length, and a runner slow to
+  start the grandchild only delays the flood. **One window is left**: the host's grace is
+  already running when the grandchild is told, so the flood has to reach the host within
+  `DRAIN_MS` (250 ms) of the exit, or the host gives up at the grace with nothing read, which is
+  SIG-1144's failure moved from a process start to the wake of an idle process (a flood delayed
+  300 ms in a scratch copy gave `waited: 251, read: false`). It was 0.5 to 1.1 ms idle and 0.7 to
+  8.8 ms at a load average of 43, so about 30 times the margin on a 18-core machine; a hosted
+  3-core runner was not measured. Closing it would take the SIG-1097 hold, which is another
+  mechanism, so it is recorded instead. `bun-quiet-host.ts` and the Node cap test share
+  that one definition. The Bun test now runs the host with a 20 s limit, kills the group of the
+  child it started if it is hit, and fails naming the step the host reached (`child`, `exit`,
+  `exited`) and what it was waiting for, where it was a bare 40 s timeout. Measured after:
+  `exited` at 2.57 s in 24 of 24 runs at a load average of 16 to 18, six at a time, with 16
+  busy loops beside them on 18 cores. Sabotaged: putting the flood back at the grandchild's
+  start fails the Bun test with `still waiting for the child's `exit` event ... it reached [child N]`
+  at 20 s, ten of ten reproduced by hand. **The shape before SIG-1144 had the same
+  dependence and failed less**: its parent left at once, so the exit was normally seen before
+  the grandchild had started, and it hung only when the host was descheduled across the flood
+  start (one hang in about 50 runs with the host stopped for 400 to 600 ms with `SIGSTOP`, none in
+  64 with the machine at a load average of 27 and no stop) -- which is the 1 in 39 macOS jobs
+  that failed without SIG-1144 (#1084). The new order has no such window. **What is not fixed, and is a Bun limit**: a Bun host
+  whose child exits while a grandchild is already flooding a pipe it reads gets no `exit`
+  until the flood ends, which `spawn.ts` cannot bound because it is not told. Nothing in sigil
+  runs that way; a real fix would need a way to ask Bun whether a pid is gone from a loop
+  that is only serving reads, and is a follow-up if anything comes to need it.
 
 ### Follow-ups, and what is deliberately not here
 

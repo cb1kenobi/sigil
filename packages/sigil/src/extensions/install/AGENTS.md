@@ -883,28 +883,28 @@ scripts it will not run are something a caller has to be told; they arrive as
       new message, the new loop passes) and the parentage by removing it; the Windows jobs
       are the only real proof of either.
     - **The real-bun case's steps share one budget, and what runs out first is named (SIG-1128).**
-      SIG-1126's 40 s is a limit on one read, and the case makes several slow steps in a row --
+      SIG-1126's 40 s is a limit on one read (it was 20 s for a while, which a cold first read on node 22 failed; see SIG-1127), and the case makes several slow steps in a row --
       the first read, the install with its stop (30 s on Windows), the reads that wait for bun and
       git to show up, and the wait and read that check the tree is gone -- each with a limit of its
       own and none counted against the others. A run in which each was slow and one read hung
-      reached vitest's 90 s first, and that failure says only that the test timed out, which is
+      reached vitest's timeout (90 s then) first, and that failure says only that the test timed out, which is
       what SIG-1126 set out to stop. Now `budgetOf(BUDGET)` is made when the case begins, with
       `BUDGET` the test's timeout less 15 s (90 s then, 120 s since SIG-1127; `new-linters.test.ts`'s shape, which gives its install
       and two lint runs one deadline), and every read is `listed(spent, step)`: it gets at most
       `LISTING_DEADLINE` and no more than is left, and one that does not answer fails as
       `<step> failed after it was given N ms: listing the process table ... timed out`. A step
-      that begins with nothing left says so (`<step> had no time left`) without starting. The
+      that begins with nothing left says so (`the budget ran out in <step>`, since SIG-1149) without starting. The
       install is checked rather than shortened: `spent.need('the install', timeout + 10_000)` fails
       naming it if less than its stop and the 10 s the manager's own `giveUp` may add is left (it
       checks the start, and the install is bounded by that stop and not by the budget), because an install
       given less than its stop has less time for bun and git to start and then fails as "no read
       held bun with git under it", which is the wrong thing to blame. The 15 s over is what ending
-      a process and reporting it cost; a budget that ends at 75 s puts a named failure first
-      whatever the steps took before it, and a first read of 35 s or more on Windows is refused at
-      the install with that number rather than timing out at 90. `copyExecutable()` and the
-      server's `listen` run inside the budget with no limit of their own, as before. A read
-      given only a few ms by a nearly spent budget says it timed out after those ms, which names
-      the step and is blunt about why.
+      a process and reporting it cost; a budget that ends before the test's timeout puts a named failure first
+      whatever the steps took before it, and a first read that leaves the install less than its stop is refused at
+      the install with that number rather than timing out at the test's timeout. `copyExecutable()` and the
+      server's `listen` ran inside the budget with no limit of their own, and a hang in either
+      ended as vitest's unnamed timeout, as did a read given only a few ms by a nearly spent
+      budget, which said the listing timed out after those ms: both are SIG-1149's, below.
       `expectProcessesGone()` reads the table **once** for every process it checks, where it was
       once for each one still running after its 5 s poll, and each of those was a read that could
       take its whole deadline. **Measured first, on macOS, before building the budget** (three runs
@@ -915,13 +915,53 @@ scripts it will not run are something a caller has to be told; they arrive as
       is for. Windows is SIG-1127's, below. **Proved** with stand-ins that use the
       budget up: a pause and then a read that never answers fails naming the second step in the
       budget's time and not the stand-in's 10 s; a step that begins with nothing left fails
-      without starting the listing; `need()` names what the step needed and what was left; and
+      without starting the listing, naming the step; `need()` names what the step needed and what was left; and
       three running processes are judged by one read, a read counted by a file the stand-in
       listing appends to, with no read at all when they are gone. **Sabotaged** both ways, each
       failing only its own: `listed()` giving every read `LISTING_DEADLINE` (the two budget cases
       fail, the stand-in answering empty at 10 s and so not failing at all), and a read per
-      survivor (the count is three). **Not shown:** that the real case is wired to it -- only
-      that the pieces do what is said -- and Windows's reads.
+      survivor (the count is three). **Not shown** then, and shown by SIG-1149 below: that the real
+      case is wired to it. Still not shown: Windows's reads.
+    - **The real-bun case is one function the stand-ins run too, and its two unbounded steps have
+      limits (SIG-1149).** SIG-1128 proved the budget with stand-in steps and left the real case
+      to be read: putting any `listed(spent, ...)` in it back to `processes()` failed no test, since
+      nothing but the real case ran it, and the real case needs bun and, for Windows, a runner.
+      The case's body is `stopRealBun(steps)` now, and the test is a call to it with the real
+      manager; the stand-in tests call it with `listing` (a node program that answers or hangs by
+      how many times it was started, counted in a file), `install` (connects to the server so that
+      bun and git are "running", waits, and says it was stopped), `copy` and `listen`. Every
+      `listed()`, `given()` and `need()` in the sequence is the real case's, so a stand-in that hangs at
+      the Nth read fails a test naming that step, and the real case's own wiring is what is under
+      test rather than a copy of it. **Sabotaged**, each by putting a line of the real case back: the first read, the read of the
+      tree and the last read each as `processes()` fail their own test (the first and the second
+      also fail the green run, whose table is the stand-in's, and the first the minimum's test, for
+      a read that is not out of the budget has none), the last also by not passing the listing on
+      fails only its own; `copy` given an hour, `listen` not bounded and a minimum of 1 ms each fail
+      only their own; `listed()` giving every read `LISTING_DEADLINE` fails both older budget tests
+      and the four of the real case's reads. The real `copyExecutable()` is shown twice, with a named
+      pipe that nothing writes to for three seconds (`cp` blocks opening it): by itself, ended by its
+      `timeout`, and as the default `copy` of `stopRealBun()`, which fails naming the copy; each fails if
+      the limit is dropped, as a copy that finishes at three seconds and not as a hang, which is
+      what a pipe nobody ever wrote to would have done. A 1 ms timeout was the first test of it and is
+      not one: `cp` completed within 1 ms in about a fifth of 3000 warm spawns.
+      `copyExecutable()` and `listen` are out of the budget by `given()`: a step is given what is
+      left, at most `COPY_DEADLINE` (10 s) or `LISTEN_DEADLINE` (5 s), and fails as `<step> failed
+      after it was given N ms: ...` naming itself. `copyExecutable()` blocks this process (a
+      `spawnSync` of `cp`), so no timer can end it and it is **told** its limit: its fourth argument
+      is the `timeout` of that `spawnSync`, an `ETIMEDOUT` that `given()` names. **Not bounded:**
+      Windows copies in process (`copyFileSync`), which nothing in this process can end, so a hang
+      there is still vitest's timeout, and a listening that errors rather than waits is not caught
+      either. The two limits are the rest of the budget: `COPY_DEADLINE` + `LISTEN_DEADLINE` +
+      `LISTING_DEADLINE` + the install's stop and slack is 95 s of the 105 s `BUDGET` (75 s of 75 s when
+      the deadline was 20 s and the test's timeout 90 s), so every step at its own limit still leaves
+      the install its time, with 10 s over that is room and not a figure to spend (the invariant test
+      holds the sum).
+      A read given less than `MIN_LISTING` (1 s) is not started, and fails as `the budget ran out in
+      <step>: N ms of the T ms ... were left, and it needs at least 1000 ms`: the warmest read
+      measured on Windows took 0.45 s (SIG-1127), so a read given under a second says nothing about
+      the listing, and a "timed out after 40 ms" blamed one that was never given the time. A read
+      given more than that and less than `LISTING_DEADLINE` that still times out says so, and not
+      that the budget ran out: the message gives the milliseconds it had, which is how to tell.
     - **A listing's deadline is 40 s, and a cold first read is why (SIG-1127).**
       SIG-1126's 40 s was taken from SIG-1123's 45.7 s case and nothing had timed a read on
       Windows. A first measurement said 20 s, and the first CI run that used it failed with
@@ -1257,11 +1297,12 @@ scripts it will not run are something a caller has to be told; they arrive as
   the limit. Fetching from a repository writes nothing to it, so nine cases that each
   made the same `built('ext', '1.0.0')` -- five `git` spawns apiece -- read one made in a
   `beforeAll`, and the GIT_DIR case reads a second, which only it touches. What stays
-  per test is a repository the case changes (a commit, a line of its config), one with
-  files of its own (`export-ignore`, an unbuilt tree, a nested one, a text file for
-  `autocrlf`, a tree past the size limit), and the `@acme/ext` one that asserts a scoped
-  name. A new case that reads `shared` and then writes to it has changed what every case
-  after it reads, so it makes its own.
+  per test is a repository the case changes (a commit, a line of its config) and one with
+  files of its own (an unbuilt tree, a nested one, a text file for `autocrlf`, a tree past the
+  size limit). `shared` is a scoped package with one file left out of its archive since
+  SIG-1167, so the `export-ignore` case and the scoped-name case read it too. A new case that
+  reads `shared` and then writes to it has changed what every case after it reads, so it makes
+  its own.
 
   The archives the tests hand the installer are built in process by `tgz()`, which is
   in `packages/sigil/test/tar.ts` and not in `helpers.ts`: `@ttylabs/cli`'s
@@ -1312,12 +1353,95 @@ scripts it will not run are something a caller has to be told; they arrive as
   defect and this does not hide it: 30 s is a bound for a stalled one. `git.test.ts` has the
   same exposure and kept vitest's 10 s; its slowest case was 7.1 s in SIG-1083's own
   measurement and 5.1 s on an idle job, so the next stall that lands on it fails the same way.
+  (It did, nine times, and SIG-1167 gave it 90 s: see the entry after this one.)
   A case added later that only reads should read a repository made in a `beforeAll`, and that
   hook is given the bound itself, `beforeAll(() => { ... }, GIT_CASE)`, the way `git.test.ts`
   gives its shared repositories `SETUP_TIMEOUT`: a `describe`'s `timeout` reaches its cases and
   not its hooks, which run under vitest's `hookTimeout` of 10 s, so a repository built in a hook
   would meet the same stall with a third of the room. Checked by a hook that outlives a small
   `hookTimeout` inside a `describe` given 5 s: it times out at the hook's limit either way.
+
+- **A Windows case that runs `git` in `git.test.ts` or `scratch-removal.test.ts` is given 90 s,
+  a hook that makes its repositories the same, and the number is the slowest one measured,
+  tripled (SIG-1167).** Tests failed on Windows at vitest's
+  10 s -- nine times in the 79 jobs read: five in `git.test.ts` (four cases and the hook),
+  and one each in `scratch-removal.test.ts`, `mcp.test.ts`, `new-tui.test.ts` and
+  `prompt-accessible.test.ts` -- and each passed on a rerun. The logs of those jobs are the measurement (vitest prints the time of a slow test), and
+  three jobs of the PR that wrote this ran a temporary diagnostic that printed each `git` spawn,
+  repository, install and hook: run 49186935484, one job per node version, removed before the PR
+  was ready. What they say is one pattern and not nine:
+
+  | case                                             | healthy, p50 and slowest         | stalled runner                |
+  | ------------------------------------------------ | -------------------------------- | ----------------------------- |
+  | `git.test.ts`, install the default branch        | 0.9 s, 4.6 s                     | 30.4 s on two jobs            |
+  | `git.test.ts`, `export-ignore`; a tag            | 0.9 s and 0.5 s, 3.8 s and 3.7 s | at least 10 s on one job each |
+  | `git.test.ts`, the shared repositories' hook     | 0.4 s to 0.7 s (three jobs)      | 31 s, ten spawns              |
+  | `scratch-removal.test.ts`, a tree past the limit | 1.0 s, 2.6 s                     | at least 10 s                 |
+  | `mcp.test.ts`, the copy of the runtime           | 0.4 s to 0.9 s (three jobs)      | at least 10 s                 |
+  | `prompt-accessible.test.ts`, the 300-file hook   | 0.08 s to 0.18 s (three jobs)    | at least 10 s                 |
+  | `new-tui.test.ts`, the menus against `--yes`     | 1.5 s, 2.2 s                     | at least 10 s                 |
+
+  On a healthy job a `git` spawn is 25 to 150 ms, so a repository is 190 to 510 ms and an
+  install 0.4 to 1 s. On a stalled one a spawn took about three seconds and the whole of
+  `git.test.ts` 47 s to 73 s against a median of 14 s -- every case slow together, which is a
+  runner and not a test. So a case is not slow for a reason a smaller test removes, and the fix is
+  a budget that holds for the stall with the number written beside it: three times the slowest
+  measured, which is 90 s where that was 30 s, and 30 s where all that is known is that vitest
+  stopped it at 10 s (the hook's 31 s is taken as 30 s, which makes 90 s a little under three times
+  it). A stall that ends is not a failure; a `git` that hangs still fails at
+  90 s, short of the 180 s `git` is given by the installer.
+
+  What was made smaller is only what was setup a case did not need. The two `git.test.ts`
+  cases that made a repository each now read `shared`, which is scoped and has the file the
+  one of them asks about left out of its archive, and `scratch-removal.test.ts` makes its two
+  repositories in a `beforeAll` where three cases each made one, two of them the same. The
+  copy of the runtime in `mcp.test.ts` was paid by whichever case reached it first and is a
+  hook now. Nothing else could be removed: the 300 files are the subject of the case after them,
+  and the two runs of the CLI in the `new-tui` case are what it compares.
+
+  A `describe`'s `timeout` reaches its cases and not its hooks, as the entry above found, so
+  each hook is given its number as well. The `afterAll` that removes the 300 files has
+  `REMOVAL_TIMEOUT`, which is what `tempDir()` gives its own removal.
+
+  **The four `@ttylabs/cli` tests that failed together on one job are not near their budgets
+  on a healthy one.** One job (run 49152026759, node 24) stopped `completion-live`,
+  `extension-build` twice and `extension-shared` at once, and a spawned `sigil.ts` "did not
+  finish within 30s": one case ran 99.7 s and another 76 s, so the runner was gone for the
+  better part of two minutes and no budget a test is given holds across that. On healthy jobs
+  those cases take at most 2.5 s, 2.5 s, 0.75 s and 6.8 s against 60 s, 60 s, 10 s and 60 s,
+  so none was changed.
+
+  **`upgrade-options.test.ts` keeps its `GIT_CASE` of 30 s, and was not touched.** It is the same
+  shape -- a repository made and then fetched from, per case -- but none of its cases was among the
+  nine failures in these 79 jobs, and its cases take 0.7 s to 1.9 s on a healthy one, so 30 s is
+  already sixteen times that (see the entry before this one). If one fails at 30 s, it has the
+  evidence this entry has and should be read the same way.
+
+  Not a measurement of the stall itself: how long the runner stalls is not in any log, because
+  vitest reports a timed-out case at its limit. If a case fails at 90 s, that is the first
+  evidence of how long, and the number should be read again rather than raised.
+
+- **`repositoryIn()` makes its repository with four `git` spawns, and the branch is `main`
+  because the flag says so (SIG-1205).** It was `init`, `symbolic-ref HEAD refs/heads/main`,
+  `add`, `commit` and `rev-parse`; `init --quiet --initial-branch=main` is the first two in
+  one. The flag wins over `init.defaultBranch` from every source, which is what the
+  `symbolic-ref` was there for, and it needs git 2.28 (2020), where the test's `GIT_CONFIG_COUNT` needs 2.31. The Test workflow's jobs on
+  `main`'s run 49206500361 print `git version 2.56.1` on macOS and Ubuntu and
+  `2.56.1.windows.2` on Windows, on every node. `repository-in.test.ts` pins both halves:
+  the four commands are counted through the real `execFileSync`, and the branch is `main`
+  with `init.defaultBranch=trunk` set, checked against a plain `init` (no flag) in the same environment
+  so the test cannot pass because nothing set it. That is set through `GIT_CONFIG_COUNT` and
+  its `KEY_0` and `VALUE_0`, because `git()` sets `GIT_CONFIG_GLOBAL` to nothing and a file
+  named there would be ignored. Sabotaged both ways: the old two spawns fail the count and a
+  bare `init` fails the branch.
+
+  What the entries above say about `repositoryIn()`'s five spawns is the count at the time
+  and is left as written: SIG-1095's "five `repositoryIn()` spawns" and "40 of the file's 127"
+  were measured when it was five. With it at four the file is 119 spawns (eight repositories,
+  one fewer each), and the saving a template would buy is 32 of them, a little over a quarter
+  and not a third.
+  `upgrade-options.test.ts`'s `GIT_CASE` docblock, which says what a case costs now, says
+  fourteen and names the change; its value was left alone, because SIG-1206 is the ticket that decides it.
 
 #### The installer does not add `@ttylabs/sigil` for an extension that uses an opt-in package (SIG-1116)
 
