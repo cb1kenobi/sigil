@@ -7515,6 +7515,18 @@ about what a valid app is would be the worse half of the feature.
   call and, for the link, by `statSync()`; the SIG-1134 test "should sweep only the runtime it is
   downloading into" asserted the opposite and was removed from `runtimes-sweep.test.ts`.
 
+  **The sweep follows no link below the directory it sweeps, and neither does a mark (SIG-1182).** SIG-1158 used `lstatSync()` for what is directly
+  under `bun-targets/`; `sweepUnused()` now does for a version directory and for the marker in it, which
+  were read with `statSync()`. A version directory that is a link, or a marker that is not a regular file,
+  is skipped: not marked, not removed, not read -- so an entry whose marker is a directory or a link is kept for ever, which a marker that is not a file has no business being. `markUsed()` follows no link either: it `lstat`s the marker before `utimes`, and creates a missing one with `wx`, which fails on a dangling link instead of making its target, because the use path (`resolve()`, `bunTargetRuntime()`, and a download filling an entry) would otherwise do what the sweep no longer does. The directory a sweep is _given_ is still followed: a download writes into it anyway. Measured before the change, on macOS: `utimes` followed a link and
+  put a `.sigil-used` into the directory it pointed at, and a marker that was a dangling link had
+  `markUsed()` create its target through `writeFileSync()`; the thirty-day removal was _not_ a hole,
+  since `rmSync()` removes a link and never what it points at (Windows unmeasured), so the ticket's "target removed" is the
+  one half that did not reproduce -- the link itself was removed, which a skipped link no longer is. A
+  stale `.partial-*` is read with `lstatSync()` too: a link is aged by its own time rather than its target's, and removed as a link, never through it. Tested in `runtimes-sweep-links.test.ts` with a
+  junction, so Windows makes one without privilege; the dangling file link is skipped on Windows,
+  where a file symlink needs one. Sabotaged by putting `statSync()` back.
+
   **A removal of the directory that fails never replaces the download's own error, and never
   fails a runtime that was verified and cached (SIG-1125).** The `finally` goes through
   `removeScratch()` from `@ttylabs/sigil/extensions/install`, which swallows, and what it leaves is
