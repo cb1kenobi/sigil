@@ -1,4 +1,12 @@
-import type { Argument, Command, OptionDeclarations } from './types.js';
+import type { Argument, Command, CommandDeclaration, OptionDeclarations } from './types.js';
+
+/**
+ * `T`, read by no inference. It is `NoInfer<T>` written out: the built-in is TypeScript
+ * 5.4, and the declarations this file emits are read by the TypeScript of an app, where
+ * `@ttylabs/cli`'s peer range starts at 5.0. For a type that is not generic it is the
+ * type itself, so `typeof held` shows no wrapper (SIG-1151).
+ */
+type Uninferred<T> = [T][T extends unknown ? 0 : never];
 
 /**
  * Declares a command, deriving what `run()` sees in `argv` from what the command
@@ -48,6 +56,17 @@ import type { Argument, Command, OptionDeclarations } from './types.js';
  * intersection adds a second contextual type and no inference site `O` was not
  * already read from.
  *
+ * The return type is `Uninferred` for a different reason (SIG-1151). A call under
+ * `Schema.commands` has `AnyCommand` as its contextual return type, TypeScript reads
+ * that as an inference site, and a parameter nothing else constrains -- `A` in a
+ * command with no `args` -- took `any` from it, which widens the whole `argv`.
+ * `Command.args` takes the wide list beside `A` so that an `args` entry holding an
+ * unannotated `transform` has a contextual type before `A` has a candidate.
+ *
+ * The parameter is `CommandDeclaration` with `args` spelled as that union, not `Command`,
+ * whose `args` is a conditional on `A`: TypeScript 5.0 reads a `const` type parameter through
+ * a union and not through a conditional, and inferred `string[]` for `A` (SIG-1155).
+ *
  * @param decl - The command declaration.
  * @returns The same object.
  */
@@ -57,6 +76,10 @@ export function command<
   // the wide type, and one wide part makes the whole `argv` wide again.
   const O extends OptionDeclarations = {},
   const A extends readonly (string | Argument)[] = [],
->(decl: Command<O, A> & { options?: OptionDeclarations }): Command<O, A> {
-  return decl;
+>(
+  decl: CommandDeclaration<O, A, A | readonly (string | Argument)[]> & {
+    options?: OptionDeclarations;
+  }
+): Command<Uninferred<O>, Uninferred<A>> {
+  return decl as Command<Uninferred<O>, Uninferred<A>>;
 }
