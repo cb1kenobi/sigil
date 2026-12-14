@@ -1,7 +1,9 @@
 import { command } from '../src/command.js';
 import { options } from '../src/options.js';
+import type { CommandRegistry } from '../src/parser/command/command-registry.js';
+import { initCommand } from '../src/parser/command/init-command.js';
 import { parse } from '../src/parser/parse.js';
-import type { Schema } from '../src/types.js';
+import type { AnyCommand, Argument, Command, Schema } from '../src/types.js';
 import { describe, expect, it } from 'vitest';
 
 /**
@@ -536,5 +538,147 @@ describe('the values match the types', () => {
       tag: ['a', 'b'],
       verbose: false,
     });
+  });
+});
+
+// SIG-1151. A `command()` written as a value of `Schema.commands` is called with the
+// schema's `AnyCommand` as its contextual return type, and TypeScript reads a return
+// type's context as an inference site: `A` -- which nothing in a command with no
+// `args` constrains -- took `any` from it, and one `any` part makes the whole `argv`
+// wide. So `argv.port` was `unknown` there and `number` in a free-standing call, and
+// adding `args: []` fixed it by giving `A` a candidate of its own. Each of these is
+// the shape that failed, with the answers the free-standing form gives; `pnpm
+// type-check` is what fails when one is wrong, and `unknown` satisfies nothing here.
+describe('a command declared under Schema.commands', () => {
+  it('should infer its options with no `args` declared', () => {
+    const schema: Schema = {
+      commands: {
+        a: command({
+          options: {
+            '--port <n>': { type: 'int' },
+            '--mode [m]': { choices: ['dev', 'prod'] },
+            '--tag [t]': { multiple: true },
+            '--no-color': null,
+            '-v': { type: 'count' },
+            '--out [file]': null,
+          },
+          run({ argv }) {
+            expectType<number>()<typeof argv.port>(true);
+            expectType<'dev' | 'prod' | undefined>()<typeof argv.mode>(true);
+            expectType<string[] | undefined>()<typeof argv.tag>(true);
+            expectType<boolean>()<typeof argv.color>(true);
+            expectType<number>()<typeof argv.v>(true);
+            expectType<string | undefined>()<typeof argv.out>(true);
+            // what it did not declare stays what it is in a free-standing call
+            expectType<unknown>()<typeof argv.verbose>(true);
+          },
+        }),
+      },
+    };
+    expect(Object.keys(schema.commands as object)).toEqual(['a']);
+  });
+
+  it('should infer a spread group and an `as const` declaration', () => {
+    const declared = { '--level <n>': { type: 'int' } } as const;
+    const schema: Schema = {
+      commands: {
+        spread: command({
+          options: { ...global, '-w, --watch': null },
+          run({ argv }) {
+            expectType<boolean>()<typeof argv.watch>(true);
+            expectType<boolean>()<typeof argv.verbose>(true);
+            expectType<number>()<typeof argv.port>(true);
+          },
+        }),
+        constant: command({
+          options: declared,
+          run({ argv }) {
+            expectType<number>()<typeof argv.level>(true);
+          },
+        }),
+      },
+    };
+    expect(Object.keys(schema.commands as object)).toEqual(['spread', 'constant']);
+  });
+
+  it('should infer arguments, with and without options beside them', () => {
+    const schema: Schema = {
+      commands: {
+        both: command({
+          options: { '--target [name]': { choices: ['node', 'browser'] } },
+          args: ['<entry>', '[extras...]'],
+          run({ argv }) {
+            expectType<string>()<typeof argv.entry>(true);
+            expectType<string[] | undefined>()<typeof argv.extras>(true);
+            expectType<'node' | 'browser' | undefined>()<typeof argv.target>(true);
+          },
+        }),
+        only: command({
+          args: [{ name: '<count>', type: 'int' }],
+          run({ argv }) {
+            expectType<number>()<typeof argv.count>(true);
+          },
+        }),
+      },
+    };
+    expect(Object.keys(schema.commands as object)).toEqual(['both', 'only']);
+  });
+
+  it('should leave a command that declares nothing with the wide argv', () => {
+    const schema: Schema = {
+      commands: {
+        bare: command({
+          run({ argv }) {
+            expectType<unknown>()<typeof argv.anything>(true);
+          },
+        }),
+      },
+    };
+    expect(Object.keys(schema.commands as object)).toEqual(['bare']);
+  });
+});
+
+// SIG-1151. A `command()` that declares neither options nor args is `Command<{}, []>`,
+// which `Command` itself refuses (it is invariant in `A`) and `AnyCommand` takes. These
+// are the places a hook or a host puts one.
+describe('a command() handed to the places that hold any command', () => {
+  it('should be accepted by the registry, by initCommand() and by AnyCommand', () => {
+    async function hand(registry: CommandRegistry): Promise<void> {
+      await registry.add(command({ name: 'x', run() {} }));
+      await initCommand(command({ name: 'y', desc: 'nothing declared' }));
+      const held: AnyCommand = command({ run() {} });
+      void held;
+    }
+    expect(hand).toBeTypeOf('function');
+  });
+});
+
+// SIG-1155. TypeScript 5.0 reads a `const` type parameter through a union and not through a
+// conditional type, and `Command.args` is a conditional (the `any` check of SIG-1136), so a
+// `command()` whose parameter was `Command<O, A>` inferred `string[]` there, where 5.1 and
+// later infer the tuple. The parameter is `CommandDeclaration`, with `args` as the plain
+// union. This suite compiles under one TypeScript, so it cannot see the 5.0 inference itself;
+// what it pins is the declared parameter, which is the thing that differs, and the tuple
+// every version agrees on. The measured versions are in `src/parser/AGENTS.md`.
+describe('the args list command() infers', () => {
+  it('should be declared as a union beside the wide list, which TypeScript 5.0 reads through', () => {
+    function parameter<const A extends readonly (string | Argument)[]>(
+      decl: Parameters<typeof command<{}, A>>[0]
+    ): void {
+      expectType<A | readonly (string | Argument)[] | undefined>()<(typeof decl)['args']>(true);
+    }
+    expect(parameter).toBeTypeOf('function');
+  });
+
+  it('should be the tuple the declaration wrote', () => {
+    const held = command({
+      args: ['<entry>', '[rest...]'],
+      run: ({ argv }) => {
+        expectType<string>()<typeof argv.entry>(true);
+        expectType<string[] | undefined>()<typeof argv.rest>(true);
+      },
+    });
+    expectType<Command<{}, readonly ['<entry>', '[rest...]']>>()<typeof held>(true);
+    expect(held.args).toEqual(['<entry>', '[rest...]']);
   });
 });

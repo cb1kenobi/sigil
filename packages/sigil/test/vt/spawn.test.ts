@@ -427,11 +427,13 @@ describe('spawnInEmulator', () => {
         },
         on: () => () => {},
       } as unknown as Emulator;
-      const chatter = `const b = 'x'.repeat(4096); const go = () => { while (process.stdout.write(b)); }; process.stdout.on('drain', go); go();`;
-      const child = spawnInEmulator(vt, process.execPath, [
-        '-e',
-        `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(chatter)}], { stdio: 'inherit' }).unref()`,
-      ]);
+      // the grandchild says on stderr, a pipe to its parent alone, that it has written, and the
+      // parent exits on that: without it the exit races the grandchild's start, and a runner
+      // slow enough to start it after the 250 ms a quiet pipe is given ends the wait at 250 ms
+      // with nothing read (SIG-1144)
+      const chatter = `const b = 'x'.repeat(4096); const go = () => { while (process.stdout.write(b)); }; process.stdout.on('drain', go); process.stdout.write(b); process.stderr.write('r'); go();`;
+      const parent = `const c = require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(chatter)}], { stdio: ['inherit', 'inherit', 'pipe'] }); c.stderr.once('data', () => process.exit(0));`;
+      const child = spawnInEmulator(vt, process.execPath, ['-e', parent]);
       track(child);
       let exitedAt = 0;
       child.process.once('exit', () => {
@@ -443,6 +445,9 @@ describe('spawnInEmulator', () => {
 
       expect(reads).toBeGreaterThan(0);
       expect(waited).toBeGreaterThanOrEqual(1900);
+      // the cap is 2,000 ms and the wait ends about 500 ms past it, so 2,500 is the design's nominal
+      // own ceiling and this is twice that (SIG-1144): 2,004 to 2,500 at a load average of 17
+      // to 49. It is a bound on a hang, which the test's timeout is the other end of
       expect(waited).toBeLessThan(5000);
       // `afterEach` waits for the close, which is the assertion that it comes
       await closes.get(child);
