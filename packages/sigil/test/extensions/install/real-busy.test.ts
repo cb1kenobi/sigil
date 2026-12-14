@@ -69,7 +69,10 @@ const waited = (path) => {
 
 if (runs && env.HOLD_CWD) {
   hold(env.HOLD_NODE, ['-e', env.HOLD_CODE]);
-  waited(env.HOLD_READY);
+  if (!waited(env.HOLD_READY)) {
+    process.stderr.write('the holder never started: nothing wrote ' + env.HOLD_READY + ' in ${LOCK_WAIT} ms');
+    process.exit(5);
+  }
 }
 require(env.HOLD_STUB);
 if (runs && env.HOLD_FILE && !argv.includes('--ignore-scripts')) {

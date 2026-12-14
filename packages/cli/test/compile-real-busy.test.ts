@@ -41,6 +41,7 @@ if (process.argv[1] && require('node:path').basename(process.argv[1]) === 'build
   // the directory is held once the process has started, and not before
   const until = Date.now() + ${HOLD_WAIT};
   while (!existsSync(env.HOLD_READY) && Date.now() < until) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+  if (!existsSync(env.HOLD_READY)) { process.stderr.write('the holder never started: nothing wrote ' + env.HOLD_READY + ' in ${HOLD_WAIT} ms'); process.exit(5); }
   appendFileSync(env.HOLD_CWDS, process.cwd() + '\\n');
   if (env.HOLD_FAIL) { process.stderr.write(env.HOLD_FAIL); process.exit(1); }
   writeFileSync(process.argv[process.argv.indexOf('--outfile') + 1], Buffer.alloc(1000));

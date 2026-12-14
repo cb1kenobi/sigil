@@ -2376,7 +2376,10 @@ asserted by reading the record and the mount's directory back.
       locker's logic was also run on macOS against a stand-in that stalls, to see it end the first and
       give up after the second. **The cause is not known** and nothing here claims one: the first
       time a CI log carries `spawned` with no `began` it is PowerShell not reaching its script, and
-      `began` with no `said` is the open itself (SIG-1162 is the open question).
+      `began` with no `said` is the open itself (SIG-1162 is the open question). A holder of a
+      directory that never writes `HOLD_READY` is named the same way: the wrapper and the compile
+      preload stop with `the holder never started` and exit 5 rather than go on with nothing held,
+      which would have failed later on an assertion about a leftover that was never there.
       **What stays mock-only:** a removal
       that is refused after a success, for the two reasons above, and every platform that is not
       Windows.
