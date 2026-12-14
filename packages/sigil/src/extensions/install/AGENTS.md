@@ -1260,7 +1260,8 @@ scripts it will not run are something a caller has to be told; they arrive as
   per test is a repository the case changes (a commit, a line of its config), one with
   files of its own (`export-ignore`, an unbuilt tree, a nested one, a text file for
   `autocrlf`, a tree past the size limit), and the `@acme/ext` one that asserts a scoped
-  name. A new case that reads `shared` and then writes to it has changed what every case
+  name -- the `export-ignore` and the scoped-name cases read `shared` since SIG-1167, which
+  is a scoped package with a file left out of its archive. A new case that reads `shared` and then writes to it has changed what every case
   after it reads, so it makes its own.
 
   The archives the tests hand the installer are built in process by `tgz()`, which is
@@ -1318,6 +1319,58 @@ scripts it will not run are something a caller has to be told; they arrive as
   not its hooks, which run under vitest's `hookTimeout` of 10 s, so a repository built in a hook
   would meet the same stall with a third of the room. Checked by a hook that outlives a small
   `hookTimeout` inside a `describe` given 5 s: it times out at the hook's limit either way.
+
+- **A Windows case that runs `git` is given 90 s, a hook that makes its repositories the same, and
+  the number is the slowest one measured, tripled (SIG-1167).** Tests failed on Windows at vitest's
+  10 s -- nine tests in the 79 jobs read, across `git.test.ts`, `scratch-removal.test.ts`,
+  `mcp.test.ts`, `new-tui.test.ts` and `prompt-accessible.test.ts` -- and each passed on a
+  rerun. The logs of those jobs are the measurement (vitest prints the time of a slow test), and
+  three jobs of the PR that wrote this ran a temporary diagnostic that printed each `git` spawn,
+  repository, install and hook: run 49186935484, one job per node version, removed before the PR
+  was ready. What they say is one pattern and not eleven:
+
+  | case                                             | healthy, p50 and slowest         | stalled runner                |
+  | ------------------------------------------------ | -------------------------------- | ----------------------------- |
+  | `git.test.ts`, install the default branch        | 0.9 s, 4.6 s                     | 30.4 s on two jobs            |
+  | `git.test.ts`, `export-ignore`; a tag            | 0.9 s and 0.5 s, 3.8 s and 3.7 s | at least 10 s on one job each |
+  | `git.test.ts`, the shared repositories' hook     | 0.4 s to 0.7 s (three jobs)      | 31 s, ten spawns              |
+  | `scratch-removal.test.ts`, a tree past the limit | 1.0 s, 2.6 s                     | at least 10 s                 |
+  | `mcp.test.ts`, the copy of the runtime           | 0.4 s to 0.9 s (three jobs)      | at least 10 s                 |
+  | `prompt-accessible.test.ts`, the 300-file hook   | 0.08 s to 0.18 s (three jobs)    | at least 10 s                 |
+  | `new-tui.test.ts`, the menus against `--yes`     | 1.5 s, 2.2 s                     | at least 10 s                 |
+
+  On a healthy job a `git` spawn is 25 to 150 ms, so a repository is 190 to 510 ms and an
+  install 0.4 to 1 s. On a stalled one a spawn took about three seconds and the whole of
+  `git.test.ts` 47 s to 73 s against a median of 14 s -- every case slow together, which is a
+  runner and not a test. So a case is not slow for a reason a smaller test removes, and the fix is
+  a budget that holds for the stall with the number written beside it: three times the slowest
+  measured, which is 90 s where that was 30 s, and 30 s where all that is known is that vitest
+  stopped it at 10 s. A stall that ends is not a failure; a `git` that hangs still fails at
+  90 s, short of the 180 s `git` is given by the installer.
+
+  What was made smaller is only what was setup a case did not need. The two `git.test.ts`
+  cases that made a repository each now read `shared`, which is scoped and has the file the
+  one of them asks about left out of its archive, and `scratch-removal.test.ts` makes its two
+  repositories in a `beforeAll` where three cases each made one, two of them the same. The
+  copy of the runtime in `mcp.test.ts` was paid by whichever case reached it first and is a
+  hook now. Nothing else could be removed: the 300 files are the subject of the case after them,
+  and the two runs of the CLI in the `new-tui` case are what it compares.
+
+  A `describe`'s `timeout` reaches its cases and not its hooks, as the entry above found, so
+  each hook is given its number as well. The `afterAll` that removes the 300 files has
+  `REMOVAL_TIMEOUT`, which is what `tempDir()` gives its own removal.
+
+  **The four `@ttylabs/cli` tests that failed together on one job are not near their budgets
+  on a healthy one.** One job (run 49152026759, node 24) stopped `completion-live`,
+  `extension-build` twice and `extension-shared` at once, and a spawned `sigil.ts` "did not
+  finish within 30s": one case ran 99.7 s and another 76 s, so the runner was gone for the
+  better part of two minutes and no budget a test is given holds across that. On healthy jobs
+  those cases take at most 2.5 s, 2.5 s, 0.75 s and 6.8 s against 60 s, 60 s, 10 s and 60 s,
+  so none was changed.
+
+  Not a measurement of the stall itself: how long the runner stalls is not in any log, because
+  vitest reports a timed-out case at its limit. If a case fails at 90 s, that is the first
+  evidence of how long, and the number should be read again rather than raised.
 
 #### The installer does not add `@ttylabs/sigil` for an extension that uses an opt-in package (SIG-1116)
 
