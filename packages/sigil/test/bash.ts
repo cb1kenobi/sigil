@@ -37,6 +37,20 @@ export const ADD_ITEM: RegExp = /fatal error - add_item \(/u;
 /** How many times a bash is started for one call: the first, and two more. */
 export const BASH_ATTEMPTS = 3;
 
+/**
+ * The `timeout` for a call, retries included, where the test has no figure of its own: what
+ * `completion-live.test.ts` gives its `tab()` (SIG-1208). Three crashed starts are about 48 s of it.
+ */
+export const BASH_BOUND = 60_000;
+
+/**
+ * The limit of a test case that makes one call under `BASH_BOUND` and some spawns of node besides.
+ * It has to be over what a retry costs, or a crash that is started again still fails the case:
+ * vitest cannot end a synchronous spawn, it fails the case once the spawn returns, as "Test timed
+ * out" with none of the stderr. A crashed start is 15 s and the default limit is 10 s.
+ */
+export const BASH_TEST = 90_000;
+
 /** One start of the program. */
 export interface BashAttempt {
   /** How long the spawn took, so that a bound on the answer can leave out the crashes before it. */
@@ -148,7 +162,7 @@ export function bashError(
     const crashes = attempts.filter((attempt) => ADD_ITEM.test(attempt.stderr)).length;
 
     lines.push(
-      `Git Bash was started ${attempts.length} times and crashed at startup in ${crashes} of ` +
+      `The program was started ${attempts.length} times and crashed at startup (add_item) in ${crashes} of ` +
         'them; the stderr of each:'
     );
     attempts.forEach((attempt, at) => {

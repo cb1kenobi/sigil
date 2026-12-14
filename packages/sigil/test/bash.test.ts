@@ -48,7 +48,7 @@ const modes = {
   stdout: () => { process.stdout.write(process.env.STAND_IN_CRASH); process.exit(1); },
   clean: () => { process.stderr.write(process.env.STAND_IN_CRASH); process.exit(0); },
   'then-other': () => (run === 1 ? crash() : other()),
-  'then-hang': () => (run === 1 ? crash() : setInterval(() => {}, 1000)),
+  hang: () => setInterval(() => {}, 1000),
 };
 modes[mode]();
 `;
@@ -75,17 +75,17 @@ function standIn(mode: string, options: BashOptions = {}) {
 
 /** Starts the stand-in through `spawnBashSync()`. */
 function start(mode: string, options: BashOptions = {}) {
-  const it = standIn(mode, options);
+  const stand = standIn(mode, options);
 
-  return { result: spawnBashSync(process.execPath, it.args, it.options), runs: it.runs() };
+  return { result: spawnBashSync(process.execPath, stand.args, stand.options), runs: stand.runs() };
 }
 
 /** What `execBashSync()` throws for the stand-in. */
 function failure(mode: string): Error {
-  const it = standIn(mode);
+  const stand = standIn(mode);
 
   try {
-    execBashSync(process.execPath, it.args, it.options);
+    execBashSync(process.execPath, stand.args, stand.options);
   } catch (error) {
     return error as Error;
   }
@@ -122,7 +122,9 @@ describe('a Git Bash that crashed at startup', () => {
   it('should fail with the stderr of every attempt in the message', () => {
     const { message } = failure('always');
 
-    expect(message).toContain('Git Bash was started 3 times and crashed at startup in 3 of them');
+    expect(message).toContain(
+      'The program was started 3 times and crashed at startup (add_item) in 3 of them'
+    );
     for (const n of [1, 2, 3]) {
       expect(message).toContain(`[run ${n}] ${CRASH.trimEnd()}`);
       expect(message).toContain(`--- attempt ${n}, exit 5,`);
@@ -144,7 +146,7 @@ describe('anything else', () => {
     const { message } = failure('other');
 
     expect(message).toContain('command not found');
-    expect(message).not.toContain('Git Bash was started');
+    expect(message).not.toContain('was started');
   });
 
   it('should not be started again for the line on stdout', () => {
@@ -182,16 +184,23 @@ describe('anything else', () => {
 
 describe('the timeout', () => {
   it('should be the bound of every attempt together, a retry having what is left', () => {
-    // the second attempt hangs until the bound ends it, and a hang is no crash, so there is no
-    // third; what each was given is what is asserted, which a clock cannot make flaky
-    const { result, runs } = start('then-hang', { timeout: 3000 });
+    // what each attempt was given is what is asserted, so no clock is waited on and none can make
+    // it flaky: the bound is a minute and a start would have to take that long to spoil it
+    const { result } = start('once', { timeout: 60_000 });
 
-    expect(runs).toBe(2);
-    expect((result.error as NodeJS.ErrnoException | undefined)?.code).toBe('ETIMEDOUT');
     expect(result.attempts).toHaveLength(2);
-    expect(result.attempts[0]?.timeout).toBe(3000);
-    expect(result.attempts[1]?.timeout).toBeLessThan(3000);
+    expect(result.attempts[0]?.timeout).toBe(60_000);
+    expect(result.attempts[1]?.timeout).toBeLessThan(60_000);
     expect(result.attempts[1]?.timeout).toBeGreaterThan(0);
+  });
+
+  it('should end a spawn that hangs, and not start it again', () => {
+    // a hang is not the crash: it is ended by the bound, and that is the answer
+    const { result, runs } = start('hang', { timeout: 1000 });
+
+    expect(runs).toBe(1);
+    expect(result.attempts).toHaveLength(1);
+    expect((result.error as NodeJS.ErrnoException | undefined)?.code).toBe('ETIMEDOUT');
   }, 30_000);
 
   it('should give each attempt nothing to wait for where the caller set none', () => {
@@ -215,8 +224,10 @@ describe('the timeout', () => {
  */
 describe('every spawn of a bash in a test', () => {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
-  // a spawn whose program is `bash`, a variable of that name, or a `shell` (which is what a test
-  // that takes either name is handed)
+  // a heuristic, and a narrow one: a spawn whose program is `bash`, a variable of that name, or a
+  // `shell` (which is what a test that takes either name is handed). `exec()`, `shell: true`, a bash
+  // under another variable name and `.mjs` fixtures are not seen; a sweep found none that run on
+  // Windows
   const START =
     /\b(?:spawnSync|spawn|execFileSync|execFile)\(\s*(?:['"`](?:\/bin\/)?bash['"`]|bash\b|shell\b)/u;
 

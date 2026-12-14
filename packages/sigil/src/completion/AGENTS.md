@@ -2591,6 +2591,19 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   (`answered`) and not on the call: the 16 s before it is a crash, and says nothing about a source
   that never returns.
 
+  **A retry needs a limit it fits in, and the two other files had the config's 10 s.** A crashed start
+  is 15 s, and vitest cannot end a synchronous spawn: it fails the case once the spawn returns, as
+  `Test timed out in 10000ms` with none of the stderr. So a crash that was started again still
+  failed `command-surface.test.ts`'s "a reference with nowhere to go" and every bash case of
+  `completion.test.ts`'s "the scripts as shell programs" -- the first review of this found it, and
+  reproduced it with a `bash` first on `PATH` that crashed once after 11 s. Both describes have
+  `BASH_TEST` (90 s, in `bash.ts`) now, and their calls have `BASH_BOUND` (60 s, the helper's bound
+  for the whole call): three crashed starts are 48 s, and the 30 s left over is for the case's
+  other spawns of node (a `sigil reference` is a second or two; a stalled Windows spawn is 10 s to
+  23 s). Neither figure is measured on those files, which have no Windows times of their own: they
+  are `completion-live`'s 60 s with that headroom, and 3 x 16 s + 30 s is under 90 s. Run again
+  with the same `bash`, they pass over a crash of 11 s.
+
   **What it does not do.** Three attempts are about 48 s, and the runs on record were nine to
   thirteen crashes, 75 s to 107 s of extra time in a file, so a case that starts early in such a run still fails, now with
   three stderr and not one, and the cases after it can pass: the retry is for an isolated crash. The

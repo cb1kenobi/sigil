@@ -1,4 +1,4 @@
-import { bashError, spawnBashSync } from '../../sigil/test/bash.ts';
+import { BASH_BOUND, BASH_TEST, bashError, spawnBashSync } from '../../sigil/test/bash.ts';
 import { displayPath } from '../src/build/diagnostic.ts';
 import { readRoutes } from '@ttylabs/sigil/internal/routes';
 import { spawnSync } from 'node:child_process';
@@ -153,7 +153,7 @@ function commandLine(stderr: string): string {
 function passed(line: string, shell = 'bash'): string[] | undefined {
   const script = `sigil() { printf '%s\\n' "$@"; }\n${line}`;
   const args = ['-c', script];
-  const out = spawnBashSync(shell, args);
+  const out = spawnBashSync(shell, args, { timeout: BASH_BOUND });
 
   if (out.error !== undefined) {
     return undefined;
@@ -301,7 +301,9 @@ describe('the committed command surface', () => {
   });
 });
 
-describe('a reference with nowhere to go', () => {
+// `BASH_TEST` rather than the 10 s of the config: a Git Bash that crashed at startup is 15 s, and
+// the case that started it again would fail as a timeout with none of the stderr (SIG-1212)
+describe('a reference with nowhere to go', { timeout: BASH_TEST }, () => {
   it('should refuse a --check that has nothing to compare', () => {
     // with no destination a plain run prints one document to stdout, and
     // `--check` has nothing to compare it against -- so it says what to set

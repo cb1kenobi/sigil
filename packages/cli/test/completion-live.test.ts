@@ -316,8 +316,8 @@ afterEach(() => {
  * constant for both, 2.6 times the slowest: a stall that ends is a pass, and a hang fails with the
  * spawn's own error (though a runner that is slow throughout read 99.7 s for a 60 s bound). Two
  * cases call `tab()` twice and so can wait longer; they read 4.3 s and 2.1 s at the slowest. The
- * cases that are POSIX only keep a limit of their own, and the one hook is left at 10 s: the one
- * time it timed out was after `tab()`'s 60 s on the runner that was slow throughout.
+ * two POSIX-only cases that set a limit of their own keep it, and the one hook is left at 10 s: the
+ * one time it timed out was after `tab()`'s 60 s on the runner that was slow throughout.
  *
  * A shell that did not start is started again (SIG-1212), by `spawnBashSync()`: twice more at the
  * most, for that line on stderr with a non-zero exit and for nothing else, and the 60 s is the bound
