@@ -347,6 +347,11 @@ const reader = (dir, spawned) => `
  * What a reader's directory says: bytes arrive a second in, and one more three seconds in.
  * It is sampled twice with nothing arriving, which says whether the loop runs while the
  * pipe is empty, and again once the extra byte has been read and a tick has been waited for.
+ *
+ * The two samples are timed from the first read and the extra byte from the spawn, so a reader
+ * that starts late can read that byte inside the window that was meant to be quiet, and a byte
+ * that restarts a stalled loop would then read as a loop that ran. Such a trial is called
+ * inconclusive rather than given a verdict.
  */
 const observe = async (dir, bytes) => {
   const sample = () => ({ bytes: number(dir, 'bytes'), ticks: number(dir, 'ticks') });
@@ -368,6 +373,9 @@ const observe = async (dir, bytes) => {
     await sleep(20);
   }
   const third = sample();
+  if (first.bytes > bytes || second.bytes !== first.bytes) {
+    return `inconclusive: the extra byte came inside the window meant to be quiet (${first.bytes} then ${second.bytes} read)`;
+  }
   return first.bytes === 0
     ? 'nothing was read'
     : `read ${first.bytes}; the loop ${second.ticks > first.ticks ? 'ran' : 'did not run'} while nothing more came, and ${third.ticks > second.ticks ? 'ran' : 'did not run'} after one more byte (${third.bytes} read)`;
