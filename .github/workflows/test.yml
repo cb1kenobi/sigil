@@ -115,10 +115,14 @@ jobs:
     name: Test on node ${{ matrix.node }} and ${{ matrix.os }}
     needs: changes
     if: needs.changes.outputs.packages == 'true'
-    # Linux and macOS run on self-hosted machines (the Linux file server and the
-    # Mac mini), and Windows stays on GitHub's runner. `matrix.os` is still the
-    # hosted image's name, so the job names do not change, and `self-hosted` is
-    # the labels that replace it on the two platforms that have a machine. A pull
+    # macOS runs on a self-hosted machine (the Mac mini), and Linux and Windows
+    # run on GitHub's runners. The Linux file server is set up the same way and
+    # switched off: its `include` entry is commented out below, and putting it
+    # back is all it takes. `matrix.os` is still the hosted image's name, so the
+    # job names do not change, and `self-hosted` is the labels that replace it
+    # on a platform that has a machine. GitHub's macOS runners were the slowest
+    # of the matrix by far -- a median of 14.4 min a job against 5.5 min on the
+    # Mac mini with all three of its jobs running at once. A pull
     # request from a fork never runs there: its code is a stranger's, and a
     # self-hosted job runs directly on the machine rather than in a fresh VM, so
     # a fork falls back to the hosted image. A push has no `pull_request`, so the
@@ -132,9 +136,9 @@ jobs:
       matrix:
         node: [22, 24, 26]
         os: [macos-latest, ubuntu-latest, windows-latest]
-        #include:
-        #  - os: macos-latest
-        #    self-hosted: '["self-hosted", "macOS", "bench"]'
+        include:
+          - os: macos-latest
+            self-hosted: '["self-hosted", "macOS", "bench"]'
         #  - os: ubuntu-latest
         #    self-hosted: '["self-hosted", "Linux", "bench"]'
 
@@ -179,8 +183,19 @@ jobs:
       # is installed, but it gets Bun all the same: the rest of the tests gated on a
       # bun, in `packages/cli/test`, run there too, `sigil package` with Bun on
       # Windows among them (SIG-1039).
+      #
+      # setup-bun has no `dest`: it installs into `~/.bun/bin`, which every runner
+      # on a self-hosted machine shares, the same hazard as pnpm's `~/setup-pnpm`
+      # (SIG-1139). It skips the write when the right version is already there, so
+      # the race is on the first install and on every bump of `bun-version`, when
+      # three jobs would write one binary at once. It finds `~` through `HOME`, so
+      # the step gets `runner.temp`, which is the job's own and emptied for each.
+      # Windows reads `USERPROFILE` instead and is unaffected, which is fine: it only
+      # ever runs on GitHub's fresh VMs.
       - name: Install Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        env:
+          HOME: ${{ runner.temp }}
         with:
           bun-version: 1.4.4
 
@@ -195,8 +210,11 @@ jobs:
       # themselves -- the linear-time checks, and the latch scan that reads the
       # whole tree under a 10 s limit -- then share a crowded machine, much of it
       # efficiency cores, and failed there while the suite as a whole ran four
-      # times faster. Eight is that machine's performance cores. Empty leaves
-      # vitest's own default, which is what GitHub's runners get.
+      # times faster. Eight is that machine's performance cores. The Mac mini gets
+      # the same eight, and with its three jobs running at once they passed in a
+      # median of 5.5 min with no failure that was not SIG-1139's pnpm race (85
+      # jobs on 2026-12-13). Empty leaves vitest's own default, which is what
+      # GitHub's runners get.
       #
       # `SIGIL_TEST_DURATIONS` adds a second vitest reporter beside the console one,
       # which writes every test's duration to that file (SIG-1217). The console
