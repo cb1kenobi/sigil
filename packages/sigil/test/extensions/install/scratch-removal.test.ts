@@ -5,7 +5,7 @@ import { CLIError } from '../../../src/util/cli-error.js';
 import { whichSync } from '../../../src/which.js';
 import { tgz, type Member } from '../../tar.js';
 import { tempDir } from '../../temp.js';
-import { built, repositoryIn, sigilPkg } from './helpers.js';
+import { built, GIT_TEST_TIMEOUT, repositoryIn, sigilPkg } from './helpers.js';
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -71,20 +71,13 @@ function leftovers(): string[] {
   return left().filter((name) => name.startsWith('.partial-'));
 }
 
-/**
- * What a case that fetches from a repository is given on Windows, and what the hook that makes the
- * repositories is (SIG-1167).
- *
- * The slowest measured is one case that made a repository and fetched from it, ten `git` spawns,
- * which ran past 10 s on a stalled Windows runner; on a healthy one the whole file is 2.4 to 3.8 s.
- * The same ten spawns took 30 s in `git.test.ts` on two stalled jobs (see its `GIT_TIMEOUT`),
- * which is the figure three times is taken of: 90 s.
- */
-const GIT_TIMEOUT = 90_000;
-
+// `GIT_TEST_TIMEOUT` (`helpers.ts`) is what a case that fetches from a repository is given on
+// Windows, and the hook that makes the repositories (SIG-1167). The slowest measured here is one
+// case that made a repository and fetched from it, ten `git` spawns, which ran past 10 s on a
+// stalled runner; on a healthy one the whole file is 2.4 to 3.8 s.
 describe.skipIf(whichSync('git') === undefined)(
   'a git fetch whose scratch repository stays',
-  { timeout: GIT_TIMEOUT },
+  { timeout: GIT_TEST_TIMEOUT },
   () => {
     // Fetching from a repository writes nothing to it, so the cases that fetch share the two they
     // need. Each used to make its own inside the 10 s a test is given, five `git` spawns apiece
@@ -100,7 +93,7 @@ describe.skipIf(whichSync('git') === undefined)(
         'blob.bin': 'x'.repeat(2 * 1024 * 1024),
       }).address;
       small = repositoryIn(root, 'small', built('ext', '1.0.0')).address;
-    }, GIT_TIMEOUT);
+    }, GIT_TEST_TIMEOUT);
 
     /** A parsed `git+file://` source for a repository. */
     function sourceOf(address: string): Extract<ParsedSource, { kind: 'git' }> {

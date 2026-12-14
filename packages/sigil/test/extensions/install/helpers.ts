@@ -99,6 +99,29 @@ export function withoutNpmConfig(): void {
   vi.stubEnv('NPM_CONFIG_USERCONFIG', join(tmpdir(), 'sigil-test-no-npmrc', '.npmrc'));
 }
 
+/**
+ * What a test that runs `git` is given, and the hook that makes its repositories: one budget for
+ * `git.test.ts`, `scratch-removal.test.ts` and `upgrade-options.test.ts` (SIG-1167, SIG-1214).
+ *
+ * Read from the logs of 79 Windows jobs between 2026-12-12 and 2026-12-14 (UTC). On a healthy runner
+ * a `git` spawn is 25 to 150 ms, a repository 190 to 510 ms, an install 0.4 to 1 s, and the hook
+ * below 0.4 to 0.7 s -- nowhere near 10 s, which is what vitest gives a test. The failures are another
+ * regime, a runner that stalled: there the hook, ten spawns, took about 30 s on one job (a spawn
+ * costing three seconds), and a case that made its own repository and then installed took 30.4 s on
+ * two others, with the whole file at 47 s to 73 s where a healthy run is 14 s. 30 s is the slowest
+ * measured, so three times it is taken as 90 s: long enough that a stalled runner is not a failure.
+ *
+ * It is below the 180 s the installer gives one `git` command (`GIT_TIMEOUT` in
+ * `src/extensions/install/git.ts`, a different number for a different reason: how long one command
+ * may run in production), so a `git` that hangs still fails the test first. That module does not
+ * export its constant and a test is not reason enough to, so `git-budget.test.ts` reads the number
+ * out of the source and holds this one under it.
+ *
+ * Do not write 90 000 into a test by hand: a second copy is what the next measurement leaves
+ * behind. `git-budget.test.ts` fails a test file in this directory that defines one.
+ */
+export const GIT_TEST_TIMEOUT = 90_000;
+
 /** Runs `git` in a repository, with an identity and nothing from the machine's own config. */
 export function git(cwd: string, ...args: string[]): string {
   return execFileSync(

@@ -1480,6 +1480,29 @@ scripts it will not run are something a caller has to be told; they arrive as
   file's stall is, and `git` itself is given 180 s by the installer, so a hung `git` still fails
   here first. The figures are that read, and not a claim about later runs.
 
+- **The 90 s is one constant, `GIT_TEST_TIMEOUT` in `test/extensions/install/helpers.ts`, and the
+  installer's 180 s is not exported to be compared with it (SIG-1214).** The number had been written
+  three times, as `GIT_TIMEOUT` in `git.test.ts` and in `scratch-removal.test.ts` and as `GIT_CASE`
+  in `upgrade-options.test.ts`, each with its own docblock, so the next measurement would have
+  moved one and left two. It is named `GIT_TEST_TIMEOUT` and not `GIT_TIMEOUT` because the
+  installer's `GIT_TIMEOUT` in `src/extensions/install/git.ts` is a different number for a different
+  reason -- how long one `git` command may run in production -- and two things of one name is how a
+  reader sets the wrong one. The SIG-1167 measurement docblock moved to the helper beside `git()`;
+  the three files say only what is theirs. The helper's `repositoryIn()` is how every one of them
+  makes a repository, which is why it is there. Other 90 s in this directory are not this budget and were left:
+  `real-busy.test.ts` and `dependencies.test.ts` write `90_000` inline for a locker and a build
+  budget that have their own entries, and `upgrade.test.ts` has no `git` of its own.
+
+  `git-budget.test.ts` holds two things. The budget is below the installer's, read out of the
+  source text of `git.ts` with the declaration and its use as the spawn's `timeout` both
+  required, because exporting the production constant would put a name in the published package for
+  this one comparison, and `test/config/readme.test.ts` already reads source for what it
+  checks. And no other file in the directory declares `const NAME = 90_000;`, so the next copy fails there rather than
+  in a review. Sabotaged: a budget of 180 s fails the first, a copy back in `upgrade-options.test.ts`
+  fails the second, and renaming the installer's constant fails the first by naming it. The entries
+  above say `GIT_CASE` and "its `GIT_TIMEOUT`" because those were the names when they were measured, and are
+  left as written.
+
 #### The installer does not add `@ttylabs/sigil` for an extension that uses an opt-in package (SIG-1116)
 
 - **An extension that depends on `@ttylabs/mcp`, `config-xml`, `config-yaml`, `pty` or
