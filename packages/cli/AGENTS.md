@@ -7485,9 +7485,8 @@ about what a valid app is would be the worse half of the feature.
   best effort -- thirty days of disuse, an unmarked entry kept and given its clock, a stale
   `.partial-*` removed, one entry per catch, silent -- and no setting: the ticket's alternative, to
   document that abandoned targets are kept, leaves the cost the sweep was written to remove. What it
-  does not do: it does not sweep `node/` or `bun/` (SIG-1181 adds that, below); and it does not remove an emptied triple
-  directory, because that removal could land between another build's `mkdirSync()` of the triple and
-  the directory it makes inside it, failing that build for an empty directory. The cost is one
+  does not do: it does not sweep `node/` or `bun/` (SIG-1181 adds that, below); and it does not remove a triple
+  directory the same sweep emptied (SIG-1183 removes a dormant one, below). The cost is one
   `readdir` of `bun-targets/` and one of each triple on a download, which already spawns `tar` and
   hashes an archive. A build that finds its runtime cached still sweeps nothing. A link in `bun-targets/` is not followed (`lstatSync()`), since the sweep writes a marker into what it finds and removes it once stale. **What it widens:** the window SIG-1134 records above, a sweep reading an entry stale and removing it just after another build marked it, was one a download _into that triple_ could open, and is now one any download can; it is the same microseconds, costs the other build a rerun, and uses nothing unverified. Tested in
   `runtimes-sweep.test.ts`, sabotaged by removing the call.
@@ -7526,6 +7525,41 @@ about what a valid app is would be the worse half of the feature.
   stale `.partial-*` is read with `lstatSync()` too: a link is aged by its own time rather than its target's, and removed as a link, never through it. Tested in `runtimes-sweep-links.test.ts` with a
   junction, so Windows makes one without privilege; the dangling file link is skipped on Windows,
   where a file symlink needs one. Sabotaged by putting `statSync()` back.
+
+  **An empty `bun-targets/<triple>` directory is removed once it has been dormant, and a build whose
+  directory vanishes makes it again (SIG-1183).** SIG-1158 left the directory of a target the sweep
+  had emptied, because removing it could land between another build's `mkdirSync()` of it and the
+  scratch directory that build makes inside, failing that build with an `ENOENT` for a directory it
+  had just made. Three rules make the removal safe, and none needs a lock. **One:** `sweepTargets()`
+  removes a triple with `rmdirSync()`, never `rmSync()`, so a directory that holds anything -- an
+  entry another build made a moment ago, a file nobody here wrote -- is refused by the file system
+  rather than judged by a listing that may be stale; and only after `sweep()` has been run over it.
+  **Two:** only a triple that is empty and whose own modification time is more than thirty days old
+  is removed. A directory's modification time moves when an entry is made or removed in it, so the
+  sweep that empties a triple starts its thirty days instead of ending them, and a target somebody
+  built for last week is not a candidate: the only build that can be about to make a triple is one
+  reviving a target nobody has built for a month. The cost is that an abandoned target's directory
+  outlives its last entry by thirty days, and a cache restored from CI with old modification times
+  loses its empty directories at the first download. **Three:** `scratch()` makes the cache
+  directory as late as it can be, after the sweeps (it was before them), and when the make inside it
+  finds the directory gone it makes it again and retries once; a second loss -- a third build that
+  read the old directory's age before the first removal -- is a `CLIError` that
+  says another build removed its cache directory twice, and an error that is not an `ENOENT` is the
+  caller's as it was. It is not SIG-1159's `place()`, which retries the two `lay()`s that put a
+  record and an executable into an entry: this retries the creation of an empty directory, so
+  nothing in it needs the entry's record put down again, and the two do not share a helper -- they
+  guard different steps, and the only line they share is "once". Nothing unverified is used either
+  way. **Not verified:** Windows. A directory removed while another process holds it open can linger
+  as delete-pending, in which case creating inside it fails with `EPERM` rather than `ENOENT` and is
+  not retried; the dormancy rule is what keeps that to a target revived after a month at the very
+  moment another build lists the same empty directory, and CI's three Windows jobs only prove the
+  ordinary path. Nor does the second rule hold on a file system that does not move a directory's
+  modification time when an entry is made or removed (FAT, some network mounts): there the sweep that
+  empties a triple removes it in the same pass, which is still safe, because of the first and third
+  rules, and only costs the build the retry. `node/` and `bun/` are never removed: they are not triples and each is the cache
+  of a runtime this machine uses. Tested in `runtimes-triples.test.ts` -- the race is made through
+  the `node:fs` seam at the moment the scratch directory is made -- and sabotaged four ways: the
+  retry removed, `rmSync()` for `rmdirSync()`, the age check removed, and the call removed.
 
   **A removal of the directory that fails never replaces the download's own error, and never
   fails a runtime that was verified and cached (SIG-1125).** The `finally` goes through
