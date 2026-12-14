@@ -15,8 +15,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arm: [control, stop-update, stop-sysmain, stop-search, stop-defrag, stop-dosvc]
-        rep: [1, 2]
+        arm: [control, stop-storsvc, disable-tasks]
+        rep: [1, 2, 3, 4]
     env:
       ARM: ${{ matrix.arm }}
       PROBE: ${{ github.workspace }}\probe-out
@@ -62,19 +62,21 @@ jobs:
           Get-Process MsMpEng -ErrorAction SilentlyContinue | Select-Object Id,CPU,WS | Format-Table | Out-String
           Get-Process | Sort-Object CPU -Descending | Select-Object -First 8 Name,Id,CPU | Format-Table | Out-String
 
-      - name: Arm, stop what is suspected
-        if: matrix.arm != 'control'
+      - name: Arm, Task Scheduler log on, then the arm itself
         shell: pwsh
         continue-on-error: true
         run: |
-          $svc = @{ 'stop-update' = 'UsoSvc','wuauserv','WaaSMedicSvc'; 'stop-sysmain' = 'SysMain'; 'stop-search' = 'WSearch'; 'stop-defrag' = 'defragsvc','StorSvc'; 'stop-dosvc' = 'DoSvc','bits' }[$env:ARM]
-          foreach ($n in $svc) {
-            try { Stop-Service -Name $n -Force -ErrorAction Stop; "stopped $n" } catch { "could not stop $n: $($_.Exception.Message)" }
-            try { Set-Service -Name $n -StartupType Disabled -ErrorAction Stop; "disabled $n" } catch { "could not disable $n: $($_.Exception.Message)" }
+          wevtutil sl Microsoft-Windows-TaskScheduler/Operational /e:true
+          "--- scheduled tasks about storage that are not disabled"
+          Get-ScheduledTask | Where-Object { $_.State -ne 'Disabled' -and ($_.TaskPath + $_.TaskName) -match 'Defrag|Storage|DiskCleanup|DiskFootprint|Maintenance|Retrim|Idle' } | Select-Object TaskPath,TaskName,State | Format-Table -AutoSize | Out-String -Width 200
+          if ($env:ARM -eq 'stop-storsvc') {
+            try { Stop-Service -Name StorSvc -Force -ErrorAction Stop; 'stopped StorSvc' } catch { Write-Output ('could not stop StorSvc: ' + $_.Exception.Message) }
+            sc.exe config StorSvc start= disabled
+            Get-Service StorSvc | Format-Table Name,Status,StartType | Out-String
           }
-          if ($env:ARM -eq 'stop-update') { Get-ScheduledTask -TaskPath '\Microsoft\Windows\UpdateOrchestrator\*' | Disable-ScheduledTask | Out-String }
-          if ($env:ARM -eq 'stop-defrag') { Get-ScheduledTask -TaskPath '\Microsoft\Windows\Defrag\*' | Disable-ScheduledTask | Out-String }
-          Get-Service $svc | Format-Table Name,Status,StartType | Out-String
+          if ($env:ARM -eq 'disable-tasks') {
+            Get-ScheduledTask | Where-Object { $_.State -ne 'Disabled' -and ($_.TaskPath + $_.TaskName) -match 'Defrag|Storage|DiskCleanup|DiskFootprint|Maintenance|Retrim|Idle' } | ForEach-Object { try { Disable-ScheduledTask -InputObject $_ -ErrorAction Stop | Out-Null; Write-Output ('disabled ' + $_.TaskPath + $_.TaskName) } catch { Write-Output ('could not disable ' + $_.TaskPath + $_.TaskName + ': ' + $_.Exception.Message) } }
+          }
 
       # One step: a process a step starts is ended when the step does, which the
       # first run of this probe found out (the samplers lived seven seconds).
@@ -90,7 +92,7 @@ jobs:
           $prc = Start-Process -PassThru -NoNewWindow -FilePath typeperf -ArgumentList '"\Process(*)\% Processor Time"','-si','2','-o',"$env:PROBE\proc.csv",'-y'
           Start-Sleep -Seconds 3
           $files = 'components/path','extensions/install/install','config/write','completion-install','completion','extensions/install/upgrade','extensions/install/command','components/editor','config/atomic-busy','extensions/install/record-registry','components/file-picker','extensions/install/npmrc','extensions/install/remote','config/atomic-temp' | ForEach-Object { "packages/sigil/test/$_.test.ts" }
-          $deadline = (Get-Date).AddSeconds(540)
+          $deadline = (Get-Date).AddSeconds(660)
           $pass = 0
           while ((Get-Date) -lt $deadline) {
             $pass++
@@ -102,15 +104,11 @@ jobs:
           Stop-Process -Id $hb.Id,$fsp.Id,$sys.Id,$prc.Id,$sw.Id -ErrorAction SilentlyContinue
           Start-Sleep -Seconds 1
           Get-Process MsMpEng -ErrorAction SilentlyContinue | Select-Object Id,CPU,WS | Format-Table | Out-String
-          "--- busy processes (other than the test run's), by name and services"
-          if (Test-Path "$env:PROBE\svc.jsonl") { Get-Content "$env:PROBE\svc.jsonl" | ForEach-Object { $_ | ConvertFrom-Json } | Group-Object { "$($_.name) [$($_.svc)] $($_.cmd)" } | Sort-Object Count -Descending | Select-Object -First 12 | ForEach-Object { "$($_.Count) samples: $($_.Name)  first $(($_.Group | Select-Object -First 1).t.Substring(11,8)) last $(($_.Group | Select-Object -Last 1).t.Substring(11,8)) max cpu $(($_.Group | Measure-Object cpu -Maximum).Maximum) max read MB/s $([int]((($_.Group | Measure-Object rd -Maximum).Maximum)/1MB))" } }
-          "--- events"
-          $since = (Get-Date).AddMinutes(-15)
-          Get-WinEvent -FilterHashtable @{ LogName = 'System'; Id = 7036, 7040; StartTime = $since } -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'running|started|auto|demand' } | Sort-Object TimeCreated | ForEach-Object { "$($_.TimeCreated.ToUniversalTime().ToString('HH:mm:ss')) $($_.Id) $($_.Message.Substring(0, [Math]::Min(110, $_.Message.Length)))" }
-          "--- windows update client"
-          Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-WindowsUpdateClient/Operational'; StartTime = $since } -ErrorAction SilentlyContinue | Sort-Object TimeCreated | ForEach-Object { "$($_.TimeCreated.ToUniversalTime().ToString('HH:mm:ss')) $($_.Id) $($_.Message.Substring(0, [Math]::Min(110, $_.Message.Length)))" }
-          "--- task scheduler"
-          Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-TaskScheduler/Operational'; Id = 100, 129, 200; StartTime = $since } -ErrorAction SilentlyContinue | Sort-Object TimeCreated | ForEach-Object { "$($_.TimeCreated.ToUniversalTime().ToString('HH:mm:ss')) $($_.Id) $($_.Message.Substring(0, [Math]::Min(110, $_.Message.Length)))" }
+          "--- Task Scheduler: tasks started in the last 20 minutes"
+          $since = (Get-Date).AddMinutes(-20)
+          Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-TaskScheduler/Operational'; Id = 100, 200; StartTime = $since } -ErrorAction SilentlyContinue | Sort-Object TimeCreated | ForEach-Object { $m = $_.Message; if ($m.Length -gt 150) { $m = $m.Substring(0, 150) }; $_.TimeCreated.ToUniversalTime().ToString('HH:mm:ss') + ' ' + $_.Id + ' ' + $m }
+          "--- Service Control Manager: services started"
+          Get-WinEvent -FilterHashtable @{ LogName = 'System'; Id = 7036; StartTime = $since } -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'running' } | Sort-Object TimeCreated | ForEach-Object { $_.TimeCreated.ToUniversalTime().ToString('HH:mm:ss') + ' ' + $_.Message }
           node .github/probe-1219/summarize.mjs $env:PROBE
           node .github/probe-1219/victims-summary.mjs $env:PROBE
           exit $code
