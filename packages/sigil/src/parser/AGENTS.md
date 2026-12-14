@@ -4085,14 +4085,186 @@ written into the name), and each completion rule dropped (the walk, the spec).
   refused when the declaration is initialized; the follow-up is the `satisfies` and
   then the narrowing.
 
-  One limit this found and did not cause: an **unannotated** parameter in an
+  One limit this found and did not cause, **fixed by SIG-1151 (below)**: an
+  **unannotated** parameter in an
   `args` entry's `transform` -- `args: [{ name: '<n>', transform: (v) => v }]`
   inside `command()` -- makes the entry context-sensitive, TypeScript fixes `A` at
   its default before the entry is read, and no argument is inferred (`argv.n` is
   `unknown`, and the entry is refused as `undefined`). It is the same against the
   old `Transformer`, so it is not this change, and an annotated parameter
-  `(v: string) =>` is not affected. An option's `transform` is unaffected either
-  way.
+  `(v: string) =>` is not affected. An option's `transform` was recorded here as
+  unaffected, and that was wrong under `noImplicitAny` (SIG-1136, below).
+
+  **An unannotated `transform` parameter compiles under `strict`, in an option of a
+  `command()` call and of a command under `Schema.commands`, and in an argument of the
+  latter (SIG-1136).** SIG-1121 turned `noImplicitAny` on and the claim above was
+  false for an option: `command({ options: { '--p <n>': { type: 'int', transform:
+  (v) => ... } } })`, the method form `transform(v) {}`, and a command written under
+  `Schema.commands` were each TS7006. Measured under the package's own strict
+  tsconfig, which is the scaffold's, and the cause is two things rather than the one
+  the ticket guessed. In a `command()` call the arrow is context-sensitive, so
+  TypeScript infers `O` from everything but the arrow and then contextually types the
+  arrow from that inferred `O`, whose `transform` member has no signature to give --
+  `Option` and `Transformer` were never consulted, because the constraint is only a
+  fallback for a parameter with no candidate. The call's parameter is
+  `Command<O, A> & { options?: OptionDeclarations }` for that reason: the intersection
+  puts the constraint back as a second contextual type and changes nothing `O` is
+  inferred from, which `infer.test.ts` and the `argv` assertions beside the new tests
+  confirm for a free-standing call. Under `Schema.commands` there is no generic at all: the value is checked
+  against `AnyCommand`, which is `Command<any, any>` on purpose (see its docblock), and
+  `options` on that is `any`, a contextual type for nothing. `Command.options` is
+  `0 extends 1 & O ? OptionDeclarations : O`, and `Command.args` is the same over `A` (and, for a parameter that is not `any`, the wide
+  list beside it since SIG-1151), so `any` reads as the wide declaration and every other
+  parameter is itself. Two source
+  compatibilities move with it and are accepted: `AnyCommand['options']` (and
+  `InternalCommand['options']`) was `any` and is `OptionDeclarations | undefined`, so
+  `cmd.options!['--x'].type` is now an error that narrowing fixes; and in generic code
+  `Command<O>['options']` is a deferred conditional, not assignable to `O | undefined`
+  (writing `{ options: o }` to a `Command<O>` still compiles). Nothing in the workspace
+  trips either. Narrowing `AnyCommand` to `Command<OptionDeclarations, any>`
+  was tried first and does not work: a command with a narrow `run` is not assignable to
+  one whose `run` takes the wide `argv`, which is the reason for the `any`.
+
+  **The parameter is `any`, and it is not typed from the declared `type`,** which was
+  the ticket's first wish. `type: 'int'` describes what the option lands on _after_
+  coercion, and a transform runs _before_ it: the value is the string argv wrote, so
+  `(v) => v * 2` on an `int` is a string times a number, and a `number` parameter
+  would be a type that is wrong at run time. Typing it from the raw input instead --
+  `string` for a valued option, `boolean` for a flag, a number for a counter -- is
+  honest, and is a breaking change for every transform that reads a property of an
+  `any` or annotates something wider, and it needs the format hint, `choices` and
+  `multiple` read a second time in `infer.ts`. It is not done here; `any` is what
+  `Transformer` has said since SIG-1105. Pinned in `test/transform-types.test.ts`
+  ("an unannotated transform under strict"): `pnpm type-check` is what fails, and
+  reverting either half fails it on the lines that half serves.
+
+  **A `command()` under `Schema.commands` infers its options and its arguments, and an
+  `args` entry's unannotated `transform` has a type (SIG-1151).** Two limits SIG-1136
+  recorded, and they are two causes rather than one inference order, so it took two
+  changes. Reproduced under the package's strict tsconfig, which is the scaffold's:
+  `command({ options: { '--port <n>': { type: 'int' } }, run({ argv }) { argv.port } })`
+  as a value of `Schema.commands` made `argv.port` `unknown`, and `number` free-standing
+  or with `args: []` added.
+
+  The first is the **return type**. A call under `Schema.commands` has `AnyCommand` as
+  its contextual return type, TypeScript reads a return type's context as an inference
+  site, and `A` -- which a command with no `args` gives nothing to infer from -- took
+  `any` from it; one `any` part makes the whole `argv` wide (`InferArgv`). `args: []`
+  worked because it gave `A` a candidate of its own. So `command()` returns
+  `Command<Uninferred<O>, Uninferred<A>>` (below), which stops the context being an inference site
+  for either parameter and leaves every candidate read from the argument as it was. The
+  body casts to that type: `Command<O, A>` is not assignable to it, because the
+  `InferArgv` it carries is a deferred conditional over a generic that `Uninferred` makes a
+  different one.
+
+  The second is the **contextual type of an `args` entry**. An entry holding an
+  unannotated `transform` is context-sensitive, so `A` has no candidate when the arrow's
+  parameter is typed, the default `[]` stands in, and its element 0 is `undefined` --
+  the entry was refused and `v` was TS7006. `Command.args` is now `A | readonly (string |
+  Argument)[]` (the wide list alone for `AnyCommand`, as before), so the entry has a
+  contextual type, and `A` is still inferred from the entry once its arrow has one:
+  `argv.n` is the argument's own type. The intersection `command()` uses for `options`
+  does not work here and was tried first: intersected with `[]` the element is `never`.
+  What changes for a reader is that `cmd.args` on a command with a narrow `A` reads as
+  the wide list as well, and nothing in the workspace reads it that way. The parameter is
+  still `any` (SIG-1136's decision, and SIG-1154's to revisit), so this adds a type
+  where there was an error and does not type the value.
+
+  `argv` inference is unchanged where it already worked: every `infer.test.ts` assertion
+  passes untouched, and the new "a command declared under Schema.commands" block there
+  repeats int, `choices`, `multiple`, a negated flag, a counter, a spread group, an
+  `as const` declaration, arguments with and without options, and a command that
+  declares nothing, under `Schema.commands`. Sabotaged both ways: with the return type
+  `Command<O, A>` 11 errors in `infer.test.ts` (`got: unknown`) and 1 in `transform-types.test.ts`, and with `args`
+  narrowed back to `A` 16 in `transform-types.test.ts`.
+
+  Three things the review of it found; the first two are changed and the third is recorded. **The return type is
+  not the built-in `NoInfer`**, which is TypeScript 5.4 and would be an unresolved name in
+  the declarations of an app on the 5.0 to 5.3 that `@ttylabs/cli`'s peer range allows; it
+  is `Uninferred<T>`, `[T][T extends unknown ? 0 : never]`, written in `command.ts`, which
+  does the same and is the type itself for a type that is not generic, so `typeof held`
+  shows `Command<{ ... }, readonly ["<entry>"]>` with no wrapper. **A `command()` that
+  declares neither options nor args is no longer assignable to a `Command`-typed slot**,
+  as `const c: Command = command({ run() {} })` was: it used to take the wide parameters
+  from the return context, which is the mechanism removed, and it is not assignable now
+  because `Command` is invariant in `A`, so `Command<{}, []>` is not `Command<wide, wide>`.
+  The two public places that took one -- `CommandRegistry.add()` and what `initCommand()`
+  reads -- take `AnyCommand`, which is what its docblock says it is for, and a variable
+  that holds a command whatever it declared is annotated `AnyCommand`. A command with
+  options or args in those slots was already refused, so this is the last of the same
+  class and not a new one. **`Command.args` now takes any list beside `A`**, so
+  `const c: Command<{}, ['<a>']> = { args: ['<b>'] }` compiles where it did not; it is
+  only reachable with explicit type arguments or an annotation, since an inferred `A`
+  comes from the list itself, and the runtime reads the list, not `A`.
+
+  **On TypeScript 5.0 a `command()` with `args` inferred `string[]`, and the floor
+  stays 5.0 (SIG-1155).** `@ttylabs/cli` accepts `>=5.0.0`, and on 5.0.4
+  `command({ args: ['<entry>'], run({ argv }) { argv.entry } })` made `A` `string[]`
+  and `argv.entry` `unknown`, where 5.1.6, 5.2.2, 5.3.3, 5.9.3 and 7.0.2 infer
+  `readonly ['<entry>']`. It predates SIG-1151: SIG-1151's second review saw it on
+  the declarations of SIG-1136, and the cause was in neither change. **The cause is
+  `Command.args`, which is a conditional on `A`** (`0 extends 1 & A ? wide : A | wide`,
+  SIG-1136's `any` check), **and 5.0 reads a `const` type parameter through a union and
+  not through a conditional**: the array literal's contextual type is the conditional, 5.0
+  does not see `A` in it, the literal is not read as `const`, and `A` is its widened
+  type. The suspect in the ticket, a mutable-array constraint, is not it: the constraint is
+  already `readonly`. Bisected on 5.0.4 with a reduced `interface C<A> { args?: ... }` and a
+  `const A` function: `A`, `A | wide` and an intersection with `{ args?: A }` (which is worse,
+  `string[]` on 5.1 as well) against the conditional, alone, with and without `Uninferred`
+  on the return. Only the conditional loses it, and an `options`-only
+  command already inferred correctly on 5.0.
+
+  The fix is that `command()`'s **parameter** no longer goes through the conditional.
+  `Command`'s body is now `CommandDeclaration<O, A, Args>`, which takes the type of `args`
+  as a third parameter; `Command<O, A>` extends it with the conditional, so every
+  `Command<O, A>` is the type it was, hovers, annotates and prints exactly as before, and
+  `command()` takes `CommandDeclaration<O, A, A | wide>`, where `args` is the plain union
+  5.0 sees through. A third type parameter on `Command` itself was tried first and works,
+  and prints `Command<{}, readonly ['<entry>'], readonly (string | Argument)[] | readonly
+  ['<entry>']>` for every command in every app, which is why it is not the fix.
+  `CommandDeclaration` is exported only because a declaration file names it, and is not
+  for an app to write.
+
+  **Measured, before and after, on 5.0.4, 5.1.6, 5.2.2, 5.3.3 and 5.9.3** (7.0.2 is the
+  repository's own, and every assertion in `infer.test.ts` and `transform-types.test.ts`
+  runs on it): a probe of twenty-odd `command()` calls -- args alone, with options, with
+  object entries, `as const` and a `const` list, an unannotated `transform` in an entry,
+  and the same under `Schema.commands` and assigned to `AnyCommand` -- with the type of
+  every `argv` member read back as a diagnostic, and the `.d.ts` each version emits for it.
+  After the change **5.1, 5.2, 5.3 and 5.9 are byte-for-byte what they were**, apart from
+  the path of the import and the one shape the next paragraph records; 5.0 now reads the
+  same as 5.1 (the tuple, `string`, `string[] | undefined`, `number`), which is the whole
+  of what changed on 5.0. What 5.0 to 5.2 still
+  differ from 5.3 on is the `options` map, and is not this: an option's `choices` is
+  `string` rather than the literal union and the declaration is not `readonly` before 5.3,
+  which was so before and after, and is recorded rather than fixed. **Raising the floor was
+  not needed, and `NoInfer` is still 5.4**: the floor would have to reach 5.4 to
+  replace `Uninferred`, a separate decision and not one this made.
+
+  **Two things the review of it found, both recorded.** One declared shape now differs on
+  every version: `command<X, any>({ args: [{ name: '<n>', transform: (v) => v }] })` --
+  `any` written as the type argument for `A` -- is TS7006 where it compiled, because the
+  parameter's `args` is `any | wide`, which is `any` and gives the arrow no contextual type,
+  where `Command<O, any>` took the conditional's wide branch. Nothing inferred reaches it
+  (`Uninferred` keeps the `AnyCommand` return context from supplying `any`, and a list cast
+  `as any` has no entry to carry a transform), so it is an explicit-type-argument limit,
+  accepted: the annotated `(v: string) =>` is unaffected. And `CommandDeclaration` is public
+  from the package root, through `export * from './types.js'`, and is what a hover or an
+  error on `command(`'s parameter now names where it named `Command<O, A>`; a declaration
+  file has to be able to name it, so that is a consequence rather than a defect. Whether a version reads
+  `const` through a conditional depends on the conditional: a distributive
+  `A extends unknown ? A : never` also gives `string[]` on 5.1 and 5.9, while
+  `[A] extends [never] ? ... : A` and this one give the tuple there, so an edit to
+  `Command.args` cannot assume 5.1 reads through a conditional.
+
+  **Not pinned by the suite, and why.** Nothing here runs a second TypeScript and the
+  suite does not install one from the network, so the 5.0 inference itself is a measurement
+  recorded above and not a test. What `infer.test.ts` pins is the thing that differs, which
+  any one TypeScript can see: `command()`'s parameter has `args` as `A | wide`, asserted
+  through an instantiation expression over a generic `A`, where the conditional stays
+  deferred and is not the union. Sabotaged by writing the parameter `Command<O, A>` again:
+  `pnpm check` fails on that assertion (and on nothing else), while the tuple assertion
+  beside it still passes, which is what says it needs the first.
 
 - **`Schema.hooks` is the root command's hooks, and declares the ones the
   root fires (SIG-1118).** The schema is initialized into the root command, so

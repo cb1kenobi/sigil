@@ -470,6 +470,11 @@ describe.skipIf(!bash)('in bash', () => {
     const [offered] = tab([['liveapp', 'huge', '']]);
     expect(offered).toHaveLength(20_000);
     expect(offered!.at(-1)).toBe('value-number-19999');
+    // a bound with its headroom written down (SIG-1144): the whole tab, shell start
+    // included, took 1.3 to 2.3 s at a load average of 41 to 49 on a Mac running bash
+    // 3.2, which is where the quadratic read 40 s. So this is 6.5 times what a loaded
+    // machine reads and the quadratic is 2.7 times over it; a ratio would need a second
+    // spawn per sample, and a wider bound would have the quadratic nearer to it
     expect(performance.now() - started).toBeLessThan(15_000);
   }, 40_000);
 
