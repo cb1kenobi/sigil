@@ -835,6 +835,109 @@ export async function bunTargetRuntime(
 }
 
 /**
+ * A runtime a build holds, and how to get it again (SIG-1156).
+ *
+ * `resolve()` and `bunTargetRuntime()` answer with a path that was checked at that moment, and a
+ * build uses it later -- after the bundle, which is seconds. Another build can remove a cache
+ * entry in between, so the path is held with what resolves it once more.
+ */
+export interface Lease {
+  /** Resolves the runtime once more, as the build first resolved it. */
+  readonly again: () => Promise<string>;
+  /** The runtime as a sentence names it: `node 25.6.0`, `bun 1.4.5 for linux-x64`. */
+  readonly name: string;
+  /** The executable. Replaced when the runtime was fetched again. */
+  path: string;
+}
+
+/**
+ * Whether a path is a runtime in sigil's cache that is no longer there.
+ *
+ * A runtime from `PATH` or Bun's own cache is not sigil's to speak for, so it is never "gone"
+ * here: whatever happens to it is the error its user already got.
+ */
+function lost(path: string): boolean {
+  const root = cache(CACHE);
+
+  return root !== undefined && isInside(root, path) && !existsSync(path);
+}
+
+/** The error for a runtime that went again after it was fetched again. */
+function removed(lease: Lease): CLIError {
+  return new CLIError(
+    `The ${escapeControls(lease.name)} runtime was removed from sigil's runtime cache while it was in use: ${escapeControls(lease.path)}.\n  Another build probably removed it, or something cleared the cache. Run this again.`
+  );
+}
+
+/**
+ * Runs a use of cached runtimes, resolving a runtime again once if it is no longer there.
+ *
+ * The checks `resolve()` made are of the moment it answered; this is for the moment of use. Every
+ * lease is looked at before `run`, and a cached one that has gone is resolved again -- which
+ * downloads it if nothing is there -- rather than handed to whatever opens the path and fails with
+ * a bare `ENOENT`. A runtime that goes **during** `run` is the same case found later: if `run`
+ * throws and a lease's path is gone, it is resolved again and `run` is called once more. Once, in
+ * total **for one call**, which is one use -- a compile of one target -- and not a build: the budget
+ * is shared by every lease the call holds, so a lease that goes after another was fetched again is
+ * reported as removed without having been fetched again itself. A second loss is a `CLIError` naming the runtime and saying the entry was removed while in
+ * use, because a build that cannot hold on to its runtime across two fetches is losing it to
+ * something that will do it again, and a loop would only make that slower.
+ *
+ * `run` is synchronous, as the compile is, and must read `lease.path` when it runs, since that is
+ * what is replaced.
+ *
+ * @param leases - The runtimes `run` uses.
+ * @param run - The use. Any throw that is not a lost runtime is rethrown as it was.
+ * @returns What `run` returned.
+ * @throws A `CLIError` when a runtime was lost twice, or whatever `run` threw.
+ */
+export async function holding<T>(leases: readonly Lease[], run: () => T): Promise<T> {
+  let spare = true;
+
+  // every look that finds a lease gone spends the call's one refetch, the look after a failed use
+  // as much as the one before the first: counting only the second let a run that failed with its
+  // entry gone, and found it back before the next look, be run again with no limit
+  const refetch = async (gone: readonly Lease[]): Promise<void> => {
+    if (!spare) {
+      throw removed(gone[0] as Lease);
+    }
+
+    spare = false;
+
+    for (const lease of gone) {
+      lease.path = await lease.again();
+
+      // the answer was verified when it was given, and is checked once more here: a second loss
+      // before the next use is the one this error is for
+      if (lost(lease.path)) {
+        throw removed(lease);
+      }
+    }
+  };
+
+  const before = leases.filter((lease) => lost(lease.path));
+
+  if (before.length > 0) {
+    await refetch(before);
+  }
+
+  for (;;) {
+    try {
+      return run();
+    } catch (error) {
+      const gone = leases.filter((lease) => lost(lease.path));
+
+      // not this: a failure of the use itself, which is the caller's to report as it always was
+      if (gone.length === 0) {
+        throw error;
+      }
+
+      await refetch(gone);
+    }
+  }
+}
+
+/**
  * Fetches a runtime into sigil's own cache and returns its executable.
  *
  * Extracted with `tar`, which is not a dependency on any platform this

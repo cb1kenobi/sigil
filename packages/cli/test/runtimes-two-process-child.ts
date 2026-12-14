@@ -32,6 +32,8 @@ const scratch = env.TWO_SCRATCH!;
 const port = env.TWO_PORT!;
 const pause = env.TWO_PAUSE ?? '';
 const park = env.TWO_PARK === '1';
+// the use goes through `holding()`, as `sigil package`'s compile does (SIG-1156)
+const hold = env.TWO_HOLD === '1';
 const VERSION = '9.9.9';
 
 // the originals, before anything is patched: the waiting below must not pause itself
@@ -139,7 +141,7 @@ if (!root || !isInside(scratch, root)) {
 }
 
 const entry = join(root, VERSION);
-const { resolve } = await import('../src/build/runtimes.ts');
+const { holding, resolve } = await import('../src/build/runtimes.ts');
 const said: { left: boolean | 'replaced' | undefined; why: string | undefined }[] = [];
 const target = { arch: 'x64', platform: 'linux' } as const;
 let path: string | undefined;
@@ -152,10 +154,10 @@ try {
 }
 
 /** What the file the build was handed is, looked at. */
-function look(): { content: string | undefined; exists: boolean } {
-  const exists = path !== undefined && existsSync(path);
+function look(at: string | undefined = path): { content: string | undefined; exists: boolean } {
+  const exists = at !== undefined && existsSync(at);
 
-  return { content: exists ? readFileSync(path!, 'utf-8') : undefined, exists };
+  return { content: exists ? readFileSync(at!, 'utf-8') : undefined, exists };
 }
 
 const atReturn = look();
@@ -169,7 +171,33 @@ let use: ReturnType<typeof look> | undefined;
 if (park) {
   signal('parked');
   waitFor('use');
-  use = look();
+
+  if (hold && path !== undefined) {
+    // the same resolution again, which downloads when another build removed the entry
+    const lease = {
+      again: () => resolve('node', VERSION, target),
+      name: `node ${VERSION}`,
+      path,
+    };
+
+    try {
+      use = await holding([lease], () => {
+        const seen = look(lease.path);
+
+        if (!seen.exists) {
+          throw Object.assign(new Error(`ENOENT: no such file, open '${lease.path}'`), {
+            code: 'ENOENT',
+          });
+        }
+
+        return seen;
+      });
+    } catch (failure) {
+      error = { message: (failure as Error).message, name: (failure as Error).name };
+    }
+  } else {
+    use = look();
+  }
 }
 
 process.stdout.write(`${JSON.stringify({ atReturn, entry, error, path, said, seen, use })}\n`);
