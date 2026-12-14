@@ -469,6 +469,7 @@ describe('two copies of the runtime (SIG-1116)', () => {
     if (built !== undefined) {
       return built;
     }
+    const t0 = performance.now();
     const root = tempDir('sigil-mcp-two-');
     const sigil = join(mcp, '..', 'sigil');
     const modules = join(root, 'node_modules', '@ttylabs');
@@ -491,6 +492,7 @@ describe('two copies of the runtime (SIG-1116)', () => {
     symlinkSync(sigil, join(modules, 'sigil'), 'junction');
     install(mcp, own);
     install(sigil, join(own, 'node_modules', '@ttylabs', 'sigil'));
+    console.log(`[sig1167] twoCopies ` + Math.round(performance.now() - t0) + `ms`);
     built = root;
     return root;
   }
