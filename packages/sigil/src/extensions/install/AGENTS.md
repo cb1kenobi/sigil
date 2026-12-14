@@ -2344,7 +2344,38 @@ asserted by reading the record and the mount's directory back.
       output of its own wrote nothing on any of the three jobs, with `-Command` and `-File` both, and
       started not detached with its output in a file it worked on all three (why is not known); it
       is started by a small node program of its own so that `taskkill /T` ends the pair, which
-      `releaseHolders()` does before the directory is removed. **What stays mock-only:** a removal
+      `releaseHolders()` does before the directory is removed.
+      **A PowerShell that reports nothing is named and ended (SIG-1131, SIG-1162).** On PR #1086's
+      first attempt (run 49206822455, node 22) the premise "should refuse the write to a file opened
+      with no sharing" waited its 60 s and read an empty `locked` file and an empty log: no `locked`,
+      no `failed:`, no exit, no spawn `error`, on a runner that ran 217 other tests at their usual
+      speed that minute, while the other eleven of the branch's twelve Windows jobs took the lock in
+      0.5 to 1.8 s and two later tests in that same file did in about 1 s. Nothing in it said which
+      of the three programs had not done its part, so `locker.ts` (one definition of the locker, the
+      PowerShell script and the wrapper's marks, for both users) records each step in a file as it is
+      reached: `started` (the locker's pid, its first act), `spawned` (each PowerShell's pid),
+      `began` (a PowerShell's pid, from the script's **first statement**, written with .NET rather
+      than a cmdlet so that it is not a module load that is waited for) and `said` (`locked`, or
+      why not). A wait that ends prints them -- `the lock was not taken: nothing was said (steps:
+      started 4120; spawned 4188, 5012; began never; said never; the last one reached: spawned)` --
+      from the wrapper's message and from the premise test's assertion, so the next hang names its
+      step. **The retry:** a PowerShell that has said nothing for `PS_WAIT` (15 s: eight times the
+      slowest of the twelve measured starts, 1.8 s) is ended by its pid (`taskkill /T /F /PID`),
+      waited for, and started once more -- one retry, not a loop, `ATTEMPTS` in `locker.ts` -- with
+      each pid in `HOLD_PIDS` the moment it is started, so that `releaseHolders()` still ends it if the
+      end failed. After the second the locker writes `failed: PowerShell said nothing for 15000 ms,
+      2 times`. The waits above it are `LOCK_WAIT`, three times `PS_WAIT` (45 s, half of the test's
+      90 s): two attempts and the end between them fit in it, so the locker's own answer and the
+      step report arrive before vitest's bare timeout does. **The retry is proved on every Windows
+      job, not once:** "should end a PowerShell that reported nothing and take the lock with a
+      second" sets `HOLD_STALL=1`, which makes the first PowerShell sleep before its script's first
+      line (a hung one, as far as anything outside can tell), with a `wait` of 8 s, and asserts two
+      were spawned, only the second `began`, the first is gone and the write is refused. The
+      locker's logic was also run on macOS against a stand-in that stalls, to see it end the first and
+      give up after the second. **The cause is not known** and nothing here claims one: the first
+      time a CI log carries `spawned` with no `began` it is PowerShell not reaching its script, and
+      `began` with no `said` is the open itself (SIG-1162 is the open question).
+      **What stays mock-only:** a removal
       that is refused after a success, for the two reasons above, and every platform that is not
       Windows.
   - **The URL decision, and the wording it moved.** Keeping the skip was the other answer, and

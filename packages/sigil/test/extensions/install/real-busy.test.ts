@@ -5,6 +5,7 @@ import { HOLD, releaseHolders } from '../../executable.js';
 import { tgz } from '../../tar.js';
 import { tempDir } from '../../temp.js';
 import { sigilPkg, stubManager } from './helpers.js';
+import { LOCK_WAIT, lockEnv, lockedBy, pidsOf, PS_WAIT, stepsOf } from './locker.js';
 import { spawn } from 'node:child_process';
 import {
   appendFileSync,
@@ -38,63 +39,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const WINDOWS = process.platform === 'win32';
 
 /**
- * What PowerShell runs to take the lock: the file with no sharing, and a sentence in the file the
- * environment names, whether it worked or why it did not.
- */
-const PS1 = `$ErrorActionPreference = 'Stop'
-try {
-  $f = [IO.File]::Open($env:HOLD_FILE, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
-  Set-Content -LiteralPath $env:HOLD_SAID -Value 'locked'
-  Start-Sleep -Seconds 600
-} catch {
-  Set-Content -LiteralPath $env:HOLD_SAID -Value ('failed: ' + $_)
-}
-`;
-
-/**
- * A program that starts PowerShell to take the lock, and says so in `HOLD_LOCKED` once PowerShell
- * has. It is a process of its own so that ending it ends PowerShell too (`taskkill /T`), which a
- * kill of PowerShell's parent alone does not. PowerShell's own output goes to `HOLD_LOG`.
- *
- * Not detached, with its output in a file. Started detached with no output of its own, as a holder
- * of a directory is, PowerShell wrote nothing and held nothing on all three of CI's Windows jobs
- * (`-Command` and `-File` alike); this is the change that made it work, and why it does is not known.
- */
-const LOCKER = `
-const { spawn } = require('node:child_process');
-const { openSync, readFileSync, existsSync, writeFileSync } = require('node:fs');
-const env = process.env;
-const out = openSync(env.HOLD_LOG, 'a');
-const child = spawn(env.HOLD_POWERSHELL, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', env.HOLD_PS1], {
-  env: { ...env, HOLD_SAID: env.HOLD_LOCKED + '.said' },
-  stdio: ['ignore', out, out],
-  windowsHide: true,
-});
-child.once('error', (error) => writeFileSync(env.HOLD_LOCKED, 'failed: ' + error.message));
-const told = () => existsSync(env.HOLD_LOCKED + '.said') ? readFileSync(env.HOLD_LOCKED + '.said', 'utf-8').trim() : '';
-const look = setInterval(() => {
-  const said = told();
-  if (said) { clearInterval(look); writeFileSync(env.HOLD_LOCKED, said); }
-}, 100);
-// what the script said, which the interval may not have copied yet, before the bare exit code:
-// a lock that failed writes its reason and then ends with 0
-child.once('exit', (code) => {
-  clearInterval(look);
-  if (!existsSync(env.HOLD_LOCKED)) writeFileSync(env.HOLD_LOCKED, told() || 'failed: PowerShell ended with ' + code);
-});
-setTimeout(() => {}, 600000);
-`;
-
-/** Where Windows PowerShell is, which a manager's `PATH` of its own directory cannot find. */
-const POWERSHELL = join(
-  process.env.SystemRoot ?? 'C:\\Windows',
-  'System32',
-  'WindowsPowerShell',
-  'v1.0',
-  'powershell.exe'
-);
-
-/**
  * A package manager that holds something after it has done what the stub does: the working
  * directory it was started in (a process that outlives it, as a build it started would), or
  * `package.json` with no sharing. `HOLD_FAIL` makes it fail once it holds the file.
@@ -102,10 +46,6 @@ const POWERSHELL = join(
  * It waits until what it started says it holds, since a handle taken after the manager has
  * returned would be taken after the install has asked for the removal.
  */
-// how long it waits for that, which is half the test's 90 s: a wait as long as the test's
-// own timeout loses to it, and vitest's bare timeout replaces "the lock was not taken"
-const HOLD_WAIT = 45_000;
-
 const WRAPPER = `
 const { spawn } = require('node:child_process');
 const { appendFileSync, existsSync, readFileSync } = require('node:fs');
@@ -118,7 +58,7 @@ const hold = (command, args) => {
   appendFileSync(env.HOLD_PIDS, child.pid + '\\n');
 };
 const waited = (path) => {
-  const until = Date.now() + ${HOLD_WAIT};
+  const until = Date.now() + ${LOCK_WAIT};
   let text = '';
   while (!text && Date.now() < until) {
     if (existsSync(path)) text = readFileSync(path, 'utf-8').trim();
@@ -135,7 +75,11 @@ require(env.HOLD_STUB);
 if (runs && env.HOLD_FILE && !argv.includes('--ignore-scripts')) {
   hold(env.HOLD_NODE, [env.HOLD_LOCKER]);
   const said = waited(env.HOLD_LOCKED);
-  if (said !== 'locked') { process.stderr.write('the lock was not taken: ' + (said || 'nothing was said')); process.exit(4); }
+  if (said !== 'locked') {
+    const reached = require(env.HOLD_MARKS).reached(env.HOLD_LOCKED);
+    process.stderr.write('the lock was not taken: ' + (said || 'nothing was said') + ' (' + reached + ')');
+    process.exit(4);
+  }
   if (env.HOLD_FAIL) { process.stderr.write(env.HOLD_FAIL); process.exit(3); }
 }
 `;
@@ -167,37 +111,10 @@ const REMOVAL = [
 ];
 
 /**
- * What the program that takes a lock is told: the file, and where it says what it did. Writes the
- * scripts it runs, which are the same for every lock.
- *
- * @param file - What is to be held with no sharing.
- */
-function lockEnv(file: string): Record<string, string> {
-  writeFileSync(join(box, 'lock.ps1'), PS1);
-  writeFileSync(join(box, 'locker.cjs'), LOCKER);
-
-  return {
-    HOLD_FILE: file,
-    HOLD_LOCKED: join(box, 'locked'),
-    HOLD_LOCKER: join(box, 'locker.cjs'),
-    HOLD_LOG: join(box, 'locker.log'),
-    HOLD_POWERSHELL: POWERSHELL,
-    HOLD_PS1: join(box, 'lock.ps1'),
-  };
-}
-
-/** What PowerShell printed while it took the lock, which is nothing when it went well. */
-function lockedBy(): string {
-  const log = join(box, 'locker.log');
-
-  return existsSync(log) ? readFileSync(log, 'utf-8').trim() : '';
-}
-
-/**
  * A package manager called `name` that holds what `env` says, on a `PATH` of its own directory.
  *
  * @param env - `HOLD_CWD` to keep a process in the directory it ran in, `lockEnv()` to take a
- *   file, and whatever the stub reads besides.
+ *   file (`lockEnv()` from `locker.ts`), and whatever the stub reads besides.
  */
 function holding(name: string, env: Record<string, string>): void {
   const bin = stubManager(box, name, {
@@ -269,6 +186,51 @@ async function told(path: string, within = 60_000): Promise<string> {
   return '';
 }
 
+/** How long the test of the locker lets a PowerShell say nothing: four times the slowest start measured. */
+const STALL_WAIT = 8000;
+
+/**
+ * Starts the locker on `file` and answers what it said: `locked`, or why not, or nothing when
+ * even its own wait ran out. What it did is printed, so that a CI log shows the steps of a lock
+ * that took one second and of one that took two PowerShells.
+ *
+ * @param file - What is to be held with no sharing.
+ * @param options - `stall` and `wait`, as `lockEnv()` takes them.
+ */
+async function lockedByLocker(
+  file: string,
+  options: { stall?: string; wait?: number } = {}
+): Promise<string> {
+  const child = spawn(process.execPath, [join(box, 'locker.cjs')], {
+    detached: true,
+    env: { ...process.env, ...lockEnv(box, file, { ...options, pids }) },
+    stdio: 'ignore',
+    windowsHide: true,
+  });
+
+  child.unref();
+  appendFileSync(pids, `${child.pid}\n`);
+
+  const locked = await told(join(box, 'locked'), 3 * (options.wait ?? PS_WAIT));
+
+  console.info(
+    `the lock: ${locked || 'nothing'}; ${stepsOf(box)}; PowerShell said: ${lockedBy(box).replace(/\n/gu, ' | ')}`
+  );
+
+  return locked;
+}
+
+/** What a write to a file does, as `code` and `syscall`, or `undefined` when it went through. */
+function refusedWrite(file: string): { code?: string; syscall?: string } | undefined {
+  try {
+    writeFileSync(file, 'x');
+  } catch (error) {
+    return said('write to a file opened with no sharing', error);
+  }
+
+  return undefined;
+}
+
 /** What `rmSync()` throws for a directory, with the retries a scratch removal is given. */
 function refusedRemoval(path: string): unknown {
   try {
@@ -310,35 +272,29 @@ describe.runIf(WINDOWS)('what Windows answers to a removal and a write it refuse
 
     writeFileSync(file, '{}');
 
-    const child = spawn(process.execPath, [join(box, 'locker.cjs')], {
-      detached: true,
-      env: { ...process.env, ...lockEnv(file) },
-      stdio: 'ignore',
-      windowsHide: true,
-    });
+    const locked = await lockedByLocker(file);
 
-    child.unref();
-    appendFileSync(pids, `${child.pid}\n`);
+    expect(locked, `the lock was not taken: ${stepsOf(box)}`).toBe('locked');
+    expect(refusedWrite(file)).toEqual({ code: 'EBUSY', syscall: 'open' });
+  }, 90_000);
 
-    const locked = await told(join(box, 'locked'));
+  it('should end a PowerShell that reported nothing and take the lock with a second', async () => {
+    const file = join(box, 'locked.json');
 
-    console.info(`the lock: ${locked}; PowerShell said: ${lockedBy().replace(/\n/gu, ' | ')}`);
-    expect(locked).toBe('locked');
+    writeFileSync(file, '{}');
 
-    let caught: unknown;
+    // the first PowerShell sleeps before the first line of its script, as a hung one does
+    const locked = await lockedByLocker(file, { stall: '1', wait: STALL_WAIT });
+    const spawned = pidsOf(box, 'spawned');
 
-    try {
-      writeFileSync(file, 'x');
-    } catch (error) {
-      caught = error;
-    }
-
-    expect(caught).toBeInstanceOf(Error);
-    expect(said('write to a file opened with no sharing', caught)).toEqual({
-      code: 'EBUSY',
-      syscall: 'open',
-    });
-  }, 120_000);
+    expect(locked, `the lock was not taken: ${stepsOf(box)}`).toBe('locked');
+    // two were started, only the second ran a line of its script, and the first is gone
+    expect(spawned).toHaveLength(2);
+    expect(pidsOf(box, 'began')).toEqual([spawned[1]]);
+    expect(() => process.kill(spawned[0] as number, 0)).toThrow();
+    // and the lock is the second's
+    expect(refusedWrite(file)).toEqual({ code: 'EBUSY', syscall: 'open' });
+  }, 90_000);
 });
 
 describe.runIf(WINDOWS)('a scratch directory a process still holds', () => {
@@ -373,7 +329,7 @@ describe.runIf(WINDOWS)('a scratch directory a process still holds', () => {
 describe.runIf(WINDOWS)('a package.json a process still holds', () => {
   /** What the manager is told to do: take the file once its own work is done. */
   const lock = (at: string, more: Record<string, string> = {}): Record<string, string> => ({
-    ...lockEnv(join(at, 'package.json')),
+    ...lockEnv(box, join(at, 'package.json'), { pids }),
     ...more,
   });
 
