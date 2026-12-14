@@ -11,6 +11,18 @@ if (existsSync(hb)) {
   for (const t of [250, 500, 1000, 2000, 5000]) console.log(`  gaps over ${t} ms: ${lates.filter((e) => e.late > t).length}`);
   for (const e of lates.sort((a, b) => b.late - a.late).slice(0, 15)) console.log(`  ${e.t} late ${e.late} ms`);
 }
+const fp = `${dir}/fsprobe.jsonl`;
+if (existsSync(fp)) {
+  const ev = readFileSync(fp, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  for (const d of new Set(ev.map((e) => e.dir))) {
+    const ticks = ev.filter((e) => e.dir === d && e.tick);
+    const slow = ev.filter((e) => e.dir === d && !e.tick);
+    const means = ticks.map((t) => t.mean);
+    console.log(`fsprobe ${d}: ${ticks.length} ticks, round trip mean of means ${(means.reduce((a, b) => a + b, 0) / (means.length || 1)).toFixed(1)} ms, worst tick mean ${Math.max(...means, 0)} ms; round trips over 100 ms: ${slow.length}`);
+    for (const t of [250, 500, 1000, 2000, 5000]) console.log(`  over ${t} ms: ${slow.filter((e) => e.ms > t).length}`);
+    for (const e of slow.sort((a, b) => b.ms - a.ms).slice(0, 12)) console.log(`  ${e.t} ${e.ms} ms`);
+  }
+}
 for (const name of ['sys', 'proc']) {
   const f = `${dir}/${name}.csv`;
   if (!existsSync(f)) { console.log(`${name}.csv missing`); continue; }
