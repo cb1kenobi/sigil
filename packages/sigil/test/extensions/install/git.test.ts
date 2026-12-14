@@ -613,12 +613,30 @@ function repo(
   return repositoryIn(root, name, files);
 }
 
-describe.skipIf(whichSync('git') === undefined)('installExtension() through git', () => {
-  // Ten `git` spawns. The slowest test measured on Windows that spawns that many (a
-  // repository and one install, 7.1 s) is the longest the setup could take, which is
-  // too near the 10 s a hook is given by default; four times that, because a hook that
-  // is slow is not one that is stuck (SIG-1069).
-  const SETUP_TIMEOUT = 30_000;
+/**
+ * What a case that runs `git` is given on Windows, and what the hook that makes its repositories
+ * is (SIG-1167).
+ *
+ * Read from the logs of 79 Windows jobs between 2026-12-12 and 2026-12-14 (UTC). On a healthy runner
+ * a `git` spawn is 25 to 150 ms, a repository 190 to 510 ms, an install 0.4 to 1 s, and the hook
+ * below 0.4 to 0.7 s -- nowhere near 10 s. The failures are another regime, a runner that stalled:
+ * there the hook, ten spawns, took about 30 s on one job (a spawn costing three seconds), and a
+ * case that made its own repository and then installed took 30.4 s on two others, with the whole
+ * file at 47 s to 73 s where a healthy run is 14 s. 30 s is the slowest measured, so three times
+ * it is taken as 90 s: long enough that a stalled runner is not a failure, and short of the 180 s
+ * `git` is itself given, so a `git` that hangs still fails here first. Every case of the
+ * block that runs on Windows gets it, rather than the five that were seen to fail: other cases
+ * of the block ran to 6 s on the same jobs, and the one with three fetches to 9.1 s. The two
+ * cases with 30 s below do not run there.
+ */
+const GIT_TIMEOUT = 90_000;
+
+const describeGit = describe.skipIf(whichSync('git') === undefined);
+
+describeGit('installExtension() through git', { timeout: GIT_TIMEOUT }, () => {
+  // The hook `GIT_TIMEOUT` was measured on, which was ten `git` spawns and is eight now that a
+  // repository costs four (SIG-1205). It was 30 s (SIG-1069) and failed at that on one job.
+  const SETUP_TIMEOUT = GIT_TIMEOUT;
 
   // The repositories the cases below only read. Each case used to make its own, five
   // `git` spawns apiece, and a case whose subject is an install paid for them inside
@@ -626,18 +644,31 @@ describe.skipIf(whichSync('git') === undefined)('installExtension() through git'
   // what a healthy one takes (SIG-1083). Fetching from a repository writes nothing to
   // it, so one is as good as nine; a case that writes to its repository -- a commit, a
   // line of its config -- or whose repository has files of its own makes one of its own.
+  //
+  // `shared` is a scoped package with one file `export-ignore`d, because the first two cases
+  // below are about exactly those and made a repository each (SIG-1167). A scoped name still
+  // mounts as `ext`, which is what every other case reads, and a file left out of the archive is
+  // one no other case looks for.
   let shared: { address: string; first: string };
   let elsewhere: { address: string; at: string; first: string };
 
   beforeAll(() => {
     const root = tempDir('sigil-ext-git-shared-');
 
-    shared = repo('shared', built('ext', '1.0.0'), root);
+    shared = repo(
+      'shared',
+      {
+        ...built('@acme/ext', '1.0.0'),
+        '.gitattributes': 'notes.md export-ignore\n',
+        'notes.md': 'not part of a release\n',
+      },
+      root
+    );
     elsewhere = repo('elsewhere', built('other', '1.0.0'), root);
   }, SETUP_TIMEOUT);
 
   it('should install the default branch, with the commit as its version', async () => {
-    const { address, first } = repo('plain', built('@acme/ext', '1.0.0'));
+    const { address, first } = shared;
 
     const installed = await installExtension(address, { dir });
 
@@ -654,11 +685,7 @@ describe.skipIf(whichSync('git') === undefined)('installExtension() through git'
   });
 
   it('should write nothing of git into the install, and honour export-ignore', async () => {
-    const { address, first } = repo('ignore', {
-      ...built('ext', '1.0.0'),
-      '.gitattributes': 'notes.md export-ignore\n',
-      'notes.md': 'not part of a release\n',
-    });
+    const { address, first } = shared;
 
     await installExtension(address, { dir });
 
@@ -914,23 +941,20 @@ describe.skipIf(whichSync('git') === undefined)('installExtension() through git'
     });
 
     // three whole fetches, each five `git` processes, which a loaded Windows runner took
-    // longer than the default ten seconds over
-    it(
-      'should take a tree that is the limit and no more, as the download does',
-      { timeout: 60_000 },
-      async () => {
-        const { address } = shared;
-        const { bytes } = await fetchGit(sourceOf(address), dir);
+    // longer than the default ten seconds over (9.1 s on a stalled job, run 49152026759) -- it
+    // is given the block's `GIT_TIMEOUT`, which is room for fifteen spawns at three seconds each
+    it('should take a tree that is the limit and no more, as the download does', async () => {
+      const { address } = shared;
+      const { bytes } = await fetchGit(sourceOf(address), dir);
 
-        // the archive is whole, so a limit of exactly its size is enough and one byte less is not
-        await expect(fetchGit(sourceOf(address), dir, bytes.length)).resolves.toMatchObject({
-          bytes,
-        });
-        await expect(fetchGit(sourceOf(address), dir, bytes.length - 1)).rejects.toThrow(
-          /its tree is larger than/
-        );
-      }
-    );
+      // the archive is whole, so a limit of exactly its size is enough and one byte less is not
+      await expect(fetchGit(sourceOf(address), dir, bytes.length)).resolves.toMatchObject({
+        bytes,
+      });
+      await expect(fetchGit(sourceOf(address), dir, bytes.length - 1)).rejects.toThrow(
+        /its tree is larger than/
+      );
+    });
 
     it.skipIf(process.platform === 'win32')(
       'should stop a git that never stops writing, rather than wait for it to finish',

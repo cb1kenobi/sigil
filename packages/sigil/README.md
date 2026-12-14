@@ -4798,6 +4798,17 @@ that calls `process.exit()` ends the process, REPL and all -- nothing intercepts
 last command's exit code is what `commandRepl()` resolves with, for the caller to make
 the process's or not.
 
+**A child that inherits stdin shares the REPL's pipe.** A command that starts a child with
+`stdio: 'inherit'` hands it the REPL's stdin, and a mounted node or executable extension is
+started exactly that way. On a terminal that is the point: the child has the keyboard while
+it runs. On a pipe it is two problems. The child can read the lines the REPL was going to
+run next. And `inherit` makes the pipe blocking for both processes, so a REPL whose read
+exactly fills Node's 64 KiB buffer then stops -- timers, spinners and all -- until the writer
+sends another byte or closes the pipe. A command meant to run under a piped REPL gives its
+child a stdin of its own, `stdio: ['ignore', 'inherit', 'inherit']` or a pipe it writes to.
+A spawned extension always inherits, so a script piped into `mycli repl` should not run one;
+run it as `mycli <extension> ...` instead.
+
 **`commandLine()` is the same pieces without the inline prompt**, for an app that
 places `Repl()` in a layout of its own -- a full-screen shell with a transcript above
 the prompt and a help pane under it:
