@@ -138,9 +138,9 @@ describe('a program that says nothing', () => {
 
 describe('a program that says something, or ends', () => {
   it('should not be ended for taking long to finish once it has said something', async () => {
-    const { printed, result } = run(`console.log('started'); setTimeout(() => {}, 3000)`, {
+    const { printed, result } = run(`console.log('started'); setTimeout(() => {}, 6000)`, {
       attempts: 2,
-      stall: 1500,
+      stall: 4000,
     });
     const done = await result;
 
@@ -149,6 +149,19 @@ describe('a program that says something, or ends', () => {
     expect(done.attempts).toBe(1);
     expect(done.ended).toEqual([]);
     expect(printed[1]).toBe('started\n');
+  }, 30_000);
+
+  it('should wait for the close of a program that exited with nothing to say, which is not a stall', async () => {
+    // it ends at once and something it started holds its stdout for three seconds more
+    const { result } = run(
+      `require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 3000)'], { stdio: ['ignore', 'inherit', 'ignore'] }).unref()`,
+      { attempts: 2, stall: 1000 }
+    );
+    const done = await result;
+
+    expect(done.outcome).toBe('exited');
+    expect(done.attempts).toBe(1);
+    expect(done.ended).toEqual([]);
   }, 30_000);
 
   it('should not be started again for ending with nothing to say, which is an answer', async () => {

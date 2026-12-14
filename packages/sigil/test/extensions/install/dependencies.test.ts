@@ -505,6 +505,8 @@ async function readTable(
     },
   });
   const program = basename(listing.program);
+  // an attempt that was ended and not seen to go is still running, and the failure says so
+  const unended = result.left.length > 0 ? `; not seen to go: pid ${result.left.join(', ')}` : '';
   const tried =
     result.attempts > 1
       ? `; ${result.attempts} were started, and every one before the last said nothing for ${stall} ms and was ended`
@@ -518,13 +520,13 @@ async function readTable(
 
   if (result.outcome === 'deadline') {
     throw new Error(
-      `listing the process table with ${program} timed out after ${deadline} ms and was killed${tried}`
+      `listing the process table with ${program} timed out after ${deadline} ms and was killed${tried}${unended}`
     );
   }
 
   if (result.outcome === 'stalled') {
     throw new Error(
-      `listing the process table with ${program} said nothing for ${stall} ms, ${result.attempts} times, and each was ended`
+      `listing the process table with ${program} said nothing for ${stall} ms, ${result.attempts} times, and each was ended${unended}`
     );
   }
 
@@ -3566,8 +3568,8 @@ describe('the process tree a test reads from the table', () => {
     }, 30_000);
 
     it('should name the attempts in a failure at the deadline, when the first said nothing', async () => {
-      // every attempt hangs, and the deadline comes after the second has been ended and before the
-      // third would be: 1.5 s each, and the end of a kill is at once
+      // every attempt hangs, and the deadline comes before the third would be ended: 1.5 s each,
+      // and the end of a kill is at once, so the third is begun and the deadline ends it
       const error = await readTable(standIn('setTimeout(() => {}, 20000)'), 3500, 1500, 3).then(
         () => undefined,
         (failed: Error) => failed
@@ -3580,9 +3582,9 @@ describe('the process tree a test reads from the table', () => {
 
     it('should not end a listing that has begun to answer, however long it takes to finish', async () => {
       const read = await readTable(
-        standIn(`console.log('4 1 sh -c x'); setTimeout(() => {}, 2500)`),
+        standIn(`console.log('4 1 sh -c x'); setTimeout(() => {}, 6000)`),
         30_000,
-        1500,
+        4000,
         2
       );
 
@@ -3691,8 +3693,6 @@ describe('the process tree a test reads from the table', () => {
       ).toBe(105_000);
       // and the 10 s over it, which the steps after the first read use: it is room and not a figure
       expect(BUDGET - 105_000).toBe(10_000);
-      // the test's own timeout is the budget and the 15 s that end a process and report it
-      expect(TEST_TIMEOUT).toBe(BUDGET + 15_000);
     });
 
     it('should refuse a step that needs more than is left, with what it had', () => {

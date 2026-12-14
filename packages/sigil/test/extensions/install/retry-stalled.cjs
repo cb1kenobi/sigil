@@ -35,12 +35,20 @@ const { join } = require('node:path');
  */
 const END_WAIT = 5000;
 
+/**
+ * How long a `taskkill` is given, which is less than `END_WAIT` so that the kill of the program
+ * itself that follows it has time to work before the attempt is called `left`.
+ */
+const TASKKILL_WAIT = 3000;
+
 /** How often an attempt is asked whether it has said anything. */
 const LOOK_EVERY = 50;
 
 /**
- * The longest `retryStalled()` takes to give up on a program that says nothing: each attempt's
- * window and the end that follows it. A caller that waits for the answer waits for more than this.
+ * About the longest `retryStalled()` takes to give up on a program that says nothing: each
+ * attempt's window and the end that follows it, not counting the poll that notices the window is
+ * over (`LOOK_EVERY`, 50 ms an attempt) or a timer's slop. A caller that waits for the answer waits
+ * for more than this.
  *
  * @param {number} stall - The window, in ms.
  * @param {number} attempts - How many attempts there are.
@@ -70,7 +78,7 @@ function endTree(child) {
       join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe'),
       ['/pid', String(child.pid), '/T', '/F'],
       // a `taskkill` that does not answer is not waited for for ever: the helper must stay able to report
-      { stdio: 'ignore', timeout: END_WAIT, windowsHide: true }
+      { stdio: 'ignore', timeout: TASKKILL_WAIT, windowsHide: true }
     );
 
     taskkill.once('error', () => done());
@@ -115,6 +123,7 @@ function retryStalled({ start, heard, stall, attempts, deadline, onStep = () => 
     let current;
     let cap;
     let stopLooking = () => undefined;
+    let giveUp;
 
     const finish = (result) => {
       if (settled) {
@@ -124,6 +133,7 @@ function retryStalled({ start, heard, stall, attempts, deadline, onStep = () => 
       settled = true;
       clearTimeout(cap);
       stopLooking();
+      clearTimeout(giveUp);
       resolve({ attempts: started, ended, left, ...result });
     };
 
@@ -159,7 +169,6 @@ function retryStalled({ start, heard, stall, attempts, deadline, onStep = () => 
       // the next attempt, or the end of them, once this one is gone or `END_WAIT` has passed
       const next = () => {
         let moved = false;
-        let giveUp;
         const move = () => {
           if (moved) {
             return;
@@ -198,7 +207,9 @@ function retryStalled({ start, heard, stall, attempts, deadline, onStep = () => 
           // it is no longer timed, and nothing more is asked of it
           clearInterval(look);
           step('heard');
-        } else if (Date.now() - since > stall) {
+        } else if (!gone && Date.now() - since > stall) {
+          // a program that has exited and not closed (something it started holds its stdio) is
+          // waiting for its `close`, which is not a stall and has no tree left to end
           clearInterval(look);
           over = true;
           step('stalled');
@@ -206,7 +217,7 @@ function retryStalled({ start, heard, stall, attempts, deadline, onStep = () => 
         }
       }, LOOK_EVERY);
 
-      child.once('error', (error) => {
+      child.on('error', (error) => {
         clearInterval(look);
 
         if (!over) {

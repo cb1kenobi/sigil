@@ -1007,7 +1007,8 @@ scripts it will not run are something a caller has to be told; they arrive as
       machine's first CIM query, which any listing that asks for a parent pid pays.
       **Not shown:** the slowest cold first read there is (the failed run stopped at 20 s); a
       40 s deadline that fires would say so by name and is the evidence to raise it from. Whether
-      node 22's jobs are slower because of the image they got is not known.
+      node 22's jobs are slower because of the image they got is not known. (Since SIG-1213 the
+      deadline is 50 s and the test's timeout 130 s: see the SIG-1131 entry below.)
 
   - **A manager has no controlling terminal, and a git dependency's ssh passphrase cannot
     be typed.** Measured on macOS (Darwin 27, node 24) under a pty from `Bun.spawn({
