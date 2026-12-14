@@ -177,7 +177,7 @@ function retryStalled({ start, heard, stall, attempts, deadline, onStep = () => 
           moved = true;
           clearTimeout(giveUp);
 
-          if (true) {
+          if (at >= attempts) {
             finish({ outcome: 'stalled', attempt: at, child });
           } else if (!settled) {
             attempt();
