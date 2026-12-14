@@ -213,6 +213,7 @@ export {
   choices,
   compare,
   fetchNote,
+  holding,
   installed,
   latest,
   local,
@@ -220,6 +221,7 @@ export {
   resolve,
   type Choice,
   type Found,
+  type Lease,
   type Release,
   type Spec,
 } from './runtimes.ts';
