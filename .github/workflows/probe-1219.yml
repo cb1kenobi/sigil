@@ -1,0 +1,112 @@
+name: Probe 1219
+
+# SIG-1219, temporary: what stalls a Windows runner. Removed before the PR is ready.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: Probe ${{ matrix.arm }} ${{ matrix.rep }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [control, defender-off, temp-on-d]
+        rep: [1, 2, 3]
+    env:
+      ARM: ${{ matrix.arm }}
+      PROBE: ${{ github.workspace }}\probe-out
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Use Node.js 24
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          dest: ${{ runner.temp }}/setup-pnpm
+
+      - name: Install dependencies
+        run: pnpm install
+
+      - name: Install Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - name: Machine and Defender, before
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          New-Item -ItemType Directory -Force -Path $env:PROBE | Out-Null
+          "TEMP=$env:TEMP  TMP=$env:TMP  RUNNER_TEMP=$env:RUNNER_TEMP  WORKSPACE=$env:GITHUB_WORKSPACE"
+          Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOfLogicalProcessors,MaxClockSpeed | Format-List | Out-String
+          Get-CimInstance Win32_ComputerSystem | Select-Object Manufacturer,Model,HypervisorPresent,TotalPhysicalMemory | Format-List | Out-String
+          Get-CimInstance Win32_DiskDrive | Select-Object Model,Size,InterfaceType | Format-Table | Out-String
+          Get-Volume | Where-Object DriveLetter | Select-Object DriveLetter,FileSystem,Size,SizeRemaining | Format-Table | Out-String
+          Get-CimInstance Win32_PageFileUsage | Select-Object Name,AllocatedBaseSize,CurrentUsage | Format-Table | Out-String
+          "--- Defender"
+          Get-MpComputerStatus | Select-Object AMServiceEnabled,AntivirusEnabled,RealTimeProtectionEnabled,BehaviorMonitorEnabled,IoavProtectionEnabled,OnAccessProtectionEnabled,IsTamperProtected,AMEngineVersion,AntivirusSignatureVersion | Format-List | Out-String
+          Get-MpPreference | Select-Object DisableRealtimeMonitoring,DisableIOAVProtection,DisableBehaviorMonitoring,DisableScriptScanning,DisableArchiveScanning,ExclusionPath,ExclusionProcess,ExclusionExtension,ScanAvgCPULoadFactor,EnableLowCpuPriority | Format-List | Out-String
+          Get-Process MsMpEng -ErrorAction SilentlyContinue | Select-Object Id,CPU,WS | Format-Table | Out-String
+          Get-Process | Sort-Object CPU -Descending | Select-Object -First 8 Name,Id,CPU | Format-Table | Out-String
+
+      - name: Arm, Defender off
+        if: matrix.arm == 'defender-off'
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          Set-MpPreference -DisableRealtimeMonitoring $true -DisableIOAVProtection $true -DisableBehaviorMonitoring $true -DisableScriptScanning $true
+          Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE,$env:RUNNER_TEMP,$env:TEMP,'D:\a','C:\Users'
+          Add-MpPreference -ExclusionProcess 'node.exe','git.exe','bun.exe','pwsh.exe','powershell.exe','bash.exe'
+          Get-MpComputerStatus | Select-Object RealTimeProtectionEnabled,BehaviorMonitorEnabled,IoavProtectionEnabled,OnAccessProtectionEnabled,IsTamperProtected | Format-List | Out-String
+          Get-MpPreference | Select-Object DisableRealtimeMonitoring,ExclusionPath,ExclusionProcess | Format-List | Out-String
+
+      - name: Arm, temp on D
+        if: matrix.arm == 'temp-on-d'
+        shell: pwsh
+        run: |
+          $t = 'D:\a\_tmp1219'
+          New-Item -ItemType Directory -Force -Path $t | Out-Null
+          "TEMP=$t" >> $env:GITHUB_ENV
+          "TMP=$t" >> $env:GITHUB_ENV
+
+      - name: Start samplers
+        shell: pwsh
+        run: |
+          Start-Process -NoNewWindow -FilePath node -ArgumentList ".github/probe-1219/heartbeat.mjs","$env:PROBE\heartbeat.jsonl"
+          Start-Process -NoNewWindow -FilePath typeperf -ArgumentList '"\Processor(_Total)\% Processor Time"','"\Processor(_Total)\% Privileged Time"','"\Processor(_Total)\% DPC Time"','"\Processor(_Total)\% Interrupt Time"','"\System\Processor Queue Length"','"\Memory\Available MBytes"','"\Memory\Pages/sec"','"\LogicalDisk(C:)\Avg. Disk sec/Transfer"','"\LogicalDisk(D:)\Avg. Disk sec/Transfer"','"\LogicalDisk(C:)\Current Disk Queue Length"','"\LogicalDisk(D:)\Current Disk Queue Length"','"\LogicalDisk(C:)\Disk Transfers/sec"','"\LogicalDisk(D:)\Disk Transfers/sec"','-si','1','-o',"$env:PROBE\sys.csv",'-y'
+          Start-Process -NoNewWindow -FilePath typeperf -ArgumentList '"\Process(MsMpEng)\% Processor Time"','"\Process(MsMpEng)\IO Data Bytes/sec"','-si','1','-o',"$env:PROBE\defender.csv",'-y'
+          Start-Sleep -Seconds 3
+          Get-ChildItem $env:PROBE | Format-Table Name,Length | Out-String
+
+      - name: Run tests
+        run: pnpm coverage
+
+      - name: Stop samplers and report
+        if: always()
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          Stop-Process -Name typeperf -ErrorAction SilentlyContinue
+          Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -like '*heartbeat.mjs*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }
+          Start-Sleep -Seconds 1
+          Get-Process MsMpEng -ErrorAction SilentlyContinue | Select-Object Id,CPU,WS | Format-Table | Out-String
+          Get-MpComputerStatus | Select-Object RealTimeProtectionEnabled,IsTamperProtected | Format-List | Out-String
+          node .github/probe-1219/summarize.mjs $env:PROBE
+
+      - name: Upload samples
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: probe-${{ matrix.arm }}-${{ matrix.rep }}
+          path: probe-out
+          retention-days: 7
