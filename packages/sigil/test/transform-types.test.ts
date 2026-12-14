@@ -163,11 +163,7 @@ describe('inference through a transform', () => {
         '--name [n]': { type: 'string', transform: async (v) => v.trim() },
         '--tag [t]': { multiple: true, transform: (v) => v },
       },
-      // an argument's parameter is annotated: an unannotated one in an `args` entry
-      // makes the whole entry context-sensitive and TypeScript falls back to the
-      // default for the tuple, so no argument is inferred -- measured against the
-      // old type as well, so it is not this change (see SIG-1136 in `parser/AGENTS.md`)
-      args: [{ name: '<count>', type: 'int', transform: (v: string) => `${v}` }],
+      args: [{ name: '<count>', type: 'int', transform: (v) => `${v}` }],
       run: ({ argv }) => {
         expectType<number>()<typeof argv.port>(true);
         expectType<string | undefined>()<typeof argv.name>(true);
@@ -292,5 +288,66 @@ describe('an unannotated transform in a command that is a bare literal', () => {
     };
     expect((await parse({ argv: ['listed', '--port', '2'], schema })).argv.port).toBe(4);
     expect((await parse({ argv: ['withArg', '5'], schema })).argv.n).toBe('5!');
+  });
+});
+
+// SIG-1151. An `args` entry holding an unannotated `transform` is context-sensitive, so
+// `A` has no candidate when the arrow's parameter is typed, and TypeScript reads the
+// default, `[]`, whose element 0 is `undefined`: the entry was refused ("not assignable
+// to type 'undefined'") and `v` was TS7006 under `strict`. `Command.args` also takes the
+// wide list beside `A` now, which is the contextual type the entry needs, while `A` is
+// still inferred from the entry once its arrow has one -- so `argv` names the argument.
+describe('an unannotated transform in the args of a command() call', () => {
+  it('should type the parameter and infer the argument, free-standing', () => {
+    command({
+      args: [
+        {
+          name: '<count>',
+          type: 'int',
+          transform: (v) => {
+            expectType<any>()<typeof v>(true);
+            return `${v}`;
+          },
+        },
+        {
+          name: '[rest...]',
+          transform(v, state) {
+            expectType<any>()<typeof v>(true);
+            expectType<ParseState>()<typeof state>(true);
+            return v;
+          },
+        },
+      ],
+      options: { '--port <n>': { type: 'int', transform: (v) => Number(v) } },
+      run: ({ argv }) => {
+        expectType<number>()<typeof argv.count>(true);
+        expectType<number>()<typeof argv.port>(true);
+      },
+    });
+    expect(true).toBe(true);
+  });
+
+  it('should type the parameter and infer the argument under Schema.commands', async () => {
+    const schema: Schema = {
+      commands: {
+        wrapped: command({
+          args: [{ name: '<n>', type: 'int', transform: (v) => Number(v) * 2 }],
+          run({ argv }) {
+            expectType<number>()<typeof argv.n>(true);
+          },
+        }),
+        bare: { args: [{ name: '<n>', transform: (v) => `${v}!` }] },
+      },
+    };
+    expect((await parse({ argv: ['wrapped', '5'], schema })).argv.n).toBe(10);
+    expect((await parse({ argv: ['bare', '5'], schema })).argv.n).toBe('5!');
+  });
+
+  it('should still refuse an argument that is not a string or an argument declaration', () => {
+    command({
+      // @ts-expect-error -- a number is neither
+      args: [1],
+    });
+    expect(true).toBe(true);
   });
 });

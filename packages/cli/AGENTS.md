@@ -9634,5 +9634,10 @@ executable a test in this package writes for something to run -- a fake `bun`, a
   test is `packList()`, and it is the one definition: it was first **copied** out of
   `cli.test.ts`, since another change held that file, and SIG-1122 deleted the copy there
   in favor of the import. The file has to be its own, because `cli.test.ts` runs its
-  suites on import. `markdown-reader.ts` is in `cli.test.ts`'s `reads` table with the
-  other files outside the package that the build's `tsc` compiles.
+  suites on import. `markdown-reader.ts` is a build input beside the other files outside the package
+  that the build's `tsc` compiles, and `cli.test.ts` finds all of them by asking the
+  compiler (`tsc --listFilesOnly`, one reader shared with the type-check guard,
+  SIG-1146) rather than by a hand-kept table or the import specifiers: the specifier
+  reader skipped `.mjs`, so `../sigil/scripts/terminal-probe.d.mts` -- the declaration a
+  `.mjs` import brings in -- was guarded only by the table. What the table still names
+  is what `tsc` does not list: `package.json`, `sigil.json` and `tsconfig.json`.
