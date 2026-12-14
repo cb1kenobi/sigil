@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arm: [control, defender-off, temp-on-d]
+        arm: [control, temp-on-d, workers-2]
         rep: [1, 2, 3]
     env:
       ARM: ${{ matrix.arm }}
@@ -59,17 +59,6 @@ jobs:
           Get-Process MsMpEng -ErrorAction SilentlyContinue | Select-Object Id,CPU,WS | Format-Table | Out-String
           Get-Process | Sort-Object CPU -Descending | Select-Object -First 8 Name,Id,CPU | Format-Table | Out-String
 
-      - name: Arm, Defender off
-        if: matrix.arm == 'defender-off'
-        shell: pwsh
-        continue-on-error: true
-        run: |
-          Set-MpPreference -DisableRealtimeMonitoring $true -DisableIOAVProtection $true -DisableBehaviorMonitoring $true -DisableScriptScanning $true
-          Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE,$env:RUNNER_TEMP,$env:TEMP,'D:\a','C:\Users'
-          Add-MpPreference -ExclusionProcess 'node.exe','git.exe','bun.exe','pwsh.exe','powershell.exe','bash.exe'
-          Get-MpComputerStatus | Select-Object RealTimeProtectionEnabled,BehaviorMonitorEnabled,IoavProtectionEnabled,OnAccessProtectionEnabled,IsTamperProtected | Format-List | Out-String
-          Get-MpPreference | Select-Object DisableRealtimeMonitoring,ExclusionPath,ExclusionProcess | Format-List | Out-String
-
       - name: Arm, temp on D
         if: matrix.arm == 'temp-on-d'
         shell: pwsh
@@ -79,29 +68,25 @@ jobs:
           "TEMP=$t" >> $env:GITHUB_ENV
           "TMP=$t" >> $env:GITHUB_ENV
 
-      - name: Start samplers
+      # One step: a process a step starts is ended when the step does, which the
+      # first run of this probe found out (the samplers lived seven seconds).
+      - name: Run tests under samplers
         shell: pwsh
+        env:
+          VITEST_MAX_WORKERS: ${{ matrix.arm == 'workers-2' && '2' || '' }}
         run: |
-          Start-Process -NoNewWindow -FilePath node -ArgumentList ".github/probe-1219/heartbeat.mjs","$env:PROBE\heartbeat.jsonl"
-          Start-Process -NoNewWindow -FilePath typeperf -ArgumentList '"\Processor(_Total)\% Processor Time"','"\Processor(_Total)\% Privileged Time"','"\Processor(_Total)\% DPC Time"','"\Processor(_Total)\% Interrupt Time"','"\System\Processor Queue Length"','"\Memory\Available MBytes"','"\Memory\Pages/sec"','"\LogicalDisk(C:)\Avg. Disk sec/Transfer"','"\LogicalDisk(D:)\Avg. Disk sec/Transfer"','"\LogicalDisk(C:)\Current Disk Queue Length"','"\LogicalDisk(D:)\Current Disk Queue Length"','"\LogicalDisk(C:)\Disk Transfers/sec"','"\LogicalDisk(D:)\Disk Transfers/sec"','-si','1','-o',"$env:PROBE\sys.csv",'-y'
-          Start-Process -NoNewWindow -FilePath typeperf -ArgumentList '"\Process(MsMpEng)\% Processor Time"','"\Process(MsMpEng)\IO Data Bytes/sec"','-si','1','-o',"$env:PROBE\defender.csv",'-y'
+          $hb = Start-Process -PassThru -NoNewWindow -FilePath node -ArgumentList ".github/probe-1219/heartbeat.mjs","$env:PROBE\heartbeat.jsonl"
+          $sys = Start-Process -PassThru -NoNewWindow -FilePath typeperf -ArgumentList '"\Processor(_Total)\% Processor Time"','"\Processor(_Total)\% Privileged Time"','"\Processor(_Total)\% DPC Time"','"\Processor(_Total)\% Interrupt Time"','"\System\Processor Queue Length"','"\Memory\Available MBytes"','"\Memory\Pages/sec"','"\LogicalDisk(C:)\Avg. Disk sec/Transfer"','"\LogicalDisk(D:)\Avg. Disk sec/Transfer"','"\LogicalDisk(C:)\Current Disk Queue Length"','"\LogicalDisk(D:)\Current Disk Queue Length"','"\LogicalDisk(C:)\Disk Transfers/sec"','"\LogicalDisk(D:)\Disk Transfers/sec"','"\LogicalDisk(C:)\Disk Bytes/sec"','"\LogicalDisk(D:)\Disk Bytes/sec"','-si','1','-o',"$env:PROBE\sys.csv",'-y'
+          $prc = Start-Process -PassThru -NoNewWindow -FilePath typeperf -ArgumentList '"\Process(*)\% Processor Time"','-si','2','-o',"$env:PROBE\proc.csv",'-y'
           Start-Sleep -Seconds 3
-          Get-ChildItem $env:PROBE | Format-Table Name,Length | Out-String
-
-      - name: Run tests
-        run: pnpm coverage
-
-      - name: Stop samplers and report
-        if: always()
-        shell: pwsh
-        continue-on-error: true
-        run: |
-          Stop-Process -Name typeperf -ErrorAction SilentlyContinue
-          Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -like '*heartbeat.mjs*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }
+          pnpm coverage
+          $code = $LASTEXITCODE
+          Stop-Process -Id $hb.Id,$sys.Id,$prc.Id -ErrorAction SilentlyContinue
           Start-Sleep -Seconds 1
           Get-Process MsMpEng -ErrorAction SilentlyContinue | Select-Object Id,CPU,WS | Format-Table | Out-String
           Get-MpComputerStatus | Select-Object RealTimeProtectionEnabled,IsTamperProtected | Format-List | Out-String
           node .github/probe-1219/summarize.mjs $env:PROBE
+          exit $code
 
       - name: Upload samples
         if: always()

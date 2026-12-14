@@ -11,12 +11,23 @@ if (existsSync(hb)) {
   for (const t of [250, 500, 1000, 2000, 5000]) console.log(`  gaps over ${t} ms: ${lates.filter((e) => e.late > t).length}`);
   for (const e of lates.sort((a, b) => b.late - a.late).slice(0, 15)) console.log(`  ${e.t} late ${e.late} ms`);
 }
-for (const name of ['sys', 'defender']) {
+for (const name of ['sys', 'proc']) {
   const f = `${dir}/${name}.csv`;
   if (!existsSync(f)) { console.log(`${name}.csv missing`); continue; }
   const lines = readFileSync(f, 'utf8').replace(/\r/g, '').trim().split('\n').map((l) => l.replace(/^"|"$/g, '').split('","'));
   const head = lines[0]; const rows = lines.slice(1).filter((r) => r.length === head.length);
   console.log(`${name}: ${rows.length} samples`);
+  if (name === 'proc') {
+    const cols = [];
+    for (let c = 1; c < head.length; c++) {
+      const v = rows.map((r) => Number(r[c])).filter((x) => Number.isFinite(x));
+      cols.push({ n: head[c].replace(/^\\\\[^\\]*\\Process\(/, '').replace(/\)\\.*$/, ''), sum: v.reduce((a, b) => a + b, 0) / 100 * 2, max: Math.max(...v) });
+    }
+    cols.sort((a, b) => b.sum - a.sum);
+    console.log('  process CPU seconds (sampled every 2 s), top 14:');
+    for (const c of cols.slice(0, 14)) console.log('   ', c.n.padEnd(30), 'sum', c.sum.toFixed(1), 'max%', c.max.toFixed(0));
+    continue;
+  }
   for (let c = 1; c < head.length; c++) {
     const v = rows.map((r) => Number(r[c])).filter((x) => Number.isFinite(x));
     const top = rows.map((r) => [Number(r[c]), r[0]]).filter((x) => Number.isFinite(x[0])).sort((a, b) => b[0] - a[0]).slice(0, 3).map((x) => `${x[0].toFixed(2)}@${x[1].slice(11, 19)}`).join(' ');
