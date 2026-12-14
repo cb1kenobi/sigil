@@ -7674,7 +7674,7 @@ about what a valid app is would be the worse half of the feature.
   looked at, not hashed: the hash is the check of what was handed out, and a path that exists is
   what `resolve()` already verified, so a second hash per target would cost tens of milliseconds
   of every compile for a window it does not narrow. **Once per use, not in a loop:** a use is one `holding()` call -- a target's compile, or
-  `bunVersion()` -- so a five-target build can fetch up to five times over, each only after a loss; the budget is
+  `bunVersion()` -- so a five-target build can fetch up to five times over (six with SIG-1190's look before `clean()`), each only after a loss; the budget is
   shared by the leases of one call, so a runtime that goes after another one was fetched again in the same
   call is reported removed without a fetch of its own. A second loss is a `CLIError` -- "The node 25.6.0 runtime was removed from sigil's runtime cache while it
   was in use" -- because a build that cannot keep a runtime across two fetches is losing it to
@@ -7692,7 +7692,28 @@ about what a valid app is would be the worse half of the feature.
   downloads in all. The cross-target Bun runtime and the `bunVersion()` use are
   `package-bun-lost.test.ts` (SIG-1188, below). A refetch inside `compileAll()` happens after `clean()` has emptied `--out`,
   where the first fetch is before it, so a refetch that fails (offline) fails over an emptied directory;
-  before this the same schedule failed with `ENOENT` at the same point.
+  before this the same schedule failed with `ENOENT` at the same point. SIG-1190 moved the first look before `clean()` (below).
+
+  **A runtime is looked at once more before `--out` is emptied (SIG-1190).** The paragraph above ends on
+  a refetch that fails over an emptied `--out`, and that was the larger half of it: the runtimes are
+  resolved before the bundle, the bundle takes seconds, and `clean()` follows it, so a runtime another
+  build removed in that time was fetched again **after** the user's previous output had gone -- and
+  offline, nothing replaced it. `sigil package` now runs `holding(leases, () => undefined)` over `exec` and
+  every cross-target embed immediately before `clean()`: the first half of `holding()` is "look at every
+  lease and resolve a cached one that has gone", which is all that is wanted there, so it is the same
+  function with an empty use rather than a second check that could disagree with it. A fetch that fails
+  now fails there, with the previous `--out` untouched and no compile begun. That is also what `--no-clean`
+  gets, for nothing, since the look is an `existsSync()`. **The limit, which is kept:** a loss after that
+  look -- in the few milliseconds before the compile, or during it -- is still fetched again by
+  `compileAll()`, after `clean()`, and a refetch that fails there fails over an emptied directory. It
+  cannot be closed by looking harder, since a runtime can go at any instant, and what would close it is
+  building into a scratch directory and moving it over `--out` on success, which is refused here: the
+  move is a second way for a release to be half in place, and it changes what `--out` holds while a
+  build runs. `package-refetch-before-clean.test.ts` pins both halves (the stand-in bundle removes the
+  entry and `fetch` refuses; the previous release must survive, and a loss during the compile must not,
+  so the limit cannot widen or close unannounced). Removing the call fails the first.
+
+  **A second limit, found in review:** `clean()` is also where a `--out` that holds a module of the bundle's graph is refused, and that one cannot be asked without emptying it, so the look comes before that refusal. With a runtime lost during the bundle **and** such an `--out`, the build fetches (online) or fails on the fetch (offline) where it would have refused. Nothing is lost -- the previous output is untouched either way -- and splitting `clean()` to ask first would change a function `sigil build` shares, for two rare conditions at once; it is recorded rather than done.
 
   **Bun's two uses of `holding()` are tested with a stand-in `bun` (SIG-1188).** The cross-target
   runtime that is embedded is a second lease beside the `bun` that bundles, and `bunVersion()` is the

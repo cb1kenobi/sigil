@@ -360,6 +360,21 @@ const pkg: AnyCommand = command({
       warnEmptyShake(result.styles);
       warnUnparsed(result.styles, found.app.root);
 
+      // the runtimes, looked at once more before `out` is emptied (SIG-1190). They were resolved
+      // before the bundle, which takes seconds, and one that another build removed since is
+      // fetched again here -- where a failure (offline) leaves the previous `out` as it was,
+      // rather than inside `compileAll()`, after `clean()`. Nothing is run: `holding()` looks at
+      // every lease before its use and the use is empty. What is still after `clean()` is a loss
+      // in the milliseconds before the compile and one during it, which `compileAll()` fetches
+      // again over an emptied `out`
+      // (and before `clean()`'s own refusal of an `out` that holds a module, which only it can ask)
+      try {
+        await holding([exec, ...embeds.values()], () => undefined);
+      } catch (error) {
+        // a file system error names a path under the runtime cache, which is the caller's to spell
+        throw quoting(error);
+      }
+
       // emptied only now, once the graph says whether `out` holds a module
       // only the bundle reads -- after every refusal that can come before the
       // compile, and before the compile writes the first binary. See `clean()`
