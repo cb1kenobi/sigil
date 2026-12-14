@@ -93,10 +93,20 @@ let lastExit = 0;
  * that is written while the worker is about to be torn down would never arrive.
  */
 function say(line: string): void {
-  try {
-    writeSync(2, `${PREFIX} ${line}\n`);
-  } catch {
-    // a closed stderr is no reason to fail a test
+  const text = `${PREFIX} ${line}\n`;
+  // a pipe that is full and not blocking answers EAGAIN, which is a reason to try
+  // again a moment later and not to lose the line
+  for (let tries = 0; tries < 50; tries++) {
+    try {
+      writeSync(2, text);
+      return;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EAGAIN') {
+        // a closed stderr is no reason to fail a test
+        return;
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+    }
   }
 }
 
@@ -106,10 +116,11 @@ function say(line: string): void {
  * and a line that does not start with the prefix cannot be searched for.
  */
 function plain(text: string): string {
-  return text.replace(
-    /[\p{Cc}\p{Cf}]/gu,
-    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`
-  );
+  // U+2028 and U+2029 are not format characters, and end a line to a reader that splits on them
+  return text.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, (char) => {
+    const code = char.codePointAt(0)!;
+    return code > 0xffff ? `\\u{${code.toString(16)}}` : `\\u${code.toString(16).padStart(4, '0')}`;
+  });
 }
 
 function listChildren(children: Iterable<Child>, at: number): string {
@@ -217,12 +228,18 @@ if (!proto[GUARD]) {
 /** What each test now running is waiting on, by task: tests may run concurrently. */
 const entries = new WeakMap<Task, Running>();
 
+/** Whatever `task.promises` held, which an accessor on it has to go on answering with. */
+const held = new WeakMap<Task, unknown>();
+
 beforeEach(({ task }) => {
   // this setup file's `beforeEach` runs before the test file's own, so a body is
   // timed from before its file's hooks: a test with a slow one reads longer than
   // vitest's limit, which counts the body alone
   const entry: Running = { errors: task.result?.errors?.length ?? 0, start: now() };
   entries.set(task, entry);
+  if (!held.has(task)) {
+    held.set(task, task.promises);
+  }
   // vitest reads `task.promises` once, right after a body returns, to wait for
   // an assertion nobody awaited, and that read is the one place the end of a
   // body can be seen once the timeout has already failed it. A body that throws
@@ -230,12 +247,14 @@ beforeEach(({ task }) => {
   // (`.resolves`, `.rejects`, `expect.poll`) reads and writes it as well, and
   // the setter is how that is known: such a body cannot be told apart from its
   // own end, so its reads are not taken for it
-  let promises: unknown;
+  // what is held belongs to the task and not to the attempt: a retry defines the
+  // accessor again, and an assertion nobody awaited in the attempt before it is
+  // still what vitest has to wait for
   Object.defineProperty(task, 'promises', {
     configurable: true,
     get() {
       if (entry.asserted) {
-        return promises;
+        return held.get(task);
       }
       entry.read = now();
       const watched = entry.stopped;
@@ -245,13 +264,13 @@ beforeEach(({ task }) => {
           `${watched.name}: the body finished ${seconds(entry.read - watched.start)} after the test started (limit ${watched.limit} ms)`
         );
       }
-      return promises;
+      return held.get(task);
     },
     set(value: unknown) {
       // the read that came just before this write was the assertion looking for the list
       entry.asserted = true;
       entry.read = undefined;
-      promises = value;
+      held.set(task, value);
     },
   });
 });

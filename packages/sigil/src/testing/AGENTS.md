@@ -1489,10 +1489,11 @@ reporter's summary, and a run with no timeout has none of them.
   s after the file's last test), and for `GRACE` (3 s) after the last one has
   exited, which is long enough for a chain of spawns to start its next and short
   enough that a body only waiting on a promise, which nothing here can see end,
-  costs 3 s and not a minute. That costs a **failing** run, and a run with no
-  timeout nothing, which is the only run it exists for. The hold is
-  `afterAll`'s own timeout plus ten seconds, so it can never be what fails a
-  file. It is also why `afterAll` takes `({}, suite)`: vitest reads a suite
+  costs 3 s and not a minute -- when no unrelated child process is running, since
+  any live child, whoever started it, keeps the hold going up to `WAIT`. That
+  costs a **failing** run, and a run with no timeout nothing, which is the only
+  run it exists for. The hold is bounded by `WAIT`, and `afterAll`'s own
+  timeout is `WAIT` plus ten seconds, so it can never be what fails a file. It is also why `afterAll` takes `({}, suite)`: vitest reads a suite
   hook's first parameter for the fixtures it names and refuses a rest element, a
   plain identifier, and every name nothing defines, so the empty pattern is the
   one that works and `no-empty-pattern` is switched off for that line.
@@ -1533,7 +1534,19 @@ reporter's summary, and a run with no timeout has none of them.
   for a suite hook. A test file's own `afterEach` or `afterAll` that fails stops
   vitest running the rest, and this file's runs last, so a timeout in one of
   those is not reported. A test that passes on a `retry` says so once, for the
-  attempt that timed out, and a test marked `fails` is left alone. `isolate:
+  attempt that timed out, and a test marked `fails` is left alone. A test that
+  stalls on **both** attempts of a retry can be given a wrong "body returned"
+  for the second, because the first attempt's body, ending late, reads the list
+  the second attempt put an accessor on. A body that makes its first tracked
+  assertion only **after** its limit (the `expect` on the test context) can
+  print "the body finished" before the write that says it was an assertion's
+  read, and a test file's own `afterEach` that makes a tracked assertion wipes
+  a correct reading. Each is a line that is wrong in a way a reader can see from
+  the numbers, and none changes a result. A line is written with `writeSync()`
+  and tried again for a moment on `EAGAIN`, which a full non-blocking pipe
+  answers; one that still fails is dropped, since a closed stderr is no reason
+  to fail a test. Written to fd 2, a line can also land in the middle of
+  vitest's live summary on a terminal, which is only ever seen locally. `isolate:
   false` would keep the first file's state for the next: no config sets it.
   `examples/*` have no vitest config of their own, so their tests are not
   covered. Timing is measured on the worker's event loop, so a synchronous
@@ -1541,8 +1554,8 @@ reporter's summary, and a run with no timeout has none of them.
   as the stretch.
 - **It changes nothing about a result and prints nothing on a passing run,
   and both are asserted.** `timeout-report.test.ts` runs a vitest of its own
-  over `test/fixtures/timeout-report/`, whose limits are 300 ms and each of which
-  fails on purpose, with the setup file and without it, and compares the two
+  over `test/fixtures/timeout-report/`, whose limits are 300 ms and all but one of
+  which stall on purpose, with the setup file and without it, and compares the two
   runs' results test by test; a run of a passing file asserts that no line was
   written. The nested run's results and vite's cache go to a `tempDir()`, since
   both default to the working tree. Cost on a passing run: per test, one accessor

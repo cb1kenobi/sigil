@@ -9,8 +9,8 @@ import { beforeAll, describe, expect, it } from 'vitest';
 /**
  * `test/timeout-report.ts` is a setup file, so it is only proven by a vitest
  * that has it: each run here is a vitest of its own over the fixtures in
- * `test/fixtures/timeout-report/`, whose limits are 300 ms and every one of
- * which fails on purpose. See "A test that timed out says how long it really
+ * `test/fixtures/timeout-report/`, whose limits are 300 ms and all but
+ * one of which stall on purpose. See "A test that timed out says how long it really
  * took" in `src/testing/AGENTS.md`.
  */
 
@@ -53,9 +53,9 @@ function run(files: readonly string[], env: Record<string, string> = {}): Promis
       {
         env: {
           ...clean,
+          SIGIL_TIMEOUT_REPORT_WAIT: '2000',
           ...env,
           SIGIL_TIMEOUT_REPORT_DIR: dir,
-          SIGIL_TIMEOUT_REPORT_WAIT: '2000',
         },
         stdio: ['ignore', 'ignore', 'pipe'],
       }
@@ -103,13 +103,17 @@ describe('a test that timed out says how long it really took', () => {
   let without: Ran;
   let passing: Ran;
   let last: Ran;
+  let idle: Ran;
 
   beforeAll(async () => {
-    [stalls, without, passing, last] = await Promise.all([
+    // the runs that hold a file open for something to finish are given a long hold, which
+    // costs nothing once it has finished, so that a loaded machine does not fail them
+    [stalls, without, passing, last, idle] = await Promise.all([
       run([]),
       run([], { SIGIL_NO_TIMEOUT_REPORT: '1' }),
       run(['passes']),
-      run(['last']),
+      run(['last'], { SIGIL_TIMEOUT_REPORT_WAIT: '20000' }),
+      run(['promise'], { SIGIL_TIMEOUT_REPORT_WAIT: '8000' }),
     ]);
   }, RUNS_TIMEOUT);
 
@@ -124,7 +128,10 @@ describe('a test that timed out says how long it really took', () => {
 
   it('should say how long a child process ran that outlived its test, once the file is held for it', () => {
     const child = lines(stalls).filter((line) => line.includes('stalls > async child'));
-    expect(child[0]).toMatch(/Child processes running: `.*setTimeout\(\(\) => \{\}, 900\)`/);
+    // the program by its name and not its path, which is most of a line on its own
+    expect(child[0]).toMatch(
+      /Child processes running: `node(\.exe)? -e setTimeout\(\(\) => \{\}, 900\)`/
+    );
     const exited = child.find((line) => line.includes('exited'))!;
     expect(secondsIn(exited, /exited after running/)).toBeGreaterThanOrEqual(0.9);
   });
@@ -170,6 +177,23 @@ describe('a test that timed out says how long it really took', () => {
     expect(secondsIn(body[0]!, /the body finished/)).toBeGreaterThanOrEqual(1);
   });
 
+  it('should cut a long command line, and name the program and not its path', () => {
+    const long = lines(stalls).filter((line) => line.includes('long.fixture.ts'));
+    const command = /`(node(?:\.exe)? [^`]*)`/.exec(long[0]!)?.[1];
+    expect(command, long[0]).toBeDefined();
+    expect(command!.length).toBeLessThanOrEqual(120);
+    expect(command!.length).toBeGreaterThan(100);
+  });
+
+  it('should hold for only a moment a file whose stopped body has nothing running to wait for', () => {
+    // with no child process the hold is GRACE (3 s) and not the whole of WAIT (8 s)
+    const never = lines(idle).filter((line) => line.includes('not seen to finish'));
+    expect(never).toHaveLength(1);
+    const held = secondsIn(never[0]!, /after it started,/);
+    expect(held).toBeGreaterThanOrEqual(2.9);
+    expect(held).toBeLessThan(7);
+  });
+
   it('should say a retry once, and leave a test alone that times out on purpose', () => {
     // the first attempt did time out, and the second passed without a line of its own
     const retried = lines(stalls).filter((line) => line.includes('passes on its retry'));
@@ -189,7 +213,10 @@ describe('a test that timed out says how long it really took', () => {
     // the command line has a newline and an escape in it, and so does the test's name
     const unsafe = lines(stalls).filter((line) => line.includes('unsafe.fixture.ts'));
     expect(unsafe.length).toBeGreaterThanOrEqual(2);
-    expect(unsafe.some((line) => /\p{Cc}/u.test(line))).toBe(false);
+    expect(unsafe.some((line) => /[\p{Cc}\p{Cf}\u2028\u2029]/u.test(line))).toBe(false);
+    // each written as the escape for it, an astral one with its braces
+    expect(unsafe[0]).toContain('\\u2028');
+    expect(unsafe[0]).toContain('\\u{e0041}');
     const continued = stalls.stderr.split(/\r?\n/).filter((line) => line.includes('red'));
     expect(continued.every((line) => line.startsWith('[timed-out test]'))).toBe(true);
   });
