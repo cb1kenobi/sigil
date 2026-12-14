@@ -9,11 +9,12 @@
  * otherwise, so a run without the variable is exactly the run it was.
  *
  * The file is one JSON document: `{ format, node, platform, vitest, reason,
- * modules }`, where each module is `{ project, file, ms, tests }` and each test
- * is `[name, state, ms, retries]`. `state` is `p`, `f`, `s` (skipped) or `t`
- * (a todo), `ms` is the test's own duration to 0.01 ms, and `retries` is the
- * number of retries it took. A file holds the project and the path once and
- * not once per test, and the names are a describe path joined by ` > `, so it is the
+ * cost, modules }`. `cost` is the milliseconds the reporter spent reading the
+ * results. Each module is `{ project, file, ms, tests }` and each test is
+ * `[name, state, ms, retries]`: `state` is `p`, `f` or `s` (skipped, which
+ * includes a todo), `ms` is the test's own duration to 0.01 ms, and `retries`
+ * is how many retries it took. A module holds its project and path once and not
+ * once per test, and a name is its describe path joined by ` > `, so it is the
  * names that take the room. See "Every test's duration is kept in CI" in
  * packages/sigil/src/testing/AGENTS.md.
  *
@@ -46,6 +47,7 @@ export default class TestDurationsReporter {
       return;
     }
     try {
+      const began = performance.now();
       const modules = [];
       for (const module of testModules) {
         const tests = [];
@@ -66,17 +68,20 @@ export default class TestDurationsReporter {
         });
       }
       mkdirSync(dirname(file), { recursive: true });
-      writeFileSync(
-        file,
-        JSON.stringify({
-          format: 1,
-          node: process.versions.node,
-          platform: process.platform,
-          vitest: this.vitest,
-          reason,
-          modules,
-        })
-      );
+      const document = {
+        format: 1,
+        node: process.versions.node,
+        platform: process.platform,
+        vitest: this.vitest,
+        reason,
+        cost: 0,
+        modules,
+      };
+      // what the reporter spent reading the results, in milliseconds, so that its cost
+      // on a runner is read from the file and not guessed from two noisy job times;
+      // the one `JSON.stringify` and the one write after it are not in it
+      document.cost = Math.round(performance.now() - began);
+      writeFileSync(file, JSON.stringify(document));
     } catch (error) {
       process.stderr.write(
         `[test durations] could not write ${file}: ${error?.message ?? error}\n`

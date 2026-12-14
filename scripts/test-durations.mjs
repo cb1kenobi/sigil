@@ -106,11 +106,7 @@ function collect(artifacts, filter) {
         continue;
       }
       for (const [name, state, ms] of module.tests) {
-        if (
-          state === 's' ||
-          state === 't' ||
-          (filter.test && !name.toLowerCase().includes(filter.test))
-        ) {
+        if (state === 's' || (filter.test && !name.toLowerCase().includes(filter.test))) {
           continue;
         }
         add(`${where} > ${name}`, ms, state === 'f');
@@ -125,9 +121,21 @@ function collect(artifacts, filter) {
   }));
 }
 
-/** A duration for a column: a tenth of a millisecond below 10, whole above. */
+/** A duration for a column: two decimals below 10 ms, one above, and no trailing zero. */
 function ms(value) {
-  return value < 10 ? value.toFixed(1) : String(Math.round(value));
+  return String(Number(value.toFixed(value < 10 ? 2 : 1)));
+}
+
+/**
+ * A name cut to `width` from its middle, because the two ends are what tell cases
+ * apart: the file it is in at the start and the test's own words at the end.
+ */
+function shorten(name, width) {
+  if (!width || name.length <= width) {
+    return name;
+  }
+  const tail = Math.floor((width - 1) * 0.6);
+  return `${name.slice(0, width - 1 - tail)}…${name.slice(name.length - tail)}`;
 }
 
 /** The text of a table: right-aligned numbers, the case last and unpadded. */
@@ -142,7 +150,7 @@ function table(rows, width, label) {
     ms(row.max),
     String(row.maxRun),
     String(row.fail),
-    width && row.name.length > width ? `${row.name.slice(0, width - 1)}…` : row.name,
+    shorten(row.name, width),
   ]);
   const sizes = head.map((text, column) =>
     Math.max(text.length, ...body.map((line) => line[column].length))
@@ -298,7 +306,7 @@ function main() {
     return;
   }
   console.log(
-    `${runs.length} runs, ${without} with no artifacts, ${artifacts.length} jobs, ${rows.length} ${values.files ? 'files' : 'cases'} ` +
+    `${runs.length} runs, ${without} with no artifacts, ${artifacts.length} jobs, ${rows.length} ${values.files ? 'file' : 'case'} rows ` +
       `(ms; sorted by ${sortKey}; showing ${shown.length})`
   );
   if (shown.length) {
