@@ -340,9 +340,11 @@ the two, for the reason the build's does, and an edit to either helper now moves
 `@ttylabs/cli#type-check` and no task it did not already move. Writing the
 override moved `@ttylabs/cli#build` once as well -- turbo lists a package's own
 `turbo.json` among each task's hashed files whatever `inputs` says -- and the
-examples moved through the cli build they depend on. `should hash every
-TypeScript file outside the package that @ttylabs/cli's type-check compiles` is
-the guard, found by reading the specifiers like its build sibling, and `should
+examples moved through the cli build they depend on. `should hash every file
+that a type-check task compiles` is the guard -- it reads the compiler, so it
+finds the helpers wherever they are imported from, and since SIG-1146 the build
+has the same reader in `should hash every file that @ttylabs/cli's build compiles`
+rather than a list of import specifiers that skipped `.mjs` -- and `should
 let no type-check override drop a root type-check input` is the drift check.
 
 **Two examples type-checked `scripts/`, which their `type-check` did not hash
@@ -1571,11 +1573,28 @@ why rather than what: it is the record of what each round found.
   Of the sites the ticket named, `dropdown.ts` was the only one that read the
   narrowed value unannotated; `tabs.ts` and `chart.ts` already annotate or cast
   where they use it.
-  Not fixed here, and found by the test annotation it forced: under `strict`, an unannotated
-  `transform: (v) => ...` inside `command({ options })` is TS7006 although `Transformer` is
-  `(value: any, ...)`, because the option map there has no contextual type; it compiles on
-  a `Schema`-typed top-level `options` and on a `const o: Option`. `transform-types.test.ts`
-  annotates it, which hides that, so it is a follow-up rather than a decision.
+  Found by the test annotation it forced, and fixed in SIG-1136: under `strict`, an
+  unannotated `transform: (v) => ...` was TS7006 although `Transformer` is
+  `(value: any, ...)`, in two places that had two causes. Inside `command({ options })`
+  the arrow is context-sensitive, so `O` is inferred without it and the arrow's contextual
+  type is then the inferred `O`'s own member, which has no signature; the call now takes
+  `CommandDeclaration<O, A, A | readonly (string | Argument)[]> & { options?: OptionDeclarations }`,
+  which hands it `Transformer` as well. It is not `Command<O, A>`, which infers `string[]` for
+  `args` on TypeScript 5.0 (SIG-1155).
+  And a command written as a bare literal under `Schema.commands` was checked against
+  `AnyCommand = Command<any, any>`, whose `options` was `any` and so a contextual type
+  for nothing; `options` and `args` are now the wide declarations when the parameter is `any`, which also
+  means `AnyCommand['options']` reads as `OptionDeclarations | undefined` and no longer as
+  `any`. The parameter is
+  `any`, **not** typed from the declared data type, because a transform runs before type
+  coercion: an `int`'s transform is handed the string argv wrote. `transform-types.test.ts`
+  has no annotation left in its SIG-1121 test and pins the arrow, the method form and a
+  command under `Schema.commands` (map and array), so `pnpm type-check` is the sabotage. An
+  unannotated parameter in an `args` entry of a `command()` call has the same type since
+  SIG-1151, and so does `argv` for a `command()` under `Schema.commands`; see "A `command()`
+  under `Schema.commands` infers its options and its arguments" in
+  `packages/sigil/src/parser/AGENTS.md`, and "On TypeScript 5.0 a `command()` with `args`
+  inferred `string[]`" beside it for why the parameter is `CommandDeclaration`.
   A `.d.mts` in `scripts/` is compiled by the `type-check` of every package whose tests
   import it, so `turbo.json` hashes `scripts/**/*.d.mts` (and `packages/cli` names
   `../sigil/scripts/terminal-probe.d.mts`, which it compiles from outside its package);

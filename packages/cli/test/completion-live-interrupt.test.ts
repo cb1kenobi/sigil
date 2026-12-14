@@ -94,6 +94,9 @@ describe.skipIf(!available && !mustRun)('Ctrl-C during a live tab', () => {
       // the watchdog's bound is three seconds, so anything well under it is the
       // interrupt and not the clock; an app left to the watchdog is still there
       expect(ran.back).toBe(true);
+      // the two seconds are under the watchdog's three, which is what an app left to it
+      // reads. Measured (SIG-1144) at a load average of 40: 10 to 11 ms in bash and 43 to
+      // 55 in zsh, so a stall of nearly two seconds is what it would take to fail this
       expect(ran.backMs).toBeLessThan(2000);
       expect(ran.appGone).toBe(true);
     }, 100_000);
