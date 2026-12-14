@@ -18,8 +18,10 @@
  * A writer that finds its file blocking again sits in `write()` once the pipe is full, and
  * does nothing until the reader reads: no timer, no tick, nothing written to a side channel.
  *
- * Six runs of the same processes, each in a directory of its own. A tester spawns `outer`
- * with its stdout a pipe it reads the stream's read-ahead of and no more; `outer` spawns
+ * Six runs of the same processes, each in a directory of its own. A tester spawns `outer`,
+ * under a shell that outlives it, with its stdout a pipe it reads the stream's read-ahead of
+ * and no more (a tester that left would be read to the end by node, which is what the
+ * shell is there to prevent: see `onPipe()`); `outer` spawns
  * `inner` with the same stdout; the writer is `inner` in the first three and `outer` in the
  * rest. The writer opens its stdout, writes until `write()` returns `false`, and a timer
  * then says it ran. The first three are SIG-1097's hazard, a writer whose file is made
