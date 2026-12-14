@@ -76,10 +76,12 @@ import { createHash } from 'node:crypto';
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   rmSync,
   statSync,
   utimesSync,
@@ -981,19 +983,22 @@ async function download(runtime: Runtime, version: string, target?: Target): Pro
     // executable before it is visible, so nothing that finds it can find it
     // short of its mode. The rename keeps the mode
     chmodSync(found, 0o755);
-    lay();
 
     let again = false;
 
-    try {
+    // the record and then the executable, as one step that is run again once if the entry
+    // was removed under it (SIG-1133, SIG-1159): another build found the leftover executable
+    // under this record, took it for a tampered one, or a sweep took the directory, and removed
+    // it, record and all. `found` is still ours, so put the record down again and the
+    // executable after it, once -- whichever of the two met the removal, since the first
+    // `lay()` can lose the directory between its `mkdir` and its rename just as the executable's
+    // rename can. Not when it is `found` that is gone, which is a swept scratch directory and
+    // ends as it did
+    const place = (): void => {
       try {
+        lay();
         renameWithRetrySync(found, binary);
       } catch (error) {
-        // the entry is gone: another build found the leftover executable under
-        // this record, took it for a tampered one, and removed the directory,
-        // record and all (SIG-1133). `found` is still ours, so put the record
-        // down again and the executable after it, once -- and not when it is
-        // `found` that is gone, which is a swept scratch directory and ends as it did
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || !existsSync(found)) {
           throw error;
         }
@@ -1002,6 +1007,10 @@ async function download(runtime: Runtime, version: string, target?: Target): Pro
         lay();
         renameWithRetrySync(found, binary);
       }
+    };
+
+    try {
+      place();
     } catch (error) {
       // Windows refuses to replace an executable another build is running. That
       // build put the same verified bytes there, so what is there is used if it
@@ -1013,6 +1022,16 @@ async function download(runtime: Runtime, version: string, target?: Target): Pro
       }
 
       if (again && (error as NodeJS.ErrnoException).code === 'ENOENT') {
+        // two `ENOENT`s are a removal twice only if what is at the entry path is what a removal
+        // leaves: nothing, or a directory a third build made. A link there is not (SIG-1184)
+        const left = leftBy(into);
+
+        if (left) {
+          throw new CLIError(
+            `Could not cache ${runtime} ${version}: ${escapeControls(into)} is ${left}, and the cache entry has to be a directory there.\n  Nothing unverified was used and nothing was cached. Remove it (${removeHint(into)}) and run it again.`
+          );
+        }
+
         throw new CLIError(
           `Could not cache ${runtime} ${version}: another build removed its cache entry twice while this one was filling it.\n  Nothing unverified was used. Run it again.`
         );
@@ -1028,6 +1047,49 @@ async function download(runtime: Runtime, version: string, target?: Target): Pro
     // an hour old, at the next download into this cache
     removeScratch(partial);
   }
+}
+
+/**
+ * What is at a cache entry's path that no removal leaves behind, as the words that finish
+ * "<path> is ...", or `undefined` when it is what a removal leaves (SIG-1184).
+ *
+ * Asked after the second `ENOENT` of a download's `place()`, because a dangling link makes
+ * `mkdir` answer `ENOENT` every time and that is not another build's doing. `lstat`, so a link
+ * is seen and not followed. A removal leaves nothing, or a directory a third build made since,
+ * so those are the answers it is not. Only a link is reported: a file there makes `mkdir` answer
+ * `EEXIST`, which ends the build before a second `ENOENT` can be asked about. The read is itself racy against a third build, and that
+ * is accepted: the answer is a message, and nothing unverified is used either way.
+ *
+ * @param path - The entry's directory.
+ * @returns A description of what is there, escaped, or `undefined`.
+ */
+function leftBy(path: string): string | undefined {
+  try {
+    if (!lstatSync(path).isSymbolicLink()) {
+      return undefined;
+    }
+
+    let target = '';
+
+    try {
+      target = ` to ${escapeControls(readlinkSync(path))}`;
+    } catch {
+      // a link that cannot be read is still a link
+    }
+
+    return `a link${target}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/** How to remove what `leftBy()` found, in the words of the platform the user is on. */
+function removeHint(path: string): string {
+  const quoted = `"${escapeControls(path)}"`;
+
+  return process.platform === 'win32'
+    ? `rmdir ${quoted}, or del ${quoted} for a file`
+    : `rm ${quoted}`;
 }
 
 /** What a download is checked against, and who said so. */

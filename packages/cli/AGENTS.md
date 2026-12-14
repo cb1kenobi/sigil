@@ -7470,7 +7470,7 @@ about what a valid app is would be the worse half of the feature.
   window of a few milliseconds, against the tens a hash takes, needing a thirty-day-old leftover and a
   second build downloading a different version in that instant. If it lands between the record and the
   executable, SIG-1133's `ENOENT` path puts both down again; if it lands before the first `lay()`'s
-  record rename, that `lay()` throws the rename's own `ENOENT` and the build is run again. Nothing
+  record rename, that is retried the same way (SIG-1159, below). Nothing
   unverified is used either way. Two more limits, both costing a re-download and nothing else: a cache restored from CI carries its old modification times, so an entry restored at over thirty days is swept by the first download in that run; and `utimes` with an explicit time is the file's owner's to do, so in a cache shared between users a marker the other user owns cannot be touched, and that entry is swept thirty days after the last use by its owner. A
   user can clear the whole cache by hand at any time -- it is only ever a re-download -- and
   the README's "Packaging a binary" says where it is.
@@ -7592,6 +7592,53 @@ about what a valid app is would be the worse half of the feature.
   archives a run), which is what `'replaced'` costs. So the remainders are real and were not seen
   unforced in 240 runs: a natural-timing test would pass or fail on the runner's load, which is the
   reason the committed tests choose the schedule.
+
+  **The first record is retried like the executable (SIG-1159).** SIG-1133 put the recovery around the
+  executable's rename and left the `lay()` before it outside, so a removal of the entry between that
+  `lay()`'s `mkdir` and its record rename -- a sweep of a thirty-day-old leftover, or another build that
+  took the leftover for a tampered one -- failed the build with the rename's own `ENOENT`, which names a
+  path and nothing a user can act on. Both are now one step, `place()` in `download()`: `lay()` and then
+  the executable's rename, and **if either answers `ENOENT` while `found` is still there, the whole step
+  is run once more**. One helper rather than a second copy of the recovery, and once rather than in a
+  loop: the second removal is the `Could not cache ... removed its cache entry twice` error the
+  executable's already ended in, whichever of the two met it, and a scratch directory that is itself
+  gone (so `found` is too) is still not retried and still ends with its own `ENOENT`. What the change
+  moves beyond that: the first `lay()` is now inside the `try` whose `catch` uses a verified executable
+  another build left there, so a **non-`ENOENT`** failure of the first record rename (a Windows lock that
+  outlived `renameWithRetrySync()`'s second) also looks at the entry before it fails, and answers with the
+  verified runtime if there is one -- which is the answer that catch already gave the executable's rename
+  for the same cause, and an entry that does not verify is removed and fails with the rename's own error
+  as before. **The limit:** the message says another build removed the entry because that is what two
+  `ENOENT`s in a row almost always are, and it is inferred, not observed: a cache entry that is a dangling
+  symlink makes `mkdir` answer `ENOENT` every time (reproduced by the review), and it is reported the same
+  way, with "run it again" which will not help. Nothing unverified is used and nothing is cached either way,
+  and it was left as it was because telling the two apart would mean a check that is itself racy against a third
+  build recreating the entry (SIG-1184, below, makes the check and accepts that). `runtimes-first-lay.test.ts` removes the entry at the record's first rename (once: the
+  build ends verified, with no scratch directory left; every time: the clear error), through the
+  `node:fs` seam and a cache of the file's own; with the retry taken back out, all three fail on the
+  rename's `ENOENT`.
+
+  **A link at the entry path is not a removal twice (SIG-1184).** SIG-1159's limit above was that two
+  `ENOENT`s were reported as another build's doing though a dangling symlink at the entry path makes
+  `mkdir` answer `ENOENT` every time. After the second `ENOENT`, `download()` now `lstat`s the entry's
+  directory, never following a link: a **link** there ends in
+  `<path> is a link to <target>, and the cache entry has to be a directory there`, with `rm` (or `rmdir`
+  and `del` on Windows) to clear it and the old message's bare "Run it again." gone, and **anything else**,
+  nothing or a directory,
+  which is what a removal leaves and what a third build recreating the entry leaves, keeps the
+  `removed its cache entry twice` message as before. The path and the link's target are echoed through
+  `escapeControls()`, since a link's target is whatever its maker wrote. A file at the path is not asked about: it makes `mkdir` answer `EEXIST`, which fails the build at once
+  with that error, and neither it nor a link to a file reaches a second `ENOENT` (measured by the review;
+  a link to itself is `ELOOP`). **The limit that stays:** the
+  `lstat` is a second look and is itself racy against a third build -- a build that recreates the entry
+  between the `ENOENT` and the look is read as a double removal, and one that replaced a link in that
+  window is read as nothing -- which is accepted because the answer is only which message is written:
+  nothing unverified is used and nothing is cached either way, and the link is never removed or
+  followed by the build. Only the entry's directory is looked at; a dangling link at the record or the
+  executable path inside an entry is replaced by the rename onto it and never reached this error.
+  `runtimes-broken-link.test.ts` makes the link (a junction, which needs no privilege on Windows), and
+  with the `lstat` taken out the first two of its three tests fail; with the target left unescaped the
+  second does.
 
   **An entry another build replaced is looked at once more, and used if it passes (SIG-1157).** The
   sentences above that say a `'replaced'` build "downloads, which costs one archive" are the state
