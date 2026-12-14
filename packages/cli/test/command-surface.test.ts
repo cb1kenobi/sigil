@@ -141,7 +141,9 @@ function commandLine(stderr: string): string {
  * A shell that is not installed answers nothing rather than failing, because
  * `zsh` is not on a Windows runner. Each caller says what it does about that,
  * and every claim that needs no shell is asserted outside this. One that was
- * there and failed throws, with its stderr: a Git Bash that crashed at startup
+ * there and failed throws, with its stderr -- a non-zero exit, or a spawn error
+ * that is not `ENOENT`, such as the `ETIMEDOUT` of a bash that ran out of
+ * `BASH_BOUND`: a Git Bash that crashed at startup
  * is started again first (SIG-1212), and one that crashed on every attempt
  * says so, where an empty list would have failed as "no `--out`".
  *
@@ -155,11 +157,13 @@ function passed(line: string, shell = 'bash'): string[] | undefined {
   const args = ['-c', script];
   const out = spawnBashSync(shell, args, { timeout: BASH_BOUND });
 
-  if (out.error !== undefined) {
+  // only a shell that is not there is "not installed": one that ran out of its bound, or could
+  // not be started for another reason, is a failure, and it says so with what it printed
+  if ((out.error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') {
     return undefined;
   }
 
-  if (out.status !== 0) {
+  if (out.error !== undefined || out.status !== 0) {
     throw bashError(shell, args, out);
   }
 
