@@ -293,7 +293,7 @@ describe('growthOf()', () => {
     // each is a clock in microseconds, as `threadCpuUsage()` reports, that a span of
     // three milliseconds cannot be read over
     const CLOCKS: [string, (cpu: number) => number][] = [
-      // four milliseconds a step, as the Linux CI runners keep it
+      // four milliseconds a step, as the Linux CI runners once kept it
       ['four milliseconds a step', (cpu) => Math.floor(cpu / 4000) * 4000],
       // the same, with one short step after each tick, as a clock that is also
       // billed at a context switch would read: the smallest step is 50
