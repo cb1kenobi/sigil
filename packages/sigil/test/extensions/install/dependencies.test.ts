@@ -387,8 +387,8 @@ const BUDGET = TEST_TIMEOUT - 15_000;
 
 /**
  * The longest one install-script case took on a hosted runner with a real package manager (SIG-1216):
- * 1.8 s, npm's, over the six ubuntu and macOS jobs of main's run 49263658508 (node 22, 24 and 26;
- * npm 1.1 to 1.8 s, pnpm 0.4 to 1.3 s, and bun under the 0.3 s vitest prints a time above). Offline,
+ * 1.806 s, npm's, taken as 1.8 s, over the six ubuntu and macOS jobs of main's run 49263658508 (node
+ * 22, 24 and 26; npm 1.1 to 1.8 s, pnpm under 0.3 s to 1.3 s, and bun under the 0.3 s vitest prints a time above). Offline,
  * against a small tarball, it took 0.54 s, 0.22 s and 0.12 s for npm, pnpm and bun on a Mac at a
  * load of 3. Not run on Windows, so no Windows figure exists or is needed.
  */
@@ -402,7 +402,7 @@ const REAL_MANAGER_SLOWEST = 1_800;
  * is not a prediction. This is the bound on a manager that hangs, which the installer would only
  * end after its own ten minutes, so vitest's timeout is what ends it, and a case that passes never
  * waits on it. The global 10 s is too tight for a cold npm cache on a loaded runner, and 90 s is
- * what the other real-process budgets in this directory are (`GIT_TEST_TIMEOUT`, and `CASE_TIMEOUT` in
+ * what the other real-process budgets in this directory are (`GIT_TEST_TIMEOUT`, which SIG-1214 put in `helpers.ts` on main, and `CASE_TIMEOUT` in
  * `real-busy.test.ts`), so a stalled runner (SIG-1167: three to five times as slow) is given the same
  * room here. Written as a product and not as `90_000`: `git-budget.test.ts` refuses a top-level
  * `const NAME = 90_000;` in this directory outside `helpers.ts`, because that is how the git budget

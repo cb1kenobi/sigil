@@ -191,17 +191,17 @@ async function told(path: string, within = 60_000): Promise<string> {
 
 /**
  * How long vitest gives each case below before it calls it hung (SIG-1131 gave them all 90 s, and
- * SIG-1216 named it): twice `LOCK_WAIT`, which is the longest a case waits for something it started.
+ * SIG-1216 named it): twice `LOCK_WAIT`, which is the longest a case waits for a PowerShell it started.
  * The arithmetic, with `PS_WAIT` 15 s, `ATTEMPTS` 2 and `END_WAIT` 5 s: `LOCK_WAIT` is
  * 2 x (15 s + 5 s) + 5 s, 45 s, so this is 90 s. All six cases are this one budget and not six,
- * because they share the reason and nothing else differs between them:
+ * because they share the reason, that every wait ends before vitest does, and differ only in how long the wait is:
  *
  * - the write and the three package manager cases wait `LOCK_WAIT` for the locker or the holder
  *   (the wrapper's `waited()` and `lockedByLocker()`), 45 s;
  * - the stall case waits `lockWait(STALL_WAIT)`, 2 x (8 s + 5 s) + 5 s, 31 s;
- * - the removal case waits for a plain `node`, which is no PowerShell, for up to `told()`'s 60 s,
- *   and then retries the removal for half a second: the one wait that is not `LOCK_WAIT`, and it
- *   leaves 29 s.
+ * - the removal case waits for a plain `node`, which is no PowerShell, for up to `told()`'s 60 s
+ *   (a default of its own, not derived from `LOCK_WAIT`), and then removes with node's linear
+ *   backoff of at most 1.5 s: the one wait that is not `LOCK_WAIT`, and it leaves 28 s.
  *
  * A wait as long as the timeout loses to it, and vitest's bare timeout would replace the step that
  * was reached (the failure SIG-1131 was written to stop), so each wait ends before this does and

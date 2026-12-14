@@ -2609,23 +2609,25 @@ asserted by reading the record and the mount's directory back.
       one (SIG-1216).** `real-busy.test.ts` wrote `90_000` six times and `dependencies.test.ts` once,
       none with its source, and SIG-1214's `GIT_TEST_TIMEOUT` is a third, for `git`, that they must
       not share a name with. **`CASE_TIMEOUT`** (`real-busy.test.ts`, SIG-1131's number) is
-      `2 * LOCK_WAIT`, which is 2 x 45 s: the longest any of the six cases waits for something it
+      `2 * LOCK_WAIT`, which is 2 x 45 s: the longest any case waits for a PowerShell it
       started is `LOCK_WAIT` (45 s = 2 x (`PS_WAIT` 15 s + `END_WAIT` 5 s) + 5 s), the stall case's
-      `lockWait(8 s)` is 31 s, and the removal case's wait for a plain `node` is `told()`'s 60 s, so each
+      `lockWait(8 s)` is 31 s, and the removal case's wait for a plain `node` is `told()`'s 60 s (its own default, not derived
+      from `LOCK_WAIT`, and the one case with 28 s over rather than 45 s), so each
       ends, and names its step, before vitest's bare timeout does. They share one reason, so one
       name; it is derived, so a change to `PS_WAIT` or `ATTEMPTS` moves it, and `should be twice what
       the locker is waited for` pins 45 s, 90 s and the factor so that the move is a decision.
-      **`REAL_MANAGER_TIMEOUT`** (`dependencies.test.ts`, beside `LISTING_DEADLINE`) is the other: the
+      **`REAL_MANAGER_TIMEOUT`** (`dependencies.test.ts`, in the budget block, after `BUDGET`) is the other: the
       real npm, pnpm and bun install-script cases, SIG-1045's 90 s, which had no measurement. Measured
-      now: 1.1 to 1.8 s for npm and 0.4 to 1.3 s for pnpm on the six ubuntu and macOS jobs of run
+      now: 1.1 to 1.8 s for npm (1.806 s the slowest) and under 0.3 s to 1.3 s for pnpm on the six ubuntu and macOS jobs of run
       49263658508 (bun under vitest's 0.3 s print threshold), and 0.54, 0.22 and 0.12 s locally. It is
-      50 x the slowest, 1.8 s, so it is still 90 s: a bound on a manager that hangs (the installer's own
+      50 x the slowest taken as 1.8 s, which is back-solved to 90 s and not derived from anything else, so it is still 90 s: a bound on a manager that hangs (the installer's own
       timeout is ten minutes, so vitest's is what ends one), not a prediction, which is why the
       factor is large. It is **not** part of `BUDGET`'s sum, because nothing else waits beside it, so
       there is no sum to check; `should stay 90 s...` pins the product instead. **No value changed.**
       Neither is written as `const NAME = 90_000;`, which `git-budget.test.ts` refuses outside
       `helpers.ts` for being how the git budget got written in several files: a derived value
-      is not that, and the guard's list of exceptions was left alone, being SIG-1218's.
+      is not that, and the guard stays purely syntactic, so a budget written as a product also passes it, and extending
+      it is SIG-1218's.
   - **The URL decision, and the wording it moved.** Keeping the skip was the other answer, and
     it was refused: a URL record is the one kind a dry run could say nothing about, and an
     answer that costs one download -- which the upgrade it predicts makes anyway -- is better
