@@ -895,6 +895,8 @@ async function download(runtime: Runtime, version: string, target?: Target): Pro
   // also had two `resolve()` calls in one process sharing one directory
   mkdirSync(root, { recursive: true });
   sweep(root);
+  sweepTargets(root);
+  sweepHosts(root);
   const partial = mkdtempSync(`${into}.partial-`);
 
   try {
@@ -1672,6 +1674,76 @@ function sweepUnused(at: string): void {
 
   if (Date.now() - Math.max(used, own.mtimeMs) > STALE_ENTRY) {
     rmSync(at, { force: true, recursive: true });
+  }
+}
+
+/**
+ * Sweeps every Bun cross target's directory, so a target nobody builds for any more is tidied too
+ * (SIG-1158).
+ *
+ * A download sweeps the directory it writes into, and a `bun-targets/<triple>` that is no longer
+ * downloaded into -- the app stopped targeting it -- would otherwise keep its last runtimes for
+ * good. So any download, for the host or for a target, also sweeps the other triples with the same
+ * rule, the same best effort and the same silence. The triple that was just swept is skipped, and so is anything in `bun-targets/` that is not a real directory: a link there is not followed, because the sweep writes into and removes what it finds. An
+ * emptied triple directory is left in place: removing it could land between another build's
+ * `mkdirSync()` and the directory it makes inside it, which would fail that build for the sake of
+ * an empty directory.
+ *
+ * @param swept - The directory `sweep()` has just been run over, which is not swept again.
+ */
+function sweepTargets(swept: string): void {
+  const root = cache(CACHE, TARGETS);
+
+  if (!root) {
+    return;
+  }
+
+  let triples: string[];
+
+  try {
+    triples = readdirSync(root);
+  } catch {
+    return;
+  }
+
+  for (const triple of triples) {
+    const at = join(root, triple);
+
+    try {
+      // `lstatSync()`, so a link that somebody put in `bun-targets/` is not followed out of the
+      // cache: the sweep writes a marker into what it finds and removes what has gone stale
+      if (at !== swept && lstatSync(at).isDirectory()) {
+        sweep(at);
+      }
+    } catch {
+      // tidying is not the job
+    }
+  }
+}
+
+/**
+ * Sweeps the other host runtime directory, `node/` and `bun/`, so a download of either tidies both
+ * (SIG-1181).
+ *
+ * An app that moves from Node to Bun, or back, downloads into one of the two only and would
+ * otherwise keep the other's last runtimes for ever, which is the case `sweepTargets()` closes for
+ * the cross targets. Same rule, same best effort, same silence, no setting; the directory that was
+ * just swept is skipped, and one that is not a real directory is not followed, for the reason
+ * `sweepTargets()` gives.
+ *
+ * @param swept - The directory `sweep()` has just been run over, which is not swept again.
+ */
+function sweepHosts(swept: string): void {
+  for (const runtime of ['node', 'bun'] as const) {
+    const at = cache(CACHE, runtime);
+
+    try {
+      if (at && at !== swept && lstatSync(at).isDirectory()) {
+        sweep(at);
+      }
+    } catch {
+      // tidying is not the job
+    }
   }
 }
 
