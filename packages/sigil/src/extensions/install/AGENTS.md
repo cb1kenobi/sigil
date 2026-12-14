@@ -1567,9 +1567,13 @@ scripts it will not run are something a caller has to be told; they arrive as
   `git` against a server that never answers, under budgets of its own, and no helper is involved). A namespace import counts as a user, since it
   could reach any helper, and `import type` does not. Which helpers run `git` is a list in the test,
   checked against `helpers.ts` -- an exported function there that calls `git()`, `commit()`,
-  `repositoryIn()` or `execFileSync()` and is not on the list fails, so a new helper cannot be a
-  way round, bar one: a private function that spawns `git`, called by an exported one, is read as part
-  of the export above it. Only `*.test.ts` files are read, so a second module here that wraps a helper
+  `repositoryIn()`, `execFileSync()` or `spawnSync()`, or holds a string that starts with `git`, and
+  is not on the list fails. The string is what `spawn('git')`, `execFile('git')` and `exec('git
+  fetch')` share, so a helper that reaches for another API is caught without naming every one, which
+  would also catch `stubManager()`, whose stub calls `spawn()` on node. So a new helper cannot be a
+  way round, bar two: a private function that spawns `git`, called by an exported one, is read as
+  part of the export above it, and a command held in a module-level constant (`spawn(GIT)`) is not
+  seen. Only `*.test.ts` files are read, so a second module here that wraps a helper
   is outside it too, and there is none. Comments are taken out before either check, so a docblock that
   quotes `timeout: GIT_TEST_TIMEOUT` is not the budget and a comment in an import clause hides no name;
   what is left is the words and nothing more, so the property on a spawn, or in a string, would pass.
@@ -1587,8 +1591,8 @@ scripts it will not run are something a caller has to be told; they arrive as
   whose file is gone, or no longer imports a git helper, fails, so the list cannot outlive its
   reason. Sabotaged: removing the budget from `repository-in.test.ts`, a new test file that imports
   `repositoryIn()` with none, one that has the words only in a comment, a namespace import, and a
-  new exported helper that calls `git()` (a function, an `async` one, an arrow `const`, or a `spawnSync`)
-  each fail it, and breaking the import reader to find
+  new exported helper that calls `git()` (a function, an `async` one, an arrow `const`, or a `spawnSync`),
+  or `spawn('git')`, `execFile('git')` or `exec('git fetch')`, each fail it, and breaking the import reader to find
   nothing fails two.
 
 #### The installer does not add `@ttylabs/sigil` for an extension that uses an opt-in package (SIG-1116)

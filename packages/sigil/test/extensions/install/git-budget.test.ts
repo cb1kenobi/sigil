@@ -105,6 +105,19 @@ function givesTheBudget(source: string): boolean {
 }
 
 /**
+ * Whether an exported block of `helpers.ts` runs `git`: it calls a helper that does, or
+ * `execFileSync()` or `spawnSync()`, or it holds a string that starts with `git` -- which is what
+ * `spawn('git', ...)`, `execFile("git", ...)` and `exec(`git fetch`)` have in common, whatever API
+ * a new helper reaches for. The string is looked for rather than every spawning API being named,
+ * because `stubManager()` writes a stub whose source calls `spawn()` on node, and naming `spawn`
+ * would read that as a git helper. What it still cannot see is a command held in a name declared
+ * outside the block, `spawn(GIT, ...)` with the constant at the top of the module.
+ */
+function runsGit(block: string): boolean {
+  return /\b(?:execFileSync|spawnSync|git|commit|repositoryIn)\(|['"`]git\b/.test(block);
+}
+
+/**
  * A test file that runs `git` through `helpers.ts` is given `GIT_TEST_TIMEOUT` (SIG-1218).
  *
  * `git.test.ts`, `scratch-removal.test.ts` and `repository-in.test.ts` each came to need a ticket
@@ -143,7 +156,7 @@ describe('a test file that runs git through helpers.ts', () => {
     const spawning = helpers
       .split(/^export /m)
       .slice(1)
-      .filter((block) => /\b(?:execFileSync|spawnSync|git|commit|repositoryIn)\(/.test(block))
+      .filter(runsGit)
       // a block whose name cannot be read is named by its first line, which fails the comparison
       .map(
         (block) =>
@@ -210,6 +223,19 @@ describe('a test file that runs git through helpers.ts', () => {
         expect(givesTheBudget(several)).toBe(true);
         expect(givesTheBudget(`it('x', { timeout: 20_000 }, () => {});${eol}`)).toBe(false);
       }
+    });
+
+    it('should take a helper for one that runs git whatever it spawns git with', () => {
+      expect(
+        runsGit("function fetch(at) {\n  return spawn('git', ['fetch'], { cwd: at });\n}")
+      ).toBe(true);
+      expect(runsGit('function f(at) {\n  return execFile("git", ["status"]);\n}')).toBe(true);
+      expect(runsGit('async function f(at) {\n  await exec(`git fetch ${at}`);\n}')).toBe(true);
+      expect(runsGit("const f = (at) => execSync('git status', { cwd: at });")).toBe(true);
+      expect(runsGit("function f(at) {\n  return git(at, 'log');\n}")).toBe(true);
+      // a spawn of something else, and a name that only starts like git, are not git
+      expect(runsGit('function f() {\n  spawn(process.execPath, [script]);\n}')).toBe(false);
+      expect(runsGit("function f() {\n  return 'github.com';\n}")).toBe(false);
     });
 
     it('should not take a comment for the budget', () => {
