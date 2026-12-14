@@ -26,7 +26,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { createServer, type Server, type Socket } from 'node:net';
+import { connect, createServer, type Server, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -307,10 +307,12 @@ function bunIn(
  * reads at a load of 4.5.
  *
  * It is consistent with `BUDGET`: with `TEST_TIMEOUT` of 120 s the budget is 105 s, and a read
- * at its deadline leaves `INSTALL_WINDOWS` and `INSTALL_SLACK` for the install with 25 s to spare
- * for the rest (the test below holds the sum). A read is also given no more than is left of the
+ * at its deadline, after the copy and the server took their own limits (`COPY_DEADLINE` and
+ * `LISTEN_DEADLINE`, 15 s), leaves `INSTALL_WINDOWS` and `INSTALL_SLACK` for the install with
+ * 10 s to spare for the rest (the test below holds the sum). A read is also given no more than is left of the
  * budget (`listed()`). A bound on a read that never ends, and not a prediction: a read slower
  * than this is the read of a runner that cannot run the test.
+
  */
 const LISTING_DEADLINE = 40_000;
 
@@ -319,6 +321,26 @@ const INSTALL_WINDOWS = 30_000;
 
 /** What ending the tree may add to the install's stop: the manager's own `giveUp`. */
 const INSTALL_SLACK = 10_000;
+
+/**
+ * The least a read of the process table is given, which is what makes a failure say the budget ran
+ * out and not that the listing hung (SIG-1149). A read given 40 ms by a nearly spent budget fails
+ * after 40 ms with "timed out", which blames a listing that was never given the time to answer:
+ * the warmest read measured on Windows took 0.45 s (SIG-1127), so one given under a second says
+ * nothing about the listing and is refused, naming the step, without being started.
+ */
+const MIN_LISTING = 1_000;
+
+/**
+ * What copying bun into the box may take, and what the server's `listen` may. Neither had a limit
+ * of its own inside the budget, so a hang in either ended as vitest's unnamed timeout (SIG-1149).
+ * They are sized with the rest: these, `LISTING_DEADLINE` and the install's stop and slack come to
+ * 95 s of the 105 s `BUDGET` (the test below holds it, and the 10 s over is room and not a figure
+ * to spend), so that the first read at its deadline after both at theirs still leaves the install
+ * its time.
+ */
+const COPY_DEADLINE = 10_000;
+const LISTEN_DEADLINE = 5_000;
 
 /** How long vitest gives the real-bun test before it calls it hung. */
 const TEST_TIMEOUT = 120_000;
@@ -336,8 +358,12 @@ const BUDGET = TEST_TIMEOUT - 15_000;
 
 /** What a test's steps share: how much is left, and what the step that asks may have of it. */
 interface Budget {
-  /** What a step may have, at most `most` and no more than is left; fails when nothing is. */
-  allow(step: string, most: number): number;
+  /**
+   * What a step may have, at most `most` and no more than is left; fails, saying the budget ran
+   * out in the step, when less than `least` is left (`least` is 1 ms unless the step says what
+   * is too little to mean anything).
+   */
+  allow(step: string, most: number, least?: number): number;
   /** Fails, naming the step and what it had, when less than `need` is left. */
   need(step: string, need: number): void;
 }
@@ -347,12 +373,12 @@ function budgetOf(total: number): Budget {
   const end = Date.now() + total;
 
   return {
-    allow(step, most) {
+    allow(step, most, least = 1) {
       const left = end - Date.now();
 
-      if (left <= 0) {
+      if (left < least) {
         throw new Error(
-          `${step} had no time left: the ${total} ms the test's steps share was used up before it began`
+          `the budget ran out in ${step}: ${Math.max(0, left)} ms of the ${total} ms the test's steps share were left, and it needs at least ${least} ms`
         );
       }
 
@@ -481,7 +507,7 @@ async function listed(
   step: string,
   listing: Listing = systemListing()
 ): Promise<Proc[]> {
-  const had = spent.allow(step, LISTING_DEADLINE);
+  const had = spent.allow(step, LISTING_DEADLINE, MIN_LISTING);
 
   try {
     return await processes(listing, had);
@@ -489,6 +515,37 @@ async function listed(
     throw new Error(`${step} failed after it was given ${had} ms: ${(error as Error).message}`, {
       cause: error,
     });
+  }
+}
+
+/**
+ * A step with no clock of its own, out of the budget: it is given what is left, at most `most`,
+ * and fails naming itself and what it had when it has not finished (SIG-1149). `work` is told what
+ * it was given, because a step that blocks this process (`copyExecutable()` waits for `cp`) cannot be
+ * stopped from here and has to be told its limit.
+ */
+async function given<T>(
+  spent: Budget,
+  step: string,
+  most: number,
+  work: (had: number) => Promise<T> | T
+): Promise<T> {
+  const had = spent.allow(step, most);
+  let timer: NodeJS.Timeout | undefined;
+
+  try {
+    return await Promise.race([
+      Promise.resolve(work(had)),
+      new Promise<never>((_, fail) => {
+        timer = setTimeout(() => fail(new Error('it did not finish')), had);
+      }),
+    ]);
+  } catch (error) {
+    throw new Error(`${step} failed after it was given ${had} ms: ${(error as Error).message}`, {
+      cause: error,
+    });
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -542,6 +599,186 @@ async function expectProcessesGone(
   });
 
   expect(alive, alive.join('\n')).toEqual([]);
+}
+
+/** Where the box holds its copy of bun, which is what says a process is this test's. */
+function boxedBun(): string {
+  return join(box, 'bin-bun', process.platform === 'win32' ? 'bun.exe' : 'bun');
+}
+
+/** What `stopRealBun()` is given: the real ones, or stand-ins that let a step be made to fail. */
+interface RealBunSteps {
+  /** The bun that is copied into the box. */
+  bun: string;
+  /** The git that bun starts: what is on `PATH` for it, and no other program. */
+  git: string;
+  /** Makes the copy of bun; it is told how long it may take (`copyExecutable()`). */
+  copy?: (from: string, to: string, timeout: number) => void;
+  /** Installs the manifest, with this timeout and no other limit. */
+  install: (dir: string, manifest: Manifest, timeout: number) => Promise<unknown>;
+  /** Starts the server that git is sent to, which never answers. */
+  listen?: (server: Server) => Promise<void>;
+  /** The listing every read of the process table is made with. */
+  listing?: Listing;
+  /** What the install's stop may add to its timeout: the manager's own `giveUp`. */
+  slack?: number;
+  spent: Budget;
+  /** The install's timeout, in ms. */
+  timeout: number;
+  /** How long to wait for the processes to end before the table is read again. */
+  wait?: number;
+}
+
+/**
+ * The real-bun test's steps, in order, each out of one budget (SIG-1128): a copy of bun in the
+ * box, a server that never answers, a first read of the process table, an install that bun is
+ * stopped in, the reads that find bun with git under it, and the check that the tree is gone.
+ *
+ * They are a function, and not the body of the test, so that the test and the stand-in tests
+ * below run **one** sequence of steps (SIG-1149): every `listed()`, `given()` and `need()` in it is
+ * the real case's, and a stand-in listing that hangs at the Nth read fails a test naming that
+ * step. A `listed()` put back to `processes()` was not noticed, because nothing but the real case
+ * ran it.
+ */
+async function stopRealBun(steps: RealBunSteps): Promise<void> {
+  const {
+    bun,
+    git: realGit,
+    install,
+    listing = systemListing(),
+    slack = INSTALL_SLACK,
+    spent,
+    timeout,
+    wait,
+  } = steps;
+  const copy = steps.copy ?? ((from, to, limit) => copyExecutable(from, to, 0o755, limit));
+  const listen =
+    steps.listen ??
+    ((server: Server) =>
+      new Promise<void>((listening) => server.listen(0, '127.0.0.1', listening)));
+
+  const exe = boxedBun();
+  const bin = dirname(exe);
+  const sockets = new Set<Socket>();
+  // the tree, read while it is known to exist: the first read in which bun has git under it
+  const seen: { tree?: Proc[] } = {};
+  let reading: Promise<void> | undefined;
+  let reads = 0;
+  let rows = 0;
+  let ended = false;
+  const server: Server = createServer((socket) => {
+    sockets.add(socket);
+    socket.on('error', () => undefined);
+    socket.once('data', () => {
+      // the request is there, so bun and git are running. Reading the table is a program
+      // of its own (PowerShell, on Windows), and one that starts slowly on a loaded runner
+      // reads it after the stop, when there is no bun to find: so it is read again until
+      // it holds the tree, or the install is over (SIG-1123)
+      reading ??= (async () => {
+        const spellings = [exe, realpathSync.native(exe)];
+
+        while (seen.tree === undefined && !ended) {
+          const all = await listed(spent, 'reading the tree while the install ran', listing);
+          const top = bunIn(all, spellings, basename(exe).toLowerCase(), process.pid);
+          const tree = top === undefined ? [] : descendants(all, top);
+
+          reads++;
+          rows = all.length;
+
+          if (tree.slice(1).some((one) => /git/i.test(one.command))) {
+            seen.tree = tree;
+          } else {
+            await new Promise((done) => setTimeout(done, 100));
+          }
+        }
+      })();
+      // awaited after the install, which is later than a failure here would be reported
+      reading.catch(() => undefined);
+    });
+  });
+
+  try {
+    mkdirSync(bin);
+    // copied by a child process on POSIX (SIG-1089), so that this one never holds the copy
+    // open for writing: a fork from another worker in that window carries the descriptor
+    // into its child, and Linux then refuses to run the file (`spawn ETXTBSY`, SIG-482)
+    await given(spent, 'copying bun into the box', COPY_DEADLINE, (had) => copy(bun, exe, had));
+    await given(spent, 'starting the server', LISTEN_DEADLINE, () => listen(server));
+
+    const { port } = server.address() as { port: number };
+    let git = dirname(realGit);
+
+    if (process.platform !== 'win32') {
+      // git's own directory may hold an npm or a pnpm, which are asked for first, so
+      // what is on `PATH` is a launcher in a directory of this test's own. Windows' is
+      // `Git\cmd`, which holds git and nothing else
+      git = join(box, 'bin-git');
+      mkdirSync(git);
+      writeExecutable(join(git, 'git'), `#!/bin/sh\nexec "${realGit}" "$@"\n`);
+    }
+
+    // bun and the git it runs, and nothing else: a `PATH` of the real one would find npm
+    onPath(bin, git);
+    vi.stubEnv('BUN_INSTALL_CACHE_DIR', join(box, 'bun-cache'));
+    vi.stubEnv('XDG_CACHE_HOME', join(box, 'xdg-cache'));
+    const manifest = { dependencies: { left: `git+http://127.0.0.1:${port}/left.git` } };
+
+    // the listing works at all, which a table that holds nothing of this process says it
+    // does not -- and the first read of it is the slow one, so it is not the one that is
+    // timed against the stop
+    const before = await listed(spent, 'the first read of the process table', listing);
+
+    expect(
+      before.some((one) => one.pid === process.pid),
+      `the process table holds nothing of this process (${before.length} rows)`
+    ).toBe(true);
+
+    mkdirSync(join(box, 'slow'));
+    writeFileSync(join(box, 'slow', 'package.json'), JSON.stringify(manifest));
+
+    // what ending the tree may add to the stop; the install itself gives up on a tree that
+    // will not end ten seconds after it (`giveUp`), which is the most it can take
+    const stop = 8000;
+
+    spent.need('the install', timeout + slack);
+
+    const started = Date.now();
+
+    await expect(install(join(box, 'slow'), manifest, timeout)).rejects.toThrow(
+      new RegExp(
+        `^bun took longer than ${timeout / 1000} seconds to install the package's dependencies and was stopped\\.(?!.*did not end)`,
+        's'
+      )
+    );
+    expect(Date.now() - started).toBeLessThan(timeout + stop);
+
+    // it was a real tree: bun, and git under it, which are what was ended
+    expect(reading, 'git was never asked for the repository').toBeDefined();
+    ended = true;
+    await reading;
+
+    expect(
+      seen.tree,
+      `no read of the process table held bun with git under it (${reads} reads, the last of ${rows} rows)`
+    ).toBeDefined();
+
+    const found = seen.tree!;
+
+    await expectProcessesGone(
+      found.map((one) => ({ one, what: one === found[0] ? 'bun' : 'a process bun started' })),
+      spent,
+      { listing, wait }
+    );
+  } finally {
+    // a read that is still going is not left to run on
+    ended = true;
+
+    for (const socket of sockets) {
+      socket.destroy();
+    }
+
+    server.close();
+  }
 }
 
 /** A tarball in the box, holding an extension that depends on `left`. */
@@ -2790,133 +3027,18 @@ describe('the real bun', () => {
       expect(realGit, 'no git on PATH').toBeDefined();
 
       // every step is out of this one budget, which ends before the test's own timeout, so that
-      // what runs out first fails with its name (SIG-1128)
-      const spent = budgetOf(BUDGET);
-
-      const bin = join(box, 'bin-bun');
-      const exe = join(bin, process.platform === 'win32' ? 'bun.exe' : 'bun');
-      const sockets = new Set<Socket>();
-      // the tree, read while it is known to exist: the first read in which bun has git under it
-      const seen: { tree?: Proc[] } = {};
-      let reading: Promise<void> | undefined;
-      let reads = 0;
-      let rows = 0;
-      let ended = false;
-      const server: Server = createServer((socket) => {
-        sockets.add(socket);
-        socket.on('error', () => undefined);
-        socket.once('data', () => {
-          // the request is there, so bun and git are running. Reading the table is a program
-          // of its own (PowerShell, on Windows), and one that starts slowly on a loaded runner
-          // reads it after the stop, when there is no bun to find: so it is read again until
-          // it holds the tree, or the install is over (SIG-1123)
-          reading ??= (async () => {
-            const spellings = [exe, realpathSync.native(exe)];
-
-            while (seen.tree === undefined && !ended) {
-              const all = await listed(spent, 'reading the tree while the install ran');
-              const top = bunIn(all, spellings, basename(exe).toLowerCase(), process.pid);
-              const tree = top === undefined ? [] : descendants(all, top);
-
-              reads++;
-              rows = all.length;
-
-              if (tree.slice(1).some((one) => /git/i.test(one.command))) {
-                seen.tree = tree;
-              } else {
-                await new Promise((done) => setTimeout(done, 100));
-              }
-            }
-          })();
-          // awaited after the install, which is later than a failure here would be reported
-          reading.catch(() => undefined);
-        });
-      });
-
-      mkdirSync(bin);
-      // copied by a child process on POSIX (SIG-1089), so that this one never holds the copy
-      // open for writing: a fork from another worker in that window carries the descriptor
-      // into its child, and Linux then refuses to run the file (`spawn ETXTBSY`, SIG-482)
-      copyExecutable(bun!, exe);
-      await new Promise<void>((listening) => server.listen(0, '127.0.0.1', listening));
-
-      try {
-        const { port } = server.address() as { port: number };
-        let git = dirname(realGit!);
-
-        if (process.platform !== 'win32') {
-          // git's own directory may hold an npm or a pnpm, which are asked for first, so
-          // what is on `PATH` is a launcher in a directory of this test's own. Windows' is
-          // `Git\cmd`, which holds git and nothing else
-          git = join(box, 'bin-git');
-          mkdirSync(git);
-          writeExecutable(join(git, 'git'), `#!/bin/sh\nexec "${realGit}" "$@"\n`);
-        }
-
-        // bun and the git it runs, and nothing else: a `PATH` of the real one would find npm
-        onPath(bin, git);
-        vi.stubEnv('BUN_INSTALL_CACHE_DIR', join(box, 'bun-cache'));
-        vi.stubEnv('XDG_CACHE_HOME', join(box, 'xdg-cache'));
-        const manifest = { dependencies: { left: `git+http://127.0.0.1:${port}/left.git` } };
-
-        // the listing works at all, which a table that holds nothing of this process says it
-        // does not -- and the first read of it is the slow one, so it is not the one that is
-        // timed against the stop
-        const before = await listed(spent, 'the first read of the process table');
-
-        expect(
-          before.some((one) => one.pid === process.pid),
-          `the process table holds nothing of this process (${before.length} rows)`
-        ).toBe(true);
-
-        mkdirSync(join(box, 'slow'));
-        writeFileSync(join(box, 'slow', 'package.json'), JSON.stringify(manifest));
-
+      // what runs out first fails with its name (SIG-1128). The steps are `stopRealBun()`'s, which
+      // the stand-in tests below run with a listing that hangs and an install that does not
+      // start bun (SIG-1149)
+      await stopRealBun({
+        bun: bun!,
+        git: realGit!,
+        install: (at, manifest, timeout) => installDependencies(at, manifest, { timeout }),
+        spent: budgetOf(BUDGET),
         // a Windows runner starts bun, then git, then reads the process table with
         // PowerShell, and the tree has to be read before the stop
-        const timeout = process.platform === 'win32' ? INSTALL_WINDOWS : 8000;
-        // what ending the tree may add to the stop; the install itself gives up on a tree that
-        // will not end ten seconds after it (`giveUp`), which is the most it can take
-        const stop = 8000;
-
-        spent.need('the install', timeout + INSTALL_SLACK);
-
-        const started = Date.now();
-
-        await expect(installDependencies(join(box, 'slow'), manifest, { timeout })).rejects.toThrow(
-          new RegExp(
-            `^bun took longer than ${timeout / 1000} seconds to install the package's dependencies and was stopped\\.(?!.*did not end)`,
-            's'
-          )
-        );
-        expect(Date.now() - started).toBeLessThan(timeout + stop);
-
-        // it was a real tree: bun, and git under it, which are what was ended
-        expect(reading, 'git was never asked for the repository').toBeDefined();
-        ended = true;
-        await reading;
-
-        expect(
-          seen.tree,
-          `no read of the process table held bun with git under it (${reads} reads, the last of ${rows} rows)`
-        ).toBeDefined();
-
-        const found = seen.tree!;
-
-        await expectProcessesGone(
-          found.map((one) => ({ one, what: one === found[0] ? 'bun' : 'a process bun started' })),
-          spent
-        );
-      } finally {
-        // a read that is still going is not left to run on
-        ended = true;
-
-        for (const socket of sockets) {
-          socket.destroy();
-        }
-
-        server.close();
-      }
+        timeout: process.platform === 'win32' ? INSTALL_WINDOWS : 8000,
+      });
     },
     TEST_TIMEOUT
   );
@@ -3328,6 +3450,26 @@ describe('the process tree a test reads from the table', () => {
   });
 
   describe('one budget for the real-bun test (SIG-1128)', () => {
+    const children: ChildProcess[] = [];
+
+    afterEach(() => {
+      for (const child of children.splice(0)) {
+        child.kill('SIGKILL');
+      }
+    });
+
+    /** A process that runs until it is killed, as a row of the table. */
+    async function sleeper(): Promise<Proc> {
+      const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], {
+        stdio: 'ignore',
+      });
+
+      children.push(child);
+      await new Promise((done) => child.once('spawn', done));
+
+      return { command: 'node', name: '', pid: child.pid!, ppid: process.pid, started: 0 };
+    }
+
     /** A listing that does not answer for far longer than any budget here. */
     const hangs = standIn('setTimeout(() => {}, 10000)');
 
@@ -3371,16 +3513,19 @@ describe('the process tree a test reads from the table', () => {
         (failed: Error) => failed
       );
 
-      expect(error?.message).toMatch(/^the third step had no time left: the 200 ms /);
+      expect(error?.message).toMatch(/^the budget ran out in the third step: 0 ms of the 200 ms /);
       // not even started
       expect(existsSync(ran)).toBe(false);
     });
 
     it('should leave the install its time after a first read that took the whole deadline (SIG-1127)', () => {
       // a read that ends by its own deadline must not be what makes the install refuse to start:
-      // the budget leaves the install its stop after a read that took its whole deadline, which is
-      // what the first read of a Windows runner may do (it took 17 s once, and more than 20 s)
-      expect(LISTING_DEADLINE + INSTALL_WINDOWS + INSTALL_SLACK).toBeLessThanOrEqual(BUDGET);
+      // the budget leaves the install its stop after the copy, the server and a read that took its
+      // whole deadline, which is what the first read of a Windows runner may do (it took 17 s once,
+      // and more than 20 s)
+      expect(
+        COPY_DEADLINE + LISTEN_DEADLINE + LISTING_DEADLINE + INSTALL_WINDOWS + INSTALL_SLACK
+      ).toBeLessThanOrEqual(BUDGET);
     });
 
     it('should refuse a step that needs more than is left, with what it had', () => {
@@ -3392,27 +3537,216 @@ describe('the process tree a test reads from the table', () => {
       expect(() => spent.need('a short step', 100)).not.toThrow();
     });
 
-    describe('checking that processes are gone', () => {
-      const children: ChildProcess[] = [];
+    describe("the real-bun test's own steps (SIG-1149)", () => {
+      /** What this process counts: how many times the stand-in listing was started. */
+      const counted = (): number =>
+        existsSync(join(box, 'reads')) ? readFileSync(join(box, 'reads'), 'utf-8').length : 0;
 
-      afterEach(() => {
-        for (const child of children.splice(0)) {
-          child.kill('SIGKILL');
+      /** The failure a run ended with, or undefined. */
+      const failure = (run: Promise<unknown>): Promise<Error | undefined> =>
+        run.then(
+          () => undefined,
+          (error: Error) => error
+        );
+
+      /** Waits for processes to be gone, which is later than a signal's being sent. */
+      async function ended(pids: readonly number[]): Promise<void> {
+        for (let i = 0; i < 200 && pids.some((pid) => running(pid)); i++) {
+          await new Promise((done) => setTimeout(done, 25));
         }
-      });
-
-      /** A process that runs until it is killed, as a row of the table. */
-      async function sleeper(): Promise<Proc> {
-        const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], {
-          stdio: 'ignore',
-        });
-
-        children.push(child);
-        await new Promise((done) => child.once('spawn', done));
-
-        return { command: 'node', name: '', pid: child.pid!, ppid: process.pid, started: 0 };
       }
 
+      /**
+       * The steps of the real case with its programs replaced: a bun and a git that are two
+       * sleepers, a listing that is a node program which answers or hangs by how many times it
+       * has been started (one character a start in a file of the box's), and an install that
+       * says it was stopped. What is not replaced is the sequence of steps and their budget.
+       */
+      async function rig(
+        modes: readonly ('hang' | 'table')[],
+        {
+          over = {},
+          stop = false,
+          total,
+        }: { over?: Partial<RealBunSteps>; stop?: boolean; total: number }
+      ): Promise<RealBunSteps> {
+        const bunish = await sleeper();
+        const gitish = await sleeper();
+        const table = [
+          `${process.pid} 1 node`,
+          `${bunish.pid} ${process.pid} ${boxedBun()}`,
+          `${gitish.pid} ${bunish.pid} git clone http://127.0.0.1/left.git`,
+        ].join('\n');
+        const count = join(box, 'reads');
+
+        return {
+          bun: process.execPath,
+          copy: (_from, to) => writeFileSync(to, ''),
+          git: process.execPath,
+          install: async (_at, manifest, timeout) => {
+            const url = new URL(
+              (manifest.dependencies as Record<string, string>).left!.replace(/^git\+/, '')
+            );
+            const socket = connect(Number(url.port), '127.0.0.1');
+
+            socket.on('error', () => undefined);
+            socket.write('GET /left.git/info/refs HTTP/1.1\r\n\r\n');
+            // bun and git are running now, and a moment is the read of the tree
+            await new Promise((done) => setTimeout(done, 200));
+            socket.destroy();
+
+            if (stop) {
+              process.kill(bunish.pid, 'SIGKILL');
+              process.kill(gitish.pid, 'SIGKILL');
+              await ended([bunish.pid, gitish.pid]);
+            }
+
+            throw new Error(
+              `bun took longer than ${timeout / 1000} seconds to install the package's dependencies and was stopped.`
+            );
+          },
+          listing: standIn(
+            `const fs = require('fs'); let n = ''; try { n = fs.readFileSync(${JSON.stringify(count)}, 'utf8') } catch {}; fs.appendFileSync(${JSON.stringify(count)}, 'r'); const modes = ${JSON.stringify(modes)}; if (modes[Math.min(n.length, modes.length - 1)] === 'hang') setTimeout(() => {}, 10000); else console.log(${JSON.stringify(table)})`
+          ),
+          slack: 500,
+          // begun when the sleepers are, so that starting them is not out of the budget under test
+          spent: budgetOf(total),
+          timeout: 1000,
+          wait: 100,
+          ...over,
+        };
+      }
+
+      it('should run every step of the real case to its end, and read the table twice, not three times', async () => {
+        // the budget is half the test's 30 s, because it starts only once the stand-ins have
+        // spawned: a budget as long as the timeout would lose to it, and a hang here would end as
+        // vitest's bare timeout instead of the budget's named failure. The run takes under a second
+        const error = await failure(
+          stopRealBun(await rig(['table', 'table', 'table'], { total: 15_000, stop: true }))
+        );
+
+        // the install says it was stopped and the stand-ins are gone, so nothing is left to read
+        expect(error).toBeUndefined();
+        expect(counted()).toBe(2);
+      }, 30_000);
+
+      it('should fail naming the first read, when that read does not answer', async () => {
+        const error = await failure(stopRealBun(await rig(['hang'], { total: 2500 })));
+
+        expect(error?.message).toMatch(
+          /^the first read of the process table failed after it was given \d+ ms: listing the process table with \S+ timed out/
+        );
+        expect(counted()).toBe(1);
+      }, 15_000);
+
+      it('should fail naming the read of the tree, when that read does not answer', async () => {
+        const error = await failure(stopRealBun(await rig(['table', 'hang'], { total: 3500 })));
+
+        expect(error?.message).toMatch(
+          /^reading the tree while the install ran failed after it was given \d+ ms: listing the process table with \S+ timed out/
+        );
+        expect(counted()).toBe(2);
+      }, 15_000);
+
+      it('should fail naming the last read, when that read does not answer', async () => {
+        const error = await failure(
+          stopRealBun(await rig(['table', 'table', 'hang'], { total: 3500 }))
+        );
+
+        expect(error?.message).toMatch(
+          /^the last read of the process table failed after it was given \d+ ms: listing the process table with \S+ timed out/
+        );
+        expect(counted()).toBe(3);
+      }, 15_000);
+
+      it('should say the budget ran out, naming the step, when a read is given too little to mean anything', async () => {
+        // less than a read may have, whatever the steps before it took
+        const error = await failure(stopRealBun(await rig(['table'], { total: MIN_LISTING - 1 })));
+
+        expect(error?.message).toMatch(
+          new RegExp(
+            `^the budget ran out in the first read of the process table: \\d+ ms of the ${MIN_LISTING - 1} ms .* at least ${MIN_LISTING} ms$`
+          )
+        );
+        // not started: a read given a few ms would have been called a timeout
+        expect(counted()).toBe(0);
+      }, 15_000);
+
+      it('should fail naming the copy of bun, when it does not finish', async () => {
+        const error = await failure(
+          stopRealBun(
+            await rig(['table'], {
+              over: {
+                // `copyExecutable()` with a program that does not end, as it ends `cp` by the
+                // time it was given
+                copy: (_from, _to, limit) => {
+                  const ran = spawnSync(process.execPath, ['-e', 'setTimeout(() => {}, 8000)'], {
+                    timeout: limit,
+                  });
+
+                  if (ran.error) {
+                    throw ran.error;
+                  }
+                },
+              },
+              total: 1500,
+            })
+          )
+        );
+
+        expect(error?.message).toMatch(
+          /^copying bun into the box failed after it was given \d+ ms: .*ETIMEDOUT/
+        );
+        expect(counted()).toBe(0);
+      }, 15_000);
+
+      it.skipIf(process.platform === 'win32')(
+        'should hand the copy of bun the limit it was given, with the real `copyExecutable()`',
+        async () => {
+          const fifo = join(box, 'fifo');
+
+          // a bun that cannot be copied for three seconds, because `cp` blocks opening it until
+          // something writes: with no stand-in `copy` the real one runs, and it ends by the time
+          // it was given, or a copy that was not given one finishes and the test fails
+          expect(spawnSync('mkfifo', [fifo]).status).toBe(0);
+
+          const writer = spawn(process.execPath, [
+            '-e',
+            `setTimeout(() => require('fs').writeFileSync(${JSON.stringify(fifo)}, 'late'), 3000)`,
+          ]);
+
+          try {
+            const steps = await rig(['table'], { total: 1500 });
+            const error = await failure(stopRealBun({ ...steps, bun: fifo, copy: undefined }));
+
+            expect(error?.message).toMatch(
+              /^copying bun into the box failed after it was given \d+ ms: .*ETIMEDOUT/
+            );
+          } finally {
+            writer.kill('SIGKILL');
+          }
+        },
+        15_000
+      );
+
+      it('should fail naming the server, when it does not start', async () => {
+        const error = await failure(
+          stopRealBun(
+            await rig(['table'], {
+              over: { listen: () => new Promise<void>(() => undefined) },
+              total: 1500,
+            })
+          )
+        );
+
+        expect(error?.message).toMatch(
+          /^starting the server failed after it was given \d+ ms: it did not finish$/
+        );
+        expect(counted()).toBe(0);
+      }, 15_000);
+    });
+
+    describe('checking that processes are gone', () => {
       /** A listing that holds these rows and this process, and writes down that it was read. */
       const reads = (rows: readonly Proc[], count: string): Listing =>
         standIn(
