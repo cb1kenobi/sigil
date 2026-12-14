@@ -1115,7 +1115,6 @@ describe('a line path() asking before a long list', () => {
   const QUESTION_AT = 'Display all 100 possibilities? (y/N)';
 
   beforeAll(async () => {
-    const t0 = performance.now();
     fixture = await mkdtemp(join(tmpdir(), 'sigil-accessible-many-'));
     // one under the threshold, at it, and one over
     for (const [dir, count] of [
@@ -1126,7 +1125,6 @@ describe('a line path() asking before a long list', () => {
       await mkdir(join(fixture, dir));
       await Promise.all(names(count).map((name) => writeFile(join(fixture, dir, name), '')));
     }
-    console.log(`[sig1167] beforeAll accessible-many ` + Math.round(performance.now() - t0) + `ms`);
   });
 
   afterAll(async () => {

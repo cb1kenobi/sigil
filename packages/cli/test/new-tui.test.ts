@@ -1530,17 +1530,13 @@ describe('the questions', () => {
     // the defaults are one list, and the menus read their highlight from it: asked
     // interactively, the layout and syntax menus open on the entries --yes takes
     const dir = tempDir('sigil-new-tui-');
-    const t0 = performance.now();
     const ran = await ask(dir, [ENTER, ENTER, 'y', ENTER, ENTER], '--linter', 'none');
-    console.log(`[sig1167] new-tui ask ` + Math.round(performance.now() - t0) + `ms`);
 
     expect(ran.out).toContain('❯ Yes, several commands');
     expect(ran.out).toContain('❯ JSX');
 
     const yes = tempDir('sigil-new-tui-');
-    const t1 = performance.now();
     expect(run(yes, 'demo', '--yes', '--tui', '--linter', 'none').status).toBe(0);
-    console.log(`[sig1167] new-tui run ` + Math.round(performance.now() - t1) + `ms`);
     expect(existsSync(join(yes, 'demo', 'src', 'commands', 'hello.ts'))).toBe(true);
     expect(existsSync(join(yes, 'demo', 'src', 'ui', 'app.tsx'))).toBe(true);
   });

@@ -101,15 +101,6 @@ export function withoutNpmConfig(): void {
 
 /** Runs `git` in a repository, with an identity and nothing from the machine's own config. */
 export function git(cwd: string, ...args: string[]): string {
-  const t0 = performance.now();
-  try {
-    return gitUntimed(cwd, ...args);
-  } finally {
-    console.log(`[sig1167] git ` + args[0] + ` ` + Math.round(performance.now() - t0) + `ms`);
-  }
-}
-
-function gitUntimed(cwd: string, ...args: string[]): string {
   return execFileSync(
     'git',
     ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args],
@@ -123,19 +114,6 @@ function gitUntimed(cwd: string, ...args: string[]): string {
 
 /** A repository with a first commit, and its `file:` address the way a source spells it. */
 export function repositoryIn(
-  box: string,
-  name: string,
-  files: Record<string, string>
-): { address: string; at: string; first: string } {
-  const t0 = performance.now();
-  try {
-    return repositoryIn0(box, name, files);
-  } finally {
-    console.log(`[sig1167] repositoryIn ` + name + ` ` + Math.round(performance.now() - t0) + `ms`);
-  }
-}
-
-function repositoryIn0(
   box: string,
   name: string,
   files: Record<string, string>

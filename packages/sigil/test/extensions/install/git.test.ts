@@ -27,15 +27,6 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 let box: string;
 let dir: string;
 
-async function timed<T>(label: string, fn: () => Promise<T> | T): Promise<T> {
-  const t0 = performance.now();
-  try {
-    return await fn();
-  } finally {
-    console.log(`[sig1167] ` + label + ` ` + Math.round(performance.now() - t0) + `ms`);
-  }
-}
-
 beforeEach(() => {
   // the machine's own token is nothing a test may send, or depend on
   vi.stubEnv('GITHUB_TOKEN', undefined);
@@ -639,18 +630,16 @@ describe.skipIf(whichSync('git') === undefined)('installExtension() through git'
   let elsewhere: { address: string; at: string; first: string };
 
   beforeAll(() => {
-    const t0 = performance.now();
     const root = tempDir('sigil-ext-git-shared-');
 
     shared = repo('shared', built('ext', '1.0.0'), root);
     elsewhere = repo('elsewhere', built('other', '1.0.0'), root);
-    console.log(`[sig1167] beforeAll shared ` + Math.round(performance.now() - t0) + `ms`);
   }, SETUP_TIMEOUT);
 
   it('should install the default branch, with the commit as its version', async () => {
     const { address, first } = repo('plain', built('@acme/ext', '1.0.0'));
 
-    const installed = await timed(`install default`, () => installExtension(address, { dir }));
+    const installed = await installExtension(address, { dir });
 
     expect(installed.record).toMatchObject({
       kind: 'sigil',
@@ -671,7 +660,7 @@ describe.skipIf(whichSync('git') === undefined)('installExtension() through git'
       'notes.md': 'not part of a release\n',
     });
 
-    await timed(`install ignore`, () => installExtension(address, { dir }));
+    await installExtension(address, { dir });
 
     const files = readdirSync(join(dir, 'ext', first));
 
@@ -688,14 +677,12 @@ describe.skipIf(whichSync('git') === undefined)('installExtension() through git'
     let refs: { address: string; first: string; second: string };
 
     beforeAll(() => {
-      const t0 = performance.now();
       const root = tempDir('sigil-ext-git-refs-');
       const { address, at, first } = repo('refs', built('ext', '1.0.0'), root);
 
       git(at, 'tag', 'v1');
       git(at, 'checkout', '--quiet', '-b', 'next');
       refs = { address, first, second: commit(at, built('ext', '2.0.0'), 'second') };
-      console.log(`[sig1167] beforeAll refs ` + Math.round(performance.now() - t0) + `ms`);
     }, SETUP_TIMEOUT);
 
     // a commit hash is only known once the repository is made, so a case names its ref and
@@ -708,7 +695,7 @@ describe.skipIf(whichSync('git') === undefined)('installExtension() through git'
     ])('should install %s at its own commit', async (_what, refOf, commitOf) => {
       const ref = refOf(refs);
 
-      await timed(`install ref`, () => installExtension(`${refs.address}#${ref}`, { dir }));
+      await installExtension(`${refs.address}#${ref}`, { dir });
 
       expect(record('ext').version).toBe(commitOf(refs));
       expect(record('ext').source).toEqual({ ref, type: 'git', url: refs.address });
