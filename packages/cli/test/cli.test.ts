@@ -571,6 +571,30 @@ describe('@ttylabs/cli', () => {
       }
     });
 
+    it('should install Bun under a home of its own in a job that can run self-hosted', () => {
+      // `oven-sh/setup-bun` has no `dest` and installs into `~/.bun/bin`, which
+      // the three runners on a self-hosted machine share: the pnpm race above,
+      // waiting for the first install or a bump of `bun-version`. It reads `~`
+      // from `HOME`, so the step points that at the job's own `runner.temp`
+      const steps = workflows.flatMap(({ file, workflow }) =>
+        [...workflow.jobs.values()]
+          .filter(({ head }) => head.some((line) => /^\s+runs-on:.*self-hosted/.test(line)))
+          .flatMap(({ name, steps }) =>
+            steps
+              .filter((s) => s.lines.some((line) => line.includes('uses: oven-sh/setup-bun@')))
+              .map((s) => ({ job: `${file} ${name}`, lines: s.lines }))
+          )
+      );
+
+      expect(steps.map(({ job }) => job)).toStrictEqual(['test.yml test']);
+      for (const { job, lines } of steps) {
+        expect(
+          lines.some((line) => /^\s+HOME: \$\{\{ runner\.temp \}\}\s*$/.test(line)),
+          job
+        ).toBe(true);
+      }
+    });
+
     it('should put no expression inside a run block', () => {
       // an expression is pasted into the script text before the shell parses
       // it, so a value holding a quote becomes shell; pass it through `env`
