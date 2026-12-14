@@ -46,6 +46,8 @@ const plan = vi.hoisted(() => ({
   compiles: [] as { embed: string | undefined; embedThere: boolean }[],
   /** What `bunVersion()` answers, or `undefined` to run the executable it was handed. */
   version: undefined as string | undefined,
+  /** Every executable `bunVersion()` was handed, in order: how many times it was run, and on what. */
+  versions: [] as string[],
   /** Runs once `resolve()` has answered with an executable, before the command looks at it. */
   afterResolve: undefined as ((exec: string) => void) | undefined,
   /** Runs when `bunVersion()` is called, before the executable it was handed is run. */
@@ -63,6 +65,7 @@ vi.mock('../src/build/runtimes.ts', async (original) => {
   return {
     ...actual,
     bunVersion: (exec: string) => {
+      plan.versions.push(exec);
       plan.beforeVersion?.(exec);
 
       return plan.version ?? actual.bunVersion(exec);
@@ -252,6 +255,7 @@ describe('sigil package, with a Bun runtime removed while it is in use (SIG-1188
     plan.compiles.length = 0;
     plan.afterResolve = undefined;
     plan.beforeVersion = undefined;
+    plan.versions.length = 0;
     plan.version = VERSION;
     origin();
     app = linkedFixture(join(fixtures, 'buildable'), 'sigil-package-bun-lost-app-');
@@ -352,6 +356,9 @@ describe('sigil package, with a Bun runtime removed while it is in use (SIG-1188
       expect(process.exitCode).toBe(exitCode);
       expect(archives(HOST)).toBe(2);
       expect(plan.compiles).toHaveLength(1);
+      // asked once, and on the refetched entry: without the check before `run` the first ask would
+      // be on the removed path, fail to spawn, and be recovered by the `catch` with the same counts
+      expect(plan.versions).toEqual([exec]);
     }, 60_000);
 
     it('should fetch the bun again when it could not even be started, because it went as it was asked', async () => {

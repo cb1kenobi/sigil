@@ -7482,7 +7482,9 @@ about what a valid app is would be the worse half of the feature.
   different route into it: the script removes its own directory when it is asked and says nothing
   (a version never reported, path gone: the `catch` of `holding()`), the entry is removed after
   `resolve()` has answered and before the first use (the check before `run`, reached by wrapping
-  `resolve()` in the module mock), and the entry is removed just before `bunVersion()` spawns, so the
+  `resolve()` in the module mock; the case records what `bunVersion()` was handed and asserts one call,
+  because the `catch` recovers the same loss with the same download and compile counts, and only a
+  second call tells the two routes apart), and the entry is removed just before `bunVersion()` spawns, so the
   spawn fails with `ENOENT` (`Failed to run bun`). A real `bun` unlinked while it is already running
   keeps its inode and reports its version, so that schedule is no loss at all. A sabotage of each
   fails: `holding([exec], ...)` in place of the embed's lease in `compileAll()` fails all three embed
