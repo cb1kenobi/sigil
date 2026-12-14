@@ -7,6 +7,7 @@ import { resolveHelp } from '../src/help/index.js';
 import { parse } from '../src/parser/parse.js';
 import { Internal, type ParseState, type Schema } from '../src/types.js';
 import { whichSync } from '../src/which.js';
+import { BASH_BOUND, BASH_TEST, bashError, execBashSync, spawnBashSync } from './bash.js';
 import { bunPty } from './bun-pty.js';
 import { execFileSync } from 'node:child_process';
 import {
@@ -1221,7 +1222,9 @@ describe('the completion command', () => {
   });
 });
 
-describe('the scripts as shell programs', () => {
+// `BASH_TEST` rather than the 10 s of the config: a Git Bash that crashed at startup is 15 s, and
+// the case that started it again would fail as a timeout with none of the stderr (SIG-1212)
+describe('the scripts as shell programs', { timeout: BASH_TEST }, () => {
   const bash = whichSync('bash');
   const zsh = whichSync('zsh');
   const dir = mkdtempSync(join(tmpdir(), 'sigil-completion-'));
@@ -1343,29 +1346,30 @@ describe('the scripts as shell programs', () => {
     const file = join(dir, `drive.${++bashSpawns}.bash`);
     writeFileSync(file, program);
 
-    let out: string;
-    try {
-      // stderr is piped rather than inherited: a failure carries it in the
-      // message below, and one that is asserted on should not also print
-      out = execFileSync(bash!, ['-u', file], {
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
-    } catch (error) {
+    // stderr is piped rather than inherited: a failure carries it in the
+    // message below, and one that is asserted on should not also print. A Git
+    // Bash that crashed at startup is started again first (SIG-1212)
+    const args = ['-u', file];
+    const ran = spawnBashSync(bash!, args, {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: BASH_BOUND,
+    });
+
+    if (ran.error !== undefined || ran.status !== 0) {
       // the markers already printed say how far it got, which is the case
       // that failed -- one call for every case would otherwise say only that
       // something did
-      const printed = String((error as { stdout?: unknown }).stdout ?? '');
+      const printed = ran.stdout ?? '';
       const done = printed.split(CASE_END).length - 1;
       const failed = cases[done];
       const where = !printed.includes(SETUP_END)
         ? 'before the first case'
         : `on case ${done}${failed ? ` (${failed.words.join(' ')})` : ''}`;
-      throw new Error(
-        `bash failed ${where}: ${String((error as { stderr?: unknown }).stderr ?? error)}`,
-        { cause: error }
-      );
+      const error = bashError(bash!, args, ran);
+      throw new Error(`bash failed ${where}: ${error.message}`, { cause: error });
     }
+
+    const out = ran.stdout;
 
     // a trailing newline leaves one empty piece after the last end marker
     return out
@@ -1444,7 +1448,7 @@ describe('the scripts as shell programs', () => {
     // does catch is a quote or a pattern that ended a construct early, which
     // is how a description reaches the grammar, and it is what caught an empty
     // `case` pattern from a command with no token left
-    execFileSync(bash!, ['-n', await write('bash')]);
+    execBashSync(bash!, ['-n', await write('bash')], { timeout: BASH_BOUND });
   });
 
   it.skipIf(!zsh)('should parse as zsh', async () => {
@@ -1486,7 +1490,7 @@ describe('the scripts as shell programs', () => {
 
     it.skipIf(!bash)('should parse as bash, and still resolve the alias', async () => {
       const script = await writeUnlisted('bash');
-      execFileSync(bash!, ['-n', script]);
+      execBashSync(bash!, ['-n', script], { timeout: BASH_BOUND });
 
       const [unknown, aliased] = driveBash(script, [
         { words: ['mycli', 'g'] },
@@ -1528,7 +1532,7 @@ describe('the scripts as shell programs', () => {
     it.skipIf(!bash)('should complete go in bash, with no raw control character', async () => {
       const script = await writeUntypeable('bash');
       expect(readFileSync(script, 'utf8').replaceAll(/[\t\n]/gu, '')).not.toMatch(/\p{Cc}/u);
-      execFileSync(bash!, ['-n', script]);
+      execBashSync(bash!, ['-n', script], { timeout: BASH_BOUND });
 
       const [all, prefix, options] = driveBash(script, [
         { words: ['mycli', ''] },
@@ -1919,10 +1923,11 @@ describe('the scripts as shell programs', () => {
     // `declare -F _my;cli` is `declare -F _my` -- which fails -- followed by
     // `cli`, which the broken definition really did define, so the script
     // exits zero and the test passes over the defect it is named for
-    execFileSync(bash!, [
-      '-c',
-      `source ${bashQuote(script)}\ndeclare -F ${bashQuote(named!)} > /dev/null`,
-    ]);
+    execBashSync(
+      bash!,
+      ['-c', `source ${bashQuote(script)}\ndeclare -F ${bashQuote(named!)} > /dev/null`],
+      { timeout: BASH_BOUND }
+    );
   });
 
   it.skipIf(!bash)('should complete what the spec says, driven in a real bash', async () => {
