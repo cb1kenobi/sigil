@@ -981,19 +981,22 @@ async function download(runtime: Runtime, version: string, target?: Target): Pro
     // executable before it is visible, so nothing that finds it can find it
     // short of its mode. The rename keeps the mode
     chmodSync(found, 0o755);
-    lay();
 
     let again = false;
 
-    try {
+    // the record and then the executable, as one step that is run again once if the entry
+    // was removed under it (SIG-1133, SIG-1159): another build found the leftover executable
+    // under this record, took it for a tampered one, or a sweep took the directory, and removed
+    // it, record and all. `found` is still ours, so put the record down again and the
+    // executable after it, once -- whichever of the two met the removal, since the first
+    // `lay()` can lose the directory between its `mkdir` and its rename just as the executable's
+    // rename can. Not when it is `found` that is gone, which is a swept scratch directory and
+    // ends as it did
+    const place = (): void => {
       try {
+        lay();
         renameWithRetrySync(found, binary);
       } catch (error) {
-        // the entry is gone: another build found the leftover executable under
-        // this record, took it for a tampered one, and removed the directory,
-        // record and all (SIG-1133). `found` is still ours, so put the record
-        // down again and the executable after it, once -- and not when it is
-        // `found` that is gone, which is a swept scratch directory and ends as it did
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || !existsSync(found)) {
           throw error;
         }
@@ -1002,6 +1005,10 @@ async function download(runtime: Runtime, version: string, target?: Target): Pro
         lay();
         renameWithRetrySync(found, binary);
       }
+    };
+
+    try {
+      place();
     } catch (error) {
       // Windows refuses to replace an executable another build is running. That
       // build put the same verified bytes there, so what is there is used if it
