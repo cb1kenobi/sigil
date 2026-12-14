@@ -39,7 +39,7 @@ import { word } from '../shell.ts';
 import { runtimeVersion } from './bundled-extensions.ts';
 import { displayPath } from './diagnostic.ts';
 import { RUNTIME, type DiscoveredApp } from './discover.ts';
-import { addCommand, packageManagerOf, pnpFileOf } from './package-manager.ts';
+import { installCommand, pnpFileOf } from './package-manager.ts';
 import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
 import { isRange, satisfies } from '@ttylabs/sigil/extensions/install';
 import { readFileSync } from 'node:fs';
@@ -112,7 +112,7 @@ export function checkRuntime(
 
   // asked only when something is to be refused, which is the one time it is wanted
   const install = (): string =>
-    addCommand(packageManagerOf(app), escapeControls(word(`${RUNTIME}@${own.range}`)));
+    installCommand(app, escapeControls(word(`${RUNTIME}@${own.range}`)));
 
   if (found === undefined) {
     // an app installed by Yarn Plug'n'Play has no `node_modules` for the runtime to be in,
