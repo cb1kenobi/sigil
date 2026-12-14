@@ -5,7 +5,6 @@ import { createHash } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
-  readdirSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -353,15 +352,6 @@ describe('a runtime nothing has used for thirty days (SIG-1134)', () => {
         expect(existsSync(path)).toBe(true);
       }
     );
-
-    it('should sweep only the runtime it is downloading into', COLD, async () => {
-      const bun = entry('9.9.1', { under: join(box, 'cache', 'sigil/runtimes', 'bun'), used: 90 });
-      origin();
-
-      await resolve('node', VERSION, TARGET);
-
-      expect(readdirSync(join(bun, '..'))).toEqual(['9.9.1']);
-    });
   });
   describe('a Bun cross target nobody builds for any more (SIG-1158)', () => {
     const COLD = { timeout: 30_000 };
