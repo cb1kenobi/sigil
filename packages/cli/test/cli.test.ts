@@ -1191,24 +1191,15 @@ describe('@ttylabs/cli', () => {
      * are: adding one is then an edit somebody makes on purpose.
      */
     const reads: Record<string, string[]> = {
-      // `../sigil/test/bun-pty.ts`, `../sigil/test/executable.ts`,
-      // `../sigil/test/markdown-reader.ts`, `../sigil/test/tar.ts` and
-      // `../sigil/scripts/terminal-probe.d.mts` are files outside the package: the build's
-      // `tsc` compiles `test/`, and `hung-up-terminal.test.ts` imports the first (SIG-865),
-      // every test that writes a stub the second (SIG-1046), `shipped-links.test.ts` the third
-      // (SIG-1111), `runtimes-integrity.test.ts` the fourth (SIG-1083) and
-      // `terminal-probe.test.ts` the `.mjs` the fifth is the declaration of
-      '@ttylabs/cli#build': [
-        '../sigil/scripts/terminal-probe.d.mts',
-        '../sigil/test/bun-pty.ts',
-        '../sigil/test/executable.ts',
-        '../sigil/test/markdown-reader.ts',
-        '../sigil/test/tar.ts',
-        'package.json',
-        'sigil.json',
-        'tsconfig.json',
-        'vitest.config.ts',
-      ],
+      // What `tsc` compiles is not in this row: `should hash every file that
+      // @ttylabs/cli's build compiles` asks the compiler (SIG-1146), so the files outside the
+      // package that its tests import -- `../sigil/test/bun-pty.ts` (SIG-865), `executable.ts`
+      // (SIG-1046), `markdown-reader.ts` (SIG-1111), `tar.ts` (SIG-1083) and the declaration
+      // `../sigil/scripts/terminal-probe.d.mts` a `.mjs` import brings in -- are found rather
+      // than named, and a hand-kept entry for one could only be a second list. What the
+      // compiler does not list is what the build reads besides: the manifest, the toolchain's
+      // own config, and the tsconfig itself
+      '@ttylabs/cli#build': ['package.json', 'sigil.json', 'tsconfig.json'],
       // `tsdown` over `tsconfig.build.json`, and nothing else: no generator, no
       // registry, and no test read -- which is `@ttylabs/sigil`'s shape with
       // the generator taken out rather than `@ttylabs/cli`'s
@@ -1415,74 +1406,66 @@ describe('@ttylabs/cli', () => {
     });
 
     /**
-     * Every TypeScript file outside `packages/cli` that a file under its `src/`
-     * or `test/` imports by a relative specifier, as a path relative to the
-     * package and forward-slashed. Found by reading the specifiers rather than
-     * listing them, so the next one cannot be added without the two assertions
-     * below failing. A `.mjs` is not compiled and is not asked about. The limits
-     * are one hop -- what the outside file imports is not followed, and it
-     * imports nothing today -- and a directory named `fixtures`, which is skipped
-     * although `tsconfig.json` compiles some of them; none leaves the package.
+     * The files `tsc` compiles for one tsconfig, as paths relative to the
+     * package it runs in and forward-slashed, read off the compiler with
+     * `--listFilesOnly` rather than by following imports (SIG-1146). It is one
+     * reader for both tasks whose `tsc` runs over a package's tests -- a
+     * `type-check` task and `sigil build`'s own gate, which is `tsc --noEmit -p
+     * tsconfig.json` -- so a specifier the guard did not know how to follow
+     * cannot leave a file unguarded: `outsideImports()` read `.ts` specifiers
+     * and skipped a `.mjs` one, and the `.d.mts` it brings in was guarded only
+     * by a hand-kept list.
+     *
+     * Less what is not source: a dependency's declarations under
+     * `node_modules/`, and another workspace package's own build under `dist/`,
+     * which reaches a package through the `exports` map and is what
+     * `dependsOn: ["^build"]` is for. The test is on the path relative to the
+     * package, so a checkout under a directory called `dist` decides nothing.
      */
-    function outsideImports(): string[] {
-      const found: string[] = [];
-      const walk = (dir: string): void => {
-        for (const entry of readdirSync(dir, { withFileTypes: true })) {
-          const path = join(dir, entry.name);
-          if (entry.isDirectory() && entry.name !== 'fixtures' && entry.name !== 'node_modules') {
-            walk(path);
-          } else if (entry.isFile() && entry.name.endsWith('.ts')) {
-            const text = readFileSync(path, 'utf-8');
-            // `from '…'`, a bare `import '…'` and `import('…')`, by the
-            // spelling the specifier has: `.ts`, `.js` (which the bundler
-            // resolution maps to a `.ts` on disk) or none at all
-            for (const [, spec] of text.matchAll(/(?:\bfrom|\bimport)\s*\(?\s*'(\.\.?\/[^']+)'/g)) {
-              const base = resolve(dirname(path), spec!);
-              const file = [base, base.replace(/\.js$/, '.ts'), `${base}.ts`].find(
-                (candidate) => candidate.endsWith('.ts') && existsSync(candidate)
-              );
-              if (file && relative(root, file).startsWith('..')) {
-                found.push(relative(root, file).replaceAll('\\', '/'));
-              }
-            }
-          }
-        }
-      };
-      walk(resolve(root, 'src'));
-      walk(resolve(root, 'test'));
-      return found;
+    function compiledBy(directory: string, project: string): string[] {
+      const tsc = join(
+        dirname(createRequire(join(root, 'package.json')).resolve('typescript/package.json')),
+        'bin',
+        'tsc'
+      );
+      const listed = spawnSync(process.execPath, [tsc, '--listFilesOnly', '-p', project], {
+        cwd: directory,
+        encoding: 'utf-8',
+        maxBuffer: 64 * 1024 * 1024,
+      });
+      expect(listed.status, `${directory}: ${listed.stderr || listed.stdout}`).toBe(0);
+
+      return listed.stdout
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .map((file) => relative(directory, file).replaceAll('\\', '/'))
+        .filter((file) => {
+          const parts = file.split('/');
+          return !parts.includes('node_modules') && !(parts[0] === '..' && parts.includes('dist'));
+        });
     }
 
-    it("should hash every TypeScript file outside the package that @ttylabs/cli's build compiles", () => {
-      // the build's `tsc` follows an import out of the package, so a file
-      // reached by `../../sigil/test/x.ts` is read by the build and has to be
-      // in its hash like any other (SIG-865)
+    it("should hash every file that @ttylabs/cli's build compiles", () => {
+      // `sigil build` type-checks the app with the app's own `tsc` over its own
+      // `tsconfig.json`, so every file that program holds is read by the build,
+      // and one outside the package is an edit a cache hit would not see
+      // (SIG-865). Asked of the compiler and not of the import specifiers, which
+      // skipped `.mjs` and so never found `terminal-probe.d.mts` (SIG-1146)
       const inputs = hashed('@ttylabs/cli#build');
-      const found = outsideImports();
+      const compiled = compiledBy(root, 'tsconfig.json');
+      const outside = compiled.filter((file) => file.startsWith('../'));
 
-      expect(found, 'no outside import found, so this checks nothing').not.toStrictEqual([]);
-      for (const file of found) {
+      expect(compiled.length, 'the build compiles nothing, so this checks nothing').toBeGreaterThan(
+        0
+      );
+      // the shared helpers are outside the package, and a program that lost
+      // them would pass the loop below for nothing
+      expect(outside.length, 'no file outside the package is compiled').toBeGreaterThan(0);
+      for (const file of compiled) {
         expect(inputs, `@ttylabs/cli#build compiles ${file} and does not hash it`).toContain(file);
       }
-    });
-
-    it("should hash every TypeScript file outside the package that @ttylabs/cli's type-check compiles", () => {
-      // the same files, asked of the other task whose `tsc` reads them
-      // (SIG-1062). `type-check` has its own `inputs` and the build's list is not
-      // its list -- so while only the build named `../sigil/test/executable.ts`,
-      // editing it moved `@ttylabs/cli#build` and left `@ttylabs/cli#type-check`
-      // a cache hit, and a type error the edit caused in a cli test was not
-      // reported
-      const inputs = hashed('@ttylabs/cli#type-check', 'type-check');
-      const found = outsideImports();
-
-      expect(found, 'no outside import found, so this checks nothing').not.toStrictEqual([]);
-      for (const file of found) {
-        expect(inputs, `@ttylabs/cli#type-check compiles ${file} and does not hash it`).toContain(
-          file
-        );
-      }
-    });
+    }, 120_000);
 
     /**
      * The `type-check` tasks that have a script: turbo lists a task for every
@@ -1621,18 +1604,12 @@ describe('@ttylabs/cli', () => {
     it('should hash every file that a type-check task compiles', () => {
       // read off the compiler rather than a list kept by hand (SIG-1064): the
       // files `tsc --listFilesOnly` names for each tsconfig the task's command
-      // runs, less what is not source -- a dependency's declarations under
-      // `node_modules/` and a workspace package's own build under `dist/`, which
-      // reaches an example through the `exports` map and is what `dependsOn:
-      // ["^build"]` is for. `include` is what decides the files, so a directory
-      // an example's tsconfig names and its override does not (`scripts/` in
-      // `examples/editor` and `examples/log-browser`) is a type error that
-      // comes back as a cache hit
-      const tsc = join(
-        dirname(createRequire(join(root, 'package.json')).resolve('typescript/package.json')),
-        'bin',
-        'tsc'
-      );
+      // runs, through `compiledBy()`. `include` is what decides the files, so a
+      // directory an example's tsconfig names and its override does not
+      // (`scripts/` in `examples/editor` and `examples/log-browser`) is a type
+      // error that comes back as a cache hit. This is also what guards the files
+      // outside `packages/cli` that its tests import (SIG-1062), which a reader
+      // of the import specifiers did for `.ts` only (SIG-1146)
       const tasks = typeChecked();
       expect(tasks.length, 'no type-check task to check').toBeGreaterThan(10);
 
@@ -1642,28 +1619,7 @@ describe('@ttylabs/cli', () => {
         expect(problem, `${taskId}: ${command}`).toBeUndefined();
 
         for (const project of configs) {
-          const listed = spawnSync(process.execPath, [tsc, '--listFilesOnly', '-p', project], {
-            cwd: directory,
-            encoding: 'utf-8',
-            maxBuffer: 64 * 1024 * 1024,
-          });
-          expect(listed.status, `${taskId}: ${listed.stderr || listed.stdout}`).toBe(0);
-
-          const compiled = listed.stdout
-            .split('\n')
-            .map((line) => line.trim())
-            .filter(Boolean)
-            .map((file) => relative(directory, file).replaceAll('\\', '/'))
-            // relative to the package, so a checkout under a directory called
-            // `dist` decides nothing: a dependency's declarations are under
-            // `node_modules/`, and another workspace package's build is a `dist/`
-            // reached by climbing out of this one
-            .filter((file) => {
-              const parts = file.split('/');
-              return (
-                !parts.includes('node_modules') && !(parts[0] === '..' && parts.includes('dist'))
-              );
-            });
+          const compiled = compiledBy(directory, project);
 
           // a program with no source file of the package's own would pass the
           // loop below for nothing

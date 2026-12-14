@@ -1,4 +1,4 @@
-import { type Command, Internal, InternalCommand } from '../../types.js';
+import { type AnyCommand, Internal, InternalCommand } from '../../types.js';
 import { diagnostic } from '../../util/diagnostic.js';
 import { escapeControls } from '../../util/escape-controls.js';
 import { assertOwnCopy } from '../../util/foreign-internal.js';
@@ -32,8 +32,8 @@ export class CommandRegistry extends Map<string, InternalCommand> {
    * @param cmd - The command, or its declaration.
    */
   add(cmd: InternalCommand): void;
-  add(cmd: Command): Promise<void>;
-  add(cmd: Command | InternalCommand): Promise<void> | void {
+  add(cmd: AnyCommand): Promise<void>;
+  add(cmd: AnyCommand | InternalCommand): Promise<void> | void {
     // before anything is read off it: `null` has no `name`, and another copy's command
     // has no state under *this* copy's `Internal`, so reading it is a `TypeError` about
     // `undefined` that says nothing of why
