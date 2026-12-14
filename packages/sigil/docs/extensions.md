@@ -324,6 +324,11 @@ $ my-cli runtime -p 6+7
 13
 ```
 
+A spawned extension runs with the app's own stdin, stdout and stderr (`stdio: 'inherit'`),
+so it has the terminal while it runs, and its exit code becomes the app's. A stdin that is
+a pipe is shared the same way, which matters to a REPL reading that pipe: see
+[A REPL over the app's own commands](../README.md#a-repl-over-the-apps-own-commands).
+
 ## The name, and where the description comes from
 
 **The key is the name, always.** That is the opposite of `commands`, where a key over

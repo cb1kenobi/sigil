@@ -19,7 +19,7 @@ import {
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 const mcp = join(dirname(fileURLToPath(import.meta.url)), '..');
 const app = join(mcp, 'test', 'fixtures', 'app');
@@ -456,7 +456,19 @@ describe('along a call (SIG-722)', () => {
   });
 });
 
-describe('two copies of the runtime (SIG-1116)', () => {
+/**
+ * What the copy of the runtime below, and the cases that run an app from it, are given on Windows
+ * (SIG-1167).
+ *
+ * The first of those cases made the copy itself and ran past 10 s once in 79 Windows jobs, on node
+ * 26. Where nothing has stalled the copy is 0.4 to 0.9 s (three jobs, 2026-12-14) and the case after
+ * it under a second, so a 10 s timeout is ten times what is needed and still was not enough. How
+ * long that one run took is not known -- vitest stopped it at 10 s -- so 10 s is the slowest
+ * measured, and three times it is 30 s.
+ */
+const TWO_COPIES_TIMEOUT = 30_000;
+
+describe('two copies of the runtime (SIG-1116)', { timeout: TWO_COPIES_TIMEOUT }, () => {
   /**
    * The fixture app, installed the way a second copy of the runtime reaches it: the app
    * resolves the repository's `@ttylabs/sigil`, and its `@ttylabs/mcp` is a copy with
@@ -494,6 +506,12 @@ describe('two copies of the runtime (SIG-1116)', () => {
     built = root;
     return root;
   }
+
+  // made here and not by the first case that wants it, so that a slow copy is the hook's to
+  // report and has a budget of its own
+  beforeAll(() => {
+    twoCopies();
+  }, TWO_COPIES_TIMEOUT);
 
   it('should refuse a prompt that reads the parse with the code, and not with a property of an undefined', async () => {
     // `deploy` calls `select({ option, state })`, and the state was built by mcp's copy

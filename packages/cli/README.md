@@ -141,6 +141,17 @@ downloads one itself. The first build needs the network once per target and per 
 version, and a cached runtime is re-checked on every use. A cache
 entry from before this check has no record and is fetched once more.
 
+**The runtime cache.** Fetched runtimes live in `sigil/runtimes/` under your XDG cache
+directory (`~/.cache` on Linux, `~/Library/Caches` on macOS, `%LOCALAPPDATA%` on Windows):
+`node/<version>`, `bun/<version>` and `bun-targets/<triple>/<version>`, 60 to 150
+megabytes each. Each build that uses one notes it, and a runtime no build has used for
+**30 days** is removed the next time `sigil package` downloads a runtime, whichever one: a download looks at `node/`, `bun/` and every
+`bun-targets/<triple>`. So an app that moves from one Bun release to the next, from Node to Bun
+or back, or stops building for a target, does not keep the older ones for good. It is
+removed one entry at a time and never stops a build; the cost is a re-download if you ask for
+that version again. Deleting the `sigil/runtimes` directory by hand is always safe, and costs
+the same.
+
 **Pinning a version.** `--runtime` takes a version too:
 
 ```sh

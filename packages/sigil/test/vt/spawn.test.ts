@@ -2,6 +2,7 @@ import { createEmulator, type Emulator } from '../../src/vt/emulator.js';
 import { type EmulatorChild, spawnInEmulator } from '../../src/vt/spawn.js';
 import { whichSync } from '../../src/which.js';
 import { bunPty } from '../bun-pty.js';
+import { floodParent, seenExit } from './flood.js';
 import { stallScenario } from './stall-host.js';
 import { execFile, spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -49,6 +50,52 @@ afterEach(async () => {
     closes.delete(child);
   }
 });
+
+/** How long `bun-quiet-host.ts` is given: it takes about 2.6 s, and a host that never finishes is a hang. */
+const QUIET_HOST_MS = 20_000;
+
+/**
+ * Runs `bun-quiet-host.ts` and hands back what it printed. A host that does not finish in
+ * `QUIET_HOST_MS` is killed with the group of the child it started, and the failure says how far
+ * it got, which is what it was waiting for (SIG-1202): a bare timeout said nothing about
+ * whether the child's exit or `exited` never came.
+ */
+async function runQuietHost(): Promise<string> {
+  try {
+    const { stdout } = await execFileAsync(bun.bun!, [bunQuietHost, process.execPath], {
+      killSignal: 'SIGKILL',
+      timeout: QUIET_HOST_MS,
+    });
+    return stdout;
+  } catch (error) {
+    const { stderr = '', killed } = error as { stderr?: string; killed?: boolean };
+    const trace = stderr.split('\n').filter(Boolean);
+    const pid = Number(/^child (\d+)$/m.exec(stderr)?.[1]);
+    // only a host that was killed left its child behind; one that failed by itself took it down, and
+    // a pid read from output is not one to signal for a group that is already gone
+    if (killed && pid > 0 && process.platform !== 'win32') {
+      try {
+        // the host was killed with nothing to take its child down, and the grandchild writes for ever
+        process.kill(-pid, 'SIGKILL');
+      } catch {
+        // nobody is left in it
+      }
+    }
+    if (!killed) {
+      throw error;
+    }
+    const waitingFor = trace.includes('exited')
+      ? "the host's `close` and its last write, which follow `exited`"
+      : trace.includes('exit')
+        ? '`exited` to resolve, which is the cap (2 s, and 500 ms more where the loop is starved)'
+        : trace.some((line) => line.startsWith('child '))
+          ? "the child's `exit` event, which the grandchild's flood is held back for"
+          : 'the child to be started';
+    throw new Error(
+      `the Bun host was killed after ${QUIET_HOST_MS} ms still waiting for ${waitingFor}; it reached [${trace.join(', ')}]`
+    );
+  }
+}
 
 /** Runs a script to the end and hands back the screen it left. */
 async function run(
@@ -397,9 +444,7 @@ describe('spawnInEmulator', () => {
     // child's `close` follows and its hooks on the process are let go -- a paused pipe ended
     // the wait and never did that
     it('should report the exit at the cap under a Bun host although the pipes never go quiet', async () => {
-      const { stdout } = await execFileAsync(bun.bun!, [bunQuietHost, process.execPath], {
-        timeout: 30_000,
-      });
+      const stdout = await runQuietHost();
       const result = JSON.parse(stdout) as Record<string, unknown>;
 
       expect(result.runtime).toBe('bun');
@@ -427,17 +472,14 @@ describe('spawnInEmulator', () => {
         },
         on: () => () => {},
       } as unknown as Emulator;
-      // the grandchild says on stderr, a pipe to its parent alone, that it has written, and the
-      // parent exits on that: without it the exit races the grandchild's start, and a runner
-      // slow enough to start it after the 250 ms a quiet pipe is given ends the wait at 250 ms
-      // with nothing read (SIG-1144)
-      const chatter = `const b = 'x'.repeat(4096); const go = () => { while (process.stdout.write(b)); }; process.stdout.on('drain', go); process.stdout.write(b); process.stderr.write('r'); go();`;
-      const parent = `const c = require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(chatter)}], { stdio: ['inherit', 'inherit', 'pipe'] }); c.stderr.once('data', () => process.exit(0));`;
-      const child = spawnInEmulator(vt, process.execPath, ['-e', parent]);
+      // the grandchild is up before its parent leaves and floods only once this host has the exit
+      // (SIG-1144, SIG-1202): `flood.ts`
+      const child = spawnInEmulator(vt, process.execPath, ['-e', floodParent(process.execPath)]);
       track(child);
       let exitedAt = 0;
       child.process.once('exit', () => {
         exitedAt = performance.now();
+        seenExit(child.process);
       });
       await child.exited;
       const waited = performance.now() - exitedAt;

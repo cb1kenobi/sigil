@@ -8,6 +8,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -47,6 +48,12 @@ const waited: number[] = [];
 let beforeRename: ((to: string) => void) | undefined;
 
 /**
+ * Runs after every `readFileSync` has read its file and before it returns, which is where a build
+ * that is hashing an executable has read the bytes it will judge and not yet answered (SIG-1148).
+ */
+let afterRead: ((path: string) => void) | undefined;
+
+/**
  * Whether a removal of this path fails, as Windows' `EBUSY` does for a directory a scanner holds
  * (SIG-1125). Nothing else makes `rmSync` fail the same way on every platform.
  */
@@ -57,6 +64,13 @@ vi.mock('node:fs', async (original) => {
 
   return {
     ...actual,
+    readFileSync: (...args: Parameters<typeof actual.readFileSync>) => {
+      const read = (actual.readFileSync as (...every: unknown[]) => unknown)(...args);
+
+      afterRead?.(String(args[0]));
+
+      return read;
+    },
     renameSync: (from: string, to: string) => {
       renames.push({
         record: actual.existsSync(join(dirname(String(to)), 'sigil-verified.json')),
@@ -175,6 +189,7 @@ describe('verifying a runtime against its own origin', () => {
     rmSync(join(box, 'cache'), { force: true, recursive: true });
     renames.length = 0;
     beforeRename = undefined;
+    afterRead = undefined;
     waited.length = 0;
 
     // nothing in this file may sleep: on Windows the `refuse()` cases below are
@@ -685,7 +700,7 @@ describe('verifying a runtime against its own origin', () => {
         const bytes = archive('node', 'REAL');
         origin({ bytes, digest: sha256(bytes) });
         unremovable.removing = entry;
-        const said: [string | undefined, boolean | undefined][] = [];
+        const said: [string | undefined, boolean | 'replaced' | undefined][] = [];
 
         const used = await resolve('node', VERSION, TARGET, (_, why, left) =>
           said.push([why, left])
@@ -745,7 +760,7 @@ describe('verifying a runtime against its own origin', () => {
         };
 
         for (const attempt of [1, 2]) {
-          const said: (boolean | undefined)[] = [];
+          const said: (boolean | 'replaced' | undefined)[] = [];
           const downloads = calls.length;
           const before = refused;
 
@@ -789,7 +804,7 @@ describe('verifying a runtime against its own origin', () => {
 
           writeFileSync(first, 'TAMPERED');
           unremovable.removing = (path) => path === dirname(first);
-          const said: (boolean | undefined)[] = [];
+          const said: (boolean | 'replaced' | undefined)[] = [];
 
           const used = await bunTargetRuntime(VERSION, target, (_, __, left) => said.push(left));
 
@@ -985,7 +1000,7 @@ describe('verifying a runtime against its own origin', () => {
       unremovable.removing = entry;
 
       const second: Promise<string>[] = [];
-      const secondSaid: [string | undefined, boolean | undefined][] = [];
+      const secondSaid: [string | undefined, boolean | 'replaced' | undefined][] = [];
       let started = 0;
 
       beforeRename = (to) => {
@@ -1001,7 +1016,7 @@ describe('verifying a runtime against its own origin', () => {
         );
       };
 
-      const firstSaid: (boolean | undefined)[] = [];
+      const firstSaid: (boolean | 'replaced' | undefined)[] = [];
       const first = await resolve('node', VERSION, TARGET, (_, __, left) => firstSaid.push(left));
 
       // the leftover was seen as left by the first, and removed by the second -- and the
@@ -1078,6 +1093,164 @@ describe('verifying a runtime against its own origin', () => {
       // its own error, as the documented outcome is, and not a claim about another build
       expect((failure as Error).message).toMatch(/ENOENT/);
       expect((failure as Error).message).not.toMatch(/another build/);
+    });
+  });
+
+  // SIG-1148. The check reads the record, hashes the executable and then removes the entry when they
+  // disagree, and the hash takes tens of milliseconds. Another build that finishes its download
+  // into the entry in that time has replaced what was judged, so removing the entry removes the
+  // other build's verified runtime. Both builds are in this process: a hook that runs after the
+  // executable has been read is the moment the other one lands.
+  describe('an entry another build replaced while it was being hashed (SIG-1148)', () => {
+    /** A cached runtime that fails its check: the executable is not what its record says. */
+    async function failing(): Promise<string> {
+      const bytes = archive('node', 'REAL');
+      origin({ bytes, digest: sha256(bytes) });
+      const path = await resolve('node', VERSION, TARGET);
+      writeFileSync(path, 'TAMPERED');
+
+      return path;
+    }
+
+    /**
+     * What another build's download does to the entry: a record and an executable each written
+     * beside it and renamed in. The record is the **same text** the entry holds, as it is when two
+     * builds fetch one version, so only the file's own identity says it was replaced.
+     */
+    function land(path: string): void {
+      const record = join(dirname(path), 'sigil-verified.json');
+      const text = readFileSync(record, 'utf-8');
+
+      writeFileSync(join(dirname(path), 'record.other'), text);
+      renameSync(join(dirname(path), 'record.other'), record);
+      writeFileSync(join(dirname(path), 'exe.other'), 'REAL');
+      renameSync(join(dirname(path), 'exe.other'), path);
+    }
+
+    // what the entry is then asked, and what it costs, is `runtimes-reuse.test.ts` (SIG-1157)
+    it('should leave an entry that was replaced during the hash, and use it when it is verified', async () => {
+      const path = await failing();
+      const bytes = archive('node', 'REAL');
+      origin({ bytes, digest: sha256(bytes) });
+
+      const removed: string[] = [];
+      unremovable.removing = (target) => {
+        removed.push(target);
+
+        return false;
+      };
+
+      let landed = false;
+
+      afterRead = (read) => {
+        if (read === path && !landed) {
+          landed = true;
+          land(path);
+        }
+      };
+
+      const said: [string | undefined, boolean | 'replaced' | undefined][] = [];
+      const used = await resolve('node', VERSION, TARGET, (_, why, left) => said.push([why, left]));
+
+      expect(landed).toBe(true);
+      // not removed: the entry that was judged is not the one that was there to remove
+      expect(removed).not.toContain(cached('node'));
+      // and not fetched: what replaced it answers to its record (SIG-1157)
+      expect(said).toEqual([]);
+      expect(readFileSync(used, 'utf-8')).toBe('REAL');
+      expect(existsSync(join(cached('node'), 'sigil-verified.json'))).toBe(true);
+    });
+
+    it('should not remove an entry on the first judgment when its executable alone was replaced by one of the same size and time', async () => {
+      const path = await failing();
+      const bytes = archive('node', 'REAL');
+      origin({ bytes, digest: sha256(bytes) });
+
+      const removed: string[] = [];
+      unremovable.removing = (target) => {
+        removed.push(target);
+
+        return false;
+      };
+
+      afterRead = (read) => {
+        if (read === path) {
+          afterRead = undefined;
+
+          // `tar` restores an executable's modification time and one archive has one size, so
+          // two builds' executables differ in neither: what is left is the file's own identity
+          const { mtime } = statSync(path);
+          writeFileSync(join(dirname(path), 'exe.other'), 'VERIFIED');
+          utimesSync(join(dirname(path), 'exe.other'), mtime, mtime);
+          renameSync(join(dirname(path), 'exe.other'), path);
+        }
+      };
+
+      expect(statSync(path).size).toBe('VERIFIED'.length);
+
+      const said: [string | undefined, boolean | 'replaced' | undefined][] = [];
+      await resolve('node', VERSION, TARGET, (_, why, left) => said.push([why, left]));
+
+      // once, and by the second look (SIG-1157) at what replaced the entry, which does not answer
+      // to its record either: the first check removed nothing, which is what this is about
+      expect(removed.filter((one) => one === cached('node'))).toHaveLength(1);
+      expect(said).toEqual([
+        ['was changed by another build while it was being checked', 'replaced'],
+      ]);
+    });
+
+    it('should leave an entry that was removed during the hash, and fetch it', async () => {
+      const path = await failing();
+      const bytes = archive('node', 'REAL');
+      origin({ bytes, digest: sha256(bytes) });
+
+      afterRead = (read) => {
+        if (read === path) {
+          afterRead = undefined;
+          rmSync(cached('node'), { force: true, recursive: true });
+        }
+      };
+
+      const said: [string | undefined, boolean | 'replaced' | undefined][] = [];
+      const used = await resolve('node', VERSION, TARGET, (_, why, left) => said.push([why, left]));
+
+      expect(said).toEqual([
+        ['was changed by another build while it was being checked', 'replaced'],
+      ]);
+      expect(readFileSync(used, 'utf-8')).toBe('REAL');
+    });
+
+    it('should still remove an entry nothing touched during the hash', async () => {
+      const path = await failing();
+      const bytes = archive('node', 'REAL');
+      origin({ bytes, digest: sha256(bytes) });
+
+      const said: [string | undefined, boolean | 'replaced' | undefined][] = [];
+
+      afterRead = (read) => {
+        if (read === path) {
+          // the use marker is not another build's work on the record or the executable
+          writeFileSync(join(cached('node'), '.sigil-used'), '');
+        }
+      };
+
+      await resolve('node', VERSION, TARGET, (_, why, left) => said.push([why, left]));
+
+      expect(said).toEqual([['no longer matches its verification record', false]]);
+    });
+
+    it('should say it was not used, and not that it was removed, in the note', () => {
+      expect(
+        fetchNote(
+          'node',
+          '9.9.9',
+          'was changed by another build while it was being checked',
+          undefined,
+          'replaced'
+        )
+      ).toBe(
+        'The cached node 9.9.9 was changed by another build while it was being checked, so it was not used. Fetching it again...'
+      );
     });
   });
 

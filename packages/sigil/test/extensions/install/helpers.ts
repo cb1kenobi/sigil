@@ -121,8 +121,9 @@ export function repositoryIn(
   const at = join(box, name);
 
   mkdirSync(at, { recursive: true });
-  git(at, 'init', '--quiet');
-  git(at, 'symbolic-ref', 'HEAD', 'refs/heads/main');
+  // one spawn rather than two (SIG-1205): `--initial-branch` names the branch whatever
+  // `init.defaultBranch` says, which is what a `symbolic-ref` after a bare `init` was for
+  git(at, 'init', '--quiet', '--initial-branch=main');
 
   return { address: `git+${pathToFileURL(at).href}`, at, first: commit(at, files, 'first') };
 }
