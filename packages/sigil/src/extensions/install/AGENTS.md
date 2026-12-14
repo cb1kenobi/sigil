@@ -1567,8 +1567,13 @@ scripts it will not run are something a caller has to be told; they arrive as
   could reach any helper, and `import type` does not. Which helpers run `git` is a list in the test,
   checked against `helpers.ts` -- an exported function there that calls `git()`, `commit()`,
   `repositoryIn()` or `execFileSync()` and is not on the list fails, so a new helper cannot be a
-  way round. The checks read the source with `\s` and `\r?\n`, and their own cases run the readers on
-  CRLF text, because a Windows checkout may turn the files into it.
+  way round, bar one: a private function that spawns `git`, called by an exported one, is read as part
+  of the export above it. Only `*.test.ts` files are read, so a second module here that wraps a helper
+  is outside it too, and there is none. Comments are taken out before either check, so a docblock that
+  quotes `timeout: GIT_TEST_TIMEOUT` is not the budget and a comment in an import clause hides no name;
+  what is left is the words and nothing more, so the property on a spawn, or in a string, would pass.
+  The checks read the source with `\s` and `\r?\n`, and their own cases run the readers on CRLF text,
+  because a Windows checkout may turn the files into it.
 
   Every `*.test.ts` in the directory, 26 of them, and whether the guard treats it as a git user:
   `git.test.ts`, `repository-in.test.ts`, `scratch-removal.test.ts` and `upgrade-options.test.ts` are,
@@ -1581,7 +1586,8 @@ scripts it will not run are something a caller has to be told; they arrive as
   whose file is gone, or no longer imports a git helper, fails, so the list cannot outlive its
   reason. Sabotaged: removing the budget from `repository-in.test.ts`, a new test file that imports
   `repositoryIn()` with none, one that has the words only in a comment, a namespace import, and a
-  new exported helper that calls `git()` each fail it, and breaking the import reader to find
+  new exported helper that calls `git()` (a function, an `async` one, an arrow `const`, or a `spawnSync`)
+  each fail it, and breaking the import reader to find
   nothing fails two.
 
 #### The installer does not add `@ttylabs/sigil` for an extension that uses an opt-in package (SIG-1116)

@@ -45,7 +45,7 @@ describe('the budget of a test that runs git', () => {
  * stalled Windows runner took three seconds a spawn (SIG-1167), so it needs `GIT_TEST_TIMEOUT`
  * where vitest gives a test 10 s.
  */
-const GIT_HELPERS = ['commit', 'git', 'repositoryIn'];
+const GIT_HELPERS = ['commit', 'git', 'repositoryIn']; // sorted: it is compared with a sorted list
 
 /**
  * A test file that imports one of those and is not given the budget, each with why (SIG-1218).
@@ -56,13 +56,22 @@ const GIT_HELPERS = ['commit', 'git', 'repositoryIn'];
 const NOT_GIVEN_THE_BUDGET: Record<string, string> = {};
 
 /**
+ * The source with its comments taken out: a block comment, and a `//` that starts a line or follows
+ * a space (so the `//` of a URL in a string is left alone). A comment in an import clause would
+ * otherwise hide the name after it, and a trailing one would be read as the budget.
+ */
+function withoutComments(source: string): string {
+  return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '$1');
+}
+
+/**
  * The git helpers a test file's value import from `./helpers.js` names, or `'*'` for a namespace
  * import, which could reach any of them. An `import type` names no value and spawns nothing.
  */
 function gitHelpersImported(source: string): string[] {
   const names: string[] = [];
 
-  for (const [, clause] of source.matchAll(
+  for (const [, clause] of withoutComments(source).matchAll(
     /^import\s+(?!type\b)([^;]*?)\s*from\s*'\.\/helpers\.js'/gms
   )) {
     if (clause!.includes('*')) {
@@ -84,18 +93,15 @@ function gitHelpersImported(source: string): string[] {
 
 /**
  * Whether the file gives something `GIT_TEST_TIMEOUT` as its `timeout`: `{ timeout: GIT_TEST_TIMEOUT }`
- * on a describe or a case, on one line or several. Lines of a comment are left out, because a
- * docblock that says "give it `timeout: GIT_TEST_TIMEOUT`" is the one place a file that has not
- * done it would still write the words. `\s` takes the line ending whichever it is, so a CRLF
- * checkout on Windows reads the same as an LF one.
+ * on a describe or a case, on one line or several. Comments are left out, because a docblock that
+ * says "give it `timeout: GIT_TEST_TIMEOUT`" is the one place a file that has not done it would
+ * still write the words. It is the words and nothing more: the same property on a spawn, or in a
+ * string, is taken for the budget, and a budget given positionally (`it('x', fn, GIT_TEST_TIMEOUT)`)
+ * is not seen -- which fails loudly, and the fix is the object. `\s` takes the line ending
+ * whichever it is, so a CRLF checkout on Windows reads the same as an LF one.
  */
 function givesTheBudget(source: string): boolean {
-  const code = source
-    .split(/\r?\n/)
-    .filter((line) => !/^\s*(\/\/|\/\*|\*)/.test(line))
-    .join('\n');
-
-  return /\btimeout:\s*GIT_TEST_TIMEOUT\b/.test(code);
+  return /\btimeout:\s*GIT_TEST_TIMEOUT\b/.test(withoutComments(source));
 }
 
 /**
@@ -113,7 +119,9 @@ function givesTheBudget(source: string): boolean {
  * SIG-1215's builder declined to write. That one is for a review to catch. It reads `import`
  * statements only, so a `git` spawned by a test's own `execFileSync`, or a helper reached through a
  * dynamic `import()`, is outside it, and so is a file that gives the budget through a constant of
- * its own (the guard above refuses that for the number).
+ * its own (the guard above refuses that for the number). So is a second module in this directory
+ * that wraps a helper and is imported instead of `helpers.ts`; there is none, and only `*.test.ts`
+ * files are read.
  */
 describe('a test file that runs git through helpers.ts', () => {
   const here = import.meta.dirname;
@@ -135,11 +143,18 @@ describe('a test file that runs git through helpers.ts', () => {
     const spawning = helpers
       .split(/^export /m)
       .slice(1)
-      .filter((block) => /\b(?:execFileSync|git|commit|repositoryIn)\(/.test(block))
-      .map((block) => /^function (\w+)/.exec(block)?.[1])
-      .filter((name): name is string => name !== undefined);
+      .filter((block) => /\b(?:execFileSync|spawnSync|git|commit|repositoryIn)\(/.test(block))
+      // a block whose name cannot be read is named by its first line, which fails the comparison
+      .map(
+        (block) =>
+          /^(?:async )?function (\w+)|^const (\w+)/.exec(block)?.slice(1).find(Boolean) ??
+          block.split('\n')[0]!
+      )
+      .sort();
 
-    expect(spawning.sort(), 'add a helper that runs git to GIT_HELPERS above').toEqual(GIT_HELPERS);
+    expect(spawning, 'add a helper that runs git to GIT_HELPERS above, in order').toEqual(
+      GIT_HELPERS
+    );
   });
 
   it('should be given GIT_TEST_TIMEOUT, unless it is named in NOT_GIVEN_THE_BUDGET', () => {
@@ -169,6 +184,13 @@ describe('a test file that runs git through helpers.ts', () => {
       expect(gitHelpersImported("import * as helpers from './helpers.js';")).toEqual(['*']);
       expect(gitHelpersImported("import { built, sri } from './helpers.js';")).toEqual([]);
       expect(gitHelpersImported("import type { git } from './helpers.js';")).toEqual([]);
+      // a comment in the clause hides nothing after it, and an import in a comment is none
+      expect(
+        gitHelpersImported(
+          "import {\n  // the runner\n  git,\n  /* x */ sri,\n} from './helpers.js';"
+        )
+      ).toEqual(['git']);
+      expect(gitHelpersImported("/*\nimport { git } from './helpers.js';\n*/")).toEqual([]);
     });
 
     it('should find the budget whatever the line ending or the layout', () => {
@@ -191,6 +213,8 @@ describe('a test file that runs git through helpers.ts', () => {
     });
 
     it('should not take a comment for the budget', () => {
+      expect(givesTheBudget("it('x', () => {}); // { timeout: GIT_TEST_TIMEOUT }")).toBe(false);
+      expect(givesTheBudget('/*\n  { timeout: GIT_TEST_TIMEOUT }\n*/')).toBe(false);
       expect(givesTheBudget("// give it { timeout: GIT_TEST_TIMEOUT }\nit('x', () => {});")).toBe(
         false
       );
