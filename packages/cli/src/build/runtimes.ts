@@ -1439,14 +1439,18 @@ function distrust(
  *
  * What the caller is told when it does download is the **first** answer, which is the true one:
  * the entry it judged was changed by another build. The second check is only a reason it did not
- * download, and it has nothing to say when it did.
+ * download, and it has nothing to say when it did -- **except one thing (SIG-1187)**: when the
+ * second look's own removal was refused (`left: true`, SIG-1129), its answer is returned instead,
+ * so the note says the entry "could not be removed, so it was not used" with the second look's
+ * `why`. A second look that removed the entry, or found it replaced again, says nothing more
+ * than the first answer did. Nothing unverified is used either way: every use checks again.
  *
  * @param runtime - Which runtime.
  * @param version - The version.
  * @param path - The cached executable.
  * @param target - The platform it is for, when it is a cross target's.
  * @returns `undefined` when it may be used, whether at once or on the second look; otherwise
- *   what `distrust()` first said.
+ *   what `distrust()` first said, or what the second look said when it could not remove the entry.
  */
 function distrustOnce(
   runtime: Runtime,
@@ -1460,7 +1464,16 @@ function distrustOnce(
     return first;
   }
 
-  return distrust(runtime, version, path, target) === undefined ? undefined : first;
+  const second = distrust(runtime, version, path, target);
+
+  if (second === undefined) {
+    return undefined;
+  }
+
+  // a refused removal is the one thing the second look knows that the first answer cannot say: the
+  // entry it judged is on disk, unused, and the note must not claim a state the build did not
+  // reach (SIG-1187). Its own answer is the one told, with its own `why`
+  return second.left === true ? second : first;
 }
 
 /**

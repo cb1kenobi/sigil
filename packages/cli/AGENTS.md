@@ -7650,7 +7650,7 @@ about what a valid app is would be the worse half of the feature.
   again" line. **Once and never a loop**: a second `'replaced'` is another build at work again, and
   the build downloads as it did before. An entry that fails its record the second time is removed by that second look and
   fetched, with the **first** answer as what the note says -- `'replaced'`, "was changed by another
-  build while it was being checked", which is true -- because the second look is only the reason a
+  build while it was being checked", which is true -- except when that removal is refused (SIG-1187, below) -- because the second look is only the reason a
   download did not start, and has nothing to say when one did. The one place it is not applied is the
   rename `catch` in `download()` (Windows, a rename over a running executable), which asks `distrust()`
   directly and fails with the rename's own error on a `'replaced'`: it is inside what SIG-1159 is
@@ -7666,6 +7666,22 @@ about what a valid app is would be the worse half of the feature.
   `archives - before` is **1** where it was 2, and `runtimes-two-process.test.ts` says so. Disabling
   the second look fails six tests: three of `runtimes-reuse.test.ts`, form 1, and the two
   `runtimes-integrity.test.ts` ones that asserted the download.
+
+  **A second look whose removal is refused says so (SIG-1187).** The paragraph above says the note
+  after a second look is always the first answer, `'replaced'`. That holds except for one case: the
+  second look is a `distrust()` and removes an entry that fails its record, and when that removal
+  is refused (`left: true`, SIG-1129 -- Windows' `EBUSY` over a directory a scanner holds) the entry
+  is on disk, unused, and "was changed by another build ... so it was not used" would leave the
+  refusal unmentioned. So `distrustOnce()` returns the **second** look's answer when its `left` is
+  `true`, and the note is SIG-1129's: "could not be removed, so it was not used", with the second
+  look's `why`. A second look that removed the entry, or found it replaced again, still says the
+  first answer, which is the true one. `left` is `existsSync(entry)` after the removal, as it always was, so
+  if another build recreates the entry between the two the note can say "could not be removed" of
+  an entry that was removed; that is the wording of a note and nothing else, a window recorded
+  rather than closed. Nothing unverified was ever used on the strength of either
+  note, because every use checks again and the download lays the verified record and executable
+  over what was left. Pinned in `runtimes-second-look.test.ts`; returning the first answer
+  instead fails its one test of the refusal.
 
   **A rename over a running executable** is refused on Windows. The other build put
   the same verified bytes there, so `download()` uses what is there if
