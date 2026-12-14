@@ -202,7 +202,8 @@ jobs:
       # which writes every test's duration to that file (SIG-1217). The console
       # prints a case's time only when it is 300 ms or more, so without the file
       # the times of a fast case are not anywhere. It is uploaded below whatever the
-      # run came to, because a job that failed or stalled is the one worth reading.
+      # run came to, because a job that failed is the one worth reading (a run killed
+      # before vitest ended writes nothing, and that is all a reporter can do).
       # `scripts/test-durations.mjs` reads these artifacts back.
       - name: Run tests
         run: pnpm coverage
@@ -216,6 +217,8 @@ jobs:
       # not turn a job red that was not.
       - name: Keep test durations
         if: ${{ !cancelled() }}
+        # an artifact service that is down must not turn a green job red
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-durations-node${{ matrix.node }}-${{ runner.os }}-a${{ github.run_attempt }}

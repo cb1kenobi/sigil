@@ -3,7 +3,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 
 /**
@@ -42,6 +42,7 @@ interface Artifact {
   platform: string;
   vitest: string;
   reason: string;
+  cost: number;
   modules: {
     project: string;
     file: string;
@@ -56,14 +57,19 @@ interface Ran {
   stderr: string;
 }
 
-/** The environment a nested vitest gets: the worker's own, less what says it is one of vitest's. */
+/**
+ * The environment a nested vitest gets: the worker's own, less what says it is one
+ * of vitest's and what decides its colors. `CI` and, on Windows, the platform turn
+ * color on, and with it every duration is split from its unit by an escape code, so
+ * the console comparison cannot normalize it; no color is what the run is given.
+ */
 function clean(): Record<string, string> {
   return Object.fromEntries(
     Object.entries(process.env).filter(
       (entry): entry is [string, string] =>
         entry[1] !== undefined &&
         !entry[0].toUpperCase().startsWith('VITEST') &&
-        entry[0] !== 'SIGIL_TEST_DURATIONS'
+        !['SIGIL_TEST_DURATIONS', 'FORCE_COLOR', 'NO_COLOR', 'CI'].includes(entry[0])
     )
   );
 }
@@ -79,6 +85,7 @@ function run(named: boolean): Promise<Ran> {
       {
         env: {
           ...clean(),
+          NO_COLOR: '1',
           SIGIL_TEST_DURATIONS_CACHE: join(dir, 'cache'),
           ...(named ? { SIGIL_TEST_DURATIONS: file } : {}),
         },
@@ -116,8 +123,10 @@ describe('the reporter that keeps every test duration', () => {
     expect(artifact.node).toBe(process.versions.node);
     expect(artifact.vitest).toMatch(/^\d+\.\d+\.\d+/);
     expect(artifact.reason).toBe('failed');
+    expect(artifact.cost).toBeGreaterThanOrEqual(0);
     expect(artifact.modules).toHaveLength(1);
     const module = artifact.modules[0]!;
+    expect(module.project).toBe('test-durations-fixture');
     expect(module.file).toBe('cases.fixture.ts');
     expect(module.ms).toBeGreaterThanOrEqual(60);
     const cases = Object.fromEntries(module.tests.map(([name, ...rest]) => [name, rest]));
@@ -154,6 +163,8 @@ describe('the reporter that keeps every test duration', () => {
         )
         .filter((line) => line && !line.startsWith('Duration') && !line.includes(' at '))
         .sort();
+    // the comparison cannot normalize a duration an escape code splits from its unit
+    expect(named.stdout).not.toContain('\u001b');
     expect(lines(named.stdout + named.stderr)).toEqual(lines(unnamed.stdout + unnamed.stderr));
     expect(named.stderr).not.toContain('[test durations]');
     expect(() => readFileSync(unnamed.file)).toThrow(/ENOENT/);
@@ -167,7 +178,7 @@ describe('the reporter that keeps every test duration', () => {
         [
           '--input-type=module',
           '-e',
-          `const { default: config } = await import(${JSON.stringify(join(root, 'vitest.config.ts'))});` +
+          `const { default: config } = await import(${JSON.stringify(pathToFileURL(join(root, 'vitest.config.ts')).href)});` +
             'console.log(JSON.stringify(config.test.reporters ?? null));',
         ],
         { cwd: root, encoding: 'utf-8', env: { ...clean(), GITHUB_ACTIONS: '', ...env } }
@@ -204,6 +215,7 @@ function artifactOf(
     platform,
     vitest: '5.1.2',
     reason: 'passed',
+    cost: 0,
     modules: [
       {
         project: '@ttylabs/sigil',

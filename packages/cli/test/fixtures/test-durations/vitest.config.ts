@@ -22,6 +22,7 @@ const config: ViteUserConfig = defineConfig({
   test: {
     environment: 'node',
     include: ['*.fixture.ts'],
+    name: 'test-durations-fixture',
     pool: 'threads',
     reporters: ['default', reporter],
   },

@@ -17,12 +17,17 @@
  * days. This script downloads them with `gh run download` (so `gh` has to be
  * installed and logged in), keeps them under `--dir` so that a second look at
  * the same runs costs nothing, and reads them. A run whose artifacts have
- * expired, or which uploaded none, is counted and skipped. See "Every test's
+ * expired, or which uploaded none, is counted and skipped. A run is downloaded
+ * once and then read from `--dir`, so the attempts of a job re-run afterwards are
+ * missed until `--dir/<run>` is deleted. See "Every test's
  * duration is kept in CI" in packages/sigil/src/testing/AGENTS.md.
  *
  * What a number is, because the log it replaces never said: a case's sample is
- * one job's duration of it, so `n` counts jobs (a re-run attempt is its own
- * job) and the percentiles are over those. A test that timed out is a sample at
+ * one job's duration of it, so `n` is the number of jobs that ran it (a re-run
+ * attempt is its own job) and the percentiles are over those. It is more than
+ * that where one file gives two cases the same name, as an `it.each` with no
+ * placeholder in its title does: they are one case here, and each job adds
+ * both to `n`. A test that timed out is a sample at
  * its limit, which is all vitest knows (see SIG-1204 for the line that says
  * more), and it is counted in `fail`. A skipped test is not a sample. The 99th
  * percentile is the nearest rank, `ceil(0.99 n)`, so below 100 samples it is the
@@ -46,7 +51,7 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -153,7 +158,7 @@ function table(rows, width, label) {
     shorten(row.name, width),
   ]);
   const sizes = head.map((text, column) =>
-    Math.max(text.length, ...body.map((line) => line[column].length))
+    body.reduce((widest, line) => Math.max(widest, line[column].length), text.length)
   );
   const left = new Set([0, 8]);
   const line = (cells) =>
@@ -184,10 +189,12 @@ function latestRuns(count, branch) {
     'list',
     '--workflow',
     'test.yml',
+    '--status',
+    'completed',
     '--limit',
-    String(count * 2),
+    String(count),
     '--json',
-    'databaseId,status',
+    'databaseId',
   ];
   if (branch) {
     args.push('--branch', branch);
@@ -196,10 +203,7 @@ function latestRuns(count, branch) {
   if (result.status !== 0) {
     throw new Error(`gh run list failed: ${result.stderr.trim()}`);
   }
-  return JSON.parse(result.stdout)
-    .filter((run) => run.status === 'completed')
-    .slice(0, count)
-    .map((run) => String(run.databaseId));
+  return JSON.parse(result.stdout).map((run) => String(run.databaseId));
 }
 
 /** Downloads a run's artifacts into `dir/<run>` once; says whether it has any. */
@@ -211,6 +215,9 @@ function fetchRun(dir, run) {
   if (existsSync(join(where, '.none'))) {
     return false;
   }
+  // `gh run download` refuses a file that is already there, so a download that was
+  // interrupted would fail every later one: start from nothing
+  rmSync(where, { recursive: true, force: true });
   mkdirSync(where, { recursive: true });
   const result = gh(['run', 'download', run, '--pattern', 'test-durations-*', '--dir', where]);
   if (result.status === 0) {
@@ -291,7 +298,15 @@ function main() {
       without++;
     }
     for (const file of files) {
-      artifacts.push({ run, data: JSON.parse(readFileSync(file, 'utf8')) });
+      try {
+        const data = JSON.parse(readFileSync(file, 'utf8'));
+        if (!Array.isArray(data.modules)) {
+          throw new Error('not a test durations file');
+        }
+        artifacts.push({ run, data });
+      } catch (error) {
+        console.error(`${file}: ${error.message}`);
+      }
     }
   }
 

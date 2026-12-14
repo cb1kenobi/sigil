@@ -1583,7 +1583,7 @@ keeps all of them.
 kept 14 days, and `node scripts/test-durations.mjs` to read a range of them.**
 `node scripts/test-durations.mjs --runs 40 --os Windows --node 22 --file
 upgrade-options` downloads the artifacts with `gh`, keeps them under
-`--dir`, and prints per case, per OS and node: how many jobs saw it, its median,
+`--dir`, and prints per case, per OS and node: how many samples there are of it (one a job, bar a name two cases share), its median,
 its 99th percentile, its slowest and the run that slowest was in, and how many
 times it failed. Its header says the rest of what a number is.
 
@@ -1599,9 +1599,11 @@ times it failed. Its header says the rest of what a number is.
   vitest's own is `default` (`minimal` under an agent) plus `github-actions` on
   Actions, which is where the failure annotations come from. So the config spreads
   `configDefaults.reporters` and adds its own after, and a run without the variable
-  has no `reporters` key at all and is exactly the run it was. Compared line for line
-  (times removed) with the variable set and not, under an agent's environment and
-  with `GITHUB_ACTIONS=true`: no difference; `test-durations.test.ts` asserts it.
+  has no `reporters` key at all and is exactly the run it was. Compared by hand, line
+  for line (times removed), with the variable set and not, under an agent's
+  environment and with `GITHUB_ACTIONS=true`: no difference. `test-durations.test.ts`
+  asserts the list the root config gives in each case, and that a run of the
+  fixtures prints the same with the file named and without it.
 - **A small reporter of ours and not vitest's `json`.** Measured on the same 596
   tests: the built-in reporter wrote 178,759 bytes (18,809 gzipped) and this one
   54,011 (10,083 gzipped). The built-in keeps the failure messages, which the log
@@ -1609,7 +1611,7 @@ times it failed. Its header says the rest of what a number is.
   an end time for every case. This one keeps the project and the path of a
   file once, and per case its describe path and name, a state, a duration to
   0.01 ms and its retries. It is `onTestRunEnd`, so it sees every module of every
-  project and the run's reason, and it is one file of about eighty lines with no
+  project and the run's reason, and it is one file of under a hundred lines with no
   dependency.
 - **A failure to write never fails the run.** The reporter catches, says so on
   stderr and returns; the upload step has `if-no-files-found: ignore`, so a run
