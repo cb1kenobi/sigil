@@ -1,5 +1,5 @@
 import { GIT_TEST_TIMEOUT } from './helpers.js';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -36,5 +36,167 @@ describe('the budget of a test that runs git', () => {
       .filter((name) => /^const \w+ = 90_000;$/m.test(readFileSync(join(here, name), 'utf8')));
 
     expect(spelled).toEqual([]);
+  });
+});
+
+/**
+ * The helpers that run `git`, by their export name. `git()` spawns it, and `repositoryIn()` and
+ * `commit()` do through it. A test file that imports one of these runs a real `git`, which on a
+ * stalled Windows runner took three seconds a spawn (SIG-1167), so it needs `GIT_TEST_TIMEOUT`
+ * where vitest gives a test 10 s.
+ */
+const GIT_HELPERS = ['commit', 'git', 'repositoryIn'];
+
+/**
+ * A test file that imports one of those and is not given the budget, each with why (SIG-1218).
+ * A name here is a decision somebody makes: a file that imports `git()` only to hand it on, and
+ * spawns nothing, would be one. Empty today, and an entry whose file no longer imports a git
+ * helper fails below, so the list cannot outlive its reason.
+ */
+const NOT_GIVEN_THE_BUDGET: Record<string, string> = {};
+
+/**
+ * The git helpers a test file's value import from `./helpers.js` names, or `'*'` for a namespace
+ * import, which could reach any of them. An `import type` names no value and spawns nothing.
+ */
+function gitHelpersImported(source: string): string[] {
+  const names: string[] = [];
+
+  for (const [, clause] of source.matchAll(
+    /^import\s+(?!type\b)([^;]*?)\s*from\s*'\.\/helpers\.js'/gms
+  )) {
+    if (clause!.includes('*')) {
+      names.push('*');
+      continue;
+    }
+
+    for (const part of clause!.replace(/[{}]/g, '').split(',')) {
+      const name = part.trim().split(/\s+as\s+/)[0]!;
+
+      if (GIT_HELPERS.includes(name)) {
+        names.push(name);
+      }
+    }
+  }
+
+  return names;
+}
+
+/**
+ * Whether the file gives something `GIT_TEST_TIMEOUT` as its `timeout`: `{ timeout: GIT_TEST_TIMEOUT }`
+ * on a describe or a case, on one line or several. Lines of a comment are left out, because a
+ * docblock that says "give it `timeout: GIT_TEST_TIMEOUT`" is the one place a file that has not
+ * done it would still write the words. `\s` takes the line ending whichever it is, so a CRLF
+ * checkout on Windows reads the same as an LF one.
+ */
+function givesTheBudget(source: string): boolean {
+  const code = source
+    .split(/\r?\n/)
+    .filter((line) => !/^\s*(\/\/|\/\*|\*)/.test(line))
+    .join('\n');
+
+  return /\btimeout:\s*GIT_TEST_TIMEOUT\b/.test(code);
+}
+
+/**
+ * A test file that runs `git` through `helpers.ts` is given `GIT_TEST_TIMEOUT` (SIG-1218).
+ *
+ * `git.test.ts`, `scratch-removal.test.ts` and `repository-in.test.ts` each came to need a ticket
+ * for the same reason, a real `git` at vitest's 10 s on a Windows runner that stalled (SIG-1167,
+ * SIG-1215), and a fifth file that imports `repositoryIn()` would have been the fourth ticket.
+ *
+ * The check is per file and not per describe, which is the narrowest that still catches a new
+ * file: a file that imports a git helper has to contain a `timeout: GIT_TEST_TIMEOUT` somewhere.
+ * What it cannot see is which describe or case carries it, so a file with two blocks, one given
+ * the budget and one not, passes; a check that could would have to parse where each describe ends
+ * and which of its cases reach a helper, and a source pattern for that is the brittle thing
+ * SIG-1215's builder declined to write. That one is for a review to catch. It reads `import`
+ * statements only, so a `git` spawned by a test's own `execFileSync`, or a helper reached through a
+ * dynamic `import()`, is outside it, and so is a file that gives the budget through a constant of
+ * its own (the guard above refuses that for the number).
+ */
+describe('a test file that runs git through helpers.ts', () => {
+  const here = import.meta.dirname;
+  const users = readdirSync(here)
+    .filter((name) => name.endsWith('.test.ts'))
+    .filter((name) => gitHelpersImported(readFileSync(join(here, name), 'utf8')).length > 0);
+
+  it('should be found, or the check below says nothing', () => {
+    // git.test.ts, repository-in.test.ts, scratch-removal.test.ts and upgrade-options.test.ts, today
+    expect(users.length).toBeGreaterThanOrEqual(4);
+    expect(users).toContain('repository-in.test.ts');
+  });
+
+  it('should have every helper of helpers.ts that runs git on the list it is looked for by', () => {
+    // a docblock is written above the `export` it is about, so left in it is read as the code before
+    const helpers = readFileSync(join(here, 'helpers.ts'), 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/^\s*\/\/.*$/gm, '');
+    const spawning = helpers
+      .split(/^export /m)
+      .slice(1)
+      .filter((block) => /\b(?:execFileSync|git|commit|repositoryIn)\(/.test(block))
+      .map((block) => /^function (\w+)/.exec(block)?.[1])
+      .filter((name): name is string => name !== undefined);
+
+    expect(spawning.sort(), 'add a helper that runs git to GIT_HELPERS above').toEqual(GIT_HELPERS);
+  });
+
+  it('should be given GIT_TEST_TIMEOUT, unless it is named in NOT_GIVEN_THE_BUDGET', () => {
+    const without = users.filter(
+      (name) =>
+        !(name in NOT_GIVEN_THE_BUDGET) && !givesTheBudget(readFileSync(join(here, name), 'utf8'))
+    );
+
+    expect(without, 'give each a `timeout: GIT_TEST_TIMEOUT` from helpers.ts').toEqual([]);
+  });
+
+  it('should have no entry in NOT_GIVEN_THE_BUDGET that has stopped being one', () => {
+    for (const name of Object.keys(NOT_GIVEN_THE_BUDGET)) {
+      expect(existsSync(join(here, name)), `${name} exists`).toBe(true);
+      expect(users, `${name} imports a git helper`).toContain(name);
+    }
+  });
+
+  describe('the reading of a source', () => {
+    it('should find a git helper however the import is written', () => {
+      expect(
+        gitHelpersImported("import { built, git, repositoryIn } from './helpers.js';")
+      ).toEqual(['git', 'repositoryIn']);
+      expect(
+        gitHelpersImported("import {\r\n  commit,\r\n  git as run,\r\n} from './helpers.js';")
+      ).toEqual(['commit', 'git']);
+      expect(gitHelpersImported("import * as helpers from './helpers.js';")).toEqual(['*']);
+      expect(gitHelpersImported("import { built, sri } from './helpers.js';")).toEqual([]);
+      expect(gitHelpersImported("import type { git } from './helpers.js';")).toEqual([]);
+    });
+
+    it('should find the budget whatever the line ending or the layout', () => {
+      for (const eol of ['\n', '\r\n']) {
+        const one = `describe('x', { timeout: GIT_TEST_TIMEOUT }, () => {});${eol}`;
+        const several = [
+          'describe(',
+          "'x',",
+          '{',
+          'timeout:',
+          'GIT_TEST_TIMEOUT,',
+          '},',
+          ');',
+        ].join(eol);
+
+        expect(givesTheBudget(one)).toBe(true);
+        expect(givesTheBudget(several)).toBe(true);
+        expect(givesTheBudget(`it('x', { timeout: 20_000 }, () => {});${eol}`)).toBe(false);
+      }
+    });
+
+    it('should not take a comment for the budget', () => {
+      expect(givesTheBudget("// give it { timeout: GIT_TEST_TIMEOUT }\nit('x', () => {});")).toBe(
+        false
+      );
+      expect(givesTheBudget("/**\n * { timeout: GIT_TEST_TIMEOUT }\n */\nit('x', () => {});")).toBe(
+        false
+      );
+    });
   });
 });

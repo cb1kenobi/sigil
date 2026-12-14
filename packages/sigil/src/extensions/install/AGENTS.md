@@ -1550,6 +1550,40 @@ scripts it will not run are something a caller has to be told; they arrive as
   budget is a tolerance for the stall and not a measurement of the count. The figures are the read,
   and not a claim about later runs.
 
+- **A test file that runs `git` through `helpers.ts` has to carry `timeout: GIT_TEST_TIMEOUT`,
+  and `git-budget.test.ts` fails the file that does not (SIG-1218).** `git.test.ts`,
+  `scratch-removal.test.ts` and `repository-in.test.ts` each needed a ticket for one reason, a real
+  `git` left at vitest's 10 s, and nothing stopped a fifth. The guard is per file: a test file that
+  imports `git`, `repositoryIn` or `commit` from `./helpers.js` (`commit()` spawns three `git`s, and
+  is named though the ticket named two) must contain `timeout: GIT_TEST_TIMEOUT` outside a comment.
+  Per file and not per describe, because the narrowest check that still catches a new file is
+  "imports a git helper, and says the budget somewhere", and which describe carries it is a parse
+  of where each block ends and which of its cases reach a helper -- the brittle source pattern
+  SIG-1215's builder declined. **What it cannot see is a file with two blocks, one given the budget
+  and one not;** that is a review's to catch, and the rule above is why each block is measured. It
+  reads `import` statements, so a test's own `execFileSync('git')` and a helper reached through a
+  dynamic `import()` are outside it (`dependencies.test.ts` is the one such case: a real bun starts a real
+  `git` against a server that never answers, under budgets of its own, and no helper is involved). A namespace import counts as a user, since it
+  could reach any helper, and `import type` does not. Which helpers run `git` is a list in the test,
+  checked against `helpers.ts` -- an exported function there that calls `git()`, `commit()`,
+  `repositoryIn()` or `execFileSync()` and is not on the list fails, so a new helper cannot be a
+  way round. The checks read the source with `\s` and `\r?\n`, and their own cases run the readers on
+  CRLF text, because a Windows checkout may turn the files into it.
+
+  Every `*.test.ts` in the directory, 26 of them, and whether the guard treats it as a git user:
+  `git.test.ts`, `repository-in.test.ts`, `scratch-removal.test.ts` and `upgrade-options.test.ts` are,
+  and each carries the budget. The other 22 -- `command`, `dependencies`, `dependencies-restore`,
+  `dist`, `download`, `git-budget` (it imports the constant and no helper), `install`, `lock`,
+  `lock-platform`, `lock-processes`, `lock-write`, `npmrc`, `order`, `range`, `real-busy`,
+  `record-registry`, `registry`, `remote`, `scratch-advice`, `source`, `tar` and `upgrade` -- import
+  none of the three. Exceptions are a named list in the
+  test with a reason each, and it is empty: no file imports `git()` and spawns nothing. An entry
+  whose file is gone, or no longer imports a git helper, fails, so the list cannot outlive its
+  reason. Sabotaged: removing the budget from `repository-in.test.ts`, a new test file that imports
+  `repositoryIn()` with none, one that has the words only in a comment, a namespace import, and a
+  new exported helper that calls `git()` each fail it, and breaking the import reader to find
+  nothing fails two.
+
 #### The installer does not add `@ttylabs/sigil` for an extension that uses an opt-in package (SIG-1116)
 
 - **An extension that depends on `@ttylabs/mcp`, `config-xml`, `config-yaml`, `pty` or
