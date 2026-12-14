@@ -1385,11 +1385,11 @@ scripts it will not run are something a caller has to be told; they arrive as
   because the flag says so (SIG-1205).** It was `init`, `symbolic-ref HEAD refs/heads/main`,
   `add`, `commit` and `rev-parse`; `init --quiet --initial-branch=main` is the first two in
   one. The flag wins over `init.defaultBranch` from every source, which is what the
-  `symbolic-ref` was there for, and it needs git 2.28 (2020): the Test workflow's jobs on
+  `symbolic-ref` was there for, and it needs git 2.28 (2020), where the test's `GIT_CONFIG_COUNT` needs 2.31. The Test workflow's jobs on
   `main`'s run 49206500361 print `git version 2.56.1` on macOS and Ubuntu and
   `2.56.1.windows.2` on Windows, on every node. `repository-in.test.ts` pins both halves:
   the four commands are counted through the real `execFileSync`, and the branch is `main`
-  with `init.defaultBranch=trunk` set, checked against a bare `init` in the same environment
+  with `init.defaultBranch=trunk` set, checked against a plain `init` (no flag) in the same environment
   so the test cannot pass because nothing set it. That is set through `GIT_CONFIG_COUNT` and
   its `KEY_0` and `VALUE_0`, because `git()` sets `GIT_CONFIG_GLOBAL` to nothing and a file
   named there would be ignored. Sabotaged both ways: the old two spawns fail the count and a
@@ -1401,7 +1401,7 @@ scripts it will not run are something a caller has to be told; they arrive as
   one fewer each), and the saving a template would buy is 32 of them, a little over a quarter
   and not a third.
   `upgrade-options.test.ts`'s `GIT_CASE` docblock, which says what a case costs now, says
-  fourteen and names the change; the value is SIG-1206's.
+  fourteen and names the change; its value was left alone, because SIG-1206 is the ticket that decides it.
 
 #### The installer does not add `@ttylabs/sigil` for an extension that uses an opt-in package (SIG-1116)
 

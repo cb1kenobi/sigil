@@ -57,9 +57,9 @@ describe.skipIf(whichSync('git') === undefined)('repositoryIn()', () => {
     const box = tempDir('sigil-repository-in-');
     const { at } = repositoryIn(box, 'ext', built('ext', '1.0.0'));
 
-    // the environment really does say `trunk`: a bare `init` is on it
-    git(box, 'init', '--quiet', 'bare');
-    expect(git(box, '-C', 'bare', 'symbolic-ref', 'HEAD')).toBe('refs/heads/trunk');
+    // the environment really does say `trunk`: a plain `init` (no flag) is on it
+    git(box, 'init', '--quiet', 'plain');
+    expect(git(box, '-C', 'plain', 'symbolic-ref', 'HEAD')).toBe('refs/heads/trunk');
     expect(git(at, 'symbolic-ref', 'HEAD')).toBe('refs/heads/main');
     expect(git(at, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('main');
   });
