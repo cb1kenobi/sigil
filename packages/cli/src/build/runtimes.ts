@@ -1635,11 +1635,16 @@ function markUsed(entry: string): void {
   try {
     const now = new Date();
 
-    utimesSync(marker, now, now);
+    // a marker that is a link is not followed (SIG-1182): `utimes` would touch what it points at
+    if (lstatSync(marker).isFile()) {
+      utimesSync(marker, now, now);
+    }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
       try {
-        writeFileSync(marker, '');
+        // `wx`, which does not follow a link either: a dangling one is `EEXIST` rather than a new file
+        // made where it points
+        writeFileSync(marker, '', { flag: 'wx' });
       } catch {
         // the entry is gone, or cannot be written to
       }
@@ -1683,7 +1688,7 @@ function sweep(root: string): void {
 
       if (
         /^\d+\.\d+\.\d+\.partial-/.test(entry) &&
-        Date.now() - statSync(at).mtimeMs > STALE_PARTIAL
+        Date.now() - lstatSync(at).mtimeMs > STALE_PARTIAL
       ) {
         rmSync(at, { force: true, recursive: true });
       } else if (isVersion(entry)) {
@@ -1698,11 +1703,17 @@ function sweep(root: string): void {
 /**
  * Removes a cache entry whose last use is more than `STALE_ENTRY` ago, or starts its clock.
  *
+ * A link is never followed (SIG-1182): a version directory that is a link, or whose marker is one,
+ * is left as it is -- not marked, not removed through, not read. A marker that is a dangling link
+ * would otherwise have `markUsed()` create its target.
+ *
  * @param at - The version directory.
  * @throws Whatever the file system throws, for `sweep()`'s per-entry catch.
  */
 function sweepUnused(at: string): void {
-  const own = statSync(at);
+  // `lstatSync()` at both levels, so a link -- to a directory or to a marker -- is never followed:
+  // a marker is written into what is found here and the directory is removed once it is stale
+  const own = lstatSync(at);
 
   if (!own.isDirectory()) {
     return;
@@ -1711,7 +1722,13 @@ function sweepUnused(at: string): void {
   let used: number;
 
   try {
-    used = statSync(join(at, USED)).mtimeMs;
+    const marker = lstatSync(join(at, USED));
+
+    if (!marker.isFile()) {
+      return;
+    }
+
+    used = marker.mtimeMs;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
       markUsed(at);
