@@ -1007,7 +1007,8 @@ scripts it will not run are something a caller has to be told; they arrive as
       machine's first CIM query, which any listing that asks for a parent pid pays.
       **Not shown:** the slowest cold first read there is (the failed run stopped at 20 s); a
       40 s deadline that fires would say so by name and is the evidence to raise it from. Whether
-      node 22's jobs are slower because of the image they got is not known.
+      node 22's jobs are slower because of the image they got is not known. (Since SIG-1213 the
+      deadline is 50 s and the test's timeout 130 s: see the SIG-1131 entry below.)
 
   - **A manager has no controlling terminal, and a git dependency's ssh passphrase cannot
     be typed.** Measured on macOS (Darwin 27, node 24) under a pty from `Bun.spawn({
@@ -1504,6 +1505,51 @@ scripts it will not run are something a caller has to be told; they arrive as
   fails the second, and renaming the installer's constant fails the first by naming it. The entries
   above say `GIT_CASE` and "its `GIT_TIMEOUT`" because those were the names when they were measured, and are
   left as written.
+
+- **`repository-in.test.ts` and the scratch-repository case of `git.test.ts` are given
+  `GIT_TEST_TIMEOUT`, though neither has failed (SIG-1215).** Two places that spawn a real `git`
+  on Windows were left at the 10 s a test is given when SIG-1167 and SIG-1214 set the budget for
+  the rest. The rule applied is SIG-1167's own, a budget of about three times the slowest measured,
+  and it was read from the logs of the Windows `Test on ...` jobs SIG-1206 downloaded (2026-12-09 to
+  2026-12-14 04:31 UTC) and of every Windows job after them, to 2026-12-14 10:19 UTC: 2,356 distinct
+  jobs with a log, once the copies a re-run keeps are counted once. Vitest prints a case's time when
+  it is 300 ms or more (and for every case of a file that failed), so a median is of the jobs that
+  printed one and the rest ran in under 300 ms.
+
+  | case                                                        | processes it starts          | jobs that ran it | printed a time | median | slowest         | failed |
+  | ----------------------------------------------------------- | ---------------------------- | ---------------- | -------------- | ------ | --------------- | ------ |
+  | `repository-in`, four spawns                                | 4 `git`                      | 63               | 43             | 0.35 s | 1.0 s (node 26) | 0      |
+  | `repository-in`, on main whatever `init.defaultBranch` says | 8 `git`                      | 63               | 63             | 0.56 s | 4.1 s (node 26) | 0      |
+  | `git.test.ts`, what git says of where it was run            | 3 `git`, then `sh` and `git` | 876              | 537            | 0.35 s | 3.4 s (node 26) | 0      |
+
+  Per node, the second `repository-in` case has a median of 0.52 s, 0.56 s and 0.58 s on 22, 24 and
+  26 (slowest 0.67 s, 0.71 s and 4.1 s, whose next-slowest is 1.6 s), and the `git.test.ts` case
+  0.36 s, 0.35 s and 0.35 s (slowest 1.4 s, 2.4 s and 3.4 s). The `repository-in` file is in 63 jobs
+  on 20 runs, from 2026-12-14 04:10 UTC, the first job on the branch of #1113 that added it; the
+  `git.test.ts` case is in 876 jobs, which are the ones whose file line counts 63 or 106 tests: #1020
+  added it on 2026-12-10 and the jobs before it merged, on branches without it, have 100 to 105.
+  A percentile of 43 or 63 samples is its maximum, so none is given.
+
+  `repository-in.test.ts` is given the budget on the whole `describe`: its slowest case is 4.1 s,
+  three times that is 12 s, and its two cases have one shape (a `repositoryIn()`, then a few
+  spawns), so a case-by-case budget would be two numbers for one decision. The 4.1 s was on a healthy
+  job (`git.test.ts` took 12 s beside it), which is what makes it a margin and not a stall. The
+  one job where this file ran beside a stalled `git.test.ts` (47 s) took 0.6 s for it.
+
+  The `git.test.ts` case is given it too, and that was the closer call. Its slowest, 3.4 s, is
+  10 s divided by 2.9, and its 99th percentile is 1.4 s, so by the numbers alone 10 s is as near
+  three times as the rule asks. What decides it is where the 3.4 s came from: the job where the
+  whole file took 140 s, which is a stall landing on this case, at about ten times its median. A
+  stall lands where the runner stops, and this case is a few percent of the file's time, so across
+  the 19 jobs that ran it with the file at 40 s or more (it ran 1.7 s at most on the other 18) one
+  hit is what the exposure predicts and says nothing about the next one. A stalled spawn was
+  three seconds, and it starts five processes. The budget costs a case nothing until a
+  stall comes, so the cheaper error is to give it.
+
+  Nothing else was changed, and `repository-in.test.ts`'s three `-c` pairs (SIG-1207) were left
+  alone. The first case there is the count of spawns `repositoryIn()` makes (SIG-1205), so its
+  budget is a tolerance for the stall and not a measurement of the count. The figures are the read,
+  and not a claim about later runs.
 
 #### The installer does not add `@ttylabs/sigil` for an extension that uses an opt-in package (SIG-1116)
 
@@ -2569,6 +2615,65 @@ asserted by reading the record and the mount's directory back.
       **What stays mock-only:** a removal
       that is refused after a success, for the two reasons above, and every platform that is not
       Windows.
+
+      **A PowerShell that says nothing is ended and started again by one helper, for the locker
+      and the process listing alike (SIG-1213).** The locker's retry (above) and the listing's
+      deadline (SIG-1126, SIG-1127) were two answers to one silence, and only the locker was started
+      again: its PowerShell wrote nothing for 60 s on PR #1086's node 22 job (run 49206822455),
+      while the listing's read printed nothing for 40 s twice on 13 December (PR #1085, run
+      49147245628, node 22, and main, run 49150401552, node 24). The ticket put the listing's on
+      #1086's job too; that job's log holds no listing timeout, and both of the 40 s ones were on
+      runners that were slow besides (`git.test.ts` 72.8 s against 15.5 s and 11.8 s on the other
+      two Windows jobs of its run, and 51.8 s against 33.8 s), so whether the listing's silence was
+      PowerShell's or the machine's is not shown.
+      `retryStalled()` (`test/extensions/install/retry-stalled.cjs`, typed by a sibling
+      `.d.cts`) is the one definition: an attempt that has said nothing for `stall` ms is ended
+      with its tree (`taskkill /T /F` on Windows, then a kill) and the next is started, up to
+      `attempts`, and what it answers is how many were started and which ended, so a failure says
+      whether a stall happened. It is a plain CommonJS file and not a TypeScript module because the
+      locker is a program of its own, started by node with no transform, and `require()`s the very
+      file the tests import (`HOLD_RETRY`); a copy in its source text would be the two definitions
+      this replaces. What counts as saying something is the caller's `heard()` -- a pipe's first
+      byte for the listing, a file for the locker -- and the locker's marks (`spawned`, `began`,
+      `said`, `ended`) are made from the helper's `onStep` events, so none was lost.
+      An attempt that **ends** on its own with nothing is not a stall and is not started again, and
+      a window is for saying something, not for finishing: one that has begun to answer is never
+      ended. `worstCase(stall, attempts)` is `attempts x (stall + END_WAIT)`, and `lockWait()` and the
+      listing's deadline are both built from it.
+
+      **The listing's numbers.** `LISTING_STALL` is 20 s and `LISTING_ATTEMPTS` 2, so
+      `LISTING_DEADLINE` is 2 x (20 + 5) = 50 s, and it is not 15 s as the locker's `PS_WAIT` is:
+      that was set from twelve measured starts of 0.5 to 1.8 s, while a **listing's** cold first read
+      has been measured at 17.2 s on a slow machine (SIG-1127), which a window of 15 s would end for
+      being slow. A retry of that read waits on the same machine, so what the second attempt is worth
+      to the listing is **not known**; it is known only for the locker, whose retry took the lock in
+      the job where the first had said nothing. `TEST_TIMEOUT` went from 120 s to 130 s with the
+      deadline (40 s to 50 s), as it went from 90 s to 120 s in SIG-1127, so that the steps' sum
+      (10 + 5 + 50 + 30 + 10 = 105 s) keeps the 10 s it had under `BUDGET`; `should leave the install
+      its time...` holds each figure. The attempt count is printed when a read took more than one
+      and is in the failure of one that did not answer. **Proved:** the helper has stand-ins that
+      stall on the first attempt and answer on the second (`retry-stalled.test.ts`, on every
+      platform, a real `taskkill` on Windows), the locker has the same over a shell script
+      (`locker.test.ts`, POSIX only, since node cannot spawn a `.cmd` without a shell), and on
+      Windows the real listing is made to stall by `LISTING_STALL`, the listing's own `HOLD_STALL`:
+      the first PowerShell sleeps before it reads, the second reads, and `readTable()` says it took
+      two.
+
+      **What PR #1111's failed attempt was, and it was not this.** Run 49238053891, node 22 Windows,
+      attempt 1: one test hit its 10 s timeout (`npm.EXE` had run 0.1 s of the 10), and two
+      process-tree stop tests took 12.9 s and 20.5 s against 11 s. No PowerShell is started by any
+      of them -- the manager is a stand-in, the stop is `taskkill` -- and every file that ran in the
+      same minutes was stretched by 20 to 50 times: `config/write.test.ts` took 45.9 s against 0.9 s
+      and 0.8 s on the other two Windows jobs of the same run, `completion-install.test.ts` 44.8 s
+      against 1.8 s and 1.1 s, the file itself 241.6 s against 86.4 s and 88.1 s. That is the
+      whole runner slowing down, whatever slowed it (not found), and it is SIG-1198's and not a stall
+      to retry; no bound was widened for it.
+
+      **`trash()`'s retry is the other shape and was left alone** (SIG-598, SIG-628). It starts
+      a second PowerShell when the first one **ended** without printing JSON, with a different
+      script, and only while the item is still where it was; it has no window and ends nothing, so
+      a PowerShell that never ends hangs it. A test helper's retry of silence and a production
+      retry of an end are not one mechanism, and merging runtime and test code was not asked for.
   - **The URL decision, and the wording it moved.** Keeping the skip was the other answer, and
     it was refused: a URL record is the one kind a dry run could say nothing about, and an
     answer that costs one download -- which the upgrade it predicts makes anyway -- is better

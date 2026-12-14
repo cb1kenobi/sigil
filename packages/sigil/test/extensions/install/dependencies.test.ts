@@ -16,6 +16,7 @@ import { copyExecutable, writeExecutable } from '../../executable.js';
 import { tgz, type Member } from '../../tar.js';
 import { tempDir } from '../../temp.js';
 import { readRecords, sigilPkg, stubManager } from './helpers.js';
+import { END_WAIT, retryStalled, worstCase } from './retry-stalled.cjs';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import {
   existsSync,
@@ -284,9 +285,12 @@ function bunIn(
 }
 
 /**
- * How long one read of the process table may take before it is ended and called hung. A listing
- * is a program of its own (PowerShell, on Windows), and a hung one used to leave a test waiting
- * out the test's own timeout and failing without saying which wait it was (SIG-1126).
+ * How long a PowerShell that reads the process table may say nothing before it is ended and
+ * started again (SIG-1213). A listing is a program of its own (PowerShell, on Windows), and a hung
+ * one used to leave a test waiting out the test's own timeout and failing without saying which wait
+ * it was (SIG-1126); then it was ended at a deadline and the read failed, and two jobs on 13 December
+ * had a read that said nothing for 40 s, which the deadline could only report. Now it is ended and
+ * started once more (`retryStalled()`, which the locker uses for the same silence).
  *
  * **Measured on the hosted Windows runners (SIG-1127)**, over node 22, 24 and 26 on
  * `windows-latest`, with the whole suite running beside the test. The first read of a job is the
@@ -298,23 +302,44 @@ function bunIn(
  * - with nothing before it: 3.6 s (node 24 and 26, run 49103947300), **17.2 s** (node 22, same
  *   run; a second PowerShell started at 10 s beside it answered in the same millisecond, so it
  *   was the machine and not that process), and **more than 20 s** (node 22, run 49095445702,
- *   which failed at the 20 s this constant had then, "timed out after 20000 ms and was killed").
+ *   which failed at the 20 s this constant had then, "timed out after 20000 ms and was killed");
+ * - and **40 s** of nothing, twice (PR 1085, run 49147245628, node 22; main, run 49150401552, node
+ *   24), which the deadline of 40 s then ended and failed on. Both runners were slow besides:
+ *   `git.test.ts` took 72.8 s on the first job against 15.5 s and 11.8 s on the other two Windows
+ *   jobs of its run, and 51.8 s on the second against 33.8 s.
  *
- * So a cold first read is slow and not hung, 3.6 s at best and 17 s or more at worst, and the
- * largest is unknown (the failed run stopped at 20 s). 40 s is twice what is known to have
- * happened, and it is the figure SIG-1126 took from SIG-1123's 45.7 s case, which a cold first
- * read explains. `ps` on macOS answered in 154 ms at the median and 221 ms at the worst of 120
- * reads at a load of 4.5.
+ * So a cold first read is slow and not hung, 3.6 s at best and 17.2 s at worst of the ones that
+ * answered, and the window has to be longer than the slowest of those or a slow start is ended
+ * for being slow: 20 s is that 17.2 s and a margin. What a second attempt buys is **not known for
+ * the listing**. The locker's own retry did take the lock where the first PowerShell had said
+ * nothing (SIG-1131), so a PowerShell that stalls on its own is helped by one; but the 17.2 s read
+ * was the machine, which a second PowerShell started beside it showed by answering in the same
+ * millisecond, and a retry of that waits on the same thing, which is why the window is above it.
+ * `ps` on macOS answered in 154 ms at the median and 221 ms at the worst of 120 reads at a load of
+ * 4.5. A 20 s silence cannot be told from here to be a stall or a slow machine, and nothing claims
+ * it: the attempt count is printed and is in the failure (SIG-1162 is the open question of why a
+ * PowerShell says nothing).
+ */
+const LISTING_STALL = 20_000;
+
+/** How many PowerShells one read of the table starts: the first, and one more if it said nothing. */
+const LISTING_ATTEMPTS = 2;
+
+/**
+ * How long one read of the process table may take, every attempt included: the stall of each, and
+ * the end that follows each (`END_WAIT`, which a `taskkill` that is slow to answer may use up)
+ * -- 20 s + 5 s + 20 s + 5 s, 50 s. A read that has said something and then never ends is the one
+ * thing this bounds beyond that, and it is the old deadline's job: ended and reported, rather than
+ * waited for until the test's timeout.
  *
- * It is consistent with `BUDGET`: with `TEST_TIMEOUT` of 120 s the budget is 105 s, and a read
+ * It is consistent with `BUDGET`: with `TEST_TIMEOUT` of 130 s the budget is 115 s, and a read
  * at its deadline, after the copy and the server took their own limits (`COPY_DEADLINE` and
  * `LISTEN_DEADLINE`, 15 s), leaves `INSTALL_WINDOWS` and `INSTALL_SLACK` for the install with
  * 10 s to spare for the rest (the test below holds the sum). A read is also given no more than is left of the
  * budget (`listed()`). A bound on a read that never ends, and not a prediction: a read slower
  * than this is the read of a runner that cannot run the test.
-
  */
-const LISTING_DEADLINE = 40_000;
+const LISTING_DEADLINE = worstCase(LISTING_STALL, LISTING_ATTEMPTS);
 
 /** The install's own timeout on Windows, where PowerShell starts slowly (the test below). */
 const INSTALL_WINDOWS = 30_000;
@@ -335,15 +360,19 @@ const MIN_LISTING = 1_000;
  * What copying bun into the box may take, and what the server's `listen` may. Neither had a limit
  * of its own inside the budget, so a hang in either ended as vitest's unnamed timeout (SIG-1149).
  * They are sized with the rest: these, `LISTING_DEADLINE` and the install's stop and slack come to
- * 95 s of the 105 s `BUDGET` (the test below holds it, and the 10 s over is room and not a figure
+ * 105 s of the 115 s `BUDGET` (the test below holds it, and the 10 s over is room and not a figure
  * to spend), so that the first read at its deadline after both at theirs still leaves the install
  * its time.
  */
 const COPY_DEADLINE = 10_000;
 const LISTEN_DEADLINE = 5_000;
 
-/** How long vitest gives the real-bun test before it calls it hung. */
-const TEST_TIMEOUT = 120_000;
+/**
+ * How long vitest gives the real-bun test before it calls it hung. It was 120 s until a read of the
+ * table began to be started again when it stalled (SIG-1213): that made the longest read 50 s where
+ * it was 40, and the budget has to keep its 10 s over what the steps may use.
+ */
+const TEST_TIMEOUT = 130_000;
 
 /**
  * How long the real-bun test's steps may take **together**, which ends before `TEST_TIMEOUT` does
@@ -414,7 +443,9 @@ function systemListing(): Listing {
           '-NoProfile',
           '-NonInteractive',
           '-Command',
-          '$ProgressPreference = "SilentlyContinue"; Get-CimInstance Win32_Process | ForEach-Object { $made = 0; if ($_.CreationDate) { $made = $_.CreationDate.ToFileTimeUtc() }; "$($_.ProcessId)`t$($_.ParentProcessId)`t$made`t$($_.Name)`t$($_.ExecutablePath)" }',
+          // `LISTING_STALL` is the attempt that sleeps before it reads anything, which is how a test
+          // makes a PowerShell that says nothing (the locker's `HOLD_STALL` is the same switch)
+          '$ProgressPreference = "SilentlyContinue"; if ($env:LISTING_STALL -eq $env:LISTING_ATTEMPT) { Start-Sleep -Seconds 600 }; Get-CimInstance Win32_Process | ForEach-Object { $made = 0; if ($_.CreationDate) { $made = $_.CreationDate.ToFileTimeUtc() }; "$($_.ProcessId)`t$($_.ParentProcessId)`t$made`t$($_.Name)`t$($_.ExecutablePath)" }',
         ],
         program: join(
           process.env.SystemRoot ?? process.env.SYSTEMROOT ?? 'C:\\Windows',
@@ -428,73 +459,119 @@ function systemListing(): Listing {
     : { args: ['-axo', 'pid=,ppid=,command='], program: PS ?? 'ps', windows: false };
 }
 
+/** What one read of the process table came to: the rows, and how many PowerShells it took. */
+interface Read {
+  /** How many were started: 1, unless the first said nothing for `stall` ms and was ended. */
+  attempts: number;
+  table: Proc[];
+}
+
 /**
  * Every process there is: its pid, its parent's, when it was created, what it is called and
  * what it was started as. `started` is 0 where `ps` was asked, which has no use for it: it is
- * Windows' answer to a pid that is given out again. A listing that has not answered by the
- * deadline is killed and the read fails saying which listing and after how long, rather than
- * leaving whoever awaited it to wait for the test's own timeout (SIG-1126).
+ * Windows' answer to a pid that is given out again. A listing that says nothing for `stall` ms is
+ * ended with its tree and started again (`retryStalled()`, up to `attempts` in all), and one that
+ * has not answered by the deadline is killed and the read fails saying which listing and after how
+ * long, rather than leaving whoever awaited it to wait for the test's own timeout (SIG-1126). A read
+ * that took more than one attempt says so, here and in the failure of one that did not answer
+ * (SIG-1213).
  */
-function processes(
+async function readTable(
   listing: Listing = systemListing(),
-  deadline = LISTING_DEADLINE
-): Promise<Proc[]> {
+  deadline = LISTING_DEADLINE,
+  stall = LISTING_STALL,
+  attempts = LISTING_ATTEMPTS
+): Promise<Read> {
   const { windows } = listing;
+  // what each attempt printed, by attempt: a PowerShell that was ended may still write
+  const printed: string[] = [];
+  const result = await retryStalled({
+    attempts,
+    deadline,
+    // a read prints its first row once it has the table, so silence is the whole of the wait
+    heard: (attempt) => (printed[attempt] ?? '') !== '',
+    stall,
+    start: (attempt) => {
+      printed[attempt] = '';
 
-  return new Promise((done, fail) => {
-    let out = '';
-    const child = spawn(listing.program, [...listing.args], {
-      stdio: ['ignore', 'pipe', 'inherit'],
-    });
-    // the read fails from the timer and not from the listing's `close`: a listing that left
-    // something holding its stdout open would never close, and that is the hang again
-    const timer = setTimeout(() => {
-      child.kill('SIGKILL');
-      fail(
-        new Error(
-          `listing the process table with ${basename(listing.program)} timed out after ${deadline} ms and was killed`
-        )
-      );
-    }, deadline);
+      const child = spawn(listing.program, [...listing.args], {
+        env: { ...process.env, LISTING_ATTEMPT: String(attempt) },
+        stdio: ['ignore', 'pipe', 'inherit'],
+      });
 
-    child.stdout.on('data', (chunk: Buffer) => void (out += chunk.toString()));
-    child.on('error', (error) => {
-      clearTimeout(timer);
-      fail(error);
-    });
-    // `close`, not `exit`: what a listing printed last is read once its stdio has closed
-    child.on('close', () => {
-      clearTimeout(timer);
-      done(
-        out
-          .split(/\r?\n/)
-          .map((line) =>
-            // tab-separated on Windows, since a name may hold a space and a path may be empty
-            windows
-              ? /^\s*(\d+)\t(\d+)\t(\d+)\t([^\t]*)\t([^\t]*)$/.exec(line)
-              : /^\s*(\d+)\s+(\d+)\s*(.*)$/.exec(line)
-          )
-          .filter((found) => found !== null)
-          .map((found) =>
-            windows
-              ? {
-                  command: found[5]!.trim(),
-                  name: found[4]!,
-                  pid: Number(found[1]),
-                  ppid: Number(found[2]),
-                  started: Number(found[3]),
-                }
-              : {
-                  command: found[3]!,
-                  name: '',
-                  pid: Number(found[1]),
-                  ppid: Number(found[2]),
-                  started: 0,
-                }
-          )
-      );
-    });
+      child.stdout.on('data', (chunk: Buffer) => void (printed[attempt] += chunk.toString()));
+
+      return child;
+    },
   });
+  const program = basename(listing.program);
+  // an attempt that was ended and not seen to go is still running, and the failure says so
+  const unended = result.left.length > 0 ? `; not seen to go: pid ${result.left.join(', ')}` : '';
+  const tried =
+    result.attempts > 1
+      ? `; ${result.attempts} were started, and every one before the last said nothing for ${stall} ms and was ended`
+      : '';
+
+  if (result.outcome === 'exited' && result.attempts > 1) {
+    console.info(
+      `listing the process table with ${program} took ${result.attempts} attempts: each before the last said nothing for ${stall} ms and was ended`
+    );
+  }
+
+  if (result.outcome === 'deadline') {
+    throw new Error(
+      `listing the process table with ${program} timed out after ${deadline} ms and was killed${tried}${unended}`
+    );
+  }
+
+  if (result.outcome === 'stalled') {
+    throw new Error(
+      `listing the process table with ${program} said nothing for ${stall} ms, ${result.attempts} times, and each was ended${unended}`
+    );
+  }
+
+  if (result.outcome === 'failed') {
+    throw result.error;
+  }
+
+  return {
+    attempts: result.attempts,
+    table: (printed[result.attempt ?? result.attempts] ?? '')
+      .split(/\r?\n/)
+      .map((line) =>
+        // tab-separated on Windows, since a name may hold a space and a path may be empty
+        windows
+          ? /^\s*(\d+)\t(\d+)\t(\d+)\t([^\t]*)\t([^\t]*)$/.exec(line)
+          : /^\s*(\d+)\s+(\d+)\s*(.*)$/.exec(line)
+      )
+      .filter((found) => found !== null)
+      .map((found) =>
+        windows
+          ? {
+              command: found[5]!.trim(),
+              name: found[4]!,
+              pid: Number(found[1]),
+              ppid: Number(found[2]),
+              started: Number(found[3]),
+            }
+          : {
+              command: found[3]!,
+              name: '',
+              pid: Number(found[1]),
+              ppid: Number(found[2]),
+              started: 0,
+            }
+      ),
+  };
+}
+
+/** The rows of `readTable()`, which is what almost every read wants. */
+async function processes(
+  listing: Listing = systemListing(),
+  deadline = LISTING_DEADLINE,
+  stall = LISTING_STALL
+): Promise<Proc[]> {
+  return (await readTable(listing, deadline, stall)).table;
 }
 
 /**
@@ -3449,6 +3526,91 @@ describe('the process tree a test reads from the table', () => {
     );
   });
 
+  describe('a listing that says nothing (SIG-1213)', () => {
+    /**
+     * A listing that is a node program which says nothing when it is the first attempt, and answers
+     * when it is any other: `LISTING_ATTEMPT` is what `readTable()` gives each, and it writes its
+     * pid so that the one that stalled can be asked about.
+     */
+    const stallsOnce = (pids: string): Listing =>
+      standIn(
+        `const fs = require('fs'); const n = process.env.LISTING_ATTEMPT; fs.writeFileSync(${JSON.stringify(join(pids, 'attempt-'))} + n, String(process.pid)); if (n === '1') setTimeout(() => {}, 20000); else console.log('4 1 sh -c x')`
+      );
+
+    it('should end a listing that says nothing, read the table with a second, and say it took two', async () => {
+      const pids = join(box, 'pids');
+
+      mkdirSync(pids);
+
+      // a window that a node started under load is inside, so that the second is not ended for being slow
+      const read = await readTable(stallsOnce(pids), 30_000, 3000, 3);
+      const first = Number(readFileSync(join(pids, 'attempt-1'), 'utf-8'));
+
+      expect(read.table).toEqual([{ command: 'sh -c x', name: '', pid: 4, ppid: 1, started: 0 }]);
+      expect(read.attempts).toBe(2);
+      // ended, and not left to run for the 20 s it would have
+      for (let i = 0; i < 200 && running(first); i++) {
+        await new Promise((done) => setTimeout(done, 25));
+      }
+
+      expect(running(first), 'the listing that said nothing is gone').toBe(false);
+    }, 30_000);
+
+    it('should fail saying how long every attempt said nothing, when none of them answers', async () => {
+      const error = await readTable(standIn('setTimeout(() => {}, 20000)'), 30_000, 1500, 2).then(
+        () => undefined,
+        (failed: Error) => failed
+      );
+
+      expect(error?.message).toMatch(
+        /^listing the process table with \S+ said nothing for 1500 ms, 2 times, and each was ended$/
+      );
+    }, 30_000);
+
+    it('should name the attempts in a failure at the deadline, when the first said nothing', async () => {
+      // every attempt hangs, and the deadline comes before the third would be ended: 1.5 s each,
+      // and the end of a kill is at once, so the third is begun and the deadline ends it
+      const error = await readTable(standIn('setTimeout(() => {}, 20000)'), 3500, 1500, 3).then(
+        () => undefined,
+        (failed: Error) => failed
+      );
+
+      expect(error?.message).toMatch(
+        /timed out after 3500 ms and was killed; \d+ were started, and every one before the last said nothing for 1500 ms and was ended$/
+      );
+    }, 30_000);
+
+    it('should not end a listing that has begun to answer, however long it takes to finish', async () => {
+      const read = await readTable(
+        standIn(`console.log('4 1 sh -c x'); setTimeout(() => {}, 6000)`),
+        30_000,
+        4000,
+        2
+      );
+
+      // the window is for saying something and not for finishing, so this was never started again
+      expect(read.attempts).toBe(1);
+      expect(read.table).toHaveLength(1);
+    }, 30_000);
+
+    // the real thing, which only a Windows runner can say anything about: the first PowerShell
+    // sleeps before it reads the table, as a hung one does, and the second reads it. Late in the
+    // describe so that the first read of the job, which is the slow one, was another test's
+    it.skipIf(process.platform !== 'win32')(
+      'should end a PowerShell that says nothing and read the table with a second',
+      async () => {
+        vi.stubEnv('LISTING_STALL', '1');
+
+        // ten seconds is more than the slowest warm start measured (0.64 s) a dozen times over
+        const read = await readTable(systemListing(), 45_000, 10_000, 2);
+
+        expect(read.attempts).toBe(2);
+        expect(read.table.some((one) => one.pid === process.pid)).toBe(true);
+      },
+      60_000
+    );
+  });
+
   describe('one budget for the real-bun test (SIG-1128)', () => {
     const children: ChildProcess[] = [];
 
@@ -3522,10 +3684,15 @@ describe('the process tree a test reads from the table', () => {
       // a read that ends by its own deadline must not be what makes the install refuse to start:
       // the budget leaves the install its stop after the copy, the server and a read that took its
       // whole deadline, which is what the first read of a Windows runner may do (it took 17 s once,
-      // and more than 20 s)
+      // and more than 20 s). The deadline holds every attempt (SIG-1213): each one's window and the
+      // end that follows it, 2 x (20 s + 5 s), so a read that stalled once and then answered slowly
+      // is inside it, and the sum is 10 + 5 + 50 + 30 + 10 s of the 115 s budget
+      expect(LISTING_DEADLINE).toBe(LISTING_ATTEMPTS * (LISTING_STALL + END_WAIT));
       expect(
         COPY_DEADLINE + LISTEN_DEADLINE + LISTING_DEADLINE + INSTALL_WINDOWS + INSTALL_SLACK
-      ).toBeLessThanOrEqual(BUDGET);
+      ).toBe(105_000);
+      // and the 10 s over it, which the steps after the first read use: it is room and not a figure
+      expect(BUDGET - 105_000).toBe(10_000);
     });
 
     it('should refuse a step that needs more than is left, with what it had', () => {
