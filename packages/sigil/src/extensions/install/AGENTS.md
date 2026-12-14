@@ -2385,8 +2385,8 @@ asserted by reading the record and the mount's directory back.
     answer `EBUSY` after every retry, which is the leftover this rule excuses. That control is why
     `git.test.ts`'s `left()` leaves `.partial-*` out: Windows would fail its
     "nothing left" assertions on the very leftover this rule excuses. The record case is skipped
-    on Windows, its forced failure being a rename onto a directory. It could not be run on Windows by its author: that the real `EBUSY` is what
-    Windows answers is the ticket's evidence, not this suite's.
+    on Windows, its forced failure being a rename onto a directory. It was first written without Windows, and SIG-1131's `real-busy.test.ts` has since run the
+    same rule against a real refusal, which answered differently from the mock: see "A real refusal" below.
   - **The same defect in four other `finally` blocks, and what a failure means at each one
     (SIG-1125).** The rule is SIG-1124's -- a cleanup that fails never replaces the error in flight --
     and what it means with **no** error is decided by what the leftover costs, which differs:
@@ -2451,16 +2451,99 @@ asserted by reading the record and the mount's directory back.
       never `EBUSY`), that the leftover was not returned (twice running for the refusal, which is
       the case where a leftover is looked at again), and the success. With the bare `rmSync` put
       back all four fail. What it costs: `removeScratch()`'s five retries are about 1.5 s of blocking
-      for an entry that really is held, where the bare call gave up at once, and the Windows flow
-      asks twice (`resolve()`, then the `catch`); not measured on Windows. Not run on Windows by its author: that the real answer is `EBUSY` is
-      SIG-1124's evidence.
+      for an entry that really is held, where the bare call gave up at once. SIG-1131's Windows jobs
+      suggest that holds on node 24 and 26 and not on node 22: the files that refuse three or more
+      removals took about 9 s there against 2 s on 22 (inferred from timings, not measured per call).
+      The Windows flow asks twice (`resolve()`, then the `catch`); not measured on Windows. Not run against a real refusal: SIG-1131's tests hold a scratch
+      directory and a file, and not a cached runtime's entry, so that real answer (`EBUSY` on node 22,
+      `EPERM` on 24 and 26) is the same removal's and is not this site's own.
     - Tests: `dependencies-restore.test.ts` replaces `node:fs`'s `writeFileSync` and `rmSync` for
       the manifest and the `bunfig.toml`; `runtimes-integrity.test.ts` and
       `compile-cleanup.test.ts` in `packages/cli` replace `rmSync` for the scratch directories, and
       the mock reaches `removeScratch()` through the built package (it is inlined). Each site has an
       error-kept case, a success case and a control that nothing refusing leaves nothing; with the
-      plain `finally` put back each site's error-kept and success cases fail. Not run on Windows by
-      its author: that the real answer is `EBUSY` is SIG-1124's evidence.
+      plain `finally` put back each site's error-kept and success cases fail. The mock is the only
+      thing those files hold: what Windows really answers is the next bullet.
+    - **A real refusal, from something really held, on Windows (SIG-1131).** Every test above
+      replaces `rmSync` or `writeFileSync` with a function that throws an `EBUSY`-shaped error, which
+      proves each decision on every platform and nothing about what Windows says. `real-busy.test.ts`
+      here and `compile-real-busy.test.ts` in `packages/cli` hold a thing for real and mock nothing
+      (`it.runIf`/`describe.runIf` `win32`; only the three Windows jobs run them, and they were run
+      there on node 22, 24 and 26, which is the whole of their evidence). **What holds what.** A
+      removal of a directory is refused by a process that has it as its working directory
+      (`HOLD` in `test/executable.ts`, `node -e` with nothing to do, detached). A write to a file is
+      refused by a handle opened with **no sharing**, which PowerShell can ask for
+      (`[IO.FileShare]::None`) and node cannot: `openSync()` holds nothing, because node opens every file with
+      `FILE_SHARE_DELETE`, which is why the ticket's own suggestion was not used. **What each
+      answered**, measured on `windows-latest`: the removal is `EBUSY` from `rmdir` (errno -4082) on
+      node 22 and **`EPERM` from `rm` (errno 1, `EPERM, Permission denied: '<path>'`) on node 24 and 26**,
+      where `rmSync` moved into C++ -- a message that names neither the call nor a busy resource, so
+      nothing may read the removal's `code` or its words. Nothing does: `removeScratch()` swallows
+      whatever it is, and `distrust()` reads the leftover back with `existsSync()`. The one code a
+      message does carry (`withDependenciesOnly()`'s) is a put-back's, which is a **write**, and a
+      write to a file held with no sharing answered `EBUSY` from `open` (errno -4082) on all three. The premise tests assert those answers, so a node that
+      changes them fails there and says so rather than in a decision.
+      **What each site showed.** `fromTarball()`: a manager that outlives its install in the scratch
+      directory, failing the install (exit 1), leaves the manager's error, one `.partial-*` in the
+      extensions directory and no mount, and the real removal of that leftover is refused as above.
+      `withDependenciesOnly()`: with `package.json` held, a successful second install fails with
+      `... could not be put back as it was shipped ... (EBUSY), so nothing was installed` and the
+      error's `cause` is the real `EBUSY` from `open`; a failing one reports the manager's error and
+      nothing of the put-back. `compile.ts` (`compileWithBun()`, the `sigil-compile-*` directory): a
+      `bun` that fails keeps its own error and leaves the directory, one that succeeds returns the
+      binary (1000 bytes) and leaves it, and the real removal of the directory is refused.
+      **What a test cannot reach.** The success path of `fromTarball()` with the removal refused:
+      `moveInto()` renames the scratch directory itself, which a held working directory refuses
+      too, so an install that works leaves nothing to remove and one that cannot move fails with the
+      mount's `CLIError`. The decision is reachable only where nothing is moved -- an upgrade that
+      finds nothing newer, and a dry run -- and neither runs a package manager to start a holder, so
+      those two stay mock-only (`scratch-removal.test.ts`). `fetchedGit()` is the same
+      `removeScratch()` behind a `git` child and was not given a case of its own. **How a holder is
+      kept honest.** A process has its working directory only once it has started, and Windows opens
+      that handle after `spawn()` returns, so the first run saw the removal succeed on node 26: every
+      holder writes `HOLD_READY` and its starter waits for it. PowerShell started detached with no
+      output of its own wrote nothing on any of the three jobs, with `-Command` and `-File` both, and
+      started not detached with its output in a file it worked on all three (why is not known); it
+      is started by a small node program of its own so that `taskkill /T` ends the pair, which
+      `releaseHolders()` does before the directory is removed.
+      **A PowerShell that reports nothing is named and ended (SIG-1131, SIG-1162).** On PR #1086's
+      first attempt (run 49206822455, node 22) the premise "should refuse the write to a file opened
+      with no sharing" waited its 60 s and read an empty `locked` file and an empty log: no `locked`,
+      no `failed:`, no exit, no spawn `error`, on a runner that ran 217 other tests at their usual
+      speed that minute, while the other eleven of the branch's twelve Windows jobs took the lock in
+      0.5 to 1.8 s and two later tests in that same file did in about 1 s. Nothing in it said which
+      of the three programs had not done its part, so `locker.ts` (one definition of the locker, the
+      PowerShell script and the wrapper's marks, for both users) records each step in a file as it is
+      reached: `started` (the locker's pid, its first act), `spawned` (each PowerShell's pid),
+      `began` (a PowerShell's pid, from the script's **first statement**, written with .NET rather
+      than a cmdlet so that it is not a module load that is waited for) and `said` (`locked`, or
+      why not), and `ended` (a PowerShell the locker ended, once it was seen to be gone). A wait that ends prints them -- `the lock was not taken: nothing was said (steps:
+      started 4120; spawned 4188, 5012; began never; said never; ended 4188; the last one reached: spawned)` --
+      from the wrapper's message and from the premise test's assertion, so the next hang names its
+      step. **The retry:** a PowerShell that has said nothing for `PS_WAIT` (15 s: eight times the
+      slowest of the twelve measured starts, 1.8 s) is ended by its pid (`taskkill /T /F /PID`),
+      waited for (up to five seconds, after which the second is started anyway), and started once more
+      -- one retry, not a loop, `ATTEMPTS` in `locker.ts`, and the `taskkill` has a timeout of its own so
+      that the locker is never the thing that hangs. A PowerShell that was **not** seen to go goes into
+      `HOLD_PIDS`, so that `releaseHolders()` still ends it; one that was is left out, since its pid
+      may be somebody else's by the time that runs. After the second the locker writes `failed: PowerShell said nothing for 15000 ms,
+      2 times`. The waits above it are `lockWait()` of it, two attempts and 15 s over (45 s for `PS_WAIT`,
+      half of the test's 90 s): two attempts and the ends between them fit in it, so the locker's own answer and the
+      step report arrive before vitest's bare timeout does. **The retry is proved on every Windows
+      job, not once:** "should end a PowerShell that reported nothing and take the lock with a
+      second" sets `HOLD_STALL=1`, which makes the first PowerShell sleep before its script's first
+      line (a hung one, as far as anything outside can tell), with a `wait` of 8 s, and asserts two
+      were spawned, only the second `began`, the locker saw the first go and the write is refused. The
+      locker's logic was also run on macOS against a stand-in that stalls, to see it end the first and
+      give up after the second. **The cause is not known** and nothing here claims one: the first
+      time a CI log carries `spawned` with no `began` it is PowerShell not reaching its script, and
+      `began` with no `said` is the open itself (SIG-1162 is the open question). A holder of a
+      directory that never writes `HOLD_READY` is named the same way: the wrapper and the compile
+      preload stop with `the holder never started` and exit 5 rather than go on with nothing held,
+      which would have failed later on an assertion about a leftover that was never there.
+      **What stays mock-only:** a removal
+      that is refused after a success, for the two reasons above, and every platform that is not
+      Windows.
   - **The URL decision, and the wording it moved.** Keeping the skip was the other answer, and
     it was refused: a URL record is the one kind a dry run could say nothing about, and an
     answer that costs one download -- which the upgrade it predicts makes anyway -- is better
