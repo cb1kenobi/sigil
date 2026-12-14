@@ -1570,6 +1570,89 @@ reporter's summary, and a run with no timeout has none of them.
   `SIGIL_TIMEOUT_REPORT_WAIT` (milliseconds) for the test of this file, which
   gives its fixtures two seconds.
 
+### Every test's duration is kept in CI, in a file and not in the log (SIG-1217)
+
+The console reporter prints a case's time only when it is 300 ms or more, or when
+its file failed. So for a fast case "the median" read off a job log is the median
+of its **slow** runs, and every run under 300 ms is invisible -- which each of
+SIG-1167, SIG-1206, SIG-1208 and SIG-1215 had to say beside its table, and each
+wrote its own log parser to get as far as it did. Every `Test on ...` job now
+keeps all of them.
+
+**Where to look: the `test-durations-node<N>-<OS>-a<attempt>` artifact of a run,
+kept 14 days, and `node scripts/test-durations.mjs` to read a range of them.**
+`node scripts/test-durations.mjs --runs 40 --os Windows --node 22 --file
+upgrade-options` downloads the artifacts with `gh`, keeps them under
+`--dir`, and prints per case, per OS and node: how many samples there are of it (one a job, bar a name two cases share), its median,
+its 99th percentile, its slowest and the run that slowest was in, and how many
+times it failed. Its header says the rest of what a number is.
+
+- **A reporter, switched on by an environment variable, in the root config.**
+  `SIGIL_TEST_DURATIONS` names the file; the `Test` workflow sets it to
+  `runner.temp/test-durations.json`, and the root `vitest.config.ts` adds
+  `scripts/test-durations-reporter.mjs` to `reporters` only when it is set. The
+  alternative was a flag on the `pnpm coverage` line, and it would have said the
+  same thing in the workflow, but a person could not turn it on locally without
+  copying a long command, and a flag in a workflow step is a thing a later edit to
+  the step drops without anything failing. Either way `reporters` **replaces**
+  vitest's list rather than extending it, and the list is not just `default`:
+  vitest's own is `default` (`minimal` under an agent) plus `github-actions` on
+  Actions, which is where the failure annotations come from. So the config spreads
+  `configDefaults.reporters` and adds its own after, and a run without the variable
+  has no `reporters` key at all and is exactly the run it was. Compared by hand, line
+  for line (times removed), with the variable set and not, under an agent's
+  environment and with `GITHUB_ACTIONS=true`: no difference. `test-durations.test.ts`
+  asserts the list the root config gives in each case, and that a run of the
+  fixtures prints the same with the file named and without it.
+- **A small reporter of ours and not vitest's `json`.** Measured on the same 596
+  tests: the built-in reporter wrote 178,759 bytes (18,809 gzipped) and this one
+  54,011 (10,083 gzipped). The built-in keeps the failure messages, which the log
+  has, an absolute path for every file, which differs by machine, and a start and
+  an end time for every case. This one keeps the project and the path of a
+  file once, and per case its describe path and name, a state, a duration to
+  0.01 ms and its retries. It is `onTestRunEnd`, so it sees every module of every
+  project and the run's reason, and it is one file of under a hundred lines with no
+  dependency.
+- **A failure to write never fails the run.** The reporter catches, says so on
+  stderr and returns; the upload step has `if-no-files-found: ignore`, so a run
+  killed before vitest ended is a job that has no artifact and not one that went
+  red over it. The step runs `if: ${{ !cancelled() }}`, so a job whose tests
+  failed uploads: that is the job worth reading.
+- **The name carries the attempt.** A re-run of a job uploads into the same run and
+  an artifact name cannot be used twice there, so `-a1`, `-a2`. The script treats a
+  re-run as a job of its own, which is what it was.
+- **What it costs, measured on CI.** **Size.** A job's artifact was 530,183 to 538,013 bytes
+  (zipped) on all nine jobs of run 49339722726, about 4.8 MB for the run; the file is
+  2,863,904 bytes (528,937 gzipped) for the 25,617 tests of a local full run. At 14
+  days of retention and the runs this repository makes, that is a few hundred MB
+  held at any time, which is the size to watch, and the reason the file is the small
+  one: vitest's `json` would have been about 7.7 MB a job on the same count (300
+  bytes a test against 90). **Time.** The `Keep test durations` step took 1 to 2 s on every
+  job. The `Run tests` step took 305 to 802 s across them, inside what the same step
+  took in each of the eight runs before it (Windows 22/24/26: 535-854, 572-935 and
+  462-721 s; Linux 425-688, 434-666 and 425-636 s; macOS 309-841, 318-869 and 568-910
+  s), so the job time the reporter adds is below what two runs of one job differ by
+  on a shared runner and cannot be read off job times at all. What it does itself
+  is in the file: `cost` is the milliseconds it spent reading the results, 10 ms for
+  the 25,617 tests above. It is one pass over results vitest holds already, one
+  `JSON.stringify` and one write, after the last test, so a run that is slow or hung
+  is no slower for it.
+- **What it does not keep.** Hooks (`beforeAll` and its kind) have no case to hang
+  a time on and are in no file; a test file's time is kept, and it contains its
+  hooks. A skipped or todo case is in the file with state `s` and no time, and the
+  script leaves it out of every statistic. A case that timed out is a sample at its
+  limit, because that is all vitest knows -- the line SIG-1204's setup file writes
+  to the log is where its real length is. Only the `Test` workflow's matrix writes
+  one: the website's tests and `sources.test.ts` run elsewhere and do not.
+  `examples/*` projects are in it, since the run is the root one.
+- **Tested.** `packages/cli/test/test-durations.test.ts` runs a vitest of its own
+  over `test/fixtures/test-durations/` (a pass, a nested pass that waits 60 ms, a
+  failure, a skip, a todo and a retry) and reads the file back, and runs the script
+  with `--offline` over a directory it writes, 100 samples of one case among them,
+  so that the median, the nearest-rank 99th percentile and the slowest are each a
+  different number. Sabotaged: the percentile's rank, a state mapped wrong, and
+  the config's list each fail one test.
+
 ### What each entry loads at import, and what it only asks for (SIG-328)
 
 SIG-326 put the PNG codec, and `node:zlib` with it, on `@ttylabs/sigil/components`
