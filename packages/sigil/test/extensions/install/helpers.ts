@@ -122,7 +122,8 @@ export function withoutNpmConfig(): void {
  * Do not write 90 000 into a test by hand: a second copy is what the next measurement leaves
  * behind. `git-budget.test.ts` fails a test file in this directory with a top-level
  * `const NAME = 90_000;`, which is the shape the three copies had; it cannot see an inline one,
- * and a few cases here write one for budgets of their own.
+ * and a few cases here write one for budgets of their own. It also fails a test file that imports
+ * `git()`, `repositoryIn()` or `commit()` from here and has no `timeout: GIT_TEST_TIMEOUT` (SIG-1218).
  */
 export const GIT_TEST_TIMEOUT = 90_000;
 
