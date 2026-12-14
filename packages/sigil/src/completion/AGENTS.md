@@ -2485,7 +2485,7 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   the 1,734 jobs that ran it between 2026-12-09 and 2026-12-14 (of 2,198 distinct Windows
   jobs; the rest were cancelled or ended before it): three at vitest's 10 s, one on each node
   (10.2 s to 23.2 s; the one that began this, the case that asks four times, ran 10,460 ms on
-  node 22), and two more kinds below. Every case there is one `execFileSync()` of a Git Bash that asks the
+  node 22), and two more kinds below. A `tab()` there is one `execFileSync()` of a Git Bash that asks the
   app once per line, so vitest cannot end it early and the figure is the case's real length;
   and the "what a script asks the app" and "a source and a value that is not in it" blocks,
   which spawn node and no shell, ran in 0.1 s to 1.3 s on every one of the slow jobs. So it is
@@ -2500,15 +2500,16 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   | the positional the cursor is at           | 0.64 s | 1.2 s | 15.1 s  | 2      |
   | a source throwing or never answering      | 1.6 s  | 2.2 s | 15.1 s  | 2      |
   | an answer with nothing in it              | 0.92 s | 1.5 s | 15.1 s  | 1      |
-  | an extension's option values (SIG-1208)   | 1.3 s  | 2.2 s | 10.5 s  | 1      |
+  | an extension's option values              | 1.3 s  | 2.2 s | 10.5 s  | 1      |
   | every level under an extension (SIG-1026) | 1.6 s  | 2.6 s | 99.7 s  | 1      |
 
-  The others without a limit of their own read a median of 0.3 s to 0.9 s, a p99 of 0.6 s to
-  1.6 s, and failed 0 to 2 times in the same jobs. "Slowest" includes the failures; the median
+  The others without a limit of their own read a median of 0.3 s to 2.3 s (a long answer, 2.3
+  s), a p99 of 0.6 s to 3.9 s, and failed 0 to 2 times in the same jobs; the slowest of them is
+  the baked-in choices where the app cannot be run, which failed at 23.2 s. "Slowest" includes the failures; the median
   and p99 count a case under 0.3 s as 0, because vitest prints a time only past that and the
   others are not in the log. The cases that wait
   on a timer (the source that blocks, the app slow to start, the one that ignores `TERM`, a
-  list of 20,000, a long answer) are 3.3 s to 8.5 s, with 40 s of their own, and the list of
+  list of 20,000) read up to 8.5 s, with 40 s of their own, and the list of
   20,000 keeps the `< 15_000` of SIG-1144 -- 8.5 s was the slowest of 1,734, and on each
   of the seven stalled jobs it read 3.0 s to 5.8 s.
 
@@ -2518,7 +2519,7 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   | node | jobs | a case at 5 s or more | at 10 s or more, or failed |
   | ---- | ---- | --------------------- | -------------------------- |
   | 22   | 569  | 3 (0.5%)              | 1                          |
-  | 24   | 578  | 4 (0.7%)              | 2                          |
+  | 24   | 578  | 6 (1.0%)              | 2                          |
   | 26   | 587  | 6 (1.0%)              | 3                          |
 
   The three kinds of failure are different and the budget is for the first alone. (1) A case
@@ -2533,7 +2534,9 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   So `BASH_CASE` is 60 s, a describe-level `timeout` that is also the bound `tab()` gives its
   spawn: 23.2 s tripled is 70 s, and a limit above what `tab()` waits would never be the one
   to fire. It is 2.6 times the slowest stall that ended, and a hang still fails with the spawn's
-  own error. A case's own `timeout` argument wins over it, which is why the four that have one
+  own error (the one runner slow throughout read 99.7 s for it, so the bound is not exact there).
+  Two cases call `tab()` twice, so they can wait longer than the 60 s; their slowest was 4.3 s
+  and 2.1 s. The 15.1 s rows above are mostly kind (3), the shell that did not start. A case's own `timeout` argument wins over it, which is why the four that have one
   on Windows are unchanged, and a describe's does not reach a hook (SIG-1167):
   `afterEach` stays at 10 s, having timed out once, after (2). The zsh block does not run on Windows (zsh is not on the
   runner; 150 cases skipped in the logs) and has no figure. Sabotaged by taking the option
