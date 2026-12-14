@@ -234,7 +234,31 @@ jobs:
       # median of 5.5 min with no failure that was not SIG-1139's pnpm race (85
       # jobs on 2026-12-13). Empty leaves vitest's own default, which is what
       # GitHub's runners get.
+      #
+      # `SIGIL_TEST_DURATIONS` adds a second vitest reporter beside the console one,
+      # which writes every test's duration to that file (SIG-1217). The console
+      # prints a case's time only when it is 300 ms or more, so without the file
+      # the times of a fast case are not anywhere. It is uploaded below whatever the
+      # run came to, because a job that failed is the one worth reading (a run killed
+      # before vitest ended writes nothing, and that is all a reporter can do).
+      # `scripts/test-durations.mjs` reads these artifacts back.
       - name: Run tests
         run: pnpm coverage
         env:
+          SIGIL_TEST_DURATIONS: ${{ runner.temp }}/test-durations.json
           VITEST_MAX_WORKERS: ${{ runner.environment == 'self-hosted' && '8' || '' }}
+
+      # The name carries the attempt because a re-run of a job uploads again into
+      # the same run, and an artifact name cannot be used twice there. `if-no-files-found:
+      # ignore` because a run killed before vitest ended has no file, and that must
+      # not turn a job red that was not.
+      - name: Keep test durations
+        if: ${{ !cancelled() }}
+        # an artifact service that is down must not turn a green job red
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-durations-node${{ matrix.node }}-${{ runner.os }}-a${{ github.run_attempt }}
+          path: ${{ runner.temp }}/test-durations.json
+          if-no-files-found: ignore
+          retention-days: 14

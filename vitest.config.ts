@@ -1,4 +1,4 @@
-import { defineConfig, type ViteUserConfig } from 'vitest/config';
+import { configDefaults, defineConfig, type ViteUserConfig } from 'vitest/config';
 
 /**
  * One vitest run over every package, rather than one vitest per package driven
@@ -31,6 +31,15 @@ const config: ViteUserConfig = defineConfig({
     // excluded by name: a glob that matches a file is read as a config file,
     // and vitest refuses `examples/AGENTS.md` as one rather than skipping it
     projects: ['packages/*', 'examples/*', '!examples/*.md'],
+    // a second reporter, beside whatever vitest would have used (its own default
+    // list, which is the agent reporter under an agent and adds
+    // `github-actions` on Actions), only when a run asks for it by naming a
+    // file. CI does, to keep every test's duration, which the
+    // default reporter prints only for a slow one. See "Every test's duration
+    // is kept in CI" in packages/sigil/src/testing/AGENTS.md
+    ...(process.env.SIGIL_TEST_DURATIONS
+      ? { reporters: [...configDefaults.reporters, './scripts/test-durations-reporter.mjs'] }
+      : {}),
     silent: false,
     watch: false,
   },
