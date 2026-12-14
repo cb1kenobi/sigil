@@ -1526,6 +1526,10 @@ describe('the questions', () => {
     expect(existsSync(join(apps, 'other', 'package.json'))).toBe(true);
   });
 
+  // 30 s, for two runs of the CLI, one on a faked terminal. On Windows that is 1.0 to 2.2 s in the
+  // 71 job logs that print its time and 1.2 to 1.9 s in three measured for SIG-1167, and one of
+  // the 79 jobs ran it past 10 s. How long that one took is not known -- vitest stopped it at
+  // 10 s -- so 10 s is the slowest measured, and three times it is 30 s.
   it('should open each menu on the entry --yes would have taken', async () => {
     // the defaults are one list, and the menus read their highlight from it: asked
     // interactively, the layout and syntax menus open on the entries --yes takes
@@ -1539,10 +1543,6 @@ describe('the questions', () => {
     expect(run(yes, 'demo', '--yes', '--tui', '--linter', 'none').status).toBe(0);
     expect(existsSync(join(yes, 'demo', 'src', 'commands', 'hello.ts'))).toBe(true);
     expect(existsSync(join(yes, 'demo', 'src', 'ui', 'app.tsx'))).toBe(true);
-    // two runs of the CLI, one on a faked terminal. On Windows that is 1.0 to 2.2 s in the logs of
-    // 71 jobs and 1.2 to 1.9 s in three measured for SIG-1167, and one job ran it past 10 s. How
-    // long that one took is not known -- vitest stopped it at 10 s -- so 10 s is the slowest
-    // measured, and three times it is 30 s
   }, 30_000);
 
   it('should open the linter menu on oxlint, which --yes takes', async () => {

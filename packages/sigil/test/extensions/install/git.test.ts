@@ -617,22 +617,25 @@ function repo(
  * What a case that runs `git` is given on Windows, and what the hook that makes its repositories
  * is (SIG-1167).
  *
- * Read from the logs of 79 Windows jobs between 2026-12-12 and 2026-12-14. On a healthy runner a
- * `git` spawn is 25 to 150 ms, a repository 190 to 510 ms, an install 0.4 to 1 s, and the hook
+ * Read from the logs of 79 Windows jobs between 2026-12-12 and 2026-12-14 (UTC). On a healthy runner
+ * a `git` spawn is 25 to 150 ms, a repository 190 to 510 ms, an install 0.4 to 1 s, and the hook
  * below 0.4 to 0.7 s -- nowhere near 10 s. The failures are another regime, a runner that stalled:
- * there the hook, ten spawns, took 31 s on one job (a spawn costing three seconds), and a case that
- * made its own repository and then installed took 30.4 s on two others, with the whole file at
- * 47 s to 73 s where a healthy run is 14 s. 30 s is the slowest measured, so three times it is 90 s:
- * long enough that a stalled runner is not a failure, and short of the 180 s `git` is itself
- * given, so a `git` that hangs still fails here first. Every case in the block gets it, rather
- * than the five that were seen to fail: other cases of the block ran to 6 s on the same jobs.
+ * there the hook, ten spawns, took about 30 s on one job (a spawn costing three seconds), and a
+ * case that made its own repository and then installed took 30.4 s on two others, with the whole
+ * file at 47 s to 73 s where a healthy run is 14 s. 30 s is the slowest measured, so three times
+ * it is taken as 90 s: long enough that a stalled runner is not a failure, and short of the 180 s
+ * `git` is itself given, so a `git` that hangs still fails here first. Every case of the
+ * block that runs on Windows gets it, rather than the five that were seen to fail: other cases
+ * of the block ran to 6 s on the same jobs, and the one with three fetches to 9.1 s. The two
+ * cases with 30 s below do not run there.
  */
 const GIT_TIMEOUT = 90_000;
 
 const describeGit = describe.skipIf(whichSync('git') === undefined);
 
 describeGit('installExtension() through git', { timeout: GIT_TIMEOUT }, () => {
-  // Ten `git` spawns, which is the hook `GIT_TIMEOUT` was measured on (SIG-1069).
+  // Ten `git` spawns, which is the hook `GIT_TIMEOUT` was measured on. It was 30 s (SIG-1069)
+  // and failed at that on one job.
   const SETUP_TIMEOUT = GIT_TIMEOUT;
 
   // The repositories the cases below only read. Each case used to make its own, five
@@ -938,23 +941,20 @@ describeGit('installExtension() through git', { timeout: GIT_TIMEOUT }, () => {
     });
 
     // three whole fetches, each five `git` processes, which a loaded Windows runner took
-    // longer than the default ten seconds over
-    it(
-      'should take a tree that is the limit and no more, as the download does',
-      { timeout: 60_000 },
-      async () => {
-        const { address } = shared;
-        const { bytes } = await fetchGit(sourceOf(address), dir);
+    // longer than the default ten seconds over (9.1 s on a stalled job, run 49152026759) -- it
+    // is given the block's `GIT_TIMEOUT`, which is room for fifteen spawns at three seconds each
+    it('should take a tree that is the limit and no more, as the download does', async () => {
+      const { address } = shared;
+      const { bytes } = await fetchGit(sourceOf(address), dir);
 
-        // the archive is whole, so a limit of exactly its size is enough and one byte less is not
-        await expect(fetchGit(sourceOf(address), dir, bytes.length)).resolves.toMatchObject({
-          bytes,
-        });
-        await expect(fetchGit(sourceOf(address), dir, bytes.length - 1)).rejects.toThrow(
-          /its tree is larger than/
-        );
-      }
-    );
+      // the archive is whole, so a limit of exactly its size is enough and one byte less is not
+      await expect(fetchGit(sourceOf(address), dir, bytes.length)).resolves.toMatchObject({
+        bytes,
+      });
+      await expect(fetchGit(sourceOf(address), dir, bytes.length - 1)).rejects.toThrow(
+        /its tree is larger than/
+      );
+    });
 
     it.skipIf(process.platform === 'win32')(
       'should stop a git that never stops writing, rather than wait for it to finish',

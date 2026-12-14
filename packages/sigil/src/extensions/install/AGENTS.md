@@ -1257,12 +1257,12 @@ scripts it will not run are something a caller has to be told; they arrive as
   the limit. Fetching from a repository writes nothing to it, so nine cases that each
   made the same `built('ext', '1.0.0')` -- five `git` spawns apiece -- read one made in a
   `beforeAll`, and the GIT_DIR case reads a second, which only it touches. What stays
-  per test is a repository the case changes (a commit, a line of its config), one with
-  files of its own (`export-ignore`, an unbuilt tree, a nested one, a text file for
-  `autocrlf`, a tree past the size limit), and the `@acme/ext` one that asserts a scoped
-  name -- the `export-ignore` and the scoped-name cases read `shared` since SIG-1167, which
-  is a scoped package with a file left out of its archive. A new case that reads `shared` and then writes to it has changed what every case
-  after it reads, so it makes its own.
+  per test is a repository the case changes (a commit, a line of its config) and one with
+  files of its own (an unbuilt tree, a nested one, a text file for `autocrlf`, a tree past the
+  size limit). `shared` is a scoped package with one file left out of its archive since
+  SIG-1167, so the `export-ignore` case and the scoped-name case read it too. A new case that
+  reads `shared` and then writes to it has changed what every case after it reads, so it makes
+  its own.
 
   The archives the tests hand the installer are built in process by `tgz()`, which is
   in `packages/sigil/test/tar.ts` and not in `helpers.ts`: `@ttylabs/cli`'s
@@ -1313,6 +1313,7 @@ scripts it will not run are something a caller has to be told; they arrive as
   defect and this does not hide it: 30 s is a bound for a stalled one. `git.test.ts` has the
   same exposure and kept vitest's 10 s; its slowest case was 7.1 s in SIG-1083's own
   measurement and 5.1 s on an idle job, so the next stall that lands on it fails the same way.
+  (It did, nine times, and SIG-1167 gave it 90 s: see the entry after this one.)
   A case added later that only reads should read a repository made in a `beforeAll`, and that
   hook is given the bound itself, `beforeAll(() => { ... }, GIT_CASE)`, the way `git.test.ts`
   gives its shared repositories `SETUP_TIMEOUT`: a `describe`'s `timeout` reaches its cases and
@@ -1320,14 +1321,15 @@ scripts it will not run are something a caller has to be told; they arrive as
   would meet the same stall with a third of the room. Checked by a hook that outlives a small
   `hookTimeout` inside a `describe` given 5 s: it times out at the hook's limit either way.
 
-- **A Windows case that runs `git` is given 90 s, a hook that makes its repositories the same, and
-  the number is the slowest one measured, tripled (SIG-1167).** Tests failed on Windows at vitest's
-  10 s -- nine tests in the 79 jobs read, across `git.test.ts`, `scratch-removal.test.ts`,
-  `mcp.test.ts`, `new-tui.test.ts` and `prompt-accessible.test.ts` -- and each passed on a
-  rerun. The logs of those jobs are the measurement (vitest prints the time of a slow test), and
+- **A Windows case that runs `git` in `git.test.ts` or `scratch-removal.test.ts` is given 90 s,
+  a hook that makes its repositories the same, and the number is the slowest one measured,
+  tripled (SIG-1167).** Tests failed on Windows at vitest's
+  10 s -- nine times in the 79 jobs read: five in `git.test.ts` (four cases and the hook),
+  and one each in `scratch-removal.test.ts`, `mcp.test.ts`, `new-tui.test.ts` and
+  `prompt-accessible.test.ts` -- and each passed on a rerun. The logs of those jobs are the measurement (vitest prints the time of a slow test), and
   three jobs of the PR that wrote this ran a temporary diagnostic that printed each `git` spawn,
   repository, install and hook: run 49186935484, one job per node version, removed before the PR
-  was ready. What they say is one pattern and not eleven:
+  was ready. What they say is one pattern and not nine:
 
   | case                                             | healthy, p50 and slowest         | stalled runner                |
   | ------------------------------------------------ | -------------------------------- | ----------------------------- |
@@ -1345,7 +1347,8 @@ scripts it will not run are something a caller has to be told; they arrive as
   runner and not a test. So a case is not slow for a reason a smaller test removes, and the fix is
   a budget that holds for the stall with the number written beside it: three times the slowest
   measured, which is 90 s where that was 30 s, and 30 s where all that is known is that vitest
-  stopped it at 10 s. A stall that ends is not a failure; a `git` that hangs still fails at
+  stopped it at 10 s (the hook's 31 s is taken as 30 s, which makes 90 s a little under three times
+  it). A stall that ends is not a failure; a `git` that hangs still fails at
   90 s, short of the 180 s `git` is given by the installer.
 
   What was made smaller is only what was setup a case did not need. The two `git.test.ts`
@@ -1367,6 +1370,12 @@ scripts it will not run are something a caller has to be told; they arrive as
   better part of two minutes and no budget a test is given holds across that. On healthy jobs
   those cases take at most 2.5 s, 2.5 s, 0.75 s and 6.8 s against 60 s, 60 s, 10 s and 60 s,
   so none was changed.
+
+  **`upgrade-options.test.ts` keeps its `GIT_CASE` of 30 s, and was not touched.** It is the same
+  shape -- a repository made and then fetched from, per case -- but none of its cases was among the
+  nine failures in these 79 jobs, and its cases take 0.7 s to 1.9 s on a healthy one, so 30 s is
+  already sixteen times that (see the entry before this one). If one fails at 30 s, it has the
+  evidence this entry has and should be read the same way.
 
   Not a measurement of the stall itself: how long the runner stalls is not in any log, because
   vitest reports a timed-out case at its limit. If a case fails at 90 s, that is the first
