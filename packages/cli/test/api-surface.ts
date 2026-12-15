@@ -469,6 +469,559 @@ export function registryImports(dir: string = join(pkg, 'registry')): RegistryIm
 /** An identifier, as a name in code is spelled. */
 const IDENTIFIER = /[A-Za-z_$][\w$]*/g;
 
+/** A fenced block, or one prose block: a paragraph, a list item, a heading, a table row. */
+type Block = { kind: 'fence'; lines: string[] } | { kind: 'prose'; text: string };
+
+/**
+ * Whether one subpath is the other, or an extension of it.
+ *
+ * `./components` and `./components/spinner` are one entry and a child of it.
+ * `./layout` and `./style` are not. The root is neither an extension of a
+ * subpath nor a subpath of one: an import from `@ttylabs/sigil` under
+ * `./layout` does not make that section about the root.
+ *
+ * @param a - A subpath.
+ * @param b - A subpath.
+ * @returns Whether either contains the other.
+ */
+function relatedSubpath(a: string, b: string): boolean {
+  if (a === b) {
+    return true;
+  }
+  const left = a === '.' ? '' : a.slice(2);
+  const right = b === '.' ? '' : b.slice(2);
+  // `.` slices to `''`. It is related only to itself, which the equality above
+  // already answered, so an empty side is not a prefix of every subpath.
+  if (left === '' || right === '') {
+    return false;
+  }
+  return left.startsWith(`${right}/`) || right.startsWith(`${left}/`);
+}
+
+/**
+ * An import makes a section about its subpath only when no heading in the chain
+ * names a different one. A spinner section under `./components` still imports
+ * `./components/spinner`. A layout section that imports `declare` from `./style`
+ * does not become about `./style`.
+ *
+ * @param subpath - The imported subpath.
+ * @param headings - Subpaths the headings above and here name.
+ * @returns Whether the import documents the section.
+ */
+function importCounts(subpath: string, headings: readonly string[]): boolean {
+  return headings.every((heading) => relatedSubpath(heading, subpath));
+}
+
+/**
+ * A fence with the text of its strings and comments blanked, and with a
+ * template literal blanked around its `${}` interpolations.
+ *
+ * A word in a string or a comment is not a name the fence documents for a
+ * subpath it only imports. An interpolation is code, so a name there is. What
+ * a heading names is asked of the fence as written; this is only for a subpath
+ * the fence imports.
+ *
+ * @param source - The fence.
+ * @returns The same text, with quoted and commented stretches turned into spaces.
+ */
+function withoutQuoted(source: string): string {
+  return scanCode(source, 0, 0).out;
+}
+
+/**
+ * Walks code from `start`, blanking strings and comments.
+ *
+ * `depth` is how many `{` of a `${}` are still open. At `0` the walk is the
+ * fence itself and a `}` is ordinary code. The walk returns when the
+ * interpolation that opened it closes.
+ *
+ * @param source - The fence.
+ * @param start - Where this walk begins.
+ * @param depth - Unclosed `${` braces.
+ * @returns The blanked text and the index the walk stopped at.
+ */
+function scanCode(source: string, start: number, depth: number): { out: string; i: number } {
+  let out = '';
+  let i = start;
+  while (i < source.length) {
+    if (source.startsWith('//', i)) {
+      const end = source.indexOf('\n', i);
+      const stop = end === -1 ? source.length : end;
+      out += ' '.repeat(stop - i);
+      i = stop;
+      continue;
+    }
+    if (source.startsWith('/*', i)) {
+      const end = source.indexOf('*/', i + 2);
+      const stop = end === -1 ? source.length : end + 2;
+      out += ' '.repeat(stop - i);
+      i = stop;
+      continue;
+    }
+    const quote = source[i];
+    if (quote === "'" || quote === '"') {
+      const from = i;
+      i += 1;
+      while (i < source.length && source[i] !== quote && source[i] !== '\n') {
+        i += source[i] === '\\' ? 2 : 1;
+      }
+      if (i < source.length && source[i] === quote) {
+        i += 1;
+      }
+      out += ' '.repeat(i - from);
+      continue;
+    }
+    if (quote === '`') {
+      const templated = scanTemplate(source, i);
+      out += templated.out;
+      i = templated.i;
+      continue;
+    }
+    if (depth > 0 && quote === '{') {
+      depth += 1;
+      out += quote;
+      i += 1;
+      continue;
+    }
+    if (depth > 0 && quote === '}') {
+      depth -= 1;
+      out += ' ';
+      i += 1;
+      if (depth === 0) {
+        return { out, i };
+      }
+      continue;
+    }
+    out += quote;
+    i += 1;
+  }
+  return { out, i };
+}
+
+/**
+ * Blanks one template literal, keeping the code inside each `${}`.
+ *
+ * The string around an interpolation is not a name. The interpolation is, which
+ * is where a `ui` template writes the component and its values.
+ *
+ * @param source - The fence.
+ * @param start - The opening backtick.
+ * @returns The blanked text and the index just after the template.
+ */
+function scanTemplate(source: string, start: number): { out: string; i: number } {
+  let out = ' ';
+  let i = start + 1;
+  while (i < source.length) {
+    if (source[i] === '\\') {
+      const width = i + 1 < source.length ? 2 : 1;
+      out += ' '.repeat(width);
+      i += width;
+      continue;
+    }
+    if (source.startsWith('${', i)) {
+      out += '  ';
+      const inner = scanCode(source, i + 2, 1);
+      out += inner.out;
+      i = inner.i;
+      continue;
+    }
+    if (source[i] === '`') {
+      out += ' ';
+      return { out, i: i + 1 };
+    }
+    out += ' ';
+    i += 1;
+  }
+  return { out, i };
+}
+
+/** A heading and the blocks that belong to it, down to the next heading of the same rank or higher. */
+interface Section {
+  level: number;
+  /** Subpaths the heading names. Empty when it names none. The root holds the page's, if it has one. */
+  named: readonly string[];
+  /** Subpaths a value import in this section's own fences names. */
+  imports: Set<string>;
+  blocks: Block[];
+  children: Section[];
+}
+
+/**
+ * The blocks of a page, in order, split where a span is not allowed to cross.
+ *
+ * A heading and a table row are one line each. A list item or a blockquote starts
+ * a block, and the lines after it are its own. An unclosed fence throws, because
+ * everything after it would be read as code and nothing would say so.
+ *
+ * @param markdown - A page.
+ * @returns The blocks.
+ */
+function markdownBlocks(markdown: string): Block[] {
+  const blocks: Block[] = [];
+  let prose: string[] = [];
+  const endParagraph = (): void => {
+    if (prose.length === 0) {
+      return;
+    }
+    blocks.push({ kind: 'prose', text: prose.join('\n') });
+    prose = [];
+  };
+  let fence: { char: string; length: number; lines: string[] } | undefined;
+  for (const line of markdown.split(/\r?\n/)) {
+    // a backtick fence's info string holds no backtick, so a line that starts with a span is prose
+    const marker = /^\s*(`{3,}(?!.*`)|~{3,})/.exec(line);
+    if (fence) {
+      if (
+        marker &&
+        marker[1]![0] === fence.char &&
+        marker[1]!.length >= fence.length &&
+        /^\s*[`~]+\s*$/.test(line)
+      ) {
+        blocks.push({ kind: 'fence', lines: fence.lines });
+        fence = undefined;
+      } else {
+        fence.lines.push(line);
+      }
+    } else if (marker) {
+      endParagraph();
+      fence = { char: marker[1]![0]!, length: marker[1]!.length, lines: [] };
+    } else if (line.trim() === '') {
+      endParagraph();
+    } else if (/^\s*(?:#|\|)/.test(line)) {
+      endParagraph();
+      blocks.push({ kind: 'prose', text: line });
+    } else {
+      if (/^\s*(?:[-*+]|\d+[.)])(?:\s|$)|^\s*>/.test(line)) {
+        endParagraph();
+      }
+      prose.push(line);
+    }
+  }
+  if (fence) {
+    throw new Error('a code fence is opened and never closed');
+  }
+  endParagraph();
+  return blocks;
+}
+
+/** The identifiers in one piece of code. */
+function identifiers(code: string): string[] {
+  return [...code.matchAll(IDENTIFIER)].map((match) => match[0]);
+}
+
+/** The backtick spans of one prose block. A span stays inside its block. */
+function spanBodies(text: string): string[] {
+  return [...text.matchAll(/(?<!`)(`+)(?!`)([\s\S]*?[^`])\1(?!`)/g)].map((span) => span[2]!);
+}
+
+/**
+ * The subpath a span spells exactly: `` `sigil/ansi` ``, `` `@ttylabs/sigil/ansi` ``,
+ * or the root as `` `sigil` `` or `` `@ttylabs/sigil` ``.
+ *
+ * A longer span is not one. A path inside a sentence or a URL is not a subpath
+ * somebody documented against.
+ *
+ * @param source - The span's text.
+ * @returns The subpath, or `undefined`.
+ */
+function subpathFromSpan(source: string): string | undefined {
+  if (source === '@ttylabs/sigil' || source === 'sigil') {
+    return '.';
+  }
+  const scoped = source.startsWith('@ttylabs/sigil/')
+    ? source.slice('@ttylabs/sigil/'.length)
+    : source.startsWith('sigil/')
+      ? source.slice('sigil/'.length)
+      : undefined;
+  return scoped !== undefined && /^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/.test(scoped)
+    ? `./${scoped}`
+    : undefined;
+}
+
+/** The subpaths the spans of a prose block name. */
+function mentionedSubpaths(text: string): string[] {
+  const found: string[] = [];
+  for (const body of spanBodies(text)) {
+    const subpath = subpathFromSpan(body.trim());
+    if (subpath) {
+      found.push(subpath);
+    }
+  }
+  return found;
+}
+
+/**
+ * The value imports in a fence, which may span lines. A `type` import is
+ * skipped. A namespace import and a default import name nothing: the namespace
+ * allowlists the whole subpath through the section, and a default binding is
+ * not the export `default`.
+ *
+ * A statement is one that starts a line. Its clause stops at `;`, at a newline
+ * that begins another `import`, or at the first `from` followed by a quote, so
+ * a missing semicolon cannot attach a later specifier to an earlier import, and
+ * the word `import` in a comment is not one. A line that starts with the word
+ * `import` and whose first such `from` names a sigil subpath is still one,
+ * which is what a wrapped import is, and a text fence is not told apart from
+ * code.
+ *
+ * @param source - The fence.
+ * @returns Each subpath with the names it imports.
+ */
+function importsIn(source: string): { subpath: string; names: string[] }[] {
+  const found: { subpath: string; names: string[] }[] = [];
+  const statement = importStatement();
+  for (const match of source.matchAll(statement)) {
+    if (match[1]) {
+      continue;
+    }
+    const subpath = subpathFromSpan(match[3] ?? match[4] ?? '');
+    if (!subpath) {
+      continue;
+    }
+    const clause = match[2] ?? '';
+    const names: string[] = [];
+    const brace = /^\s*\*\s+as\s+/.test(clause) ? undefined : /\{([^}]*)\}/.exec(clause);
+    if (brace) {
+      for (const part of brace[1]!.split(',')) {
+        const trimmed = part.trim();
+        if (trimmed === '' || trimmed.startsWith('type ')) {
+          continue;
+        }
+        const imported = (trimmed.split(/\s+as\s+/)[0] ?? '').trim();
+        if (/^[A-Za-z_$][\w$]*$/.test(imported)) {
+          names.push(imported);
+        }
+      }
+    }
+    found.push({ subpath, names });
+  }
+  return found;
+}
+
+/**
+ * An import of `@ttylabs/sigil` that starts a line.
+ *
+ * The clause stops at the first `from` followed by a quote, so `import x from
+ * 'y'` cannot run on into a later `from '@ttylabs/sigil/...'`. A fresh regexp
+ * each call: a global one remembers `lastIndex`.
+ *
+ * @returns The statement pattern.
+ */
+function importStatement(): RegExp {
+  return /(?:^|\n)[ \t]*import\s+(type\b\s+)?((?:(?!\bfrom\s+['"])(?:[^;\n]|\n(?![ \t]*import\b)))*?)\s+from\s+['"](@ttylabs\/sigil(?:\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*)?)['"]|(?:^|\n)[ \t]*import\s+['"](@ttylabs\/sigil(?:\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*)?)['"]/g;
+}
+
+/**
+ * A fence with each sigil import specifier blanked.
+ *
+ * The specifier is a path. Reading it for identifiers makes the entry's own
+ * spelling a documented name: an import from `./components/qrcode` would
+ * document `qrcode` on whatever heading the fence sits under. A `from` in a
+ * comment is blanked with it; the comment was not an import, and the path's
+ * segments are still not names.
+ *
+ * @param source - The fence.
+ * @returns The same text, with those specifiers turned into spaces.
+ */
+function withoutImportSpecifiers(source: string): string {
+  return source.replace(
+    /(\bfrom\s+|\bimport\s*\(\s*|(?:^|\n)[ \t]*import\s+)(['"])(@ttylabs\/sigil(?:\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*)?)\2/g,
+    (match, prefix: string) => prefix + ' '.repeat(match.length - prefix.length)
+  );
+}
+
+/** The heading rank of a one-line block, or `undefined` when it is not a heading. */
+function headingLevel(text: string): number | undefined {
+  const match = /^(#{1,6})(?:\s|$)/.exec(text);
+  return match ? match[1]!.length : undefined;
+}
+
+/**
+ * The one subpath a guide is about, when its opening paragraph names exactly one
+ * and the rest of the introduction does not name another.
+ *
+ * `testing.md` opens on `@ttylabs/sigil/testing` and every section of it is that
+ * subpath. A mention further down the introduction, as `errors.md` makes of
+ * `@ttylabs/sigil/signals`, is not the page.
+ *
+ * @param markdown - A page.
+ * @returns The subpath, or `undefined`.
+ */
+function pageSubpath(markdown: string): string | undefined {
+  const introEnd = markdown.search(/^## /m);
+  const intro = introEnd === -1 ? markdown : markdown.slice(0, introEnd);
+  const prose = intro
+    .split(/\n\s*\n/)
+    .map((paragraph) => paragraph.trim())
+    .filter((paragraph) => paragraph !== '' && !paragraph.startsWith('#'));
+  const lede = prose[0];
+  if (!lede) {
+    return undefined;
+  }
+  const named = [...new Set(mentionedSubpaths(lede).filter((subpath) => subpath !== '.'))];
+  if (named.length !== 1) {
+    return undefined;
+  }
+  for (const paragraph of prose.slice(1)) {
+    if (mentionedSubpaths(paragraph).some((subpath) => subpath !== '.' && subpath !== named[0])) {
+      return undefined;
+    }
+  }
+  return named[0];
+}
+
+/** The heading tree of a page. The root is the introduction, and a guide's subpath lives there. */
+function sections(markdown: string): Section {
+  const page = pageSubpath(markdown);
+  const root: Section = {
+    level: 0,
+    named: page === undefined ? [] : [page],
+    imports: new Set(),
+    blocks: [],
+    children: [],
+  };
+  const stack: Section[] = [root];
+  for (const block of markdownBlocks(markdown)) {
+    const level = block.kind === 'prose' ? headingLevel(block.text) : undefined;
+    if (block.kind !== 'prose' || level === undefined) {
+      stack.at(-1)!.blocks.push(block);
+      continue;
+    }
+    const section: Section = {
+      level,
+      named: [...new Set(mentionedSubpaths(block.text))],
+      imports: new Set(),
+      blocks: [block],
+      children: [],
+    };
+    while (stack.length > 1 && stack.at(-1)!.level >= level) {
+      stack.pop();
+    }
+    stack.at(-1)!.children.push(section);
+    stack.push(section);
+  }
+  return root;
+}
+
+/** Records the subpath of every value import in a section's own fences. */
+function collectImports(section: Section): void {
+  for (const block of section.blocks) {
+    if (block.kind !== 'fence') {
+      continue;
+    }
+    for (const { subpath } of importsIn(block.lines.join('\n'))) {
+      section.imports.add(subpath);
+    }
+  }
+  for (const child of section.children) {
+    collectImports(child);
+  }
+}
+
+/** Adds a name under a subpath. `default` is a keyword in every example that has one. */
+function add(into: Map<string, Set<string>>, subpath: string, name: string): void {
+  if (name === 'default') {
+    return;
+  }
+  let names = into.get(subpath);
+  if (!names) {
+    names = new Set();
+    into.set(subpath, names);
+  }
+  names.add(name);
+}
+
+/**
+ * Attributes every code identifier to the subpaths its section is about.
+ *
+ * A section is about every subpath its heading names and any an ancestor
+ * heading names. A value import counts too, unless a heading in that chain
+ * names a different subpath: `./components` over `./components/spinner` counts,
+ * and `./layout` over `./style` does not. An import's own names are that
+ * import's subpath either way. A word in a string or a comment counts for a
+ * subpath a heading names, and not for a subpath the fence only imports. A
+ * template literal is such a string around its `${}` interpolations, and an
+ * interpolation is code. An import specifier is a path and is not read for
+ * names, and neither is a span that spells a subpath exactly. A prose block is
+ * also about a subpath whose span that block itself holds, so one sentence can
+ * name the entry it is documenting without the whole section becoming about
+ * it. The other spans in that same block count too. An import in a level-1
+ * heading's own blocks is the introduction and is not inherited by later
+ * sections.
+ *
+ * @param section - A heading.
+ * @param ancestorNamed - Subpaths the headings above this one name.
+ * @param ancestorImports - Subpaths the fences above this one import.
+ * @param into - The names, by subpath.
+ */
+function attribute(
+  section: Section,
+  ancestorNamed: readonly string[],
+  ancestorImports: ReadonlySet<string>,
+  into: Map<string, Set<string>>
+): void {
+  const headings = [...ancestorNamed, ...section.named];
+  const imported = new Set(ancestorImports);
+  for (const subpath of section.imports) {
+    imported.add(subpath);
+  }
+  const fromHeading = new Set(headings);
+  const fromImport = new Set<string>();
+  for (const subpath of imported) {
+    if (importCounts(subpath, headings)) {
+      fromImport.add(subpath);
+    }
+  }
+  for (const block of section.blocks) {
+    if (block.kind === 'fence') {
+      const source = block.lines.join('\n');
+      for (const { subpath, names } of importsIn(source)) {
+        for (const name of names) {
+          add(into, subpath, name);
+        }
+        if (importCounts(subpath, headings)) {
+          fromImport.add(subpath);
+        }
+      }
+      // the specifier is a path: `./components/qrcode` is not the name `qrcode`
+      const readable = withoutImportSpecifiers(source);
+      const code = new Set(identifiers(withoutQuoted(readable)));
+      for (const name of identifiers(readable)) {
+        for (const subpath of fromHeading) {
+          add(into, subpath, name);
+        }
+        if (code.has(name)) {
+          for (const subpath of fromImport) {
+            add(into, subpath, name);
+          }
+        }
+      }
+      continue;
+    }
+    const blockTargets = new Set<string>([
+      ...fromHeading,
+      ...fromImport,
+      ...mentionedSubpaths(block.text),
+    ]);
+    for (const body of spanBodies(block.text)) {
+      // `` `@ttylabs/sigil/jsx-runtime` `` names the entry. It does not document `jsx`.
+      if (subpathFromSpan(body.trim()) !== undefined) {
+        continue;
+      }
+      for (const name of identifiers(withoutImportSpecifiers(body))) {
+        for (const subpath of blockTargets) {
+          add(into, subpath, name);
+        }
+      }
+    }
+  }
+  // the page title's import is about the introduction, not every section after it
+  const carried = section.level === 1 ? ancestorImports : imported;
+  for (const child of section.children) {
+    attribute(child, headings, carried, into);
+  }
+}
+
 /**
  * Every identifier the code in a Markdown page shows: inside a fenced block, or
  * inside a backtick span anywhere else.
@@ -482,70 +1035,27 @@ const IDENTIFIER = /[A-Za-z_$][\w$]*/g;
  */
 export function codeIdentifiers(markdown: string): Set<string> {
   const found = new Set<string>();
-  const take = (code: string): void => {
-    for (const match of code.matchAll(IDENTIFIER)) {
-      found.add(match[0]);
-    }
-  };
-
-  const paragraphs: string[] = [];
-  let prose: string[] = [];
-  const endParagraph = (): void => {
-    paragraphs.push(prose.join('\n'));
-    prose = [];
-  };
-  let fence: { char: string; length: number } | undefined;
-  for (const line of markdown.split(/\r?\n/)) {
-    // a backtick fence's info string holds no backtick, so a line that starts with a span is prose
-    const marker = /^\s*(`{3,}(?!.*`)|~{3,})/.exec(line);
-    if (fence) {
-      if (
-        marker &&
-        marker[1]![0] === fence.char &&
-        marker[1]!.length >= fence.length &&
-        /^\s*[`~]+\s*$/.test(line)
-      ) {
-        fence = undefined;
-      } else {
-        take(line);
+  for (const block of markdownBlocks(markdown)) {
+    const pieces = block.kind === 'fence' ? block.lines : spanBodies(block.text);
+    for (const piece of pieces) {
+      for (const name of identifiers(piece)) {
+        found.add(name);
       }
-    } else if (marker) {
-      endParagraph();
-      fence = { char: marker[1]![0]!, length: marker[1]!.length };
-    } else if (line.trim() === '') {
-      endParagraph();
-    } else if (/^\s*(?:#|\|)/.test(line)) {
-      // a heading and a table row are blocks of one line: a span cannot leave either
-      endParagraph();
-      prose.push(line);
-      endParagraph();
-    } else {
-      // a list item or a blockquote starts a block, so a span cannot reach into it from the
-      // line before; the lines after it are its own, as a lazy continuation is
-      if (/^\s*(?:[-*+]|\d+[.)])(?:\s|$)|^\s*>/.test(line)) {
-        endParagraph();
-      }
-      prose.push(line);
-    }
-  }
-  if (fence) {
-    // everything after an unclosed fence would be read as code, and nothing would say so
-    throw new Error('a code fence is opened and never closed');
-  }
-  endParagraph();
-
-  // a span opens with a run of backticks and closes with a run of the same length, and
-  // stays inside its paragraph: one stray backtick must not turn the rest of a page to code
-  for (const paragraph of paragraphs) {
-    for (const span of paragraph.matchAll(/(?<!`)(`+)(?!`)([\s\S]*?[^`])\1(?!`)/g)) {
-      take(span[2]!);
     }
   }
   return found;
 }
 
+/** The README and the guides, which are what a name has to be written in. */
+function documentationPages(): string[] {
+  return [join(pkg, 'README.md'), ...filesUnder(join(pkg, 'docs'), '.md')];
+}
+
 /**
- * Every name the README and the guides show as code.
+ * Every name the README and the guides show as code, on any subpath.
+ *
+ * The size of this set is what says the reader found the pages. Which subpath a
+ * name is documented for is `documentedBySubpath()`.
  *
  * `default` is left out: it is a keyword in every example that has one, so
  * finding it says nothing about the export of that name.
@@ -553,14 +1063,48 @@ export function codeIdentifiers(markdown: string): Set<string> {
  * @returns The names.
  */
 export function documentedNames(): Set<string> {
-  const pages = [join(pkg, 'README.md'), ...filesUnder(join(pkg, 'docs'), '.md')];
   const found = new Set<string>();
-  for (const page of pages) {
+  for (const page of documentationPages()) {
     for (const name of codeIdentifiers(readFileSync(page, 'utf-8'))) {
       found.add(name);
     }
   }
   found.delete('default');
+  return found;
+}
+
+/**
+ * The names one page documents, by the subpath the section they sit in is about.
+ *
+ * @param markdown - A page.
+ * @returns Subpath to names.
+ */
+export function documentedIn(markdown: string): Map<string, Set<string>> {
+  const root = sections(markdown);
+  collectImports(root);
+  const found = new Map<string, Set<string>>();
+  attribute(root, [], new Set(), found);
+  return found;
+}
+
+/**
+ * The names the README and the guides document, by subpath.
+ *
+ * A name written under one subpath is not documented for another subpath that
+ * happens to export it. A page is merged by union: a name documented for a
+ * subpath on any page is documented for it.
+ *
+ * @returns Subpath to names.
+ */
+export function documentedBySubpath(): Map<string, Set<string>> {
+  const found = new Map<string, Set<string>>();
+  for (const page of documentationPages()) {
+    for (const [subpath, names] of documentedIn(readFileSync(page, 'utf-8'))) {
+      for (const name of names) {
+        add(found, subpath, name);
+      }
+    }
+  }
   return found;
 }
 
@@ -571,25 +1115,28 @@ export function key(subpath: string, name: string): string {
 
 /**
  * Whether a name is settled without the pending list or the allowlist: it is
- * documented, a copied component imports it, or one imports its whole subpath.
+ * documented for this subpath, a copied component imports it, or one imports
+ * its whole subpath.
  *
- * A name is matched across subpaths because the barrels re-export the same
- * bindings. That is not true of `default`, which `export *` does not carry, so a
- * default import decides `default` on the subpath it came from and no other.
+ * Documentation is per subpath. A copied component's import is matched across
+ * subpaths, because the barrels re-export the same binding and the component
+ * names the subpath it imported from. That is not true of `default`, which
+ * `export *` does not carry, so a default import decides `default` on the
+ * subpath it came from and no other.
  *
  * @param registry - What the copied components import.
- * @param documented - Every name the README and `docs/` write as code.
+ * @param documented - The names each subpath's own documentation shows as code.
  * @param subpath - The subpath that exports the name.
  * @param name - The name.
  * @returns Whether it is decided.
  */
 export function isDecided(
   registry: RegistryImports,
-  documented: ReadonlySet<string>,
+  documented: ReadonlyMap<string, ReadonlySet<string>>,
   subpath: string,
   name: string
 ): boolean {
-  if (documented.has(name) || registry.namespaces.has(subpath)) {
+  if (documented.get(subpath)?.has(name) || registry.namespaces.has(subpath)) {
     return true;
   }
   if (name === 'default') {

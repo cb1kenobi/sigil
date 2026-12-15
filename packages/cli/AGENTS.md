@@ -7047,15 +7047,67 @@ export became API by default and was found at the release that had to keep it.
 - **Values only, for now.** A type follows the function that takes or returns it, so a
   type check would ask a second time what the first answer settled. A type check is a
   follow-up. The planner's decision, 2026-12-14.
-- **"Documented" is an identifier in a code span or a code block, by name and not by
-  subpath.** `codeIdentifiers()` reads a fenced block whole and a backtick span anywhere
-  else, and **never prose**, one block at a time so a stray backtick cannot turn the rest of a page into code -- a paragraph, a list item, a blockquote, a heading or a table row, since a span crosses none of them, and a list with no blank lines between its items is one block per item -- and an unclosed fence throws: the word `text` in a sentence documents nothing. It is by
-  name because a section per subpath would dictate the README's layout, and the price is
-  that one name documented anywhere covers a same-named export elsewhere (the two `text`
-  functions, the two `applyProps`). `default` is never found, since it is a keyword in
-  every example that has one. A name that merely occurs in an example's code, as `box`
-  does in a snippet about something else, counts: the test cannot tell a mention from a
-  definition, and a real page for it is the reviewer's call and not this test's.
+- **"Documented" is an identifier in a code span or a code block of the section
+  about that subpath (SIG-1230).** `codeIdentifiers()` still reads a fenced block
+  whole and a backtick span anywhere else, and **never prose**, one block at a time
+  so a stray backtick cannot turn the rest of a page into code -- a paragraph, a
+  list item, a blockquote, a heading or a table row, since a span crosses none of
+  them, and a list with no blank lines between its items is one block per item --
+  and an unclosed fence throws: the word `text` in a sentence documents nothing.
+  Which subpath that name counts for is `documentedIn()`. A section runs from a
+  heading to the next heading of the same rank or higher. It documents its names
+  for every subpath the heading names, and for any subpath an ancestor heading
+  names. A value import counts too, unless a heading in that chain names a
+  different subpath: `./components` over an import from `./components/spinner`
+  counts, because one extends the other, and `./layout` over an import from
+  `./style` does not. The root is not an extension of a subpath, nor a subpath
+  of one, so an import from `@ttylabs/sigil` under `./layout` does not document
+  the root for that section. That is how `` `percent` of `available` `` in the layout
+  table stopped counting as `percent()` on `./style` (SIG-1230). An import's own
+  names are still that import's subpath. A word in a string or a comment inside a
+  fence counts for a subpath a heading names, and not for a subpath the fence only
+  imports, which is how the config layer `'runtime'` stopped counting as
+  `runtime()`. A template literal is a string around its `${}` interpolations,
+  and an interpolation is code, so a name there counts for a subpath the fence
+  only imports. An import's specifier is a path and is not read for names, and
+  neither is a span that spells a subpath exactly: `` `@ttylabs/sigil/jsx-runtime` ``
+  does not document `jsx`, and a leaf import under `./components` does not
+  document the leaf's function on the barrel. An import in a level-1 heading's
+  own blocks is the introduction and is not inherited by later sections, so the
+  README's opening import from `@ttylabs/sigil` does not document the root entry
+  for the rest of the page. A span that is exactly `` `sigil` `` still makes that
+  one block about the root
+  entry, and in prose that span usually means the command. Nothing the root
+  exports is decided only by that span. An import is a statement that starts a
+  line. Its clause stops at `;`, at the next line that
+  starts an import, or at the first `from` followed by a quote, so a missing
+  semicolon cannot attach a later specifier to an earlier import, and the word
+  `import` in a comment is not one. A line that starts with the word `import`
+  and whose first such `from` names a sigil subpath is still read as one, which
+  is what a wrapped import is, and a text fence is not told apart from code. A
+  heading that names two subpaths is about both. A prose block also documents
+  its own names for a subpath a span in that block spells exactly
+  (`` `@ttylabs/sigil/components/palette` ``, `` `sigil/ansi` ``),
+  so one sentence can name the entry it is about without the rest of the section
+  becoming about it. The cost is the other spans in that same block: one span
+  naming `./element` makes every span in the block count for it, which is how a
+  list of Markdown block kinds counted `paragraph` for `./element`. `paragraph()`
+  is written under `sigil/element`, which is the function. A guide whose first
+  paragraph names exactly one subpath, and whose introduction names no other, is
+  that subpath: `testing.md` is `./testing`,
+  and a mention of `@ttylabs/sigil/signals` further down `errors.md` is not the page.
+  SIG-1220 matched by name alone, so a name written under one subpath covered
+  every other subpath that exported the spelling. `parseSelector`, written in the
+  selector-syntax error and not under `./style`, was one. A name exported from
+  two subpaths now has to be shown for both.
+  The copied-component allowlist stays by name across subpaths, because a barrel
+  re-exports the same binding the component imported from the leaf. `default` is
+  never a documented name. A name that merely occurs in an example's code, as
+  `box` does in a snippet about something else, still counts for the subpaths
+  that section is about: the test cannot tell a mention from a definition, and a
+  real page for it is the reviewer's call and not this test's. `should not count
+  a name documented under one subpath as documented under another` is the guard,
+  and it fails when the lookup is a flat set again.
 - **The copied components' allowlist is computed.** `registryImports()` parses each
   `registry/*.ts` with `oxc-parser` and reads its import and re-export declarations, so a
   docblock's example import is not an import, and a `type` import is not a value. The
@@ -7067,7 +7119,7 @@ export became API by default and was found at the release that had to keep it.
 - **The pending list is a ratchet.** `PENDING` is grouped by the ticket that settles each
   name, and one group has **no ticket**: names nobody has decided,
   which is a follow-up and not a place to leave them. An entry fails when the name is no
-  longer exported, is documented, or is imported by a copied component -- so a list cannot
+  longer exported, is documented for that subpath, or is imported by a copied component -- so a list cannot
   outlive its reason, and a ticket that documents or unexports a name fails the test until
   it takes the name off. Also when it is listed twice, or is on `ALLOWED` too, since a name
   allowed on purpose is decided. `ALLOWED` follows the same rule, fails a name listed twice and
@@ -7106,11 +7158,13 @@ SIG-1225, 5 for SIG-1226 and 139 for no ticket. Once SIG-1221, SIG-1223 and SIG-
 merged it was 234: 1 for SIG-1222, 89 for SIG-1224 (`diffCells`, SIG-1225's rename of the
 canvas `diff`, joined it, since the old name passed only because the components' `diff()`
 is documented), 5 for SIG-1226 and 139 for no ticket. With SIG-1222 and SIG-1226 merged
-too it was 228: 89 for SIG-1224 and 139 for no ticket. With SIG-1224 merged it is the 139 with no ticket, and every ticketed group is gone. Sabotaged each way: an export appended to
+too it was 228: 89 for SIG-1224 and 139 for no ticket. With SIG-1224 merged it was the 139 with no ticket, and every ticketed group is gone. SIG-1230 documented `decrypt()` and took that name off `./components` and `./components/decrypt`, leaving 137. A second pass put `jsx` on that list beside `Fragment`, `jsxDEV` and `jsxs`, the one export whose only evidence was the spelling of `./jsx-runtime`, and took `createDecrypt` off `./components` and `./components/decrypt` because the README now has a `createDecrypt(options)` entry of its own under `sigil/components`, beside `decrypt(text)`. Being named as the caller in the `decryptReveal()` sentence would not have been enough. That left 136. Sabotaged each way: an export appended to
 `dist/ansi.mjs` fails the decided check and the declarations check; a name taken out of
 `dist/ansi.d.mts`'s export list fails the declarations check; an `internal/routes` import added to
 a registry file fails the copied-component check; a name taken off `PENDING` fails the decided
-check, a stale one fails the ratchet, and a name put on `DROPPED_BY_EMITTER` fails the
+check, a stale one fails the ratchet, a name documented under one subpath and read as
+documented under another fails `should not count a name documented under one subpath as
+documented under another`, and a name put on `DROPPED_BY_EMITTER` fails the
 emitter-drop check unless it is on `PENDING` and the declarations check while it is still
 declared (`./which` `candidates`, which is both).
 
