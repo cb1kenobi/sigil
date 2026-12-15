@@ -63,6 +63,8 @@ const modes = {
   longest: () => (run < 9 ? crash() : answer()),
   always: crash,
   ran: answer,
+  // a crash that takes a second, for a bound that ends one partway through
+  slow: () => setTimeout(crash, 1000),
   other,
   stdout: () => { process.stdout.write(process.env.STAND_IN_CRASH); process.exit(1); },
   clean: () => { process.stderr.write(process.env.STAND_IN_CRASH); process.exit(0); },
@@ -227,6 +229,46 @@ describe('an outage that outlasted every start', () => {
 
     expect(next.runs).toBe(9);
     expect(next.result.outage).toBe(false);
+  });
+
+  it('should be marked where the bound ends a start partway through a crash', () => {
+    // nine crashes fit in 152 s only while each is under 16.9 s. Past that the bound ends the last
+    // start mid-crash, and a call that never had a start run is the outage all the same. Scaled
+    // down: a crash of a second, and a bound that leaves the second start half of one
+    const slow = start('slow', { timeout: 1500 });
+
+    expect(slow.result.attempts.map((attempt) => attempt.status)).toEqual([5, null]);
+    expect((slow.result.error as NodeJS.ErrnoException | undefined)?.code).toBe('ETIMEDOUT');
+
+    const next = start('always');
+
+    expect(next.runs).toBe(1);
+    expect(next.result.outage).toBe(true);
+  }, 30_000);
+
+  it('should be neither marked nor cleared by one start that hung', () => {
+    // a hang is not the crash, and a bash that hangs may or may not be one that starts
+    start('hang', { timeout: 1000 });
+    expect(start('always').runs).toBe(9);
+    start('hang', { timeout: 1000 });
+    expect(start('always').runs).toBe(1);
+  }, 30_000);
+
+  it('should be neither marked nor cleared by a program that is not there', () => {
+    // a zsh that is not installed says nothing about whether Git Bash starts
+    start('always');
+    expect(spawnBashSync(join(dir, 'no-such-bash'), []).attempts).toHaveLength(1);
+    expect(start('always').runs).toBe(1);
+  });
+
+  it('should say why it started once only where that start crashed', () => {
+    start('always');
+
+    // the one start ran and failed, which no number of starts would have changed
+    const ran = failure('other').message;
+
+    expect(ran).toContain('command not found');
+    expect(ran).not.toContain('Started once');
   });
 });
 

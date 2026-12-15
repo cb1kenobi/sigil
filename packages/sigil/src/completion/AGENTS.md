@@ -2646,18 +2646,28 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
 
   **A bash that never starts fails each case after the first in one start (SIG-1234).** Nine starts
   made a Git Bash that is down for the whole job cost every case about 144 s, where SIG-1212's
-  three cost 48 s. So a call that crashed on all nine marks an outage in `bash.ts`, and every call
-  after it is given one start until one is not a crash: a later case fails in about 16 s, and the
-  first start that runs, or fails some way of its own, puts the nine back for the next outage. A
-  call the bound ended before its last start leaves the mark as it found it. The mark is the
-  module's, and vitest evaluates a module once for each test file, so an outage marked in one file
-  never reaches another and each file pays the nine once. A call given one start says so, as
-  `outage` on the result and as a line in `bashError()`'s message. What it gives up: an outage
-  that outlasts nine starts and is still on at the next case's one start fails that case too,
-  where nine more starts might have ridden it out. Sabotaged four ways, each failing the test
-  written for it: never marking, never clearing, marking every call of nine starts whatever it
-  ended in, and ignoring the mark. Without the reset between the helper's own cases, five of its
-  tests fail.
+  three cost 48 s. So a call that ends with no start of it having run marks an outage in
+  `bash.ts`, and every call after it is given one start until a process runs: a later case fails
+  in about 16 s, and the first process that runs, whatever it answers, puts the nine back for the
+  next outage. No start having run is every start crashing, **or the bound ending the last one
+  partway through a crash**, and the second half is not a corner: nine crashes fit in 152 s only
+  while each is under 16.9 s, against 15.1 s to 15.3 s logged, so on a runner a tenth slower the
+  ninth start is killed mid-crash and a rule that waited for nine crashes would never mark at all
+  -- every case would then cost the whole 152 s, which is worse than what the mark is for. The
+  first review round of the mark found that, by a stand-in scaled down 76 times. A spawn that never
+  ran (a `zsh` that is not installed) and a single start that hung leave the mark alone, because
+  neither says whether Git Bash starts; one start that hung is a hang, and the bound ending a
+  second start counts only because the start before it crashed. The mark is the module's, and
+  vitest evaluates a module once for each test file, so an outage marked in one file never reaches
+  another and each file pays the nine once; that holds while `isolate` is left at its default,
+  which no config sets. A call given one start says so, as `outage` on the result, and as a line
+  in `bashError()`'s message where that start was the crash. What it gives up: an outage that
+  outlasts nine starts and is still on at the next case's one start fails that case too, where
+  nine more starts might have ridden it out. Sabotaged eight ways, each failing the test written
+  for it: never marking, never clearing, marking every call of nine starts whatever it ended in,
+  ignoring the mark, not marking a call the bound ended mid-crash, marking one start that hung,
+  clearing for a program that is not there, and the message's line on a start that ran. Without
+  the reset between the helper's own cases, seven of its tests fail.
 
 ### Completing inside a mounted extension: the app is asked at every level (SIG-1026)
 
