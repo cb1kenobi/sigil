@@ -40,26 +40,26 @@ examples on GitHub (`cb1kenobi/sigil`).
 
 ## Task map
 
-| To do this                       | Import from                                           | Read                                                                                                                      |
-| -------------------------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| Add a command                    | `@ttylabs/sigil` (`command()`)                        | [Add a command](../../docs/getting-started.md#add-a-command), [Commands and routing](#commands-and-routing)               |
-| Add subcommands                  | a directory under `src/commands/`                     | [Add subcommands](../../docs/getting-started.md#add-subcommands), [Routes](../../docs/parser.md#routes)                   |
-| Add an option or an argument     | `@ttylabs/sigil`                                      | [Options and arguments](#options-and-arguments), [Declaring options](../../README.md#declaring-options)                   |
-| Share options between commands   | `@ttylabs/sigil` (`options()`)                        | [Sharing options](../../docs/parser.md#sharing-options-between-commands)                                                  |
-| Fail with a message and a code   | `@ttylabs/sigil` (`CLIError`)                         | [Errors and exit codes](#errors-and-exit-codes), [Errors](../../docs/parser.md#errors)                                    |
-| Print JSON for scripts           | nothing: `format: true` and return data               | [Output for people and for scripts](#output-for-people-and-for-scripts), [Output formats](../../README.md#output-formats) |
-| Color and text layout            | `@ttylabs/sigil/ansi`, `/wrap`, `/width`              | [`sigil/ansi`](../../README.md#sigilansi), [`sigil/wrap`](../../README.md#sigilwrap)                                      |
-| Ask a question                   | `@ttylabs/sigil/components/prompt`                    | [Prompts and progress](#prompts-and-progress), [Prompts](../../README.md#prompts)                                         |
-| Show a spinner, a bar or a table | `@ttylabs/sigil/components/spinner`, `/progress`, ... | [`sigil/components`](../../README.md#sigilcomponents)                                                                     |
-| Build a full-screen app          | `@ttylabs/sigil/app`, `/element`, `/renderer`         | [Full-screen apps](#full-screen-apps), [docs/full-screen-apps.md](../../docs/full-screen-apps.md)                         |
-| State and effects                | `@ttylabs/sigil/signals`, `/renderer`                 | [State and effects](#state-and-effects), [`sigil/signals`](../../README.md#sigilsignals)                                  |
-| Build and validate a form        | `@ttylabs/sigil/form`                                 | [`sigil/form`](../../README.md#sigilform)                                                                                 |
-| Styling and themes               | a stylesheet string, `@ttylabs/sigil/themes`          | [The stylesheet](../../docs/full-screen-apps.md#the-stylesheet), [`sigil/themes`](../../README.md#sigilthemes)            |
-| Read and write config files      | `@ttylabs/sigil/config`, `@ttylabs/sigil/paths`       | [Config files](#config-files), [Config files](../../README.md#config-files)                                               |
-| Translate messages               | `@ttylabs/sigil/i18n`                                 | [Translating](../../README.md#translating)                                                                                |
-| Tell users about a new version   | `updateCheck` on the schema, `@ttylabs/sigil/updates` | [`sigil/updates`](../../README.md#sigilupdates)                                                                           |
-| Record usage telemetry           | `afterRun` and `beforeError` on the schema            | [Telemetry](../../docs/telemetry.md), [Hooks](../../README.md#hooks)                                                      |
-| Test it                          | `@ttylabs/sigil/testing`                              | [Testing](#testing), [docs/testing.md](../../docs/testing.md)                                                             |
+| To do this                       | Import from                                           | Read                                                                                                                        |
+| -------------------------------- | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Add a command                    | `@ttylabs/sigil` (`command()`)                        | [Add a command](../../docs/getting-started.md#add-a-command), [Commands and routing](#commands-and-routing)                 |
+| Add subcommands                  | a directory under `src/commands/`                     | [Add subcommands](../../docs/getting-started.md#add-subcommands), [Routes](../../docs/parser.md#routes)                     |
+| Add an option or an argument     | `@ttylabs/sigil`                                      | [Options and arguments](#options-and-arguments), [Declaring options](../../README.md#declaring-options)                     |
+| Share options between commands   | `@ttylabs/sigil` (`options()`)                        | [Sharing options](../../docs/parser.md#sharing-options-between-commands)                                                    |
+| Fail with a message and a code   | `@ttylabs/sigil` (`CLIError`)                         | [Errors and exit codes](#errors-and-exit-codes), [Errors](../../docs/parser.md#errors)                                      |
+| Print JSON for scripts           | nothing: `format: true` and return data               | [Output for people and for scripts](#output-for-people-and-for-scripts), [Output formats](../../README.md#output-formats)   |
+| Color and text layout            | `@ttylabs/sigil/ansi`, `/wrap`, `/width`              | [`sigil/ansi`](../../README.md#sigilansi), [`sigil/wrap`](../../README.md#sigilwrap)                                        |
+| Ask a question                   | `@ttylabs/sigil/components/prompt`                    | [Prompts and progress](#prompts-and-progress), [Prompts](../../README.md#prompts)                                           |
+| Show a spinner, a bar or a table | `@ttylabs/sigil/components/spinner`, `/progress`, ... | [`sigil/components`](../../README.md#sigilcomponents)                                                                       |
+| Build a full-screen app          | `@ttylabs/sigil/app`, `/element`, `/renderer`         | [Full-screen apps](#full-screen-apps), [docs/full-screen-apps.md](../../docs/full-screen-apps.md)                           |
+| State and effects                | `@ttylabs/sigil/signals`, `/renderer`                 | [State and effects](#state-and-effects), [`sigil/signals`](../../README.md#sigilsignals)                                    |
+| Build and validate a form        | `@ttylabs/sigil/form`                                 | [`sigil/form`](../../README.md#sigilform)                                                                                   |
+| Styling and themes               | a stylesheet string, `@ttylabs/sigil/theme/presets`   | [The stylesheet](../../docs/full-screen-apps.md#the-stylesheet), [`sigil/theme/presets`](../../README.md#sigilthemepresets) |
+| Read and write config files      | `@ttylabs/sigil/config`, `@ttylabs/sigil/paths`       | [Config files](#config-files), [Config files](../../README.md#config-files)                                                 |
+| Translate messages               | `@ttylabs/sigil/i18n`                                 | [Translating](../../README.md#translating)                                                                                  |
+| Tell users about a new version   | `updateCheck` on the schema, `@ttylabs/sigil/updates` | [`sigil/updates`](../../README.md#sigilupdates)                                                                             |
+| Record usage telemetry           | `afterRun` and `beforeError` on the schema            | [Telemetry](../../docs/telemetry.md), [Hooks](../../README.md#hooks)                                                        |
+| Test it                          | `@ttylabs/sigil/testing`                              | [Testing](#testing), [docs/testing.md](../../docs/testing.md)                                                               |
 
 ## Use sigil instead of adding a package
 
@@ -136,7 +136,9 @@ every app, and a built app gets `--version`. Do not declare them by hand.
   [Changing a command from a hook](../../docs/parser.md#changing-a-command-from-a-hook).
 - **To run one command from another, call `main()` again** with a list of
   tokens, `schema: state.schema` and `settings: { errorHandler: false }`, and
-  catch what it throws. Never call another command's `run()` off the registry:
+  catch what it throws. `main()` resolves with `{ ok: true, value }` -- `value` is what
+  the command returned -- or `{ ok: false, error }` once it has rendered an error,
+  and never with the parse state. Never call another command's `run()` off the registry:
   it runs over the wrong values, and a lazily loaded one has no `run` yet. See
   [Running one command from another](../../README.md#running-one-command-from-another).
 - **Settings go on the schema** (`settings: { ... }`) when the app is built.
@@ -363,7 +365,7 @@ habits that break here come from React and Ink:
 - **Styling is CSS over cells.** Lengths are whole cells, `border: round` draws
   a box, `:focus` and `:focus-within` are set by the router, and
   `focusable` puts an element in the Tab ring. Pass a theme from
-  `@ttylabs/sigil/themes` as `runApp()`'s `theme`, and swap it with
+  `@ttylabs/sigil/theme/presets` as `runApp()`'s `theme`, and swap it with
   `app.setTheme()`.
 - **Use the shipped views for data**: `ListView`, `TreeListView`, `DataTable`,
   `DiffView`, `Treemap`, `Panel`, `confirmModal()`, `showToast()`, each from its
@@ -461,7 +463,7 @@ Read [docs/testing.md](../../docs/testing.md). The helpers come from
 `@ttylabs/sigil/testing`.
 
 - **`runCommand()` is `main()` with its output read back**: `code`, `out`,
-  `err`, `argv`, `error`. Always pass `argv`, or it reads the test runner's
+  `err`, `argv`, `error`, and `result`, which is the `{ ok, value }` `main()` resolved with. Always pass `argv`, or it reads the test runner's
   own arguments. Run one at a time, never in `it.concurrent`, and keep
   `disableConsoleIntercept` in the vitest config `sigil new` wrote, or output
   written with `console.log()` is lost.

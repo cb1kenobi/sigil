@@ -77,15 +77,14 @@ describe('runCommand()', () => {
   });
 
   it('should report the values even when the command returns one of its own', async () => {
-    // `main()` returns `(await run()) ?? state`, so a command that returns
-    // something hides the state -- which is why this reads it off the hook
-    // rather than off the return
+    // `main()` resolves with a `RunResult` and never with the state, so the state
+    // is read off the hook, whatever the command returned
     const ran = await runCommand({
       argv: ['chris'],
       schema: app({ run: () => 'answered' }),
     });
 
-    expect(ran.result).toBe('answered');
+    expect(ran.result).toEqual({ ok: true, value: 'answered' });
     expect(ran.argv.who).toBe('chris');
     expect(ran.state).toBeDefined();
   });

@@ -91,6 +91,8 @@ export interface MainSettingsCall {
  * @returns Where each `settings` key is, in source order.
  */
 export function mainSettingsIn(parsed: ParsedModule): readonly MainSettingsCall[] {
+  // the default import is still read although the runtime stopped exporting one (SIG-1226): an
+  // app pinned to an earlier runtime writes it, and this toolchain builds that app too
   const reach: ImportBindings[] = [
     importBindings(parsed, RUNTIME, 'main'),
     importBindings(parsed, RUNTIME, 'default'),

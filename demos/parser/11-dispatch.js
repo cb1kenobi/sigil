@@ -99,10 +99,11 @@ const schema = {
  *
  * `errorHandler: false` is the whole of what makes this composable. Left at the
  * default, a nested `main()` *renders* the error, sets `process.exitCode`, and
- * resolves with `undefined` -- so the step looks like it succeeded, the pipeline
- * carries on, and the message is printed by the inner call rather than by
- * whoever knows what the step was for. Measured: the outer call saw `undefined`
- * and an `exitCode` of 1, which is a failure a caller has to go looking for.
+ * resolves with `{ ok: false, error }` -- so a step that does not read it looks
+ * like it succeeded, the pipeline carries on, and the message is printed by the
+ * inner call rather than by whoever knows what the step was for. Measured: the
+ * outer call saw an `exitCode` of 1, which is a failure a caller has to go
+ * looking for.
  *
  * The schema is `state.schema` rather than the module-level one, and that is
  * worth knowing because it is what keeps a dispatch from needing any setup at
@@ -116,13 +117,24 @@ const schema = {
  * @param {string[]} argv - The tokens, exactly as they would have been typed.
  * @returns {Promise<unknown>} Whatever the command returned.
  */
-function run(state, argv) {
+async function run(state, argv) {
   // the root's options are re-read from *this* argv rather than inherited, so a
   // nested dispatch that wants them has to forward them. Measured: an outer
   // `--verbose` came back `false` inside the nested call, because the nested
   // argv never mentioned it
   const forwarded = state.argv.verbose === true ? ['--verbose', ...argv] : argv;
-  return main({ argv: forwarded, schema: state.schema, settings: { errorHandler: false } });
+  // `main()` resolves with a RunResult, and the command's own value is its `value`:
+  // returning the result itself would hand `ship`'s caller `{ ok, value }` for a
+  // value. It is always `ok` here, since `errorHandler: false` rethrows a failure
+  const ran = await main({
+    argv: forwarded,
+    schema: state.schema,
+    settings: { errorHandler: false },
+  });
+  if (!ran.ok) {
+    throw ran.error;
+  }
+  return ran.value;
 }
 
 /** Executing: three commands as three steps of one piece of work. */

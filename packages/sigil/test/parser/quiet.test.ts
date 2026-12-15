@@ -1,5 +1,5 @@
 import { createSpinner } from '../../src/components/spinner.js';
-import main from '../../src/index.js';
+import { main } from '../../src/index.js';
 import { parse } from '../../src/parser/parse.js';
 import { getQuiet, setQuiet } from '../../src/style/output.js';
 import { Internal, type ParseState, type Schema } from '../../src/types.js';

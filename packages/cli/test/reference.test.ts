@@ -6,7 +6,7 @@ import { snapshotJson, snapshotOf } from '../src/reference/snapshot.ts';
 import { syncReference } from '../src/reference/write.ts';
 import type { CommandExample, Schema } from '@ttylabs/sigil';
 import { defaultPassthroughNote } from '@ttylabs/sigil/help';
-import { inEnglish } from '@ttylabs/sigil/i18n';
+import { inEnglish } from '@ttylabs/sigil/internal/toolchain';
 import { commandSurface, type CommandSurface, type SurfaceCommand } from '@ttylabs/sigil/reference';
 import type { Root, RootContent } from 'mdast';
 import { toString } from 'mdast-util-to-string';

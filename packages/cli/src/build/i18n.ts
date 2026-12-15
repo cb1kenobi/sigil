@@ -328,7 +328,7 @@ export function checkCatalogs(input: CatalogCheck): readonly Diagnostic[] {
         message:
           `"${escapeControls(locale)}" translates ${framework.size - missing.length} of sigil's own ${framework.size} ` +
           `messages; the other ${missing.length} render in English. ` +
-          `SIGIL_KEYS from "@ttylabs/sigil/i18n-keys" is the list.`,
+          `SIGIL_KEYS from "@ttylabs/sigil/internal/i18n-keys" is the list.`,
         severity: 'warning',
       });
     }

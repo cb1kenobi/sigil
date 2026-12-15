@@ -87,7 +87,7 @@ describe('default command', () => {
         schema: { commands: { build: { default: true, run: () => 'built' } } },
       });
 
-      expect(result).toBe('built');
+      expect(result).toEqual({ ok: true, value: 'built' });
     });
 
     it('should load a lazily loaded default command module', async () => {
@@ -848,7 +848,7 @@ describe('default command', () => {
 
       vi.restoreAllMocks();
 
-      expect(result).toBeUndefined();
+      expect(result).toMatchObject({ ok: false });
       expect(chunks.join('')).toBe('Error: build failed\n');
       expect((fired[0] as Error).message).toBe('build failed');
       expect(process.exitCode).toBe(1);

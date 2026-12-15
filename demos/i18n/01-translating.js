@@ -82,7 +82,7 @@ function say(label) {
   // and what a `confirm()` would draw and read in this locale. Printed rather
   // than prompted on purpose: `confirmKeys()` is a function of the catalog entry,
   // so it needs no terminal and this demo stays one anybody can pipe
-  const keys = confirmKeys(__`y/n`, true);
+  const keys = confirmKeys(__`y/n`, { fallback: true });
   console.log(
     `    confirm draws ${keys.hint}  yes: ${keys.yes.join(' ')}  no: ${keys.no.join(' ')}`
   );

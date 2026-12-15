@@ -42,7 +42,7 @@ import { analyze, compile, renderImports } from '../src/template/index.js';
 import { CORPUS, type CorpusEntry, REFUSALS } from './template-corpus.js';
 import { createCanvas } from '@ttylabs/sigil/canvas';
 import { box, type Element, HANDLER_PROPS, renderToString, text } from '@ttylabs/sigil/element';
-import { splitDiagnostic } from '@ttylabs/sigil/error-handler';
+import { splitDiagnostic } from '@ttylabs/sigil/internal/toolchain';
 import { createEffect, createRoot, For, render, Show } from '@ttylabs/sigil/renderer';
 import { createEffects, flush, State } from '@ttylabs/sigil/signals';
 import { emit, Expr, type IRNode, parse, ui } from '@ttylabs/sigil/template';

@@ -13,7 +13,7 @@
  * ## One page per subject, one entry per subpath
  *
  * A page is a subject, and a subject may be more than one subpath: `theme` and
- * `themes` are one idea in two files, and `jsx-runtime` is what a compiler
+ * `theme/presets` are one idea in two files, and `jsx-runtime` is what a compiler
  * imports on behalf of `template`. So an entry names its `subpaths`, the first of
  * which is the page's address, and `test/modules.test.ts` holds the whole of
  * `exports` to this list: a subpath that is on no page, and is not in
@@ -169,9 +169,9 @@ export const MODULES: readonly ModuleEntry[] = [
     slug: 'theme',
     name: 'theme',
     group: 'drawing',
-    subpaths: ['theme', 'themes'],
+    subpaths: ['theme', 'theme/presets'],
     description: 'The framework stylesheet, what a theme is, and the themes sigil ships.',
-    readme: ['`sigil/themes`'],
+    readme: ['`sigil/theme/presets`'],
   },
   {
     slug: 'layout',
@@ -330,10 +330,10 @@ export const MODULES: readonly ModuleEntry[] = [
     slug: 'i18n',
     name: 'i18n',
     group: 'command-lines',
-    subpaths: ['i18n', 'i18n-keys'],
+    subpaths: ['i18n'],
     description:
       'Translation: the __ tag, plurals, the locale chain and catalogs, with the English as the key.',
-    readme: ['`sigil/i18n`', '`sigil/i18n-keys`', 'Translating'],
+    readme: ['`sigil/i18n`', 'Translating'],
   },
   {
     slug: 'testing',
@@ -406,8 +406,12 @@ export const NOT_MODULES: Readonly<Record<string, string>> = {
   'components/*': 'one component each, on its page under /docs/components',
   'extensions/install':
     'the extension installer, on the Letting users install extensions guide at /docs/installing-extensions: a module page is addressed by one word and this subpath has a slash in it',
+  'internal/i18n-keys':
+    "sigil's own message keys, read by `sigil check` and `sigil build` to say which an app's catalogs leave untranslated: not an app's API",
   'internal/routes':
     "the route rules `sigil build` shares with the runtime, published so the toolchain can import them: not an app's API",
+  'internal/toolchain':
+    "the few rules the runtime and `@ttylabs/cli` state once, published so the toolchain can import them: not an app's API",
   'package.json': 'the manifest, exported so that tools can read the version',
 };
 

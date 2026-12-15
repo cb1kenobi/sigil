@@ -20,5 +20,4 @@ export {
   decryptView,
   type MaskAlphabet,
   type Random,
-  seeded,
 } from '../decrypt.js';

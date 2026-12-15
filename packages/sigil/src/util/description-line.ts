@@ -21,8 +21,8 @@ import { withoutUnsafe } from './escape-controls.js';
  * or a backtick survives this untouched, and each printer escapes its own.
  *
  * One function for the completion spec and the toolchain's markdown reference,
- * which each wrote it out; published from `@ttylabs/sigil/reference` for the
- * second, because that is the subpath whose surface it is printing.
+ * which each wrote it out; published to the toolchain by
+ * `@ttylabs/sigil/internal/toolchain` for the second (SIG-1222).
  *
  * @param text - The description.
  * @returns It on one line, which may be empty.

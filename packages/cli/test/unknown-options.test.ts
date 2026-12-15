@@ -1,5 +1,6 @@
 import { schema } from '../src/index.ts';
-import { main, type ParseState, type Settings } from '@ttylabs/sigil';
+import { type ParseState, type Settings } from '@ttylabs/sigil';
+import { runCommand } from '@ttylabs/sigil/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -17,10 +18,14 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** `main()` on the toolchain's schema, answering `--version`, without printing it. */
+/**
+ * `main()` on the toolchain's schema, answering `--version`, without printing it, and
+ * the parse state it ran in -- which `main()` does not resolve with, so `runCommand()`
+ * reads it off the hooks.
+ */
 async function version(settings: Settings): Promise<ParseState> {
-  vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
-  return (await main({ argv: ['--version'], schema: schema(), settings })) as ParseState;
+  const ran = await runCommand({ argv: ['--version'], schema: schema(), settings });
+  return ran.state!;
 }
 
 describe("the toolchain's unknown-option setting", () => {
@@ -50,11 +55,11 @@ describe("the toolchain's unknown-option setting", () => {
     await version(settings);
 
     // an unrelated schema, which declares nothing and so takes `--foo` as a value
-    const later = (await main({
+    const later = await runCommand({
       argv: ['--foo'],
       schema: { name: 'other', run() {} },
       settings,
-    })) as ParseState;
+    });
 
     expect(later.argv.foo).toBe(true);
   });

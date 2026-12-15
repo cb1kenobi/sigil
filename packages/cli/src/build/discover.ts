@@ -76,12 +76,7 @@ import { locate, parseModule, type ParsedModule } from './parse-module.ts';
 import { schemaModule } from './schema-module.ts';
 import type { ResolvedCommand } from './tree.ts';
 import { physicalPath } from '@ttylabs/sigil/config';
-import {
-  CLIError,
-  errorMessage,
-  escapeControls,
-  splitDiagnostic,
-} from '@ttylabs/sigil/error-handler';
+import { CLIError, errorMessage, escapeControls } from '@ttylabs/sigil/error-handler';
 import {
   defaultTypeMessage,
   passthroughTypeMessage,
@@ -94,6 +89,7 @@ import {
   parseName,
   readPackage,
 } from '@ttylabs/sigil/internal/routes';
+import { splitDiagnostic } from '@ttylabs/sigil/internal/toolchain';
 import { readFileSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import type { Expression, ObjectExpression, SpreadElement } from 'oxc-parser';

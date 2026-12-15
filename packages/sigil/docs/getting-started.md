@@ -112,6 +112,20 @@ await main({ schema });
 runs it. When something is wrong, it prints the message and sets the exit code
 instead of throwing.
 
+It resolves with a `RunResult`, so a caller that wants to know how the run went
+does not have to read `process.exitCode`: `{ ok: true, value }` where `value` is
+what the command returned (`undefined` for a command that returned nothing, and
+for `--help` and `--version`), or `{ ok: false, error }` after an error was
+printed.
+
+```ts
+const ran = await main({ schema });
+
+if (!ran.ok) {
+  // the message is already printed and the exit code set
+}
+```
+
 The generated command is a plain object:
 
 ```ts

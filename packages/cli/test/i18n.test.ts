@@ -171,7 +171,7 @@ describe('comparing the catalogs', () => {
     // people to stop reading warnings
     expect(check({}, [], ['a', 'b', 'c'])).toEqual([
       '"de" translates 0 of sigil\'s own 3 messages; the other 3 render in English. ' +
-        'SIGIL_KEYS from "@ttylabs/sigil/i18n-keys" is the list.',
+        'SIGIL_KEYS from "@ttylabs/sigil/internal/i18n-keys" is the list.',
     ]);
   });
 

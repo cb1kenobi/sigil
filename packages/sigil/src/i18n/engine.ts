@@ -516,7 +516,7 @@ function capitalize(half: string): string {
  * `pairKeys()` is exact about and this sentence used to be loose about -- being
  * loose about it is what hid the decomposed case.
  *
- * The *lookup* is the caller's -- `confirmKeys(__`y/n`, fallback)` -- for two
+ * The *lookup* is the caller's -- `confirmKeys(__`y/n`, { fallback })` -- for two
  * reasons that both point the same way. It is where every other `__` in this
  * repository is, which is what "it renders at the call site" means; and the key
  * generator deliberately skips this module, because the `__` here is a local
@@ -547,10 +547,21 @@ function capitalize(half: string): string {
  * thing this shape exists to avoid.
  *
  * @param pair - The entry, which is `__`y/n`` at the call site.
- * @param fallback - Whether yes is the default, which is the half capitalized.
+ * @param options - The one thing the hint depends on besides the pair.
+ * @param options.fallback - Whether yes is the default, which is the half capitalized.
  * @returns The hint and the keys.
  */
-export function confirmKeys(pair: string, fallback: boolean): ConfirmKeys {
+export function confirmKeys(pair: string, options: { fallback: boolean }): ConfirmKeys {
+  // a boolean in this position is the call as it was before SIG-1222, from a caller `tsc` never
+  // sees: a `.js` file, or a prompt `sigil add` copied before the change. It is read as the
+  // fallback, because refusing it would make every yes-or-no question in such an app throw
+  // on upgrade, and destructuring it would draw `(y/N)` over a prompt whose Enter says yes.
+  // The type names only the object, so code that type-checks writes the new form
+  const fallback: unknown =
+    typeof options === 'boolean' ? options : (options as { fallback?: unknown } | null)?.fallback;
+  if (typeof fallback !== 'boolean') {
+    throw new TypeError('Expected confirmKeys() options to be { fallback: boolean }');
+  }
   const halves = pair.split('/').map((half) => half.trim());
   const [yesHalf = '', noHalf = ''] = halves;
 
@@ -1010,10 +1021,10 @@ export function saveLocale(): () => void {
  *
  * Exported for the parser's route reader and for the toolchain's markdown reference,
  * which prints a sentence help also prints and must not vary it by locale (SIG-1052).
- * Not for apps. It carries no internal tag, which would strip it from the
+ * Not for apps: it is published at `@ttylabs/sigil/internal/toolchain` and nowhere
+ * else (SIG-1222). It carries no internal tag, which would strip it from the
  * declarations the toolchain compiles against: `@ttylabs/cli` is a separate
- * package and imports it by name (SIG-1110). It stays on this entry until SIG-1222
- * moves it under `internal/`.
+ * package and imports it by name (SIG-1110).
  *
  * @param fn - What to run.
  * @returns What it returned.

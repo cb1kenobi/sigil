@@ -1,4 +1,4 @@
-import main, { options } from '../src/index.js';
+import { main, options } from '../src/index.js';
 import { describe, expect, it } from 'vitest';
 
 describe('options()', () => {
@@ -11,28 +11,35 @@ describe('options()', () => {
 
   it('should declare the same options as a literal would', async () => {
     const group = options({ '-v, --verbose': 'Say more', '--port [n]': { type: 'int' } });
-    const state = await main({
+    let seen: unknown;
+    await main({
       argv: ['--verbose', '--port', '8080'],
-      schema: { help: false, name: 'mycli', options: group },
+      schema: {
+        help: false,
+        name: 'mycli',
+        options: group,
+        run: ({ argv }) => void (seen = argv),
+      },
     });
 
-    expect(state).toMatchObject({ argv: { port: 8080, verbose: true } });
+    expect(seen).toMatchObject({ port: 8080, verbose: true });
   });
 
   it('should declare the same group in more than one place', async () => {
     const group = options({ '--force': 'Do it anyway' });
-    const state = await main({
+    let seen: unknown;
+    await main({
       argv: ['build', '--force'],
       schema: {
         help: false,
         name: 'mycli',
         commands: {
-          build: { options: group },
+          build: { options: group, run: ({ argv }) => void (seen = argv) },
           clean: { options: group },
         },
       },
     });
 
-    expect(state).toMatchObject({ argv: { force: true } });
+    expect(seen).toMatchObject({ force: true });
   });
 });

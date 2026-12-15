@@ -26,12 +26,8 @@
 
 import { referenceDocument } from './markdown.ts';
 import type { UsageErrorCode } from '@ttylabs/sigil';
-import {
-  byCodeUnit,
-  descriptionLine,
-  type CommandSurface,
-  type SurfaceCommand,
-} from '@ttylabs/sigil/reference';
+import { descriptionLine } from '@ttylabs/sigil/internal/toolchain';
+import { byCodeUnit, type CommandSurface, type SurfaceCommand } from '@ttylabs/sigil/reference';
 
 /** One file of a skill, relative to the skill's own directory. */
 export interface SkillFile {

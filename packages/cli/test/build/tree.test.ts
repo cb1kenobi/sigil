@@ -6,8 +6,9 @@ import {
 } from '../../src/build/generate.js';
 import { resolveCommandTree, walkTree, type ResolvedCommand } from '../../src/build/tree.js';
 import { tempDir } from '../temp.js';
-import { Internal, main, type AnyCommand, type ParseState } from '@ttylabs/sigil';
-import { splitDiagnostic } from '@ttylabs/sigil/error-handler';
+import { Internal, main, type AnyCommand } from '@ttylabs/sigil';
+import { splitDiagnostic } from '@ttylabs/sigil/internal/toolchain';
+import { runCommand } from '@ttylabs/sigil/testing';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve as resolvePath } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -64,10 +65,12 @@ describe('resolving a command tree', () => {
     // user cannot debug, so the two walks are asserted against each other
     // rather than each against its own expectation
     const { commands } = resolveCommandTree(commandsDir, { facts: false });
-    const state = (await main({
-      argv: [],
-      schema: { commands: commandsDir, completion: false, schema: false, help: false },
-    })) as ParseState;
+    const state = (
+      await runCommand({
+        argv: [],
+        schema: { commands: commandsDir, completion: false, schema: false, help: false },
+      })
+    ).state!;
     const runtime = [...state.contexts[0]![Internal].commands.keys()];
 
     // the root level, which is where every route rule bites: the `.` and `_`
@@ -173,17 +176,19 @@ describe('resolving a command tree', () => {
 
     // ...and this is what it would have diverged from: one command, named by
     // the package, with the modules beside it not being commands at all
-    const state = (await main({
-      argv: [],
-      schema: { commands: root, completion: false, schema: false, help: false },
-    })) as ParseState;
+    const state = (
+      await runCommand({
+        argv: [],
+        schema: { commands: root, completion: false, schema: false, help: false },
+      })
+    ).state!;
     expect([...state.contexts[0]![Internal].commands.keys()]).to.deep.equal(['everything']);
     expect(
       await main({
         argv: ['everything'],
         schema: { commands: root, completion: false, schema: false, help: false },
       })
-    ).to.equal('one');
+    ).to.deep.equal({ ok: true, value: 'one' });
   });
 
   it('should throw on a directory that is not there', () => {
@@ -839,19 +844,23 @@ describe('a generated tree at run time', () => {
     const commands = await build();
     expect(
       await main({ argv: ['db', 'migrate', 'up'], schema: { commands, help: false } })
-    ).to.equal('up');
+    ).to.deep.equal({ ok: true, value: 'up' });
   });
 
   it("should dispatch a subdirectory's own index module", async () => {
     const commands = await build();
-    expect(await main({ argv: ['config'], schema: { commands, help: false } })).to.equal(
-      'configured'
-    );
+    expect(await main({ argv: ['config'], schema: { commands, help: false } })).to.deep.equal({
+      ok: true,
+      value: 'configured',
+    });
   });
 
   it('should dispatch a TypeScript command module', async () => {
     const commands = await build();
-    expect(await main({ argv: ['build'], schema: { commands, help: false } })).to.equal('built');
+    expect(await main({ argv: ['build'], schema: { commands, help: false } })).to.deep.equal({
+      ok: true,
+      value: 'built',
+    });
   });
 
   it('should describe every command without importing one', async () => {
@@ -859,7 +868,7 @@ describe('a generated tree at run time', () => {
     // by name alone, because a description lives inside a module and reading it
     // means importing it
     const commands = await build();
-    const state = (await main({ argv: [], schema: { commands, help: false } })) as ParseState;
+    const state = (await runCommand({ argv: [], schema: { commands, help: false } })).state!;
     const registry = state.contexts[0]![Internal].commands;
 
     expect(registry.find('build')?.desc).to.equal('build the app');
@@ -877,12 +886,13 @@ describe('a generated tree at run time', () => {
     // exactly where an unbundled one is: described once its module loads, and
     // the build said so at the time
     const commands = await build();
-    const state = (await main({ argv: [], schema: { commands, help: false } })) as ParseState;
+    const state = (await runCommand({ argv: [], schema: { commands, help: false } })).state!;
 
     expect(state.contexts[0]![Internal].commands.find('computed')?.desc).to.equal(undefined);
-    expect(await main({ argv: ['computed'], schema: { commands, help: false } })).to.equal(
-      'computed'
-    );
+    expect(await main({ argv: ['computed'], schema: { commands, help: false } })).to.deep.equal({
+      ok: true,
+      value: 'computed',
+    });
   });
 
   it('should not route an underscore-prefixed module', async () => {
@@ -1012,12 +1022,12 @@ describe('resolving a tree whose names are the file system’s', () => {
       });
 
       expect(at(resolveCommandTree(dir).commands, 'build').alias, `${code}`).toEqual([alias]);
-      const result = (await main({
+      const result = await runCommand({
         argv: [alias],
         schema: { commands: dir },
         settings: { errorHandler: false },
-      })) as ParseState;
-      expect(result.cmd?.name, `${code}`).toBe('build');
+      });
+      expect(result.state?.cmd?.name, `${code}`).toBe('build');
     }
   });
 
@@ -1036,10 +1046,12 @@ describe('resolving a tree whose names are the file system’s', () => {
     const { commands } = resolveCommandTree(dir, { facts: false });
     expect(commands.map((command) => command.name)).to.deep.equal(['deploy']);
 
-    const state = (await main({
-      argv: [],
-      schema: { commands: dir, completion: false, schema: false, help: false },
-    })) as ParseState;
+    const state = (
+      await runCommand({
+        argv: [],
+        schema: { commands: dir, completion: false, schema: false, help: false },
+      })
+    ).state!;
     expect([...state.contexts[0]![Internal].commands.keys()]).to.deep.equal(['deploy']);
   });
 

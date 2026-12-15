@@ -35,17 +35,15 @@
  */
 
 import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
+import { defaultPassthroughNote, formatValue, listedSpellings } from '@ttylabs/sigil/help';
 import {
   commandSlotIsOptional,
-  defaultPassthroughNote,
-  formatValue,
-  listedSpellings,
+  descriptionLine,
+  inEnglish,
   usageTakesOptions,
-} from '@ttylabs/sigil/help';
-import { inEnglish } from '@ttylabs/sigil/i18n';
+} from '@ttylabs/sigil/internal/toolchain';
 import {
   type CommandSurface,
-  descriptionLine,
   type SurfaceArgument,
   type SurfaceCommand,
   type SurfaceOption,

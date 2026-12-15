@@ -134,8 +134,37 @@ await main({
 });
 ```
 
-Resolves with the command's return value; with the `ParseState` when no command
-ran or the command returned nothing; with `undefined` when an error was handled.
+Resolves with a `RunResult`, so a caller knows whether the run failed without
+reading `process.exitCode`, which every concurrent call shares:
+
+```ts
+type RunResult =
+  | { readonly ok: true; readonly value: unknown }
+  | { readonly ok: false; readonly error: unknown };
+```
+
+- `{ ok: true, value }` when the command's `run()` returned, with `value` as it
+  returned it.
+- `{ ok: true, value: undefined }` when it returned nothing, and when no command
+  ran: `--help`, `--version`, a namespace listing its children. Nothing failed and
+  nothing was returned.
+- `{ ok: false, error }` after an error was handled, whether the built-in handler
+  rendered it or your `errorHandler` did. `error` is the one the `beforeError` hooks
+  left, which is the one that was rendered. `settings.errorHandler: false` is not a
+  result: `main()` rejects with the error, as it always has.
+
+```ts
+const ran = await main({ argv, schema });
+
+if (!ran.ok) {
+  // the error was already rendered and `process.exitCode` set
+  log(ran.error);
+}
+```
+
+It is the same type an [`afterRun` hook](#afterrun) is handed as `result`. The parse
+state is not part of it; a command reads it from the argument `run()` is handed,
+and a hook from the one it is handed.
 
 `main()` also puts a listener on `process.stdout` and `process.stderr` before it
 parses anything, so `mycli list | head -1` ends quietly instead of dying with
@@ -397,7 +426,8 @@ its stack still says which line of the module threw.
 
 > [!NOTE]
 > `parse()` is internal — `main()` is the entry point. The parse state is
-> reachable from `main()`'s return value and from every hook.
+> reachable from every hook and from the argument `run()` is handed, and not from
+> what `main()` resolves with.
 
 ---
 
@@ -949,9 +979,11 @@ Two things to know before composing them:
 
 **`errorHandler: false` is what makes a nested call composable.** Left at the
 default, a nested `main()` _renders_ the error, sets `process.exitCode` and
-resolves `undefined` — so a failed step looks like it succeeded, the caller
-carries on, and the message is printed by the inner call rather than by whoever
-knows what the step was for.
+resolves `{ ok: false, error }` — so a step that does not read it looks like it
+succeeded, the caller carries on, and the message is printed by the inner call
+rather than by whoever knows what the step was for. A step whose answer is wanted
+is the `value` of what a successful call resolves with: returning the nested call's
+result from a command returns `{ ok, value }` as that command's value.
 
 **And `catch` it**, which is what `errorHandler: false` is asking you to do: the
 caller knows what the step was for and the outer handler does not. A `beforeError`
@@ -1181,9 +1213,13 @@ hooks: {
 | `cmd`          | the command that ran                                      |
 | `state`        | the parse state it was handed                             |
 
-**`result.value` is what `run()` returned**, not what `main()` answers with:
-`main()` substitutes the parse state for a command that returned nothing, and
-reporting that as the command's value would be a lie about what the command did.
+**`result.value` is what `run()` returned**, as it returned it, and `main()` resolves
+with the same `value` for a command that returned (a run can still resolve `ok: false`
+where the hook saw `ok: true`, when what follows the command -- presenting its value in a
+format, say -- failed) -- a command that returned nothing is `undefined` in both. (`main()`
+used to substitute the parse state for it, which reported the framework's bookkeeping as
+the command's answer.) `main()`'s own `error` can differ from a hook's, since a
+`beforeError` hook may replace it in between and `main()` answers with what was rendered.
 
 **It fires for a command that ran**, which is all it claims. A run answered by
 `--help` or `--version`, one whose command has no `run`, and one whose parse
@@ -2301,8 +2337,7 @@ reworded English sentence shows up as one missing key and one orphan, which is
 exactly the "this string changed" signal. `DEBUG=sigil:i18n` logs every miss at
 run time.
 
-`SIGIL_KEYS` from `@ttylabs/sigil/i18n-keys` is the list of sigil's own
-messages, for a catalog that wants to cover them.
+`sigil check` says how many of sigil's own messages each catalog covers.
 
 ### What is not here
 
@@ -3616,12 +3651,9 @@ JSON, and what JSON cannot write as itself -- and `listedSpellings(opt)` is the
 spellings a row shows, short before long, leaving off the positive spelling a
 negated flag also answers to. `defaultPassthroughNote()` is the one sentence a
 `default` command that claims argv owes its reader, that the app's options still apply
-when it runs without being named, and `usageTakesOptions({ contributed, inherited, own,
-passthrough })` is whether a usage line says `[options]`: a command that claims argv promises
-none it inherits or a hook contributes. `commandSlotIsOptional({ defaultChild, runnable })` is whether
-it says `[command]` rather than `<command>`: a default subcommand or a `run` of the command's own answers
-without one. The toolchain's markdown reference prints with all
-of them, so a page and a help screen cannot come to disagree about the words or the line.
+when it runs without being named. The toolchain's markdown reference prints with these, and
+with two more rules of the usage line that are not an app's API, so a page and a help
+screen cannot come to disagree about the words or the line.
 
 ### `sigil/error-handler`
 
@@ -3661,11 +3693,7 @@ without a `main()` around it, such as a worker, a test or a script that borrows
 sigil's messages. `isSystemError()` is the question the handler asks of what it
 is about to call a crash: an `Error` with a string `code` and a string `syscall`,
 which is how Node's file system errors are told from every other error that has a
-`code`. `splitDiagnostic()` takes a coded developer error's message apart -- its
-code, its sentence, the `in <App> > <Item> > effect` line it carries when it was
-raised under a component, and the guide it points at -- and answers `undefined`
-for a message that is not one, for a tool that folds such a message into a
-sentence of its own. `assertOwnParse()` is what a prompt that names an `option` asks of the
+`code`. `assertOwnParse()` is what a prompt that names an `option` asks of the
 parse it was handed before it reads one, and it throws `SIGIL_FOREIGN_INTERNAL` for a parse
 another copy of `@ttylabs/sigil` built; it is here so that a copy of the prompt in your own
 app can ask it too. The options are `render`, to replace the default renderer,
@@ -3683,34 +3711,7 @@ locale(); // 'de', or undefined for English
 ```
 
 See [Translating](#translating). Also `loadCatalog()`, `resolveLocale()`,
-`normalizeLocale()`, `localeChain()`, `templateKey()` and `loadMountedCatalog()`, and
-`SIGIL_KEYS` from `@ttylabs/sigil/i18n-keys`.
-
-### `sigil/i18n-keys`
-
-Every message the framework itself can print, keyed on its English, so a catalog can
-cover it whole. It is a separate subpath from [`sigil/i18n`](#sigili18n) so that it is on
-nobody's runtime path.
-
-```js
-import { SIGIL_KEYS, SIGIL_PLURAL_KEYS } from '@ttylabs/sigil/i18n-keys';
-import { readFileSync } from 'node:fs';
-
-// a catalog is a flat JSON object keyed on the English; `de.json` here is yours
-const catalog = JSON.parse(readFileSync('locales/de.json', 'utf-8'));
-
-const missing = SIGIL_KEYS.filter((key) => !(key in catalog));
-console.log(`${SIGIL_KEYS.length - missing.length} of ${SIGIL_KEYS.length} translated`);
-```
-
-`SIGIL_KEYS` is the list of keys, and `SIGIL_PLURAL_KEYS` is the few of them whose
-entry may be an object of plural categories rather than a string. The lookup does
-not enforce that -- a plain string is taken for a language with one form for every
-count -- so it is what a translator needs to know and not a check. The list is
-**generated** from the source, because a second copy of the English that somebody
-has to remember to edit is one that goes out of date, and `sigil check` reads it to
-say which keys an app's catalogs are missing, and which they carry that no longer
-exist. See [Translating](#translating).
+`normalizeLocale()`, `localeChain()`, `templateKey()` and `loadMountedCatalog()`.
 
 ### `sigil/terminal`
 
@@ -3739,20 +3740,10 @@ and writes are no-ops.
 
 A program that goes through `main()` already has a listener on `process.stdout`
 and `process.stderr`, and one that writes to them without it attaches
-[`guardOutput()`](#sigiloutput). `isStreamGone()` is the question both ask, and is
-what to ask in a listener of your own:
-
-```js
-import { isStreamGone } from '@ttylabs/sigil/terminal';
-
-isStreamGone(err); // `EPIPE`, `EOF`, `ERR_STREAM_DESTROYED` or `ERR_STREAM_WRITE_AFTER_END`
-isStreamGone(err, process.stdout); // ...and `EIO`, when the stream is a TTY that hung up
-```
-
-The terminal's own listener swallows every error, since its output is
-best-effort, and leaves the exit code alone; a program with output that must not
-be cut short silently rethrows what `isStreamGone()` does not call the reader
-leaving, which is what `guardOutput()` does.
+[`guardOutput()`](#sigiloutput). `isStreamGone()`, the question both ask, is
+`@ttylabs/sigil/output`'s and not this subpath's -- see there. The terminal's own
+listener swallows every error, since its output is best-effort, and leaves the exit code
+alone.
 
 `width` is deliberately **uncapped**, unlike `terminalWidth()`, which stops at
 `MAX_WIDTH`: that cap is a readability limit on generated prose, while this is
@@ -3954,7 +3945,9 @@ rather than the export: `select()`, `confirm()` and the rest of the prompts are
 `@ttylabs/sigil/components/group-multiselect`, and `stopwatch()` and `timer()`
 are `@ttylabs/sigil/components/clock`. Each exports what the barrel exports
 from that module and nothing more, so `@ttylabs/sigil/components` is exactly
-the union of the subpaths, plus the theme, which is `@ttylabs/sigil/theme`. A
+the union of the subpaths, with one exception: `isAbort()` is on
+`@ttylabs/sigil/components/keys` and `@ttylabs/sigil/input`, and not on the barrel.
+The theme is `@ttylabs/sigil/theme`, not a part of either. A
 component's page on the website names its subpath, and its example imports
 from it. Importing two subpaths loads the stack they share once.
 
@@ -7938,7 +7931,7 @@ around it. Up, Down and Ctrl-C are left alone too. Validation and an error line
 are the form's or the caller's, not the field's. `.sigil-text-field`, `-before`,
 `-caret`, `-after` and `-placeholder` are the theme hooks: the host carries the
 background, and the caret of a focused field carries `.sigil-focus`, the role a
-control puts on the part that shows its focus -- `sigil/themes` below says which
+control puts on the part that shows its focus -- `sigil/theme/presets` below says which
 controls do.
 
 #### A text area
@@ -9661,7 +9654,7 @@ the theme; swap it there with `app.cascade.replace(old, next)`.
 
 ```js
 import { runApp, useApp } from '@ttylabs/sigil/app';
-import { AMBER, VIOLET } from '@ttylabs/sigil/themes';
+import { AMBER, VIOLET } from '@ttylabs/sigil/theme/presets';
 
 const app = runApp(App, { theme: VIOLET });
 app.setTheme(AMBER); // the next frame is amber
@@ -10143,13 +10136,13 @@ not wrap, so wrap to the width wanted first.
 Neither reads `--quiet`: each returns a string and the caller does the writing,
 which puts them on `table()`'s side of the line.
 
-### `sigil/themes`
+### `sigil/theme/presets`
 
 Themes sigil ships, as the CSS an app hands to `themedCascade({ theme })`.
 
 ```js
 import { themedCascade } from '@ttylabs/sigil/theme';
-import { VIOLET } from '@ttylabs/sigil/themes';
+import { VIOLET } from '@ttylabs/sigil/theme/presets';
 
 const cascade = themedCascade({ theme: VIOLET });
 ```
@@ -10788,14 +10781,6 @@ machine. Sort anything you print beside the surface with it, rather than with
 `localeCompare`, which reads the process locale. A component copied by
 `sigil add` imports it, so it stays.
 
-`descriptionLine(text)` is a description as one line: every run of whitespace
-one space, then every control character and every format character gone (the
-class `escapeControls()` names, so the bidi overrides, the zero-width characters,
-the joiners and variation selectors included), then trimmed. It is what the
-completion script and the markdown reference both print a `desc` with, since a
-description is one line wherever it is printed and a raw escape in a file is a
-sequence waiting for something to print it.
-
 `escapeRegExp(text)` is a string as a pattern that matches exactly it: every
 character the pattern grammar reads as syntax gets a backslash, so
 `new RegExp(escapeRegExp('a.b'))` matches `a.b` and not `axb`. It is the stand-in
@@ -10832,6 +10817,19 @@ reader leaves, later writes land nowhere and the exit code is whatever the
 command's own result was; it is not `141`, and it is not a stack trace. Pass
 streams to guard others. It is never taken off, because the `EPIPE` for the last
 write arrives after the program has finished.
+
+**`isStreamGone()`** is the question `guardOutput()` and the terminal's own listener
+both ask, and is what to ask in a listener of your own.
+
+```js
+import { isStreamGone } from '@ttylabs/sigil/output';
+
+isStreamGone(err); // `EPIPE`, `EOF`, `ERR_STREAM_DESTROYED` or `ERR_STREAM_WRITE_AFTER_END`
+isStreamGone(err, process.stdout); // ...and `EIO`, when the stream is a TTY that hung up
+```
+
+A program with output that must not be cut short silently rethrows what
+`isStreamGone()` does not call the reader leaving, which is what `guardOutput()` does.
 
 **`writeOut()`** and **`writeTo()`** are for output somebody will read as data.
 When the stream is the process's own `process.stdout` or `process.stderr` and is

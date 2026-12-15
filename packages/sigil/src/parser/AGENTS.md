@@ -650,9 +650,9 @@ the one call site is inside `main()`.
   a test rather than a worry.
 
 - **`result.value` is what `run()` returned, before `main()`'s `?? state`.**
-  `main()` answers with the parse state for a command that returned nothing, and
-  reporting that as the command's value would be a lie about what the command
-  did. It is also what keeps one notion of a command's result, and there are two
+  (`main()` answered with the parse state for a command that returned nothing
+  when this was written; SIG-1227 removed the substitution and `main()`'s `value`
+  is now this one, below.) It is also what keeps one notion of a command's result, and there are two
   readers of it now, which the shape is what keeps agreeing: `main()` hands
   `result.value` to `writeFormatted()` (`src/index.ts`) when an output format is
   selected, and since SIG-751 `commandLine().run()` records it through a wrapped
@@ -2511,6 +2511,46 @@ in `dist.test.ts` follow the name without a rule of their own. The two importers
 `@ttylabs/cli`, `build/tree.ts` and `build/discover.ts`, and four of its tests,
 read it by the new name.
 
+**The toolchain's own names are on `@ttylabs/sigil/internal/toolchain`, and the
+key table is at `@ttylabs/sigil/internal/i18n-keys` (SIG-1222).** Five names sat on
+public subpaths only because `@ttylabs/cli` imports them -- `inEnglish()` on
+`./i18n`, `splitDiagnostic()` (and `DiagnosticParts`) on `./error-handler`,
+`descriptionLine()` on `./reference`, and `commandSlotIsOptional()` and
+`usageTakesOptions()` on `./help` -- and a name on a public entry is semver after
+1.0. One subpath rather than one per subsystem, because the point is that an
+`internal/` segment says "not an app's", and five names in four groups would be four
+entries to keep in `exports`, `tsdown.config.ts`, the ceilings and the website's
+`NOT_MODULES` for what is one claim. `./i18n-keys` was always the toolchain's and
+`sigil check` reading it is the whole of what uses it, so the subpath moved whole,
+with no alias at the old name; the README's `sigil/i18n-keys` section went with it,
+which is what `exports.test.ts` already holds the README to for `internal`.
+`sigil check`'s own warning still names the subpath, because it is where `SIGIL_KEYS`
+is and the person reading it is a translator with a `node_modules`.
+
+What decided each name was the generated `registry/`: a name a copied component
+imports can never move, and `should import no internal subpath` in
+`test/registry.test.ts` holds the other direction -- no copy imports `./internal/*`,
+which is for `@ttylabs/cli` only. `byCodeUnit()` and `escapeRegExp()` are on
+`./reference` for that reason and stay. `usageTakesOptions()` moved into
+`help/command-slot.ts` beside `commandSlotIsOptional()` rather than being re-exported
+from `help/index.ts`: re-exporting it made the entry's graph the help screen's,
+201,390 B against 7,242 B as of this change, which is what the ceiling in
+`dist.test.ts` records. `the toolchain's names` there reads every built entry and
+asks that each name is on this one and no other; it is the guard that a name does not
+quietly come back to a public subpath through a barrel. The internal modules that
+need `inEnglish()` (`parse.ts`, `routes.ts`) import it from `i18n/engine.ts`, since
+the barrel no longer names it.
+
+`confirmKeys(pair, { fallback })` took the one positional boolean of the i18n
+barrel into an options object in the same change, because it lives in the file this
+one edits and is on a public subpath (SIG-1225's rule about a positional boolean).
+Its three callers -- two prompts and the i18n demo -- are copies an app may hold, so
+the old call is a type error and still works: a boolean in that position is read as
+the fallback at run time. Refusing it, which the first version did, made every
+yes-or-no question in an app holding a copied `confirm()` throw on upgrade, where the
+worst the boolean ever did was the hint. Anything else that names no boolean
+`fallback` throws.
+
 ### A route's name is the file system's, taken literally (SIG-389)
 
 - **A name a file, a directory or a manifest gave is never a name string.** It
@@ -3599,8 +3639,8 @@ app that had somebody looking. Chris decided on 2026-11-24 that both are
   `writeFully()`, `writeTo()` and `writeOut()` were `packages/cli/src/output.ts`,
   and the toolchain imports them from `@ttylabs/sigil/output` now rather than
   keeping a copy. `isStreamGone()` moved with them from `terminal/index.ts`,
-  which re-exports it, so the name is unchanged for everybody who imports it
-  from there. The subpath exists because `main()` is on the root entry's static
+  which re-exported it until SIG-1226 took that away, so `@ttylabs/sigil/output`
+  is the only place it is imported from. The subpath exists because `main()` is on the root entry's static
   graph and must not drag the terminal, the wrapper and the width tables onto
   every app for a predicate: `output.mjs` imports `node:fs` and nothing else
   (`test/dist.test.ts` holds both halves, as of this entry about 1.1 kB), against
@@ -3963,6 +4003,63 @@ replaced by `inputs` (the `=`-joined and the unknown-option tests fail), the cla
 skipped on the ordinary match and on the topic path (one each), the default's empty
 array dropped, the refusal dropped (four declarations, the loaded module, and an argument
 written into the name), and each completion rule dropped (the walk, the spec).
+
+### What `main()` resolves with: a `RunResult` (SIG-1227)
+
+- **`main()` resolves with the type the `afterRun` hook is handed, and never with the
+  parse state.** It was typed `Promise<ParseState | unknown>`, which is
+  `Promise<unknown>`, and answered one of three things: the command's return value,
+  the state when the command returned nothing (`result.value ?? state`), or `undefined`
+  after a handled error. A caller could not tell a failure from a command with
+  nothing to say, and a host reading `process.exitCode` to find out was reading a value
+  every concurrent call in the process shares. Now it is `{ ok: true, value }` or
+  `{ ok: false, error }`, and the `RunResult` docblock that called the substitution
+  "a lie" has nothing left to call one: the hook and the caller are told the same thing.
+- **What `value` holds where nothing returned one, and where nothing ran.** A command
+  that returned nothing is `{ ok: true, value: undefined }`, exactly what its hook is
+  told. A run no command answered -- `--help`, `--version`, a namespace printing its
+  children, an app that declared commands and was given none -- is also
+  `{ ok: true, value: undefined }`: nothing failed and nothing was returned, and a
+  third shape (`{ ok: true, ran: false }`) would be a field every caller learns for
+  the one case that has no value to carry. The two are not told apart by the result,
+  and a caller that needs to know argv asked for help reads `state.help` in an
+  `afterParse` hook, which is what `runCommand()` does for `state`. That covers
+  `--help`, `-h` and the `help` command and **not** the screen printed for an app
+  given no command or a namespace given nothing after it: `main()` decides that after
+  the parse and prints it from a copy, so the hook never sees it, and the docs say so
+  rather than promise it. `null` is a value now: `?? state` used to read it as nothing.
+- **`{ ok: false, error }` carries the error that was rendered**, which is the one the
+  `beforeError` hooks left and not always the one `afterRun` saw, since a hook may
+  replace it in between. It is returned for the built-in handler and for a function
+  `errorHandler` alike, whatever the function did with it. `errorHandler: false` is
+  **not** a result: it rethrows, as it always has, and that is what a composing
+  command catches.
+- **`main()` can say `ok: false` for a run the hook called `ok: true`.** `afterRun`
+  fires before what follows the command: a format that cannot present its value
+  (`SIGIL_OUTPUT_NO_DATA`, a `Map`) and an update notice that throws are errors of the
+  presentation, handled after the hook was told the command returned. The result
+  is about the call, so it is `{ ok: false, error }` and the exit code is non-zero,
+  and the hook's is about the command. Pinned in `test/sigil.test.ts`.
+- **A new object each time, never the hook's.** `fireAfterRun()` freezes the result it
+  hands hooks, and what `main()` returns is the caller's to do with as it likes.
+- **`ParseState` is reachable from `run()`'s argument and every hook, and no longer
+  from here.** That is the whole of what the change removes, and every caller that
+  read it off the return moved: the testing helper reads it off the hooks as it
+  already did, the MCP child reads `value` off the result instead of wrapping the app's
+  `afterRun`, and the tests that wanted a state took it from `afterParse` or
+  `runCommand()`. `RanCommand.result` is the `RunResult` for the same reason
+  (`error` beside it is the same object on a failure).
+- **`commandLine().run()` differs, on purpose.** It resolves with
+  `{ exitCode, format, value }`, and its `value` is still read off an `afterRun` hook
+  rather than off `main()`'s result. The value alone could be read off the result now, but
+  `format` is `state.format`, which only the hook is handed, so the result would be
+  one path and the format another to one answer; and a line that failed is its
+  `exitCode` rather than an `ok: false`, because it rejects or reports through the
+  code a host is already reading. See "`run()` resolves with `{ exitCode, format,
+  value }`" in `src/components/AGENTS.md`.
+- A command that returns a nested `main()`'s answer returns its `RunResult` as its own
+  value; `return (await main(...)).value` is what an app that meant to forward the
+  value writes, and `demos/parser/11-dispatch.js` does.
 
 ### Type inference
 

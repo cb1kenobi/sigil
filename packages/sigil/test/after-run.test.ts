@@ -223,7 +223,7 @@ describe('afterRun', () => {
         },
       };
 
-      expect(await main({ argv: ['build'], schema })).toBe('built');
+      expect(await main({ argv: ['build'], schema })).toEqual({ ok: true, value: 'built' });
       expect(seen).toEqual([]);
     });
 
@@ -316,11 +316,10 @@ describe('afterRun', () => {
       expect(result).toEqual({ ok: true, value: { artifacts: 2 } });
     });
 
-    it('should carry the raw return rather than main()’s ?? state', async () => {
-      // `main()` answers with the parse state for a command that returned
-      // nothing, and reporting that as the command's value would be a lie about
-      // what the command did -- which matters because this is the value a
-      // serializer will be handed
+    it('should carry the raw return, and main() resolves with the same value rather than the parse state', async () => {
+      // `main()` used to answer with the parse state for a command that returned
+      // nothing, which reported the framework's bookkeeping as the command's
+      // value -- and is no longer the case (SIG-1227): both say `undefined`
       let value: unknown = 'unset';
       const schema = {
         hooks: {
@@ -334,14 +333,14 @@ describe('afterRun', () => {
       const result = await main({ argv: ['nil'], schema });
 
       expect(value).toBeUndefined();
-      // and the half that makes it a claim: `main()` answered with the state
-      expect((result as ParseState).argv).toEqual({});
+      // and the half that makes it a claim: `main()` answered with the same
+      expect(result).toEqual({ ok: true, value: undefined });
     });
 
-    it('should carry a null return, which main() also substitutes away', async () => {
-      // `?? state` reads `null` as nothing too, so this is the second input
-      // where the result and `main()`'s answer differ -- and the one somebody
-      // writes by accident
+    it('should carry a null return, which main() used to substitute away', async () => {
+      // `?? state` read `null` as nothing too, so this was the second input where
+      // the result and `main()`'s answer differed -- and the one somebody writes by
+      // accident. `null` is a value, and `main()` hands it back as one
       let value: unknown = 'unset';
       const schema = {
         hooks: {
@@ -355,7 +354,7 @@ describe('afterRun', () => {
       const result = await main({ argv: ['nil'], schema });
 
       expect(value).toBeNull();
-      expect((result as ParseState).argv).toEqual({});
+      expect(result).toEqual({ ok: true, value: null });
     });
 
     it('should carry a falsy value main() hands straight back', async () => {
@@ -369,7 +368,7 @@ describe('afterRun', () => {
         commands: { zero: { run: () => 0 } },
       };
 
-      expect(await main({ argv: ['zero'], schema })).toBe(0);
+      expect(await main({ argv: ['zero'], schema })).toEqual({ ok: true, value: 0 });
       expect(value).toBe(0);
     });
 
@@ -679,7 +678,7 @@ describe('afterRun', () => {
       const result = await main({ argv: ['build'], schema });
       stderr.restore();
 
-      expect(result).toBe('built');
+      expect(result).toEqual({ ok: true, value: 'built' });
       expect(stderr.text).toBe('');
       expect(process.exitCode).toBeUndefined();
     });
@@ -694,7 +693,7 @@ describe('afterRun', () => {
       const result = await main({ argv: ['build'], schema });
       stderr.restore();
 
-      expect(result).toBe('built');
+      expect(result).toEqual({ ok: true, value: 'built' });
       expect(stderr.text).toBe('');
     });
 
@@ -728,7 +727,7 @@ describe('afterRun', () => {
       const result = await main({ argv: ['build'], schema });
       stderr.restore();
 
-      expect(result).toBe('built');
+      expect(result).toEqual({ ok: true, value: 'built' });
       expect(stderr.text).toBe('');
     });
 
@@ -756,7 +755,7 @@ describe('afterRun', () => {
       const result = await main({ argv: ['build'], schema });
       stderr.restore();
 
-      expect(result).toBe('built');
+      expect(result).toEqual({ ok: true, value: 'built' });
       expect(stderr.text).toBe('');
     });
   });
@@ -784,7 +783,7 @@ describe('afterRun', () => {
 
       const stderr = captureStderr();
       // resolves rather than rejects, which is the claim
-      await expect(main({ argv: ['boom'], schema })).resolves.toBeUndefined();
+      await expect(main({ argv: ['boom'], schema })).resolves.toMatchObject({ ok: false });
       stderr.restore();
 
       expect(stderr.text).toBe('Error: the real failure\n');
@@ -809,7 +808,7 @@ describe('afterRun', () => {
       };
 
       const stderr = captureStderr();
-      await expect(main({ argv: ['boom'], schema })).resolves.toBeUndefined();
+      await expect(main({ argv: ['boom'], schema })).resolves.toMatchObject({ ok: false });
       stderr.restore();
 
       expect(stderr.text).toBe('Error: the real failure\n');
@@ -832,7 +831,7 @@ describe('afterRun', () => {
       };
 
       const stderr = captureStderr();
-      expect(await main({ argv: ['build'], schema })).toBe('built');
+      expect(await main({ argv: ['build'], schema })).toEqual({ ok: true, value: 'built' });
       stderr.restore();
 
       expect(stderr.text).toBe('');
@@ -856,7 +855,7 @@ describe('afterRun', () => {
       };
 
       const stderr = captureStderr();
-      await expect(main({ argv: ['boom'], schema })).resolves.toBeUndefined();
+      await expect(main({ argv: ['boom'], schema })).resolves.toMatchObject({ ok: false });
       stderr.restore();
 
       // the schema is still reachable, so the hook still fires -- what the
@@ -930,7 +929,7 @@ describe('afterRun', () => {
       const result = await main({ argv: ['boom'], schema });
       stderr.restore();
 
-      expect(result).toBeUndefined();
+      expect(result).toMatchObject({ ok: false });
       expect(stderr.text).toBe('Error: nope\n');
       expect(process.exitCode).toBe(1);
     });
@@ -941,7 +940,7 @@ describe('afterRun', () => {
         commands: { build: { run: () => 'built' } },
       };
 
-      expect(await main({ argv: ['build'], schema })).toBe('built');
+      expect(await main({ argv: ['build'], schema })).toEqual({ ok: true, value: 'built' });
     });
 
     it('should refuse a hook that rewrites the result it was handed', async () => {
@@ -964,7 +963,7 @@ describe('afterRun', () => {
       const result = await main({ argv: ['build'], schema });
       stderr.restore();
 
-      expect(result).toBe('built');
+      expect(result).toEqual({ ok: true, value: 'built' });
       expect(stderr.text).toBe('');
       expect(process.exitCode).toBeUndefined();
     });
@@ -1108,7 +1107,7 @@ describe('afterRun', () => {
       held!.artifacts = 99;
 
       expect(viaHook).toEqual(viaCommand);
-      expect(viaHook).toEqual({ artifacts: 99 });
+      expect(viaHook).toEqual({ ok: true, value: { artifacts: 99 } });
     });
 
     it('should let a hook install a beforeError, which reaches only what that hook reaches', async () => {
@@ -1197,7 +1196,7 @@ describe('afterRun', () => {
       // it ran: `state` is mutable and that write is allowed
       expect(argv?.sloppyRan).toBe(true);
       // and was refused: the run is still a success and the value is still the value
-      expect(result).toBe('built');
+      expect(result).toEqual({ ok: true, value: 'built' });
       expect(stderr.text).toBe('');
       expect(process.exitCode).toBeUndefined();
     });
@@ -1223,7 +1222,7 @@ describe('afterRun', () => {
       };
 
       const stderr = captureStderr();
-      expect(await main({ argv: ['build'], schema })).toBe('built');
+      expect(await main({ argv: ['build'], schema })).toEqual({ ok: true, value: 'built' });
       stderr.restore();
 
       // the command's own is gone, the schema's still fires, and nothing failed
@@ -1338,7 +1337,7 @@ describe('afterRun', () => {
       };
 
       const stdout = captureStdout();
-      expect(await main({ argv: ['noop'], schema })).toBeDefined();
+      expect(await main({ argv: ['noop'], schema })).toEqual({ ok: true, value: undefined });
       stdout.restore();
 
       expect(seen).toEqual([]);
@@ -1420,7 +1419,7 @@ describe('afterRun', () => {
       });
       /* eslint-enable unicorn/no-thenable */
 
-      expect(returned).toBe('thenable');
+      expect(returned).toEqual({ ok: true, value: 'thenable' });
       expect(result).toEqual({ ok: true, value: 'thenable' });
     });
 
@@ -1521,7 +1520,7 @@ describe('afterRun', () => {
 
       // the next hook still ran, the run is still a success, and nothing leaked
       expect(seen).toEqual(['command', 'schema']);
-      expect(result).toBe('built');
+      expect(result).toEqual({ ok: true, value: 'built' });
       expect(stderr.text).toBe('');
     });
 

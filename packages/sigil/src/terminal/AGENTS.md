@@ -483,6 +483,21 @@ is the vocabulary and the probe, the framing that makes a reply recognisable is
   "`main()` guards its output streams and writes its own output whole" in
   `src/parser/AGENTS.md`.
 
+  **`./terminal` no longer re-exports `isStreamGone()` (SIG-1226).** The paragraph above
+  says it does, and that was the second spelling of a name `./output` owns -- one export
+  on two subpaths, which can never move after 1.0. `@ttylabs/sigil/output` is its home and
+  the README documents it there; the terminal still imports it from `../output.js`
+  for its own listener. Nothing in the repository imported it from `./terminal` but a
+  test.
+
+  **And neither this entry nor `./ansi` nor the root has a default export.** `terminal`,
+  `ansi` and `main` were each also `export default`, undocumented, and no other subpath
+  has one; every importer used the named export. `no default export` in
+  `test/one-home.test.ts` imports every built subpath and fails on a `default` key, so
+  the next one is a decision rather than an accident. `sigil build` still reads
+  `import main from '@ttylabs/sigil'` in an app (`main-settings.ts`): an app pinned to an
+  earlier runtime has one, and the toolchain builds that app too.
+
 - **`Terminal.width` asks a live TTY before it reads `COLUMNS`, and `terminalWidth()`
   still reads `COLUMNS` first** (SIG-404). Both are right, for different streams.
   `COLUMNS` is how a caller states a width when the stream cannot be asked -- a

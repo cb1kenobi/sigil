@@ -6,7 +6,7 @@ subcommands, options, flags, and positional arguments from a declarative schema.
 ```js
 import { main } from '@ttylabs/sigil';
 
-const state = await main({
+await main({
   argv: process.argv.slice(2),
   schema: {
     options: {
@@ -27,9 +27,10 @@ const state = await main({
 ```
 
 `main()` is the one entry point: it parses argv against the schema, runs the command
-that matched and resolves with the [parse state](#parse-state) when the command
-returned nothing. It resolves with the command's own return value when there is
-one, and with `undefined` when it handled an error. `parse()`, named throughout this page, is the phase of `main()`
+that matched and resolves with a `RunResult`: `{ ok: true, value }` with the command's
+own return value (`undefined` when it returned nothing, or when no command ran, as for
+`--help` and `--version`), or `{ ok: false, error }` after it handled an error. The
+[parse state](#parse-state) is not part of it. `parse()`, named throughout this page, is the phase of `main()`
 that does the parsing; it is not exported, so everything below is written against
 `main()`.
 
@@ -941,11 +942,15 @@ An option takes **one** value per use. `multiple` makes it repeatable, and each
 use appends to an array:
 
 ```js
-const { argv } = await main({
+await main({
   argv: ['--tag', 'a', '--tag', 'b'],
-  schema: { options: { '--tag <t>': { multiple: true } } },
+  schema: {
+    options: { '--tag <t>': { multiple: true } },
+    run({ argv }) {
+      // argv is { tag: ['a', 'b'] }
+    },
+  },
 });
-// argv is { tag: ['a', 'b'] }
 ```
 
 An option never consumes consecutive values, so `--tag a b` is `tag: ['a']`
@@ -954,8 +959,15 @@ unless an argument is declared to take it. Consuming consecutive values is what 
 **argument** is for:
 
 ```js
-const { argv } = await main({ argv: ['a', 'b', 'c'], schema: { args: ['<files...>'] } });
-// argv is { files: ['a', 'b', 'c'] }
+await main({
+  argv: ['a', 'b', 'c'],
+  schema: {
+    args: ['<files...>'],
+    run({ argv }) {
+      // argv is { files: ['a', 'b', 'c'] }
+    },
+  },
+});
 ```
 
 This divides the job cleanly: repetition is unambiguous, while a greedy option
@@ -1340,7 +1352,7 @@ copied. A `--verbose` on the schema is the `--verbose` every subcommand reaches.
 set belongs in more than one place:
 
 ```js
-import main, { options } from '@ttylabs/sigil';
+import { main, options } from '@ttylabs/sigil';
 
 const global = options({
   '-v, --verbose': 'Say more',
@@ -1372,7 +1384,7 @@ up.
 `command()` derives what `run()` sees from what the command declared:
 
 ```js
-import main, { command, options } from '@ttylabs/sigil';
+import { main, command, options } from '@ttylabs/sigil';
 
 const global = options({ '-v, --verbose': 'Say more' });
 
@@ -1621,18 +1633,40 @@ and answering with its screen would hide every other command there is.
 ### Reading the request yourself
 
 Parsing sets `state.help` and runs no command; it never writes anything. `main()`
-is what answers: it prints the screen `resolveHelp(state)` builds and
-resolves with the state, so a
-caller that needs to know help was what ran reads `state.help` off the return value
-(`state` is `undefined` when argv was refused, so ask with `?.`):
+is what answers: it prints the screen `resolveHelp(state)` builds and resolves with
+`{ ok: true, value: undefined }`, which is what a command that returned nothing resolves
+with too. A caller that needs to know argv asked for help reads `state.help` in
+an `afterParse` hook, which fires for every parse that produced a state. Keep the
+app's own hooks and call its `afterParse` from yours, because `hooks` replaces the
+whole object:
 
 ```js
-const state = await main({ argv, schema });
+let helped = false;
 
-if (state?.help) {
+await main({
+  argv,
+  schema: {
+    ...schema,
+    hooks: {
+      ...schema.hooks,
+      async afterParse(state) {
+        helped = state.help !== undefined;
+        await schema.hooks?.afterParse?.(state);
+      },
+    },
+  },
+});
+
+if (helped) {
   // the help screen is printed and no command ran
 }
 ```
+
+`state.help` is set only when argv asked for help: `--help`, `-h` or the `help`
+command. The screen `main()` prints when an app that declares commands is given none,
+or names a namespace with nothing after it, is decided after the parse, so
+`state.help` is unset there and `helped` stays `false`. That run resolves
+`{ ok: true, value: undefined }` like any other that returned nothing.
 
 `main()` also sets `process.exitCode` from
 `settings.helpExitCode` — `0` unless the app says otherwise, since being asked
@@ -1814,9 +1848,11 @@ with it, and a plain `CLIError` carries `1`.
 Anything that is not an `Error` renders too: a thrown string, an object with a
 `message`, even `null`.
 
-After an error is handled, `main()` resolves with `undefined`. It does not
+After an error is handled, `main()` resolves with `{ ok: false, error }`. It does not
 reject: its caller is a bin script, and an unhandled rejection printing a
-stack is exactly what the handler exists to avoid.
+stack is exactly what the handler exists to avoid. `error` is the one that was
+rendered -- after the `beforeError` hooks -- so a host reads whether the run failed
+off the result, where `process.exitCode` is one value every concurrent call shares.
 
 ### Usage errors
 
@@ -2166,7 +2202,7 @@ matched command's `run()` has returned **or thrown**, innermost command first
 and the schema last, before the `beforeError` hooks of that same `main()` call.
 It is handed `{ cmd, result, ms, state }`, where `result` is
 `{ ok: true, value }` or `{ ok: false, error }` and `value` is what `run()`
-returned rather than what `main()` answers with. It fires only for a command
+returned, which is the `value` `main()` resolves with too. It fires only for a command
 that **ran**: a run answered by `--help` or `--version`, a command with no
 `run`, and a parse that failed reach no `afterRun`.
 
@@ -2344,9 +2380,10 @@ valued twin instead.
 
 ## Parse state
 
-`main()` resolves with a `ParseState` when no command ran or the command returned
-nothing, and every hook is handed one. (A parse that was refused has none to
-resolve with: `main()` rendered the error and resolves with `undefined`.)
+Every hook is handed a `ParseState`, and so is a command's `run()`. `main()` does not
+resolve with one: it resolves with a `RunResult`, which carries what the command
+returned or the error that was handled. (A parse that was refused has no state to hand
+a `run()`, though `beforeError` hooks are given the one the parse died with.)
 
 | Field         | Description                                                                                            |
 | ------------- | ------------------------------------------------------------------------------------------------------ |

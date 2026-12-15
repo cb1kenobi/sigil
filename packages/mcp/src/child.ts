@@ -10,7 +10,7 @@
  */
 
 import type { Answer, FromChild, ToChild } from './server.js';
-import { main, type ParseState, type RunResult } from '@ttylabs/sigil';
+import { main, type ParseState } from '@ttylabs/sigil';
 import type { RemoteAnswer, RemoteQuestion } from '@ttylabs/sigil/components/prompt';
 import { observeProgress } from '@ttylabs/sigil/output';
 
@@ -56,9 +56,9 @@ function described(err: unknown): Extract<Answer, { ok: false }>['error'] {
  *
  * The command runs through a nested `main()` with the app's own schema, so it is
  * matched, parsed and dispatched exactly as from a terminal, and the error is
- * rethrown rather than rendered so that it can be sent. Its return value is read
- * off an `afterRun` hook wrapped around the app's own, because `main()` answers
- * with the parse state for a command that returned nothing.
+ * rethrown rather than rendered so that it can be sent. Its return value is what
+ * `main()` resolved with, which is the command's own and `undefined` for a command
+ * that returned nothing.
  *
  * @param state - The parse state of `mcp --mcp-call`.
  * @throws Where there is no IPC channel, which is a person running it by hand.
@@ -109,28 +109,17 @@ export async function answerCall(state: ParseState): Promise<void> {
     );
   }
 
-  let result: RunResult | undefined;
-  const hooks = state.schema.hooks;
-  const schema = {
-    ...state.schema,
-    hooks: {
-      ...hooks,
-      async afterRun(data: Parameters<NonNullable<NonNullable<typeof hooks>['afterRun']>>[0]) {
-        result = data.result;
-        await hooks?.afterRun?.(data);
-      },
-    },
-  };
-
   let answer: Answer;
   try {
-    await main({
+    const ran = await main({
       argv: [...call.path],
       input: call.arguments,
-      schema,
+      schema: state.schema,
       settings: { errorHandler: false },
     });
-    answer = result?.ok === true ? { ok: true, value: result.value } : { ok: true };
+    // `errorHandler: false` rethrows, so a failed run is the `catch` below and `ran` is
+    // only ever one that returned -- read anyway, because the type says it may not be
+    answer = ran.ok ? { ok: true, value: ran.value } : { error: described(ran.error), ok: false };
   } catch (err) {
     answer = { error: described(err), ok: false };
   }

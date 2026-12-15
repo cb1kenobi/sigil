@@ -1544,21 +1544,32 @@ export type BeforeErrorHook = (
 ) => unknown | Promise<unknown>;
 
 /**
- * What a command's `run()` came to.
+ * What a run came to: what `main()` resolves with, and what an `afterRun` hook is
+ * handed.
  *
  * A discriminated union rather than a value and an optional error beside it,
- * because the two are never both there and a hook reading `error` off a run
- * that returned is a hook asking a question with no answer. `ok` is what
- * narrows it, so `result.error` is unreachable until the hook has said which
- * case it is in.
+ * because the two are never both there and a caller reading `error` off a run
+ * that returned is asking a question with no answer. `ok` is what narrows it, so
+ * `result.error` is unreachable until the caller has said which case it is in.
  *
- * `value` is what `run()` returned, **before** `main()`'s `?? state`
- * substitution: a command that returned nothing makes `main()` answer with the
- * parse state, and reporting that as the command's value would be a lie about
- * what the command did. Which is also what keeps it one notion of a command's
- * result, so that a format registry reading the same value later reads the same
- * thing -- there is no such reader yet, and that half is the shape to keep
- * rather than a fact about the code today.
+ * `value` is what `run()` returned, **as it returned it**. `main()` used to answer a
+ * command that returned nothing with the parse state, which reported the
+ * framework's bookkeeping as the command's value and left a caller unable to tell
+ * a failure (`undefined`) from a command with nothing to say. Now a command that
+ * returned nothing is `{ ok: true, value: undefined }`, and so is a run no
+ * command answered -- `--help`, `--version`, a namespace -- because nothing
+ * failed and nothing was returned.
+ *
+ * `main()` resolves with `{ ok: false, error }` after it **handled** an error, with
+ * the error the `beforeError` hooks left and the handler rendered. That is not
+ * always the error an `afterRun` hook saw: a hook may replace it in between. An
+ * error the app asked to have rethrown (`settings.errorHandler: false`) is not a
+ * result at all, and `main()` rejects with it as ever.
+ *
+ * It says nothing of the exit code. A command may set `process.exitCode` itself
+ * and return normally, which is `ok: true` beside a non-zero code, and the code is
+ * one value every concurrent call in the process shares, which is why a result is
+ * there to read instead.
  */
 export type RunResult =
   | { readonly ok: true; readonly value: unknown }
@@ -1667,7 +1678,7 @@ export interface Settings {
    * command's `run()`.
    *
    * Unset, the built-in `errorHandler()` renders the message to stderr, sets
-   * `process.exitCode`, and `main()` resolves with `undefined`. Set it to
+   * `process.exitCode`, and `main()` resolves with `{ ok: false, error }`. Set it to
    * `false` to have `main()` rethrow instead and handle the error yourself,
    * or to a function to replace the built-in handler entirely.
    */

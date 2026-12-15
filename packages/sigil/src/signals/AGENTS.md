@@ -971,9 +971,10 @@ the entry it belongs to.
   subpath with `skipLibCheck: false` so the next one is found, and a second test
   fails if any `.d.mts` holds the tag.
 
-  **What stays public.** `inEnglish()` is imported by name by `@ttylabs/cli`
-  (`src/reference/markdown.ts`, `test/reference.test.ts`), so it carries no
-  internal tag and is in the declarations as it was (SIG-1222 moves it under `internal/`).
+  **What is published for the toolchain.** `inEnglish()` is imported by name by
+  `@ttylabs/cli` (`src/reference/markdown.ts`, `test/reference.test.ts`), so it carries no
+  internal tag and is in the declarations as it was -- but it is on
+  `@ttylabs/sigil/internal/toolchain` and no public subpath since SIG-1222.
   `saveLocale()` and `mountContext()` were imported only by files inside this package, were
   stripped from the declarations, and were still exported from `dist/i18n.mjs`; SIG-1221
   took them off the entry altogether -- see "A nested `main()`" in `src/i18n/AGENTS.md`.
