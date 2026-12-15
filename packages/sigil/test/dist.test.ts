@@ -1701,7 +1701,7 @@ describe('the shipped declarations', () => {
 
     // only the literal is refused: the first lines of the app are what `createContext()`
     // returned, and a second error would be the brand refusing it too
-    expect(output).toMatch(/app\.ts\(4,\d+\): error TS2741/);
+    expect(output).toMatch(/app\.ts\(4,\d+\): error TS2741: Property '\[contextBrand\]'/);
     expect(output.match(/error TS/g)).toHaveLength(1);
   });
 });

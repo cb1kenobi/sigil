@@ -1530,6 +1530,12 @@ needs in order to know what to re-ask.
   compiled against them` in `test/dist.test.ts` compiles an app against the built
   declarations, where the brand is all there is. Both were sabotaged -- the member
   removed, and `@internal` written into the comment -- and each failed.
+  The brand is a type, so a context from a **second copy** of the package is a type
+  error where it used to be structurally compatible (a review measured TS2741 both
+  ways over a byte-identical copy); at run time it still works, since only `id` and
+  `defaultValue` are read. That is deliberate and matches "Two copies of the runtime"
+  in `src/extensions/AGENTS.md`: a peer dependency means one copy, and a context is
+  one thing a foreign copy should not be handed.
 
 ### Running an app: `runApp()`
 
