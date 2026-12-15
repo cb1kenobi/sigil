@@ -128,9 +128,16 @@ the `ui` tag run by plain `node`.
   import brought into `@ttylabs/cli`, which a walk of the specifiers never
   saw (SIG-1146). `sigil build` type-checks with that same `tsc` over
   `tsconfig.json`, so `should hash every file that a sigil build compiles`
-  asks `compiledBy()` of every task whose command is `sigil build` and fails
-  naming the task and the file (SIG-1176). `@ttylabs/cli`'s build is
-  `node src/sigil.ts build` and stays on the test that names that task.
+  asks `compiledBy()` of every example build and of every other task whose
+  command runs `sigil build`. Flags stay in the check, because `typeCheck()`
+  reads the app root's `tsconfig.json` whatever `--out` or `--no-sourcemap`
+  was. A `[dir]` argument, or a `cd`, `pushd`, `popd` or `env -C`, builds
+  somewhere else, and the test fails naming the task and the command
+  (SIG-1176). An
+  example whose build script the reader does not take for `sigil build` fails
+  the same way, so one build cannot leave the set while the others still
+  satisfy the length check. `@ttylabs/cli`'s build is `node src/sigil.ts build`
+  and stays on the test that names that task.
 
 - **`--version` answers the same from both entries, and only the unbuilt one
   says it.** `sigil build` bakes the manifest's version into the bin and
