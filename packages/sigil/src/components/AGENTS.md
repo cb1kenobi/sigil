@@ -14357,6 +14357,41 @@ there is the bars, which are drawn on every line.
   `growth.ts` as it was on `main` 10 of the 25 tests in the file fail, with the CI
   message, and with the regrow reduced to a zero check 4 do.
 
+- **A small read under about 2.4 µs used to be measured as the cap (SIG-1175).**
+  `growthOf()` repeats the small side until the batch fills the span, and stops at
+  `MOST_READS`. At 4096, a read under about 2.4 µs can never fill the 10 ms second
+  look, and the ratio is then how that cap and one tick of the CPU clock divide.
+  Comparing two template-hole stacks (`equal()` in `highlight.test.ts`) is about
+  0.01 µs, measured on this machine: the stacks are told apart by their hash before
+  any walk, and 262144 of those comparisons are about 3 ms, which still does not
+  fill the look. The read does the comparison 128 times. One read is then about
+  1 µs and fills the span well under the cap, and the ratio is unchanged because
+  both sides repeat alike. An unclosed block comment of 32 KB is about 1.3 µs
+  here. SIG-1145's diagnostic is the same sizing as `growthOf`, at a cap of 4096,
+  three repetitions of it -- not a loop of a hundred. On the hosted Ubuntu jobs of
+  run 49090516064 that shape's 10 ms tick-clock readings ran from 6.5 to 63 against
+  a limit of 24. 63 is one of those readings. There is no 0. The other callers are
+  slower. The shell and markdown highlighters, the malformed-markdown parses, the
+  paste, the re-match and the redaction are tens of microseconds to milliseconds;
+  the heading with a line separator is 5.3 µs at the 512 characters it is held to,
+  and 4096 of those are 22 ms, so the span fills and the size stays, because a
+  larger one makes the cubic regression hang. `groupMultiselect()` opening a list
+  carries a screen and two ticks, which is not this. The cap is 262144, so a read
+  of about 0.05 µs fills 10 ms with room. A tick-clock look that reaches it with the
+  clock having moved, under a quarter of the span, is refused, a batch of one or
+  two ticks included. A quarter is where the sizing stops doubling an uncapped
+  batch, so a capped batch past it is a measurement as an uncapped one is: refusing
+  every capped batch short of the whole span made a read near 0.02 µs pass or throw
+  on the tick's phase, since a 2-tick batch stopped growing and a 3-tick one grew to
+  the cap. A batch the clock read as nothing keeps the wall ratio. A
+  fine clock is not asked: the wall clock resolved the same short batch. A clean
+  four-millisecond clock stays on the wall clock, as SIG-1145 recorded; scaling
+  its span is still the thing to do when one turns up, and a read this cap cannot
+  fill would then say so rather than pass. Pinned by `should read a fraction of a
+  microsecond as its growth and not as the cap`, `should read a capped batch past
+  a quarter of the span as its growth` and `should refuse a capped batch of only a
+  tick or two`, on the fake tick clock the rest of that file uses.
+
 - **The ticket's other lazy figure, 0.54 s for 128 KB, was the parser, and is
   left.** `parseMarkdown()` of 64,000 lazy lines took 8 ms unquoted and 493 ms
   under 99 quotes, on both builds. Every level of quote asks `interrupts()` of
