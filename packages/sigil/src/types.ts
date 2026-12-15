@@ -1678,7 +1678,7 @@ export interface Settings {
    * command's `run()`.
    *
    * Unset, the built-in `errorHandler()` renders the message to stderr, sets
-   * `process.exitCode`, and `main()` resolves with `undefined`. Set it to
+   * `process.exitCode`, and `main()` resolves with `{ ok: false, error }`. Set it to
    * `false` to have `main()` rethrow instead and handle the error yourself,
    * or to a function to replace the built-in handler entirely.
    */

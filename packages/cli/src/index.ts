@@ -90,7 +90,8 @@ function isVersionOnly(argv: readonly string[]): boolean {
  * Runs the toolchain.
  *
  * `--version` alone is answered here, before `main()` exists, and resolves with
- * `undefined`: there was no run to report.
+ * `{ ok: true, value: undefined }` as `main()`'s own does, or `{ ok: false, error }` if
+ * writing it failed.
  *
  * A run that named no command gets the help screen. A CLI that is all
  * subcommands has nothing to do without one, and printing nothing at all is the
@@ -100,9 +101,9 @@ function isVersionOnly(argv: readonly string[]): boolean {
  * spellings of that question should not differ in where the answer goes.
  *
  * @param argv - Arguments, defaulting to the process's.
- * @returns What `main()` resolves with, or `undefined` for the bare `--version`.
+ * @returns What `main()` resolves with, or the same shape for the bare `--version`.
  */
-export async function run(argv?: string[]): Promise<RunResult | undefined> {
+export async function run(argv?: string[]): Promise<RunResult> {
   if (isVersionOnly(argv ?? process.argv.slice(2))) {
     // answered before `main()` exists, which is what puts the guard on the streams
     // for every other run (SIG-538)
@@ -113,8 +114,9 @@ export async function run(argv?: string[]): Promise<RunResult | undefined> {
       // `main()` renders what a command throws, and this is answered before it
       // exists: a cut-off version is still an error somebody should be told about
       errorHandler(err);
+      return { error: err, ok: false };
     }
-    return undefined;
+    return { ok: true, value: undefined };
   }
 
   // everything else is the schema's: `--version`, and the help screen a run

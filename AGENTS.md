@@ -887,7 +887,7 @@ These look like bugs and are not. Each is intentional and covered by tests.
   `parse()` or from the command's `run()` is rendered by `errorHandler()` —
   the message for a `CLIError`, never a stack, and a crash by how the app runs --
   `process.exitCode` is set, and `main()`
-  resolves with `undefined`. Its caller is a bin script, so an unhandled
+  resolves with `{ ok: false, error }` (SIG-1227). Its caller is a bin script, so an unhandled
   rejection dumping a stack is the wrong default. `settings.errorHandler:
   false` rethrows instead; a function replaces the handler.
 - **`main()` dispatches a `run` on the schema when argv named no command, and

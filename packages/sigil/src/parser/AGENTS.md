@@ -650,9 +650,9 @@ the one call site is inside `main()`.
   a test rather than a worry.
 
 - **`result.value` is what `run()` returned, before `main()`'s `?? state`.**
-  `main()` answers with the parse state for a command that returned nothing, and
-  reporting that as the command's value would be a lie about what the command
-  did. It is also what keeps one notion of a command's result, and there are two
+  (`main()` answered with the parse state for a command that returned nothing
+  when this was written; SIG-1227 removed the substitution and `main()`'s `value`
+  is now this one, below.) It is also what keeps one notion of a command's result, and there are two
   readers of it now, which the shape is what keeps agreeing: `main()` hands
   `result.value` to `writeFormatted()` (`src/index.ts`) when an output format is
   selected, and since SIG-751 `commandLine().run()` records it through a wrapped
@@ -3981,6 +3981,12 @@ written into the name), and each completion rule dropped (the walk, the spec).
   `errorHandler` alike, whatever the function did with it. `errorHandler: false` is
   **not** a result: it rethrows, as it always has, and that is what a composing
   command catches.
+- **`main()` can say `ok: false` for a run the hook called `ok: true`.** `afterRun`
+  fires before what follows the command: a format that cannot present its value
+  (`SIGIL_OUTPUT_NO_DATA`, a `Map`) and an update notice that throws are errors of the
+  presentation, handled after the hook was told the command returned. The result
+  is about the call, so it is `{ ok: false, error }` and the exit code is non-zero,
+  and the hook's is about the command. Pinned in `test/sigil.test.ts`.
 - **A new object each time, never the hook's.** `fireAfterRun()` freezes the result it
   hands hooks, and what `main()` returns is the caller's to do with as it likes.
 - **`ParseState` is reachable from `run()`'s argument and every hook, and no longer

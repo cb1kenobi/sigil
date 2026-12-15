@@ -80,7 +80,8 @@ export interface RanCommand {
    * What `main()` resolved with: `{ ok: true, value }` with the command's own value,
    * `value` being `undefined` where it returned nothing or no command ran, and
    * `{ ok: false, error }` after a handled error. `error` there is the same object as
-   * {@link RanCommand.error}.
+   * {@link RanCommand.error}, except for a run whose `hooks` `parse()` refuses: nothing
+   * reports that one through a hook, so `RanCommand.error` is `undefined` and this holds it.
    */
   readonly result: RunResult;
   /** The parse state, where the parse got far enough to produce one. */

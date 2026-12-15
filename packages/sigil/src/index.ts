@@ -275,10 +275,10 @@ async function runMain(opts: AppOptions): Promise<RunResult> {
       }
 
       // the format registry is the reader the comment here used to say would
-      // come, and this is why `result.value` is kept apart from what `main()`
-      // returns: `?? state` is the return value's own substitution, and
-      // serializing the parse state because a command returned nothing would be
-      // presenting the framework's bookkeeping as the command's answer
+      // come. It is handed `result.value` as `run()` returned it, which is what
+      // `main()` resolves with too: there is no `?? state` to keep apart from, so
+      // a command that returned nothing is refused rather than serialized as
+      // the framework's bookkeeping
       if (state.format !== undefined) {
         writeFormatted(state, cmd, result.value);
       }

@@ -2192,7 +2192,7 @@ matched command's `run()` has returned **or thrown**, innermost command first
 and the schema last, before the `beforeError` hooks of that same `main()` call.
 It is handed `{ cmd, result, ms, state }`, where `result` is
 `{ ok: true, value }` or `{ ok: false, error }` and `value` is what `run()`
-returned rather than what `main()` answers with. It fires only for a command
+returned, which is the `value` `main()` resolves with too. It fires only for a command
 that **ran**: a run answered by `--help` or `--version`, a command with no
 `run`, and a parse that failed reach no `afterRun`.
 

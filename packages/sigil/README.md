@@ -1213,7 +1213,9 @@ hooks: {
 | `state`        | the parse state it was handed                             |
 
 **`result.value` is what `run()` returned**, as it returned it, and `main()` resolves
-with the same `value` -- a command that returned nothing is `undefined` in both. (`main()`
+with the same `value` for a command that returned (a run can still resolve `ok: false`
+where the hook saw `ok: true`, when what follows the command -- presenting its value in a
+format, say -- failed) -- a command that returned nothing is `undefined` in both. (`main()`
 used to substitute the parse state for it, which reported the framework's bookkeeping as
 the command's answer.) `main()`'s own `error` can differ from a hook's, since a
 `beforeError` hook may replace it in between and `main()` answers with what was rendered.

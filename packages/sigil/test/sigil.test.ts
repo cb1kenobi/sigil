@@ -136,7 +136,7 @@ describe('sigil', () => {
       expect((result as { error: unknown }).error).toBe(replaced);
     });
 
-    it('should resolve an error a custom handler took, and one a hook saw before', async () => {
+    it('should resolve the error a custom handler took', async () => {
       const result = await main({
         argv: ['boom'],
         schema: {
@@ -152,6 +152,23 @@ describe('sigil', () => {
       });
 
       expect(result).toMatchObject({ error: { message: 'handled elsewhere' }, ok: false });
+    });
+
+    it('should resolve ok: false where presenting a returned value failed', async () => {
+      // the hook is told the command returned; the call failed after it
+      const seen: boolean[] = [];
+      const stderr = captureStderr();
+      const result = await main({
+        argv: ['list', '--format', 'json'],
+        schema: {
+          commands: { list: { format: true, run: () => undefined } },
+          hooks: { afterRun: (data) => void seen.push(data.result.ok) },
+        },
+      });
+      stderr.restore();
+
+      expect(seen).toEqual([true]);
+      expect(result).toMatchObject({ error: { code: 'SIGIL_OUTPUT_NO_DATA' }, ok: false });
     });
 
     it('should resolve a fresh object each time, so a caller may keep it', async () => {
