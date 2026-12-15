@@ -498,8 +498,12 @@ beforeEach(({ task }) => {
   // attempt is on the stack. That is the store, because the abandoned attempt's
   // body ends inside its own continuation, and the accessor it finds is the
   // later attempt's. Landing the read on the closure would mark the later
-  // attempt finished and drop every child it starts afterwards
-  const stored = (): Attempt => owners.getStore() ?? attempt;
+  // attempt finished and drop every child it starts afterwards. Only an attempt
+  // of this task, since under `it.concurrent` the stack can be another test's
+  const stored = (): Attempt => {
+    const store = owners.getStore();
+    return store?.task === task ? store : attempt;
+  };
   Object.defineProperty(task, 'promises', {
     configurable: true,
     get() {
