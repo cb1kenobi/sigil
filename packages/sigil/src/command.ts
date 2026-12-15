@@ -59,6 +59,11 @@ type Uninferred<T> = [T][T extends unknown ? 0 : never];
  * union (SIG-1168). One constituent that spells `options` as a naked `O` keeps
  * the literal. The intersection stays on the other, because spelling that one as
  * the wide map alone made any options object satisfy an explicit `command<O>`.
+ * When `O` is `any` the first constituent is `any`, so the second is never
+ * consulted. The union is intersected with `{ options?: OptionDeclarations }`
+ * in that case and with `unknown` otherwise, so an explicit `command<any>`
+ * still checks `options` against the wide map. That guard sits outside the
+ * constituent `O` is read from.
  *
  * The return type is `Uninferred` for a different reason (SIG-1151). A call under
  * `Schema.commands` has `AnyCommand` as its contextual return type, TypeScript reads
@@ -111,11 +116,11 @@ export function command<
   const O extends OptionDeclarations = {},
   const A extends readonly (string | Argument)[] = [],
 >(
-  decl:
-    // `options` is a naked `O`: not the conditional, and not intersected with the wide
-    // map. 5.0 reads a `const` type parameter through a naked `O` and not through the
-    // conditional, and 5.0 through 5.2 lose it when this constituent is the one
-    // intersected (SIG-1155, SIG-1168).
+  // `options` on the first constituent is a naked `O`: not the conditional, and not
+  // intersected with the wide map. 5.0 reads a `const` type parameter through a naked
+  // `O` and not through the conditional, and 5.0 through 5.2 lose it when this
+  // constituent is the one intersected (SIG-1155, SIG-1168).
+  decl: (
     | CommandDeclaration<O, A, A | readonly (string | Argument)[], O>
     // The wide args list, so an unannotated argument `transform` is still checked
     // against `Transformer` when `A` is `any` (SIG-1170). `options` is this
@@ -130,6 +135,11 @@ export function command<
     | (CommandDeclaration<O, A, readonly (string | Argument)[]> & {
         options?: OptionDeclarations;
       })
+  ) &
+    // `any` absorbs the first constituent, so this guard is what checks `options`
+    // for an explicit `command<any>`. It is `unknown` unless `O` is `any`, and it
+    // sits outside the constituent `O` is read from (SIG-1168).
+    (0 extends 1 & O ? { options?: OptionDeclarations } : unknown)
 ): Uninferred<EmptyAsCommand<O, A>> {
   return decl as Uninferred<EmptyAsCommand<O, A>>;
 }

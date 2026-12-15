@@ -346,7 +346,9 @@ export interface Command<
  * through the conditional `Command` computes for either, so `args` inferred `string[]`
  * (SIG-1155) and, on 5.0 through 5.2, intersecting that constituent with the wide options
  * map inferred `choices` as `string` (SIG-1168). The other constituent keeps the
- * intersection, which does not reach that inference. Not for an app to name;
+ * intersection, which does not reach that inference. `command()` also intersects
+ * the whole union with the wide map when `O` is `any`, because that first
+ * constituent is then `any` and the other is never consulted. Not for an app to name;
  * `Command` is the type.
  */
 export interface CommandDeclaration<
@@ -469,7 +471,9 @@ export interface CommandDeclaration<
   // `transform` parameter no type (SIG-1136). The default of `Options` is that check.
   // `command()` passes `O` itself on the constituent it infers from, so a `const` type
   // parameter is not behind it. The other constituent intersects the wide map, which
-  // keeps an explicit `command<O>` checking this property against `O` (SIG-1168).
+  // keeps an explicit `command<O>` checking this property against `O`. An explicit
+  // `command<any>` is checked by an intersection on the whole parameter, because
+  // `any` here absorbs the other constituent (SIG-1168).
   options?: Options;
   path?: string;
   /**

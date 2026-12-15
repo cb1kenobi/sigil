@@ -3,7 +3,14 @@ import { options } from '../src/options.js';
 import type { CommandRegistry } from '../src/parser/command/command-registry.js';
 import { initCommand } from '../src/parser/command/init-command.js';
 import { parse } from '../src/parser/parse.js';
-import type { AnyCommand, Argument, Command, OptionDeclarations, Schema } from '../src/types.js';
+import type {
+  AnyCommand,
+  Argument,
+  Command,
+  CommandDeclaration,
+  OptionDeclarations,
+  Schema,
+} from '../src/types.js';
 import { describe, expect, it } from 'vitest';
 
 /**
@@ -774,6 +781,21 @@ describe('a command() handed to the places that hold any command', () => {
   });
 });
 
+// `command()`'s parameter, copied so the pin is not `Parameters<typeof command>`.
+// While `O` is a type parameter, indexing `options` prints as this intersection and
+// still fails an identity check against a second copy, so the pin is the whole
+// parameter. A resolved `O` reduces `options` (SIG-1168).
+type CommandParameter<
+  O extends OptionDeclarations,
+  A extends readonly (string | Argument)[] = [],
+> = (
+  | CommandDeclaration<O, A, A | readonly (string | Argument)[], O>
+  | (CommandDeclaration<O, A, readonly (string | Argument)[]> & {
+      options?: OptionDeclarations;
+    })
+) &
+  (0 extends 1 & O ? { options?: OptionDeclarations } : unknown);
+
 // SIG-1155. TypeScript 5.0 reads a `const` type parameter through a union and not through a
 // conditional type, and `Command.args` is a conditional (the `any` check of SIG-1136), so a
 // `command()` whose parameter was `Command<O, A>` inferred `string[]` there, where 5.1 and
@@ -807,17 +829,23 @@ describe('the args list command() infers', () => {
   // intersection on the constituent `O` is read from, so `choices` inferred `string`
   // and the map was not `readonly`. That constituent spells `options` as `O`. The
   // other is intersected with the wide map, which is what an explicit `command<O>`
-  // is checked against: the wide map alone accepts any declaration. This suite
-  // compiles under one TypeScript, so it pins that parameter and those errors; the
-  // versions are in `src/parser/AGENTS.md`.
+  // is checked against: the wide map alone accepts any declaration. When `O` is
+  // `any` the first constituent absorbs the union, so the whole parameter is
+  // intersected with the wide map in that case only. Indexing `options` while
+  // `O` is a parameter does not pass an identity check, so the pin is the whole
+  // parameter; a resolved `O` reduces `options`. This suite compiles under one
+  // TypeScript, so it pins that parameter and those errors; the versions are in
+  // `src/parser/AGENTS.md`.
   it('should declare options as O, which TypeScript 5.0 through 5.2 read as const', () => {
     function parameter<const O extends OptionDeclarations>(
       decl: Parameters<typeof command<O>>[0]
     ): void {
-      expectType<
-        O | ((0 extends 1 & O ? OptionDeclarations : O) & OptionDeclarations) | undefined
-      >()<(typeof decl)['options']>(true);
+      expectType<CommandParameter<O>>()<typeof decl>(true);
     }
+    type Port = { readonly '--port <n>': { readonly type: 'int' } };
+    expectType<Port | (Port & OptionDeclarations) | undefined>()<
+      Parameters<typeof command<Port>>[0]['options']
+    >(true);
     const held = command({
       options: { '--log-level <l>': { choices: ['trace', 'info', 'warn'] } },
       run: ({ argv }) => {
@@ -873,6 +901,34 @@ describe('the args list command() infers', () => {
       '--a <v>': { type: 'int' },
     });
     expect(matched.options).toEqual({ '--a <v>': { type: 'int' } });
+  });
+
+  // `any` absorbs the inferring constituent, so without the outer intersection each
+  // of these compiled. The error is on the argument (SIG-1168).
+  it('should reject an options value an explicit command<any> does not describe', () => {
+    // @ts-expect-error -- a number is not an options map
+    const number = command<any>({ options: 42 });
+    // @ts-expect-error -- a string is not an options map
+    const text = command<any>({ options: 'nope' });
+    // @ts-expect-error -- choices is a list
+    const badChoices = command<any>({ options: { '--p <n>': { choices: 'abc' } } });
+    // @ts-expect-error -- multiple is a boolean
+    const badMultiple = command<any>({ options: { '--p <n>': { multiple: 'yes' } } });
+    // @ts-expect-error -- an option declaration is an object
+    const badEntry = command<any, any>({ options: { '--p <n>': 42 } });
+    // @ts-expect-error -- desc is a string
+    const badDesc = command<any>({ desc: 42 });
+    const held = command<any>({ options: { '--p <n>': { type: 'int' } } });
+    const loose: any = { '--p <n>': { choices: 'abc' } };
+    const inferred = command({ options: loose });
+    expect(number).toEqual({ options: 42 });
+    expect(text).toEqual({ options: 'nope' });
+    expect(badChoices.options).toEqual({ '--p <n>': { choices: 'abc' } });
+    expect(badMultiple.options).toEqual({ '--p <n>': { multiple: 'yes' } });
+    expect(badEntry.options).toEqual({ '--p <n>': 42 });
+    expect(badDesc).toEqual({ desc: 42 });
+    expect(held.options).toEqual({ '--p <n>': { type: 'int' } });
+    expect(inferred.options).toBe(loose);
   });
 
   // An overload is not instantiated per call, so passing `command` itself widened this
