@@ -6995,7 +6995,8 @@ export became API by default and was found at the release that had to keep it.
   which is a follow-up and not a place to leave them. An entry fails when the name is no
   longer exported, is documented, or is imported by a copied component -- so a list cannot
   outlive its reason, and a ticket that documents or unexports a name fails the test until
-  it takes the name off. Also when it is listed twice. `ALLOWED` follows the same rule and
+  it takes the name off. Also when it is listed twice, or is on `ALLOWED` too, since a name
+  allowed on purpose is decided. `ALLOWED` follows the same rule, fails a name listed twice and
   needs a reason string; it holds `InternalState` today, which SIG-1115 considered fine.
 - **The runtime and the declarations are compared as values.** Each entry's `.d.mts` is
   parsed and every exported name followed through the chunks it is re-exported from to

@@ -440,6 +440,7 @@ describe('the published surface', () => {
     it('should keep the pending list to names that are still undecided', () => {
       const stale: string[] = [];
       const seen = new Set<string>();
+      const allowed = new Set(ALLOWED.map(({ name, subpath }) => key(subpath, name)));
       for (const { names } of PENDING) {
         for (const [subpath, list] of Object.entries(names)) {
           for (const name of list) {
@@ -454,6 +455,9 @@ describe('the published surface', () => {
               stale.push(`${where} is documented now: take it off`);
             } else if (decided(subpath, name)) {
               stale.push(`${where} is imported by a copied component now: take it off`);
+            } else if (allowed.has(key(subpath, name))) {
+              // a name allowed on purpose has been decided, so it is not pending as well
+              stale.push(`${where} is on ALLOWED: take it off PENDING`);
             }
           }
         }
@@ -478,8 +482,13 @@ describe('the published surface', () => {
 
     it('should keep the allowlist to names that need it', () => {
       const stale: string[] = [];
+      const seen = new Set<string>();
       for (const { name, reason, subpath } of ALLOWED) {
         const where = `${subpath} ${name}`;
+        if (seen.has(key(subpath, name))) {
+          stale.push(`${where} is listed twice`);
+        }
+        seen.add(key(subpath, name));
         if (reason.length === 0) {
           stale.push(`${where} has no reason`);
         } else if (!runtime.get(subpath)?.includes(name)) {
