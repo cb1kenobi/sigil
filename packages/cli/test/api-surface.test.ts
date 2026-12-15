@@ -623,6 +623,29 @@ describe('codeIdentifiers()', () => {
     expect(found.has('para')).toBe(false);
   });
 
+  it('should keep a span inside its list item, heading, quote or table row', () => {
+    // a list with no blank lines between items is still one block per item
+    const list = codeIdentifiers('- a stray ` tick\n- item `Code` end\n');
+    expect([...list]).toEqual(['Code']);
+
+    const ordered = codeIdentifiers('1. a stray ` tick\n2) item `Code` end\n');
+    expect([...ordered]).toEqual(['Code']);
+
+    const quote = codeIdentifiers('A stray ` tick\n> quoted `Code` end\n');
+    expect([...quote]).toEqual(['Code']);
+
+    const heading = codeIdentifiers('# A stray ` tick\nthen `Code` end\n');
+    expect([...heading]).toEqual(['Code']);
+
+    const table = codeIdentifiers('| a stray ` tick |\n| item `Code` end |\n');
+    expect([...table]).toEqual(['Code']);
+  });
+
+  it('should read a span across the lines of one list item', () => {
+    // a lazy continuation belongs to the item it follows, so a span may wrap onto it
+    expect([...codeIdentifiers('- a span `that\nwraps` here\n')]).toEqual(['that', 'wraps']);
+  });
+
   it('should read a line that starts with a span as prose, and refuse a fence never closed', () => {
     expect(codeIdentifiers('```inline``` then words\n').has('words')).toBe(false);
     expect(() => codeIdentifiers('```js\nunclosed\n')).toThrow('never closed');

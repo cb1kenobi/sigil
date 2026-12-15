@@ -511,7 +511,17 @@ export function codeIdentifiers(markdown: string): Set<string> {
       fence = { char: marker[1]![0]!, length: marker[1]!.length };
     } else if (line.trim() === '') {
       endParagraph();
+    } else if (/^\s*(?:#|\|)/.test(line)) {
+      // a heading and a table row are blocks of one line: a span cannot leave either
+      endParagraph();
+      prose.push(line);
+      endParagraph();
     } else {
+      // a list item or a blockquote starts a block, so a span cannot reach into it from the
+      // line before; the lines after it are its own, as a lazy continuation is
+      if (/^\s*(?:[-*+]|\d+[.)])(?:\s|$)|^\s*>/.test(line)) {
+        endParagraph();
+      }
       prose.push(line);
     }
   }
