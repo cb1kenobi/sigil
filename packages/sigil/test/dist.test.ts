@@ -1369,7 +1369,7 @@ const CEILINGS: Record<string, [kib: number, measured: number]> = {
   // SIG-324: a `commands.json` is read with the config module's JSONC reader,
   // which brings `__` and the debug logger with it -- 2,604 B over two before
   'internal/routes': [32, 16_234],
-  // SIG-1222: 7,242 B over seven modules -- `inEnglish()`, the two usage-line rules, `descriptionLine()` and
+  // SIG-1222: 7,242 B over eight files, the entry included -- `inEnglish()`, the two usage-line rules, `descriptionLine()` and
   // `splitDiagnostic()`, and none of the help screen: `usageTakesOptions()` moved into the leaf
   // `command-slot.ts` for that, since beside `renderHelp()` it brought the whole help graph, 201,390 B
   'internal/toolchain': [16, 7_242],
@@ -1791,7 +1791,7 @@ describe('the names no entry exports', () => {
     'setRunExitCode',
   ];
 
-  it('should not export main()’s or the locale’s plumbing from any subpath', async () => {
+  it('should not export the plumbing of main() and the locale from any subpath', async () => {
     const manifest = JSON.parse(
       readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'package.json'), 'utf8')
     ) as { exports: Record<string, { default?: string } | string> };

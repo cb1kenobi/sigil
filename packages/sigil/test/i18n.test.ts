@@ -184,6 +184,16 @@ describe('the keys a yes-or-no prompt accepts', () => {
   // translated on its own cannot end up naming a key nothing reads. Asserted
   // here rather than through a prompt because it is a function of a string and a
   // boolean, which is the split `rowWindow()` and `thumbExtent()` already keep
+  it('should refuse the boolean the call took before SIG-1222, not draw (y/N) from it', () => {
+    // destructuring `true` gives `fallback: undefined`, a hint that says no is the default
+    // over a prompt whose Enter says yes -- from a caller `tsc` never reads
+    const old: unknown = confirmKeys;
+
+    expect(() => (old as (pair: string, fallback: boolean) => unknown)('y/n', true)).toThrow(
+      /confirmKeys\(\) options/
+    );
+  });
+
   it('should draw the English pair with the default capitalized', () => {
     expect(confirmKeys('y/n', { fallback: true })).to.deep.equal({
       hint: '(Y/n)',
