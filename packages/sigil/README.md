@@ -9165,6 +9165,12 @@ until `locate()` has asked the terminal where the canvas sits.
 
 #### What a backend owes it
 
+`present()` is `diffCells(previous, next, { styles, full })` over the grid on screen and
+the one just painted: it returns a `DiffResult` whose `output` is the sequence that turns
+one into the other, starting from the canvas's top-left, with `cells` drawn and the
+`column` and `row` it left the cursor on. `full: true` repaints every cell, which is what a
+resize needs, since the grid on screen described a terminal that no longer exists.
+
 Movement is relative, and downward movement never scrolls — so **every row of the
 canvas has to exist below the cursor before `present()`'s output is written.** A
 canvas rendered with the cursor on the last row of the screen paints all of its
