@@ -2993,3 +2993,27 @@ may be copied, `src/terminal/clipboard.ts` is OSC 52, and
   point of it. The rule, and why untracking only the self-read is not enough, is
   under "A method that writes, and can be called from an effect" in `src/signals`;
   `test/input/bindings.test.ts` is where these are enforced.
+
+- **Every export of `./input` is documented, and none was unexported (SIG-1223).**
+  39 of 43 value names had no mention in `README.md`, and the ticket's rule was
+  to document a name or unexport it where nothing outside the package imports it.
+  Nothing was unexported, for two reasons. `addBinding`, `createTrie`,
+  `parseMouseReport`, `parseCapabilityResponse`, `parseReportedColor`, `requestMode`
+  and `requestPaletteColor` have no caller outside this directory, but each is a
+  pure function over a documented grammar -- the one place a program that is not
+  the router can reuse the router's own reading, and the one place a test can
+  assert on it without a terminal -- so they are API that nothing happens to call,
+  where the thing that would be unexported is plumbing. And the names that copied
+  components import (`DOUBLE_CLICK_MS`, `isAbort`, `formatKey`, `canReadKeys` and
+  the types) can never move, so a second rule for the rest would have been a list
+  to keep. The sections are "Key specs, sequences and a leader", "`InputError` and
+  `KeySpecError`", "The types an app names", "How long the router waits" and
+  "Asking the terminal what it is" under `sigil/input`, with the mouse's types
+  beside "The mouse".
+- **`InputError` and `KeySpecError` are documented as plain `Error`s, and that is
+  what they are.** Neither is a `CLIError`: both are the program being wrong
+  (building a router where nobody can type, a spec that cannot be a key), so an
+  uncaught one is a crash by the rule in the root file, and the README says so and
+  points at `canReadKeys()` as the question to ask first rather than at a `catch`.
+  `runApp()` asks it and answers with a `CLIError` of its own. `StyleError` is
+  SIG-1224's.
