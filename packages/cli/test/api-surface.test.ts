@@ -15,7 +15,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 /**
  * The published surface, held to what the README says about it.
  *
- * `@ttylabs/sigil` has 133 subpaths and a semver promise over every one but
+ * `@ttylabs/sigil` has 131 public subpaths and a semver promise over every one but
  * `./internal/*` (README, "What semver covers"). 1.0 will ship nearly every feature
  * in the backlog, so exports keep arriving, and without this each of them became
  * API by default: nobody decided, the build said nothing, and the first anyone knew
@@ -29,7 +29,9 @@ import { beforeAll, describe, expect, it } from 'vitest';
  *    the README or `docs/`, imported by a component `sigil add` copies, or named in
  *    one of the two lists below. A new export fails until somebody does one of the
  *    four things to it: documents it, allowlists it with a reason, unexports it, or
- *    puts it on the pending list with the ticket that will.
+ *    puts it on the pending list with the ticket that will. The last is for names
+ *    that exist today; the list is meant to shrink to nothing, and a new name
+ *    belongs in one of the first three.
  * 2. **Do the runtime and the declarations agree?** The emitter drops an export whose
  *    comment merely contains the internal tag, so a wanted export could vanish from
  *    the types with nothing failing.
@@ -417,6 +419,16 @@ const ALLOWED: readonly {
 ];
 
 /**
+ * Names the runtime exports and the declarations do not, today. They are `@internal`
+ * plumbing -- the emitter drops a name whose comment contains the tag -- and SIG-1221
+ * unexports them, which is what empties this list. They are also on `PENDING`, and the
+ * pair has to agree: a name here that is declared again fails.
+ */
+const DROPPED_BY_EMITTER: Readonly<Record<string, readonly string[]>> = {
+  './i18n': ['mountContext', 'saveLocale'],
+};
+
+/**
  * What `sigil build` writes into an app: the protocol of SIG-1114, read off the
  * emitters in `packages/cli/AGENTS.md`. A change to the signature or meaning of any
  * of them is semver-major for both packages, so it has to stay exported, and it
@@ -530,7 +542,7 @@ describe('the published surface', () => {
           }
         }
       }
-      expect(stale, 'The pending list may only shrink').toEqual([]);
+      expect(stale, 'An entry no longer describes an undecided name').toEqual([]);
     });
 
     it('should keep the allowlist to names that need it', () => {
@@ -563,19 +575,30 @@ describe('the published surface', () => {
 
   describe('the runtime and the declarations agree', () => {
     it('should declare as a value every name a built entry exports, and nothing else', () => {
-      const pending = pendingKeys();
+      // only the two names below are tolerated, and only while the emitter still drops
+      // them: a wider exemption would let any pending name vanish from the types
+      const dropped = new Set(
+        Object.entries(DROPPED_BY_EMITTER).flatMap(([subpath, names]) =>
+          names.map((name) => key(subpath, name))
+        )
+      );
       const mismatched: string[] = [];
       for (const entry of published) {
         const exported = runtime.get(entry.subpath) ?? [];
         const declared = declaredValues(entry);
         for (const name of exported) {
-          // pending names are tolerated here because the plumbing is `@internal` and the
-          // emitter drops it from the types: that is what SIG-1221 unexports
-          if (!declared.includes(name) && !pending.has(key(entry.subpath, name))) {
+          // `saveLocale` and `mountContext` are `@internal`, so the emitter drops them
+          // from the types and the runtime still has them: that is what SIG-1221 unexports
+          if (!declared.includes(name) && !dropped.has(key(entry.subpath, name))) {
             mismatched.push(`${entry.subpath} exports ${name} but its declarations do not`);
           }
         }
         for (const name of declared) {
+          if (dropped.has(key(entry.subpath, name))) {
+            mismatched.push(
+              `${entry.subpath} declares ${name} now: take it off DROPPED_BY_EMITTER`
+            );
+          }
           if (!exported.includes(name)) {
             mismatched.push(`${entry.subpath} declares ${name} but does not export it`);
           }
@@ -653,6 +676,18 @@ describe('codeIdentifiers()', () => {
     const found = codeIdentifiers(['````md', '```', 'inside', '```', '````', 'after'].join('\n'));
     expect(found.has('inside')).toBe(true);
     expect(found.has('after')).toBe(false);
+  });
+
+  it('should keep a span inside its paragraph, so one stray backtick reads nothing after it', () => {
+    const found = codeIdentifiers('A stray ` tick here.\n\nNext para and `Code` end.\n');
+    expect(found.has('Code')).toBe(true);
+    expect(found.has('tick')).toBe(false);
+    expect(found.has('para')).toBe(false);
+  });
+
+  it('should read a line that starts with a span as prose, and refuse a fence never closed', () => {
+    expect(codeIdentifiers('```inline``` then words\n').has('words')).toBe(false);
+    expect(() => codeIdentifiers('```js\nunclosed\n')).toThrow('never closed');
   });
 
   it('should not close a span at a longer run of backticks', () => {

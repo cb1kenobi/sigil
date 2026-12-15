@@ -6975,7 +6975,7 @@ export became API by default and was found at the release that had to keep it.
   follow-up. The planner's decision, 2026-12-14.
 - **"Documented" is an identifier in a code span or a code block, by name and not by
   subpath.** `codeIdentifiers()` reads a fenced block whole and a backtick span anywhere
-  else, and **never prose**: the word `text` in a sentence documents nothing. It is by
+  else, and **never prose**, one paragraph at a time so a stray backtick cannot turn the rest of a page into code, and an unclosed fence throws: the word `text` in a sentence documents nothing. It is by
   name because a section per subpath would dictate the README's layout, and the price is
   that one name documented anywhere covers a same-named export elsewhere (the two `text`
   functions, the two `applyProps`). `default` is never found, since it is a keyword in
@@ -7002,20 +7002,28 @@ export became API by default and was found at the release that had to keep it.
   the declaration it names. That is the only way to say value or type: the emitter writes
   `export { ButtonProps, Button }` with no `type` on either. A namespace holding only types
   (`JSX` on `./jsx-runtime`) erases, so it is a type. A name the runtime exports and the
-  declarations do not is a failure, **except** while it is on `PENDING`, because that is the
+  declarations do not is a failure, **except** the two on `DROPPED_BY_EMITTER` (`saveLocale`
+  and `mountContext`), and only while they stay undeclared, so that the emitter dropping any
+  other pending name from the types still fails. That is the
   state the `@internal` plumbing (`saveLocale`, `mountContext`) is in until SIG-1221
   unexports it: the emitter drops it from the types and the runtime still has it. A name the
   declarations call a value and the runtime does not have fails always.
+  The resolver reads only the forms the emitter writes today: plain declarations, local
+  `export {}` lists, named imports, `export *` and a types-only namespace. A form it does not read
+  (`import * as ns` re-exported, `export =`, a cycle of `export *`) throws rather than guessing,
+  so a new shape is a failure to teach the reader and never a name that passes unchecked.
 - **The build protocol is asserted to be exported.** `BUILD_PROTOCOL` repeats the list in
   the SIG-1114 entry above and fails if any of those names goes. It is a hand-kept list by
   nature -- a new import in an emitter is a new entry on it -- and it is exempt from the
   "documented" half only in that SIG-1223 documents the template helpers.
 - **A copied component importing `internal/*` fails**, by a read of the registry: a static
-  import or re-export, or an `import()` of such a specifier. The test also checks that a
+  import or re-export of any kind (a type import breaks the app's own type check just the
+  same), or an `import()` of such a specifier. A registry file that does not parse throws,
+  since its imports would read as none. The test also checks that a
   name a component imports is exported by that subpath, so the allowlist cannot be built
   from names that are not there.
 
-Measured when it was written: 133 subpaths, 1,334 runtime exports across them, 65 registry
+Measured when it was written: 132 entries in the `exports` map with code behind them (131 public and `./internal/routes`; the 133rd key is `./package.json`), 1,334 runtime exports across them, 65 registry
 files importing from 63 subpaths. 300 value names were undecided on 2026-12-14 and are
 `PENDING`: 6 for SIG-1221, 1 for SIG-1222, 60 for SIG-1223, 88 for SIG-1224, 1 for SIG-1225,
 5 for SIG-1226 and 139 for no ticket. Sabotaged each way: an export appended to

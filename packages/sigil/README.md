@@ -3129,12 +3129,12 @@ To pass a child's signal on, remove those handlers and signal yourself.
 From 1.0, a breaking change to anything below is a major release.
 
 - **Every subpath in the package's `exports` map is covered, except `./internal/*`.**
-  That is each `@ttylabs/sigil/<name>` in [Subpath modules](#subpath-modules), the
-  per-component ones included, and the root. The names are the values it exports and
+  That is the root and each `@ttylabs/sigil/<name>` in the map, the per-component
+  ones included; [Subpath modules](#subpath-modules) describes them. The names are the values it exports and
   the types its declarations export.
 - **That includes every name a component copied by `sigil add` imports.** Copied code
   becomes the app's own code, so what it imports is the app's API too: such a name
-  is documented, and is never moved to `./internal/*` or unexported within a major.
+  is never moved to `./internal/*` or unexported within a major.
   `sigil add` copies from `registry/` in this package, so what a component imports
   is the list.
 - **That includes the names `sigil build` writes into an app.** The generated entry
@@ -3158,10 +3158,13 @@ From 1.0, a breaking change to anything below is a major release.
 What keeps it true is a test over the built package, `packages/cli/test/api-surface.test.ts`.
 It fails when a public subpath exports a value that nothing documents: a name has to
 appear as code in this README or in a page of `docs/`, be imported by a copied component,
-or be on its short list of exceptions with the reason. It also fails when a built entry's
+or be on a short list of exceptions with the reason. The names that were already
+exported when the test was written are on a second list, of names still to be decided, which
+only shrinks, and is meant to be empty by 1.0. The test also fails when a built entry's
 declarations and its runtime exports disagree, or when a copied component imports from
 `internal/*`. A new export therefore costs a line of documentation, or a decision not to
 export it.
+
 ---
 
 ## Subpath modules

@@ -358,14 +358,15 @@ export function registryImports(): RegistryImports {
 
   for (const file of files) {
     const source = readFileSync(file, 'utf-8');
-    const { program } = parseSync(file, source);
+    const { errors, program } = parseSync(file, source);
+    if (errors.length > 0) {
+      // a file that did not parse has no imports to read, which reads as having none
+      throw new Error(`${file} does not parse: ${errors[0]!.message}`);
+    }
     const from = (specifierText: string, name: string | undefined): void => {
       const subpath = subpathOf(specifierText);
       if (subpath === undefined) {
         return;
-      }
-      if (isInternal(subpath)) {
-        internal.push(`${file.slice(dir.length + 1)} imports ${specifierText}`);
       }
       if (name === undefined) {
         namespaces.add(subpath);
@@ -375,6 +376,18 @@ export function registryImports(): RegistryImports {
     };
 
     for (const statement of program.body) {
+      // asked of every import and re-export whatever its kind: a type import of
+      // `internal/*` breaks the app's own type check just as a value import does
+      if (
+        (statement.type === 'ImportDeclaration' ||
+          statement.type === 'ExportNamedDeclaration' ||
+          statement.type === 'ExportAllDeclaration') &&
+        statement.source &&
+        isInternal(subpathOf(statement.source.value) ?? '')
+      ) {
+        internal.push(`${file.slice(dir.length + 1)} imports ${statement.source.value}`);
+      }
+
       if (statement.type === 'ImportDeclaration' && statement.importKind !== 'type') {
         const text = statement.source.value;
         // `import '@ttylabs/sigil/x'` for its effect names nothing
@@ -444,10 +457,16 @@ export function codeIdentifiers(markdown: string): Set<string> {
     }
   };
 
-  const prose: string[] = [];
+  const paragraphs: string[] = [];
+  let prose: string[] = [];
+  const endParagraph = (): void => {
+    paragraphs.push(prose.join('\n'));
+    prose = [];
+  };
   let fence: { char: string; length: number } | undefined;
   for (const line of markdown.split(/\r?\n/)) {
-    const marker = /^\s*(`{3,}|~{3,})/.exec(line);
+    // a backtick fence's info string holds no backtick, so a line that starts with a span is prose
+    const marker = /^\s*(`{3,}(?!.*`)|~{3,})/.exec(line);
     if (fence) {
       if (
         marker &&
@@ -460,15 +479,26 @@ export function codeIdentifiers(markdown: string): Set<string> {
         take(line);
       }
     } else if (marker) {
+      endParagraph();
       fence = { char: marker[1]![0]!, length: marker[1]!.length };
+    } else if (line.trim() === '') {
+      endParagraph();
     } else {
       prose.push(line);
     }
   }
+  if (fence) {
+    // everything after an unclosed fence would be read as code, and nothing would say so
+    throw new Error('a code fence is opened and never closed');
+  }
+  endParagraph();
 
-  // a span opens with a run of backticks and closes with a run of the same length
-  for (const span of prose.join('\n').matchAll(/(?<!`)(`+)(?!`)([\s\S]*?[^`])\1(?!`)/g)) {
-    take(span[2]!);
+  // a span opens with a run of backticks and closes with a run of the same length, and
+  // stays inside its paragraph: one stray backtick must not turn the rest of a page to code
+  for (const paragraph of paragraphs) {
+    for (const span of paragraph.matchAll(/(?<!`)(`+)(?!`)([\s\S]*?[^`])\1(?!`)/g)) {
+      take(span[2]!);
+    }
   }
   return found;
 }
