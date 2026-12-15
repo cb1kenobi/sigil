@@ -3814,8 +3814,16 @@ describe('the process tree a test reads from the table', () => {
       expect(flat).not.toContain('80 of 105 now');
       expect(flat).not.toContain('40 s deadline that fires');
       expect(flat).not.toContain('95 s of the 105');
-      expect(flat).toContain('should leave the install its time');
-      expect(flat).toContain("The listing's numbers");
+      // what the pointers name has to exist, and the pointers hold both phrases
+      // themselves: so the section by its own bold lead, and the test by its `it`
+      // line in this file's source
+      expect(flat).toContain("**The listing's numbers.**");
+      const title =
+        'should leave the install its time after a first read that took the whole deadline';
+      expect(flat).toContain(`\`${title}\``);
+      expect(readFileSync(import.meta.filename, 'utf-8')).toMatch(
+        new RegExp(String.raw`^\s*it\(\s*'` + escapeRegExp(title), 'm')
+      );
     });
 
     it('should refuse a step that needs more than is left, with what it had', () => {
