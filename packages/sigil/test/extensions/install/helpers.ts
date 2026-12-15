@@ -127,17 +127,30 @@ export function withoutNpmConfig(): void {
  */
 export const GIT_TEST_TIMEOUT = 90_000;
 
+/**
+ * The flags `git()` puts in front of every command: an identity, and signing turned off.
+ *
+ * One array, and `git()` spreads it. A test that counts the commands a helper spawns takes this
+ * prefix off the front, rather than knowing that there are three `-c` pairs and dropping every
+ * `-c` (SIG-1207). A pair added here is a pair the count stops seeing, and a `-c` the command
+ * itself passes stays in what the test reads.
+ */
+export const GIT_FLAGS: readonly string[] = [
+  '-c',
+  'user.name=t',
+  '-c',
+  'user.email=t@t',
+  '-c',
+  'commit.gpgsign=false',
+];
+
 /** Runs `git` in a repository, with an identity and nothing from the machine's own config. */
 export function git(cwd: string, ...args: string[]): string {
-  return execFileSync(
-    'git',
-    ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args],
-    {
-      cwd,
-      encoding: 'utf-8',
-      env: { ...process.env, GIT_CONFIG_GLOBAL: '', GIT_CONFIG_NOSYSTEM: '1' },
-    }
-  ).trim();
+  return execFileSync('git', [...GIT_FLAGS, ...args], {
+    cwd,
+    encoding: 'utf-8',
+    env: { ...process.env, GIT_CONFIG_GLOBAL: '', GIT_CONFIG_NOSYSTEM: '1' },
+  }).trim();
 }
 
 /** A repository with a first commit, and its `file:` address the way a source spells it. */
