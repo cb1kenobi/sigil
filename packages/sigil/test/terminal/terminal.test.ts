@@ -1,9 +1,5 @@
-import {
-  createTerminal,
-  isStreamGone,
-  type OutputStream,
-  type ProcessLike,
-} from '../../src/terminal/index.js';
+import { isStreamGone } from '../../src/output.js';
+import { createTerminal, type OutputStream, type ProcessLike } from '../../src/terminal/index.js';
 import {
   DISABLE_MOUSE_BUTTONS,
   DISABLE_MOUSE_MOTION,

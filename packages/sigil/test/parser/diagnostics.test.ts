@@ -2,7 +2,7 @@ import { json } from '../../src/config/stores/file.js';
 import { CLIError, UsageError } from '../../src/error-handler.js';
 import { createSections } from '../../src/help/sections.js';
 import { loadCatalog } from '../../src/i18n/index.js';
-import main from '../../src/index.js';
+import { main } from '../../src/index.js';
 import { parse } from '../../src/parser/parse.js';
 import { transformValue } from '../../src/util/transform.js';
 import { sentence } from '../sentence.js';

@@ -1,6 +1,6 @@
 import { ansi } from '../../src/ansi/index.js';
 import { resolveHelp } from '../../src/help/index.js';
-import main from '../../src/index.js';
+import { main } from '../../src/index.js';
 import { parse } from '../../src/parser/parse.js';
 import { Internal, type Schema } from '../../src/types.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';

@@ -31,7 +31,7 @@ import {
 import { createEffect, For, onCleanup, useContext } from '@ttylabs/sigil/renderer';
 import { Computed, State, untrack } from '@ttylabs/sigil/signals';
 import { ui } from '@ttylabs/sigil/template';
-import { AMBER, MONO, NEON, PHOSPHOR, VIOLET } from '@ttylabs/sigil/themes';
+import { AMBER, MONO, NEON, PHOSPHOR, VIOLET } from '@ttylabs/sigil/theme/presets';
 
 /** How many samples each chart keeps: two minutes at one a second. */
 const HISTORY = 120;

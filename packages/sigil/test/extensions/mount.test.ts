@@ -1,5 +1,5 @@
 import { installedExtensions, skippedExtensions } from '../../src/extensions/index.js';
-import main from '../../src/index.js';
+import { main } from '../../src/index.js';
 import { initCommand } from '../../src/parser/command/init-command.js';
 import { loadCommand } from '../../src/parser/command/load-command.js';
 import { parse } from '../../src/parser/parse.js';

@@ -20,7 +20,7 @@
  * `.sigil-choice-hint`, `.sigil-help-note` and `.sigil-decrypt-cipher` and writing
  * all six.
  *
- * The named themes come from `@ttylabs/sigil/themes`, which an app imports by name
+ * The named themes come from `@ttylabs/sigil/theme/presets`, which an app imports by name
  * so that a bundler drops the ones it did not take -- measured: an app importing
  * `VIOLET` alone bundles `VIOLET` and shakes the rest out.
  *
@@ -49,7 +49,7 @@ import { createInput, isAbort } from '@ttylabs/sigil/input';
 import { render } from '@ttylabs/sigil/renderer';
 import { parseStylesheet } from '@ttylabs/sigil/style';
 import { parseTheme, themedCascade } from '@ttylabs/sigil/theme';
-import { AMBER, MONO, NEON, PHOSPHOR, VIOLET } from '@ttylabs/sigil/themes';
+import { AMBER, MONO, NEON, PHOSPHOR, VIOLET } from '@ttylabs/sigil/theme/presets';
 import { stringWidth } from '@ttylabs/sigil/width';
 
 /**

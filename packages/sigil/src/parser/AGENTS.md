@@ -3635,8 +3635,8 @@ app that had somebody looking. Chris decided on 2026-11-24 that both are
   `writeFully()`, `writeTo()` and `writeOut()` were `packages/cli/src/output.ts`,
   and the toolchain imports them from `@ttylabs/sigil/output` now rather than
   keeping a copy. `isStreamGone()` moved with them from `terminal/index.ts`,
-  which re-exports it, so the name is unchanged for everybody who imports it
-  from there. The subpath exists because `main()` is on the root entry's static
+  which re-exported it until SIG-1226 took that away, so `@ttylabs/sigil/output`
+  is the only place it is imported from. The subpath exists because `main()` is on the root entry's static
   graph and must not drag the terminal, the wrapper and the width tables onto
   every app for a predicate: `output.mjs` imports `node:fs` and nothing else
   (`test/dist.test.ts` holds both halves, as of this entry about 1.1 kB), against
