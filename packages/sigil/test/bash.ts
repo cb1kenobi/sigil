@@ -104,7 +104,7 @@ export interface BashAttempt {
 /** What `spawnBashSync()` hands back: the last attempt's result, every attempt, and the outage. */
 export interface BashResult extends SpawnSyncReturns<string> {
   attempts: BashAttempt[];
-  /** Whether the call was given one start, because an earlier one crashed on all of them. */
+  /** Whether the call was given one start, because an earlier one ended with no start having run. */
   outage: boolean;
 }
 
@@ -163,13 +163,16 @@ export function spawnBashSync(
       // a process ran and answered, whatever it answered: bash is not down
       outage = false;
     } else if (crashed(result) || (attempts.length > 1 && timedOut(result))) {
-      // no start of this call ran. Every start but the last crashed, since nothing else is
-      // started again, and the last crashed too or was ended by what the crashes left of the
-      // bound -- which is where nine crashes over 16.9 s each end under a bound of 152 s
+      // taken as no start of this call having run. Every start but the last crashed, since
+      // nothing else is started again, and the last crashed too or was ended by what the crashes
+      // left of the bound -- which is where nine crashes over 16.9 s each end under 152 s. A last
+      // start the bound ended may have been a bash that started and was slow; the next call's
+      // one start is what finds that out
       outage = true;
     }
-    // a spawn that never ran (a program that is not there) or one start that hung says nothing
-    // about whether Git Bash starts, so it leaves the mark as it was
+    // a spawn that never ran (a program that is not there), one start that hung, and a process
+    // that ran past `maxBuffer` (`ENOBUFS`, which no caller sets) leave the mark as it was: the
+    // first two say nothing about whether Git Bash starts, and the third is read as an error
 
     return { ...result, attempts, outage: given };
   };
@@ -227,8 +230,8 @@ export function bashError(
   // started again, so the outage had nothing to do with it
   if (result.outage && crashed(result)) {
     lines.push(
-      `Started once and not ${BASH_ATTEMPTS} times: an earlier call in this test file crashed at ` +
-        'startup (add_item) on every start, and no start has run since.'
+      `Started once and not ${BASH_ATTEMPTS} times: an earlier call in this test file ended ` +
+        'with no start having run (add_item at startup), and no process has run since.'
     );
   }
 

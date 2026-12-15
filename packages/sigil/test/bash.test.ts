@@ -63,8 +63,8 @@ const modes = {
   longest: () => (run < 9 ? crash() : answer()),
   always: crash,
   ran: answer,
-  // a crash that takes a second, for a bound that ends one partway through
-  slow: () => setTimeout(crash, 1000),
+  // a crash, then a start that never ends, for a bound that ends the second one partway through
+  'then-hang': () => (run === 1 ? crash() : setInterval(() => {}, 1000)),
   other,
   stdout: () => { process.stdout.write(process.env.STAND_IN_CRASH); process.exit(1); },
   clean: () => { process.stderr.write(process.env.STAND_IN_CRASH); process.exit(0); },
@@ -197,7 +197,7 @@ describe('an outage that outlasted every start', () => {
     // still down after the one start, so the call after that is given one as well
     expect(start('always').runs).toBe(1);
     expect(failure('always').message).toContain(
-      'Started once and not 9 times: an earlier call in this test file crashed at startup'
+      'Started once and not 9 times: an earlier call in this test file ended with no start having run'
     );
   });
 
@@ -234,8 +234,10 @@ describe('an outage that outlasted every start', () => {
   it('should be marked where the bound ends a start partway through a crash', () => {
     // nine crashes fit in 152 s only while each is under 16.9 s. Past that the bound ends the last
     // start mid-crash, and a call that never had a start run is the outage all the same. Scaled
-    // down: a crash of a second, and a bound that leaves the second start half of one
-    const slow = start('slow', { timeout: 1500 });
+    // down: a crash, then a second start that runs until the bound ends it. No clock is on the
+    // first start, which has the whole 5 s, many times what a start of node takes; one that
+    // stalls past it fails here
+    const slow = start('then-hang', { timeout: 5000 });
 
     expect(slow.result.attempts.map((attempt) => attempt.status)).toEqual([5, null]);
     expect((slow.result.error as NodeJS.ErrnoException | undefined)?.code).toBe('ETIMEDOUT');
@@ -256,6 +258,8 @@ describe('an outage that outlasted every start', () => {
 
   it('should be neither marked nor cleared by a program that is not there', () => {
     // a zsh that is not installed says nothing about whether Git Bash starts
+    expect(spawnBashSync(join(dir, 'no-such-bash'), []).attempts).toHaveLength(1);
+    expect(start('always').runs).toBe(9);
     start('always');
     expect(spawnBashSync(join(dir, 'no-such-bash'), []).attempts).toHaveLength(1);
     expect(start('always').runs).toBe(1);
