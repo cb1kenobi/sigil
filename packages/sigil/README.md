@@ -8982,6 +8982,14 @@ These four are the call, rather than a helper another built-in imports:
   as lines, as wide as it came out rather than as wide as the terminal.
 - `decrypt(text)`, from `@ttylabs/sigil/components/decrypt`, plays the effect and
   resolves when it is over.
+- `createDecrypt(options)`, from `@ttylabs/sigil/components/decrypt`, is the
+  handle `decrypt()` is built on, returned not yet started. `start(text?)` plays
+  it, assigning `text` restarts it over the new text, `stop()` snaps to the
+  finished text and leaves it, `cancel()` erases what was drawn,
+  `write(line)` writes a line that stays above the effect, `decrypting` says
+  whether anything is still hidden, and `done` resolves when it is over, however
+  it ended. With no terminal, or under a reduced-motion opt-out, the text is
+  written once and `done` resolves.
 
 ### `sigil/canvas`
 
