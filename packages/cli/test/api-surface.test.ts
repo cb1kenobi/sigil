@@ -350,7 +350,7 @@ const DROPPED_BY_EMITTER: Readonly<Record<string, readonly string[]>> = {};
  * What `sigil build` writes into an app: the protocol of SIG-1114, read off the
  * emitters in `packages/cli/AGENTS.md`. A change to the signature or meaning of any
  * of them is semver-major for both packages, so it has to stay exported. Each is
- * documented today, and SIG-1223 documents the template helpers further.
+ * documented, the template helpers since SIG-1223.
  *
  * The two baked `Symbol.for()` keys are not exports and are not here.
  */

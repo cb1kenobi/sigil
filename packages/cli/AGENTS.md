@@ -6991,7 +6991,7 @@ export became API by default and was found at the release that had to keep it.
   What a component imports can never move under `internal/*` or be unexported, which is
   the reason this list exists at all: copied code is the app's.
 - **The pending list is a ratchet.** `PENDING` is grouped by the ticket that settles each
-  name (SIG-1221 to SIG-1226), and one group has **no ticket**: names nobody has decided,
+  name (SIG-1222, SIG-1224 and SIG-1226 are left), and one group has **no ticket**: names nobody has decided,
   which is a follow-up and not a place to leave them. An entry fails when the name is no
   longer exported, is documented, or is imported by a copied component -- so a list cannot
   outlive its reason, and a ticket that documents or unexports a name fails the test until
@@ -7002,11 +7002,12 @@ export became API by default and was found at the release that had to keep it.
   the declaration it names. That is the only way to say value or type: the emitter writes
   `export { ButtonProps, Button }` with no `type` on either. A namespace holding only types
   (`JSX` on `./jsx-runtime`) erases, so it is a type. A name the runtime exports and the
-  declarations do not is a failure, **except** the two on `DROPPED_BY_EMITTER` (`saveLocale`
-  and `mountContext`), and only while they stay undeclared, so that the emitter dropping any
-  other pending name from the types still fails. That is the
-  state the `@internal` plumbing (`saveLocale`, `mountContext`) is in until SIG-1221
-  unexports it: the emitter drops it from the types and the runtime still has it. A name the
+  declarations do not is a failure, **except** a name on `DROPPED_BY_EMITTER`, and only
+  while it stays undeclared and on `PENDING`, so that the emitter dropping any other name
+  from the types still fails. That is the state `@internal` plumbing is in while the
+  runtime still exports it: the emitter drops a name whose comment contains the tag. The
+  list is empty since SIG-1221 unexported `saveLocale` and `mountContext`, the two it was
+  written for, and stays as the one place such a name may be tolerated. A name the
   declarations call a value and the runtime does not have fails always.
   The resolver reads only the forms the emitter writes today: plain declarations, local
   `export {}` lists, named imports, `export *` and a types-only namespace. A form it does not read
@@ -7015,7 +7016,7 @@ export became API by default and was found at the release that had to keep it.
 - **The build protocol is asserted to be exported.** `BUILD_PROTOCOL` repeats the list in
   the SIG-1114 entry above and fails if any of those names goes. It is a hand-kept list by
   nature -- a new import in an emitter is a new entry on it -- and it is not exempt from
-  anything: every name on it is documented today, and SIG-1223 documents the template helpers further.
+  anything: every name on it is documented, the template helpers since SIG-1223.
 - **A copied component importing `internal/*` fails**, by a read of the registry: a static
   import or re-export of any kind (a type import breaks the app's own type check just the
   same), or an `import()` of such a specifier. A registry file that does not parse throws,
@@ -7024,14 +7025,18 @@ export became API by default and was found at the release that had to keep it.
   from names that are not there.
 
 Measured when it was written: 132 entries in the `exports` map with code behind them (131 public and `./internal/routes`; the 133rd key is `./package.json`), 1,334 runtime exports across them, 65 registry
-files importing from 63 subpaths. 300 value names were undecided on 2026-12-14 and are
-`PENDING`: 6 for SIG-1221, 1 for SIG-1222, 60 for SIG-1223, 88 for SIG-1224, 1 for SIG-1225,
-5 for SIG-1226 and 139 for no ticket. Sabotaged each way: an export appended to
+files importing from 63 subpaths. 300 value names were undecided on 2026-12-14 and went
+on `PENDING`: 6 for SIG-1221, 1 for SIG-1222, 60 for SIG-1223, 88 for SIG-1224, 1 for
+SIG-1225, 5 for SIG-1226 and 139 for no ticket. Once SIG-1221, SIG-1223 and SIG-1225 had
+merged it was 234: 1 for SIG-1222, 89 for SIG-1224 (`diffCells`, SIG-1225's rename of the
+canvas `diff`, joined it, since the old name passed only because the components' `diff()`
+is documented), 5 for SIG-1226 and 139 for no ticket. Sabotaged each way: an export appended to
 `dist/ansi.mjs` fails the decided check and the declarations check; a name taken out of
 `dist/ansi.d.mts`'s export list fails the declarations check; an `internal/routes` import added to
 a registry file fails the copied-component check; a name taken off `PENDING` fails the decided
-check, a stale one fails the ratchet, and taking `mountContext` off while the emitter still drops it
-fails both.
+check, a stale one fails the ratchet, and a name put on `DROPPED_BY_EMITTER` fails the
+emitter-drop check unless it is on `PENDING` and the declarations check while it is still
+declared (`./which` `candidates`, which is both).
 
 ### `sigil package`: a binary, and which runtime is inside it
 
