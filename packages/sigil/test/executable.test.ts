@@ -141,13 +141,9 @@ describe('writeExecutable()', () => {
         error: Object.assign(new Error('spawnSync /bin/sh ENOTCONN'), { code: 'ENOTCONN' }),
       });
 
-      try {
-        expect(() => writeExecutable(path, SAYS('x'))).toThrow(
-          /Could not write .*no-such-dir.*stand-in/
-        );
-      } finally {
-        shell.spawnSync = undefined;
-      }
+      expect(() => writeExecutable(path, SAYS('x'))).toThrow(
+        /Could not write .*no-such-dir.*stand-in/
+      );
     }
   );
 
@@ -165,13 +161,9 @@ describe('writeExecutable()', () => {
       error: Object.assign(new Error('spawnSync /bin/sh ENOTCONN'), { code: 'ENOTCONN' }),
     });
 
-    try {
-      expect(() => writeExecutable(join(dir, 'stub'), SAYS('x'))).toThrow(
-        /spawnSync \/bin\/sh ENOTCONN/
-      );
-    } finally {
-      shell.spawnSync = undefined;
-    }
+    expect(() => writeExecutable(join(dir, 'stub'), SAYS('x'))).toThrow(
+      /spawnSync \/bin\/sh ENOTCONN/
+    );
   });
 
   it.skipIf(!POSIX)('should end with the mode it was asked for, and run', () => {

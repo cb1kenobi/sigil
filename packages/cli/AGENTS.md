@@ -10062,18 +10062,21 @@ executable a test in this package writes for something to run -- a fake `bun`, a
 - **`ENOTCONN` is the same refusal as `EPIPE` (SIG-1201).** The child's stdio is
   a socket pair: libuv's `uv__process_init_stdio()` answers `UV_CREATE_PIPE`
   with `uv_socketpair(SOCK_STREAM)`, on every Unix. Read from `src/unix/process.c`
-  at libuv 1.51.0 and 1.52.1, which are what Node 22.19.0 (the oldest `engines`
-  allows), 22.23.5, 24.18.0 and 26.14.0 report. A write to that socket after its
-  peer has gone came back `ENOTCONN` on a macOS runner. Node's `spawnSync`
-  ignores `ENOTCONN` only from `shutdown()` -- the comment in `src/spawn_sync.cc`
-  names OS X, and the same four versions were read -- and reports it from a
-  write, so the helper rethrew `spawnSync /bin/sh ENOTCONN` and the test that
-  wants the file's name failed. Run 49151749789, attempt 1, the node 24 macOS
-  job. An `ENOTCONN` beside a non-zero exit is passed over the way an `EPIPE`
-  is. Any other code is still thrown, and so is `ENOTCONN` when `sh` exited
-  zero. It could not be had on demand here (darwin 27.2, those three Nodes, 200
-  writes of 4 MiB and writes whose peer closed after a short sleep, all `EPIPE`
-  with status 1 and `stderr` naming the file), so the test that pins the errno
+  at libuv 1.51.0 and 1.52.1. Node 22.23.5 reports 1.51.0, and Node 24.18.0 and
+  26.14.0 report 1.52.1, each from a running binary. 22.19.0, the oldest
+  `engines` allows, is the same 1.51.0, read from
+  `deps/uv/include/uv/version.h` at the tag and not reported by a running
+  binary. A write to that socket after its peer has gone came back `ENOTCONN`
+  on a macOS runner. Node's `spawnSync` ignores `ENOTCONN` only from
+  `shutdown()` -- the comment in `src/spawn_sync.cc` names OS X, and the same
+  four versions were read -- and reports it from a write, so the helper rethrew
+  `spawnSync /bin/sh ENOTCONN` and the test that wants the file's name failed.
+  Run 49151749789, attempt 1, the node 24 macOS job. An `ENOTCONN` beside a
+  non-zero exit is passed over the way an `EPIPE` is. Any other code is still
+  thrown, and so is `ENOTCONN` when `sh` exited zero. It could not be had on
+  demand here (darwin 27.2, Node 22.23.5, 24.18.0 and 26.14.0, 200 writes of
+  4 MiB and writes whose peer closed after a short sleep, all `EPIPE` with
+  status 1 and `stderr` naming the file), so the test that pins the errno
   hands `spawnSync` that result.
 
 ### A tarball's markdown links only to what the tarball holds (SIG-1111)
