@@ -7821,7 +7821,17 @@ about what a valid app is would be the worse half of the feature.
   entry and `fetch` refuses; the previous release must survive, and a loss during the compile must not,
   so the limit cannot widen or close unannounced). Removing the call fails the first.
 
-  **A second limit, found in review:** `clean()` is also where a `--out` that holds a module of the bundle's graph is refused, and that one cannot be asked without emptying it, so the look comes before that refusal. With a runtime lost during the bundle **and** such an `--out`, the build fetches (online) or fails on the fetch (offline) where it would have refused. Nothing is lost -- the previous output is untouched either way -- and splitting `clean()` to ask first would change a function `sigil build` shares, for two rare conditions at once; it is recorded rather than done.
+  **The module refusal is asked before that look (SIG-1193).** `clean()` is also where an `--out` that
+  holds a module of the bundle's graph is refused, and the paragraph above put the look first, so a
+  runtime lost during the bundle **and** such an `--out` fetched (online) or failed the fetch
+  (offline) where it would have refused. Nothing was lost -- the previous output is untouched either
+  way -- and the user was told the wrong reason. The refusal is `assertNoBundledModule()`, split out
+  of `clean()` the way `assertCleanable()` was, and `sigil package` calls it before the look.
+  `clean()` still asks it immediately before the removal, so the emptying stays guarded by the
+  question and `sigil build`, which calls `clean()` once from `beforeWrite` with nothing between the
+  two halves, behaves as before. `package-refetch-before-clean.test.ts` pins the ordering: the
+  stand-in bundle returns a module under `--out`, the entry is removed and `fetch` refuses, and the
+  refusal is what is printed. Calling the look before the ask fails that test with `Could not download`.
 
   **Bun's two uses of `holding()` are tested with a stand-in `bun` (SIG-1188).** The cross-target
   runtime that is embedded is a second lease beside the `bun` that bundles, and `bunVersion()` is the
