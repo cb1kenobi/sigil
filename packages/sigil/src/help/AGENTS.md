@@ -540,8 +540,8 @@ the entry it belongs to.
   `main()` runs whichever command argv matched with one, so the rule is not about the root:
   `mycli db` with a `run` and subcommands runs `db` and its line reads `mycli db [command]`,
   while a namespace with no `run` stays `<command>` because it lists and exits. The two halves are
-  `commandSlotIsOptional({ defaultChild, runnable })` in `src/help/command-slot.ts`, exported
-  from this module, and **three places call it**: the help screen, the markdown reference
+  `commandSlotIsOptional({ defaultChild, runnable })` in `src/help/command-slot.ts`, published
+  to the toolchain by `@ttylabs/sigil/internal/toolchain` and no longer exported from this module (SIG-1222), and **three places call it**: the help screen, the markdown reference
   (which reads `runnable` off the surface, where the root's own `run` is recorded
   faithfully) and the REPL's usage hint in `completion/command-line.ts`, which imports the
   leaf directly so the completion entry does not pull the screen's element tree and theme into its

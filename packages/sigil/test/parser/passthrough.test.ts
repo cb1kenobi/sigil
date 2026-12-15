@@ -1,6 +1,7 @@
 import { openCommandLine } from '../../src/completion/command-line.js';
 import { completionSpec } from '../../src/completion/spec.js';
-import { defaultPassthroughNote, resolveHelp, usageTakesOptions } from '../../src/help/index.js';
+import { usageTakesOptions } from '../../src/help/command-slot.js';
+import { defaultPassthroughNote, resolveHelp } from '../../src/help/index.js';
 import { main } from '../../src/index.js';
 import { parse } from '../../src/parser/parse.js';
 import type { Schema } from '../../src/types.js';

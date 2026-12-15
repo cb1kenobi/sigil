@@ -2622,7 +2622,7 @@ export function confirm(opts: ConfirmOptions): Promise<boolean> {
     // one catalog entry decides both what is drawn and what is accepted, so the
     // hint cannot be a false statement about the keys. `confirmKeys()` has why
     // that is one entry rather than three, and why English stays accepted
-    const keys = confirmKeys(__`y/n`, fallback);
+    const keys = confirmKeys(__`y/n`, { fallback });
     const tail = textNode(keys.hint, {
       class: 'sigil-prompt-hint sigil-muted',
     });
@@ -3967,7 +3967,7 @@ function lineConfirm(opts: ConfirmOptions, fallback: boolean): Promise<boolean> 
   // the catalog entry the drawn prompt reads, so the hint is the same `(Y/n)` and
   // the keys it names are the keys accepted -- each as a whole reply here, beside
   // the word it stands for, in the catalog's language and in English
-  const keys = confirmKeys(__`y/n`, fallback);
+  const keys = confirmKeys(__`y/n`, { fallback });
   const yes = new Set([...keys.yes, __`yes`.toLowerCase(), 'yes']);
   const no = new Set([...keys.no, __`no`.toLowerCase(), 'no']);
   return runLine<boolean>(opts, {

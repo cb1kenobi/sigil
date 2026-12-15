@@ -7,7 +7,7 @@ import {
 import { resolveCommandTree } from '../../src/build/tree.js';
 import type { ResolvedCommand } from '../../src/build/tree.js';
 import { type AnyCommand, main } from '@ttylabs/sigil';
-import { splitDiagnostic } from '@ttylabs/sigil/error-handler';
+import { splitDiagnostic } from '@ttylabs/sigil/internal/toolchain';
 import { createEffect, createRoot } from '@ttylabs/sigil/renderer';
 import { runComponent } from '@ttylabs/sigil/template';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';

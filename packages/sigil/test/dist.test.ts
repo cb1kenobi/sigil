@@ -1363,12 +1363,16 @@ const CEILINGS: Record<string, [kib: number, measured: number]> = {
   // 8,610 B at 305 when SIG-658 took them back out, and 8,251 B at 300 when
   // SIG-668 took five more, and 8,197 B at 299 when SIG-677 took the one
   // `new Error` of 92 that only a developer reaches -- see "src/i18n/keys.ts is
-  // generated" in `src/i18n/AGENTS.md`. `the i18n-keys entry` below is what
+  // generated" in `src/i18n/AGENTS.md`. `the internal/i18n-keys entry` below is what
   // says the figure is the key table and not something pulled in beside it
-  'i18n-keys': [18, 8_197],
+  'internal/i18n-keys': [18, 8_197],
   // SIG-324: a `commands.json` is read with the config module's JSONC reader,
   // which brings `__` and the debug logger with it -- 2,604 B over two before
   'internal/routes': [32, 16_234],
+  // SIG-1222: 7,242 B over seven modules -- `inEnglish()`, the two usage-line rules, `descriptionLine()` and
+  // `splitDiagnostic()`, and none of the help screen: `usageTakesOptions()` moved into the leaf
+  // `command-slot.ts` for that, since beside `renderHelp()` it brought the whole help graph, 201,390 B
+  'internal/toolchain': [16, 7_242],
   'jsx-dev-runtime': [358, 183_070],
   'jsx-runtime': [358, 182_836],
   // SIG-338: the signal graph and the owner tree, which is what `touchOnLeave()`'s effect
@@ -1404,7 +1408,7 @@ const CEILINGS: Record<string, [kib: number, measured: number]> = {
 };
 
 /**
- * What the `i18n-keys` entry is made of, which is its keys and nothing else.
+ * What the `internal/i18n-keys` entry is made of, which is its keys and nothing else.
  *
  * The entry doubled between SIG-328 and #646's raise of its ceiling, and SIG-658 asked whether that
  * was growth or a leak. It was neither of the two the ticket offered: the table
@@ -1413,14 +1417,14 @@ const CEILINGS: Record<string, [kib: number, measured: number]> = {
  * cannot say that, so these two say what a leak would have to break instead --
  * the entry is one module, and that module costs what its strings cost.
  */
-describe('the i18n-keys entry', () => {
+describe('the internal/i18n-keys entry', () => {
   it('should be one module and import nothing', () => {
-    expect([...staticGraph('i18n-keys.mjs')]).toEqual(['i18n-keys.mjs']);
+    expect([...staticGraph('internal/i18n-keys.mjs')]).toEqual(['internal/i18n-keys.mjs']);
   });
 
   it('should cost what its keys cost and little more', async () => {
     const { SIGIL_KEYS, SIGIL_PLURAL_KEYS } = (await import(
-      pathToFileURL(join(dist, 'i18n-keys.mjs')).href
+      pathToFileURL(join(dist, 'internal/i18n-keys.mjs')).href
     )) as { SIGIL_KEYS: string[]; SIGIL_PLURAL_KEYS: string[] };
     const strings = [...SIGIL_KEYS, ...SIGIL_PLURAL_KEYS];
     const text = strings.reduce((n, key) => n + Buffer.byteLength(key), 0);
@@ -1430,7 +1434,7 @@ describe('the i18n-keys entry', () => {
     // for escapes and not for a second module's worth of code
     const expected = text + strings.length * 3;
 
-    expect(graphBytes(staticGraph('i18n-keys.mjs'))).toBeLessThan(expected + 512);
+    expect(graphBytes(staticGraph('internal/i18n-keys.mjs'))).toBeLessThan(expected + 512);
   });
 });
 
@@ -1810,5 +1814,58 @@ describe('the names no entry exports', () => {
 
     expect(entries).toBeGreaterThan(100);
     expect(exporting).toEqual([]);
+  });
+});
+
+/**
+ * What `@ttylabs/cli` imports and an app does not, which is on one subpath and no other
+ * (SIG-1222).
+ *
+ * Each of these was on a public subpath only because the toolchain imports it. A
+ * name on a public entry is semver after 1.0, and these are not promised to an app,
+ * so `./internal/toolchain` is the only entry that carries them -- and the
+ * `./i18n-keys` subpath it replaced is `./internal/i18n-keys`, with no alias left.
+ * This reads every built entry rather than the one a name was last seen on.
+ */
+describe('the toolchain’s names', () => {
+  const TOOLCHAIN = [
+    'commandSlotIsOptional',
+    'descriptionLine',
+    'inEnglish',
+    'splitDiagnostic',
+    'usageTakesOptions',
+  ];
+
+  const manifest = JSON.parse(
+    readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'package.json'), 'utf8')
+  ) as { exports: Record<string, { default?: string } | string> };
+
+  it('should export each name from ./internal/toolchain and from no other subpath', async () => {
+    const where = new Map<string, string[]>();
+
+    for (const [subpath, target] of Object.entries(manifest.exports)) {
+      const file = typeof target === 'string' ? target : target.default;
+      if (!file?.endsWith('.mjs')) {
+        continue;
+      }
+
+      const loaded = (await import(pathToFileURL(join(dist, '..', file)).href)) as Record<
+        string,
+        unknown
+      >;
+
+      for (const name of TOOLCHAIN.filter((n) => n in loaded)) {
+        where.set(name, [...(where.get(name) ?? []), subpath]);
+      }
+    }
+
+    expect(Object.fromEntries(where)).toEqual(
+      Object.fromEntries(TOOLCHAIN.map((name) => [name, ['./internal/toolchain']]))
+    );
+  });
+
+  it('should publish the key table under ./internal/i18n-keys and not under ./i18n-keys', () => {
+    expect(Object.keys(manifest.exports)).toContain('./internal/i18n-keys');
+    expect(Object.keys(manifest.exports)).not.toContain('./i18n-keys');
   });
 });

@@ -2300,8 +2300,8 @@ reworded English sentence shows up as one missing key and one orphan, which is
 exactly the "this string changed" signal. `DEBUG=sigil:i18n` logs every miss at
 run time.
 
-`SIGIL_KEYS` from `@ttylabs/sigil/i18n-keys` is the list of sigil's own
-messages, for a catalog that wants to cover them.
+`sigil check` says how many of sigil's own messages each catalog covers, so a catalog
+that wants to translate them whole is told which are left.
 
 ### What is not here
 
@@ -3541,12 +3541,9 @@ JSON, and what JSON cannot write as itself -- and `listedSpellings(opt)` is the
 spellings a row shows, short before long, leaving off the positive spelling a
 negated flag also answers to. `defaultPassthroughNote()` is the one sentence a
 `default` command that claims argv owes its reader, that the app's options still apply
-when it runs without being named, and `usageTakesOptions({ contributed, inherited, own,
-passthrough })` is whether a usage line says `[options]`: a command that claims argv promises
-none it inherits or a hook contributes. `commandSlotIsOptional({ defaultChild, runnable })` is whether
-it says `[command]` rather than `<command>`: a default subcommand or a `run` of the command's own answers
-without one. The toolchain's markdown reference prints with all
-of them, so a page and a help screen cannot come to disagree about the words or the line.
+when it runs without being named. The toolchain's markdown reference prints with these, and
+with two more rules of the usage line that are not an app's API, so a page and a help
+screen cannot come to disagree about the words or the line.
 
 ### `sigil/error-handler`
 
@@ -3586,11 +3583,7 @@ without a `main()` around it, such as a worker, a test or a script that borrows
 sigil's messages. `isSystemError()` is the question the handler asks of what it
 is about to call a crash: an `Error` with a string `code` and a string `syscall`,
 which is how Node's file system errors are told from every other error that has a
-`code`. `splitDiagnostic()` takes a coded developer error's message apart -- its
-code, its sentence, the `in <App> > <Item> > effect` line it carries when it was
-raised under a component, and the guide it points at -- and answers `undefined`
-for a message that is not one, for a tool that folds such a message into a
-sentence of its own. `assertOwnParse()` is what a prompt that names an `option` asks of the
+`code`. `assertOwnParse()` is what a prompt that names an `option` asks of the
 parse it was handed before it reads one, and it throws `SIGIL_FOREIGN_INTERNAL` for a parse
 another copy of `@ttylabs/sigil` built; it is here so that a copy of the prompt in your own
 app can ask it too. The options are `render`, to replace the default renderer,
@@ -3608,34 +3601,7 @@ locale(); // 'de', or undefined for English
 ```
 
 See [Translating](#translating). Also `loadCatalog()`, `resolveLocale()`,
-`normalizeLocale()`, `localeChain()`, `templateKey()` and `loadMountedCatalog()`, and
-`SIGIL_KEYS` from `@ttylabs/sigil/i18n-keys`.
-
-### `sigil/i18n-keys`
-
-Every message the framework itself can print, keyed on its English, so a catalog can
-cover it whole. It is a separate subpath from [`sigil/i18n`](#sigili18n) so that it is on
-nobody's runtime path.
-
-```js
-import { SIGIL_KEYS, SIGIL_PLURAL_KEYS } from '@ttylabs/sigil/i18n-keys';
-import { readFileSync } from 'node:fs';
-
-// a catalog is a flat JSON object keyed on the English; `de.json` here is yours
-const catalog = JSON.parse(readFileSync('locales/de.json', 'utf-8'));
-
-const missing = SIGIL_KEYS.filter((key) => !(key in catalog));
-console.log(`${SIGIL_KEYS.length - missing.length} of ${SIGIL_KEYS.length} translated`);
-```
-
-`SIGIL_KEYS` is the list of keys, and `SIGIL_PLURAL_KEYS` is the few of them whose
-entry may be an object of plural categories rather than a string. The lookup does
-not enforce that -- a plain string is taken for a language with one form for every
-count -- so it is what a translator needs to know and not a check. The list is
-**generated** from the source, because a second copy of the English that somebody
-has to remember to edit is one that goes out of date, and `sigil check` reads it to
-say which keys an app's catalogs are missing, and which they carry that no longer
-exist. See [Translating](#translating).
+`normalizeLocale()`, `localeChain()`, `templateKey()` and `loadMountedCatalog()`.
 
 ### `sigil/terminal`
 
@@ -10384,14 +10350,6 @@ prints the document.
 by UTF-16 code unit, so `B` comes before `a` and the result is the same on every
 machine. Sort anything you print beside the surface with it, rather than with
 `localeCompare`, which reads the process locale.
-
-`descriptionLine(text)` is a description as one line: every run of whitespace
-one space, then every control character and every format character gone (the
-class `escapeControls()` names, so the bidi overrides, the zero-width characters,
-the joiners and variation selectors included), then trimmed. It is what the
-completion script and the markdown reference both print a `desc` with, since a
-description is one line wherever it is printed and a raw escape in a file is a
-sequence waiting for something to print it.
 
 `escapeRegExp(text)` is a string as a pattern that matches exactly it: every
 character the pattern grammar reads as syntax gets a backslash, so

@@ -1,6 +1,7 @@
 import { ansi, strip } from '../../src/ansi/index.js';
 import { stateFromError } from '../../src/error-hooks.js';
-import { commandSlotIsOptional, renderHelp } from '../../src/help/index.js';
+import { commandSlotIsOptional } from '../../src/help/command-slot.js';
+import { renderHelp } from '../../src/help/index.js';
 import { parse } from '../../src/parser/parse.js';
 import type { Schema } from '../../src/types.js';
 import { stringWidth } from '../../src/width/index.js';

@@ -449,7 +449,8 @@ function keyOfHalf(half: string): string {
  *
  * @param yesHalf - The half that means yes, as written.
  * @param noHalf - The half that means no, as written.
- * @param fallback - Whether yes is the default, which is the half capitalized.
+ * @param options - The one thing the hint depends on besides the pair.
+ * @param options.fallback - Whether yes is the default, which is the half capitalized.
  * @returns The hint and the keys.
  */
 function pairKeys(yesHalf: string, noHalf: string, fallback: boolean): ConfirmKeys {
@@ -516,7 +517,7 @@ function capitalize(half: string): string {
  * `pairKeys()` is exact about and this sentence used to be loose about -- being
  * loose about it is what hid the decomposed case.
  *
- * The *lookup* is the caller's -- `confirmKeys(__`y/n`, fallback)` -- for two
+ * The *lookup* is the caller's -- `confirmKeys(__`y/n`, { fallback })` -- for two
  * reasons that both point the same way. It is where every other `__` in this
  * repository is, which is what "it renders at the call site" means; and the key
  * generator deliberately skips this module, because the `__` here is a local
@@ -550,7 +551,8 @@ function capitalize(half: string): string {
  * @param fallback - Whether yes is the default, which is the half capitalized.
  * @returns The hint and the keys.
  */
-export function confirmKeys(pair: string, fallback: boolean): ConfirmKeys {
+export function confirmKeys(pair: string, options: { fallback: boolean }): ConfirmKeys {
+  const { fallback } = options;
   const halves = pair.split('/').map((half) => half.trim());
   const [yesHalf = '', noHalf = ''] = halves;
 
@@ -1010,10 +1012,10 @@ export function saveLocale(): () => void {
  *
  * Exported for the parser's route reader and for the toolchain's markdown reference,
  * which prints a sentence help also prints and must not vary it by locale (SIG-1052).
- * Not for apps. It carries no internal tag, which would strip it from the
+ * Not for apps: it is published at `@ttylabs/sigil/internal/toolchain` and nowhere
+ * else (SIG-1222). It carries no internal tag, which would strip it from the
  * declarations the toolchain compiles against: `@ttylabs/cli` is a separate
- * package and imports it by name (SIG-1110). It stays on this entry until SIG-1222
- * moves it under `internal/`.
+ * package and imports it by name (SIG-1110).
  *
  * @param fn - What to run.
  * @returns What it returned.

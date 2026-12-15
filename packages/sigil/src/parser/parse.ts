@@ -2,7 +2,8 @@ import debug from '../debug/index.js';
 import { attachState, fireBeforeError } from '../error-hooks.js';
 import { unusableExtension } from '../extensions/manifest.js';
 import { outputFormats } from '../format.js';
-import { __, inEnglish } from '../i18n/index.js';
+import { inEnglish } from '../i18n/engine.js';
+import { __ } from '../i18n/index.js';
 import {
   Internal,
   InternalArgument,

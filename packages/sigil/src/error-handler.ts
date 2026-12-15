@@ -21,10 +21,6 @@ export { errorMessage } from './util/error-message.js';
 // and the one spelling of a value a message echoes, which the parser's own
 // messages use and `sigil add` imports from here rather than copying
 export { escapeControls } from './util/escape-controls.js';
-// and the one reader of a coded message's layout -- its code, its sentence, the owner path
-// line and the guide's -- which the toolchain and the tests ask rather than each
-// carrying a pattern of its own (SIG-913)
-export { type DiagnosticParts, splitDiagnostic } from './util/diagnostic.js';
 // and the refusal of a parse another copy of sigil built, which a prompt asks before it
 // reads one and which an ejected prompt imports from here (SIG-1116)
 export { assertOwnParse } from './util/foreign-internal.js';

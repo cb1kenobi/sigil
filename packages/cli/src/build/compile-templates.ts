@@ -68,8 +68,9 @@ import { compile, renderImports } from '../template/emit.ts';
 import { byLocation, type Diagnostic } from './diagnostic.ts';
 import { parseModule } from './parse-module.ts';
 import { TAG_MODULE, templatesIn, type FoundTemplate, type TemplatesOptions } from './templates.ts';
-import { escapeControls, splitDiagnostic } from '@ttylabs/sigil/error-handler';
+import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { CLIError } from '@ttylabs/sigil/error-handler';
+import { splitDiagnostic } from '@ttylabs/sigil/internal/toolchain';
 import { Expr, parse, type IRNode } from '@ttylabs/sigil/template';
 import MagicString from 'magic-string';
 
