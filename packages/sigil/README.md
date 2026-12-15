@@ -3442,6 +3442,11 @@ one line, each line break a space, which is what a table cell or a prefix
 beside a message wants -- a cell two lines tall pushes every row after it down
 by one.
 
+`paragraph(runs, props?)` is one block of prose. A `text` wears one style, so
+three of them in a row wrap as three boxes; a paragraph is a wrapping row of
+words, and each word may carry its own class. A string in `runs` is an unstyled
+run. A newline in a run is a break that stays where it was written.
+
 `printable(s, keep?)` draws every control character in a string as `�` (U+FFFD)
 instead. A `text` element drops one before it paints, so none reaches the
 terminal either way -- but dropped, a file named `bad<ESC>[31mname` is drawn as
@@ -5865,14 +5870,14 @@ index.js    1.2 kB
 🙂emoji.js    3 kB
 ```
 
-`tableView(rows, options)` is the element tree behind that string, for a component
-that wants the cells rather than the text.
-
 Every one of those lines is exactly 18 columns wide. Columns are sized and
 padded with `stringWidth()`, so CJK text and emoji line up where counting
 characters would not, and `maxWidth` truncates on grapheme clusters rather
 than slicing a surrogate pair in half. No borders — a table in a build log
 sits next to everything else that was printed, and rules around it are noise.
+
+`tableView(rows, options)` is the element tree behind the string above, for a
+component that wants the cells rather than the text.
 
 A cell is text, and its escape sequences are removed whole: a string holding a
 colour draws as its plain words and the column is sized for them. A cell that has to keep
@@ -8959,9 +8964,10 @@ there for a component you write yourself too:
   `terminal.stdin` -- and may be `undefined`. The toast, the clock and the decrypt
   arm their timers through it, and so does the input router.
 - `decryptReveal(state, options)`, from `@ttylabs/sigil/components/decrypt`, is
-  the helper `decrypt()` calls. Run it inside a component body. It drives the
-  effect for a `DecryptState`: one timer, rescheduled per tick, and none once
-  nothing is hidden. The timer is unref'd unless `hold` says otherwise.
+  the helper `createDecrypt()` calls. `decrypt()` calls `createDecrypt()`. Run
+  it inside a component body. It drives the effect for a `DecryptState`: one
+  timer, rescheduled per tick, and none once nothing is hidden. The timer is
+  unref'd unless `hold` says otherwise.
 
 #### Called on their own
 
@@ -10119,7 +10125,8 @@ layout ends up a column out with nobody able to say which declaration did it.
 `NONE` is no limit, which is what `max-width` and `max-height` start as, and it
 is a different answer from `auto`: a width of `auto` sizes to the content, and a
 maximum of `none` is unbounded. `cells(value)` builds a length of that many whole
-cells, and `percent(value)` builds one that is a share of the parent.
+cells, truncating a fraction, and `percent(value)` builds one that is a share of
+the parent.
 
 #### Colours
 

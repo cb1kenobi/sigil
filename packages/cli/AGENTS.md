@@ -7010,25 +7010,41 @@ export became API by default and was found at the release that had to keep it.
   names. A value import counts too, unless a heading in that chain names a
   different subpath: `./components` over an import from `./components/spinner`
   counts, because one extends the other, and `./layout` over an import from
-  `./style` does not. That is how `` `percent` of `available` `` in the layout
+  `./style` does not. The root is not an extension of a subpath, nor a subpath
+  of one, so an import from `@ttylabs/sigil` under `./layout` does not document
+  the root for that section. That is how `` `percent` of `available` `` in the layout
   table stopped counting as `percent()` on `./style` (SIG-1230). An import's own
   names are still that import's subpath. A word in a string or a comment inside a
   fence counts for a subpath a heading names, and not for a subpath the fence only
   imports, which is how the config layer `'runtime'` stopped counting as
-  `runtime()`. An import in a level-1 heading's own blocks is the introduction
-  and is not inherited by later sections, so the README's opening import from
-  `@ttylabs/sigil` does not document the root entry for the rest of the page. A
-  span that is exactly `` `sigil` `` still makes that one block about the root
+  `runtime()`. A template literal is a string around its `${}` interpolations,
+  and an interpolation is code, so a name there counts for a subpath the fence
+  only imports. An import's specifier is a path and is not read for names, and
+  neither is a span that spells a subpath exactly: `` `@ttylabs/sigil/jsx-runtime` ``
+  does not document `jsx`, and a leaf import under `./components` does not
+  document the leaf's function on the barrel. An import in a level-1 heading's
+  own blocks is the introduction and is not inherited by later sections, so the
+  README's opening import from `@ttylabs/sigil` does not document the root entry
+  for the rest of the page. A span that is exactly `` `sigil` `` still makes that
+  one block about the root
   entry, and in prose that span usually means the command. Nothing the root
-  exports is decided only by that span. An import is a
-  statement that starts a line, and its clause stops at the next line that starts
-  an import, so a missing semicolon cannot merge two statements and the word
-  `import` in a comment is not one. A heading that names two subpaths is about
-  both. A prose block also documents its own names for a subpath a span in that
-  block spells exactly (`` `@ttylabs/sigil/components/palette` ``, `` `sigil/ansi` ``),
+  exports is decided only by that span. An import is a statement that starts a
+  line. Its clause stops at `;`, at the next line that
+  starts an import, or at the first `from` followed by a quote, so a missing
+  semicolon cannot attach a later specifier to an earlier import, and the word
+  `import` in a comment is not one. A line that starts with the word `import`
+  and whose first such `from` names a sigil subpath is still read as one, which
+  is what a wrapped import is, and a text fence is not told apart from code. A
+  heading that names two subpaths is about both. A prose block also documents
+  its own names for a subpath a span in that block spells exactly
+  (`` `@ttylabs/sigil/components/palette` ``, `` `sigil/ansi` ``),
   so one sentence can name the entry it is about without the rest of the section
-  becoming about it. A guide whose first paragraph names exactly one subpath, and
-  whose introduction names no other, is that subpath: `testing.md` is `./testing`,
+  becoming about it. The cost is the other spans in that same block: one span
+  naming `./element` makes every span in the block count for it, which is how a
+  list of Markdown block kinds counted `paragraph` for `./element`. `paragraph()`
+  is written under `sigil/element`, which is the function. A guide whose first
+  paragraph names exactly one subpath, and whose introduction names no other, is
+  that subpath: `testing.md` is `./testing`,
   and a mention of `@ttylabs/sigil/signals` further down `errors.md` is not the page.
   SIG-1220 matched by name alone, so a name written under one subpath covered
   every other subpath that exported the spelling. `parseSelector`, written in the
@@ -7092,7 +7108,7 @@ SIG-1225, 5 for SIG-1226 and 139 for no ticket. Once SIG-1221, SIG-1223 and SIG-
 merged it was 234: 1 for SIG-1222, 89 for SIG-1224 (`diffCells`, SIG-1225's rename of the
 canvas `diff`, joined it, since the old name passed only because the components' `diff()`
 is documented), 5 for SIG-1226 and 139 for no ticket. With SIG-1222 and SIG-1226 merged
-too it was 228: 89 for SIG-1224 and 139 for no ticket. With SIG-1224 merged it was the 139 with no ticket, and every ticketed group is gone. SIG-1230 documented `decrypt()` and took that name off `./components` and `./components/decrypt`, leaving 137. Sabotaged each way: an export appended to
+too it was 228: 89 for SIG-1224 and 139 for no ticket. With SIG-1224 merged it was the 139 with no ticket, and every ticketed group is gone. SIG-1230 documented `decrypt()` and took that name off `./components` and `./components/decrypt`, leaving 137. A second pass put `jsx` on that list beside `Fragment`, `jsxDEV` and `jsxs`, the one export whose only evidence was the spelling of `./jsx-runtime`, and took `createDecrypt` off `./components` and `./components/decrypt` because the `decryptReveal()` sentence names it as the caller, leaving 136. Sabotaged each way: an export appended to
 `dist/ansi.mjs` fails the decided check and the declarations check; a name taken out of
 `dist/ansi.d.mts`'s export list fails the declarations check; an `internal/routes` import added to
 a registry file fails the copied-component check; a name taken off `PENDING` fails the decided

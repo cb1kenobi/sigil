@@ -56,14 +56,22 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
  *   heading in that chain names a different subpath (`./layout` does not document
  *   `./style`). An import's own names are still that import's. A word in a string
  *   or a comment counts for a heading's subpath and not for one the fence only
- *   imports. An import in the page title is not inherited by later sections. A
- *   prose block is also about a subpath a span in that block names, so one
- *   sentence can point at the entry it documents. A guide whose opening paragraph
- *   names exactly one subpath is that subpath, and a mention later in the
- *   introduction is not. A name exported from two subpaths has to be shown for
- *   both, or be imported by a copied component, which is still matched by name
- *   across subpaths because the barrels re-export one binding. `default` is
- *   never a documented name.
+ *   imports. A template literal counts for an imported subpath only inside its
+ *   `${}` interpolations. An import specifier is a path, and a span that spells
+ *   a subpath exactly is the entry: neither is read for names, so
+ *   `` `@ttylabs/sigil/jsx-runtime` `` does not document `jsx`. The root is not
+ *   an extension of every subpath, so an import from `@ttylabs/sigil` under
+ *   `./layout` does not document the root. An import's clause stops at the
+ *   first `from` followed by a quote, so a missing semicolon cannot attach a
+ *   later specifier. An import in the page title is not inherited by later
+ *   sections. A prose block is also about a subpath a span in that block names,
+ *   so one sentence can point at the entry it documents, and the other spans in
+ *   that same block count too. A guide whose opening paragraph names exactly
+ *   one subpath is that subpath, and a mention later in the introduction is
+ *   not. A name exported from two subpaths has to be shown for both, or be
+ *   imported by a copied component, which is still matched by name across
+ *   subpaths because the barrels re-export one binding. `default` is never a
+ *   documented name.
  * - **The allowlist of names a copied component imports is computed** from
  *   `registry/`, which `generate-registry.mjs` writes from `src/components/`. A
  *   hand-kept copy of it is a second list that drifts, and these names cannot be
@@ -107,7 +115,6 @@ const PENDING: readonly Pending[] = [
         'calendarView',
         'checkSlotValue',
         'clockView',
-        'createDecrypt',
         'createRepl',
         'createTypewriter',
         'decryptFrameAt',
@@ -153,7 +160,6 @@ const PENDING: readonly Pending[] = [
       './components/decrypt': [
         'ASCII',
         'CP437',
-        'createDecrypt',
         'decryptFrameAt',
         'decryptPlan',
         'decryptState',
@@ -192,7 +198,7 @@ const PENDING: readonly Pending[] = [
       './extensions/install': ['INTEGRITY_ALGORITHMS'],
       './help': ['createSections', 'definitions', 'hanging', 'labelLines', 'section'],
       './jsx-dev-runtime': ['Fragment', 'jsxDEV'],
-      './jsx-runtime': ['Fragment', 'jsxDEV', 'jsxs'],
+      './jsx-runtime': ['Fragment', 'jsx', 'jsxDEV', 'jsxs'],
       './png': ['MAX_PIXELS'],
       './reference': ['JSON_SCHEMA_DIALECT'],
       './signals': ['introspectSinks', 'sinkCount', 'unowned'],
@@ -776,6 +782,119 @@ describe('documentedIn()', () => {
     const both = documentedIn(['### `sigil/a` and `sigil/b`', '', '`foo` here'].join('\n'));
     expect(both.get('./a')?.has('foo')).toBe(true);
     expect(both.get('./b')?.has('foo')).toBe(true);
+  });
+
+  it('should not count a subpath spelling as a name that subpath documents', () => {
+    const span = documentedIn(
+      ['## Hooks', '', '`HostProps` (from `@ttylabs/sigil/jsx-runtime`) includes it.'].join('\n')
+    );
+    expect(span.get('./jsx-runtime')?.has('HostProps')).toBe(true);
+    expect(span.get('./jsx-runtime')?.has('jsx')).toBeFalsy();
+    expect(span.get('./jsx-runtime')?.has('runtime')).toBeFalsy();
+
+    const heading = documentedIn(['### `sigil/wrap`', '', 'Nothing here.'].join('\n'));
+    expect(heading.get('./wrap')?.has('wrap')).toBeFalsy();
+    expect(heading.get('./wrap')?.has('sigil')).toBeFalsy();
+
+    const leaf = documentedIn(
+      [
+        '### `sigil/components`',
+        '',
+        '```js',
+        "import { QRCode } from '@ttylabs/sigil/components/qrcode';",
+        '```',
+      ].join('\n')
+    );
+    expect(leaf.get('./components/qrcode')?.has('QRCode')).toBe(true);
+    expect(leaf.get('./components')?.has('qrcode')).toBeFalsy();
+    expect(leaf.get('./components/qrcode')?.has('qrcode')).toBeFalsy();
+    expect(leaf.get('./components')?.has('components')).toBeFalsy();
+  });
+
+  it('should not count an import from the root for a section about another subpath', () => {
+    const documented = documentedIn(
+      [
+        '### `sigil/layout`',
+        '',
+        '```js',
+        "import { main } from '@ttylabs/sigil';",
+        '```',
+        '',
+        '`bold` of `available`.',
+      ].join('\n')
+    );
+    expect(documented.get('.')?.has('main')).toBe(true);
+    expect(documented.get('.')?.has('bold')).toBeFalsy();
+    expect(documented.get('.')?.has('available')).toBeFalsy();
+    expect(documented.get('./layout')?.has('bold')).toBe(true);
+  });
+
+  it('should count an interpolation for a subpath the fence only imports', () => {
+    const documented = documentedIn(
+      [
+        '## Spinner',
+        '',
+        '```js',
+        "import { Spinner } from '@ttylabs/sigil/components/spinner';",
+        'const view = ui`<${Spinner} frames=${DOTS} />`;',
+        'const other = LINE;',
+        '```',
+      ].join('\n')
+    );
+    expect(documented.get('./components/spinner')?.has('DOTS')).toBe(true);
+    expect(documented.get('./components/spinner')?.has('LINE')).toBe(true);
+    expect(documented.get('./components/spinner')?.has('Spinner')).toBe(true);
+    expect(documented.get('./components/spinner')?.has('frames')).toBeFalsy();
+  });
+
+  it('should not let a missing semicolon attach a later specifier to an earlier import', () => {
+    const open = documentedIn(
+      [
+        '```js',
+        "import x from 'y'",
+        "const z = 1 // taken from '@ttylabs/sigil/ansi'",
+        'bold(z)',
+        '```',
+      ].join('\n')
+    );
+    expect(open.get('./ansi')?.has('bold')).toBeFalsy();
+
+    const closed = documentedIn(
+      [
+        '```js',
+        "import x from 'y';",
+        "const z = 1 // taken from '@ttylabs/sigil/ansi'",
+        'bold(z)',
+        '```',
+      ].join('\n')
+    );
+    expect(closed.get('./ansi')?.has('bold')).toBeFalsy();
+
+    // a line that starts with the word, whose first `from` names a sigil subpath, is still one
+    const prose = documentedIn(
+      [
+        '```text',
+        'import the names you need',
+        "each comes from '@ttylabs/sigil/ansi'",
+        'bold',
+        '```',
+      ].join('\n')
+    );
+    expect(prose.get('./ansi')?.has('bold')).toBe(true);
+  });
+
+  it('should count every span in a block that names a subpath', () => {
+    const documented = documentedIn(
+      [
+        '### `sigil/components`',
+        '',
+        'A tree of `heading`, `paragraph` blocks. `text()` from `@ttylabs/sigil/element` takes an `href`.',
+      ].join('\n')
+    );
+    expect(documented.get('./element')?.has('paragraph')).toBe(true);
+    expect(documented.get('./element')?.has('heading')).toBe(true);
+    expect(documented.get('./element')?.has('text')).toBe(true);
+    expect(documented.get('./components')?.has('paragraph')).toBe(true);
   });
 
   it('should not carry an import from the page title into later sections', () => {

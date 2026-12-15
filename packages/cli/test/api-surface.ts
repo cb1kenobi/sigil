@@ -473,10 +473,12 @@ const IDENTIFIER = /[A-Za-z_$][\w$]*/g;
 type Block = { kind: 'fence'; lines: string[] } | { kind: 'prose'; text: string };
 
 /**
- * Whether one subpath is the other, or extends it.
+ * Whether one subpath is the other, or an extension of it.
  *
  * `./components` and `./components/spinner` are one entry and a child of it.
- * `./layout` and `./style` are not. The root entry is a prefix of every subpath.
+ * `./layout` and `./style` are not. The root is neither an extension of a
+ * subpath nor a subpath of one: an import from `@ttylabs/sigil` under
+ * `./layout` does not make that section about the root.
  *
  * @param a - A subpath.
  * @param b - A subpath.
@@ -488,8 +490,10 @@ function relatedSubpath(a: string, b: string): boolean {
   }
   const left = a === '.' ? '' : a.slice(2);
   const right = b === '.' ? '' : b.slice(2);
+  // `.` slices to `''`. It is related only to itself, which the equality above
+  // already answered, so an empty side is not a prefix of every subpath.
   if (left === '' || right === '') {
-    return true;
+    return false;
   }
   return left.startsWith(`${right}/`) || right.startsWith(`${left}/`);
 }
@@ -509,17 +513,36 @@ function importCounts(subpath: string, headings: readonly string[]): boolean {
 }
 
 /**
- * A fence with the text of its strings and comments blanked.
+ * A fence with the text of its strings and comments blanked, and with a
+ * template literal blanked around its `${}` interpolations.
  *
- * A word in either is not a name the fence documents. What a heading names is
- * asked of the fence as written; this is only for a subpath the fence imports.
+ * A word in a string or a comment is not a name the fence documents for a
+ * subpath it only imports. An interpolation is code, so a name there is. What
+ * a heading names is asked of the fence as written; this is only for a subpath
+ * the fence imports.
  *
  * @param source - The fence.
  * @returns The same text, with quoted and commented stretches turned into spaces.
  */
 function withoutQuoted(source: string): string {
+  return scanCode(source, 0, 0).out;
+}
+
+/**
+ * Walks code from `start`, blanking strings and comments.
+ *
+ * `depth` is how many `{` of a `${}` are still open. At `0` the walk is the
+ * fence itself and a `}` is ordinary code. The walk returns when the
+ * interpolation that opened it closes.
+ *
+ * @param source - The fence.
+ * @param start - Where this walk begins.
+ * @param depth - Unclosed `${` braces.
+ * @returns The blanked text and the index the walk stopped at.
+ */
+function scanCode(source: string, start: number, depth: number): { out: string; i: number } {
   let out = '';
-  let i = 0;
+  let i = start;
   while (i < source.length) {
     if (source.startsWith('//', i)) {
       const end = source.indexOf('\n', i);
@@ -537,7 +560,7 @@ function withoutQuoted(source: string): string {
     }
     const quote = source[i];
     if (quote === "'" || quote === '"') {
-      const start = i;
+      const from = i;
       i += 1;
       while (i < source.length && source[i] !== quote && source[i] !== '\n') {
         i += source[i] === '\\' ? 2 : 1;
@@ -545,25 +568,71 @@ function withoutQuoted(source: string): string {
       if (i < source.length && source[i] === quote) {
         i += 1;
       }
-      out += ' '.repeat(i - start);
+      out += ' '.repeat(i - from);
       continue;
     }
     if (quote === '`') {
-      const start = i;
-      i += 1;
-      while (i < source.length && source[i] !== '`') {
-        i += source[i] === '\\' ? 2 : 1;
-      }
-      if (i < source.length && source[i] === '`') {
-        i += 1;
-      }
-      out += ' '.repeat(i - start);
+      const templated = scanTemplate(source, i);
+      out += templated.out;
+      i = templated.i;
       continue;
     }
-    out += source[i];
+    if (depth > 0 && quote === '{') {
+      depth += 1;
+      out += quote;
+      i += 1;
+      continue;
+    }
+    if (depth > 0 && quote === '}') {
+      depth -= 1;
+      out += ' ';
+      i += 1;
+      if (depth === 0) {
+        return { out, i };
+      }
+      continue;
+    }
+    out += quote;
     i += 1;
   }
-  return out;
+  return { out, i };
+}
+
+/**
+ * Blanks one template literal, keeping the code inside each `${}`.
+ *
+ * The string around an interpolation is not a name. The interpolation is, which
+ * is where a `ui` template writes the component and its values.
+ *
+ * @param source - The fence.
+ * @param start - The opening backtick.
+ * @returns The blanked text and the index just after the template.
+ */
+function scanTemplate(source: string, start: number): { out: string; i: number } {
+  let out = ' ';
+  let i = start + 1;
+  while (i < source.length) {
+    if (source[i] === '\\') {
+      const width = i + 1 < source.length ? 2 : 1;
+      out += ' '.repeat(width);
+      i += width;
+      continue;
+    }
+    if (source.startsWith('${', i)) {
+      out += '  ';
+      const inner = scanCode(source, i + 2, 1);
+      out += inner.out;
+      i = inner.i;
+      continue;
+    }
+    if (source[i] === '`') {
+      out += ' ';
+      return { out, i: i + 1 };
+    }
+    out += ' ';
+    i += 1;
+  }
+  return { out, i };
 }
 
 /** A heading and the blocks that belong to it, down to the next heading of the same rank or higher. */
@@ -687,17 +756,20 @@ function mentionedSubpaths(text: string): string[] {
  * allowlists the whole subpath through the section, and a default binding is
  * not the export `default`.
  *
- * A statement is one that starts a line. Its clause stops at `;` or at a
- * newline that begins another `import`, so two statements with no semicolon
- * stay two, and the word `import` in a comment is not one.
+ * A statement is one that starts a line. Its clause stops at `;`, at a newline
+ * that begins another `import`, or at the first `from` followed by a quote, so
+ * a missing semicolon cannot attach a later specifier to an earlier import, and
+ * the word `import` in a comment is not one. A line that starts with the word
+ * `import` and whose first such `from` names a sigil subpath is still one,
+ * which is what a wrapped import is, and a text fence is not told apart from
+ * code.
  *
  * @param source - The fence.
  * @returns Each subpath with the names it imports.
  */
 function importsIn(source: string): { subpath: string; names: string[] }[] {
   const found: { subpath: string; names: string[] }[] = [];
-  const statement =
-    /(?:^|\n)[ \t]*import\s+(type\b\s+)?((?:[^;\n]|\n(?![ \t]*import\b))*?)\s+from\s+['"](@ttylabs\/sigil(?:\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*)?)['"]|(?:^|\n)[ \t]*import\s+['"](@ttylabs\/sigil(?:\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*)?)['"]/g;
+  const statement = importStatement();
   for (const match of source.matchAll(statement)) {
     if (match[1]) {
       continue;
@@ -724,6 +796,38 @@ function importsIn(source: string): { subpath: string; names: string[] }[] {
     found.push({ subpath, names });
   }
   return found;
+}
+
+/**
+ * An import of `@ttylabs/sigil` that starts a line.
+ *
+ * The clause stops at the first `from` followed by a quote, so `import x from
+ * 'y'` cannot run on into a later `from '@ttylabs/sigil/...'`. A fresh regexp
+ * each call: a global one remembers `lastIndex`.
+ *
+ * @returns The statement pattern.
+ */
+function importStatement(): RegExp {
+  return /(?:^|\n)[ \t]*import\s+(type\b\s+)?((?:(?!\bfrom\s+['"])(?:[^;\n]|\n(?![ \t]*import\b)))*?)\s+from\s+['"](@ttylabs\/sigil(?:\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*)?)['"]|(?:^|\n)[ \t]*import\s+['"](@ttylabs\/sigil(?:\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*)?)['"]/g;
+}
+
+/**
+ * A fence with each sigil import specifier blanked.
+ *
+ * The specifier is a path. Reading it for identifiers makes the entry's own
+ * spelling a documented name: an import from `./components/qrcode` would
+ * document `qrcode` on whatever heading the fence sits under. A `from` in a
+ * comment is blanked with it; the comment was not an import, and the path's
+ * segments are still not names.
+ *
+ * @param source - The fence.
+ * @returns The same text, with those specifiers turned into spaces.
+ */
+function withoutImportSpecifiers(source: string): string {
+  return source.replace(
+    /(\bfrom\s+|\bimport\s*\(\s*|(?:^|\n)[ \t]*import\s+)(['"])(@ttylabs\/sigil(?:\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*)?)\2/g,
+    (match, prefix: string) => prefix + ' '.repeat(match.length - prefix.length)
+  );
 }
 
 /** The heading rank of a one-line block, or `undefined` when it is not a heading. */
@@ -836,10 +940,14 @@ function add(into: Map<string, Set<string>>, subpath: string, name: string): voi
  * and `./layout` over `./style` does not. An import's own names are that
  * import's subpath either way. A word in a string or a comment counts for a
  * subpath a heading names, and not for a subpath the fence only imports. A
- * prose block is also about a subpath whose span that block itself holds, so
- * one sentence can name the entry it is documenting without the whole section
- * becoming about it. An import in a level-1 heading's own blocks is the
- * introduction and is not inherited by later sections.
+ * template literal is such a string around its `${}` interpolations, and an
+ * interpolation is code. An import specifier is a path and is not read for
+ * names, and neither is a span that spells a subpath exactly. A prose block is
+ * also about a subpath whose span that block itself holds, so one sentence can
+ * name the entry it is documenting without the whole section becoming about
+ * it. The other spans in that same block count too. An import in a level-1
+ * heading's own blocks is the introduction and is not inherited by later
+ * sections.
  *
  * @param section - A heading.
  * @param ancestorNamed - Subpaths the headings above this one name.
@@ -875,8 +983,10 @@ function attribute(
           fromImport.add(subpath);
         }
       }
-      const code = new Set(identifiers(withoutQuoted(source)));
-      for (const name of identifiers(source)) {
+      // the specifier is a path: `./components/qrcode` is not the name `qrcode`
+      const readable = withoutImportSpecifiers(source);
+      const code = new Set(identifiers(withoutQuoted(readable)));
+      for (const name of identifiers(readable)) {
         for (const subpath of fromHeading) {
           add(into, subpath, name);
         }
@@ -893,9 +1003,15 @@ function attribute(
       ...fromImport,
       ...mentionedSubpaths(block.text),
     ]);
-    for (const name of spanBodies(block.text).flatMap(identifiers)) {
-      for (const subpath of blockTargets) {
-        add(into, subpath, name);
+    for (const body of spanBodies(block.text)) {
+      // `` `@ttylabs/sigil/jsx-runtime` `` names the entry. It does not document `jsx`.
+      if (subpathFromSpan(body.trim()) !== undefined) {
+        continue;
+      }
+      for (const name of identifiers(body)) {
+        for (const subpath of blockTargets) {
+          add(into, subpath, name);
+        }
       }
     }
   }
