@@ -1,9 +1,10 @@
 import { dist, graphBytes, shippedModules, staticBuiltins, staticGraph } from './static-graph.js';
 import { tempDir } from './temp.js';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
 import { describe, expect, it } from 'vitest';
 
 /**
@@ -24,6 +25,15 @@ import { describe, expect, it } from 'vitest';
  * `packages/cli/test/cli.test.ts`, which reads every package's `dist/` with one
  * definition of the rule. What stays is the half only this package has.
  */
+
+const execFileAsync = promisify(execFile);
+
+/**
+ * The limit of a test case that spawns a plain `node` over `dist/` and has it import
+ * entries, which is 10 s by default and was not enough for the 130 entries on a cold
+ * macOS runner (SIG-1221, CI run 49430328742).
+ */
+const ENTRIES_TEST = 60_000;
 
 describe('the shipped bundles', () => {
   const files = shippedModules();
@@ -1676,7 +1686,7 @@ describe('the shipped declarations', () => {
  * The extension built end to end, from a real `sigil build`, is
  * `extension-locales.test.ts` in `packages/cli`.
  */
-describe('the locale state across built entries', () => {
+describe('the locale state across built entries', { timeout: ENTRIES_TEST }, () => {
   let cached: Record<string, unknown> | undefined;
 
   /** What the script wrote, by key, from one run shared by the tests below. */
@@ -1787,28 +1797,49 @@ describe('the names no entry exports', () => {
     'setRunExitCode',
   ];
 
-  it('should not export the plumbing of main() and the locale from any subpath', async () => {
-    const manifest = JSON.parse(
-      readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'package.json'), 'utf8')
-    ) as { exports: Record<string, { default?: string } | string> };
-    const exporting: string[] = [];
-    let entries = 0;
+  // measured on the machine that wrote it at 196 ms warm when the entries were imported by the
+  // test runner, which transforms every chunk it loads; on a cold macOS runner that import of
+  // 130 entries passed 10 s (CI, node 26). One plain `node` that imports them is the cheaper
+  // read -- no transform -- and the budget is still named, since a spawn can be slow cold
+  it(
+    'should not export the plumbing of main() and the locale from any subpath',
+    { timeout: ENTRIES_TEST },
+    async () => {
+      const manifest = JSON.parse(
+        readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'package.json'), 'utf8')
+      ) as { exports: Record<string, { default?: string } | string> };
+      const entries: Record<string, string> = {};
 
-    for (const [subpath, target] of Object.entries(manifest.exports)) {
-      const file = typeof target === 'string' ? target : target.default;
-      if (!file?.endsWith('.mjs')) {
-        continue;
+      for (const [subpath, target] of Object.entries(manifest.exports)) {
+        const file = typeof target === 'string' ? target : target.default;
+        if (file?.endsWith('.mjs')) {
+          entries[subpath] = pathToFileURL(join(dist, '..', file)).href;
+        }
       }
 
-      entries++;
-      const loaded = (await import(pathToFileURL(join(dist, '..', file)).href)) as Record<
-        string,
-        unknown
-      >;
-      exporting.push(...PLUMBING.filter((name) => name in loaded).map((n) => `${subpath} ${n}`));
-    }
+      const script = join(tempDir('sigil-plumbing-entries-'), 'probe.mjs');
+      writeFileSync(
+        script,
+        `const entries = ${JSON.stringify(entries)};
+const plumbing = ${JSON.stringify(PLUMBING)};
+const exporting = [];
 
-    expect(entries).toBeGreaterThan(100);
-    expect(exporting).toEqual([]);
-  });
+for (const [subpath, url] of Object.entries(entries)) {
+  const loaded = await import(url);
+  exporting.push(...plumbing.filter((name) => name in loaded).map((name) => \`\${subpath} \${name}\`));
+}
+
+console.log(JSON.stringify(exporting));
+`
+      );
+
+      const { stdout } = await execFileAsync(process.execPath, [script], {
+        encoding: 'utf8',
+        timeout: ENTRIES_TEST,
+      });
+
+      expect(Object.keys(entries).length).toBeGreaterThan(100);
+      expect(JSON.parse(stdout)).toEqual([]);
+    }
+  );
 });
