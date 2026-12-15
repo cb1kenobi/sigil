@@ -124,10 +124,17 @@ describe('a workspace root above the temp directory', () => {
     env.NO_COLOR = '1';
     Object.assign(env, NESTED_VITEST_CACHE);
 
-    const ran = spawnSync(process.execPath, [...OWN_SUITE], { cwd: app, encoding: 'utf8', env });
+    // a synchronous spawn blocks the worker, so the test's own limit cannot fire:
+    // the child gets one below it, and a hang fails here with what it printed
+    const ran = spawnSync(process.execPath, [...OWN_SUITE], {
+      cwd: app,
+      encoding: 'utf8',
+      env,
+      timeout: 50_000,
+    });
     const cacheDir = NESTED_VITEST_CACHE.VITEST_FS_MODULE_CACHE_PATH ?? '';
 
-    expect(ran.status, `${ran.stdout}\n${ran.stderr}`).toBe(0);
+    expect(ran.status, `${ran.error ?? ''}\n${ran.stdout}\n${ran.stderr}`).toBe(0);
     expect(cacheDir).not.toBe('');
     expect(existsSync(join(outer, 'node_modules', '.vitest-cache'))).toBe(false);
     expect(existsSync(join(app, cacheDir))).toBe(true);
