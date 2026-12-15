@@ -144,9 +144,13 @@ function versions(): Run[] {
   return everyRun().filter(({ argv }) => argv[0] === '--version');
 }
 
-/** A child the stub starts: it writes its pid down and stays, holding the pipes it was given. */
+/**
+ * A child the stub starts. It stays, holding the pipes it was given.
+ *
+ * The manager writes its pid at `spawn()`. This script does not write it again: that second write
+ * truncates the file, and a reader can see it empty (SIG-1198).
+ */
 const CHILD = `
-require('node:fs').writeFileSync(require('node:path').join(process.env.STUB_PIDS, 'grandchild'), String(process.pid));
 // a minute and no more: a test that fails must not leave this running for good
 setTimeout(() => process.exit(0), 60000);
 setInterval(() => {}, 1000);
@@ -1715,7 +1719,8 @@ try {
    *
    * `process.kill` throws `ESRCH` when the process exits between the check that it is there and
    * the signal, which failed the cursor test after its assertions had passed (SIG-1198).
-   * `host.kill` does not throw. Only that code is swallowed: anything else is a real failure.
+   * `host.kill` does not throw `ESRCH`: an exited child returns false. Only that code is
+   * swallowed, and only from `process.kill`.
    */
   function reap(host: ChildProcess, pids: readonly number[]): void {
     const end = (pid: number, signal: NodeJS.Signals): void => {
@@ -1728,14 +1733,8 @@ try {
       }
     };
 
-    try {
-      host.kill('SIGCONT');
-      host.kill('SIGKILL');
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ESRCH') {
-        throw error;
-      }
-    }
+    host.kill('SIGCONT');
+    host.kill('SIGKILL');
 
     for (const pid of pids) {
       end(pid, 'SIGCONT');
@@ -1749,7 +1748,11 @@ try {
     'should not count the time the installer is stopped against the timeout of the manager it stopped',
     async () => {
       // the manager is given its time to run, and a stop with Ctrl-Z that outlasts it is not
-      // an install that took too long: it was killed the moment it was continued (SIG-1078)
+      // an install that took too long: it was killed the moment it was continued (SIG-1078).
+      // The deadline stays armed at spawn. This installer is another process, so it cannot be
+      // parked, and `hold()` counts wall time since the timer was created anyway. A budget large
+      // enough to absorb a slow start makes the stop and the wait after it outgrow this test's
+      // own 60 s (SIG-1198)
       const timeout = 6000;
       const { ended, host, pids, said } = await hostInstallingFrom(
         ['one'],
@@ -1974,19 +1977,23 @@ try {
     60_000
   );
 
-  it('should not throw when a process exits between the check that it is running and the signal that ends it', async () => {
-    // the cursor test's finally did this: `running()` was true, the process exited in the
-    // gap, and `process.kill` threw ESRCH after the assertions had passed (SIG-1198)
-    const child = spawn(process.execPath, ['-e', 'setTimeout(() => process.exit(0), 30)'], {
-      stdio: 'ignore',
-    });
-    const pid = child.pid;
+  it.skipIf(process.platform === 'win32')(
+    'should not throw when a process exits between the check that it is running and the signal that ends it',
+    async () => {
+      // `reap()` sends `SIGCONT`, which Windows does not have (SIG-1198). The cursor test's
+      // finally did this: `running()` was true, the process exited in the gap, and
+      // `process.kill` threw ESRCH after the assertions had passed
+      const child = spawn(process.execPath, ['-e', 'setTimeout(() => process.exit(0), 30)'], {
+        stdio: 'ignore',
+      });
+      const pid = child.pid;
 
-    expect(pid).toBeGreaterThan(1);
-    await new Promise((done) => child.once('exit', done));
-    expect(() => process.kill(pid!, 'SIGKILL')).toThrow(/ESRCH/u);
-    expect(() => reap(child, [pid!])).not.toThrow();
-  });
+      expect(pid).toBeGreaterThan(1);
+      await new Promise((done) => child.once('exit', done));
+      expect(() => process.kill(pid!, 'SIGKILL')).toThrow(/ESRCH/u);
+      expect(() => reap(child, [pid!])).not.toThrow();
+    }
+  );
 
   it('should refuse a name another extension holds before it runs the package manager', async () => {
     onPath(manager('npm'));

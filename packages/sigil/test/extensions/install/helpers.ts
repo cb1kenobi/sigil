@@ -187,7 +187,8 @@ export function built(name: string, version: string): Record<string, string> {
  * One definition, for every file that needs a package manager (SIG-1130). `STUB_FAIL` is the
  * message of a manager that fails the install that has its scripts on, which is the second one a
  * dependencies-only install makes and the only one with no `--ignore-scripts`. `STUB_LAG` waits
- * that many milliseconds before a pid is written, which is a node that has not been scheduled yet
+ * that many milliseconds before a pid is written, which is a node that has not been scheduled yet.
+ * `STUB_SAY` is written before the pid files, so those files existing means the line was printed
  * (SIG-1198).
  */
 const STUB = `
@@ -216,19 +217,20 @@ if (process.argv[2] === 'config') { if (env.STUB_CONFIG === 'fail') process.exit
 if (env.STUB_IGNORE_TERM) process.on('SIGTERM', () => {});
 // before any pid: a deadline that starts at spawn() is already running while this waits
 if (env.STUB_LAG) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(env.STUB_LAG));
+// before the pid files: once they exist, the line the message asserts is already written (SIG-1198)
+if (env.STUB_SAY) process.stderr.write(env.STUB_SAY.replace('<cwd>', process.cwd()) + '\\n');
 if (env.STUB_PIDS) {
   // one per directory, for installs that run at once
   writeFileSync(join(env.STUB_PIDS, env.STUB_PID_BY_DIR ? require('node:path').basename(process.cwd()) : 'manager'), String(process.pid));
   // a child that holds the pipes, as a build a package manager started would
   // and one in a group of its own, where a signal to the manager's group does not reach it.
-  // its pid is written here, at spawn: the script writes the same one only once that second
-  // node has been scheduled (SIG-1198)
+  // its pid is written here, at spawn, and nowhere else: the script writing it again
+  // truncates the file, and a reader can see it empty (SIG-1198)
   if (env.STUB_CHILD) {
     const child = require('node:child_process').spawn(process.execPath, [env.STUB_CHILD], { detached: Boolean(env.STUB_CHILD_ESCAPES), stdio: ['ignore', 'inherit', 'inherit'] });
     if (child.pid !== undefined) writeFileSync(join(env.STUB_PIDS, 'grandchild'), String(child.pid));
   }
 }
-if (env.STUB_SAY) process.stderr.write(env.STUB_SAY.replace('<cwd>', process.cwd()) + '\\n');
 if (env.STUB_WAIT) { const until = Date.now() + 30000; while (!existsSync(env.STUB_WAIT) && Date.now() < until) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20); } }
 if (env.STUB_FAIL && !process.argv.includes('--ignore-scripts')) { process.stderr.write(env.STUB_FAIL); process.exit(3); }
 if (env.STUB_EXIT && env.STUB_EXIT !== '0') process.exit(Number(env.STUB_EXIT));
