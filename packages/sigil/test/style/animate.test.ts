@@ -1,6 +1,6 @@
 import { palette, rgb } from '../../src/canvas/style.js';
+import { Animator } from '../../src/style/animate.js';
 import {
-  Animator,
   Cascade,
   cells,
   declare,

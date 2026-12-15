@@ -1,9 +1,9 @@
+import { longhandsFor } from '../../src/style/declaration.js';
 import {
   declare,
   expandShorthand,
   gradientBox,
   gradientColors,
-  longhandsFor,
   parseBoolean,
   parseColor,
   parseDeclaration,

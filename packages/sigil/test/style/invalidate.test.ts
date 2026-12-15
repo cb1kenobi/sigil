@@ -2,12 +2,12 @@ import {
   Cascade,
   declare,
   difference,
-  DIRTY_ORDER,
   LAYOUT_PROPERTIES,
   parseStylesheet,
   Restyler,
   type StyleTarget,
 } from '../../src/style/index.js';
+import { DIRTY_ORDER } from '../../src/style/invalidate.js';
 import { growthOf } from '../growth.js';
 import { describe, expect, it } from 'vitest';
 

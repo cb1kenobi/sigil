@@ -1,7 +1,6 @@
 import { createCanvas } from '../../src/canvas/index.js';
 import {
   arrange,
-  arrangedExtent,
   box,
   createTree,
   type Element,
@@ -10,6 +9,7 @@ import {
   resolveStyles,
   text,
 } from '../../src/element/index.js';
+import { arrangedExtent } from '../../src/element/paint.js';
 import { describe, expect, it } from 'vitest';
 
 /**

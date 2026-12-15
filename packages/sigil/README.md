@@ -93,7 +93,7 @@ plain JavaScript, with the commands worth trying at the top of every one.
 - [Testing](#testing) — `runCommand()`, `runOnTerminal()`, `createTestTerminal()`, `frame()`, `resetEffects()`, `KEYS`
 - [Config files](#config-files) — `createConfig()`, layers, a schema, dotted paths, `save()`
 - [Extensions in a packaged app](#extensions-in-a-packaged-app) — which kinds a `sigil package` binary can mount
-- [Subpath modules](#subpath-modules) — `app`, `ansi`, `wrap`, `width`, `help`, `i18n`, `terminal`, `components`, `canvas`, `input`, `style`, `signals`, `form`, `paths`, `config`, `output`, `which`, `trash`, `updates`, `vt`, `testing`, `reference`, `png`, `layout`, `extensions`
+- [Subpath modules](#subpath-modules) — [the layers](#the-layers), then `app`, `ansi`, `wrap`, `width`, `help`, `i18n`, `terminal`, `components`, `canvas`, `input`, `style`, `signals`, `form`, `paths`, `config`, `output`, `which`, `trash`, `updates`, `vt`, `testing`, `reference`, `png`, `layout`, `extensions`
 
 ---
 
@@ -3127,6 +3127,67 @@ To pass a child's signal on, remove those handlers and signal yourself.
 
 Each is independently importable and has no dependencies.
 
+### The layers
+
+sigil is built in layers, and every one under the renderer is public API: you can use any of
+them without the ones above it.
+
+| Layer                              | What it owns                                                                                                                  |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| [`sigil/canvas`](#sigilcanvas)     | A grid of cells, a style for each, and the diff that writes only what changed to a terminal                                   |
+| [`sigil/style`](#sigilstyle)       | Properties, selectors, stylesheets and the cascade; what a change restyles; colour depth, light and dark, and motion          |
+| [`sigil/layout`](#sigillayout)     | The flexbox subset, over whole cells                                                                                          |
+| [`sigil/element`](#sigilelement)   | The element tree, and the three passes that put it on a canvas: settle the styles, `arrange()` the boxes, `paint()` the cells |
+| [`sigil/renderer`](#sigilrenderer) | The frame loop: signals, the owner tree, animation and input, around the passes above                                         |
+
+A layer imports nothing above it. The canvas knows nothing about styles, so a program that only
+wants to draw cells and have them diffed needs nothing else; the style layer matches a selector
+against anything with a `type`, `classes` and `states` (a `StyleNode`), so a plain object works as
+well as an element; and the element layer has no frame loop, so nothing redraws until you ask.
+`@ttylabs/screenshot` is built on the canvas and style layers alone, and `sigil build` reads the
+property table without drawing anything.
+
+Use the highest layer that does the job: an app is `runApp()` or `render()`, and that is the whole
+of this section for most of them. Go lower to do one layer's work by hand. This is every layer
+except the frame loop, drawing once into the bottom of the scrollback:
+
+```js
+import { createInlineCanvas } from '@ttylabs/sigil/canvas';
+import { arrange, box, createTree, paint, resolveStyles, text } from '@ttylabs/sigil/element';
+import { Cascade, parseStylesheet, Restyler } from '@ttylabs/sigil/style';
+
+const sheet = parseStylesheet(`
+  .panel { border: round; padding: 0 1 }
+  .title { color: cyan }
+  .done { color: green }
+`);
+
+const root = box({ class: 'panel' }, text('sigil', { class: 'title' }));
+const tree = createTree(root); // records what changes from here on
+const restyler = new Restyler(new Cascade([sheet]));
+const backend = createInlineCanvas({ height: 3, width: 20 });
+
+const draw = () => {
+  resolveStyles(root, restyler); // the cascade, written onto each element
+  arrange(root, { height: backend.height, width: backend.width }); // the boxes
+  backend.render((painter) => paint(root, painter)); // the cells, diffed onto the terminal
+};
+
+draw();
+root.children[0].setProp('class', 'done'); // nothing redraws by itself...
+tree.take(); // ...but the tree says what changed, which a frame loop acts on
+draw();
+backend.done();
+```
+
+What the renderer adds to that is deciding **when** to draw: it settles only what the tree's marks
+reach, coalesces frames, runs transitions and keyframes between them, and routes input. The pieces
+it uses between layers (the settle steps, the animator, the hit test the input router runs) are
+not exported, because calling one outside a frame loop has no meaning; `render()` is how a program
+gets them. Everything a layer does export is covered by the same promise as the rest of the
+package. The sections for [`sigil/canvas`](#sigilcanvas), [`sigil/style`](#sigilstyle) and
+[`sigil/element`](#sigilelement) say what each exports.
+
 ### `sigil/ansi`
 
 ```js
@@ -3392,6 +3453,52 @@ outline marker, a toggle's state names and a text area's `gutter`. A control
 character is `\p{Cc}`, and a glyph that holds one is refused where it is configured
 rather than drawn one column short. Call it from a component of your own that
 takes a glyph.
+
+#### The tree, and the passes that draw it
+
+This is the layer above [`sigil/style`](#sigilstyle) and [`sigil/layout`](#sigillayout) and
+below the frame loop: see [The layers](#the-layers). An element is the one object each of them
+reads, and four functions are the whole of putting a tree on a canvas by hand.
+
+`createTree(root, onMark?)` wraps a root so that mutations are recorded, and returns a `Tree`:
+its `root`, the `marks` of what has changed, and `take()`, which drains them. A frame does that
+before it settles, so that a mutation made _while_ it is settling lands in the next set. The
+marks are sets of elements -- `children`, `classes`, `layout`, `paint`, `props`, `removed`,
+`scrolled` and `within` -- and `onMark` is called whenever one is added to, which is how a
+frame loop learns it has work. An element that is not in a tree records nothing, so a subtree
+built up before it is attached costs nothing, and the first frame is handed one root rather than
+a mark for every `append()`.
+
+`resolveStyles(root, restyler?)` runs the cascade over the tree and writes each element's
+resolved style onto it, in document order, since a child inherits from its parent's _resolved_
+style. It returns the `Restyler` so a caller can keep it for the next frame (see
+[Restyling a tree](#restyling-a-tree-restyler)); with none given it builds one over no
+stylesheets, which is props and inheritance and nothing matched, and is why
+`box({ padding: '1' })` lays out padded with nobody having written a sheet.
+`arrange(root, { width, height? })` runs the layout engine and writes each box back onto its
+element, and `paint(root, painter)` walks the result in paint order (`z-index`, then document
+order) and draws it through a canvas's `Painter`. `cellStyle(style)` is the one step between: the
+cell style a resolved style paints with.
+
+```js
+import { createCanvas } from '@ttylabs/sigil/canvas';
+import { arrange, box, createTree, paint, resolveStyles, text } from '@ttylabs/sigil/element';
+
+const root = box({ border: 'round', padding: '0 1' }, text('hello'));
+const tree = createTree(root);
+resolveStyles(root);
+arrange(root, { width: 11 });
+
+const canvas = createCanvas({ width: 11, height: 3 });
+canvas.paint((painter) => paint(root, painter));
+canvas.toString(); // the box, drawn
+
+root.children[0].setText('goodbye');
+tree.take().layout.size; // 1: the text is marked, and taking the marks empties them
+```
+
+`arrange()` also takes two collectors a frame loop passes -- the elements to tell they were
+resized, and the viewports that moved. A caller drawing once leaves them out.
 
 ### `sigil/template`
 
@@ -8724,6 +8831,9 @@ the whole alternate screen — and nothing above the canvas should know which.
 Every coordinate here is relative to the canvas's own top-left, and every
 movement the diff emits is relative to where the cursor started.
 
+This is the bottom layer. It knows nothing about styles, elements or layout, and the layers above
+draw onto it: see [The layers](#the-layers).
+
 #### The diff is the point
 
 Redrawing every cell on every frame flickers locally and is unusable over ssh. A
@@ -8774,6 +8884,12 @@ Overwriting either half takes the other with it. Left alone, the survivor is
 half a glyph and every column after it on that row is shifted. A zero-width
 cluster — a lone combining mark — is refused rather than given a cell, since
 `graphemes()` has already attached it to whatever it modifies.
+
+A cell that nothing has been painted into holds `BLANK`, a space, and the second column of a
+wide cluster holds `CONTINUATION`, the empty string -- which is what `charAt(1, 0)` returned
+above. `DEFAULT_STYLE` is the style of a cell nothing has styled: no colour of either kind, no
+attributes and no link. It is frozen, and it is what a `StyleTable` holds at index `0`, so
+`styles.intern({})` is always `0`.
 
 #### Styles
 
@@ -8844,6 +8960,12 @@ threshold; a per-frame random flickers. `maskThreshold()` is the arithmetic
 between a fraction and a threshold, and it exists because both ends are off by
 one.
 
+`MASK_MAX` is the largest value a mask holds, `255`, and the threshold at which every cell
+shows. `openMask(width, height)` is a mask that shows everything, for a slot that needs a mask to
+exist before there is a ramp to put in it, and it is the start of one of your own: a mask's
+`values` is a `Uint8Array` that can be filled with `values.set()` from whatever a spiral or a
+Bayer matrix comes to, each value being that cell's position in the reveal, `0` to `MASK_MAX`.
+
 A layer is live for as long as it is in `layers` — its style indices are swept
 with the canvas's, so a buffer taken out and put back across a sweep holds
 indices that moved. Leave it in with `threshold: -1`, which composites nothing. A
@@ -8890,6 +9012,56 @@ that wants a picture to mean something in a pipe or under `NO_COLOR` decides
 there which pixels are on, setting the others to `DEFAULT_COLOR`. At every other
 level, and with no options, each half keeps its colour; `Pixels` does not
 quantize, so at 256 or 16 colours set colours already quantized.
+
+#### A selection
+
+A selection is two cells and a mode -- `{ anchor, focus, mode }` -- over the **painted grid**
+rather than over the element tree, so it copies what is on screen, wrapped lines and columns
+included. `createSelection(anchor, focus, mode)` builds one: `focus` defaults to `anchor`, and
+`mode` to `'linear'`, which runs along the rows the way a terminal's own selection does, where
+`'block'` is the rectangle the two cells span. Both ends are inclusive, so an anchor and a focus
+on the same cell select that cell.
+
+```js
+import { createSelection } from '@ttylabs/sigil/canvas';
+
+const view = render(App);
+view.setSelection(createSelection({ x: 0, y: 2 }, { x: 11, y: 4 }, 'block'));
+view.selectionText(); // the cells under it, as laid out
+view.setSelection(undefined);
+```
+
+`Renderer.setSelection()` takes one and repaints, and `selectionText()` reads it back off the
+last frame. `enableSelection()` makes the same selection from a drag, and puts the text on the
+clipboard.
+
+#### Where a canvas sits: a backend
+
+A canvas is a rect and a backend is where the rect is. `createInlineCanvas({ height, width,
+terminal })` anchors one to the last rows of the screen, so what it draws stays in the
+scrollback when it is done: `height` rows (one by default), as wide as the terminal unless
+`width` says otherwise, and following the terminal when it resizes.
+`createFullscreenCanvas()` takes the alternate screen instead and gives it back, and
+`createSinkCanvas()` draws nowhere, which is what a run asked to be quiet gets. Each returns a
+`CanvasBackend`:
+
+```js
+import { ATTR, createInlineCanvas, palette } from '@ttylabs/sigil/canvas';
+
+const backend = createInlineCanvas({ height: 2, width: 24 });
+
+backend.render((p) => p.text(0, 0, 'building', { fg: palette(2), bg: -1, attrs: ATTR.bold }));
+backend.write('a line that stays above the frame'); // a console.log() would land inside it
+backend.resize(24, 3); // inline only: how many rows it needs is the content's to say
+backend.done(); // leaves the last frame in the log and gives the cursor back
+```
+
+`render(draw)` paints and presents in one call. `canvas` is the grid underneath, for `paint()`
+and `present()` by hand; `stop()` erases the frame instead of leaving it; `isLive` is `false`
+for a pipe or a file, where each frame that differs is written once as plain text instead of
+being repainted in place; and `terminal` is what it draws through. `toCanvas(column, row)`
+turns a mouse report's one-based screen position into a canvas cell, and answers `undefined`
+until `locate()` has asked the terminal where the canvas sits.
 
 #### What a backend owes it
 
@@ -9466,6 +9638,12 @@ This is the table the rest of the style system reads — the cascade, the layout
 engine, invalidation, and animation all ask it rather than keeping lists of
 their own, so a property is added in one place.
 
+This is the layer above [`sigil/canvas`](#sigilcanvas) and under [`sigil/layout`](#sigillayout)
+and [`sigil/element`](#sigilelement): see [The layers](#the-layers). Nothing in it needs an
+element, a renderer or a terminal -- a selector is matched against a plain object -- so
+everything it exports can be called on its own, and the sections after the gradients say what
+each name is for.
+
 #### What is in, and what a terminal cannot have
 
 Watering CSS down means dropping what a grid of character cells cannot express,
@@ -9740,6 +9918,242 @@ not wrap, so wrap to the width wanted first.
 
 Neither reads `--quiet`: each returns a string and the caller does the writing,
 which puts them on `table()`'s side of the line.
+
+#### Stylesheets, selectors and the cascade
+
+`parseStylesheet(source, { origin, layer })` reads a stylesheet and `new Cascade(sheets, media)`
+holds them. A sheet's **origin** (`app` by default) is where it came from, and `ORIGINS` lists
+them in cascade order, with the later beating the earlier: `framework`, `theme` and `app`. Its **layer**
+is where a rule that is not inside an `@layer` block sits, and `LAYERS` lists those the same way:
+`base`, `components` and `utilities`. Three layers, fixed: an author cannot declare a fourth. A rule
+inside `@media` applies when `matchesMedia(lists, context)` says its lists all hold for a
+`MediaContext` (`width`, `height`, `colorLevel`, `colorScheme` and `reducedMotion`, which
+`DEFAULT_MEDIA` fills in as an 80 by 24 truecolour dark terminal with no preference), and
+`parseMediaQueryList(source)` reads the text after an `@media`: comma-separated alternatives of
+`(feature: value)` tests joined by `and`, with no media types, `not` or `only`.
+
+`parseSelectorList(source)` reads a comma-separated selector list into one selector for each,
+and `compareSpecificity(a, b)` orders two specificities, negative, zero or positive. `STATES`
+is the state pseudo-classes an element can carry: `checked`, `disabled`, `focus`,
+`focus-within` and `hover`. The cascade resolves anything with a `type`, and optionally
+`classes`, `id`, `states`, `parent` and `children`, which a literal does as well as an element:
+
+```js
+import { Cascade, parseStylesheet } from '@ttylabs/sigil/style';
+
+const cascade = new Cascade([parseStylesheet('.warn { color: yellow } text { padding: 0 1 }')]);
+
+const style = cascade.resolve({ type: 'text', classes: ['warn'] });
+style.color; // 3, the palette's yellow
+style.paddingLeft; // 1
+```
+
+`applyProps(result, props, parent?)` is what an element's own props do to what the sheets
+resolved to, without matching a selector again: props override the sheet for each property, so
+writing one cannot change what any other element matches. It is the fast path under a prop
+write, and it does not modify the `CascadeResult` it is given, so one kept result answers for any number
+of writes.
+
+#### Restyling a tree: `Restyler`
+
+`new Restyler(cascade, { incremental })` holds each element's resolved style and works out what
+a change implies. `update(root)` settles everything marked since the last call, in one walk in
+document order, and says what it found:
+
+```js
+import { Cascade, parseStylesheet, Restyler } from '@ttylabs/sigil/style';
+
+// anything with a type will do; an element tree satisfies this
+const root = { type: 'box', classes: [], children: [] };
+const item = { type: 'text', classes: [], parent: root };
+root.children.push(item);
+
+const restyler = new Restyler(new Cascade([parseStylesheet('text.on { color: green }')]));
+
+restyler.update(root); // the first call resolves everything
+restyler.styleOf(item).color; // -1: the terminal's own, nothing matched yet
+
+item.classes = ['on'];
+restyler.touchClasses(item);
+const next = restyler.update(root);
+restyler.styleOf(item).color; // 2: green
+next.paint.has(item); // true: its cells may differ
+next.layout.size; // 0: no box moved
+next.restyled; // 1: how many were resolved again
+```
+
+An `Update` is `layout` and `paint`, each a set of elements; `restyled`, a count; and `settled`,
+every element whose `styleOf()` or `levelOf()` may now answer differently, which is wider than
+`paint`, since an element can re-resolve to an equal style at a different colour depth.
+`difference(before, after)` is the comparison that decides which: the properties two styles
+disagree about, compared by value, since two resolutions of `width: 4` are two equal objects.
+`Dirty` names the three kinds of work, `style`, `layout` and `paint`, each implying the ones
+after it: a change to a style can move a box, and a moved box changes what is on screen.
+
+By default an update visits every element, which is what a caller that appends to the tree and
+updates again relies on. Pass `incremental: true` and promise to report **every** change, and an
+update visits only what the reports lead to:
+
+| Call                      | When                                                                                   |
+| ------------------------- | -------------------------------------------------------------------------------------- |
+| `touchProps(node)`        | A prop was written. Skips the cascade: no selector can match differently               |
+| `touchClasses(node)`      | A class or an id changed. Restyles the subtree, and the siblings if a sheet reads them |
+| `touchState(node, state)` | A state changed. Reaches as far as a selector reading that state does, and no further  |
+| `touchChildren(parent)`   | A child was added or removed. Its siblings' `:nth-child()` may have changed            |
+| `touchSheets()`           | The stylesheets changed. Everything is stale                                           |
+| `touchMedia()`            | What a media query is asked changed, as a resize does. Everything is stale             |
+| `forget(node)`            | An element left the tree. Drops what the restyler kept for it and its descendants      |
+
+`forget()` is not optional in a long-running program: the restyler keys what it keeps by element,
+so a panel that is shown and hidden is a leak without it. `StyleTarget` is what `update()`
+reads, a `StyleNode` that also carries `props`. The renderer is the one caller that can make the
+promise, since it drains the tree's marks before every update.
+
+#### The property tables
+
+`PROPERTIES` is the table, and these are what is read off it, so that nothing keeps a list of its own:
+
+| Name                    | What it is                                                                                                      |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `PROPERTY_NAMES`        | Every property, for anything that walks the whole set                                                           |
+| `INHERITED`             | The properties a child takes from its parent: `color`, `visibility`, the text attributes and the rest           |
+| `COLOR_PROPERTIES`      | The properties that hold a colour: `color`, `backgroundColor` and `borderColor`                                 |
+| `LAYOUT_PROPERTIES`     | A `Set` of the properties a change to which can move a box. A change to any other is paint only                 |
+| `ANIMATABLE_PROPERTIES` | What `transition-property: all` watches                                                                         |
+| `INTERPOLATION`         | A `Map` from each property to how it interpolates: `color`, `length`, `integer`, `number`, `discrete` or `none` |
+| `SHORTHAND_NAMES`       | The shorthands: `padding`, `margin`, `inset`, `gap`, `border`, `flex`, `flex-flow`, `transition`, `animation`   |
+
+| Call                             | What it does                                                                                                                                                                       |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `initialStyle()`                 | A style with every property at its initial value. A new object every call                                                                                                          |
+| `inheritFrom(parent)`            | A child's starting style: the parent's inherited properties, everything else initial                                                                                               |
+| `isProperty(name)`               | Whether a name is a property, in either spelling and any case. A shorthand is not: `isProperty('padding')` is `false`                                                              |
+| `isShorthand(name)`              | Whether it is a shorthand                                                                                                                                                          |
+| `isKnownProperty(name)`          | Whether it is either, which is whether a declaration of it would be read                                                                                                           |
+| `kebab(name)`                    | `backgroundColor` to `background-color`                                                                                                                                            |
+| `parseDeclaration(name, value)`  | One longhand declaration, as `[property, value]` pairs: `('padding-left', '2')` is `[['paddingLeft', 2]]`                                                                          |
+| `readDeclarations(declarations)` | A record of declarations, shorthands included, as the longhand properties they set: `{ padding: '1 2' }` is `{ paddingTop: 1, paddingRight: 2, paddingBottom: 1, paddingLeft: 2 }` |
+| `expandShorthand(name, value)`   | A shorthand as the longhand declarations it stands for, still as source text                                                                                                       |
+
+A cascade keyword (`inherit`, `initial` or `unset`) is refused by `readDeclarations()`, since "what does
+this set" has no answer for `inherit` without a parent, and taken by `declare()`, which has one.
+
+#### Values, and the error they throw
+
+`parseLength()` and `parseColor()` are above; the rest of the value parsers read a source
+string the same way and name the property in the message of the error they throw:
+
+| Call                                   | Reads                                                                                                                      |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `parseBoolean(input, name)`            | `true`, `false`, and the spellings `on`, `off`, `yes`, `no`, `1` and `0`                                                   |
+| `parseInteger(input, name)`            | A whole number, negative included                                                                                          |
+| `parseIterations(input, name)`         | An iteration count, where `infinite` is `Infinity`                                                                         |
+| `parseTime(input, name, { negative })` | A time in **milliseconds**: `300ms`, `0.3s` and a bare `300` are all `300`. `negative: true` allows a delay to be negative |
+
+`AUTO` is the frozen `{ type: 'auto' }` length that is the initial value of `width`, `height`,
+`min-width`, `min-height`, `flex-basis` and the four insets.
+
+A value, a property or a stylesheet that cannot be read throws a **`StyleError`**, and an app
+that takes a stylesheet or a declaration from somewhere else catches it:
+
+```js
+import { parseStylesheet, StyleError } from '@ttylabs/sigil/style';
+
+try {
+  parseStylesheet(source);
+} catch (error) {
+  if (!(error instanceof StyleError)) throw error;
+  console.error(error.sentence); // Invalid stylesheet (line 1): Invalid colour "nonsense"
+}
+```
+
+`error.message` starts with a code in square brackets and ends with a link to
+[docs/errors.md](docs/errors.md), where `SIGIL_STYLE_VALUE`, `SIGIL_STYLE_UNKNOWN_PROPERTY`,
+`SIGIL_STYLESHEET_SYNTAX` and `SIGIL_SELECTOR_SYNTAX` say what each means and how to fix it.
+`error.sentence` is what it said without either, which is what to print where the code and the
+link are noise. The code is on the error as `error.code` at run time, and the class does not
+declare it: read it as `(error as { code?: string }).code`. A stylesheet that says which line
+a fault was on builds a new error around the value parser's, with the same code and a sentence
+that holds the line. A `StyleError` you throw yourself has no code, and its `sentence` is its
+message. It is a developer's error rather than a user's: nothing a person running the program
+types reaches one, so it is not a `CLIError` and `main()` treats it as a crash.
+
+#### Colour depth
+
+A declared colour degrades to what the terminal can show, and the ladder is one function:
+`degradeColor(color, level)` takes truecolour to the xterm cube and grey ramp at level 2, to
+the nearest of the sixteen in Oklab at level 1, and to no colour at level 0 -- a colour _declared_
+as one of the sixteen passes through, since it is the user's theme's to decide. `degradeStyle(style, level)`
+does it to every colour in a style and returns a new one. Nothing but the colours changes: a
+meaning carried by colour alone is lost at level 0, which is a reason to write `error` beside a
+red.
+
+```js
+import { degradeColor, parseColor } from '@ttylabs/sigil/style';
+
+degradeColor(parseColor('#ff8800'), 2); // 208, the nearest cube colour
+degradeColor(parseColor('#ff8800'), 1); // 9, bright red
+degradeColor(parseColor('#ff8800'), 0); // the terminal's own colour
+```
+
+`degradeColor()` remembers its answers, which is right for the few dozen colours a stylesheet
+declares and wrong for a picture; `quantizeColor(color, level)` is the same answer worked out
+each time, for colours you computed. `colorRgb(color)` is the channels a colour stands for,
+whichever kind it is, and `paletteRgb(index)` is the channels of a palette index: the cube and the grey
+ramp are fixed by the xterm spec, and the basic sixteen are read off the xterm defaults, which
+a user's theme may not match. `mixColors(from, to, t)` mixes two 24-bit colours in Oklab, and is
+`undefined` for anything with no channels of its own (a palette colour is whatever the theme says,
+and the terminal's default has no RGB at all), which a transition reads as "snap at the midpoint".
+
+#### Light and dark, motion, and quiet
+
+Three questions a stylesheet's `@media` asks, each answered from the most specific source that
+has an answer. They are exported so that a program that is not a sigil renderer, or a tool that
+describes what one would do, reads the same answers.
+
+| Call                                          | What it answers                                                                                              |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `forcedScheme(env)`                           | `light` or `dark` from `SIGIL_COLOR_SCHEME`, the one answer nothing overrules; `undefined` for anything else |
+| `schemeFromTerminalEnv(env)`                  | The scheme `COLORFGBG` implies, which is a hint: often stale, and wrong under tmux                           |
+| `schemeForBackground(r, g, b)`                | The scheme a background colour implies, by its `luminance(r, g, b)` against the midpoint                     |
+| `forcedMotion(env)`                           | `reduce` or `no-preference` from `SIGIL_REDUCED_MOTION`, which reads `1`, `on`, `yes` and `true` too         |
+| `resolveMotion({ live, reducedMotion, env })` | Whether anything should move: the app's own preference, then the override, then whether there is a terminal  |
+| `getQuiet()`                                  | What `setQuiet()` last recorded: `true` for `--quiet`, `false`, or `undefined` where nobody said             |
+
+All but `schemeForBackground()` and `getQuiet()` take the environment to read, which is `process.env`
+by default, so a test never reads the machine's. `luminance()` is ITU-R BT.601's weighting, 0 to 255.
+
+#### The utility sheet
+
+`utilitySheet()` is the utility classes (`p-2`, `flex-col`, and the rest), parsed once, and
+`UTILITY_CSS` is the source it parses. Opt in by putting it in the sheets: `render(App, { sheets: [utilitySheet()] })`.
+It is ordinary CSS in the `utilities` layer, which is the last of the three, so a `p-2` beats an app's own
+`.panel { padding: 4 }` without a contest over specificity. It is not on by default because
+it is hundreds of rules most apps will never name, and a call to `utilitySheet()` in your own
+source is what lets `sigil build` keep only the rules your source could name.
+
+#### Timing, and what is between two values
+
+`parseEasing(source)` reads a timing function: `linear`, `ease`, `ease-in`, `ease-out`,
+`ease-in-out`, `step-start`, `step-end`, `steps(n, position)` or `cubic-bezier(a, b, c, d)`.
+`LINEAR` is the identity and the initial value of both timing-function properties, and
+`ease(easing, fraction)` is what a timing function turns a fraction into, which may leave `0..1`
+for a cubic-bezier that overshoots. `interpolate(property, from, to, t, level)` is the value a
+property holds `t` of the way from one value to another, by the rules `INTERPOLATION` lists:
+whole cells for a length, Oklab for two truecolour values, a snap at the midpoint for the rest.
+`level` is how much colour the destination can render, because a mix of two level-2 colours is
+off the cube and nothing downstream would degrade it again.
+
+```js
+import { ease, interpolate, parseEasing, cells } from '@ttylabs/sigil/style';
+
+const t = ease(parseEasing('ease-in'), 0.5); // 0.315
+interpolate('width', cells(4), cells(30), t, 3); // { type: 'cells', value: 12 }
+```
+
+These are pure, with no clock and no element. What runs them between frames -- the animator the
+renderer owns -- is not exported: it has no meaning outside a frame loop, and `Renderer.animating`
+says whether anything is in flight.
 
 ### `sigil/themes`
 

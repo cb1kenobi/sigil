@@ -4,11 +4,11 @@ import { confirmModal, type ModalOptions, openModal } from '../../src/components
 import { ScrollBox } from '../../src/components/scroll-box.js';
 import { TextArea } from '../../src/components/text-area.js';
 import { TextField } from '../../src/components/text-field.js';
+import { hitTest } from '../../src/element/hit.js';
 import {
   arrange,
   box,
   type Element,
-  hitTest,
   paint,
   renderToLines,
   resolveStyles,

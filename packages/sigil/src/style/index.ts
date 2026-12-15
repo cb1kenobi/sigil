@@ -84,17 +84,13 @@ export {
   type ResolveOptions,
   applyProps,
 } from './cascade.js';
-export { type AnimationFrame, Animator } from './animate.js';
 export {
   colorRgb,
   degradeColor,
-  degradeInto,
   degradeStyle,
   mixColors,
-  oklab,
   paletteRgb,
   quantizeColor,
-  rgbFromOklab,
 } from './degrade.js';
 export { ease, type Easing, LINEAR, parseEasing, type StepPosition } from './easing.js';
 export {
@@ -113,27 +109,11 @@ export {
   type ColorScheme,
   forcedScheme,
   luminance,
-  SCHEME_MIDPOINT,
   schemeForBackground,
   schemeFromEnv,
   schemeFromTerminalEnv,
 } from './scheme.js';
-export {
-  type Dirty,
-  DIRTY_ORDER,
-  type StyleTarget,
-  type Update,
-  difference,
-  Restyler,
-} from './invalidate.js';
-export {
-  type Setting,
-  type WideKeyword,
-  longhandsFor,
-  readSettings,
-  resolveKeyword,
-  wideKeyword,
-} from './declaration.js';
+export { type Dirty, type StyleTarget, type Update, difference, Restyler } from './invalidate.js';
 export {
   type Combinator,
   type Compound,
@@ -144,20 +124,12 @@ export {
   type StyleNode,
   type StyleState,
   compareSpecificity,
-  keysFor,
   matches,
   parseSelector,
   parseSelectorList,
   STATES,
-  UNIVERSAL_KEY,
 } from './selector.js';
-export {
-  expandShorthand,
-  isShorthand,
-  SHORTHAND_NAMES,
-  type ShorthandName,
-  shorthandLonghands,
-} from './shorthand.js';
+export { expandShorthand, isShorthand, SHORTHAND_NAMES, type ShorthandName } from './shorthand.js';
 export {
   type Keyframe,
   type Keyframes,

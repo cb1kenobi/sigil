@@ -1,4 +1,5 @@
 import { DEFAULT_COLOR, palette, rgb } from '../../src/canvas/index.js';
+import { longhandsFor } from '../../src/style/declaration.js';
 import {
   AUTO,
   cells,
@@ -12,7 +13,6 @@ import {
   isShorthand,
   kebab,
   LAYOUT_PROPERTIES,
-  longhandsFor,
   NONE,
   parseColor,
   parseDeclaration,

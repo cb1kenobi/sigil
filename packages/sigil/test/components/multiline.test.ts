@@ -16,9 +16,9 @@ import {
   raw,
   renderToString,
   resolveStyles,
-  selectableAt,
   text as textNode,
 } from '../../src/element/index.js';
+import { selectableAt } from '../../src/element/selection.js';
 import { themedCascade } from '../../src/theme/index.js';
 import { type ScreenHarness, screenSetup, tick } from './helpers.js';
 import { describe, expect, it } from 'vitest';

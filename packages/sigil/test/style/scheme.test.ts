@@ -12,12 +12,12 @@ import {
   parseMediaQueryList,
   parseStylesheet,
   Restyler,
-  SCHEME_MIDPOINT,
   schemeForBackground,
   schemeFromEnv,
   schemeFromTerminalEnv,
   StyleError,
 } from '../../src/style/index.js';
+import { SCHEME_MIDPOINT } from '../../src/style/scheme.js';
 import { FRAMEWORK_CSS, themedCascade } from '../../src/theme/index.js';
 import { describe, expect, it } from 'vitest';
 

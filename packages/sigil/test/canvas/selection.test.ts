@@ -3,17 +3,19 @@ import {
   type Cell,
   CellBuffer,
   createSelection,
-  inSelection,
-  paintSelection,
   Painter,
   palette,
   type Selectable,
   selectedStyle,
   type Selection,
-  selectionRuns,
-  selectionText,
   StyleTable,
 } from '../../src/canvas/index.js';
+import {
+  inSelection,
+  paintSelection,
+  selectionRuns,
+  selectionText,
+} from '../../src/canvas/selection.js';
 import { describe, expect, it } from 'vitest';
 
 /**

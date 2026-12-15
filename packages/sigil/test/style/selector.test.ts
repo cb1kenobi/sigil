@@ -1,14 +1,13 @@
 import {
   compareSpecificity,
-  keysFor,
   matches,
   parseSelector,
   parseSelectorList,
   STATES,
   type StyleNode,
   StyleError,
-  UNIVERSAL_KEY,
 } from '../../src/style/index.js';
+import { keysFor, UNIVERSAL_KEY } from '../../src/style/selector.js';
 import { statesBeyondSubject } from '../../src/style/selector.js';
 import { describe, expect, it } from 'vitest';
 
