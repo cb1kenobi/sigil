@@ -1,7 +1,8 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { ChildProcess } from 'node:child_process';
 import { writeSync } from 'node:fs';
 import { basename } from 'node:path';
-import { afterAll, afterEach, beforeEach } from 'vitest';
+import { afterAll, afterEach, aroundEach, beforeEach } from 'vitest';
 import type { RunnerTask as Task, RunnerTestSuite as Suite } from 'vitest';
 
 /**
@@ -30,26 +31,32 @@ const PREFIX = '[timed-out test]';
 const WAIT = Number(process.env.SIGIL_TIMEOUT_REPORT_WAIT ?? 60_000);
 
 /**
- * How long the hold lasts after the last child process has exited, when nothing
- * the file stopped waiting for has finished: a body that is only waiting on a
- * promise has nothing this file can see end, so it is not held for the whole of
- * `WAIT`. Long enough for a chain of spawns to start its next one.
+ * How long the hold lasts after the last child of a stopped test or hook has
+ * exited, when nothing the file stopped waiting for has finished: a body that
+ * is only waiting on a promise has nothing this file can see end, so it is not
+ * held for the whole of `WAIT`. Long enough for a chain of spawns to start its
+ * next one. Another test's child does not keep the hold going.
  */
 const GRACE = Math.min(3000, WAIT);
 
-/** A child process a test started: when, and until when. */
+/** A child process a test started: when, and until when, and which test. */
 interface Child {
   command: string;
   end?: number;
   pid: number | undefined;
   start: number;
+  /** The test that was current when it started, when one was. */
+  task?: Task;
 }
 
 /** A test body or a hook vitest stopped waiting for, which this file goes on watching. */
 interface Stopped {
   /** Whether there is a body to see end, or only the children a hook started. */
   body: boolean;
-  /** The child processes that were running for it when vitest stopped waiting. */
+  /**
+   * The child processes charged to it: those still running when vitest stopped
+   * waiting, and any it starts afterwards.
+   */
   children: Set<Child>;
   /** When it was seen to be over, once it has been. */
   finished?: number;
@@ -123,6 +130,11 @@ function plain(text: string): string {
   });
 }
 
+/** A command line cut at 120 characters, then made safe for one log line. */
+function commandLine(parts: readonly string[]): string {
+  return plain([...parts.join(' ')].slice(0, 120).join(''));
+}
+
 function listChildren(children: Iterable<Child>, at: number): string {
   return [...children]
     .map(
@@ -136,6 +148,12 @@ function listChildren(children: Iterable<Child>, at: number): string {
 function running(children: Iterable<Child>, at: number): string {
   const listed = listChildren(children, at);
   return listed ? ` Child processes running: ${listed}.` : '';
+}
+
+/** ` Child processes: ...`, for ones that have already exited, or nothing. */
+function finished(children: readonly Child[], at: number): string {
+  const listed = listChildren(children, at);
+  return listed ? ` Child processes: ${listed}.` : '';
 }
 
 /** `file > describe > test`, as vitest names it in its own report. */
@@ -162,6 +180,18 @@ function timeoutOf(task: Task, from = 0): { hook: boolean; limit: number } | und
   return undefined;
 }
 
+/** Whether a stopped test or hook still has a child process running. */
+function stillRunning(): boolean {
+  for (const watched of watching) {
+    for (const child of watched.children) {
+      if (child.end === undefined) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 /** Whether what a watcher is waiting for has happened. */
 function isOver(watched: Stopped): boolean {
   if (watched.finished !== undefined) {
@@ -173,6 +203,29 @@ function isOver(watched: Stopped): boolean {
   return !watched.body && [...watched.children].every((child) => child.end !== undefined);
 }
 
+/**
+ * The test whose body is on the stack. `aroundEach` enters it for `beforeEach`,
+ * the body and `afterEach`, and a continuation of that body keeps it after the
+ * hook has returned, which is when a timeout has already stopped waiting.
+ */
+const owners = new AsyncLocalStorage<Task>();
+
+/** What each test now running is waiting on, by task: tests may run concurrently. */
+const entries = new WeakMap<Task, Running>();
+
+/** Synchronous children of a test. They have already exited; the returned line names them. */
+const syncChildren = new WeakMap<Task, Child[]>();
+
+/** Charge `child` to the test that is current, and to its stopped record if it has one. */
+function claim(child: Child): void {
+  const task = owners.getStore();
+  if (!task) {
+    return;
+  }
+  child.task = task;
+  entries.get(task)?.stopped?.children.add(child);
+}
+
 const GUARD = Symbol.for('sigil.timeout-report');
 const proto = ChildProcess.prototype as unknown as Record<symbol, unknown> & {
   spawn: (this: ChildProcess, ...args: unknown[]) => unknown;
@@ -181,10 +234,7 @@ const proto = ChildProcess.prototype as unknown as Record<symbol, unknown> & {
 // Every spawn, exec, execFile and fork goes through this one method, and
 // listening for an exit changes nothing about the child. An `error` listener
 // would, since it stops node throwing for an unhandled one, so there is none:
-// `close` follows an `error` for a child that never started. A `spawnSync()`
-// is not seen, and does not need to be: it blocks the thread until it returns,
-// so vitest finds the test overdue only when it is over and reports how long
-// it really took
+// `close` follows an `error` for a child that never started
 if (!proto[GUARD]) {
   proto[GUARD] = true;
   const spawn = proto.spawn;
@@ -192,31 +242,33 @@ if (!proto[GUARD]) {
     const result = spawn.apply(this, args);
     const child: Child = {
       // the program by its name, because the path to node is most of 120 characters
-      command: plain(
-        [...[basename(this.spawnargs[0] ?? ''), ...this.spawnargs.slice(1)].join(' ')]
-          .slice(0, 120)
-          .join('')
-      ),
+      command: commandLine([basename(this.spawnargs[0] ?? ''), ...this.spawnargs.slice(1)]),
       pid: this.pid,
       start: now(),
     };
+    claim(child);
     live.add(child);
     const done = (): void => {
       if (child.end !== undefined) {
         return;
       }
       child.end = now();
-      lastExit = child.end;
       live.delete(child);
       slowest.push(child);
       slowest.sort((a, b) => b.end! - b.start - (a.end! - a.start));
       slowest.length = Math.min(slowest.length, 3);
+      let watchedExit = false;
       for (const watched of watching) {
         if (watched.children.has(child)) {
+          watchedExit = true;
           say(
             `${watched.name}: \`${child.command}\` exited after running ${seconds(child.end - child.start)} (limit ${watched.limit} ms)`
           );
         }
+      }
+      // grace is counted from a child the hold is actually waiting on
+      if (watchedExit) {
+        lastExit = child.end;
       }
     };
     this.once('exit', done);
@@ -225,8 +277,76 @@ if (!proto[GUARD]) {
   };
 }
 
-/** What each test now running is waiting on, by task: tests may run concurrently. */
-const entries = new WeakMap<Task, Running>();
+// spawnSync, execFileSync and execSync do not go through the prototype. Replacing
+// the exported functions does not reach an `import` of them, and execFileSync
+// does not call the exported spawnSync: the one function all three call is this
+// binding. A synchronous spawn blocks the worker, so the time is the wrapper's
+// own clock. A passing test records them and prints nothing
+interface SyncOptions {
+  args?: readonly string[];
+  file?: string;
+}
+interface SyncBinding {
+  spawn: (this: unknown, options: SyncOptions) => unknown;
+}
+const syncBinding = (process as unknown as { binding(name: string): SyncBinding }).binding(
+  'spawn_sync'
+);
+const SYNC = Symbol.for('sigil.timeout-report.sync');
+
+function pidOf(result: unknown): number | undefined {
+  if (typeof result === 'object' && result !== null && 'pid' in result) {
+    const pid = (result as { pid?: unknown }).pid;
+    if (typeof pid === 'number') {
+      return pid;
+    }
+  }
+  return undefined;
+}
+
+/** `args[0]` repeats `file`, so the command is the program's name and the rest. */
+function commandFromSync(options: SyncOptions): string {
+  const args = options.args ?? [];
+  const file = options.file ?? args[0] ?? '';
+  const rest = args[0] === file ? args.slice(1) : args;
+  return commandLine([basename(file), ...rest]);
+}
+
+if (!Reflect.get(syncBinding, SYNC)) {
+  Reflect.set(syncBinding, SYNC, true);
+  const spawn = syncBinding.spawn;
+  syncBinding.spawn = function (this: unknown, options: SyncOptions): unknown {
+    const start = now();
+    let result: unknown;
+    try {
+      result = spawn.call(this, options);
+      return result;
+    } finally {
+      const task = owners.getStore();
+      if (task) {
+        const child: Child = {
+          command: commandFromSync(options),
+          end: now(),
+          pid: pidOf(result),
+          start,
+          task,
+        };
+        const list = syncChildren.get(task);
+        if (list) {
+          list.push(child);
+        } else {
+          syncChildren.set(task, [child]);
+        }
+      }
+    }
+  };
+}
+
+// the first hook a setup file registers is the outermost, so this store is the
+// one a nested aroundEach and the test body run inside
+aroundEach(async (runTest, { task }) => {
+  await owners.run(task, () => runTest());
+});
 
 /** Whatever `task.promises` held, which an accessor on it has to go on answering with. */
 const held = new WeakMap<Task, unknown>();
@@ -289,14 +409,17 @@ afterEach(({ task }) => {
     // the body had already returned when vitest found it overdue: one that never
     // yields cannot be stopped, since the timer waits for it, and one that was
     // ended by its own `afterEach` returns before this runs
+    const named = finished(syncChildren.get(task) ?? [], at);
     say(
-      `${nameOf(task)}: the body returned ${seconds(entry.read - entry.start)} after the test started, past its limit of ${limit} ms`
+      `${nameOf(task)}: the body returned ${seconds(entry.read - entry.start)} after the test started, past its limit of ${limit} ms${named ? `.${named}` : ''}`
     );
     return;
   }
   const watched: Stopped = {
     body: !timeout.hook,
-    children: new Set([...live].filter((child) => child.start >= entry.start)),
+    // a child started later is added by claim(), including one the body starts
+    // after this test was stopped
+    children: new Set([...live].filter((child) => child.task === task)),
     limit,
     name: nameOf(task),
     start: entry.start,
@@ -325,12 +448,13 @@ function suitesWithHookTimeouts(suite: Suite): Suite[] {
 // oxlint-disable-next-line no-empty-pattern
 afterAll(async ({}, suite) => {
   const ended = now();
-  // a suite's hook has no test to hang its children on: they are every child still
-  // running now, which is the hook's own once its tests have all been skipped
+  // a suite hook runs outside the per-test store, so a child it started has no
+  // test. The ones still running are its own once its tests have been skipped:
+  // a test's child carries that test and is not this hook's
   for (const hooked of suitesWithHookTimeouts(suite)) {
     const watched: Stopped = {
       body: false,
-      children: new Set(live),
+      children: new Set([...live].filter((child) => child.task === undefined)),
       limit: timeoutOf(hooked)!.limit,
       name: nameOf(hooked),
       start: ended,
@@ -342,13 +466,15 @@ afterAll(async ({}, suite) => {
     );
   }
   // a worker is torn down when its file ends, which is before a stall is over:
-  // holding it is what lets the work that outlived its limit say how long it ran
-  // for as long as a child process is running, and for `GRACE` after the last
-  // one: a body that is only waiting on a promise has nothing here to see end
+  // holding it is what lets the work that outlived its limit say how long it ran.
+  // Only a child charged to something this file stopped waiting for keeps it
+  // open, and `GRACE` after the last of those exits is long enough for a chain
+  // to start its next. A body that is only waiting on a promise has nothing
+  // here to see end
   while (
     watching.some((watched) => !isOver(watched)) &&
     now() - ended < WAIT &&
-    (live.size > 0 || now() - Math.max(ended, lastExit) < GRACE)
+    (stillRunning() || now() - Math.max(ended, lastExit) < GRACE)
   ) {
     await new Promise((resolve) => later(resolve, 50));
   }

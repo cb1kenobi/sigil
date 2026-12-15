@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { describe, it } from 'vitest';
 
 /** A stall of `ms`, which no test here is given the time for. */
@@ -20,6 +20,9 @@ describe('stalls', () => {
   it('sync chain', () => {
     spawnSync(process.execPath, ['-e', 'setTimeout(() => {}, 400)']);
     spawnSync(process.execPath, ['-e', 'setTimeout(() => {}, 400)']);
+  });
+  it('sync execFile', () => {
+    execFileSync(process.execPath, ['-e', 'setTimeout(() => {}, 400) // sync-execfile']);
   });
   it('throws late', async () => {
     await sleep(600);

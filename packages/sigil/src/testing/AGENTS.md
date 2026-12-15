@@ -1486,12 +1486,12 @@ reporter's summary, and a run with no timeout has none of them.
   hook has run. A test with a 500 ms limit and a 1.5 s body, followed by one with
   a 200 ms limit, ended its file 0.7 s after it started: the body was never seen
   to end. So `afterAll` holds the file open while anything it stopped waiting
-  for is unfinished: for as long as a child process is running, up to `WAIT` (60
-  s after the file's last test), and for `GRACE` (3 s) after the last one has
-  exited, which is long enough for a chain of spawns to start its next and short
-  enough that a body only waiting on a promise, which nothing here can see end,
-  costs 3 s and not a minute -- when no unrelated child process is running, since
-  any live child, whoever started it, keeps the hold going up to `WAIT`. That
+  for is unfinished: for as long as a child of what it stopped for is running,
+  up to `WAIT` (60 s after the file's last test), and for `GRACE` (3 s) after
+  the last one of those has exited, which is long enough for a chain of spawns
+  to start its next and short enough that a body only waiting on a promise,
+  which nothing here can see end, costs 3 s and not a minute. The children that
+  keep it open are the ones a stopped test or hook started (SIG-1210). That
   costs a **failing** run, and a run with no timeout nothing, which is the only
   run it exists for. The hold is bounded by `WAIT`, and `afterAll`'s own
   timeout is `WAIT` plus ten seconds, so it can never be what fails a file. It is also why `afterAll` takes `({}, suite)`: vitest reads a suite
@@ -1505,7 +1505,9 @@ reporter's summary, and a run with no timeout has none of them.
      listener, because that is the one that changes behavior (node stops
      throwing for an unhandled one). When a test is stopped the children it had
      started are named with how long each had run, and each says how long it ran
-     when it exits. This is the number the Windows stalls are about: a `git`
+     when it exits. Which test started it is the store `aroundEach` entered, so a
+     child started after the stop is still that test's (SIG-1210). This is the
+     number the Windows stalls are about: a `git`
      that sat for 40 s. A command is written by the program's name and cut at 120
      characters, and every control and format character in it or in a test's name
      is written as `\uXXXX`, so a line is one line and starts with the prefix.
@@ -1518,17 +1520,34 @@ reporter's summary, and a run with no timeout has none of them.
      its end. The clock starts in this setup file's `beforeEach`, which runs before
      the test file's own, so a slow `beforeEach` of the file's is counted in a
      body's time though vitest's limit does not count it.
-  3. **A synchronous body** needs neither: it cannot be stopped, so vitest finds
-     it overdue only when it returns, and the line says how long it took. The
-     same line is written for a body that was ended by its own `afterEach`.
+  3. **A synchronous body** needs no listener for its own end: it cannot be
+     stopped, so vitest finds it overdue only when it returns, and the line says
+     how long it took. `spawnSync`, `execFileSync` and `execSync` do not go
+     through `ChildProcess.prototype.spawn`. Replacing those exports does not
+     reach an `import` of them, and `execFileSync` does not call the exported
+     `spawnSync`, so the wrapper is on `process.binding('spawn_sync').spawn`,
+     which is the one function all three call. A synchronous spawn blocks the
+     worker, so the time is that wrapper's own clock, and the children are
+     named on that same line (SIG-1210). The line is also written for a body
+     that was ended by its own `afterEach`.
+- **A child is charged to the test that started it, across `await`s and after
+  the test was stopped (SIG-1210).** `aroundEach` in the setup file runs that
+  test's `beforeEach`, its body and its `afterEach` inside an `AsyncLocalStorage`.
+  Vitest 5.1.2 invokes the hook that way, and a continuation of the body keeps
+  the store after the hook has returned, which is when a timeout has already
+  abandoned the promise: a `spawn` there still names the test, so a chain's next
+  child is counted against it and `GRACE` only has to cover the gap before that
+  spawn. Concurrent tests each enter their own store, so a timeout lists only
+  that test's children. The hold waits for those, and for a timed-out suite
+  hook's children (a suite hook runs outside the store, so its children are the
+  ones still running that no test owns), and a child some other test started
+  does not keep the file open. A passing run still prints nothing. Pinned by
+  the chain, concurrent, hold and synchronous fixtures in
+  `timeout-report.test.ts`.
 - **What it does not see.** A body that **throws** after its limit is never seen
   to end, because nothing is read after a throw; it ends with "not seen to
   finish in N s", which is a floor, and so does a body that made a tracked
-  assertion. A chain of spawns follows only the child in flight when the test
-  was stopped, not the ones the body starts after, because nothing says which
-  test a later `spawn` belongs to; for the same reason **concurrent tests**
-  (`it.concurrent`) are charged with each other's children. A `spawnSync` is not
-  tracked. Something that is neither a child process nor an `await` that
+  assertion. Something that is neither a child process nor an `await` that
   returns -- a `fetch`, a file system call -- shows only as a body that ended or
   did not. A hook (`beforeAll`, `beforeEach`) has no body to see, so it is
   reported with the children that were running for it, from the end of its file

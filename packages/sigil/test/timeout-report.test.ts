@@ -105,16 +105,20 @@ describe('a test that timed out says how long it really took', () => {
   let passing: Ran;
   let last: Ran;
   let idle: Ran;
+  let hold: Ran;
 
   beforeAll(async () => {
     // the runs that hold a file open for something to finish are given a long hold, which
     // costs nothing once it has finished, so that a loaded machine does not fail them
-    [stalls, without, passing, last, idle] = await Promise.all([
+    [stalls, without, passing, last, idle, hold] = await Promise.all([
       run([]),
       run([], { SIGIL_NO_TIMEOUT_REPORT: '1' }),
       run(['passes']),
       run(['last'], { SIGIL_TIMEOUT_REPORT_WAIT: '20000' }),
       run(['promise'], { SIGIL_TIMEOUT_REPORT_WAIT: '8000' }),
+      // WAIT is longer than the unrelated child, so a hold that waits for it
+      // cannot be mistaken for GRACE
+      run(['hold'], { SIGIL_TIMEOUT_REPORT_WAIT: '20000' }),
     ]);
   }, RUNS_TIMEOUT);
 
@@ -144,6 +148,52 @@ describe('a test that timed out says how long it really took', () => {
     expect(chain).toHaveLength(1);
     expect(secondsIn(chain[0]!, /the body returned/)).toBeGreaterThanOrEqual(0.8);
     expect(chain[0]).toContain('past its limit of 300 ms');
+    // and which of the two the time went into: both, by the command that ran
+    expect(chain[0]!.match(/setTimeout\(\(\) => \{\}, 400\)/g)).toHaveLength(2);
+  });
+
+  it('should name an execFileSync that made a synchronous body slow', () => {
+    const named = lines(stalls).filter((line) => line.includes('stalls > sync execFile'));
+    expect(named).toHaveLength(1);
+    expect(named[0]).toContain('the body returned');
+    expect(named[0]).toContain('sync-execfile');
+    expect(secondsIn(named[0]!, /the body returned/)).toBeGreaterThanOrEqual(0.4);
+  });
+
+  it('should charge a child started after a test was stopped to that test', () => {
+    const chain = lines(stalls).filter((line) =>
+      line.includes('starts the next child after it was stopped')
+    );
+    const running = chain.find((line) => line.includes('Child processes running'));
+    expect(running).toContain('chain-first');
+    expect(running).not.toContain('chain-next');
+    const next = chain.find((line) => line.includes('exited') && line.includes('chain-next'));
+    expect(next).toBeDefined();
+    expect(secondsIn(next!, /exited after running/)).toBeGreaterThanOrEqual(0.4);
+  });
+
+  it('should report each concurrent test with only its own children', () => {
+    const alpha = lines(stalls).filter((line) => line.includes('runs alpha'));
+    const beta = lines(stalls).filter((line) => line.includes('runs beta'));
+    expect(alpha.some((line) => line.includes('child-alpha'))).toBe(true);
+    expect(alpha.some((line) => line.includes('child-beta'))).toBe(false);
+    expect(beta.some((line) => line.includes('child-beta'))).toBe(true);
+    expect(beta.some((line) => line.includes('child-alpha'))).toBe(false);
+    const exited = alpha.find((line) => line.includes('exited'));
+    expect(exited).toBeDefined();
+    expect(secondsIn(exited!, /exited after running/)).toBeGreaterThanOrEqual(0.9);
+  });
+
+  it('should hold a file open only for the children of the test that stopped', () => {
+    // the unrelated child runs for 12 s. GRACE is 3 s, and WAIT is 20 s, so a
+    // hold that waits for that child cannot come out under 8 s
+    const reported = lines(hold);
+    expect(reported.some((line) => line.includes('unrelated'))).toBe(false);
+    const never = reported.filter((line) => line.includes('not seen to finish'));
+    expect(never).toHaveLength(1);
+    const held = secondsIn(never[0]!, /after it started,/);
+    expect(held).toBeGreaterThanOrEqual(2.9);
+    expect(held).toBeLessThan(8);
   });
 
   it('should say how long a body that never finished had run when its file ended', () => {
