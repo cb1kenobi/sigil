@@ -2995,7 +2995,7 @@ may be copied, `src/terminal/clipboard.ts` is OSC 52, and
   `test/input/bindings.test.ts` is where these are enforced.
 
 - **Every export of `./input` is documented, and none was unexported (SIG-1223).**
-  39 of 43 value names had no mention in `README.md`, and the ticket's rule was
+  40 of 43 value names had no mention in `README.md`, and the ticket's rule was
   to document a name or unexport it where nothing outside the package imports it.
   Nothing was unexported, for two reasons. `addBinding`, `createTrie`,
   `parseMouseReport`, `parseCapabilityResponse`, `parseReportedColor`, `requestMode`

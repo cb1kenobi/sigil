@@ -3833,7 +3833,8 @@ does not beep.
 #### Escape sequences
 
 The sequences a terminal wrapper writes are exported as constants and small
-functions, for a program that writes its own frames. They are CSI sequences, the
+functions, for a program that writes its own frames. They are CSI sequences (and
+`CURSOR_HOME`, a carriage return), the
 ones that move the cursor and change what is on the screen, where
 [`sigil/ansi`](#sigilansi) holds the SGR ones that change how text looks. Every
 one that **turns something on** has a partner that turns it off, and whatever
@@ -9188,13 +9189,18 @@ when its user is, so an uncaught one is a [crash](#a-crash).
 import { createInput, canReadKeys, InputError, KeySpecError } from '@ttylabs/sigil/input';
 
 try {
-  input.bind('shift+a', save);
+  createInput().stop(); // throws InputError when stdin or the terminal is not a TTY
 } catch (err) {
-  if (err instanceof KeySpecError) err.message; // 'A terminal does not report shift with a character: write "A" ...'
+  if (err instanceof InputError) console.log('no terminal to read keys from');
 }
 
 if (canReadKeys()) {
-  createInput(); // throws InputError when stdin or the terminal is not a TTY
+  const input = createInput();
+  try {
+    input.bind('shift+a', () => save());
+  } catch (err) {
+    if (err instanceof KeySpecError) err.message; // 'A terminal does not report shift with a character: write "A" ...'
+  }
 }
 ```
 
@@ -9327,9 +9333,9 @@ derives (`click`, `mouseenter`, `mouseleave`); `button` is `left`, `middle`,
 which a terminal maps to whatever it likes, so they are not named `back` and
 `forward`; `wheel` is `up`, `down`, `left` or `right`. `ctrl`, `meta` and `shift`
 are the modifiers held. `MouseOptions` is `{ surface, motion? }`, and
-`MouseSurface` is the four things the router asks of a canvas -- its `height`, its
-`origin`, a way to `locate()` itself and to translate a screen coordinate -- which
-every canvas backend answers.
+`MouseSurface` is what the router asks of a canvas -- its `width`, `height` and
+`origin`, a way to `locate()` itself and `toCanvas(column, row)`, which translates a
+screen coordinate -- and every canvas backend answers it.
 
 `MouseReportKind` is the four kinds a terminal reports, and `MouseEventKind` those four with the three the router derives.
 
@@ -9463,11 +9469,11 @@ import {
 
 const input = createInput();
 
-const caps = await detectCapabilities(input, { background: true, palette: true });
+const caps = await detectCapabilities(input, { background: true, palette: true, colorLevel: 2 });
 caps.responded; // whether anything answered at all
 caps.name; // 'ghostty': XTVersion's name, lowercased
 caps.colorScheme; // 'dark' or 'light', from the terminal's own background
-caps.colorLevel; // the level the terminal's name raises the environment's guess to
+caps.colorLevel; // 3 when the terminal's name raises the `colorLevel` passed in; absent without one
 
 await queryMode(input, 1006); // 'set', 'reset', 'unrecognised', ... or undefined for silence
 await queryCursor(input); // { row: 12, column: 1 }, one-based
@@ -9482,8 +9488,8 @@ than rejecting. The options say which to ask -- `version` (on by default),
 `background`, `foreground`, `palette` (sixteen entries), `geometry` (the cell and
 text-area pixel sizes) and `keyboard` -- plus `colorLevel`, the environment's own
 guess, and `timeout`. `Capabilities` is what comes back: `name` and `version`
-(XTVersion), `device` (DA1's parameters), `background`, `foreground` and `palette`
-as `{ r, g, b }` on 0-255, `colorScheme`, `colorLevel`, `cell` and `pixels`, `keyboard` and `replies`, every reply in the order it arrived. A
+(XTVersion), `device` (DA1's parameters), `background` and `foreground` as
+`{ r, g, b }` on 0-255, `palette` as sixteen of those with a hole wherever an entry went unanswered, `colorScheme`, `colorLevel`, `cell` and `pixels`, `keyboard` and `replies`, every reply in the order it arrived. A
 field is absent when the terminal did not say, which is not the same as saying
 no. A level a reply refines is only ever **raised**, never lowered and never from
 zero: `NO_COLOR` and a pipe are choices the user made, and a probe does not
