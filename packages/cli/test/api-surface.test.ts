@@ -79,90 +79,11 @@ interface Pending {
 
 const PENDING: readonly Pending[] = [
   {
-    // SIG-1221: plumbing that wires up `main()` and the locale: unexported
-    names: {
-      './i18n': ['mountContext', 'saveLocale'],
-      './output': ['runCrashes', 'runStream', 'setRunExitCode'],
-      './error-handler': ['effectCrashLine'],
-    },
-    ticket: 'SIG-1221',
-  },
-  {
     // SIG-1222: toolchain-only: moves under `./internal/*`
     names: {
       './i18n': ['inEnglish'],
     },
     ticket: 'SIG-1222',
-  },
-  {
-    // SIG-1223: `./input` and `./terminal`, documented as API
-    names: {
-      './input': [
-        'BACKGROUND_COLOR',
-        'CELL_PIXELS',
-        'CURSOR_POSITION',
-        'DA1',
-        'DA2',
-        'FOREGROUND_COLOR',
-        'HELD_LIMIT',
-        'InputError',
-        'KEYBOARD_QUERY',
-        'KEY_NAMES',
-        'KeySpecError',
-        'PALETTE_COLORS',
-        'PALETTE_SIZE',
-        'PASTE_LIMIT',
-        'PASTE_TIMEOUT',
-        'QUERY_TIMEOUT',
-        'SEQUENCE_TIMEOUT',
-        'TEXT_AREA_PIXELS',
-        'XTVERSION',
-        'addBinding',
-        'createTrie',
-        'detectCapabilities',
-        'formatKeys',
-        'isCapabilityResponse',
-        'parseCapabilityResponse',
-        'parseFallbackKey',
-        'parseKeys',
-        'parseMouseReport',
-        'parseReportedColor',
-        'queryCursor',
-        'queryKeyboard',
-        'queryMode',
-        'readCapabilities',
-        'refineColorLevel',
-        'requestMode',
-        'requestPaletteColor',
-      ],
-      './terminal': [
-        'CURSOR_TOP_LEFT',
-        'DEFAULT_HEIGHT',
-        'DISABLE_MOUSE_BUTTONS',
-        'DISABLE_MOUSE_MOTION',
-        'DISABLE_MOUSE_SGR',
-        'DISABLE_PASTE',
-        'ENABLE_MOUSE_BUTTONS',
-        'ENABLE_MOUSE_MOTION',
-        'ENABLE_MOUSE_SGR',
-        'ENABLE_PASTE',
-        'ENTER_ALT_SCREEN',
-        'ERASE_LINE',
-        'ERASE_LINE_END',
-        'HIDE_CURSOR',
-        'LEAVE_ALT_SCREEN',
-        'PASTE_END',
-        'PASTE_START',
-        'POP_KEYBOARD_FLAGS',
-        'PUSH_KEYBOARD_FLAGS',
-        'SHOW_CURSOR',
-        'clipboardSequence',
-        'cursorDown',
-        'cursorRight',
-        'frameHeight',
-      ],
-    },
-    ticket: 'SIG-1223',
   },
   {
     // SIG-1224: the lower layers, documented as API
@@ -263,13 +184,6 @@ const PENDING: readonly Pending[] = [
       ],
     },
     ticket: 'SIG-1224',
-  },
-  {
-    // SIG-1225: unexported, since nothing outside uses it
-    names: {
-      './template': ['applyProps'],
-    },
-    ticket: 'SIG-1225',
   },
   {
     // SIG-1226: the default exports, and the barrel names that have another home
@@ -394,6 +308,7 @@ const PENDING: readonly Pending[] = [
       './theme': ['FRAMEWORK_CSS', 'frameworkSheet'],
       './updates': ['isNewer', 'versionFrom'],
       './vt': ['Emulator', 'Line', 'MAX_OSC', 'createParser'],
+      './canvas': ['diffCells'],
       './which': ['candidates'],
       './width': ['charWidth', 'wideRanges'],
       './wrap': ['ASCII_ELLIPSIS', 'createSgrState', 'isSgr', 'tokenize'],
@@ -423,14 +338,13 @@ const ALLOWED: readonly {
 ];
 
 /**
- * Names the runtime exports and the declarations do not, today. They are `@internal`
- * plumbing -- the emitter drops a name whose comment contains the tag -- and SIG-1221
- * unexports them, which is what empties this list. They are also on `PENDING`, and the
- * pair has to agree: a name here that is declared again fails.
+ * Names the runtime exports and the declarations do not. The emitter drops a name whose
+ * comment contains `@internal`, so a name on this list is plumbing still exported at run
+ * time. It is empty since SIG-1221 unexported `mountContext` and `saveLocale`, and it
+ * stays as the one place such a name may be tolerated: a name here must also be on
+ * `PENDING`, and one that is declared again fails.
  */
-const DROPPED_BY_EMITTER: Readonly<Record<string, readonly string[]>> = {
-  './i18n': ['mountContext', 'saveLocale'],
-};
+const DROPPED_BY_EMITTER: Readonly<Record<string, readonly string[]>> = {};
 
 /**
  * What `sigil build` writes into an app: the protocol of SIG-1114, read off the
@@ -592,8 +506,8 @@ describe('the published surface', () => {
 
   describe('the runtime and the declarations agree', () => {
     it('should declare as a value every name a built entry exports, and nothing else', () => {
-      // only the two names below are tolerated, and only while the emitter still drops
-      // them: a wider exemption would let any pending name vanish from the types
+      // only the names on DROPPED_BY_EMITTER are tolerated, and only while the emitter
+      // still drops them: a wider exemption would let any pending name vanish from the types
       const dropped = new Set(
         Object.entries(DROPPED_BY_EMITTER).flatMap(([subpath, names]) =>
           names.map((name) => key(subpath, name))
@@ -604,8 +518,6 @@ describe('the published surface', () => {
         const exported = runtime.get(entry.subpath) ?? [];
         const declared = declaredValues(entry);
         for (const name of exported) {
-          // `saveLocale` and `mountContext` are `@internal`, so the emitter drops them
-          // from the types and the runtime still has them: that is what SIG-1221 unexports
           if (!declared.includes(name) && !dropped.has(key(entry.subpath, name))) {
             mismatched.push(`${entry.subpath} exports ${name} but its declarations do not`);
           }
