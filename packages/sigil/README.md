@@ -8965,7 +8965,7 @@ there for a component you write yourself too:
   arm their timers through it, and so does the input router.
 - `decryptReveal(state, options)`, from `@ttylabs/sigil/components/decrypt`, is
   the helper `createDecrypt()` calls. `decrypt()` calls `createDecrypt()`. Run
-  it inside a component body. It drives the effect for a `DecryptState`: one
+  `decryptReveal()` inside a component body. It drives the effect for a `DecryptState`: one
   timer, rescheduled per tick, and none once nothing is hidden. The timer is
   unref'd unless `hold` says otherwise.
 
