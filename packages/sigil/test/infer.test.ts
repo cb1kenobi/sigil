@@ -638,9 +638,11 @@ describe('a command declared under Schema.commands', () => {
   });
 });
 
-// SIG-1151. A `command()` that declares neither options nor args is `Command<{}, []>`,
-// which `Command` itself refuses (it is invariant in `A`) and `AnyCommand` takes. These
-// are the places a hook or a host puts one.
+// SIG-1151 left a `command()` that declares neither options nor args as `Command<{}, []>`,
+// which `Command` refuses: it is invariant in `A`, so the empty list is not the wide one.
+// That call declares nothing, so `argv` is already the wide record, and the result is
+// `Command` (SIG-1171). A call that did declare something stays `Command<O, A>`.
+// `AnyCommand` is still what holds a command whatever it declared.
 describe('a command() handed to the places that hold any command', () => {
   it('should be accepted by the registry, by initCommand() and by AnyCommand', () => {
     async function hand(registry: CommandRegistry): Promise<void> {
@@ -650,6 +652,49 @@ describe('a command() handed to the places that hold any command', () => {
       void held;
     }
     expect(hand).toBeTypeOf('function');
+  });
+
+  it('should be assignable to Command when it declares nothing', () => {
+    const bare = command({ run() {} });
+    const held: Command = bare;
+    expectType<Command>()<typeof bare>(true);
+    expectType<Command>()<typeof held>(true);
+    const annotated: Command = command({
+      run({ argv }) {
+        expectType<unknown>()<typeof argv.anything>(true);
+      },
+    });
+    expect(bare).toBe(held);
+    expect(annotated.run).toBeTypeOf('function');
+  });
+
+  it('should stay the narrow command when it declares an option or an argument', () => {
+    type Different<A, B> = Exact<A, B> extends true ? false : true;
+    const withOption = command({
+      options: { '--port <n>': { type: 'int' } },
+      run({ argv }) {
+        expectType<number>()<typeof argv.port>(true);
+      },
+    });
+    const withArg = command({
+      args: ['<entry>'],
+      run({ argv }) {
+        expectType<string>()<typeof argv.entry>(true);
+      },
+    });
+    expectType<true>()<Different<typeof withOption, Command>>(true);
+    expectType<true>()<Different<typeof withArg, Command>>(true);
+    // annotating the result Command must not widen argv, and the assignment stays an error
+    // @ts-expect-error -- a command that declared an option is not the wide Command
+    const annotated: Command = command({
+      options: { '--port <n>': { type: 'int' } },
+      run({ argv }) {
+        expectType<number>()<typeof argv.port>(true);
+      },
+    });
+    expect(withOption).toBeTypeOf('object');
+    expect(withArg.args).toEqual(['<entry>']);
+    expect(annotated).toBeTypeOf('object');
   });
 });
 

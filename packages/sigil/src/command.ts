@@ -78,6 +78,15 @@ type Uninferred<T> = [T][T extends unknown ? 0 : never];
  * TypeScript 5 a call that fails both is reported on `command`, with `never` in the
  * message, and a `command` passed as a value is no longer instantiated per call.
  *
+ * A call that declares neither options nor args leaves `O` and `A` at `{}` and `[]`.
+ * `Command` is invariant in `A`, so `Command<{}, []>` is not assignable to a slot
+ * typed `Command` (SIG-1171). Nothing was declared, so `argv` is already the wide
+ * record `Command` names when it is written with no parameters, and the return type
+ * is that `Command` for that one result. A call that declared options or args stays
+ * `Command<O, A>`: widening it is what made `argv` wide under `Schema.commands`
+ * (SIG-1151). `any` is not an empty object and not an empty list, so an explicit
+ * `any` stays as inferred.
+ *
  * @param decl - The command declaration.
  * @returns The same object.
  */
@@ -97,6 +106,33 @@ export function command<
     | (CommandDeclaration<O, A, readonly (string | Argument)[]> & {
         options?: OptionDeclarations;
       })
-): Command<Uninferred<O>, Uninferred<A>> {
-  return decl as Command<Uninferred<O>, Uninferred<A>>;
+): EmptyAsCommand<Uninferred<O>, Uninferred<A>> {
+  return decl as EmptyAsCommand<Uninferred<O>, Uninferred<A>>;
 }
+
+/**
+ * `Command` when the declaration has neither options nor args, and `Command<O, A>`
+ * otherwise (SIG-1171).
+ *
+ * `{}` extends an options object only when that object requires no keys, and `keyof`
+ * of that object is `never` only when it declares none. A union of two different
+ * option objects also has `keyof` `never` -- the keys are an intersection -- and `{}`
+ * does not extend the union, which is what keeps the check from widening it. `any`
+ * is answered first: `any extends readonly []` is both branches, and collapsing it
+ * would turn an explicit `any` into the wide `Command`. The tuple around `A` stops a
+ * union of lists distributing into `Command | Command<O, A>`.
+ */
+type EmptyAsCommand<
+  O extends OptionDeclarations,
+  A extends readonly (string | Argument)[],
+> = 0 extends 1 & O
+  ? Command<O, A>
+  : 0 extends 1 & A
+    ? Command<O, A>
+    : {} extends O
+      ? [keyof O] extends [never]
+        ? [A] extends [readonly []]
+          ? Command
+          : Command<O, A>
+        : Command<O, A>
+      : Command<O, A>;

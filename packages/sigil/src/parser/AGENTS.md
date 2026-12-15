@@ -4425,14 +4425,39 @@ written into the name), and each completion rule dropped (the walk, the spec).
   fails the first: deleting the wide-list constituent is TS7006 on the `any` lines and
   leaves the `command<{}>` lines, and the tuple assertion, compiling.
 
-  **SIG-1171 is not fixed by this, and this signature is the wrong layer for it.**
-  `const c: Command = command({ run() {} })` is still an error. The call returns
-  `Command<{}, []>`, and `Command` is invariant in `A`: `args` is covariant in it and `run`
-  takes `InferArgv`, which puts it in contravariant position, so `[]` is not the wide
-  list. The error says so -- the wide list is `readonly` and cannot be assigned to the
-  mutable `[]`. Returning the wide `Command` from the call's own context is the mechanism
-  SIG-1151 removed, because that context is where an unconstrained `A` became `any` and the
-  whole `argv` went wide. A slot that holds a command whatever it declared is `AnyCommand`.
+  **The parameter signature does not fix a `Command` annotation, and it is the wrong
+  layer for it.** `const c: Command = command({ run() {} })` was still an error after
+  the union: the call returned `Command<{}, []>`, and `Command` is invariant in `A`, so
+  `[]` is not the wide list. Returning the wide `Command` from the call's own context
+  is the mechanism SIG-1151 removed, because that context is where an unconstrained `A`
+  became `any`. The fix is the return type, below (SIG-1171). A slot that holds a
+  command whatever it declared is still `AnyCommand`.
+
+  **A `command()` that declares nothing is `Command`, so it assigns to a `Command`
+  slot (SIG-1171).** `command({ run() {} })` infers `O = {}` and `A = []`. Those are
+  not the wide parameters `Command` names when it is written with none, and because
+  `Command` is invariant in `A` the empty list is not assignable to the wide one -- the
+  error names it, the wide list is `readonly` and cannot be assigned to the mutable
+  `[]`. Making `Command` covariant in `A` would also make a command that declared an
+  argument assignable to that slot, and `run` would then be called with the wide `argv`
+  a `Command` promises; SIG-1151 declined that as a bigger change, and it is still
+  declined. The empty call is a different case. It declared nothing, so `InferArgv<{},
+  []>` is already `Record<string, unknown>`, the same `argv` the wide `Command` has.
+  `command()` returns that `Command` when `O` is an object with no keys that `{}`
+  extends and `A` is an empty tuple, and returns `Command<O, A>` otherwise. The check
+  is on the return type, outside the parameter, so it is not an inference site: under
+  `Schema.commands` a declared `--port <n>` of type `int` is still `number`. `any` is
+  excluded first, because `any extends readonly []` takes both branches and would turn
+  `command<O, any>(...)` into the wide `Command`. A union of two option objects has
+  `keyof` `never` too -- the keys of a union are the intersection -- and `{}` does not
+  extend that union, which is what keeps the key check from widening it.
+
+  Pinned in `test/infer.test.ts`: the bare call is exactly `Command` and assigns to a
+  `Command` variable, its `argv` is `unknown`, and a call that declares `--port` or
+  `<entry>` is not `Command`. Annotating that `--port` call as `Command` is still an
+  error, and `argv.port` inside it is still `number` -- so the annotation is not an
+  inference site. Sabotaged by returning `Command<Uninferred<O>, Uninferred<A>>` again:
+  the bare assignment is TS2322, the wide list not assignable to `[]`.
 
 - **`Schema.hooks` is the root command's hooks, and declares the ones the
   root fires (SIG-1118).** The schema is initialized into the root command, so
