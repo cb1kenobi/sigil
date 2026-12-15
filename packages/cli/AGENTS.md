@@ -7874,13 +7874,14 @@ about what a valid app is would be the worse half of the feature.
   `mkdir` answer `ENOENT` every time. After the second `ENOENT`, `download()` now `lstat`s the entry's
   directory, never following a link: a **link** there ends in
   `<path> is a link to <target>, and the cache entry has to be a directory there`, with `rm` (or `rmdir`
-  and `del` on Windows) to clear it and the old message's bare "Run it again." gone, and **anything else**,
-  nothing or a directory,
+  and `del` on Windows) to clear it and the old message's bare "Run it again." gone, and **nothing or a
+  directory**,
   which is what a removal leaves and what a third build recreating the entry leaves, keeps the
   `removed its cache entry twice` message as before. The path and the link's target are echoed through
-  `escapeControls()`, since a link's target is whatever its maker wrote. A file at the path is not asked about: it makes `mkdir` answer `EEXIST`, which fails the build at once
-  with that error, and neither it nor a link to a file reaches a second `ENOENT` (measured by the review;
-  a link to itself is `ELOOP`). **The limit that stays:** the
+  `escapeControls()`, since a link's target is whatever its maker wrote. A file at the path, a link to a
+  file, and a link to itself do not reach a second `ENOENT`: `mkdir` answers `EEXIST` for the first two
+  and `ELOOP` for the last (measured by the review of this ticket). They are the same refusal, read on
+  those codes rather than left as Node's error (SIG-1191, below). **The limit that stays:** the
   `lstat` is a second look and is itself racy against a third build -- a build that recreates the entry
   between the `ENOENT` and the look is read as a double removal, and one that replaced a link in that
   window is read as nothing -- which is accepted because the answer is only which message is written:
@@ -7888,8 +7889,27 @@ about what a valid app is would be the worse half of the feature.
   followed by the build. Only the entry's directory is looked at; a dangling link at the record or the
   executable path inside an entry is replaced by the rename onto it and never reached this error.
   `runtimes-broken-link.test.ts` makes the link (a junction, which needs no privilege on Windows), and
-  with the `lstat` taken out the first two of its three tests fail; with the target left unescaped the
-  second does.
+  with the `lstat` taken out the first two tests of the dangling-link describe fail; with the target
+  left unescaped the second does.
+
+  **A file, a link to a file, or a link to itself is the same refusal (SIG-1191).** The paragraph above
+  stopped at a dangling link, because a file makes `mkdir` answer `EEXIST` and a link to itself answers
+  `ELOOP`, so the build failed with Node's own error before a second `ENOENT` could be asked about. A
+  link to a file is that same `EEXIST`: `mkdir` follows the link, sees a file, and stops. Nothing
+  unverified is used in any of the three, and the message named the syscall rather than what is in the
+  way or how to clear it. So an `EEXIST` or an `ELOOP` from `place()` is read by the same `leftBy()` as
+  the second `ENOENT`, and thrown as the same `CLIError`: the path, `is a file` or `is a link to
+  <target>`, that a directory has to be there, and `rm` (or `rmdir` and `del` on Windows) to clear it.
+  Anything `lstat` does not report as a directory or a link is called a file, because that is what has
+  to be removed and `mkdir` has already refused it. A directory is still not this. Recursive `mkdir`
+  does not raise on one, and `leftBy()` still answers nothing for one, so a third build's directory
+  keeps the `removed its cache entry twice` message. The `lstat` is still a second look and still
+  racy, accepted for the reason above: the answer is only which message is written, and the build
+  neither removes what it found nor follows it. `runtimes-broken-link.test.ts` plants each shape in a
+  scratch cache. A link to a file and a link to itself need a privilege on Windows that a junction
+  does not, and a junction is a directory link, which `mkdir` accepts, so those two tests skip there;
+  the file runs everywhere. With the `EEXIST` and `ELOOP` arms taken out, the three fail on Node's own
+  error.
 
   **An entry another build replaced is looked at once more, and used if it passes (SIG-1157).** The
   sentences above that say a `'replaced'` build "downloads, which costs one archive" are the state
