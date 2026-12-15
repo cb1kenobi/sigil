@@ -1509,6 +1509,28 @@ needs in order to know what to re-ask.
   README had nothing, and that is now the cheapest thing left to improve before
   SIG-31 asks the question properly.
 
+- **`Context<T>` is branded, because stripping its `id` made it structural
+  (SIG-1228).** `id` is `@internal` and `stripInternal` drops it from the published
+  declarations (SIG-1110), after which `Context<T>` was `{ readonly defaultValue: T }`
+  and an app could pass the literal `{ defaultValue: 'x' }` to `provideContext()` or
+  `useContext()`: it type-checked and then failed at run time, because that object
+  never went through `createContext()`. The interface now has a member keyed by
+  `declare const contextBrand: unique symbol`, which is a type and not a value --
+  nothing is stored under it, `createContext()` casts what it builds, and no run-time
+  path changed. A `unique symbol` key is what survives the strip, since it is written
+  out in the declaration beside the interface. Two things to know before touching it.
+  The doc comment on that `declare const` must not contain the text `@internal`:
+  `stripInternal` matches the tag anywhere in a comment, and a first draft that
+  mentioned it in prose had the declaration removed from `dist/` while the
+  interface still named it -- `contextBrand` unresolved, which `skipLibCheck: true`
+  hides and `skipLibCheck: false` reports. And a source-level test cannot pin the
+  brand by a literal without `id`, since in source `id` is required and refuses it
+  anyway; `test/renderer/context-brand.test.ts` pins a literal that carries an
+  `id` and nothing else, and `should refuse a plain object as a context to an app
+  compiled against them` in `test/dist.test.ts` compiles an app against the built
+  declarations, where the brand is all there is. Both were sabotaged -- the member
+  removed, and `@internal` written into the comment -- and each failed.
+
 ### Running an app: `runApp()`
 
 SIG-276. `src/renderer/app.ts`, published as `@ttylabs/sigil/app`. Every interactive
