@@ -353,8 +353,8 @@ export function groupMultiselect<T = string>(opts: GroupMultiselectOptions<T>): 
     // gesture differently. Home and End are this prompt's own and, like the
     // arrows, are answered without being listed
     const keys = promptKeys<{ value: T[] } | void>();
-    keys.on('up', () => void (active = promptSeek(rows, active, -1, loop)));
-    keys.on('down', () => void (active = promptSeek(rows, active, 1, loop)));
+    keys.on('up', () => void (active = promptSeek(rows, active, { direction: -1, loop })));
+    keys.on('down', () => void (active = promptSeek(rows, active, { direction: 1, loop })));
     keys.on('home', () => void (active = offeredRows[0] as number));
     keys.on('end', () => void (active = offeredRows.at(-1) as number));
     keys.on(

@@ -25,7 +25,7 @@ import {
   type CellBuffer,
   cellWidth,
   DEFAULT_STYLE,
-  diff,
+  diffCells,
   type DiffResult,
   type Style,
   type StyleTable,
@@ -280,7 +280,7 @@ export function replay(
   const terminal = new FakeTerminal(next.width, next.height);
   terminal.prime(previous);
 
-  const result = diff(previous, next, { full, styles });
+  const result = diffCells(previous, next, { full, styles });
 
   // The model maps an SGR parameter list back to a style index, which a real
   // terminal does by rendering. Built from the emitter itself rather than from

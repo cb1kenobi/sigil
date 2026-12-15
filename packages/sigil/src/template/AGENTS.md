@@ -655,6 +655,16 @@ the entry it belongs to.
   reported that instead of "takes a function". It falls back to
   `Object.prototype.toString`.
 
+- **`build()` and `applyProps()` are not exported (SIG-1225).** `build()` was
+  exported from `jsx-runtime` so that `jsx-dev-runtime` could import it, which put
+  it in the published surface although the automatic runtime's contract is `jsx`,
+  `jsxs`, `jsxDEV` and `Fragment`. It is in `build.ts` now, a module of its own that
+  both entries import and neither exports. `applyProps()` in `ir.ts` was re-exported
+  from `./template` beside the style cascade's `applyProps()`, a different function
+  of the same name, and nothing imported it: `sigil build` writes `applyProp()` for
+  each prop (`#applyProps()` in the emitter is its own method, and prints that), so
+  it is private to `ir.ts`, where three of its own functions call it.
+
 ### Coded diagnostics for templates, elements and styles (SIG-904)
 
 SIG-534 started coded diagnostics in the signals and the renderer, and this is

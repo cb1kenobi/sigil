@@ -5532,6 +5532,33 @@ how the two come to disagree." It is decided, and the answer is no.
   more than one that requires one, and which key opens a palette is the app's: the
   demo makes it a `default` command, which needs no binding at all.
 
+- **A helper a copied component imports takes its flags in an options object, and a
+  name means one thing across the subpaths (SIG-1225).** `wrap` set the convention
+  -- `truncate()` and `cutAt()` take `{ ascii }` -- and four helpers that had grown a
+  positional boolean or a run of positionals took it before 1.0 made the order a
+  contract: `outlineMarkers(entries, depth, opts)` with `ascii` inside `opts`,
+  `treeGlyphs(guide, { ascii })`, `tableWidths(headers, cells, { columns, head })`
+  and `promptSeek(items, from, { direction, loop })`. `confirmKeys()` is the same kind
+  of change and is SIG-1222's, because it lives in `src/i18n`. Two things are deliberate. `ascii` is optional and is `false`
+  when left out, where `outline()` and `tree()` default it from the terminal: the
+  helpers do not look at a terminal, so a caller that did passes its answer, and the
+  default is the unicode glyphs the helpers always drew for `treeGlyphs(guide)`.
+  And `columns` and `head` have no default, because a table width that guessed
+  whether a heading was shown would be wrong for half its callers. The break is deliberate before 1.0 and not silent for an app that type-checks, but a
+  component already copied by `sigil add` that does not is not told the same way by
+  each: a stale `tableWidths()` throws, a stale `promptSeek()` returns `from`, and a
+  stale `ascii` boolean on `outlineMarkers()` or `treeGlyphs()` draws unicode. Every
+  caller in the tree is a component, so the registry changed with them; `test/registry.test.ts` is what
+  says the generated copies agree.
+
+  A name that meant two things was settled by renaming one side and leaving the
+  other where its readers look: the canvas `diff()` is `diffCells()` and the text
+  `diff()` in `./components` keeps its name; `matches()` in
+  `./extensions/install`, which asks whether a download matches its hash, is
+  `matchesIntegrity()` and the selector `matches` in `./style` keeps its own. Both
+  `text` functions stay: the element `text` is written into apps by `sigil build`,
+  and the prompt `text()` is the name a prompt is expected to have.
+
 ### Prompts and keys
 
 - **A text prompt inserts the key that named itself, and it moves over grapheme

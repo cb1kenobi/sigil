@@ -381,7 +381,7 @@ export function TreeListView<T = string>(props: TreeListViewProps<T>): Element {
   const read = (): TreeListItems<T> =>
     reads ? (source as { get(): TreeListItems<T> }).get() : (source as TreeListItems<T>);
   const ascii = props.ascii ?? !unicodeSupported();
-  const glyphs = treeGlyphs(props.guide, ascii);
+  const glyphs = treeGlyphs(props.guide, { ascii });
   const loadingText = __`Loading` + (ascii ? '...' : '…');
   const expanded =
     props.expanded instanceof State

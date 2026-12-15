@@ -4480,9 +4480,9 @@ other is refused with numbers.
   names out of the app's own installed `@ttylabs/sigil`, and that list is the protocol,
   read off the emitters rather than from the ticket's (which said eight template helpers and
   was one wrong): from `@ttylabs/sigil/template`, `rootElement`, `applyProp`, `applyRef`,
-  `applyText`, `appendValue`, `rawElement` and `runComponent` -- seven, since the runtime
-  also exports an `applyProps` that the emitter in `src/template/emit.ts` never writes (its
-  own private `#applyProps` emits `applyProp`); `box` and `text` from
+  `applyText`, `appendValue`, `rawElement` and `runComponent` -- seven, since the emitter in
+  `src/template/emit.ts` writes `applyProp` per prop through its own private `#applyProps`,
+  and the runtime's `applyProps` is not exported (SIG-1225); `box` and `text` from
   `@ttylabs/sigil/element`; from the root, `main`, `errorHandler` and `CLIError`; from
   `@ttylabs/sigil/i18n`, `loadMountedCatalog` and the `__` tag (`src/build/generate.ts`);
   and two baked keys, `Symbol.for('@ttylabs/sigil.builtCrashes')` and

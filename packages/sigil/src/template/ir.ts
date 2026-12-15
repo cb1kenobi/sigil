@@ -488,7 +488,7 @@ function describe(value: unknown): string {
  * @param props - The props the frontend read.
  * @param loc - Where the element was written.
  */
-export function applyProps(element: Element, props: readonly IRProp[], loc?: SourceLocation): void {
+function applyProps(element: Element, props: readonly IRProp[], loc?: SourceLocation): void {
   for (const { name, value } of props) {
     applyProp(element, name, value, loc);
   }
