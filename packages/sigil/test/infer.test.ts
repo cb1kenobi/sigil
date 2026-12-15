@@ -640,10 +640,12 @@ describe('a command declared under Schema.commands', () => {
 
 // SIG-1151 left a `command()` that declares neither options nor args as `Command<{}, []>`,
 // which `Command` refuses: it is invariant in `A`, so neither instantiation assigns to
-// the other. That call declares nothing, so `argv` is already the wide record, and the
-// result is `Command & Command<{}, []>` (SIG-1171): assignable to both, and still
-// `Command<O, A>` when the call declared something or the wrapper's `O` and `A` are
-// still type parameters. `AnyCommand` holds a command whatever it declared.
+// the other. That call declares nothing, so a key read off `argv` is `unknown` and
+// `argv` itself is the wide record. The result is `Command & Command<{}, []>` (SIG-1171):
+// assignable to `Command`, to `Command<{}, []>` and to any `Command<{}, A>`. A call that
+// declared something stays `Command<O, A>`. Inside a generic wrapper the result is the
+// deferred conditional, which is assignable to the `Command<O, A>` the wrapper names; it
+// is not that type. `AnyCommand` holds a command whatever it declared.
 describe('a command() handed to the places that hold any command', () => {
   it('should be accepted by the registry, by initCommand() and by AnyCommand', () => {
     async function hand(registry: CommandRegistry): Promise<void> {
@@ -721,6 +723,54 @@ describe('a command() handed to the places that hold any command', () => {
     expect(withOption).toBeTypeOf('object');
     expect(withArg.args).toEqual(['<entry>']);
     expect(annotated).toBeTypeOf('object');
+  });
+
+  // The intersection is related property by property, so the bare result assigns to a
+  // slot whose args list it never declared. Neither `Command` nor `Command<{}, []>`
+  // does, and a slot whose options require a key does not either (SIG-1171).
+  it('should be assignable to any Command<{}, A> when it declares nothing', () => {
+    const bare = command({ run() {} });
+    const one: Command<{}, readonly ['<a>']> = bare;
+    const two: Command<{}, readonly ['<a>', '[b...]']> = bare;
+    const strings: Command<{}, string[]> = bare;
+    function runIt(c: Command<{}, readonly ['<a>']>): Command<{}, readonly ['<a>']> {
+      return c;
+    }
+    const passed = runIt(bare);
+    function refusesWide(wide: Command): void {
+      // @ts-expect-error -- Command is invariant in A, so the wide command is not a declared list
+      const declared: Command<{}, readonly ['<a>']> = wide;
+      expect(declared).toBe(wide);
+    }
+    function refusesEmpty(empty: Command<{}, []>): void {
+      // @ts-expect-error -- Command<{}, []> alone is not a declared args list
+      const declared: Command<{}, readonly ['<a>']> = empty;
+      expect(declared).toBe(empty);
+    }
+    function refusesRequiredOptions(): void {
+      // @ts-expect-error -- {} does not extend an options object with a required key
+      const ported: Command<{ '--port <n>': { type: 'int' } }, []> = bare;
+      expect(ported).toBe(bare);
+    }
+    expect(one).toBe(bare);
+    expect(two).toBe(bare);
+    expect(strings).toBe(bare);
+    expect(passed).toBe(bare);
+    expect(refusesWide).toBeTypeOf('function');
+    expect(refusesEmpty).toBeTypeOf('function');
+    expect(refusesRequiredOptions).toBeTypeOf('function');
+  });
+
+  // Subtype reduction drops the bare member, which is assignable to the declared one,
+  // so the array is that element's type and its `argv` names the argument (SIG-1171).
+  it('should reduce a mixed array literal to the command that declared an argument', () => {
+    const mixed = [command({ run() {} }), command({ args: ['<a>'] })];
+    expectType<Command<{}, readonly ['<a>']>[]>()<typeof mixed>(true);
+    type Elem = (typeof mixed)[number];
+    type ElemArgv = Parameters<NonNullable<Elem['run']>>[0]['argv'];
+    expectType<string>()<ElemArgv['a']>(true);
+    expect(mixed[0]).toBeTypeOf('object');
+    expect(mixed[1]?.args).toEqual(['<a>']);
   });
 });
 

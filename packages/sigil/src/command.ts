@@ -84,10 +84,12 @@ type Uninferred<T> = [T][T extends unknown ? 0 : never];
  * A call that declares neither options nor args leaves `O` and `A` at `{}` and `[]`.
  * `Command` is invariant in `A`, so `Command<{}, []>` and the wide `Command` are not
  * assignable to each other (SIG-1171). Nothing was declared, so `argv` is already the
- * wide record, and the result is `Command & Command<O, A>`: assignable to both slots.
- * A call that declared options or args stays `Command<O, A>`. Widening that one is
- * what made `argv` wide under `Schema.commands` (SIG-1151). `any` is not an empty
- * object and not an empty list, so an explicit `any` stays as inferred.
+ * wide record, and the result is `Command & Command<O, A>`: assignable to both of
+ * those slots and, property by property, to any `Command<{}, A>`. A slot whose options
+ * require a key still refuses it. A call that declared options or args stays
+ * `Command<O, A>`. Widening that one is what made `argv` wide under `Schema.commands`
+ * (SIG-1151). `any` is not an empty object and not an empty list, so an explicit `any`
+ * stays as inferred.
  *
  * @param decl - The command declaration.
  * @returns The same object.
@@ -118,11 +120,24 @@ export function command<
  *
  * `Command<{}, []>` is not assignable to the wide `Command`, and the wide `Command`
  * is not assignable to `Command<{}, []>`: `A` is invariant, so each list fails the
- * other direction. The intersection is assignable to both. A bare `Command` in that
- * branch is not enough on its own. While `O` or `A` is still a type parameter the
- * conditional stays deferred, both branches are checked, and `Command` is not
- * assignable to the `Command<O, A>` a wrapper names as its return type. The
- * intersection is.
+ * other direction. The intersection is assignable to both, and to any `Command<{}, A>`.
+ * An intersection is related property by property: `args` comes from the wide member,
+ * which already holds every list, and `run` from whichever member fits. The bare
+ * handler's `argv` is the wide record, and a function parameter is contravariant, so
+ * that handler accepts the narrower `argv` the slot passes. The wide `Command` is still
+ * not assignable to `Command<{}, readonly ['<a>']>`, and a command that declared an
+ * argument is still not assignable to `Command`. A slot whose options require a key
+ * refuses the intersection, because `{}` does not extend an object with a required key.
+ *
+ * The same relation is what an array literal reduces by. A bare call beside a call that
+ * declared `<a>` is assignable to that element's type, so the array is
+ * `Command<{}, readonly ['<a>']>[]` and its first element's `run` is typed as taking
+ * `argv.a: string`. The function still accepts any `argv`.
+ *
+ * A bare `Command` in that branch is not enough on its own. While `O` or `A` is still
+ * a type parameter the conditional stays deferred, both branches are checked, and
+ * `Command` is not assignable to the `Command<O, A>` a wrapper names as its return
+ * type. The intersection is.
  *
  * `{}` extends an options object only when that object requires no keys, and `keyof`
  * of that object is `never` only when it declares none. A union of two different
