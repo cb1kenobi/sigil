@@ -1,7 +1,7 @@
 import { dist, graphBytes, shippedModules, staticBuiltins, staticGraph } from './static-graph.js';
 import { tempDir } from './temp.js';
 import { execFile, execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
@@ -23,7 +23,10 @@ import { describe, expect, it } from 'vitest';
  * The check that no shipped file carries a raw control character is not here:
  * it is `should ship no raw control character` in
  * `packages/cli/test/cli.test.ts`, which reads every package's `dist/` with one
- * definition of the rule. What stays is the half only this package has.
+ * definition of the rule. The compile that fails when a declaration names
+ * something the build stripped is not here either: it is `should not name a
+ * member it omitted` in `packages/cli/test/declarations.test.ts` (SIG-1233).
+ * What stays is the half only this package has.
  */
 
 const execFileAsync = promisify(execFile);
@@ -34,15 +37,6 @@ const execFileAsync = promisify(execFile);
  * macOS runner (SIG-1221, CI run 49430328742).
  */
 const ENTRIES_TEST = 60_000;
-
-/**
- * One `tsc` over every published declaration entry (SIG-1233).
- *
- * The default is 10s, and a check that imported each entry on its own timed out
- * on CI's macOS runners. This is one compiler run; 60s is the room the
- * entry-import tests already take (`ENTRIES_TEST`) when the runner is loaded.
- */
-const DECLARATIONS_TEST = 60_000;
 
 describe('the shipped bundles', () => {
   const files = shippedModules();
@@ -1579,7 +1573,10 @@ describe('what the treemap loads', () => {
  * `Watcher` with their `version`, `sinks` and `state`, a `CellBuffer`'s raw views.
  * Removing a typed public field after 1.0 is a breaking change, so the marker has
  * to mean what it says, and this is the half that checks the output rather than
- * the tag.
+ * the tag. A public signature that still names what was removed is the other
+ * half, and it reads every published package, so it is `should not name a
+ * member it omitted` in `packages/cli/test/declarations.test.ts`. What this
+ * block reads is this package's `dist/` alone.
  */
 describe('the shipped declarations', () => {
   /** Every declaration file, subdirectories included, by path relative to `dist/`. */
@@ -1588,30 +1585,6 @@ describe('the shipped declarations', () => {
       .filter((name) => name.endsWith('.d.mts'))
       .map((name) => name.split(sep).join('/'))
       .sort();
-  }
-
-  /**
-   * Every declaration path an `exports` value names, under `types`.
-   *
-   * The map nests: a condition holds another, an array is a fallback list, and
-   * `types` is the condition this check reads. A string condition is a runtime
-   * path and names no declaration.
-   */
-  function typeTargets(value: unknown): string[] {
-    const found: string[] = [];
-    const visit = (node: unknown): void => {
-      if (Array.isArray(node)) {
-        for (const entry of node) visit(entry);
-        return;
-      }
-      if (!node || typeof node !== 'object') return;
-      for (const [key, child] of Object.entries(node as Record<string, unknown>)) {
-        if (key === 'types' && typeof child === 'string') found.push(child);
-        else visit(child);
-      }
-    };
-    visit(value);
-    return [...new Set(found)];
   }
 
   it('should ship no member marked @internal', () => {
@@ -1625,122 +1598,6 @@ describe('the shipped declarations', () => {
       readFileSync(join(dist, name), 'utf8').includes('@internal')
     );
     expect(marked).toEqual([]);
-  });
-
-  it('should not name a member it omitted', { timeout: DECLARATIONS_TEST }, () => {
-    // the other half of stripping: `declare class State<T> implements Producer`
-    // survives the strip with the members `Producer` needs gone, and an app that
-    // compiles without `skipLibCheck` fails TS2420 over a package it did nothing
-    // wrong with. An `@internal` tag on a type a public signature still names is
-    // the same failure one step over: the declaration is gone and the name is
-    // not (SIG-1233). So every types entry of every published package is
-    // compiled with the check on, which finds that and any later declaration
-    // that refers to a removed member. One compiler run: importing each entry
-    // on its own timed out on CI's macOS runners.
-    const packagesDir = join(dist, '..', '..');
-    const published = readdirSync(packagesDir, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => {
-        const dir = join(packagesDir, entry.name);
-        const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as {
-          exports?: unknown;
-          name: string;
-          private?: boolean;
-        };
-        return { dir, manifest, name: manifest.name };
-      })
-      .filter(({ manifest }) => manifest.private !== true);
-    expect(published.map(({ name }) => name).sort()).toEqual([
-      '@ttylabs/cli',
-      '@ttylabs/config-xml',
-      '@ttylabs/config-yaml',
-      '@ttylabs/mcp',
-      '@ttylabs/pty',
-      '@ttylabs/screenshot',
-      '@ttylabs/sigil',
-    ]);
-
-    const paths: Record<string, string[]> = {};
-    const specifiers: string[] = [];
-    const typed: string[] = [];
-    for (const { dir, manifest, name } of published) {
-      const exports = manifest.exports;
-      if (!exports || typeof exports !== 'object' || Array.isArray(exports)) continue;
-      let contributed = false;
-      for (const [key, value] of Object.entries(exports)) {
-        if (key !== '.' && !key.startsWith('./')) continue;
-        const targets = typeTargets(value);
-        if (targets.length === 0) continue;
-        // `paths` uses the first file that exists, so a second declaration for
-        // the same specifier would be compiled as if it were not there
-        expect(targets, `${name} ${key}`).toHaveLength(1);
-        const file = join(dir, targets[0]);
-        expect(existsSync(file), `${file} is missing; run \`pnpm build\``).toBe(true);
-        const specifier = key === '.' ? name : `${name}/${key.slice(2)}`;
-        expect(paths[specifier], specifier).toBeUndefined();
-        paths[specifier] = [file];
-        specifiers.push(specifier);
-        contributed = true;
-      }
-      if (contributed) typed.push(name);
-    }
-    specifiers.sort();
-    // `@ttylabs/cli` publishes no declarations: its exports name `package.json`
-    // and nothing else, so it contributes no specifier. A package that grows
-    // one joins `typed` and fails here until the list says so.
-    expect(specifiers.length).toBeGreaterThan(40);
-    expect(typed.sort()).toEqual([
-      '@ttylabs/config-xml',
-      '@ttylabs/config-yaml',
-      '@ttylabs/mcp',
-      '@ttylabs/pty',
-      '@ttylabs/screenshot',
-      '@ttylabs/sigil',
-    ]);
-
-    const dir = tempDir('sigil-declarations-');
-    writeFileSync(
-      join(dir, 'app.ts'),
-      specifiers
-        .map((specifier, i) => `import * as m${i} from '${specifier}'; void m${i};`)
-        .join('\n')
-    );
-    writeFileSync(
-      join(dir, 'tsconfig.json'),
-      JSON.stringify({
-        compilerOptions: {
-          module: 'esnext',
-          moduleResolution: 'bundler',
-          noEmit: true,
-          paths,
-          skipLibCheck: false,
-          strict: true,
-          types: ['node'],
-          typeRoots: [join(dist, '..', 'node_modules', '@types')],
-        },
-        files: ['app.ts'],
-      })
-    );
-
-    const tsc = join(dist, '..', 'node_modules', 'typescript', 'bin', 'tsc');
-    let output = '';
-    try {
-      execFileSync(process.execPath, [tsc, '-p', join(dir, 'tsconfig.json')], {
-        encoding: 'utf8',
-        stdio: 'pipe',
-      });
-    } catch (err) {
-      // the compiler reports on stdout, so anything on stderr or a bare non-zero exit
-      // is a `tsc` that never ran -- which an empty stdout alone would read as clean
-      const { stdout, stderr, status } = err as {
-        stdout?: string;
-        stderr?: string;
-        status?: number;
-      };
-      output = `exit ${status}\n${stdout ?? ''}${stderr ?? ''}`;
-    }
-
-    expect(output).toBe('');
   });
 
   // `id` is stripped from `Context<T>` as @internal, which left the type structural and
