@@ -8015,6 +8015,45 @@ about what a valid app is would be the worse half of the feature.
   file and the link to a file fail on `EEXIST`, the link through a file on `ENOTDIR` and the self-link
   on `ELOOP`.
 
+  **The removal command is quoted for the shell that pastes it (SIG-1192).** The hint above wrapped
+  the path in double quotes. bash, zsh and PowerShell still expand `$` and a backtick inside those,
+  and a `"` ends the quote, so a cache path holding one of the three was a command that did not
+  remove the path it printed. `escapeControls()` still runs after the quoting, so a control character
+  is still not a sequence. On POSIX the path goes through `word()` in `src/shell.ts`, the quoter
+  every other pasted command in this package already uses. A path that is one plain word stays bare
+  there, and every other path is single-quoted, which is the form those shells do not expand. On
+  Windows the commands stay `rmdir` and `del`, which PowerShell runs as `Remove-Item`, and the path
+  goes through `windowsWord()` beside `word()`. A backslash is not a plain word, so `word()` would
+  single-quote every native path, and `cmd.exe` has no single-quote quoting: the quotes become
+  characters of the name, and a space splits the command. Double quotes are what `cmd.exe` and
+  PowerShell both read, for a plain path, a space and an apostrophe, and a `"` (U+0022) cannot
+  occur in a Windows name. `&` and `^` are literal inside those double quotes in both shells, and so
+  is a lone `%`. `cmd.exe` also expands `%NAME%` inside the double quotes when `NAME` is set. The
+  expansion happens before quoting is looked at, and the quotes do not stop it, so pasting that
+  path into `cmd.exe` removes a different path. A lone `%`, or `%NAME%` where `NAME` is unset,
+  stays literal at the prompt. There is no escape for `%` inside quotes at the `cmd.exe` prompt,
+  and no one spelling both shells read, so that path stays double-quoted and is right in
+  PowerShell only. A path holding `$` or a backtick is a PowerShell single-quoted string, because those two expand
+  inside PowerShell's double quotes. PowerShell also reads U+201C, U+201D and U+201E as double
+  quotes, so a path holding one of them takes the same form: each ends a double-quoted string. An
+  apostrophe in that form is doubled, and so are U+2018, U+2019, U+201A and U+201B, which
+  PowerShell reads as single quotes. Doubling each is PowerShell's own
+  `EscapeSingleQuotedStringContent`; `'\''` is bash's, which PowerShell reads as a string that
+  never closes. Those four are literal inside double quotes, so a path that holds one and none of
+  `$`, a backtick or a typographic double quote stays double-quoted. `cmd.exe` reads the
+  single-quoted form as characters of the name, and it does not treat the typographic quotes as
+  quotes. The path that needs the single-quoted form is the rare one; an ordinary Windows path
+  stays in the double quotes the hint used before. Quoting is all of it: `Remove-Item` reads its
+  `-Path` as a wildcard pattern, so a `[`, a `]` or a backtick that reaches it intact is still
+  wildcard syntax in PowerShell, which this does not handle. Pinned by `should quote a cache path holding` in
+  `test/runtimes-broken-link.test.ts`, which hands each printed command to bash and to zsh for `$`,
+  a backtick and `"`, by `should leave a cache path that is one plain word bare` for the POSIX bare
+  form, and by `should quote a Windows cache path` for a plain `C:\` path, a space, `'`, `$`, a
+  backtick, `$` beside `'`, `&`, `^`, a lone `%`, a typographic apostrophe, each of the three
+  typographic double quotes, and `$` beside the four typographic single quotes. With the double
+  quotes put back on POSIX, the three shell tests fail. A `"` cannot be a file name on Windows, so
+  that one case skips there; the other two run.
+
   **An entry another build replaced is looked at once more, and used if it passes (SIG-1157).** The
   sentences above that say a `'replaced'` build "downloads, which costs one archive" are the state
   before this. `'replaced'` says the entry that was judged is gone, not that what is there is bad:

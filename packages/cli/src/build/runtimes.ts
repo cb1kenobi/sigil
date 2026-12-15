@@ -50,6 +50,7 @@
  * `compile.executablePath` -- see "Bun cross-targets" in AGENTS.md.
  */
 
+import { windowsWord, word } from '../shell.ts';
 import {
   BUN_COMPILES_FROM,
   canBuildSea,
@@ -1211,9 +1212,28 @@ function leftBy(path: string): string | undefined {
   }
 }
 
-/** How to remove what `leftBy()` found, in the words of the platform the user is on. */
-function removeHint(path: string): string {
-  const quoted = `"${escapeControls(path)}"`;
+/**
+ * How to remove what `leftBy()` found, as a command the shell reads back as this path (SIG-1192).
+ *
+ * On POSIX the path goes through `word()`, so `$`, a backtick and `"` stay part of the path, and a
+ * path that is one plain word stays bare. On Windows it goes through `windowsWord()`: double quotes,
+ * which `cmd.exe` and PowerShell both read, unless the path holds `$`, a backtick or a
+ * typographic double quote (U+201C, U+201D, U+201E). That path is a PowerShell single-quoted
+ * string, and `cmd.exe` reads the quotes as characters of the name. A double-quoted path
+ * holding `%NAME%` for a variable that is set is right in PowerShell only: `cmd.exe` expands
+ * `%NAME%` inside the quotes.
+ * `escapeControls()` runs after either quoter, so a control character in the path is still not a
+ * sequence on the terminal. The Windows commands are `rmdir` and `del`, which PowerShell runs as
+ * `Remove-Item`.
+ *
+ * Exported so a test can hand it a `C:\` path. Reaching the hint through `resolve()` means a
+ * download, and on POSIX that path is not one the cache can hold.
+ *
+ * @param path - The cache entry's path.
+ * @returns The command, or on Windows the two commands, with the path quoted for that shell.
+ */
+export function removeHint(path: string): string {
+  const quoted = escapeControls(process.platform === 'win32' ? windowsWord(path) : word(path));
 
   return process.platform === 'win32'
     ? `rmdir ${quoted}, or del ${quoted} for a file`
