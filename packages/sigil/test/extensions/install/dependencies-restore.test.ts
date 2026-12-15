@@ -145,6 +145,9 @@ describe('a package that could not be put back after its scripts ran', () => {
     expect(error).toBeInstanceOf(CLIError);
     expect((error as Error).message).toMatch(/the manager failed: left is not installed/);
     expect((error as Error).message).not.toMatch(REMOVAL_LEAK);
+    // the put-back CLIError interpolates the code alone, `(EPERM)` from node 24
+    // on, which REMOVAL_LEAK does not match. The words are what a leak adds.
+    expect((error as Error).message).not.toMatch(/put back/);
   });
 
   it('should fail an install whose package.json cannot be put back, and say what, without the path', async () => {

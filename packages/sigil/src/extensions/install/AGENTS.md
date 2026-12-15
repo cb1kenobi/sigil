@@ -2593,8 +2593,10 @@ asserted by reading the record and the mount's directory back.
       proves each decision on every platform and nothing about what Windows says. A removal
       throws `refusedRemoval()` (`packages/sigil/test/refused-removal.ts`, SIG-1160), the error
       this node gives for a directory that will not go: `EBUSY` from `rmdir` before node 24 and
-      `EPERM` from `rm` from 24 on, the measurement below. A file is `unlink` before 24 and `rm`
-      from then, which is the `bunfig.toml` in `dependencies-restore.test.ts`. The write stays
+      `EPERM` from `rm` from 24 on, the measurement below. A file was not measured. It is inferred
+      to be the same code and errno, `unlink` before 24 -- what node 22's `rmSync` calls for a
+      file -- and `rm` from then, which is the `bunfig.toml` removal in
+      `dependencies-restore.test.ts` and is mock-only. The write stays
       `EBUSY` from `open`, which all three nodes answered. The cli tests import it by relative
       path and `packages/cli/turbo.json` names the file, as it does `executable.ts`. `real-busy.test.ts`
       here and `compile-real-busy.test.ts` in `packages/cli` hold a thing for real and mock nothing
@@ -2607,13 +2609,14 @@ asserted by reading the record and the mount's directory back.
       `FILE_SHARE_DELETE`, which is why the ticket's own suggestion was not used. **What each
       answered**, measured on `windows-latest`: the removal is `EBUSY` from `rmdir` (errno -4082) on
       node 22 and **`EPERM` from `rm` (errno 1, `EPERM, Permission denied: '<path>'`) on node 24 and 26**,
-      where `rmSync` moved into C++ -- a message that names neither the call nor a busy resource, so
-      nothing may read the removal's `code` or its words. Nothing does: `removeScratch()` swallows
-      whatever it is and returns only whether it threw, which is what `distrust()` reads (SIG-1195).
-      The one code a message does carry (`withDependenciesOnly()`'s) is a put-back's, which is a
-      **write**, and a write to a file held with no sharing answered `EBUSY` from `open` (errno
-      -4082) on all three. The premise tests assert those answers, so a node that
-      changes them fails there and says so rather than in a decision.
+      where `rmSync` moved into C++ -- a message that names neither the call nor a busy resource.
+      `removeScratch()` reads neither the `code` nor the words: it swallows whatever was thrown and
+      returns only whether it threw, which is what `distrust()` reads (SIG-1195). The put-back
+      message in `withDependenciesOnly()` carries the `code` of whichever step failed first. A
+      write's is `EBUSY` from `open` (errno -4082) on all three. The `bunfig.toml` removal's is
+      `EBUSY` before node 24 and `EPERM` from 24 on, so that message reads `(EPERM)` on node 24 and
+      later, and that removal of a file is mock-only. The premise tests assert the measured
+      answers, so a node that changes them fails there and says so rather than in a decision.
       **What each site showed.** `fromTarball()`: a manager that outlives its install in the scratch
       directory, failing the install (exit 1), leaves the manager's error, one `.partial-*` in the
       extensions directory and no mount, and the real removal of that leftover is refused as above.

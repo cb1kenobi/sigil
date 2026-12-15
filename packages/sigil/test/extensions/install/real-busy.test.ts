@@ -26,10 +26,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  * that throws, which proves the decisions on every platform and nothing about what Windows says.
  * A removal throws `refusedRemoval()`, the error this node gives; a write stays `EBUSY` from
  * `open`, which a held file answered on node 22, 24 and 26. These hold something real: a process
- * that has a directory as its
- * working directory, which is what refuses the removal of that directory, and a file opened
- * with no sharing, which is what refuses a write to it. Nothing here is mocked, so each test
- * proves the same claim as its sibling against the answer the file system gives.
+ * that has a directory as its working directory, which is what refuses the removal of that
+ * directory, and a file opened with no sharing, which is what refuses a write to it. Nothing here
+ * is mocked, so each test proves the same claim as its sibling against the answer the file system
+ * gives.
  *
  * Windows only, and only CI runs it. A handle opened by `openSync()` would hold nothing: node
  * opens every file with `FILE_SHARE_DELETE`, so it neither stops a removal nor a rename, and a
