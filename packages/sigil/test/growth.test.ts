@@ -554,7 +554,11 @@ describe('growthOf()', () => {
         const again = await clock.growthOfAsync(awaited, small, large, 8, 'tiny', SPAN, 24);
         expect(again).toBeGreaterThan(48);
         expect(again).toBeLessThan(96);
-      }
+      },
+      // the awaited half awaits every capped read. On node 22 the timeout report's
+      // AsyncLocalStorage is built on async hooks, which made this test 1.4 s where it
+      // was 0.6 s, and over 10 s on a loaded CI runner (SIG-1210)
+      60_000
     );
 
     it.skipIf(typeof process.threadCpuUsage !== 'function')(

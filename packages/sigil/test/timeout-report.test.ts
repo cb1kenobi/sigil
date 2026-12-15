@@ -105,16 +105,32 @@ describe('a test that timed out says how long it really took', () => {
   let passing: Ran;
   let last: Ran;
   let idle: Ran;
+  let hold: Ran;
+  let poll: Ran;
+  let retrychain: Ran;
+  let leftserver: Ran;
 
   beforeAll(async () => {
     // the runs that hold a file open for something to finish are given a long hold, which
     // costs nothing once it has finished, so that a loaded machine does not fail them
-    [stalls, without, passing, last, idle] = await Promise.all([
+    [stalls, without, passing, last, idle, hold, poll, retrychain, leftserver] = await Promise.all([
       run([]),
       run([], { SIGIL_NO_TIMEOUT_REPORT: '1' }),
       run(['passes']),
       run(['last'], { SIGIL_TIMEOUT_REPORT_WAIT: '20000' }),
       run(['promise'], { SIGIL_TIMEOUT_REPORT_WAIT: '8000' }),
+      // WAIT is longer than the unrelated child, so a hold that waits for it
+      // cannot be mistaken for GRACE
+      run(['hold'], { SIGIL_TIMEOUT_REPORT_WAIT: '20000' }),
+      // twelve process starts after the stop, and the summary has to see them
+      // exit. A slow start must not look like the bound failed to engage
+      run(['poll'], { SIGIL_TIMEOUT_REPORT_WAIT: '20000' }),
+      // the later attempt's chain is 3.8 s of children. The hold has to outlast
+      // that, or the worker is gone before the body is seen to finish
+      run(['retrychain'], { SIGIL_TIMEOUT_REPORT_WAIT: '20000' }),
+      // the server the first test leaves runs 12 s, under a WAIT of 20 s, so a hold
+      // that waited for it could not be mistaken for GRACE
+      run(['leftserver'], { SIGIL_TIMEOUT_REPORT_WAIT: '20000' }),
     ]);
   }, RUNS_TIMEOUT);
 
@@ -144,6 +160,137 @@ describe('a test that timed out says how long it really took', () => {
     expect(chain).toHaveLength(1);
     expect(secondsIn(chain[0]!, /the body returned/)).toBeGreaterThanOrEqual(0.8);
     expect(chain[0]).toContain('past its limit of 300 ms');
+    // and which of the two the time went into: both, by the command that ran
+    expect(chain[0]!.match(/setTimeout\(\(\) => \{\}, 400\)/g)).toHaveLength(2);
+  });
+
+  it('should name an execFileSync that made a synchronous body slow', () => {
+    const named = lines(stalls).filter((line) => line.includes('stalls > sync execFile'));
+    expect(named).toHaveLength(1);
+    expect(named[0]).toContain('the body returned');
+    expect(named[0]).toContain('sync-execfile');
+    expect(secondsIn(named[0]!, /the body returned/)).toBeGreaterThanOrEqual(0.4);
+  });
+
+  it('should name a synchronous spawn in a body that goes on to await', () => {
+    const mixed = lines(stalls).filter((line) => line.includes('sync then await'));
+    const stopped = mixed.find((line) => line.includes('stopped at its limit'));
+    expect(stopped).toBeDefined();
+    expect(stopped).toContain('mixed-sync');
+    expect(secondsIn(stopped!, /mixed-sync` \(pid \d+,/)).toBeGreaterThanOrEqual(0.5);
+    // already named on the stopped line, so the finish line does not repeat it
+    const done = mixed.find((line) => line.includes('the body finished'));
+    expect(done).toBeDefined();
+    expect(done).not.toContain('mixed-sync');
+  });
+
+  it('should name a synchronous spawn a body makes after it was stopped', () => {
+    const later = lines(stalls).filter((line) => line.includes('awaits then sync after the stop'));
+    const stopped = later.find((line) => line.includes('stopped at its limit'));
+    expect(stopped).toBeDefined();
+    expect(stopped).not.toContain('sync-after-stop');
+    const done = later.find((line) => line.includes('the body finished'));
+    expect(done).toBeDefined();
+    expect(done).toContain('sync-after-stop');
+    expect(secondsIn(done!, /sync-after-stop` \(pid \d+,/)).toBeGreaterThanOrEqual(0.2);
+  });
+
+  it('should name the slowest synchronous children and count the rest', () => {
+    const many = lines(stalls).filter((line) => line.includes('stalls > many sync'));
+    expect(many).toHaveLength(1);
+    expect(many[0]).toContain('the body returned');
+    expect(many[0]).toContain('many-slow');
+    expect(many[0]).toContain('and 2 more');
+    expect(many[0]!.match(/many-/g)).toHaveLength(3);
+    const durations = [...many[0]!.matchAll(/pid \d+, (\d+\.\d) s/g)].map((match) =>
+      Number(match[1])
+    );
+    expect(durations).toHaveLength(3);
+    expect(durations[0]).toBeGreaterThanOrEqual(durations[1]!);
+    expect(durations[1]).toBeGreaterThanOrEqual(durations[2]!);
+  });
+
+  it('should charge a child started after a test was stopped to that test', () => {
+    const chain = lines(stalls).filter((line) =>
+      line.includes('starts the next child after it was stopped')
+    );
+    const running = chain.find((line) => line.includes('Child processes running'));
+    expect(running).toContain('chain-first');
+    expect(running).not.toContain('chain-next');
+    const next = chain.find((line) => line.includes('exited') && line.includes('chain-next'));
+    expect(next).toBeDefined();
+    expect(secondsIn(next!, /exited after running/)).toBeGreaterThanOrEqual(0.4);
+  });
+
+  it('should bound the exit lines when a stopped body keeps starting children', () => {
+    const reported = lines(poll).filter((line) => line.includes('polls with a child'));
+    const exits = reported.filter((line) => line.includes('exited after running'));
+    // one line per child would be twelve exits plus the stopped line. The three
+    // that were started first are named, and the rest are one summary
+    expect(exits.length).toBeLessThanOrEqual(3);
+    expect(exits.length).toBeGreaterThan(0);
+    const summary = reported.find((line) => line.includes('more child processes'));
+    expect(summary).toBeDefined();
+    expect(summary).toContain('exited after the stop');
+    const more = /(\d+) more child processes/.exec(summary ?? '');
+    expect(more).not.toBeNull();
+    expect(Number(more?.[1])).toBeGreaterThanOrEqual(1);
+    expect((summary ?? '').match(/pid/g)?.length ?? 0).toBeLessThanOrEqual(3);
+    expect(reported.length).toBeLessThan(12);
+    expect(reported.every((line) => (line.match(/poll-child/g) ?? []).length <= 3)).toBe(true);
+  });
+
+  it('should not charge a child a finished test spawns from a callback it left behind', () => {
+    const reported = lines(stalls).filter((line) =>
+      line.includes('finishes and a callback it left behind spawns')
+    );
+    expect(reported.some((line) => line.includes('the body finished'))).toBe(true);
+    // the following test passes only when that child really did exit, so a
+    // missing line is the rule and not a process that had not started yet
+    const followed = Object.entries(results(stalls)).find(([name]) =>
+      name.includes('waits for the leftover child to exit')
+    );
+    expect(followed?.[1]).toBe('passed: ');
+    expect(lines(stalls).some((line) => line.includes('leftover-child'))).toBe(false);
+  });
+
+  it('should report each concurrent test with only its own children', () => {
+    const alpha = lines(stalls).filter((line) => line.includes('runs alpha'));
+    const beta = lines(stalls).filter((line) => line.includes('runs beta'));
+    expect(alpha.some((line) => line.includes('child-alpha'))).toBe(true);
+    expect(alpha.some((line) => line.includes('child-beta'))).toBe(false);
+    expect(beta.some((line) => line.includes('child-beta'))).toBe(true);
+    expect(beta.some((line) => line.includes('child-alpha'))).toBe(false);
+    const exited = alpha.find((line) => line.includes('exited'));
+    expect(exited).toBeDefined();
+    expect(secondsIn(exited!, /exited after running/)).toBeGreaterThanOrEqual(0.9);
+  });
+
+  it('should hold a file open only for the children of the test that stopped', () => {
+    // the unrelated child runs for 12 s. GRACE is 3 s, and WAIT is 20 s, so a
+    // hold that waits for that child cannot come out under 8 s
+    const reported = lines(hold);
+    expect(reported.some((line) => line.includes('unrelated'))).toBe(false);
+    const never = reported.filter((line) => line.includes('not seen to finish'));
+    expect(never).toHaveLength(1);
+    const held = secondsIn(never[0]!, /after it started,/);
+    expect(held).toBeGreaterThanOrEqual(2.9);
+    expect(held).toBeLessThan(8);
+  });
+
+  it('should not hold a file open for a child left by a stopped test whose body finished', () => {
+    // the server runs 12 s and is charged to a test that is over. The other test
+    // waits on a promise, so the hold is GRACE (3 s) unless that server counts
+    const reported = lines(leftserver);
+    expect(
+      reported.some(
+        (line) => line.includes('times out, finishes') && line.includes('the body finished')
+      )
+    ).toBe(true);
+    const never = reported.filter((line) => line.includes('not seen to finish'));
+    expect(never).toHaveLength(1);
+    expect(never[0]).toContain('stalls on a promise after it');
+    expect(secondsIn(never[0]!, /after it started,/)).toBeLessThan(8);
   });
 
   it('should say how long a body that never finished had run when its file ended', () => {
@@ -162,6 +309,16 @@ describe('a test that timed out says how long it really took', () => {
     expect(hook[0]).toContain('a hook timed out at its limit of 300 ms');
     // the file is held open for it, because its worker would be gone before it finished
     expect(secondsIn(hook[1]!, /exited after running/)).toBeGreaterThanOrEqual(0.9);
+  });
+
+  it('should name a child a passing test started when the suite afterAll waiting for it times out', () => {
+    const hook = lines(stalls).filter((line) => line.includes('afterAll waits for a test'));
+    const timed = hook.find((line) => line.includes('a hook timed out'));
+    expect(timed).toBeDefined();
+    expect(timed).toContain('afterall-child');
+    const exited = hook.find((line) => line.includes('exited after running'));
+    expect(exited).toBeDefined();
+    expect(secondsIn(exited!, /exited after running/)).toBeGreaterThanOrEqual(1.2);
   });
 
   it('should name a hook of a test that timed out', () => {
@@ -193,6 +350,58 @@ describe('a test that timed out says how long it really took', () => {
     const held = secondsIn(never[0]!, /after it started,/);
     expect(held).toBeGreaterThanOrEqual(2.9);
     expect(held).toBeLessThan(7);
+  });
+
+  it('should name only the child the current attempt started when a retry stalls twice', () => {
+    const retried = lines(stalls).filter((line) => line.includes('stalls on both attempts'));
+    const stopped = retried.filter((line) => line.includes('stopped at its limit'));
+    expect(stopped).toHaveLength(2);
+    expect(stopped[0]).toContain('attempt-1');
+    expect(stopped[0]).not.toContain('attempt-2');
+    expect(stopped[1]).toContain('attempt-2');
+    expect(stopped[1]).not.toContain('attempt-1');
+    expect(
+      retried.filter((line) => line.includes('exited') && line.includes('attempt-1'))
+    ).toHaveLength(1);
+    expect(
+      retried.filter((line) => line.includes('exited') && line.includes('attempt-2'))
+    ).toHaveLength(1);
+  });
+
+  it('should name the children a later attempt starts after the earlier attempt ends', () => {
+    const reported = lines(retrychain).filter((line) =>
+      line.includes('retries a chain after the earlier attempt')
+    );
+    const stopped = reported.filter((line) => line.includes('stopped at its limit'));
+    expect(stopped).toHaveLength(2);
+    expect(stopped[0]).toContain('retry-chain-1');
+    expect(stopped[1]).toContain('retry-chain-first');
+    expect(stopped[1]).not.toContain('retry-chain-second');
+    const second = reported.find(
+      (line) => line.includes('exited') && line.includes('retry-chain-second')
+    );
+    const third = reported.find(
+      (line) => line.includes('exited') && line.includes('retry-chain-third')
+    );
+    expect(second).toBeDefined();
+    expect(third).toBeDefined();
+    expect(secondsIn(second!, /exited after running/)).toBeGreaterThanOrEqual(1.4);
+    expect(secondsIn(third!, /exited after running/)).toBeGreaterThanOrEqual(1.4);
+    // the earlier attempt's end is the short line. Landing it on the later
+    // attempt used to finish that record at 0.6 s and leave these children unnamed
+    const finished = reported.filter((line) => line.includes('the body finished'));
+    expect(finished).toHaveLength(2);
+    const durations = finished.map((line) => secondsIn(line, /the body finished/));
+    expect(Math.min(...durations)).toBeLessThan(2);
+    expect(Math.max(...durations)).toBeGreaterThanOrEqual(3.5);
+    expect(reported.some((line) => line.includes('not seen to finish'))).toBe(false);
+  });
+
+  it('should name only the synchronous children of the current attempt when a test is retried', () => {
+    const retried = lines(stalls).filter((line) => line.includes('retries a synchronous spawn'));
+    expect(retried).toHaveLength(2);
+    expect(retried.every((line) => line.includes('the body returned'))).toBe(true);
+    expect(retried.map((line) => line.match(/retry-sync/g)?.length ?? 0)).toEqual([1, 1]);
   });
 
   it('should say a retry once, and leave a test alone that times out on purpose', () => {
