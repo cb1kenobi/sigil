@@ -314,8 +314,9 @@ afterEach(() => {
  * The slowest case of the first kind is 23.2 s, so three times it is 70 s. The bound is one
  * constant for the describe and for what `tab()` waits, so a limit above the spawn would never
  * be the one to fire. It was 60 s, 2.6 times that stall: a stall that ends is a pass, and a hang
- * fails with the spawn's own error (a runner slow throughout read 99.7 s for the 60 s bound, which
- * 152 s contains). SIG-1234 raised it to `BASH_BOUND`, 152 s. Two cases call `tab()` twice and so
+ * fails with the spawn's own error (a runner slow throughout read 99.7 s for the 60 s bound, so
+ * the bound is not exact there either). A hang now takes 152 s a case to fail, where it took
+ * 60 s. SIG-1234 raised it to `BASH_BOUND`, 152 s. Two cases call `tab()` twice and so
  * can wait longer; they read 4.3 s and 2.1 s at the slowest. The two POSIX-only cases that set a
  * limit of their own keep it, and the one hook is left at 10 s: the one time it timed out was
  * after `tab()`'s bound on the runner that was slow throughout.
@@ -336,9 +337,9 @@ afterEach(() => {
  * - two retries: 32 s and the answer -- 55.2 s with that stall, and 40.5 s with the slowest of
  *   the cases that wait on a timer (8.5 s). Over the 40 s those four cases had, which is why
  *   they take the describe's bound and not a number of their own.
- * - eight crashes and then an answer: 128 s and the answer -- 151.2 s with that stall, which is
- *   what 152 s is for. Nine crashes fail the case with every attempt's stderr, at about 144 s,
- *   inside the bound.
+ * - eight crashes and then an answer: 128 s and the answer -- 151.2 s, 0.8 s under the case's
+ *   limit; past it the pass is a vitest timeout. Nine crashes fail the case with every attempt's
+ *   stderr, at about 144 s, inside the bound.
  * - a case that calls `tab()` twice, and both calls ride out eight crashes, is over 152 s. That
  *   is a run the retry does not ride out.
  *

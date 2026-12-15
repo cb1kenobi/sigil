@@ -2536,7 +2536,8 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   slowest stall that ended. SIG-1234 raised that shared constant to `BASH_BOUND` (152 s) so the
   longest crash outage on record fits in it; the stall math still holds, and a hang still fails
   with the spawn's own error. The one runner slow throughout read 99.7 s against the old 60 s,
-  which 152 s contains. Two cases call `tab()` twice, so they can wait longer than the bound; their
+  so the bound is not exact there either. A hang now takes 152 s a case to fail, where it took
+  60 s. Two cases call `tab()` twice, so they can wait longer than the bound; their
   slowest was 4.3 s and 2.1 s. The 15.1 s rows above are mostly kind (3), the shell that did not start. A case's own `timeout` argument wins over it, which is why the four that have one
   on Windows were unchanged -- SIG-1212 took those four's 40 s off, for the reason in the next entry -- and a describe's does not reach a hook (SIG-1167):
   `afterEach` stays at 10 s, having timed out once, after (2). The zsh block does not run on Windows (zsh is not on the
@@ -2591,9 +2592,10 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   inside `BASH_BOUND` and **over the 40 s** those four cases (the source that blocks, the
   slow app, the one that ignores `TERM`, the list of 20,000) had, so they have the describe's bound
   and not a number of their own. Eight crashes and then an answer end at 128 s plus the answer,
-  151.2 s with that stall, which is what the 152 s is for. Nine crashes end the case at about 144 s
-  with every stderr, still inside the bound, so the failure is the helper's message and not a
-  vitest timeout. What they assert about time (`< 30_000`, `< 15_000`) is read on the attempt that
+  151.2 s with that stall, which is what the 152 s is for. In `completion-live` the case's limit
+  is that same 152 s, so 151.2 s is 0.8 s under it; past it the pass is a vitest timeout. Nine
+  crashes end the case at about 144 s with every stderr, still inside the bound, so the failure
+  is the helper's message and not a vitest timeout. What they assert about time (`< 30_000`, `< 15_000`) is read on the attempt that
   answered (`answered`) and not on the call: the 16 s before it is a crash, and says nothing about
   a source that never returns.
 

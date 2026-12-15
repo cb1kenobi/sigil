@@ -131,7 +131,7 @@ describe('a Git Bash that crashed at startup', () => {
     expect(result.stderr).toMatch(ADD_ITEM);
   });
 
-  it('should be started through four crashes, which is the outage one Windows job measured', () => {
+  it('should be started through four crashes, which is the reading of the outage one Windows job logged', () => {
     // run 49436891170 logged three crashes in the failed case. The next case took 15,981 ms,
     // one crash and an answer, so four deaths then a run is the reading of that window.
     // Stopping at three is the failure that job recorded, in both files at once (SIG-1234)
