@@ -29,27 +29,40 @@ import { spawnSync, type SpawnSyncOptions, type SpawnSyncReturns } from 'node:ch
  * is spent, so a caller's bound on its spawn is a bound on the retries too and a case sized to
  * that bound is still inside it. A crashed attempt is itself about 15 s long, so there is no wait
  * of its own between two attempts.
+ *
+ * Five starts, not three (SIG-1234). Run 49436891170 (PR #1134, node 26) had bash down for 61 s:
+ * four starts died, 15.1 s to 15.3 s each, and the fifth ran. Three returns at about 45 s, while
+ * bash is still down, which is the failure that job recorded in `completion-live.test.ts` and
+ * `command-surface.test.ts`. The bound is 90 s so those four crashes and the slowest stalled
+ * answer on record (23.2 s) still fit.
  */
 
 /** The line a Git Bash that did not start writes to stderr. */
 export const ADD_ITEM: RegExp = /fatal error - add_item \(/u;
 
-/** How many times a bash is started for one call: the first, and two more. */
-export const BASH_ATTEMPTS = 3;
+/**
+ * How many times a bash is started for one call: the first, and four more. Four of them dying is
+ * the outage SIG-1234 measured; the fifth is the one that ran.
+ */
+export const BASH_ATTEMPTS = 5;
 
 /**
  * The `timeout` for a call, retries included, where the test has no figure of its own: what
- * `completion-live.test.ts` gives its `tab()` (SIG-1208). Three crashed starts are about 48 s of it.
+ * `completion-live.test.ts` gives its `tab()` (SIG-1208, widened by SIG-1234). Four crashed
+ * starts are about 64 s of it, and the slowest stalled answer on record is 23.2 s, so 60 s ends
+ * inside the outage.
  */
-export const BASH_BOUND = 60_000;
+export const BASH_BOUND = 90_000;
 
 /**
  * The limit of a test case that makes one call under `BASH_BOUND` and some spawns of node besides.
  * It has to be over what a retry costs, or a crash that is started again still fails the case:
  * vitest cannot end a synchronous spawn, it fails the case once the spawn returns, as "Test timed
- * out" with none of the stderr. A crashed start is 15 s and the default limit is 10 s.
+ * out" with none of the stderr. A crashed start is 15 s and the default limit is 10 s. The 30 s
+ * past `BASH_BOUND` is that other work: a `sigil reference` is a second or two, and a stalled
+ * Windows spawn of node is 10 s to 23 s.
  */
-export const BASH_TEST = 90_000;
+export const BASH_TEST = 120_000;
 
 /** One start of the program. */
 export interface BashAttempt {

@@ -1,4 +1,12 @@
-import { ADD_ITEM, BASH_ATTEMPTS, execBashSync, spawnBashSync, type BashOptions } from './bash.js';
+import {
+  ADD_ITEM,
+  BASH_ATTEMPTS,
+  BASH_BOUND,
+  BASH_TEST,
+  execBashSync,
+  spawnBashSync,
+  type BashOptions,
+} from './bash.js';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
@@ -43,6 +51,8 @@ const other = () => {
 const answer = () => process.stdout.write('ran ' + run + ' ' + process.env.STAND_IN_MARK + '\\n');
 const modes = {
   once: () => (run === 1 ? crash() : answer()),
+  // four deaths, then an answer: the outage one Windows job measured (SIG-1234)
+  outage: () => (run < 5 ? crash() : answer()),
   always: crash,
   other,
   stdout: () => { process.stdout.write(process.env.STAND_IN_CRASH); process.exit(1); },
@@ -110,22 +120,34 @@ describe('a Git Bash that crashed at startup', () => {
   it('should be started at most BASH_ATTEMPTS times, and still fail when every one crashed', () => {
     const { result, runs } = start('always');
 
-    // the number is written out: "two more attempts" is a limit somebody should have to change
+    // the number is written out: "four more attempts" is a limit somebody should have to change
     // on purpose
-    expect(BASH_ATTEMPTS).toBe(3);
-    expect(runs).toBe(3);
-    expect(result.attempts).toHaveLength(3);
+    expect(BASH_ATTEMPTS).toBe(5);
+    expect(runs).toBe(5);
+    expect(result.attempts).toHaveLength(5);
     expect(result.status).toBe(5);
     expect(result.stderr).toMatch(ADD_ITEM);
+  });
+
+  it('should be started through four crashes, which is the outage one Windows job measured', () => {
+    // run 49436891170 (PR #1134, node 26): four starts died and the fifth ran. Stopping at
+    // three is the failure that job recorded, in both files at once (SIG-1234)
+    const { result, runs } = start('outage');
+
+    expect(runs).toBe(5);
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe('ran 5 marked\n');
+    expect(result.stderr).toBe('');
+    expect(result.attempts.map((attempt) => attempt.status)).toEqual([5, 5, 5, 5, 0]);
   });
 
   it('should fail with the stderr of every attempt in the message', () => {
     const { message } = failure('always');
 
     expect(message).toContain(
-      'The program was started 3 times and crashed at startup (add_item) in 3 of them'
+      'The program was started 5 times and crashed at startup (add_item) in 5 of them'
     );
-    for (const n of [1, 2, 3]) {
+    for (const n of [1, 2, 3, 4, 5]) {
       expect(message).toContain(`[run ${n}] ${CRASH.trimEnd()}`);
       expect(message).toContain(`--- attempt ${n}, exit 5,`);
     }
@@ -215,6 +237,16 @@ describe('the timeout', () => {
     expect(result.attempts).toHaveLength(2);
     expect(result.status).toBe(0);
   });
+
+  it('should leave the bound room for that outage and the slowest stalled answer', () => {
+    // four crashes at the 16 s the logs round a 15.1 s death up to, then the slowest
+    // answer that still finished (23.2 s, SIG-1208). 60 s ends inside the outage, which
+    // is what the three-start cap did on the job above
+    expect(BASH_BOUND).toBeGreaterThanOrEqual(4 * 16_000 + 23_200);
+    // the case around the one call spawns node as well. A stalled Windows spawn is 10 s
+    // to 23 s, and the 30 s past the bound is that headroom
+    expect(BASH_TEST).toBeGreaterThanOrEqual(BASH_BOUND + 30_000);
+  });
 });
 
 /**
@@ -226,8 +258,9 @@ describe('every spawn of a bash in a test', () => {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
   // a heuristic, and a narrow one: a spawn whose program is `bash`, a variable of that name, or a
   // `shell` (which is what a test that takes either name is handed). `exec()`, `shell: true`, a bash
-  // under another variable name and `.mjs` fixtures are not seen; a sweep found none that run on
-  // Windows
+  // under another variable name and `.mjs` fixtures are not seen. A sweep for SIG-1234 found one
+  // spawn outside this tree, `website/scripts/lib/home-capture.ts`, and it runs on the Ubuntu
+  // check job rather than on Windows. The bun pty drivers are skipped there too
   const START =
     /\b(?:spawnSync|spawn|execFileSync|execFile)\(\s*(?:['"`](?:\/bin\/)?bash['"`]|bash\b|shell\b)/u;
 
