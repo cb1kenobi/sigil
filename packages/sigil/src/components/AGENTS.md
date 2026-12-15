@@ -14667,7 +14667,7 @@ so does this. Tests are under `a line path() asking before a long list` and in
   variable for this was not added, since nobody has asked for one.
 - **The question is `confirm()`'s vocabulary, not readline's `(y or n)`.**
   `Display all {0} possibilities?` is a plural (`__n`), and the hint is
-  `confirmKeys(__`y/n`, false)` -- `(y/N)` -- so the keys accepted are the ones
+  `confirmKeys(__`y/n`, { fallback: false })` -- `(y/N)` -- so the keys accepted are the ones
   the hint names, translated, with English beside them, and no new catalog entry
   is needed for them. The capital says Enter is the default, and **the default is
   no**: Enter is the key pressed by habit, and the answer it gives should be the

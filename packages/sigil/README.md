@@ -2300,8 +2300,7 @@ reworded English sentence shows up as one missing key and one orphan, which is
 exactly the "this string changed" signal. `DEBUG=sigil:i18n` logs every miss at
 run time.
 
-`sigil check` says how many of sigil's own messages each catalog covers, so a catalog
-that wants to translate them whole is told which are left.
+`sigil check` says how many of sigil's own messages each catalog covers.
 
 ### What is not here
 

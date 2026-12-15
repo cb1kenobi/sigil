@@ -449,8 +449,7 @@ function keyOfHalf(half: string): string {
  *
  * @param yesHalf - The half that means yes, as written.
  * @param noHalf - The half that means no, as written.
- * @param options - The one thing the hint depends on besides the pair.
- * @param options.fallback - Whether yes is the default, which is the half capitalized.
+ * @param fallback - Whether yes is the default, which is the half capitalized.
  * @returns The hint and the keys.
  */
 function pairKeys(yesHalf: string, noHalf: string, fallback: boolean): ConfirmKeys {
@@ -548,10 +547,18 @@ function capitalize(half: string): string {
  * thing this shape exists to avoid.
  *
  * @param pair - The entry, which is `__`y/n`` at the call site.
- * @param fallback - Whether yes is the default, which is the half capitalized.
+ * @param options - The one thing the hint depends on besides the pair.
+ * @param options.fallback - Whether yes is the default, which is the half capitalized.
  * @returns The hint and the keys.
  */
 export function confirmKeys(pair: string, options: { fallback: boolean }): ConfirmKeys {
+  // refused rather than read: a boolean in this position is the call as it was before SIG-1222,
+  // which destructures to `undefined` and would draw `(y/N)` over a prompt whose Enter says yes --
+  // from a caller `tsc` never sees, a `.js` file or a copy ejected before the change
+  if (typeof options !== 'object' || options === null) {
+    throw new TypeError('Expected confirmKeys() options to be { fallback: boolean }');
+  }
+
   const { fallback } = options;
   const halves = pair.split('/').map((half) => half.trim());
   const [yesHalf = '', noHalf = ''] = halves;

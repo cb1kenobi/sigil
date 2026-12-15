@@ -487,7 +487,7 @@ and the check, and `src/i18n/keys.ts` is generated.
   `packages/cli/test/i18n-keys.test.ts` fails on any key beginning `Expected `
   but that one, naming it, which is the convention every one of these followed and the one
   that makes the check cheap -- it is a convention rather than a proof, so a
-  developer error written another way is not caught by it. And `the i18n-keys
+  developer error written another way is not caught by it. And `the internal/i18n-keys
   entry` in `test/dist.test.ts` pins the other half: one module, importing
   nothing, costing what its strings cost to within 512 B, so that a second table
   or pulled-in code fails by name where a ceiling would stay green until it had
