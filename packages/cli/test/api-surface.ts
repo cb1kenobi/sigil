@@ -358,10 +358,10 @@ export interface RegistryImports {
  * '@ttylabs/sigil/components/button'` as the example it is, and that is not an
  * import.
  *
+ * @param dir - The registry to read; the generated one unless a test hands it another.
  * @returns The names, by subpath.
  */
-export function registryImports(): RegistryImports {
-  const dir = join(pkg, 'registry');
+export function registryImports(dir: string = join(pkg, 'registry')): RegistryImports {
   const names = new Map<string, Set<string>>();
   const namespaces = new Set<string>();
   const internal: string[] = [];
@@ -406,7 +406,8 @@ export function registryImports(): RegistryImports {
 
       if (statement.type === 'ImportDeclaration' && statement.importKind !== 'type') {
         const text = statement.source.value;
-        // `import '@ttylabs/sigil/x'` for its effect names nothing
+        // `import '@ttylabs/sigil/x'` for its effect has no specifiers and records nothing:
+        // it names no binding, so it decides no name on the subpath
         for (const item of statement.specifiers) {
           if (item.type === 'ImportSpecifier') {
             if (item.importKind !== 'type') {
@@ -417,9 +418,6 @@ export function registryImports(): RegistryImports {
           } else {
             from(text, undefined);
           }
-        }
-        if (statement.specifiers.length === 0) {
-          from(text, undefined);
         }
       } else if (
         (statement.type === 'ExportNamedDeclaration' ||
@@ -542,4 +540,38 @@ export function documentedNames(): Set<string> {
 /** The key a name is looked up by: its subpath and its spelling. */
 export function key(subpath: string, name: string): string {
   return `${subpath}:${name}`;
+}
+
+/**
+ * Whether a name is settled without the pending list or the allowlist: it is
+ * documented, a copied component imports it, or one imports its whole subpath.
+ *
+ * A name is matched across subpaths because the barrels re-export the same
+ * bindings. That is not true of `default`, which `export *` does not carry, so a
+ * default import decides `default` on the subpath it came from and no other.
+ *
+ * @param registry - What the copied components import.
+ * @param documented - Every name the README and `docs/` write as code.
+ * @param subpath - The subpath that exports the name.
+ * @param name - The name.
+ * @returns Whether it is decided.
+ */
+export function isDecided(
+  registry: RegistryImports,
+  documented: ReadonlySet<string>,
+  subpath: string,
+  name: string
+): boolean {
+  if (documented.has(name) || registry.namespaces.has(subpath)) {
+    return true;
+  }
+  if (name === 'default') {
+    return registry.names.get(subpath)?.has('default') === true;
+  }
+  for (const names of registry.names.values()) {
+    if (names.has(name)) {
+      return true;
+    }
+  }
+  return false;
 }

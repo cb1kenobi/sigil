@@ -4,13 +4,17 @@ import {
   declaredValues,
   documentedNames,
   entries,
+  isDecided,
   isInternal,
   key,
   registryImports,
   runtimeNames,
   type Entry,
 } from './api-surface.ts';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 /**
  * The published surface, held to what the README says about it.
@@ -469,8 +473,6 @@ describe('the published surface', () => {
   const runtime = new Map<string, string[]>();
   const documented = documentedNames();
   const registry = registryImports();
-  /** Every name any copied component imports, from whichever subpath. */
-  const copied = new Set([...registry.names.values()].flatMap((names) => [...names]));
 
   beforeAll(async () => {
     for (const entry of published) {
@@ -480,7 +482,7 @@ describe('the published surface', () => {
 
   /** Whether a name is settled without either list. */
   function decided(subpath: string, name: string): boolean {
-    return documented.has(name) || copied.has(name) || registry.namespaces.has(subpath);
+    return isDecided(registry, documented, subpath, name);
   }
 
   it('should have found the subpaths it checks', () => {
@@ -708,5 +710,43 @@ describe('codeIdentifiers()', () => {
   it('should not close a span at a longer run of backticks', () => {
     // a lone backtick span containing a doubled one is one span
     expect(codeIdentifiers('`` a ` b ``').has('b')).toBe(true);
+  });
+});
+
+describe('registryImports()', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sigil-api-surface-'));
+  afterAll(() => {
+    rmSync(dir, { force: true, recursive: true });
+  });
+
+  it('should record nothing for a side-effect import, rather than every name on its subpath', () => {
+    writeFileSync(join(dir, 'effect.ts'), "import '@ttylabs/sigil/style';\n");
+    writeFileSync(join(dir, 'named.ts'), "import { box } from '@ttylabs/sigil/element';\n");
+    const found = registryImports(dir);
+    expect([...found.namespaces]).toEqual([]);
+    expect(found.names.has('./style')).toBe(false);
+    expect([...(found.names.get('./element') ?? [])]).toEqual(['box']);
+  });
+});
+
+describe('isDecided()', () => {
+  const registry = {
+    internal: [],
+    names: new Map([['./ansi', new Set(['default', 'bold'])]]),
+    namespaces: new Set(['./canvas']),
+  };
+  const documented = new Set(['wrap']);
+
+  it('should decide a default import on its own subpath and no other', () => {
+    expect(isDecided(registry, documented, './ansi', 'default')).toBe(true);
+    expect(isDecided(registry, documented, '.', 'default')).toBe(false);
+    expect(isDecided(registry, documented, './terminal', 'default')).toBe(false);
+  });
+
+  it('should decide any other imported name on every subpath, since the barrels re-export it', () => {
+    expect(isDecided(registry, documented, '.', 'bold')).toBe(true);
+    expect(isDecided(registry, documented, './wrap', 'wrap')).toBe(true);
+    expect(isDecided(registry, documented, './canvas', 'anything')).toBe(true);
+    expect(isDecided(registry, documented, '.', 'italic')).toBe(false);
   });
 });
