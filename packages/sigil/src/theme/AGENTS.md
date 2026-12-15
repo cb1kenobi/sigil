@@ -255,9 +255,9 @@ the entry it belongs to.
   **The subpath is `./theme/presets`, and `./themes` is gone with no alias left at it
   (SIG-1226).** `./theme` beside `./themes` was two names for one idea that differed by
   a letter, and `presets` says what the second holds: values to hand to `./theme`'s
-  `themedCascade({ theme })`. It is the one subpath with a slash that is not a
-  directory of its own -- `dist/theme.mjs` and `dist/theme/presets.mjs` sit side by
-  side -- and the source is still `src/theme/themes.ts`, which only the build entry
+  `themedCascade({ theme })`. Its build output sits beside `./theme`'s -- `dist/theme.mjs` and
+  `dist/theme/presets.mjs` -- the way `./components` and `./components/*` do, there is
+  no `src/theme/presets/`, and the source is still `src/theme/themes.ts`, which only the build entry
   names. An alias at `./themes` was refused because it would be the second spelling
   of a name the freeze exists to make single, and the repository was the only
   importer. `should live at ./theme/presets and nowhere else` in

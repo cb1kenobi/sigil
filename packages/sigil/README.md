@@ -3765,7 +3765,9 @@ rather than the export: `select()`, `confirm()` and the rest of the prompts are
 `@ttylabs/sigil/components/group-multiselect`, and `stopwatch()` and `timer()`
 are `@ttylabs/sigil/components/clock`. Each exports what the barrel exports
 from that module and nothing more, so `@ttylabs/sigil/components` is exactly
-the union of the subpaths, plus the theme, which is `@ttylabs/sigil/theme`. A
+the union of the subpaths, with one exception: `isAbort()` is on
+`@ttylabs/sigil/components/keys` and `@ttylabs/sigil/input`, and not on the barrel.
+The theme is `@ttylabs/sigil/theme`, not a part of either. A
 component's page on the website names its subpath, and its example imports
 from it. Importing two subpaths loads the stack they share once.
 

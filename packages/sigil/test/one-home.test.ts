@@ -1,5 +1,4 @@
-import { dist } from './static-graph.js';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -40,31 +39,40 @@ describe('the themes the framework ships', () => {
   it('should live at ./theme/presets and nowhere else', async () => {
     expect(Object.keys(pkg.exports)).toContain('./theme/presets');
     expect(Object.keys(pkg.exports)).not.toContain('./themes');
-    expect(existsSync(join(dist, 'themes.mjs'))).toBe(false);
     expect(await load('./theme/presets')).toHaveProperty('VIOLET');
   });
 });
 
-/** A name, the one subpath that exports it, and the ones that must not. */
-const HOMES: ReadonlyArray<readonly [name: string, home: string, elsewhere: readonly string[]]> = [
-  ['FRAMEWORK_CSS', './theme', ['./components']],
-  ['frameworkSheet', './theme', ['./components']],
-  ['parseTheme', './theme', ['./components']],
-  ['themedCascade', './theme', ['./components']],
-  ['TOKEN_ROLE', './theme', ['./components', './components/prompt']],
-  ['ESCAPE_TIMEOUT', './input', ['./components', './components/prompt']],
-  ['seeded', './canvas', ['./components', './components/decrypt']],
-  // `./components/keys` is also a home for `isAbort`, because the menu and the modal
-  // `sigil add` copies import it from there; the barrel is the one that is not
-  ['isAbort', './input', ['./components']],
-  ['isStreamGone', './output', ['./terminal']],
-];
+/**
+ * A name, and every subpath that may export it.
+ *
+ * `./components/keys` is the second home of `isAbort`, because the menu and the modal
+ * `sigil add` copies import it from there, and a name a copied component imports can
+ * never leave a subpath. Every other name has exactly one.
+ */
+const HOMES: Readonly<Record<string, readonly string[]>> = {
+  FRAMEWORK_CSS: ['./theme'],
+  frameworkSheet: ['./theme'],
+  parseTheme: ['./theme'],
+  themedCascade: ['./theme'],
+  TOKEN_ROLE: ['./theme'],
+  ESCAPE_TIMEOUT: ['./input'],
+  seeded: ['./canvas'],
+  isAbort: ['./input', './components/keys'],
+  isStreamGone: ['./output'],
+};
 
 describe('one home per export', () => {
-  it.each(HOMES)('should export %s from %s alone', async (name, home, elsewhere) => {
-    expect(await load(home), `${home} lacks ${name}`).toHaveProperty(name);
-    for (const subpath of elsewhere) {
-      expect(await load(subpath), `${subpath} exports ${name}`).not.toHaveProperty(name);
+  it.each(Object.entries(HOMES))('should export %s from %j alone', async (name, homes) => {
+    // asked of every published subpath rather than of the ones it used to be on, so
+    // the next re-export of a name is found wherever it lands
+    const found: string[] = [];
+    for (const subpath of subpaths) {
+      if (name in (await load(subpath))) {
+        found.push(subpath);
+      }
     }
+
+    expect(found.sort()).toEqual([...homes].sort());
   });
 });

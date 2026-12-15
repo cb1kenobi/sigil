@@ -177,7 +177,7 @@ describe('a subpath per component, as built', () => {
       )) as Record<string, unknown>;
       for (const [key, value] of Object.entries(sub)) {
         reached.add(key);
-        if (key in NOT_ON_BARREL) {
+        if (NOT_ON_BARREL[key] === name) {
           continue;
         }
         expect(barrel[key], `${key} from components/${name}`).toBe(value);
