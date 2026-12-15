@@ -361,10 +361,11 @@ describe('an unannotated transform in the args of a command() call', () => {
 
 // SIG-1170. `command()`'s parameter types `args` as `A | wide` so TypeScript 5.0 reads the
 // tuple. `any | wide` is `any`, so an explicit `any` for `A` gave the arrow no contextual
-// type and `v` was TS7006 under `strict`. The call is overloaded: `any` takes the wide
-// list, and every other `A` -- including the default `[]`, which is what specifying only
-// the options parameter leaves -- still goes through the union. `any` is the contextual
-// type `Transformer` has had since SIG-1105; this pins that the parameter has one.
+// type and `v` was TS7006 under `strict`. The parameter is a union of two declarations,
+// and the second spells `args` as the wide list, which `any` does not absorb. `any` is
+// the contextual type `Transformer` has had since SIG-1105; this pins that the parameter
+// has one. The `command<{}>` case was already typed -- `[] | wide` does not collapse --
+// and is pinned so it stays so.
 describe('an unannotated transform when A is any or left at its default', () => {
   it('should type the parameter of an explicit any, in either form', () => {
     command<OptionDeclarations, any>({
