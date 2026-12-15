@@ -8626,7 +8626,7 @@ there for a component you write yourself too:
   position rather than the option. `menuInitial()` also takes the menu's entries
   as a third argument, which is how a radio group's current item becomes the
   default.
-- `promptSeek(rows, from, direction, loop)`, from
+- `promptSeek(rows, from, { direction, loop })`, from
   `@ttylabs/sigil/components/prompt`, is where Up or Down moves a list cursor: the
   nearest row whose `offered` is true, wrapping when `loop` is, and `from` itself
   when nothing else is on offer. `promptCountComplaint(count, min, max)`, from the
@@ -10679,7 +10679,7 @@ zlib. The functions load the installer when they are first called.
 
 The download helpers the installer and `sigil package` share are exported with it:
 `timedFetch()` (https only, with a deadline and a redirect policy),
-`parseIntegrity()`, `digestOf()`, `matches()`, `formatIntegrity()`,
+`parseIntegrity()`, `digestOf()`, `matchesIntegrity()`, `formatIntegrity()`,
 `readBody()` and `redactUrl()`, which takes the userinfo, query and fragment out of
 an address so that it can be printed. `removeScratch()` is exported for the same reason: it
 removes a directory a tool made for itself, retries what a busy file system refuses, and never

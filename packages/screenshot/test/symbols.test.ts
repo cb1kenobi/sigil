@@ -81,7 +81,7 @@ async function exported(): Promise<Map<string, Set<string>>> {
   }
   for (const guide of ['plain', 'rounded'] as const) {
     for (const ascii of [false, true]) {
-      add(`treeGlyphs('${guide}', ${String(ascii)})`, components.treeGlyphs(guide, ascii));
+      add(`treeGlyphs('${guide}', ${String(ascii)})`, components.treeGlyphs(guide, { ascii }));
     }
   }
   const registry: Record<string, unknown> = await import(

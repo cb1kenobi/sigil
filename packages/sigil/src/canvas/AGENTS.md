@@ -531,7 +531,7 @@ style sweep had to grow.
   is exactly the thing a layer may. Screen-sized or a sub-rect is the same object
   with a different buffer and a different origin; there is no second shape for "a
   small layer".
-- **Nothing below the composite changed.** `diff()` sees `front` against `back`
+- **Nothing below the composite changed.** `diffCells()` sees `front` against `back`
   and has no idea how `back` got its contents, so this is a pass at the end of
   `paint()` and the wire is whatever the diff makes of the result. That is the
   whole of why it was a small change: `CellBuffer` and `Painter` were already

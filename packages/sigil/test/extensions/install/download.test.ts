@@ -4,7 +4,7 @@ import {
   hasCredentials,
   isAddress,
   redactGitUrl,
-  matches,
+  matchesIntegrity,
   parseIntegrity,
   readBody,
   redactUrl,
@@ -430,12 +430,12 @@ describe('parseIntegrity()', () => {
   });
 });
 
-describe('matches() and digestOf()', () => {
+describe('matchesIntegrity() and digestOf()', () => {
   it('should say whether bytes hash to a digest', () => {
     const integrity = parseIntegrity(sri(Buffer.from('a')))!;
 
-    expect(matches(Buffer.from('a'), integrity)).toBe(true);
-    expect(matches(Buffer.from('b'), integrity)).toBe(false);
+    expect(matchesIntegrity(Buffer.from('a'), integrity)).toBe(true);
+    expect(matchesIntegrity(Buffer.from('b'), integrity)).toBe(false);
     expect(digestOf(Buffer.from('a'), 'sha256')).toBe(
       createHash('sha256').update('a').digest('hex')
     );

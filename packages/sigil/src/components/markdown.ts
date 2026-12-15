@@ -1144,8 +1144,7 @@ function tableLayout(block: Extract<MarkdownBlock, { type: 'table' }>, ctx: Cont
   const natural = tableWidths(
     [],
     lines.map((row) => row.map((cell) => ({ text: '', width: Math.max(1, lineWidth(cell)) }))),
-    columns,
-    false
+    { columns, head: false }
   );
   const widths = fit(natural, ctx.room - TABLE_GAP * Math.max(0, natural.length - 1));
   return { columns, lines, widths };

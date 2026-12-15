@@ -43,31 +43,31 @@ describe('promptSeek()', () => {
   ] as const;
 
   it('should step over what is not on offer, a separator and a disabled choice alike', () => {
-    expect(promptSeek(items, 1, 1, false)).toBe(3);
-    expect(promptSeek(items, 3, 1, false)).toBe(5);
-    expect(promptSeek(items, 5, -1, false)).toBe(3);
+    expect(promptSeek(items, 1, { direction: 1, loop: false })).toBe(3);
+    expect(promptSeek(items, 3, { direction: 1, loop: false })).toBe(5);
+    expect(promptSeek(items, 5, { direction: -1, loop: false })).toBe(3);
   });
 
   it('should land on a group heading that is on offer, which is a row of its own', () => {
     // `groupMultiselect()` read `offered` on every row, headings included, and
     // the walk it now borrows does the same
-    expect(promptSeek(items, 1, 1, true)).toBe(3);
+    expect(promptSeek(items, 1, { direction: 1, loop: true })).toBe(3);
   });
 
   it('should wrap only when the ends are joined', () => {
-    expect(promptSeek(items, 5, 1, true)).toBe(1);
-    expect(promptSeek(items, 1, -1, true)).toBe(5);
-    expect(promptSeek(items, 5, 1, false)).toBe(5);
-    expect(promptSeek(items, 1, -1, false)).toBe(1);
+    expect(promptSeek(items, 5, { direction: 1, loop: true })).toBe(1);
+    expect(promptSeek(items, 1, { direction: -1, loop: true })).toBe(5);
+    expect(promptSeek(items, 5, { direction: 1, loop: false })).toBe(5);
+    expect(promptSeek(items, 1, { direction: -1, loop: false })).toBe(1);
   });
 
   it('should end where it began on a list with nothing else on offer, after one lap', () => {
     const lone = [{ kind: 'separator' }, { kind: 'choice', offered: true }] as const;
     const none = [{ kind: 'separator' }, { kind: 'choice', offered: false }] as const;
 
-    expect(promptSeek(lone, 1, 1, true)).toBe(1);
-    expect(promptSeek(none, 0, 1, true)).toBe(0);
-    expect(promptSeek(none, 1, -1, true)).toBe(1);
+    expect(promptSeek(lone, 1, { direction: 1, loop: true })).toBe(1);
+    expect(promptSeek(none, 0, { direction: 1, loop: true })).toBe(0);
+    expect(promptSeek(none, 1, { direction: -1, loop: true })).toBe(1);
   });
 });
 

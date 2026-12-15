@@ -37,7 +37,7 @@
  */
 
 import { CellBuffer, Painter } from './buffer.js';
-import { diff, type DiffResult } from './diff.js';
+import { diffCells, type DiffResult } from './diff.js';
 import { compositeAll, type Layer } from './layer.js';
 import { type Style, StyleTable } from './style.js';
 
@@ -60,7 +60,7 @@ export {
   type CursorPlacement,
   Painter,
 } from './buffer.js';
-export { diff, type DiffOptions, type DiffResult } from './diff.js';
+export { diffCells, type DiffOptions, type DiffResult } from './diff.js';
 export { composite, compositeAll, type Layer } from './layer.js';
 export {
   blueNoiseMask,
@@ -452,7 +452,7 @@ export function createCanvas(opts: CanvasOptions): Canvas {
     },
 
     present(presentOpts = {}): DiffResult {
-      const result = diff(front, back, {
+      const result = diffCells(front, back, {
         full: presentOpts.full || invalidated,
         styles,
       });

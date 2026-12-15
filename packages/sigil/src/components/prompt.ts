@@ -668,7 +668,9 @@ function firstOffered<T>(items: readonly Item<T>[], from: number): number {
  * @returns Its index.
  */
 function edge<T>(items: readonly Item<T>[], direction: 1 | -1): number {
-  return direction === 1 ? firstOffered(items, 0) : seek(items, items.length, -1, false);
+  return direction === 1
+    ? firstOffered(items, 0)
+    : seek(items, items.length, { direction: -1, loop: false });
 }
 
 /** What a choice reads as once the question is answered. */
@@ -3043,9 +3045,9 @@ export function select<T = string>(opts: SelectOptions<T>): Promise<T> {
         // wrapping by default, because a list you cannot get to the end of by
         // going up is a list you have to know the length of
         if (k.name === 'up') {
-          active = seek(items, active, -1, loop);
+          active = seek(items, active, { direction: -1, loop });
         } else if (k.name === 'down') {
-          active = seek(items, active, 1, loop);
+          active = seek(items, active, { direction: 1, loop });
         } else if (k.name === 'home') {
           active = edge(items, 1);
         } else if (k.name === 'end') {
@@ -3215,8 +3217,8 @@ export function multiselect<T = string>(opts: MultiselectOptions<T>): Promise<T[
     // nobody has to be told. Ctrl-A is the older spelling of select-all and is
     // kept, unlisted, because one key per line is what the footer has room for
     const keys = promptKeys<{ value: T[] } | void>();
-    keys.on('up', () => void (active = seek(items, active, -1, loop)));
-    keys.on('down', () => void (active = seek(items, active, 1, loop)));
+    keys.on('up', () => void (active = seek(items, active, { direction: -1, loop })));
+    keys.on('down', () => void (active = seek(items, active, { direction: 1, loop })));
     keys.on(
       'space',
       () => {

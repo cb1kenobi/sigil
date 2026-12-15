@@ -108,15 +108,14 @@ export function promptChoice<T>(choice: Choice<T> | string): Choice<T> {
  *
  * @param items - The list.
  * @param from - Where the cursor is.
- * @param direction - `1` for down, `-1` for up.
- * @param loop - Whether the ends are joined.
+ * @param opts - `direction` is `1` for down and `-1` for up, and `loop` is whether the
+ *   ends are joined.
  * @returns Where the cursor goes. `from` if nothing else is on offer that way.
  */
 export function promptSeek(
   items: readonly { readonly kind: string; readonly offered?: boolean }[],
   from: number,
-  direction: 1 | -1,
-  loop: boolean
+  { direction, loop }: { direction: 1 | -1; loop: boolean }
 ): number {
   for (let step = 1; step <= items.length; step++) {
     let at = from + direction * step;

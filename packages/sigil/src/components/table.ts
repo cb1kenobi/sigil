@@ -281,15 +281,13 @@ export function cellOrder(
  *
  * @param headers - The headings.
  * @param cells - The rows.
- * @param columns - The declarations.
- * @param head - Whether the heading row is shown.
+ * @param opts - `columns` is the declarations, and `head` is whether the heading row is shown.
  * @returns One width per column.
  */
 export function tableWidths(
   headers: string[],
   cells: TableCell[][],
-  columns: Column[],
-  head: boolean
+  { columns, head }: { columns: Column[]; head: boolean }
 ): number[] {
   return columns.map((column, i) => {
     const widest = maxOf(
@@ -397,7 +395,7 @@ export function tableView(
   const indent = Math.max(0, Math.floor(opts.indent ?? 0));
   const { cells, columns, headers } = tableCells(rows, opts);
   const head = opts.head ?? columns.some((column) => column.header !== undefined);
-  const widths = tableWidths(headers, cells, columns, head);
+  const widths = tableWidths(headers, cells, { columns, head });
 
   const body = rows.length
     ? cells.map((row) => tableRowView(row, widths, columns, gap, 'sigil-table-cell'))

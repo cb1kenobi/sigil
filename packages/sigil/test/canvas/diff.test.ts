@@ -3,7 +3,7 @@ import {
   CellBuffer,
   createCanvas,
   createSelection,
-  diff,
+  diffCells,
   paintSelection,
   Painter,
   palette,
@@ -23,7 +23,7 @@ describe('diff', () => {
     a.write(0, 0, 'hello', 0);
     b.write(0, 0, 'hello', 0);
 
-    expect(diff(a, b, { styles }).output).toBe('');
+    expect(diffCells(a, b, { styles }).output).toBe('');
   });
 
   it('should write everything on a full repaint', () => {
@@ -87,7 +87,7 @@ describe('diff', () => {
 
     const terminal = new FakeTerminal(10, 3);
     terminal.prime(a);
-    const result = diff(a, b, { styles });
+    const result = diffCells(a, b, { styles });
     terminal.apply(result.output, () => 0);
 
     expect({ column: terminal.column, row: terminal.row }).toEqual({
@@ -202,7 +202,7 @@ describe('diff', () => {
 
       const terminal = new FakeTerminal(6, 1);
       terminal.prime(a);
-      const result = diff(a, b, { styles });
+      const result = diffCells(a, b, { styles });
       const byParams = new Map([
         ['1', bold],
         ['0', 0],
@@ -222,7 +222,7 @@ describe('diff', () => {
 
       // the next thing written is the app's own output, and it did not ask to
       // be coloured
-      expect(diff(a, b, { styles }).output.endsWith(`${ESC}[0m`)).toBe(true);
+      expect(diffCells(a, b, { styles }).output.endsWith(`${ESC}[0m`)).toBe(true);
     });
 
     it('should repaint a cell whose only change is its style', () => {
@@ -233,7 +233,7 @@ describe('diff', () => {
       a.write(0, 0, 'ab', 0);
       b.write(0, 0, 'ab', red);
 
-      expect(diff(a, b, { styles }).output).not.toBe('');
+      expect(diffCells(a, b, { styles }).output).not.toBe('');
     });
 
     it('should emit colours the way the styler does', () => {
@@ -246,7 +246,7 @@ describe('diff', () => {
       // the semicolon form, which is what every terminal that does 256 or
       // 24-bit colour accepts. The colon form is what the specification says
       // and a strict subset of terminals implement
-      const output = diff(a, b, { styles }).output;
+      const output = diffCells(a, b, { styles }).output;
       expect(output).toContain('38;2;255;128;0');
       expect(output).toContain('48;5;200');
     });
@@ -259,7 +259,7 @@ describe('diff', () => {
       b.write(2, 0, 'y', styles.intern(style({ fg: palette(9) })));
 
       // understood by terminals that do not do 256 colour at all
-      const output = diff(a, b, { styles }).output;
+      const output = diffCells(a, b, { styles }).output;
       expect(output).toContain('31');
       expect(output).toContain('91');
     });
@@ -277,7 +277,7 @@ describe('diff', () => {
       b.write(2, 0, 'zw', dimOnly);
 
       // 22 closes bold and dim together, so dim has to be opened again after
-      expect(diff(a, b, { styles }).output).toContain('22;2');
+      expect(diffCells(a, b, { styles }).output).toContain('22;2');
     });
 
     it('should start each frame from the default style', () => {
@@ -291,7 +291,7 @@ describe('diff', () => {
 
       // the previous frame ended with a reset, so there is no bold to close.
       // Diffing against the old cell's style instead would emit a stray 22
-      const output = diff(a, b, { styles }).output;
+      const output = diffCells(a, b, { styles }).output;
       expect(output).not.toContain('22');
       expect(output).toContain('3');
     });

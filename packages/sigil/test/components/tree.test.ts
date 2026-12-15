@@ -106,6 +106,13 @@ describe('tree()', () => {
     expect(() => treeGlyphs('heavy' as 'plain')).toThrow('Unknown tree guide heavy');
   });
 
+  it('should keep to ASCII when treeGlyphs() is given { ascii: true }, whatever the guide', () => {
+    expect(treeGlyphs('rounded', { ascii: true })).toBe(treeGlyphs('plain', { ascii: true }));
+    expect(treeGlyphs('rounded', { ascii: true }).branch).toBe('|-- ');
+    expect(treeGlyphs('rounded').last).toBe('╰── ');
+    expect(treeGlyphs('rounded', {}).last).toBe('╰── ');
+  });
+
   it('should carry the guide down beside an item that wraps', () => {
     const items = [{ items: ['a name that is far too long for one line'], text: 'first' }, 'last'];
 
