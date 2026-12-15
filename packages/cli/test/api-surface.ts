@@ -195,7 +195,24 @@ export function declaredExports(file: string): Map<string, Kind> {
     throw new Error(`${file} is read while it is being read: its exports lead back to itself`);
   }
   reading.add(file);
+  // in a `finally`, because the reader throws on purpose, and a file left marked
+  // would make the next read that reaches it report a cycle that is not there
+  try {
+    const found = readDeclarations(file);
+    cache.set(file, found);
+    return found;
+  } finally {
+    reading.delete(file);
+  }
+}
 
+/**
+ * What one declaration file exports, read once `declaredExports()` has marked it.
+ *
+ * @param file - The `.d.mts` file.
+ * @returns Each exported name, and whether it is a value or a type.
+ */
+function readDeclarations(file: string): Map<string, Kind> {
   const { errors, program } = parseSync(file, readFileSync(file, 'utf-8'), { lang: 'dts' });
   if (errors.length > 0) {
     throw new Error(`${file} does not parse: ${errors[0]!.message}`);
@@ -314,9 +331,6 @@ export function declaredExports(file: string): Map<string, Kind> {
       }
     }
   }
-
-  reading.delete(file);
-  cache.set(file, found);
   return found;
 }
 

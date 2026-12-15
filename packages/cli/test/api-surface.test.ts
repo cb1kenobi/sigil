@@ -662,3 +662,17 @@ describe('isDecided()', () => {
     expect(isDecided(registry, documented, '.', 'italic')).toBe(false);
   });
 });
+
+describe('declaredExports()', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sigil-api-declarations-'));
+  afterAll(() => {
+    rmSync(dir, { force: true, recursive: true });
+  });
+
+  it('should report a file that fails to read the same way twice, rather than as a cycle', () => {
+    const file = join(dir, 'broken.d.mts');
+    writeFileSync(file, 'export declare const = ;\n');
+    expect(() => declaredExports(file)).toThrow(/does not parse/);
+    expect(() => declaredExports(file)).toThrow(/does not parse/);
+  });
+});
