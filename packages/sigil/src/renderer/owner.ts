@@ -682,9 +682,22 @@ export function disposeOwner(owner: Owner, thrown: boolean): unknown[] {
  */
 export interface Context<T> {
   readonly defaultValue: T;
+  /**
+   * What makes this a context and not any object with a `defaultValue`.
+   * `createContext()` is the only thing that returns one, and it is a
+   * type-level brand: nothing is stored under it at run time.
+   */
+  readonly [contextBrand]: true;
   /** @internal */
   readonly id: symbol;
 }
+
+/**
+ * The key of `Context`'s brand. Declared and never defined: a `unique symbol`
+ * is a type, so it needs no value, and it is written out in the published
+ * declarations, which `id` is not.
+ */
+declare const contextBrand: unique symbol;
 
 /**
  * Builds a context.
@@ -694,7 +707,8 @@ export interface Context<T> {
  * @returns The context.
  */
 export function createContext<T>(defaultValue: T, name = 'context'): Context<T> {
-  return { defaultValue, id: Symbol(name) };
+  // the brand is a type and has no value to put here
+  return { defaultValue, id: Symbol(name) } as Context<T>;
 }
 
 /**

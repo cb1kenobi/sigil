@@ -8,11 +8,11 @@
 
 import debug from '../debug/index.js';
 import { __ } from '../i18n/index.js';
-import { runStream } from '../output.js';
 import { cache } from '../paths.js';
 import { getQuiet } from '../style/output.js';
 import type { Schema } from '../types.js';
 import { errorMessage } from '../util/error-message.js';
+import { runStream } from '../util/run-slot.js';
 import { isChecker, isNewer, type UpdateChecker } from './checker.js';
 import { bakedConfig } from './host.js';
 import { check, type UpdateCheckOptions, type UpdateNotice } from './index.js';

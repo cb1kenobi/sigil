@@ -1,5 +1,5 @@
 import debug from '../debug/index.js';
-import { mountContext } from '../i18n/index.js';
+import { mountContext } from '../i18n/engine.js';
 import { importModule } from '../parser/command/import-module.js';
 import type { Command, ExtensionDeclaration, MountedExtension, ParseState } from '../types.js';
 import { errorMessage } from '../util/error-message.js';

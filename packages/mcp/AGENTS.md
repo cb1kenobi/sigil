@@ -27,7 +27,7 @@ full.
   the shape. One rule across five, including `pty` and `config-*`: two runtimes
   double what an app loads, the packages' types name the runtime's so two copies can
   be two incompatible `Schema`s, and the config stores' errors go through the
-  runtime's `__`, whose catalog is a module-level `let` in `i18n/index.ts` rather
+  runtime's `__`, whose catalog is a module-level `let` in `i18n/engine.ts` rather
   than a slot -- measured with two copies, a catalog loaded into the app's copy
   translated the app's messages and left the store's in English.
   **What the ticket said broke, and what does.** The report was that with two copies

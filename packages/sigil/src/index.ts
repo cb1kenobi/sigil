@@ -1,10 +1,10 @@
 import debug from './debug/index.js';
-import { effectCrashLine, errorHandler, errorMessage } from './error-handler.js';
+import { errorHandler, errorMessage } from './error-handler.js';
 import { fireBeforeError, stateFromError } from './error-hooks.js';
 import { assertSerialized, formatFor } from './format.js';
 import { loadCatalog } from './i18n/index.js';
 import { inCall } from './nested-call.js';
-import { guardOutput, runCrashes, setRunExitCode, writeOut } from './output.js';
+import { guardOutput, writeOut } from './output.js';
 import { useModuleImporter, withModuleImports } from './parser/command/import-module.js';
 import { resolveSettings, salvagedErrorHandler, salvagedSetting } from './parser/settings.js';
 import { fireAfterRun } from './run-hooks.js';
@@ -17,8 +17,10 @@ import {
   type Schema,
   type Settings,
 } from './types.js';
+import { effectCrashLine } from './util/crash-line.js';
 import { diagnostic } from './util/diagnostic.js';
 import { escapeControls } from './util/escape-controls.js';
+import { runCrashes, setRunExitCode } from './util/run-slot.js';
 import { trimTrailingNewlines } from './util/trim-trailing-newlines.js';
 
 export * from './types.js';
