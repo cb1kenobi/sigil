@@ -1130,9 +1130,15 @@ async function download(runtime: Runtime, version: string, target?: Target): Pro
 
       // two `ENOENT`s are a removal twice only if what is at the entry path is what a removal
       // leaves: nothing, or a directory a third build made. A link there is not (SIG-1184). A file
-      // or a link to a file makes `mkdir` answer `EEXIST`, and a link to itself answers `ELOOP`,
-      // before a second `ENOENT` can be asked about, and those are the same situation (SIG-1191)
-      if (code === 'EEXIST' || code === 'ELOOP' || (again && code === 'ENOENT')) {
+      // or a link to a file makes `mkdir` answer `EEXIST`, a link to itself answers `ELOOP`, and a
+      // link whose target runs through a file answers `ENOTDIR`, before a second `ENOENT` can be
+      // asked about, and those are the same situation (SIG-1191)
+      if (
+        code === 'EEXIST' ||
+        code === 'ELOOP' ||
+        code === 'ENOTDIR' ||
+        (again && code === 'ENOENT')
+      ) {
         const left = leftBy(into);
 
         if (left) {
@@ -1166,10 +1172,11 @@ async function download(runtime: Runtime, version: string, target?: Target): Pro
  *
  * Asked when `mkdir` failed in a way that is not another build's removal: a second `ENOENT`
  * (a dangling link makes `mkdir` answer that every time, SIG-1184), an `EEXIST` (a file, or a
- * link `mkdir` followed to a file) or an `ELOOP` (a link to itself, SIG-1191). `lstat`, so a
- * link is seen and not followed. A removal leaves nothing, or a directory a third build made
- * since, so those are the answers it is not. The read is itself racy against a third build, and
- * that is accepted: the answer is a message, and nothing unverified is used either way.
+ * link `mkdir` followed to a file), an `ELOOP` (a link to itself) or an `ENOTDIR` (a link `mkdir`
+ * followed through a file, SIG-1191). `lstat`, so a link is seen and not followed. A removal leaves
+ * nothing, or a directory a third build made since, so those are the answers it is not. The read is
+ * itself racy against a third build, and that is accepted: the answer is a message, and nothing
+ * unverified is used either way.
  *
  * @param path - The entry's directory.
  * @returns A description of what is there, escaped, or `undefined`.
