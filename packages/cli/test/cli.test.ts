@@ -2102,11 +2102,14 @@ describe('@ttylabs/cli', () => {
     it('should name the checks that keep the build-hash guard from going quiet', () => {
       // a count of the block ("eight assertions", "nine tests", "the other six")
       // is what went stale each time it grew (SIG-1146, SIG-1176). The paragraph
-      // names the checks. Each backticked name has to be an `it` title at the
-      // start of a line, so a comment that quotes one does not count and a
-      // modifier (`it.skipIf(...)`) still does. Renaming one fails here rather
-      // than leaving the paragraph pointing at a test that no longer exists
-      // (SIG-1177)
+      // names the checks. Each backticked name has to be an `it` title: the
+      // line an `it` starts, in that call, or on a following line of it. A
+      // comment that quotes one does not count. The modifier's arguments are
+      // not parsed, so nested parentheses (`it.skipIf(process.platform ===
+      // String('win32'))`, `it.each(...)`) still count, and the title may be
+      // in single quotes, double quotes or backticks. Renaming one fails here
+      // rather than leaving the paragraph pointing at a test that no longer
+      // exists (SIG-1177)
       const agents = readFileSync(resolve(root, '../../AGENTS.md'), 'utf-8');
       const start = agents.indexOf('`the build hash` in `packages/cli/test/cli.test.ts`');
       const end = agents.indexOf('**The local cache evicts');
@@ -2120,9 +2123,15 @@ describe('@ttylabs/cli', () => {
       expect(named.length, 'the build-hash paragraph names no checks').toBeGreaterThan(0);
 
       const suite = readFileSync(fileURLToPath(import.meta.url), 'utf-8');
+      // the `(` that introduces the title is on the `it` line; the title itself
+      // may be on that line or, after whitespace, on a later one. Not parsing
+      // the arguments is what lets `it.each(published.map(({ dir, name }) =>
+      // ...))(` and `String('win32')` through. A `//` on that line ends it, so
+      // a comment there cannot supply the title
+      const quote = '[\'"`]';
       for (const name of named) {
         const titled = new RegExp(
-          String.raw`^\s*it(?:\.\w+(?:\([^)]*\))?)*\(\s*['"]` + escapeRegExp(name) + `['"]`,
+          String.raw`^\s*it\b(?:(?!//)[^\n])*\(\s*` + quote + escapeRegExp(name) + quote,
           'm'
         ).test(suite);
         expect(titled, `the build-hash paragraph names "${name}", which is not a title here`).toBe(
@@ -2132,12 +2141,14 @@ describe('@ttylabs/cli', () => {
 
       // "two ways" in this paragraph is a count with none of these nouns. "the
       // other six" puts the count before any noun, so the first pattern misses
-      // it and the second is that phrase for any count, not only six
+      // it and the second is that phrase for any count, not only six. A count
+      // may start a sentence (`Nine tests`); number words past twelve, and a
+      // count with no noun, are left
       const count = String.raw`\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve`;
       expect(section).not.toMatch(
-        new RegExp(String.raw`\b(?:${count}) (?:other )?(?:assertions|tests|checks|cases)\b`)
+        new RegExp(String.raw`\b(?:${count}) (?:other )?(?:assertions|tests|checks|cases)\b`, 'i')
       );
-      expect(section).not.toMatch(new RegExp(String.raw`\bthe other (?:${count})\b`));
+      expect(section).not.toMatch(new RegExp(String.raw`\bthe other (?:${count})\b`, 'i'));
       expect(section).not.toMatch(/\bboth published packages\b/);
     });
   });

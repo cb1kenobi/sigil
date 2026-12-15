@@ -3734,16 +3734,23 @@ describe('the process tree a test reads from the table', () => {
       // SIG-1126's 40 s, SIG-1127's 20 s and the return to 40 s, then SIG-1213:
       // each left a present-tense figure in an earlier entry. The entries from
       // SIG-1123's limit through the end of SIG-1127 hold history only, so they
-      // may not state the live seconds of LISTING_DEADLINE, TEST_TIMEOUT or
-      // BUDGET on a word boundary, in any sentence. Writing the current number
-      // back is how it went stale (SIG-1177). The notes wrap mid-phrase, so the
-      // check is on the words.
+      // may not state the live figure of LISTING_DEADLINE, TEST_TIMEOUT or
+      // BUDGET, in any sentence. The spellings checked are `N s` and `N ms`
+      // (`50 s`, `50000 ms`): these notes already quote milliseconds
+      // (`given 20000 ms`). `50 seconds`, `50s` and `fifty seconds` are not how
+      // they write a duration. A digit or a dot before the figure is a longer
+      // number or a fraction (`150 s`, `0.50 s`), which a word boundary reads
+      // as the figure. Writing the current number back is how it went stale
+      // (SIG-1177). The notes wrap mid-phrase, so the check is on the words.
       //
       // What it costs: a future deadline that returns to a figure already in the
       // history (it went 40, 20, 40 once) fails on true text, and the answer then
       // is to drop that constant from the check, not to reword history. A figure
-      // dated `in SIG-` is history and is left alone (`50 s in SIG-1213` does not
-      // go stale). The shape checks below only refuse the old sentence shapes.
+      // dated `N s in SIG-` is history and is left alone (`50 s in SIG-1213`
+      // does not go stale). `SIG-1213's 50 s` is the present tense and is
+      // refused; the failure names the dated spelling. The milliseconds have no
+      // such exemption. The shape checks below only refuse the old sentence
+      // shapes.
       const notes = readFileSync(
         join(import.meta.dirname, '../../../src/extensions/install/AGENTS.md'),
         'utf-8'
@@ -3763,22 +3770,32 @@ describe('the process tree a test reads from the table', () => {
       expect(afterListing, 'the entry after SIG-1127').toBeGreaterThan(coldRead);
 
       const rewritten = flat.slice(deadlineAt, afterListing);
+      // `\b` sits between `.` and a digit, so `0.50 s` was read as `50 s`.
+      const boundary = String.raw`(?<![\d.])`;
 
       for (const [name, ms] of [
         ['LISTING_DEADLINE', LISTING_DEADLINE],
         ['TEST_TIMEOUT', TEST_TIMEOUT],
         ['BUDGET', BUDGET],
       ] as const) {
-        const figure = `${ms / 1000} s`;
-        const seconds = escapeRegExp(figure);
+        const seconds = `${ms / 1000} s`;
+        const millis = `${ms} ms`;
         // `50 s in SIG-1213` names when the figure was set. An undated `50 s` is
-        // the present tense that went stale
-        const undated = rewritten.replaceAll(new RegExp(String.raw`\b${seconds} in SIG-`, 'g'), '');
+        // the present tense that went stale. The same number of milliseconds is
+        // refused with no dated form: the way to record history is `N s in SIG-`.
+        const undated = rewritten.replaceAll(
+          new RegExp(boundary + escapeRegExp(seconds) + String.raw` in SIG-`, 'g'),
+          ''
+        );
 
         expect(
           undated,
-          `the entries through SIG-1127 state ${name}'s live figure, ${figure}`
-        ).not.toMatch(new RegExp(String.raw`\b${seconds}\b`));
+          `the entries through SIG-1127 state ${name}'s live figure, ${seconds} (write "${seconds} in SIG-nnnn" if it is history)`
+        ).not.toMatch(new RegExp(boundary + escapeRegExp(seconds) + String.raw`\b`));
+        expect(
+          undated,
+          `the entries through SIG-1127 state ${name}'s live figure, ${millis}`
+        ).not.toMatch(new RegExp(boundary + escapeRegExp(millis) + String.raw`\b`));
       }
 
       const budget = flat.slice(budgetAt, afterBudget);
