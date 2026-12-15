@@ -1122,7 +1122,7 @@ export function binName(found: Inspection, named: string | undefined): string {
   return name ? (name.split('/').pop() ?? name) : 'cli';
 }
 
-/** What `clean()` and `assertCleanable()` need to know about a build. */
+/** What `clean()`, `assertCleanable()` and `assertNoBundledModule()` need to know about a build. */
 export interface OutputGuard {
   /** Whether cleaning was asked for at all, which `--no-clean` turns off. */
   readonly clean: boolean;
@@ -1175,6 +1175,11 @@ export interface OutputGuard {
  * and a stale chunk the bundle reads is a module inside `out`, which is now
  * refused rather than removed.
  *
+ * That refusal is `assertNoBundledModule()`, split out so `sigil package` can
+ * ask it before the runtime look (SIG-1193). This function still asks it
+ * before the removal, which is the call `sigil build` makes, so that command
+ * is unchanged.
+ *
  * An `out` that is itself a symlink is unlinked rather than emptied, which is
  * what `rmSync()` does with one, so nothing behind it is lost and nothing is
  * asked about it.
@@ -1194,25 +1199,66 @@ export function clean(out: string, guard: OutputGuard, modules: readonly string[
     return;
   }
 
-  if (!lstatSync(target).isSymbolicLink()) {
-    const removed = landsAt(target);
-    const module = modules.find((m) => m === removed || isInside(removed, m));
-    if (module !== undefined) {
-      // escaped where the sentence is built, because it reaches the reader
-      // through `bundleApp()`'s refusal as it stands, and both paths are names
-      // the app and the command line chose (SIG-447)
-      const named = escapeControls(displayPath(relative(landsAt(guard.root), module) || module));
-      const shown = escapeControls(displayPath(target));
-      throw new CLIError(
-        (module === removed
-          ? `Refusing to remove ${shown}, which is ${named}, a module the app is built from. `
-          : `Refusing to empty ${shown}, which holds ${named}, a module the app is built from. `) +
-          `Name a directory that holds none of the app's source.`
-      );
-    }
-  }
+  // the removal stays guarded by the same question. `sigil package` also asks
+  // it before the runtime look, which may fetch (SIG-1193)
+  assertNoBundledModule(target, guard, modules);
 
   rmSync(target, { force: true, recursive: true });
+}
+
+/**
+ * Refuses an output directory that holds a module from the bundle's graph,
+ * without emptying it (SIG-1193).
+ *
+ * Split out of `clean()` the way `assertCleanable()` was. The graph does not
+ * exist until the bundle has run, so this cannot join the pre-flight, and
+ * leaving it until the removal meant `sigil package`'s runtime look -- which
+ * fetches -- ran first. A runtime lost during the bundle and an `--out`
+ * holding such a module then downloaded, or failed the download, instead of
+ * giving this refusal. `sigil package` asks it before that look. `clean()`
+ * still asks it before the removal, which is what `sigil build` calls.
+ *
+ * Nothing is asked when cleaning is off, when the directory is not there, or
+ * when it is a symlink. Those are the cases `clean()` does not treat as a
+ * directory of source: a symlink is unlinked, and what it points at stays.
+ *
+ * @param out - The output directory.
+ * @param guard - Whether cleaning was asked for, and the app's root, which a
+ * module is named relative to.
+ * @param modules - The physical path of every module in the graph.
+ * @throws If the directory holds one of them.
+ */
+export function assertNoBundledModule(
+  out: string,
+  guard: OutputGuard,
+  modules: readonly string[]
+): void {
+  if (!guard.clean) {
+    return;
+  }
+
+  const target = resolve(out);
+  if (!existsSync(target) || lstatSync(target).isSymbolicLink()) {
+    return;
+  }
+
+  const removed = landsAt(target);
+  const module = modules.find((m) => m === removed || isInside(removed, m));
+  if (module === undefined) {
+    return;
+  }
+
+  // escaped where the sentence is built, because it reaches the reader
+  // through `bundleApp()`'s refusal as it stands, and both paths are names
+  // the app and the command line chose (SIG-447)
+  const named = escapeControls(displayPath(relative(landsAt(guard.root), module) || module));
+  const shown = escapeControls(displayPath(target));
+  throw new CLIError(
+    (module === removed
+      ? `Refusing to remove ${shown}, which is ${named}, a module the app is built from. `
+      : `Refusing to empty ${shown}, which holds ${named}, a module the app is built from. `) +
+      `Name a directory that holds none of the app's source.`
+  );
 }
 
 /**

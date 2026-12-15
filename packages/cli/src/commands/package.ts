@@ -76,6 +76,7 @@ import { word } from '../shell.ts';
 import {
   appRuns,
   assertCleanable,
+  assertNoBundledModule,
   binName,
   buildReads,
   bundleFailure,
@@ -360,6 +361,17 @@ const pkg: AnyCommand = command({
       warnEmptyShake(result.styles);
       warnUnparsed(result.styles, found.app.root);
 
+      // whether `out` holds a module from the graph, before the runtime look
+      // (SIG-1193). The look fetches, and this refusal used to live only inside
+      // `clean()`, so a runtime lost during the bundle and such an `--out`
+      // downloaded -- or failed the download -- instead of refusing. `clean()`
+      // asks again as it empties, which is what keeps the removal guarded
+      try {
+        assertNoBundledModule(out, guard, result.modules);
+      } catch (error) {
+        throw quoting(error);
+      }
+
       // the runtimes, looked at once more before `out` is emptied (SIG-1190). They were resolved
       // before the bundle, which takes seconds, and one that another build removed since is
       // fetched again here -- where a failure (offline) leaves the previous `out` as it was,
@@ -367,7 +379,6 @@ const pkg: AnyCommand = command({
       // every lease before its use and the use is empty. What is still after `clean()` is a loss
       // in the milliseconds before the compile and one during it, which `compileAll()` fetches
       // again over an emptied `out`
-      // (and before `clean()`'s own refusal of an `out` that holds a module, which only it can ask)
       try {
         await holding([exec, ...embeds.values()], () => undefined);
       } catch (error) {
@@ -375,9 +386,8 @@ const pkg: AnyCommand = command({
         throw quoting(error);
       }
 
-      // emptied only now, once the graph says whether `out` holds a module
-      // only the bundle reads -- after every refusal that can come before the
-      // compile, and before the compile writes the first binary. See `clean()`
+      // emptied only now: after the module refusal and the runtime look, and
+      // before the compile writes the first binary. See `clean()`
       try {
         clean(out, guard, result.modules);
       } catch (error) {

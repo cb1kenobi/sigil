@@ -1,4 +1,5 @@
 import { writeExecutable } from '../../sigil/test/executable.ts';
+import { displayPath, landsAt } from '../src/build/index.ts';
 import { linkedFixture } from './copy-fixture.ts';
 import { tempDir } from './temp.js';
 import { createHash } from 'node:crypto';
@@ -18,6 +19,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  * `package-runtime-lost.test.ts`, and the network is `fetch` refusing: the previous release is a
  * file the command has to leave alone. The runtime cache is mocked into a directory of this
  * file's own, so nothing here reads or writes the user's real one.
+ *
+ * SIG-1193 is the other order. `clean()` also refuses an `--out` that holds a module from the
+ * graph, and that refusal has to come before the look: otherwise a lost runtime and such an
+ * `--out` fail the download instead of naming the module. The stand-in bundle returns whatever
+ * `plan.modules` says, so one test can put a module under `--out`.
  */
 
 const box = tempDir('sigil-package-refetch-');
@@ -33,6 +39,8 @@ const plan = vi.hoisted(() => ({
   compiling: undefined as (() => void) | undefined,
   /** How many compiles started. */
   compiles: 0,
+  /** Physical paths the stand-in bundle reports. Empty unless a test puts one under `--out`. */
+  modules: [] as string[],
 }));
 
 vi.mock('@ttylabs/sigil/paths', async (importOriginal) => ({
@@ -51,7 +59,7 @@ vi.mock('../src/build/bundle.ts', async (original) => ({
       external: [],
       importsCheck: false,
       inlined: [],
-      modules: [],
+      modules: plan.modules,
       styles: undefined,
       usesUpdateCheck: false,
     });
@@ -144,6 +152,7 @@ describe('sigil package, with a runtime that has to be fetched again and cannot 
     plan.afterBundle = undefined;
     plan.compiling = undefined;
     plan.compiles = 0;
+    plan.modules = [];
     entry();
     app = linkedFixture(join(fixtures, 'buildable'), 'sigil-package-refetch-app-');
     // the user's previous release, which this build never replaces
@@ -180,6 +189,30 @@ describe('sigil package, with a runtime that has to be fetched again and cannot 
     expect(plan.compiles).toBe(1);
     // the clean is what this ticket moved the fetch ahead of, not what it removed
     expect(existsSync(previous)).toBe(false);
+  }, 60_000);
+
+  it('should refuse an --out that holds a bundled module before fetching a runtime lost while bundling', async () => {
+    // the look used to run first, so this was `Could not download` rather than the refusal
+    plan.afterBundle = remove;
+    plan.modules = [landsAt(previous)];
+    let fetches = 0;
+    vi.stubGlobal('fetch', () => {
+      fetches += 1;
+      return Promise.reject(new TypeError('fetch failed'));
+    });
+
+    const err = await pack();
+
+    expect(process.exitCode).toBe(1);
+    expect(err).toContain(
+      `Refusing to empty ${displayPath(join(app, 'binaries'))}, which holds ${displayPath(join('binaries', 'previous-release'))}, a module the app is built from`
+    );
+    expect(err).not.toContain('Could not download');
+    expect(err).not.toContain('ENOENT');
+    expect(readFileSync(previous, 'utf-8')).toBe('RELEASE 1');
+    expect(plan.compiles).toBe(0);
+    // refused before the refetch, not by it failing
+    expect(fetches).toBe(0);
   }, 60_000);
 
   it('should leave the output emptied when the runtime goes during the compile and cannot be fetched again', async () => {
