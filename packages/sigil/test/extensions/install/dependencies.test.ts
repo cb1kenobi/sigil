@@ -152,9 +152,39 @@ setTimeout(() => process.exit(0), 60000);
 setInterval(() => {}, 1000);
 `;
 
+/**
+ * How long a stop test waits for a process to exist, to stop, or to be gone.
+ *
+ * A fixed handful of iterations is a wait that load stretches past, and the test then fails on
+ * the cap rather than on the condition (SIG-1198). The cap is only the give-up: a process that
+ * is already there returns on the first look.
+ */
+const READY_WITHIN = 30_000;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((done) => setTimeout(done, ms));
+}
+
+/** Polls until `pred` holds, or for {@link READY_WITHIN}, whichever is first. */
+async function waitFor(pred: () => boolean): Promise<boolean> {
+  const until = Date.now() + READY_WITHIN;
+
+  while (!pred()) {
+    if (Date.now() >= until) {
+      return false;
+    }
+
+    await sleep(25);
+  }
+
+  return true;
+}
+
 /** The pid a stub wrote down, once it has written all of it. */
 async function pidOf(pids: string, name: string, stop: () => string | undefined): Promise<number> {
-  for (let i = 0; i < 800; i++) {
+  const until = Date.now() + READY_WITHIN;
+
+  for (;;) {
     const at = join(pids, name);
     const text = existsSync(at) ? readFileSync(at, 'utf-8') : '';
 
@@ -168,7 +198,11 @@ async function pidOf(pids: string, name: string, stop: () => string | undefined)
       throw new Error(`${name} never wrote its pid: ${why}`);
     }
 
-    await new Promise((done) => setTimeout(done, 25));
+    if (Date.now() >= until) {
+      break;
+    }
+
+    await sleep(25);
   }
 
   throw new Error(`${name} never wrote its pid`);
@@ -198,26 +232,100 @@ function stateOf(pid: number): string | undefined {
 
 /** Waits for a process to be stopped, or not, which is later than a signal's being sent. */
 async function untilStopped(pid: number, stopped: boolean): Promise<boolean> {
-  for (let i = 0; i < 200; i++) {
-    if (stateOf(pid)?.startsWith('T') === stopped) {
-      return true;
-    }
-
-    await new Promise((done) => setTimeout(done, 25));
-  }
-
-  return false;
+  return waitFor(() => stateOf(pid)?.startsWith('T') === stopped);
 }
 
 /** Waits for a process to be gone, which is later than a signal's being sent. */
 async function expectGone(pid: number, what: string): Promise<void> {
   expect(Number.isInteger(pid) && pid > 1, `${what} has a pid (${pid})`).toBe(true);
-
-  for (let i = 0; i < 200 && running(pid); i++) {
-    await new Promise((done) => setTimeout(done, 25));
-  }
-
+  await waitFor(() => !running(pid));
   expect(running(pid), `${what} (${pid}) is still running`).toBe(false);
+}
+
+/**
+ * Parks the installer's deadline until `release()`, then runs it for `ms`.
+ *
+ * `run()` arms the timeout when `spawn()` returns, which is before the process is scheduled, so
+ * a few seconds of deadline is gone before the stub has written a pid (SIG-1198). There is no
+ * public way to change a timer's delay: the handle is rewritten and `refresh()`ed, and only while
+ * it is still pending, because `clearTimeout` then `refresh` does not restart it. `restore()`
+ * puts `setTimeout` back and, when the deadline was never released, clears what was parked so a
+ * failed wait does not leave a day-long timer.
+ */
+function holdDeadline(ms: number): { release(): void; restore(): void } {
+  const real = globalThis.setTimeout;
+  const parked: NodeJS.Timeout[] = [];
+  let released = false;
+  let restored = false;
+  const idleOf = (
+    timer: NodeJS.Timeout
+  ): NodeJS.Timeout & { _destroyed?: boolean; _idleTimeout?: number } =>
+    timer as NodeJS.Timeout & { _destroyed?: boolean; _idleTimeout?: number };
+
+  const arm = (timer: NodeJS.Timeout, delay: number): void => {
+    const idle = idleOf(timer);
+
+    if (typeof idle._idleTimeout !== 'number') {
+      throw new Error('cannot hold the install deadline on this node');
+    }
+
+    idle._idleTimeout = delay;
+    timer.refresh();
+  };
+
+  globalThis.setTimeout = ((
+    fn: Parameters<typeof globalThis.setTimeout>[0],
+    delay?: number,
+    ...args: unknown[]
+  ) => {
+    const invoke = real as (fn: unknown, delay?: number, ...rest: unknown[]) => NodeJS.Timeout;
+    const timer = invoke(fn, delay, ...args);
+
+    if (!released && delay === ms) {
+      arm(timer, 86_400_000);
+      parked.push(timer);
+    }
+
+    return timer;
+  }) as typeof globalThis.setTimeout;
+
+  return {
+    release() {
+      if (released) {
+        return;
+      }
+
+      // before `refresh`, which can re-enter `setTimeout`
+      released = true;
+      globalThis.setTimeout = real;
+
+      if (parked.length === 0) {
+        throw new Error('the install deadline was never started');
+      }
+
+      for (const timer of parked) {
+        if (idleOf(timer)._destroyed === true) {
+          continue;
+        }
+
+        arm(timer, ms);
+      }
+    },
+    restore() {
+      if (restored) {
+        return;
+      }
+
+      restored = true;
+      globalThis.setTimeout = real;
+
+      if (!released) {
+        for (const timer of parked) {
+          clearTimeout(timer);
+        }
+      }
+    },
+  };
 }
 
 /** A row of the process table. */
@@ -1199,8 +1307,11 @@ describe('a package whose dependencies are not inside it', () => {
       // the stub starts a child that holds its pipes and waits 30 s for a file that never
       // comes. Windows ends the tree with `taskkill` and everywhere else it is the process
       // group, and both are asked the same thing: that nothing is left running when the
-      // install says it was stopped (SIG-1046). Long enough for two node startups on a slow
-      // runner to have written their pid files
+      // install says it was stopped (SIG-1046). The deadline is parked until both pids exist,
+      // so the configured timeout is running time after the tree is up: a slow start is not an
+      // install that took too long, and the message's "was stopped." is what says the kill was
+      // waited for. A kill of the manager alone gives up only after ten seconds more, and that
+      // message has a comma where this one has a period (SIG-1198)
       const timeout = process.platform === 'win32' ? 6000 : 3000;
       const pids = join(box, 'pids');
       const child = join(box, 'child.cjs');
@@ -1222,26 +1333,100 @@ describe('a package whose dependencies are not inside it', () => {
       mkdirSync(join(box, 'slow'));
       writeFileSync(join(box, 'slow', 'package.json'), '{}');
 
-      const started = Date.now();
+      const held = holdDeadline(timeout);
+      let why: string | undefined;
 
-      await expect(
-        installDependencies(join(box, 'slow'), { dependencies: { left: '1' } }, { timeout })
-      ).rejects.toThrow(
-        new RegExp(
-          `npm took longer than ${timeout / 1000} seconds to install the package's dependencies and was stopped\\.\\n[\\s\\S]*npm warn still going[\\s\\S]*Nothing was installed`
-        )
-      );
-      // the exit was waited for, and the child that held the pipes was ended with it: a
-      // kill of the manager alone gives it up only after ten seconds more
-      expect(Date.now() - started).toBeLessThan(timeout + 5000);
+      try {
+        const installing = installDependencies(
+          join(box, 'slow'),
+          { dependencies: { left: '1' } },
+          { timeout }
+        ).then(
+          () => new Error('the install finished'),
+          (error: Error) => {
+            why = error.message;
 
-      for (const name of ['manager', 'grandchild']) {
-        await expectGone(await pidOf(pids, name, () => undefined), name);
+            return error;
+          }
+        );
+
+        await pidOf(pids, 'manager', () => why);
+        await pidOf(pids, 'grandchild', () => why);
+        held.release();
+
+        const error = await installing;
+
+        expect(error.message).toMatch(
+          new RegExp(
+            `npm took longer than ${timeout / 1000} seconds to install the package's dependencies and was stopped\\.\\n[\\s\\S]*npm warn still going[\\s\\S]*Nothing was installed`
+          )
+        );
+
+        for (const name of ['manager', 'grandchild']) {
+          await expectGone(await pidOf(pids, name, () => undefined), name);
+        }
+      } finally {
+        held.restore();
       }
     },
     // a copy of node.exe is written and started twice, which a scanner looks at first
     60_000
   );
+
+  it('should stop a manager that is slow to start, once it is running, and not before it has said so', async () => {
+    // longer than the timeout, and before any pid: without the deadline parked, the stop
+    // fires while the process is still waiting to be scheduled and the line it would have
+    // printed is never there (SIG-1198)
+    const timeout = 1000;
+    const pids = join(box, 'pids');
+    const child = join(box, 'child.cjs');
+
+    mkdirSync(pids);
+    writeFileSync(child, CHILD);
+    onPath(
+      manager('npm', {
+        STUB_CHILD: child,
+        STUB_LAG: '2500',
+        STUB_PIDS: pids,
+        STUB_SAY: 'npm warn still going',
+        STUB_WAIT: join(box, 'never'),
+      })
+    );
+    mkdirSync(join(box, 'slow'));
+    writeFileSync(join(box, 'slow', 'package.json'), '{}');
+
+    const held = holdDeadline(timeout);
+    let why: string | undefined;
+
+    try {
+      const installing = installDependencies(
+        join(box, 'slow'),
+        { dependencies: { left: '1' } },
+        { timeout }
+      ).then(
+        () => new Error('the install finished'),
+        (error: Error) => {
+          why = error.message;
+
+          return error;
+        }
+      );
+
+      await pidOf(pids, 'manager', () => why);
+      await pidOf(pids, 'grandchild', () => why);
+      held.release();
+
+      const error = await installing;
+
+      expect(error.message).toMatch(/npm warn still going/u);
+      expect(error.message).toMatch(/was stopped\./u);
+      expect(error.message).not.toMatch(/ten seconds/u);
+      await expectGone(await pidOf(pids, 'manager', () => undefined), 'manager');
+      await expectGone(await pidOf(pids, 'grandchild', () => undefined), 'grandchild');
+    } finally {
+      held.restore();
+    }
+  }, 60_000);
 
   /**
    * What a host said and how it ended, with `ended` settling on `close` and not on `exit`
@@ -1356,7 +1541,7 @@ describe('a package whose dependencies are not inside it', () => {
         pids: [await pidOf(pids, 'manager', gone), await pidOf(pids, 'grandchild', gone)],
       };
     } catch (error) {
-      host.kill('SIGKILL');
+      reap(host, []);
 
       throw error;
     }
@@ -1379,13 +1564,7 @@ describe('a package whose dependencies are not inside it', () => {
         await expectGone(pids[0]!, 'manager');
         await expectGone(pids[1]!, 'grandchild');
       } finally {
-        host.kill('SIGKILL');
-
-        for (const pid of pids) {
-          if (running(pid)) {
-            process.kill(pid, 'SIGKILL');
-          }
-        }
+        reap(host, pids);
       }
     },
     60_000
@@ -1407,13 +1586,7 @@ describe('a package whose dependencies are not inside it', () => {
         await expectGone(pids[0]!, 'manager');
         await expectGone(pids[1]!, 'grandchild');
       } finally {
-        host.kill('SIGKILL');
-
-        for (const pid of pids) {
-          if (running(pid)) {
-            process.kill(pid, 'SIGKILL');
-          }
-        }
+        reap(host, pids);
       }
     },
     60_000
@@ -1445,15 +1618,7 @@ describe('a package whose dependencies are not inside it', () => {
         expect(await untilStopped(manager, false), 'the manager is running again').toBe(true);
         expect(await untilStopped(grandchild, false), 'what it started is running').toBe(true);
       } finally {
-        host.kill('SIGCONT');
-        host.kill('SIGKILL');
-
-        for (const pid of pids) {
-          if (running(pid)) {
-            process.kill(pid, 'SIGCONT');
-            process.kill(pid, 'SIGKILL');
-          }
-        }
+        reap(host, pids);
       }
     },
     60_000
@@ -1539,24 +1704,42 @@ try {
 
       return { ended, host, pids: found, said };
     } catch (error) {
-      host.kill('SIGKILL');
+      reap(host, []);
 
       throw error;
     }
   }
 
-  /** Ends whatever a host test left behind. */
+  /**
+   * Ends whatever a host test left behind.
+   *
+   * `process.kill` throws `ESRCH` when the process exits between the check that it is there and
+   * the signal, which failed the cursor test after its assertions had passed (SIG-1198).
+   * `host.kill` does not throw. Only that code is swallowed: anything else is a real failure.
+   */
   function reap(host: ChildProcess, pids: readonly number[]): void {
-    host.kill('SIGCONT');
-    host.kill('SIGKILL');
+    const end = (pid: number, signal: NodeJS.Signals): void => {
+      try {
+        process.kill(pid, signal);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ESRCH') {
+          throw error;
+        }
+      }
+    };
+
+    try {
+      host.kill('SIGCONT');
+      host.kill('SIGKILL');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ESRCH') {
+        throw error;
+      }
+    }
 
     for (const pid of pids) {
-      try {
-        process.kill(pid, 'SIGCONT');
-        process.kill(pid, 'SIGKILL');
-      } catch {
-        // gone between looking and signalling, which is what this is for
-      }
+      end(pid, 'SIGCONT');
+      end(pid, 'SIGKILL');
     }
   }
 
@@ -1613,9 +1796,9 @@ try {
       const { host, pids, said } = await hostInstalling('process.stderr.isTTY = true;');
 
       try {
-        for (let i = 0; i < 200 && !said().includes('Installing'); i++) {
-          await later(25);
-        }
+        expect(await waitFor(() => said().includes('Installing')), 'the spinner was drawn').toBe(
+          true
+        );
 
         host.kill('SIGTSTP');
 
@@ -1625,9 +1808,10 @@ try {
 
         host.kill('SIGCONT');
 
-        for (let i = 0; i < 200 && !said().slice(mark).includes('Installing'); i++) {
-          await later(25);
-        }
+        expect(
+          await waitFor(() => said().slice(mark).includes('Installing')),
+          'the spinner was drawn again'
+        ).toBe(true);
 
         expect(said().slice(mark)).toContain('Installing');
         expect(said().slice(mark)).toContain(HIDE_CURSOR);
@@ -1677,9 +1861,9 @@ try {
         await expectGone(pids[0]!, 'the first manager');
         await expectGone(pids[1]!, 'the second manager');
 
-        const result = await Promise.race([ended, later(10_000)]);
+        const result = await ended;
 
-        expect(result?.signal, 'the process died of the signal').toBe('SIGTERM');
+        expect(result.signal, 'the process died of the signal').toBe('SIGTERM');
       } finally {
         reap(host, pids);
       }
@@ -1709,15 +1893,7 @@ try {
         await expectGone(manager, 'manager');
         await expectGone(grandchild, 'grandchild');
       } finally {
-        host.kill('SIGCONT');
-        host.kill('SIGKILL');
-
-        for (const pid of pids) {
-          if (running(pid)) {
-            process.kill(pid, 'SIGCONT');
-            process.kill(pid, 'SIGKILL');
-          }
-        }
+        reap(host, pids);
       }
     },
     60_000
@@ -1738,21 +1914,13 @@ try {
         const handled = (): string =>
           existsSync(join(box, 'handled')) ? readFileSync(join(box, 'handled'), 'utf-8') : '';
 
-        for (let i = 0; i < 200 && handled() !== 'x'; i++) {
-          await new Promise((done) => setTimeout(done, 25));
-        }
+        expect(await waitFor(() => handled() === 'x'), 'the host handled Ctrl-Z').toBe(true);
 
         expect(handled()).toBe('x');
         expect(stateOf(host.pid!)).not.toMatch(/^T/u);
         expect(stateOf(pids[0]!)).not.toMatch(/^T/u);
       } finally {
-        host.kill('SIGKILL');
-
-        for (const pid of pids) {
-          if (running(pid)) {
-            process.kill(pid, 'SIGKILL');
-          }
-        }
+        reap(host, pids);
       }
     },
     60_000
@@ -1779,13 +1947,7 @@ try {
         await expectGone(pids[0]!, 'manager');
         await expectGone(pids[1]!, 'grandchild');
       } finally {
-        host.kill('SIGKILL');
-
-        for (const pid of pids) {
-          if (running(pid)) {
-            process.kill(pid, 'SIGKILL');
-          }
-        }
+        reap(host, pids);
       }
     },
     60_000
@@ -1806,17 +1968,25 @@ try {
         expect(said().lastIndexOf(SHOW_CURSOR)).toBeGreaterThan(said().lastIndexOf(HIDE_CURSOR));
         expect(said()).toContain('Installing');
       } finally {
-        host.kill('SIGKILL');
-
-        for (const pid of pids) {
-          if (running(pid)) {
-            process.kill(pid, 'SIGKILL');
-          }
-        }
+        reap(host, pids);
       }
     },
     60_000
   );
+
+  it('should not throw when a process exits between the check that it is running and the signal that ends it', async () => {
+    // the cursor test's finally did this: `running()` was true, the process exited in the
+    // gap, and `process.kill` threw ESRCH after the assertions had passed (SIG-1198)
+    const child = spawn(process.execPath, ['-e', 'setTimeout(() => process.exit(0), 30)'], {
+      stdio: 'ignore',
+    });
+    const pid = child.pid;
+
+    expect(pid).toBeGreaterThan(1);
+    await new Promise((done) => child.once('exit', done));
+    expect(() => process.kill(pid!, 'SIGKILL')).toThrow(/ESRCH/u);
+    expect(() => reap(child, [pid!])).not.toThrow();
+  });
 
   it('should refuse a name another extension holds before it runs the package manager', async () => {
     onPath(manager('npm'));
@@ -1895,9 +2065,7 @@ try {
     const slow = installExtension(pack({ version: '1.1.0' }), { dir });
 
     // the second install is inside its package manager once the stub has logged twice
-    for (let i = 0; i < 400 && runs().length < 2; i++) {
-      await new Promise((done) => setTimeout(done, 25));
-    }
+    expect(await waitFor(() => runs().length >= 2), 'both installs reached the manager').toBe(true);
 
     expect(runs()).toHaveLength(2);
 
@@ -1907,7 +2075,7 @@ try {
     await slow;
 
     expect(readRecords(dir).ext?.version).toBe('1.1.0');
-  });
+  }, 60_000);
 });
 
 /** A package on disk that depends on `left`, for a call that goes straight to the step. */
@@ -2643,9 +2811,9 @@ describe('progress while the dependencies install', () => {
       );
 
       // both are past their spawn once each manager has written its record
-      for (let i = 0; i < 400 && runs().length < 2; i++) {
-        await new Promise((done) => setTimeout(done, 25));
-      }
+      expect(await waitFor(() => runs().length >= 2), 'both installs reached the manager').toBe(
+        true
+      );
 
       expect(runs()).toHaveLength(2);
       expect(count()).toEqual(before.map((n) => n + 1));
@@ -2654,7 +2822,8 @@ describe('progress while the dependencies install', () => {
       await both;
 
       expect(count()).toEqual(before);
-    }
+    },
+    60_000
   );
 
   it('should leave nothing drawn over the line that names what is about to run', async () => {
@@ -3293,33 +3462,47 @@ if (mode === 'flooded') {
     mkdirSync(join(box, 'slow'));
     writeFileSync(join(box, 'slow', 'package.json'), '{}');
 
-    // the timeout is long enough for the manager and its child to have written their pids
-    const installing = installDependencies(
-      join(box, 'slow'),
-      { dependencies: { left: '1' } },
-      { timeout: 4000 }
-    ).then(
-      () => new Error('the install finished'),
-      (error: Error) => error
-    );
-    const grandchild = await pidOf(pids, 'grandchild', () => undefined);
-    const leader = await pidOf(pids, 'manager', () => undefined);
+    // the deadline is parked until both pids exist and the platform has been flipped, so a
+    // slow start is not a stop that ran on the real platform before taskkill was asked (SIG-1198)
+    const timeout = 4000;
+    const held = holdDeadline(timeout);
+    let why: string | undefined;
 
-    // from here until the stop it is Windows, and what the install does about it is read
-    Object.defineProperty(process, 'platform', { ...real, value: 'win32' });
+    try {
+      const installing = installDependencies(
+        join(box, 'slow'),
+        { dependencies: { left: '1' } },
+        { timeout }
+      ).then(
+        () => new Error('the install finished'),
+        (error: Error) => {
+          why = error.message;
 
-    const error = await installing;
+          return error;
+        }
+      );
+      const grandchild = await pidOf(pids, 'grandchild', () => why);
+      const leader = await pidOf(pids, 'manager', () => why);
 
-    Object.defineProperty(process, 'platform', real);
+      // from here until the stop it is Windows, and what the install does about it is read
+      Object.defineProperty(process, 'platform', { ...real, value: 'win32' });
+      held.release();
 
-    const at = join(pids, 'taskkill-argv');
+      const error = await installing;
 
-    return {
-      argv: existsSync(at) ? readFileSync(at, 'utf-8') : undefined,
-      error,
-      grandchild,
-      leader,
-    };
+      Object.defineProperty(process, 'platform', real);
+
+      const at = join(pids, 'taskkill-argv');
+
+      return {
+        argv: existsSync(at) ? readFileSync(at, 'utf-8') : undefined,
+        error,
+        grandchild,
+        leader,
+      };
+    } finally {
+      held.restore();
+    }
   }
 
   it.each([
@@ -3533,12 +3716,10 @@ describe('the process tree a test reads from the table', () => {
       expect(error?.message).toContain(basename(process.execPath));
 
       // killed, and not left running until it ends of its own accord
-      for (let i = 0; i < 200 && running(pid); i++) {
-        await new Promise((done) => setTimeout(done, 25));
-      }
+      await waitFor(() => !running(pid));
 
       expect(running(pid), 'the listing that timed out is gone').toBe(false);
-    }, 15_000);
+    }, 60_000);
 
     it('should read a listing that answers after a while, inside the deadline', async () => {
       const table = await processes(
@@ -3584,12 +3765,10 @@ describe('the process tree a test reads from the table', () => {
       expect(read.table).toEqual([{ command: 'sh -c x', name: '', pid: 4, ppid: 1, started: 0 }]);
       expect(read.attempts).toBe(2);
       // ended, and not left to run for the 20 s it would have
-      for (let i = 0; i < 200 && running(first); i++) {
-        await new Promise((done) => setTimeout(done, 25));
-      }
+      await waitFor(() => !running(first));
 
       expect(running(first), 'the listing that said nothing is gone').toBe(false);
-    }, 30_000);
+    }, 60_000);
 
     it('should fail saying how long every attempt said nothing, when none of them answers', async () => {
       const error = await readTable(standIn('setTimeout(() => {}, 20000)'), 30_000, 1500, 2).then(
@@ -3849,9 +4028,7 @@ describe('the process tree a test reads from the table', () => {
 
       /** Waits for processes to be gone, which is later than a signal's being sent. */
       async function ended(pids: readonly number[]): Promise<void> {
-        for (let i = 0; i < 200 && pids.some((pid) => running(pid)); i++) {
-          await new Promise((done) => setTimeout(done, 25));
-        }
+        await waitFor(() => pids.every((pid) => !running(pid)));
       }
 
       /**
@@ -3926,7 +4103,7 @@ describe('the process tree a test reads from the table', () => {
         // the install says it was stopped and the stand-ins are gone, so nothing is left to read
         expect(error).toBeUndefined();
         expect(counted()).toBe(2);
-      }, 30_000);
+      }, 60_000);
 
       it('should fail naming the first read, when that read does not answer', async () => {
         const error = await failure(stopRealBun(await rig(['hang'], { total: 2500 })));
