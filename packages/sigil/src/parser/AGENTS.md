@@ -3752,7 +3752,7 @@ notice ask it.
   slot they read, and `output.ts` imports `runStream()` for `writeOut()` and names nothing
   else. `effectCrashLine()` is the same case on `@ttylabs/sigil/error-handler`, and is in
   `util/crash-line.ts` with the generic crash sentence it shares with the error handler.
-  `should not export main()'s or the locale's plumbing from any subpath` in
+  `should not export the plumbing of main() and the locale from any subpath` in
   `test/dist.test.ts` reads every built entry for the six names.
 - **For a host that runs commands inside a screen of its own.** `main()` wrote help,
   `--version`, a formatted result and a rendered error to `process.stdout` and

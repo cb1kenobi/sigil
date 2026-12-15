@@ -1787,7 +1787,7 @@ describe('the names no entry exports', () => {
     'setRunExitCode',
   ];
 
-  it('should not export main()’s or the locale’s plumbing from any subpath', async () => {
+  it('should not export the plumbing of main() and the locale from any subpath', async () => {
     const manifest = JSON.parse(
       readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'package.json'), 'utf8')
     ) as { exports: Record<string, { default?: string } | string> };
