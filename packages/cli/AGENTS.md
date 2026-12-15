@@ -7976,11 +7976,11 @@ about what a valid app is would be the worse half of the feature.
   the build downloads as it did before. An entry that fails its record the second time is removed by that second look and
   fetched, with the **first** answer as what the note says -- `'replaced'`, "was changed by another
   build while it was being checked", which is true -- except when that removal is refused (SIG-1187, below) -- because the second look is only the reason a
-  download did not start, and has nothing to say when one did. The one place it is not applied is the
-  rename `catch` in `download()` (Windows, a rename over a running executable), which asks `distrust()`
-  directly and fails with the rename's own error on a `'replaced'`: it is inside what SIG-1159 is
-  changing, and it never downloaded, so it is not the case the ticket named; recorded as a follow-up. The second look is a check that judges and removes, run when another build is known to be
-  writing, so it can be the SIG-1133 step-2 remover itself: with a leftover executable under a record
+  download did not start, and has nothing to say when one did. The rename `catch` in `download()`
+  asks it too (SIG-1185, below): it was the one place left calling `distrust()` directly, and a
+  `'replaced'` there failed the build with the rename's own error. The second look is a check that
+  judges and removes, run when another build is known to be writing, so it can be the SIG-1133
+  step-2 remover itself: with a leftover executable under a record
   another build has just laid, a second look that observes before that build's executable rename
   removes its record, and that build recovers through its `ENOENT` path. In almost every timing the
   rename lands inside the second hash and the answer is `'replaced'` again. Nothing unverified is
@@ -7989,8 +7989,9 @@ about what a valid app is would be the worse half of the feature.
   target; the bad replacement downloads; a replacement that lands again is looked at twice and not
   three times;) and, between two real processes, by form 1 above:
   `archives - before` is **1** where it was 2, and `runtimes-two-process.test.ts` says so. Disabling
-  the second look fails six tests: three of `runtimes-reuse.test.ts`, form 1, and the two
-  `runtimes-integrity.test.ts` ones that asserted the download.
+  the second look fails ten tests: three of `runtimes-reuse.test.ts`, form 1, the two
+  `runtimes-integrity.test.ts` ones that asserted the download, SIG-1187's refused removal, and the
+  three rename-refused ones (SIG-1185).
 
   **A second look whose removal is refused says so (SIG-1187).** The paragraph above says the note
   after a second look is always the first answer, `'replaced'`. That holds except for one case: the
@@ -8021,10 +8022,25 @@ about what a valid app is would be the worse half of the feature.
   returns; putting `existsSync` back fails that test on `left` being `true`. The same file's
   Bun cross-target case asserts the refused-removal note through `fetchNote()` with a `target`.
 
-  **A rename over a running executable** is refused on Windows. The other build put
-  the same verified bytes there, so `download()` uses what is there if
-  `distrust()` accepts it and fails with the rename's own error, whether or not the entry could
-  be removed, if not.
+  **A rename over a running executable gets the same second look (SIG-1185).** Windows refuses to
+  replace an executable another build is running. That build put the same verified bytes there, so
+  `download()` uses what is there when `distrustOnce()` accepts it and fails with the rename's own
+  error, whether or not the entry could be removed, when it does not. SIG-1157 left this catch
+  calling `distrust()` once: it sat inside what SIG-1159 was changing, and a `'replaced'` here never
+  started a download, so the ticket that saved a fetch did not name it. SIG-1159 has since landed
+  (`place()`), and the reason to look again is the same one. `'replaced'` says the entry that was
+  judged is gone, not that what is there now is bad, and it is very likely a runtime the other build
+  has just verified. A second look that passes is the executable this build returns. One that fails
+  its record is removed by that look, and the build still fails with the rename's own error: there
+  is no fetch to start and no note to correct, which is why SIG-1187's refused-removal wording does
+  not arrive here. **Once**, as everywhere else: a second `'replaced'` is that same error rather
+  than a third look, and the entry the second landing left stays, because a `'replaced'` removes
+  nothing. The second look can still be the SIG-1133 remover, the window SIG-1157 already
+  records, and the other build recovers through its `ENOENT` path. Nothing unverified is returned.
+  Pinned under `a rename over an executable that is in use` in `runtimes-integrity.test.ts`. Calling
+  `distrust()` once fails all three: the verified replacement comes back as the rename's `EPERM`,
+  the one that does not match is hashed once rather than twice, and a second replacement is hashed
+  once and leaves the first landing rather than the second.
 
   **Both renames into the cache retry what Windows refuses as busy (SIG-723).**
   The record's rename and the executable's go through `renameWithRetrySync()` from

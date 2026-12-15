@@ -954,8 +954,8 @@ export async function holding<T>(leases: readonly Lease[], run: () => T): Promis
  * rename is atomic, and the loser's record and executable are byte-identical to
  * the winner's -- both hashed the same verified archive -- and replace them. Where
  * a rename over a running executable is refused (Windows, while another build is
- * running that very file), the entry already there is used if `distrust()`
- * accepts it.
+ * running that very file), the entry already there is used if `distrustOnce()`
+ * accepts it, including on the second look a `'replaced'` gets (SIG-1185).
  *
  * A directory an interrupted run left behind is removed once it is an hour old
  * (`sweep()`), because Ctrl-C ends the process without running a `finally`. A
@@ -1119,10 +1119,13 @@ async function download(runtime: Runtime, version: string, target?: Target): Pro
     } catch (error) {
       // Windows refuses to replace an executable another build is running. That
       // build put the same verified bytes there, so what is there is used if it
-      // still answers to the record -- and its removal is attempted (unless another build changed it
-      // meanwhile, SIG-1148), and this fails with the rename's own error, whether or not
-      // the removal worked (SIG-1129), if not
-      if (existsSync(binary) && distrust(runtime, version, binary, target) === undefined) {
+      // still answers to the record. A `'replaced'` is looked at once more
+      // (SIG-1185, the same second look `resolve()` gets): the entry that was
+      // judged is gone, and what is there now is used when that look passes.
+      // Otherwise its removal is attempted (unless another build changed it
+      // meanwhile, SIG-1148), and this fails with the rename's own error, whether
+      // or not the removal worked (SIG-1129)
+      if (existsSync(binary) && distrustOnce(runtime, version, binary, target) === undefined) {
         return binary;
       }
 
@@ -1609,7 +1612,9 @@ function distrust(
  * checked against its own record by the same `distrust()` -- the same record, the same hash, and a
  * removal if it fails -- and used if it passes, which saves the download the first answer would
  * have started. **Once**: a second `'replaced'` is another build at work again, and chasing it is
- * a loop with no end, so the caller downloads as it did before.
+ * a loop with no end, so the caller downloads as it did before. The rename `catch` in `download()`
+ * asks too (SIG-1185): it uses only whether the answer is `undefined`, and fails with the rename's
+ * own error where the other two callers download.
  *
  * What the caller is told when it does download is the **first** answer, which is the true one:
  * the entry it judged was changed by another build. The second check is only a reason it did not
