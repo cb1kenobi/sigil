@@ -10207,7 +10207,12 @@ spelling.
   `process.platform` on every call made that assertion look for `node.exe` on a machine that is
   not Windows, and the retry counted no renames.
 
-Pinned by `should keep the runtime archive, the origin and the read seam in one module` in
-`test/runtimes-fixture.test.ts`. A local helper is refused whether it is a `function`, a `const`
-or a `let`, and a read seam written `afterRead?.()` is refused with it. A file that names none of
-the helpers is not required to import the fixture, and a digest field (`sha256:`) is not a name.
+Pinned by `should keep the runtime archive, the origin and the read seam in one module` and
+`should refuse a local declaration of every fixture export, including a var` in
+`test/runtimes-fixture.test.ts`. The declaration pattern and the use pattern are built from the
+names that module exports, so a helper added there cannot be left off one of them. A local helper
+is refused whether it is a `function`, a `const`, a `let` or a `var`: every exported helper, and
+a local `VERSION` or `LINUX` as well. A use of those two does not demand the import. The version
+listing spells `'9.9.9'` and never names them. A read seam written `afterRead?.()` is refused
+with it. A file that names none of the helpers is not required to import the fixture, and a
+digest field (`sha256:`) is not a name.
