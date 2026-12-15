@@ -395,9 +395,16 @@ the `ui` tag run by plain `node`.
   exclusion. There is no glob now, so a markdown file beside the directories is
   not read as a config. Each project sets `extends: false` and adds only the
   timeout-report setup file, the one `packages/sigil` defines, so a test in an
-  example that times out prints the same lines a package's does. Its root is the
-  example directory, which is what a directory project had, and its name is the
-  manifest's. The decision is recorded with what vitest 5.1.2 actually merges,
+  example that times out prints the same lines a package's does. The report is
+  the root run's. An example's own `test` script is `vitest run` with no
+  config, so a vitest started in the example directory prints only the limit.
+  That was accepted: no example gains a config it does not otherwise need, and
+  CI runs the root. An inline project does not consult a config file in the
+  directory, which is what `resolveDirectoryConfig` did for the glob, so the
+  static test fails when an example directory holds one of the twelve
+  `vitest.config.*` or `vite.config.*` names vitest 5.1.2 searches for. Its root
+  is the example directory, which is what a directory project had, and its name
+  is the manifest's. The decision is recorded with what vitest 5.1.2 actually merges,
   under "A test that timed out says how long it really took" in
   `packages/sigil/src/testing/AGENTS.md`.
 

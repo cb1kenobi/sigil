@@ -1557,7 +1557,15 @@ reporter's summary, and a run with no timeout has none of them.
   example, which a directory project does not have -- and gives it this one
   setup file by its absolute path, because a setup path is resolved from the
   project root and an
-  example's root is its own directory (SIG-1209). The name and the root are the
+  example's root is its own directory (SIG-1209). The report is the root run's.
+  Every example's `test` script is `vitest run` with no config, and a vitest
+  started in the example directory loads no setup file, so a timeout there
+  prints only the limit. That was accepted: no example gains a config it does
+  not otherwise need, and CI runs the root. An inline project does not consult
+  a config file in the directory, which is what `resolveDirectoryConfig` did
+  for the glob, so the static test fails when an example directory holds one of
+  the twelve `vitest.config.*` or `vite.config.*` names vitest 5.1.2 searches
+  for. The name and the root are the
   manifest's name and the example directory, which is what the glob resolved.
   `SIGIL_NO_TIMEOUT_REPORT` leaves the file off those projects, which is how the
   test compares a passing example with it and without it. Timing is measured on
@@ -1572,9 +1580,13 @@ reporter's summary, and a run with no timeout has none of them.
   through the root config, and a run of that example with its limit cut to 1 ms
   has to print the lines, which is what fails if the inline projects stop naming
   the setup file. The nested run's results and vite's cache go to a `tempDir()`,
-  since both default to the working tree. Cost on a passing run: per test, one
-  accessor and one `WeakMap` entry; per spawn, two listeners. Measured as three
-  alternating runs with and without it, on a run of 2,629 tests (1.34, 1.02 and
+  since both default to the working tree. It also drops `SIGIL_TEST_DURATIONS`.
+  The stalled run passes no `--reporter`, so a variable that survived would add
+  the durations reporter and write the file the outer CI run writes; the
+  variable is set on the inherited environment first, naming a file in that
+  directory, and the test requires the file to be absent. Cost on a passing
+  run: per test, one accessor and one `WeakMap` entry; per spawn, two listeners.
+  Measured as three alternating runs with and without it, on a run of 2,629 tests (1.34, 1.02 and
   1.24 s without; 1.17, 1.05 and 1.00 s with) and on three spawning files (35.77,
   35.85 and 35.72 s without; 35.75, 35.90 and 35.60 s with); the difference is
   smaller than the spread.

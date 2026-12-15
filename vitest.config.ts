@@ -54,6 +54,9 @@ function exampleName(dir: string, fallback: string): string {
  * `SIGIL_TEST_DURATIONS` set that puts the durations reporter on the example,
  * which a directory project does not have. The name and the root are what the
  * `examples/*` glob used to resolve, and the setup file is the only thing added.
+ * A config file in the directory is not read. `timeout-report.test.ts` fails
+ * if one of the names `resolveDirectoryConfig` searches for appears there, so
+ * whoever adds it decides rather than having this run ignore the file.
  */
 function exampleProjects(setupFiles: string[]): TestProjectInlineConfiguration[] {
   const examples = join(rootDir, 'examples');

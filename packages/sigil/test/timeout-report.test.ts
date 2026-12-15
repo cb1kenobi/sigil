@@ -1,9 +1,9 @@
 import { tempDir } from './temp.js';
 import { spawn } from 'node:child_process';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 
 /**
@@ -240,6 +240,28 @@ describe('a test that timed out says how long it really took', () => {
 const repo = join(dirname(fileURLToPath(import.meta.url)), '../../..');
 const hello = join(repo, 'examples/hello/test/hello.test.ts');
 
+/**
+ * What vitest 5.1.2's `resolveDirectoryConfig` searches a directory for:
+ * `vitest.config` and `vite.config`, each with `.ts`, `.mts`, `.cts`, `.js`,
+ * `.mjs` and `.cjs`. An inline project does not search. A config under
+ * `scripts/`, such as `examples/editor/scripts/vitest.config.ts`, is not in the
+ * example directory and is not a project of the root run.
+ */
+const DIRECTORY_CONFIGS = [
+  'vitest.config.ts',
+  'vitest.config.mts',
+  'vitest.config.cts',
+  'vitest.config.js',
+  'vitest.config.mjs',
+  'vitest.config.cjs',
+  'vite.config.ts',
+  'vite.config.mts',
+  'vite.config.cts',
+  'vite.config.js',
+  'vite.config.mjs',
+  'vite.config.cjs',
+];
+
 /** What the root config declares for one project, read by importing it in node. */
 interface DeclaredProject {
   extends?: boolean | string;
@@ -251,10 +273,12 @@ interface DeclaredProject {
 /**
  * The root config, imported by node rather than by this file: it lives outside
  * the package, and `tsc` will not follow an import that leaves `rootDir`.
+ * The specifier is a file URL. A drive-letter path is refused by the ESM
+ * loader (`ERR_UNSUPPORTED_ESM_URL_SCHEME`, protocol `d:`).
  */
 function declaredProjects(): Promise<Array<string | DeclaredProject>> {
   const script = `
-    import config from ${JSON.stringify(join(repo, 'vitest.config.ts'))};
+    import config from ${JSON.stringify(pathToFileURL(join(repo, 'vitest.config.ts')).href)};
     const projects = config.test?.projects ?? [];
     process.stdout.write(JSON.stringify(projects.map((project) => {
       if (typeof project !== 'object' || project === null) return project;
@@ -289,12 +313,17 @@ function declaredProjects(): Promise<Array<string | DeclaredProject>> {
 
 interface ExampleRun extends Ran {
   code: number | null;
+  /** The durations file the nested run was handed, which it must not write. */
+  durations: string;
 }
 
 /**
  * A vitest of the root config, which is the run an example's tests actually
  * take. The cache and, when `json` is set, the results go to a `tempDir()`
- * for the reason the fixture runs do.
+ * for the reason the fixture runs do. `SIGIL_TEST_DURATIONS` is set on the
+ * inherited environment, naming a file in that directory, and then dropped.
+ * The stalled run passes no `--reporter`, so a variable that survived would
+ * add the durations reporter and write the file the outer CI run writes.
  */
 function runExample(
   args: readonly string[],
@@ -303,8 +332,11 @@ function runExample(
 ): Promise<ExampleRun> {
   const dir = tempDir('sigil-timeout-report-example-');
   const output = join(dir, 'results.json');
+  const durations = join(dir, 'durations.json');
   const clean = Object.fromEntries(
-    Object.entries(process.env).filter(([name]) => !name.toUpperCase().startsWith('VITEST'))
+    Object.entries({ ...process.env, SIGIL_TEST_DURATIONS: durations }).filter(
+      ([name]) => !name.toUpperCase().startsWith('VITEST') && name !== 'SIGIL_TEST_DURATIONS'
+    )
   );
   return new Promise((settle, fail) => {
     const child = spawn(
@@ -340,6 +372,7 @@ function runExample(
     child.on('close', (code) =>
       settle({
         code,
+        durations,
         json: output,
         stderr: Buffer.concat(err).toString('utf-8'),
       })
@@ -370,6 +403,8 @@ describe('the root config gives every example the timeout report', () => {
       expect(project?.name, name).toBe(manifest.name);
       expect(project?.root, name).toBe(dir);
       expect(project?.setupFiles, name).toEqual([setup]);
+      const configs = readdirSync(dir).filter((file) => DIRECTORY_CONFIGS.includes(file));
+      expect(configs, name).toEqual([]);
     }
     expect(declared).toContain('packages/*');
     expect(declared).not.toContain('examples/*');
@@ -413,5 +448,12 @@ describe('an example that times out says how long it really took', () => {
     expect(reported.length, stalledExample.stderr).toBeGreaterThan(0);
     expect(reported.some((line) => line.includes('limit of 1 ms'))).toBe(true);
     expect(stalledExample.code).not.toBe(0);
+  });
+
+  it('should leave the durations file a nested run inherits unwritten', () => {
+    // the stalled run passes no `--reporter`, so it is the one that would write
+    // the file. The two passing runs replace the reporter list
+    expect(stalledExample.code, stalledExample.stderr).not.toBe(0);
+    expect(existsSync(stalledExample.durations)).toBe(false);
   });
 });
