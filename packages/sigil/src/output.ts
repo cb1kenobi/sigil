@@ -23,7 +23,7 @@
  */
 
 import { CLIError } from './util/cli-error.js';
-import { runSlot } from './util/run-slot.js';
+import { runStream } from './util/run-slot.js';
 import { fstatSync, writeSync } from 'node:fs';
 
 /**
@@ -250,55 +250,6 @@ export function writeTo(
  */
 export function writeOut(text: string): void {
   writeTo(runStream('stdout'), text);
-}
-
-/**
- * What a crash prints for the `main()` call this runs inside, which is how a
- * renderer handed no settings -- `runApp()` reporting a failed frame -- prints it
- * the way `main()` would.
- *
- * @returns What the running `main()` call's settings say a crash prints, or
- * `undefined` outside one, which is the renderer's own default.
- */
-export function runCrashes(): 'message' | 'stack' | undefined {
-  return runSlot()?.crashes;
-}
-
-/**
- * Sets the process's exit code and tells the `main()` call this runs inside what it
- * was (SIG-772).
- *
- * `main()` reports through this wherever it decides a code itself -- the error
- * handler, the help screen and the completion installer -- so a host that ran the call can learn the code
- * that call chose without reading `process.exitCode`, which every call running at
- * once shares. The write is the same one it always was; the report is an extra
- * that goes nowhere unless a host opened a slot for it, so a program that never
- * asked sees no difference.
- *
- * @param code - The code the process is to exit with.
- */
-export function setRunExitCode(code: number): void {
-  process.exitCode = code;
-  runSlot()?.exit?.(code);
-}
-
-/**
- * Where output goes for the `main()` call this runs inside: the sink its caller
- * handed it, or the process's own stream (SIG-745).
- *
- * `writeOut()` asks it, and so do the error handler and the update notice, so
- * that everything the framework writes on a run's behalf goes to one place. A
- * program that never calls `main()`, or a call that named no sink, gets
- * `process.stdout` and `process.stderr` exactly as before.
- *
- * @param name - Which stream.
- * @returns The stream to write to.
- */
-export function runStream(name: 'stderr' | 'stdout'): {
-  readonly fd?: unknown;
-  write(text: string): unknown;
-} {
-  return runSlot()?.[name] ?? process[name];
 }
 
 /**

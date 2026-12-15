@@ -113,7 +113,7 @@ and the check, and `src/i18n/keys.ts` is generated.
   caller choosing the language instead. It is synchronous, so nothing else builds
   a string while the catalog is out, and it restores in a `finally`. It is the
   tag's own English path, so no miss is logged. Exported for `routes.ts` and
-  for `@ttylabs/cli`, so it is **not** marked `@internal`, unlike `saveLocale()`:
+  for `@ttylabs/cli`, so it is **not** marked `@internal`:
   the declarations the toolchain compiles against would lack it (SIG-1110). Reach for it only where a path is
   _specified_ as English and shares a sentence with one that is not.
 
@@ -311,7 +311,7 @@ and the check, and `src/i18n/keys.ts` is generated.
   top level -- it is its own app, and its parse errors and help render in its own
   locale -- and the outer state is put back when it returns, on a return, a
   handled error and a rethrow under `errorHandler: false` alike.
-  `src/nested-call.ts` is the mechanism and `saveLocale()` is what it calls.
+  `src/nested-call.ts` is the mechanism and `saveLocale()` in `i18n/engine.ts` is what it calls.
 
   **Nested means another `main()` is in flight, not that an async store was
   inherited.** The first version asked the second, which is a different question
@@ -373,9 +373,22 @@ and the check, and `src/i18n/keys.ts` is generated.
   process, so their locales are rolled back; a call that never returns has already
   broken its own caller.
 
-  `saveLocale()` is on this module's public entry because the state it reads is
-  private to this file and this file is the entry, with `loadCatalog()` as the
-  precedent; it is `@internal` -- stripped from the declarations (SIG-1110) -- and `main()` is its only caller. Pinned in
+  **`saveLocale()` and `mountContext()` are on no public entry (SIG-1221).** They read
+  the module's state, so they lived in the file that was the entry and were exported
+  from it, tagged `@internal` and stripped from the declarations but still on
+  `dist/i18n.mjs`. The implementation and its state are in `src/i18n/engine.ts` now, which
+  nothing public imports, and `src/i18n/index.ts` is the entry and **names** what it
+  publishes: a name added to the engine is not API until it is added there, which is the
+  property the old arrangement lacked. `nested-call.ts` and `extensions/extension.ts` import
+  the two from the engine. The bundler gives the engine a chunk of its own that every entry
+  imports, so there is still one copy of the state; that is not assumed -- `the locale
+  state across built entries` in `test/dist.test.ts` loads the catalog through the root
+  entry's `main()` and reads it through `@ttylabs/sigil/i18n`, restores it through a nested
+  `main()`, and mounts an extension that imports the i18n entry and so shares the host's
+  runtime (SIG-1013, SIG-1116). Sabotaged with a second copy of the engine behind the entry:
+  the last two fail. `loadCatalog()` was the precedent the old comment cited and stays
+  public, because an app calls it (a test clears a locale with it). `inEnglish()` is still on
+  the entry; SIG-1222 moves it. Pinned in
   `test/i18n.test.ts` under `a nested main() leaves the outer app`s locale alone`,
   one case per defect above, each failing with its half of the mechanism removed.
 
@@ -838,7 +851,7 @@ and the check, and `src/i18n/keys.ts` is generated.
 
 SIG-53 left the prompts out and said why -- the real question is the **input
 vocabulary** rather than the translation. `src/components/prompt.ts` is where the
-strings are, `confirmKeys()` in `src/i18n/index.ts` is the one new mechanism, and
+strings are, `confirmKeys()` in `src/i18n/engine.ts` is the one new mechanism, and
 the two width defects it turned up were already wrong in English.
 
 - **argv is API and stays English; a keystroke at an interactive prompt is

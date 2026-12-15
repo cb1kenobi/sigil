@@ -1571,11 +1571,11 @@ reported without being one.
   "message" or "stack"` for the runtime's copy, because a typo there would print
   stacks to people running a built app.
 - **Who reads it.** `main()` resolves it with the other settings and puts it in the
-  per-call slot (`run-output.ts`, read by `runCrashes()` in `output.ts`), so a
+  per-call slot (`run-output.ts`, read by `runCrashes()` in `util/run-slot.ts`), so a
   renderer handed no settings -- `runApp()` reporting a frame that threw,
   `renderError()` from a REPL -- prints a crash the way `main()` would, and so does
   the default effect error handler in `@ttylabs/sigil/signals`, which asks the slot
-  through `util/run-slot.ts` for `effectCrashLine()` (SIG-905; see "The default
+  through `util/run-slot.ts` for `effectCrashLine()` in `util/crash-line.ts` (SIG-905; see "The default
   report prints a crash as `crashes` says" in `src/signals/AGENTS.md`); and it
   hands it to `errorHandler()` on `ErrorContext.crashes`, so a custom handler or
   renderer sees the answer. The order is the context, then `state.settings`, then
@@ -3741,9 +3741,19 @@ app that had somebody looking. Chris decided on 2026-11-24 that both are
 ### A run's output goes where `main()` was told (SIG-745)
 
 `main({ stdout, stderr })`. `src/run-output.ts` is the slot, `runStream()` in
-`src/output.ts` is the reader, and `writeOut()`, `errorHandler()` and the update
+`src/util/run-slot.ts` is the reader, and `writeOut()`, `errorHandler()` and the update
 notice ask it.
 
+- **`runStream()`, `runCrashes()` and `setRunExitCode()` are on no public entry
+  (SIG-1221).** They were exported from `@ttylabs/sigil/output` beside `writeOut()`, which
+  is the one an app calls, and nothing outside this package ever did: they are what `main()`,
+  the error handler, the completion installer, the extension installer and the update notice
+  call to write where a call said. They live in `util/run-slot.ts`, beside the reader of the
+  slot they read, and `output.ts` imports `runStream()` for `writeOut()` and names nothing
+  else. `effectCrashLine()` is the same case on `@ttylabs/sigil/error-handler`, and is in
+  `util/crash-line.ts` with the generic crash sentence it shares with the error handler.
+  `should not export main()'s or the locale's plumbing from any subpath` in
+  `test/dist.test.ts` reads every built entry for the six names.
 - **For a host that runs commands inside a screen of its own.** `main()` wrote help,
   `--version`, a formatted result and a rendered error to `process.stdout` and
   `process.stderr` whatever was running it, and `runApp()` catches the console and not
@@ -3790,7 +3800,7 @@ notice ask it.
   is not that.
 - **The same slot carries the exit code a call sets, for a host that asks (SIG-772).**
   `withExitReport()` opens a slot that `errorHandler()` and the help screen tell, through
-  `setRunExitCode()` in `output.ts`, which still writes `process.exitCode` first. It is
+  `setRunExitCode()` in `util/run-slot.ts`, which still writes `process.exitCode` first. It is
   not an option on `main()`, whose contract -- resolves, sets the process's code -- is
   unchanged for every app; the one caller is `commandLine().run()`, and the reasons and
   the limit are under SIG-772 in `src/components/AGENTS.md`.

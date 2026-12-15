@@ -1,7 +1,7 @@
 import { dist, graphBytes, shippedModules, staticBuiltins, staticGraph } from './static-graph.js';
 import { tempDir } from './temp.js';
 import { execFileSync } from 'node:child_process';
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -1647,5 +1647,168 @@ describe('the shipped declarations', () => {
     }
 
     expect(output).toBe('');
+  });
+});
+
+/**
+ * One copy of the locale's state, once its plumbing is out of the public entry
+ * (SIG-1221).
+ *
+ * `saveLocale()` and `mountContext()` read the state in `src/i18n/engine.ts`, and
+ * they are no longer exported from `@ttylabs/sigil/i18n`, so the file that holds
+ * the state is no longer the entry. What keeps it one copy is the bundler putting
+ * `engine.ts` in a chunk of its own that every entry imports, and a build that
+ * inlined it twice would still pass every test over `src/`, which has no entries.
+ * So this writes the state through one built entry and reads it through another,
+ * in a spawned `node` with no bundler or transform of the test runner in between:
+ *
+ * - `main()` is the root entry's, and it loads the catalog (`loadCatalog()`); the
+ *   command reads it back through `@ttylabs/sigil/i18n`.
+ * - A nested `main()` puts the outer locale back by `saveLocale()`, which only the
+ *   root entry's chunk calls; the i18n entry sees it restored.
+ * - A mounted extension is called with `mountContext()`, which the extensions
+ *   chunk calls, and imports `@ttylabs/sigil/i18n` itself -- which is the shape of
+ *   an extension that shares its host's runtime, where `loadMountedCatalog()` must
+ *   find the host's `copy` equal to its own and leave the catalog alone (SIG-1013,
+ *   SIG-1116). If the two entries held a copy each the extension's German would
+ *   replace the host's.
+ *
+ * The extension built end to end, from a real `sigil build`, is
+ * `extension-locales.test.ts` in `packages/cli`.
+ */
+describe('the locale state across built entries', () => {
+  let cached: Record<string, unknown> | undefined;
+
+  /** What the script wrote, by key, from one run shared by the tests below. */
+  function probe(): Record<string, unknown> {
+    if (cached) {
+      return cached;
+    }
+
+    const dir = tempDir('sigil-locale-entries-');
+    const index = pathToFileURL(join(dist, 'index.mjs')).href;
+    const i18n = pathToFileURL(join(dist, 'i18n.mjs')).href;
+    mkdirSync(join(dir, 'ext'));
+    writeFileSync(
+      join(dir, 'ext', 'package.json'),
+      JSON.stringify({
+        name: '@acme/ext',
+        sigil: { extension: './extension.mjs' },
+        version: '1.0.0',
+      })
+    );
+    writeFileSync(
+      join(dir, 'ext', 'extension.mjs'),
+      `import { __, loadMountedCatalog, locale } from ${JSON.stringify(i18n)};
+export default async (context) => {
+  const seen = (globalThis.seen ??= {});
+  seen.context = { copy: typeof context.copy, locale: context.locale };
+  await loadMountedCatalog(context, { de: async () => ({ Hello: 'Hallo from the extension' }) });
+  seen.mounted = [locale(), __\`Hello\`];
+  return { commands: { go: { run() {} } }, desc: 'An extension' };
+};
+`
+    );
+    writeFileSync(
+      join(dir, 'probe.mjs'),
+      `import { main } from ${JSON.stringify(index)};
+import { __, locale } from ${JSON.stringify(i18n)};
+
+const seen = (globalThis.seen ??= {});
+const inner = {
+  locales: { fr: async () => ({ Hello: 'Salut' }) },
+  name: 'inner',
+  run() {
+    seen.inner = [locale(), __\`Hello\`];
+  },
+};
+const outer = {
+  commands: {
+    nested: {
+      async run() {
+        seen.before = [locale(), __\`Hello\`];
+        await main({ argv: [], locale: 'fr', schema: inner });
+        seen.after = [locale(), __\`Hello\`];
+      },
+    },
+  },
+  extensions: { ext: ${JSON.stringify(join(dir, 'ext'))} },
+  locales: { de: async () => ({ Hello: 'Hallo' }) },
+  name: 'outer',
+};
+await main({ argv: ['nested'], locale: 'de', schema: outer });
+await main({ argv: ['ext', 'go'], locale: 'de', schema: outer });
+console.log(JSON.stringify(seen));
+`
+    );
+
+    cached = JSON.parse(
+      execFileSync(process.execPath, [join(dir, 'probe.mjs')], { encoding: 'utf8' })
+    ) as Record<string, unknown>;
+    return cached;
+  }
+
+  it('should read through the i18n entry what main() loaded through the root entry', () => {
+    const seen = probe();
+
+    expect(seen.before).toEqual(['de', 'Hallo']);
+    expect(seen.inner).toEqual(['fr', 'Salut']);
+  });
+
+  it('should read through the i18n entry what a nested main() put back by saveLocale()', () => {
+    expect(probe().after).toEqual(['de', 'Hallo']);
+  });
+
+  it('should leave the host catalog alone for an extension that shares its runtime', () => {
+    const seen = probe();
+
+    expect(seen.context).toEqual({ copy: 'symbol', locale: 'de' });
+    expect(seen.mounted).toEqual(['de', 'Hallo']);
+  });
+});
+
+/**
+ * The plumbing `main()` and the extension mount use, and no public entry exports
+ * (SIG-1221).
+ *
+ * They were exported because the file holding each one was also its subpath's entry
+ * and the state they read is private to it. Nothing outside the package called
+ * them, and a name on an entry is semver after 1.0. The entry that names what it
+ * publishes is what keeps them off, and this reads every built entry rather than
+ * the one a name was last seen on.
+ */
+describe('the names no entry exports', () => {
+  const PLUMBING = [
+    'effectCrashLine',
+    'mountContext',
+    'runCrashes',
+    'runStream',
+    'saveLocale',
+    'setRunExitCode',
+  ];
+
+  it('should not export main()’s or the locale’s plumbing from any subpath', async () => {
+    const manifest = JSON.parse(
+      readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'package.json'), 'utf8')
+    ) as { exports: Record<string, { default?: string } | string> };
+    const exporting: string[] = [];
+    let entries = 0;
+
+    for (const [subpath, target] of Object.entries(manifest.exports)) {
+      const file = typeof target === 'string' ? target : target.default;
+      if (!file?.endsWith('.mjs')) {
+        continue;
+      }
+
+      entries++;
+      const loaded = (await import(pathToFileURL(join(dist, '..', file)).href)) as Record<
+        string,
+        unknown
+      >;
+      exporting.push(...PLUMBING.filter((name) => name in loaded).map((n) => `${subpath} ${n}`));
+    }
+
+    expect(entries).toBeGreaterThan(100);
+    expect(exporting).toEqual([]);
   });
 });

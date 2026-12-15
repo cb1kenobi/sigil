@@ -398,7 +398,7 @@ whatever `SIGIL_LOCALE` said, and the `locales` on its schema were dropped by
 - **`locale` is the tag the host was asked for**, not the one its own catalog was found
   under. `LANG=de_AT` served by the host's `de` is still `de-AT`, so an extension that
   ships `de-AT` is reached by the same chain the host's own is. It is kept by
-  `loadCatalog()` and `setLocale()` as a _question_ (`asked` in `i18n/index.ts`), answered
+  `loadCatalog()` and `setLocale()` as a _question_ (`asked` in `i18n/engine.ts`), answered
   only when an extension is mounted, so a host that mounts nothing resolves nothing it did
   not before -- `loadCatalog()` still skips resolving a locale for an app with no
   `locales`, and a host with none of its own still has one to hand on. `saveLocale()` keeps

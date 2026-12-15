@@ -246,7 +246,7 @@ the entry it belongs to.
   path into `node_modules`. Older than SIG-534: any error an effect threw. The
   handler cannot import the error renderer (this entry is small, and `__` and the
   styler are not), so it asks through the per-call slot `runCrashes()` already
-  reads: `main()` puts `effectCrashLine()` from `error-handler.ts` in it beside
+  reads: `main()` puts `effectCrashLine()` from `util/crash-line.ts` in it beside
   `crashes`, and `write()` in `effect.ts` asks `runCrashLine()`. That is the
   same function the renderer applies, so the sentence is the one `humanText()`
   prints and not a copy, and the whole error goes to `DEBUG=sigil:error` as
@@ -973,18 +973,16 @@ the entry it belongs to.
 
   **What stays public.** `inEnglish()` is imported by name by `@ttylabs/cli`
   (`src/reference/markdown.ts`, `test/reference.test.ts`), so it carries no
-  internal tag and is in the declarations as it was; `saveLocale()` and
-  `mountContext()` are imported only by files inside this package and are
-  stripped -- they are still exported from `dist/i18n.mjs`, which is what the
-  extensions and nested `main()` need, and a test that reaches them imports `src/`.
-  No ejected component's registry entry uses any of the three. Where these belong
-  rather than on the `i18n` subpath is SIG-1115's.
+  internal tag and is in the declarations as it was (SIG-1222 moves it under `internal/`).
+  `saveLocale()` and `mountContext()` were imported only by files inside this package, were
+  stripped from the declarations, and were still exported from `dist/i18n.mjs`; SIG-1221
+  took them off the entry altogether -- see "A nested `main()`" in `src/i18n/AGENTS.md`.
+  No ejected component's registry entry uses any of the three.
 
-  The website's module pages are drawn from the declarations, so the two stripped
-  names are on no page; `STRIPPED` in `website/test/modules.test.ts` names them as the
-  run-time exports a page deliberately omits, and fails once an entry is documented or
-  no longer exported. Not stripping them instead was refused: it would publish what
-  the ticket exists to hide, ahead of SIG-1115 deciding.
+  The website's module pages are drawn from the declarations, and every run-time
+  export of a subpath has to be on its page: the `STRIPPED` list that excused the two
+  names above is gone with them, so a name stripped from the declarations and left on
+  an entry fails `website/test/modules.test.ts` again.
 
   **`Context<T>` is structural in the published types.** Its `id` is `@internal`
   and stripped, so the declaration is `{ readonly defaultValue: T }` and an app can
