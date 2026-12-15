@@ -7939,9 +7939,9 @@ about what a valid app is would be the worse half of the feature.
   target; the bad replacement downloads; a replacement that lands again is looked at twice and not
   three times;) and, between two real processes, by form 1 above:
   `archives - before` is **1** where it was 2, and `runtimes-two-process.test.ts` says so. Disabling
-  the second look fails nine tests: three of `runtimes-reuse.test.ts`, form 1, the two
+  the second look fails ten tests: three of `runtimes-reuse.test.ts`, form 1, the two
   `runtimes-integrity.test.ts` ones that asserted the download, SIG-1187's refused removal, and the
-  two rename-refused ones (SIG-1185).
+  three rename-refused ones (SIG-1185).
 
   **A second look whose removal is refused says so (SIG-1187).** The paragraph above says the note
   after a second look is always the first answer, `'replaced'`. That holds except for one case: the
@@ -7984,11 +7984,13 @@ about what a valid app is would be the worse half of the feature.
   its record is removed by that look, and the build still fails with the rename's own error: there
   is no fetch to start and no note to correct, which is why SIG-1187's refused-removal wording does
   not arrive here. **Once**, as everywhere else: a second `'replaced'` is that same error rather
-  than a third look. The second look can still be the SIG-1133 remover, the window SIG-1157 already
+  than a third look, and the entry the second landing left stays, because a `'replaced'` removes
+  nothing. The second look can still be the SIG-1133 remover, the window SIG-1157 already
   records, and the other build recovers through its `ENOENT` path. Nothing unverified is returned.
   Pinned under `a rename over an executable that is in use` in `runtimes-integrity.test.ts`. Calling
-  `distrust()` once fails both: the verified replacement comes back as the rename's `EPERM`, and the
-  one that does not match is hashed once rather than twice.
+  `distrust()` once fails all three: the verified replacement comes back as the rename's `EPERM`,
+  the one that does not match is hashed once rather than twice, and a second replacement is hashed
+  once and leaves the first landing rather than the second.
 
   **Both renames into the cache retry what Windows refuses as busy (SIG-723).**
   The record's rename and the executable's go through `renameWithRetrySync()` from

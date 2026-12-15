@@ -1592,7 +1592,9 @@ function distrust(
  * checked against its own record by the same `distrust()` -- the same record, the same hash, and a
  * removal if it fails -- and used if it passes, which saves the download the first answer would
  * have started. **Once**: a second `'replaced'` is another build at work again, and chasing it is
- * a loop with no end, so the caller downloads as it did before.
+ * a loop with no end, so the caller downloads as it did before. The rename `catch` in `download()`
+ * asks too (SIG-1185): it uses only whether the answer is `undefined`, and fails with the rename's
+ * own error where the other two callers download.
  *
  * What the caller is told when it does download is the **first** answer, which is the true one:
  * the entry it judged was changed by another build. The second check is only a reason it did not
