@@ -1781,6 +1781,87 @@ console.log(JSON.stringify(seen));
   });
 });
 
+/** The plumbing of `main()` and the locale, which no public entry exports (SIG-1221). */
+const PLUMBING = [
+  'effectCrashLine',
+  'mountContext',
+  'runCrashes',
+  'runStream',
+  'saveLocale',
+  'setRunExitCode',
+];
+
+/** What `@ttylabs/cli` imports and an app does not, which is on `./internal/toolchain` alone (SIG-1222). */
+const TOOLCHAIN = [
+  'commandSlotIsOptional',
+  'descriptionLine',
+  'inEnglish',
+  'splitDiagnostic',
+  'usageTakesOptions',
+];
+
+const packageManifest = JSON.parse(
+  readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'package.json'), 'utf8')
+) as { exports: Record<string, { default?: string } | string> };
+
+let entriesProbe: Promise<{ count: number; where: Record<string, string[]> }> | undefined;
+
+/**
+ * Which built entries export each of `PLUMBING` and `TOOLCHAIN`, read once for every test
+ * that asks.
+ *
+ * Importing all 130 entries through the test runner, which transforms every chunk it
+ * loads, passed vitest's 10 s default on a cold macOS runner (CI, node 26: SIG-1221's
+ * plumbing test, then this file's toolchain test). One plain `node` that imports them is
+ * the cheaper read -- 72 ms against 196 ms warm -- and the budget is still named, since a
+ * spawn can be slow cold. **One definition of the pass**, because two copies of it are two
+ * passes over 130 modules and two ways to read the manifest.
+ *
+ * @returns The number of entries read, and for each name the subpaths that export it.
+ */
+function entriesExporting(): Promise<{ count: number; where: Record<string, string[]> }> {
+  entriesProbe ??= (async () => {
+    const entries: Record<string, string> = {};
+
+    for (const [subpath, target] of Object.entries(packageManifest.exports)) {
+      const file = typeof target === 'string' ? target : target.default;
+      if (file?.endsWith('.mjs')) {
+        entries[subpath] = pathToFileURL(join(dist, '..', file)).href;
+      }
+    }
+
+    const script = join(tempDir('sigil-entries-probe-'), 'probe.mjs');
+    writeFileSync(
+      script,
+      `const entries = ${JSON.stringify(entries)};
+const names = ${JSON.stringify([...PLUMBING, ...TOOLCHAIN])};
+const where = Object.fromEntries(names.map((name) => [name, []]));
+
+for (const [subpath, url] of Object.entries(entries)) {
+  const loaded = await import(url);
+
+  for (const name of names) {
+    if (name in loaded) {
+      where[name].push(subpath);
+    }
+  }
+}
+
+console.log(JSON.stringify(where));
+`
+    );
+
+    const { stdout } = await execFileAsync(process.execPath, [script], {
+      encoding: 'utf8',
+      timeout: ENTRIES_TEST,
+    });
+
+    return { count: Object.keys(entries).length, where: JSON.parse(stdout) };
+  })();
+
+  return entriesProbe;
+}
+
 /**
  * The plumbing `main()` and the extension mount use, and no public entry exports
  * (SIG-1221).
@@ -1792,58 +1873,16 @@ console.log(JSON.stringify(seen));
  * the one a name was last seen on.
  */
 describe('the names no entry exports', () => {
-  const PLUMBING = [
-    'effectCrashLine',
-    'mountContext',
-    'runCrashes',
-    'runStream',
-    'saveLocale',
-    'setRunExitCode',
-  ];
-
-  // measured on the machine that wrote it at 196 ms warm when the entries were imported by the
-  // test runner, which transforms every chunk it loads; on a cold macOS runner that import of
-  // 130 entries passed 10 s (CI, node 26). One plain `node` that imports them is the cheaper
-  // read -- no transform -- and the budget is still named, since a spawn can be slow cold
   it(
     'should not export the plumbing of main() and the locale from any subpath',
     { timeout: ENTRIES_TEST },
     async () => {
-      const manifest = JSON.parse(
-        readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'package.json'), 'utf8')
-      ) as { exports: Record<string, { default?: string } | string> };
-      const entries: Record<string, string> = {};
+      const { count, where } = await entriesExporting();
 
-      for (const [subpath, target] of Object.entries(manifest.exports)) {
-        const file = typeof target === 'string' ? target : target.default;
-        if (file?.endsWith('.mjs')) {
-          entries[subpath] = pathToFileURL(join(dist, '..', file)).href;
-        }
-      }
-
-      const script = join(tempDir('sigil-plumbing-entries-'), 'probe.mjs');
-      writeFileSync(
-        script,
-        `const entries = ${JSON.stringify(entries)};
-const plumbing = ${JSON.stringify(PLUMBING)};
-const exporting = [];
-
-for (const [subpath, url] of Object.entries(entries)) {
-  const loaded = await import(url);
-  exporting.push(...plumbing.filter((name) => name in loaded).map((name) => \`\${subpath} \${name}\`));
-}
-
-console.log(JSON.stringify(exporting));
-`
+      expect(count).toBeGreaterThan(100);
+      expect(Object.fromEntries(PLUMBING.map((name) => [name, where[name]]))).toEqual(
+        Object.fromEntries(PLUMBING.map((name) => [name, []]))
       );
-
-      const { stdout } = await execFileAsync(process.execPath, [script], {
-        encoding: 'utf8',
-        timeout: ENTRIES_TEST,
-      });
-
-      expect(Object.keys(entries).length).toBeGreaterThan(100);
-      expect(JSON.parse(stdout)).toEqual([]);
     }
   );
 });
@@ -1859,44 +1898,20 @@ console.log(JSON.stringify(exporting));
  * This reads every built entry rather than the one a name was last seen on.
  */
 describe('the toolchain’s names', () => {
-  const TOOLCHAIN = [
-    'commandSlotIsOptional',
-    'descriptionLine',
-    'inEnglish',
-    'splitDiagnostic',
-    'usageTakesOptions',
-  ];
+  it(
+    'should export each name from ./internal/toolchain and from no other subpath',
+    { timeout: ENTRIES_TEST },
+    async () => {
+      const { where } = await entriesExporting();
 
-  const manifest = JSON.parse(
-    readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'package.json'), 'utf8')
-  ) as { exports: Record<string, { default?: string } | string> };
-
-  it('should export each name from ./internal/toolchain and from no other subpath', async () => {
-    const where = new Map<string, string[]>();
-
-    for (const [subpath, target] of Object.entries(manifest.exports)) {
-      const file = typeof target === 'string' ? target : target.default;
-      if (!file?.endsWith('.mjs')) {
-        continue;
-      }
-
-      const loaded = (await import(pathToFileURL(join(dist, '..', file)).href)) as Record<
-        string,
-        unknown
-      >;
-
-      for (const name of TOOLCHAIN.filter((n) => n in loaded)) {
-        where.set(name, [...(where.get(name) ?? []), subpath]);
-      }
+      expect(Object.fromEntries(TOOLCHAIN.map((name) => [name, where[name]]))).toEqual(
+        Object.fromEntries(TOOLCHAIN.map((name) => [name, ['./internal/toolchain']]))
+      );
     }
-
-    expect(Object.fromEntries(where)).toEqual(
-      Object.fromEntries(TOOLCHAIN.map((name) => [name, ['./internal/toolchain']]))
-    );
-  });
+  );
 
   it('should publish the key table under ./internal/i18n-keys and not under ./i18n-keys', () => {
-    expect(Object.keys(manifest.exports)).toContain('./internal/i18n-keys');
-    expect(Object.keys(manifest.exports)).not.toContain('./i18n-keys');
+    expect(Object.keys(packageManifest.exports)).toContain('./internal/i18n-keys');
+    expect(Object.keys(packageManifest.exports)).not.toContain('./i18n-keys');
   });
 });
