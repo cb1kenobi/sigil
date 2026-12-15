@@ -3,6 +3,7 @@ import { installExtension, upgradeExtension } from '../../../src/extensions/inst
 import { parseSource, type ParsedSource } from '../../../src/extensions/install/source.js';
 import { CLIError } from '../../../src/util/cli-error.js';
 import { whichSync } from '../../../src/which.js';
+import { REMOVAL_LEAK } from '../../refused-removal.js';
 import { tgz, type Member } from '../../tar.js';
 import { tempDir } from '../../temp.js';
 import { built, GIT_TEST_TIMEOUT, repositoryIn, sigilPkg } from './helpers.js';
@@ -13,11 +14,12 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 /**
  * A scratch directory that cannot be removed (SIG-1124).
  *
- * Windows answers `EBUSY` for a directory a process has only just let go of, after the retries
- * `rmSync` is given, and the removal is in a `finally`: what it threw replaced the error the
- * install was already failing with. Nothing else can make `rmSync` fail the same way on every
- * platform, so it is replaced here -- by one that refuses the directories this file names and
- * removes everything else, the test directories included, as the real one does.
+ * Windows refuses a directory a process has only just let go of, after the retries `rmSync` is
+ * given, and the removal is in a `finally`: what it threw replaced the error the install was
+ * already failing with. Nothing else can make `rmSync` fail the same way on every platform, so
+ * it is replaced here -- by `refusedRemoval()`, the error this node gives, for the directories
+ * this file names, and it removes everything else, the test directories included, as the real
+ * one does.
  */
 const refuse = vi.hoisted(() => ({
   /** Every path `rmSync` was asked to remove, refused or not. */
@@ -26,6 +28,7 @@ const refuse = vi.hoisted(() => ({
 }));
 
 vi.mock('node:fs', async (original) => {
+  const { refusedRemoval: refuseRemoval } = await import('../../refused-removal.js');
   const actual = await original<typeof import('node:fs')>();
 
   return {
@@ -33,10 +36,7 @@ vi.mock('node:fs', async (original) => {
     rmSync(path: string, options?: Parameters<typeof actual.rmSync>[1]): void {
       refuse.asked.push(String(path));
       if (refuse.when(String(path))) {
-        throw Object.assign(new Error(`EBUSY: resource busy or locked, rmdir '${path}'`), {
-          code: 'EBUSY',
-          path,
-        });
+        throw refuseRemoval(String(path));
       }
 
       actual.rmSync(path, options);
@@ -113,7 +113,7 @@ describe.skipIf(whichSync('git') === undefined)(
       expect((error as Error).message).toMatch(
         /^Refusing git\+file:\/\/\/.*: its tree is larger than 1 MiB/
       );
-      expect((error as Error).message).not.toMatch(/EBUSY/);
+      expect((error as Error).message).not.toMatch(REMOVAL_LEAK);
       // left for the sweep of `.partial-*`, which removes it once it is an hour old
       expect(leftovers()).toHaveLength(1);
     });
@@ -123,7 +123,7 @@ describe.skipIf(whichSync('git') === undefined)(
       const error = await fetchGit(sourceOf(address), dir, 1024 * 1024).catch((e: unknown) => e);
 
       expect(error).toBeInstanceOf(CLIError);
-      expect((error as Error).message).not.toMatch(/EBUSY|rmdir/);
+      expect((error as Error).message).not.toMatch(REMOVAL_LEAK);
       expect((error as Error).message).not.toContain('.partial-');
     });
 
@@ -201,7 +201,7 @@ describe('an install whose scratch directory stays', () => {
     const error = await upgradeExtension('ext', { dir, dryRun: true }).catch((e: unknown) => e);
 
     expect((error as Error).message).toMatch(/the package has no package.json/);
-    expect((error as Error).message).not.toMatch(/EBUSY/);
+    expect((error as Error).message).not.toMatch(REMOVAL_LEAK);
   });
 
   it.skipIf(process.platform === 'win32')(
@@ -218,7 +218,7 @@ describe('an install whose scratch directory stays', () => {
 
       // the failure is the record's, in whatever words the platform has for a rename onto a directory
       expect(error).toBeInstanceOf(Error);
-      expect((error as Error).message).not.toMatch(/EBUSY/);
+      expect((error as Error).message).not.toMatch(REMOVAL_LEAK);
       // the version directory could not be removed, and is the next install's to sweep
       expect(existsSync(join(dir, 'ext', '1.0.0'))).toBe(true);
     }

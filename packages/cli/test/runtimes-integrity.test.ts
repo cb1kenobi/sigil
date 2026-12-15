@@ -1,4 +1,5 @@
 import { writeExecutable } from '../../sigil/test/executable.ts';
+import { REMOVAL_LEAK } from '../../sigil/test/refused-removal.ts';
 import {
   LINUX as TARGET,
   VERSION,
@@ -61,8 +62,9 @@ const waited: number[] = [];
 let beforeRename: ((to: string) => void) | undefined;
 
 /**
- * Whether a removal of this path fails, as Windows' `EBUSY` does for a directory a scanner holds
- * (SIG-1125). Nothing else makes `rmSync` fail the same way on every platform.
+ * Whether a removal of this path fails. Nothing else makes `rmSync` fail the same way on every
+ * platform, so the mock throws `refusedRemoval()`, the error this node gives for a directory
+ * that will not go (SIG-1125, SIG-1160).
  */
 const unremovable = vi.hoisted(() => ({ removing: (_path: string): boolean => false }));
 
@@ -70,6 +72,7 @@ const unremovable = vi.hoisted(() => ({ removing: (_path: string): boolean => fa
 let afterRemove: ((path: string) => void) | undefined;
 
 vi.mock('node:fs', async (original) => {
+  const { refusedRemoval } = await import('../../sigil/test/refused-removal.ts');
   const actual = await original<typeof import('node:fs')>();
 
   return {
@@ -87,9 +90,7 @@ vi.mock('node:fs', async (original) => {
     },
     rmSync: (path: string, options?: Parameters<typeof actual.rmSync>[1]) => {
       if (unremovable.removing(String(path))) {
-        throw Object.assign(new Error(`EBUSY: resource busy or locked, rmdir '${path}'`), {
-          code: 'EBUSY',
-        });
+        throw refusedRemoval(String(path));
       }
 
       const removed = actual.rmSync(path, options);
@@ -205,7 +206,7 @@ describe('verifying a runtime against its own origin', () => {
       const refusal = await resolve('node', VERSION, TARGET).catch((error: Error) => error);
 
       expect((refusal as Error).message).toContain('Refusing node 9.9.9');
-      expect((refusal as Error).message).not.toMatch(/EBUSY|rmdir/);
+      expect((refusal as Error).message).not.toMatch(REMOVAL_LEAK);
       // left for `sweep()`, which removes a `<version>.partial-*` directory once it is an hour old
       const left = readdirSync(join(box, 'cache', 'sigil/runtimes', 'node'));
 
@@ -650,9 +651,9 @@ describe('verifying a runtime against its own origin', () => {
         for (const attempt of [1, 2]) {
           const refusal = await resolve('node', VERSION, TARGET).catch((error: Error) => error);
 
-          // an error, so it was not used; and the refusal, not the removal's `EBUSY`
+          // an error, so it was not used; and the refusal, not the removal's
           expect((refusal as Error).message, `attempt ${attempt}`).toMatch(/Refusing node 9\.9\.9/);
-          expect((refusal as Error).message).not.toMatch(/EBUSY|rmdir/);
+          expect((refusal as Error).message).not.toMatch(REMOVAL_LEAK);
         }
 
         // it is still there, which is why the second attempt is the case that matters
@@ -705,7 +706,7 @@ describe('verifying a runtime against its own origin', () => {
           // the rename's error, which is an error and so not a path that came back, and not the removal's
           expect(used, `attempt ${attempt}`).toBeInstanceOf(Error);
           expect((used as Error).message, `attempt ${attempt}`).toMatch(/EPERM/);
-          expect((used as Error).message, `attempt ${attempt}`).not.toMatch(/EBUSY|rmdir/);
+          expect((used as Error).message, `attempt ${attempt}`).not.toMatch(REMOVAL_LEAK);
 
           // the leftover was seen as left, downloaded over, and refused in each run: at least once,
           // since Windows retries what it refuses as busy, and a count of exactly one would not hold there
@@ -757,7 +758,7 @@ describe('verifying a runtime against its own origin', () => {
             expect((refusal as Error).message, `attempt ${attempt}`).toMatch(
               /Refusing bun 9\.9\.9/
             );
-            expect((refusal as Error).message).not.toMatch(/EBUSY|rmdir/);
+            expect((refusal as Error).message).not.toMatch(REMOVAL_LEAK);
           }
         }
       );
@@ -925,7 +926,7 @@ describe('verifying a runtime against its own origin', () => {
       const failure = await resolve('node', VERSION, TARGET).catch((error: Error) => error);
 
       expect((failure as Error).message).toMatch(/EPERM/);
-      expect((failure as Error).message).not.toMatch(/EBUSY|rmdir/);
+      expect((failure as Error).message).not.toMatch(REMOVAL_LEAK);
       // it did not pass for a runtime: it is still what the other build left
       expect(readFileSync(join(cached('node'), NAME('node')), 'utf-8')).toBe('SOMETHING ELSE');
     });

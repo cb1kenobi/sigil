@@ -2589,8 +2589,14 @@ asserted by reading the record and the mount's directory back.
       plain `finally` put back each site's error-kept and success cases fail. The mock is the only
       thing those files hold: what Windows really answers is the next bullet.
     - **A real refusal, from something really held, on Windows (SIG-1131).** Every test above
-      replaces `rmSync` or `writeFileSync` with a function that throws an `EBUSY`-shaped error, which
-      proves each decision on every platform and nothing about what Windows says. `real-busy.test.ts`
+      replaces `rmSync` or `writeFileSync` with a function that throws, which
+      proves each decision on every platform and nothing about what Windows says. A removal
+      throws `refusedRemoval()` (`packages/sigil/test/refused-removal.ts`, SIG-1160), the error
+      this node gives for a directory that will not go: `EBUSY` from `rmdir` before node 24 and
+      `EPERM` from `rm` from 24 on, the measurement below. A file is `unlink` before 24 and `rm`
+      from then, which is the `bunfig.toml` in `dependencies-restore.test.ts`. The write stays
+      `EBUSY` from `open`, which all three nodes answered. The cli tests import it by relative
+      path and `packages/cli/turbo.json` names the file, as it does `executable.ts`. `real-busy.test.ts`
       here and `compile-real-busy.test.ts` in `packages/cli` hold a thing for real and mock nothing
       (`it.runIf`/`describe.runIf` `win32`; only the three Windows jobs run them, and they were run
       there on node 22, 24 and 26, which is the whole of their evidence). **What holds what.** A

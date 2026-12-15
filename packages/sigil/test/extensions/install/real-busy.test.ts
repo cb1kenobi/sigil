@@ -20,11 +20,13 @@ import { basename, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
- * A real `EBUSY`, on Windows (SIG-1131).
+ * A real refusal, on Windows (SIG-1131).
  *
  * `scratch-removal.test.ts` and `dependencies-restore.test.ts` replace `node:fs` with a function
- * that throws an `EBUSY`-shaped error, which proves the decisions on every platform and nothing
- * about what Windows says. These hold something real: a process that has a directory as its
+ * that throws, which proves the decisions on every platform and nothing about what Windows says.
+ * A removal throws `refusedRemoval()`, the error this node gives; a write stays `EBUSY` from
+ * `open`, which a held file answered on node 22, 24 and 26. These hold something real: a process
+ * that has a directory as its
  * working directory, which is what refuses the removal of that directory, and a file opened
  * with no sharing, which is what refuses a write to it. Nothing here is mocked, so each test
  * proves the same claim as its sibling against the answer the file system gives.

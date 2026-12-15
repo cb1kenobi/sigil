@@ -13,9 +13,10 @@ import { rmSync } from 'node:fs';
  * Removes a scratch directory, and never fails (SIG-1124).
  *
  * It is called from a `finally`, and a `finally` that throws replaces what the `try` was
- * throwing. Windows answers `EBUSY` for a directory a process has only just let go of -- the
- * scanner, or a handle outliving the child -- after the retries have run out, so an install
- * refused for being too large was told `EBUSY ... rmdir '<scratch>'` instead of why. A directory
+ * throwing. Windows answers `EBUSY` from `rmdir` on node 22, and `EPERM` from `rm` on node 24
+ * and later, for a directory a process has only just let go of -- the scanner, or a handle
+ * outliving the child -- after the retries have run out (SIG-1131). An install refused for
+ * being too large was told `EBUSY ... rmdir '<scratch>'` instead of why. A directory
  * that cannot be removed is left where it is whether or not an error is in flight, **and the
  * caller says what reclaims it**: for `makeScratch()`'s `.partial-*` it is `sweepPartials()`, an
  * hour on, and for a runtime download's `.partial-*` the sweep that runs before the next download.
