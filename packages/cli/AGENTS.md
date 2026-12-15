@@ -4681,31 +4681,58 @@ other is refused with numbers.
   and these pass. A planted `.git` is no ceiling under a **workspace root**, though, since the
   walk goes past a `.git` with one above it: so `runtime-range-followups.test.ts` also mocks home
   to the temp directory unless a test names another, and nothing at or above `TMPDIR` is read.
-  The spawned toolchain tests in `runtime-range.test.ts` cannot mock `node:os` and have the
-  `.git` alone, so a `TMPDIR` inside a pnpm or Yarn workspace can still break those.
+  A spawned toolchain cannot mock `node:os`. The refusals in `runtime-range.test.ts` plant a
+  workspace root that names no manager (`capped()`, SIG-1179), which stops the walk whatever is
+  above. The one spawned app that is in range never walks.
 
-  **The rest of the suite was audited, and the one unbounded refusal now plants its own
-  ceiling (SIG-1179).** SIG-1150 planted the boundary in the tests it was looking at. The
+  **The rest of the suite was audited for a lockfile and for a workspace root above the temp
+  directory (SIG-1179).** SIG-1150 planted the boundary in the tests it was looking at. The
   walk is reached from a test in exactly two files, and `should list every test that reads a
-  package manager from a temp directory` fails when a third calls `packageManagerOf`,
-  `detectedManager`, `installCommand`, `pnpFileOf` or `checkRuntime`.
+  package manager from a temp directory` fails when another file under a `test/` directory
+  imports `build/package-manager` or `build/runtime-range`. Matching the import is what sees
+  a renamed binding (`packageManagerOf as pm`, then `.map(pm)`) and a helper that is not
+  itself a `*.test.ts`, which a scan for `name(` missed.
   `runtime-range-followups.test.ts` plants `bounded()` and mocks home to the temp directory,
   and each assertion that names a manager plants that answer in a directory the test owns.
-  `runtime-range.test.ts` plants `bounded()` on every app whose refusal prints an install
-  line. The one that did not was the hoisted runtime reached through a symlink: it built the
-  repository with `tempDir()` and then discarded the bounded root `appWith()` had made, so
-  the refusal walked past the temp directory and a `yarn.lock` above it changed `npm install`
-  into `yarn add`. The assertion matched only the version, so the suite still passed. It now
-  plants that lockfile above a repository it bounds, and the refusal has to say `npm install`.
-  Taking the boundary off fails that test on `yarn add`. A spawned `sigil check` or `sigil
-  build` from this checkout does not walk: the toolchain's peer range is `workspace:^`, and
-  `checkRuntime` returns before the install line. The only spawned toolchain with a real
-  range is `toolchainWith()` in that same file. The app it lets through is in range, so the
-  walk never runs; the three it refuses are `bounded()`. The same audit ran the suite with
-  `TMPDIR` under a directory holding a `yarn.lock` and a `bun.lock`. Nothing else failed. A
-  real `npm`, `pnpm` or `bun` install in a temp directory does not treat those two files as a
-  workspace, `installedPnpmVersion()` only asks `pnpm --version`, and the website's package
-  manager is browser storage.
+  `runtime-range.test.ts` plants `bounded()` and `capped()` on every app whose refusal walks.
+  `capped()` writes `workspaces: []`, a workspace root that names no manager, so a
+  `pnpm-workspace.yaml` above the temp directory cannot reopen the walk the way a planted
+  `.git` allows. The hoisted runtime reached through a symlink used to discard the bounded
+  root `appWith()` had made, so a `yarn.lock` above the temp directory changed `npm install`
+  into `yarn add` while the assertion matched only the version. It now plants that lockfile
+  under a workspace root, and the repository is `capped()`, so the refusal has to say `npm
+  install`. Taking `capped()` off fails that test on `yarn add`, and fails `should refuse
+  with npm install when a workspace root sits above the app` on `pnpm add`. A spawned `sigil
+  check` or `sigil build` from this checkout does not walk: the toolchain's peer range is
+  `workspace:^`, and `checkRuntime` returns before the install line. The only spawned
+  toolchain with a real range is `toolchainWith()` in that same file. The app it lets through
+  is in range, so the walk never runs; the three it refuses are `capped()`.
+
+  The first pass ran the suite with `TMPDIR` under a `yarn.lock` and a `bun.lock`: 630 files
+  passed, 2 skipped; 25897 tests passed, 48 skipped. The review then ran it under a
+  `pnpm-workspace.yaml` and a `package.json` with `workspaces`, and six tests failed, four
+  of them in-process `checkRuntime()` calls in `runtime-range.test.ts` and two spawned
+  `sigil check` / `sigil build` refusals from the same file. With `capped()` on those
+  refusals, the same shape -- a `pnpm-workspace.yaml` and `workspaces: ["members/*"]`, a
+  root the walk cannot pass and a glob that does not name the temp directory -- passed:
+  630 files, 2 skipped; 25902 tests passed, 48 skipped. Nothing was written above `TMPDIR`.
+  A glob of `**` is a different question: npm then treats every temp package as a member of
+  that root, which is npm's own workspace membership and not this walk.
+
+  Two nested vitest runs read that same workspace root to place their module cache, and with
+  one above `TMPDIR` they used to write `node_modules/.vitest-cache` there. The pass or fail
+  did not change, and a lockfile alone did not trigger it. They are the guides' `$ npm test`
+  steps (`guides.test.ts`, the Testing guide among them) and the scaffolded suites in
+  `new-tui.test.ts`. Both spread `NESTED_VITEST_CACHE`, which sets
+  `VITEST_FS_MODULE_CACHE_PATH` to `node_modules/.vitest-cache` and vitest resolves inside
+  the app. `should keep a nested vitest cache inside the temp app when a workspace root is
+  above it` fails when that variable is absent: the cache appears above the temp directory.
+  Vitest still asks `searchForWorkspaceRoot` for `server.fs.allow`. That read writes nothing
+  and changes no result. A real `npm install` (`new-linters.test.ts`) and a real `bun install`
+  (`dependencies.test.ts`) do not treat a `yarn.lock` or a `bun.lock` above the temp directory
+  as a workspace. Nothing in the suite runs a real `pnpm install` in a temp directory.
+  `installedPnpmVersion()` only asks `pnpm --version`, and the website's package manager is
+  browser storage.
 
   **`pnpm add` at a workspace root says `-w`, measured (SIG-1150).** Adding a tarball in a
   scratch workspace (`pnpm-workspace.yaml` plus a member package, a scratch store): **pnpm 9.15.9
