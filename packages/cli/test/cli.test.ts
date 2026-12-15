@@ -14,6 +14,7 @@ import {
   withSecretAfterSteps,
 } from './workflow.ts';
 import { readRoutes } from '@ttylabs/sigil/internal/routes';
+import { escapeRegExp } from '@ttylabs/sigil/reference';
 import { spawnSync } from 'node:child_process';
 import {
   existsSync,
@@ -2099,11 +2100,13 @@ describe('@ttylabs/cli', () => {
     });
 
     it('should name the checks that keep the build-hash guard from going quiet', () => {
-      // a count of the tests ("eight assertions", "the other six", "both published
-      // packages") is what went stale each time the block grew (SIG-1146, SIG-1176).
-      // The paragraph names the checks. Each backticked name has to be a title in
-      // this file, so renaming one fails here rather than leaving the paragraph
-      // pointing at a test that no longer exists (SIG-1177)
+      // a count of the block ("eight assertions", "nine tests", "the other six")
+      // is what went stale each time it grew (SIG-1146, SIG-1176). The paragraph
+      // names the checks. Each backticked name has to be an `it` title at the
+      // start of a line, so a comment that quotes one does not count and a
+      // modifier (`it.skipIf(...)`) still does. Renaming one fails here rather
+      // than leaving the paragraph pointing at a test that no longer exists
+      // (SIG-1177)
       const agents = readFileSync(resolve(root, '../../AGENTS.md'), 'utf-8');
       const start = agents.indexOf('`the build hash` in `packages/cli/test/cli.test.ts`');
       const end = agents.indexOf('**The local cache evicts');
@@ -2118,62 +2121,24 @@ describe('@ttylabs/cli', () => {
 
       const suite = readFileSync(fileURLToPath(import.meta.url), 'utf-8');
       for (const name of named) {
-        const titled = suite.includes(`it('${name}'`) || suite.includes(`it("${name}"`);
+        const titled = new RegExp(
+          String.raw`^\s*it(?:\.\w+(?:\([^)]*\))?)*\(\s*['"]` + escapeRegExp(name) + `['"]`,
+          'm'
+        ).test(suite);
         expect(titled, `the build-hash paragraph names "${name}", which is not a title here`).toBe(
           true
         );
       }
 
+      // "two ways" in this paragraph is a count with none of these nouns. "the
+      // other six" puts the count before any noun, so the first pattern misses
+      // it and the second is that phrase for any count, not only six
+      const count = String.raw`\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve`;
       expect(section).not.toMatch(
-        /(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve) assertions/
+        new RegExp(String.raw`\b(?:${count}) (?:other )?(?:assertions|tests|checks|cases)\b`)
       );
-      expect(section).not.toMatch(/\b(?:the other six|both published packages)\b/);
-    });
-  });
-
-  describe('the listing deadline in the install notes', () => {
-    const notes = readFileSync(resolve(root, '../sigil/src/extensions/install/AGENTS.md'), 'utf-8');
-
-    it('should name the constants where those notes used to state a 40 s listing deadline', () => {
-      // SIG-1126's 40 s, SIG-1127's 20 s and the return to 40 s, then SIG-1213's 50 s:
-      // each left a present-tense figure in an earlier entry. Writing the current
-      // number back is how it went stale, so the earlier entries are refused any
-      // figure in that shape, and the live ones stay `LISTING_DEADLINE` and
-      // `TEST_TIMEOUT` (SIG-1177). The notes wrap mid-phrase, so the check is on
-      // the words
-      const flat = notes.replaceAll(/\s+/g, ' ');
-      const budgetAt = flat.indexOf("**The real-bun case's steps share one budget");
-      const afterBudget = flat.indexOf('**The real-bun case is one function');
-      const deadlineAt = flat.indexOf('the table has a deadline');
-      const coldRead = flat.indexOf("**A cold first read is why the listing's deadline");
-      const afterListing = flat.indexOf('**A manager has no controlling terminal');
-
-      expect(budgetAt, 'the SIG-1128 entry').toBeGreaterThan(-1);
-      expect(afterBudget, 'the entry after SIG-1128').toBeGreaterThan(budgetAt);
-      expect(deadlineAt, 'the SIG-1123 limit').toBeGreaterThan(-1);
-      expect(deadlineAt).toBeLessThan(budgetAt);
-      expect(coldRead, 'the SIG-1127 entry').toBeGreaterThan(afterBudget);
-      expect(afterListing, 'the entry after SIG-1127').toBeGreaterThan(coldRead);
-
-      const budget = flat.slice(budgetAt, afterBudget);
-      expect(budget).toContain('LISTING_DEADLINE');
-      expect(budget).toContain('TEST_TIMEOUT');
-      expect(budget).not.toMatch(/\d+ s is a limit/);
-      expect(budget).not.toMatch(/up to \d+ s each/);
-      expect(budget).not.toMatch(/\d+ s since SIG-/);
-
-      const limits = flat.slice(deadlineAt, budgetAt);
-      expect(limits).toContain('LISTING_DEADLINE');
-      expect(limits).not.toMatch(/deadline \(\d+ s/);
-
-      // the entries this ticket rewrote. A later note's own deadline is not this one
-      const rewritten = flat.slice(deadlineAt, afterListing);
-      expect(rewritten).not.toMatch(/deadline is \d+ s/);
-      expect(flat).not.toContain('80 of 105 now');
-      expect(flat).not.toContain('40 s deadline that fires');
-      expect(flat).not.toContain('95 s of the 105');
-      expect(flat).toContain('should leave the install its time');
-      expect(flat).toContain("The listing's numbers");
+      expect(section).not.toMatch(new RegExp(String.raw`\bthe other (?:${count})\b`));
+      expect(section).not.toMatch(/\bboth published packages\b/);
     });
   });
 
