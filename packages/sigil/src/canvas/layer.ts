@@ -7,7 +7,7 @@
  * anchor, and it does not know its anchor" is about the *screen*; a layer's
  * origin is canvas-relative, so it is a number this module can have.
  *
- * Nothing below the composite changes. `diff()` sees `front` against `back` and
+ * Nothing below the composite changes. `diffCells()` sees `front` against `back` and
  * has no idea how `back` got its contents, so this is a pass at the end of
  * `paint()` and the wire is whatever the diff makes of the result.
  */

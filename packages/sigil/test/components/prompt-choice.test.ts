@@ -44,8 +44,7 @@ describe('the glyphs and the choice helpers', () => {
           { kind: 'choice', offered: true },
         ],
         0,
-        1,
-        false
+        { direction: 1, loop: false }
       )
     ).toBe(2);
   });

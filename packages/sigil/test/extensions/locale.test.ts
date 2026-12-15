@@ -6,7 +6,7 @@ import {
   mountContext,
   saveLocale,
   setLocale,
-} from '../../src/i18n/index.js';
+} from '../../src/i18n/engine.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 afterEach(async () => {
@@ -14,9 +14,9 @@ afterEach(async () => {
 });
 
 /** A second copy of the module, which is what an extension built against its own package carries. */
-async function otherCopy(): Promise<typeof import('../../src/i18n/index.js')> {
+async function otherCopy(): Promise<typeof import('../../src/i18n/engine.js')> {
   vi.resetModules();
-  return import('../../src/i18n/index.js');
+  return import('../../src/i18n/engine.js');
 }
 
 const de: Catalog = { 'Hello, {0}!': 'Hallo, {0}!' };

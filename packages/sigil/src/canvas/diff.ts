@@ -137,7 +137,7 @@ function clusterStart(buffer: CellBuffer, x: number, y: number): number {
  * @param opts - The style table, and whether to ignore the previous frame.
  * @returns The sequence and the final cursor position.
  */
-export function diff(previous: CellBuffer, next: CellBuffer, opts: DiffOptions): DiffResult {
+export function diffCells(previous: CellBuffer, next: CellBuffer, opts: DiffOptions): DiffResult {
   const { styles } = opts;
   const width = next.width;
   const height = next.height;

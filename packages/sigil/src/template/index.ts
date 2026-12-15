@@ -7,7 +7,7 @@
  * is a module name rather than a choice: it is what `jsxImportSource` resolves.
  *
  * What is also here, and reads oddly until you know why, is the handful of
- * functions `emit()` uses for its leaves: `applyProp()`, `applyProps()`,
+ * functions `emit()` uses for its leaves: `applyProp()`,
  * `applyRef()`, `splitRefs()`, `applyText()`, `appendValue()`, `rawElement()`,
  * `rootElement()` and `runComponent()`. They are exported because the *build* emitter in
  * `@ttylabs/cli` calls exactly those -- generated code is a call to each of them
@@ -24,7 +24,6 @@
 export {
   appendValue,
   applyProp,
-  applyProps,
   applyRef,
   applyText,
   type ComponentRef,

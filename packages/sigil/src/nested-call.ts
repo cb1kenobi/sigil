@@ -1,4 +1,4 @@
-import { saveLocale } from './i18n/index.js';
+import { saveLocale } from './i18n/engine.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 /**

@@ -274,7 +274,13 @@ function enumeratorAt(opts: OutlineMarkerOptions, depth: number): OutlineEnumera
 }
 
 /** The part of the options a marker is drawn from, which `tree()` shares. */
-export type OutlineMarkerOptions = Pick<OutlineOptions, 'enumerator' | 'start'>;
+export type OutlineMarkerOptions = Pick<OutlineOptions, 'enumerator' | 'start'> & {
+  /**
+   * Draw the bullets with ASCII only. Defaults to `false`: unlike `outline()`, the
+   * markers do not look at the terminal, so a caller that did passes its answer.
+   */
+  ascii?: boolean;
+};
 
 /**
  * The markers of one list, drawn on one line each and as wide as the widest.
@@ -286,15 +292,13 @@ export type OutlineMarkerOptions = Pick<OutlineOptions, 'enumerator' | 'start'>;
  *
  * @param entries - The list.
  * @param depth - How deep it is.
- * @param opts - The options.
- * @param ascii - Whether to keep to ASCII.
+ * @param opts - The enumerator, the start and `ascii`.
  * @returns The markers, and the width of the column they make.
  */
 export function outlineMarkers(
   entries: readonly OutlineEntry[],
   depth: number,
-  opts: OutlineMarkerOptions,
-  ascii: boolean
+  opts: OutlineMarkerOptions
 ): { column: number; drawn: string[] } {
   const enumerator = enumeratorAt(opts, depth);
   const start = opts.start === undefined ? 1 : Math.trunc(opts.start);
@@ -302,7 +306,7 @@ export function outlineMarkers(
     const marker =
       typeof enumerator === 'function'
         ? enumerator({ count: entries.length, depth, index, item: entry.text })
-        : styled(enumerator, start + index, ascii);
+        : styled(enumerator, start + index, opts.ascii ?? false);
     if (typeof marker !== 'string') {
       throw new TypeError(`Expected an enumerator to return a string`);
     }
@@ -332,17 +336,15 @@ export function outlineMarkers(
  *
  * @param entries - The list.
  * @param depth - How deep it is.
- * @param opts - The options.
- * @param ascii - Whether to keep to ASCII.
+ * @param opts - What the markers are drawn from, `ascii` settled.
  * @returns The list, as a tree.
  */
 function listNode(
   entries: readonly OutlineEntry[],
   depth: number,
-  opts: OutlineOptions,
-  ascii: boolean
+  opts: OutlineMarkerOptions
 ): Element {
-  const { column, drawn } = outlineMarkers(entries, depth, opts, ascii);
+  const { column, drawn } = outlineMarkers(entries, depth, opts);
 
   // appended one at a time rather than spread into `box()`: a row for each entry
   // of the list, however many that is (SIG-417)
@@ -356,7 +358,7 @@ function listNode(
             'flex-direction': 'column',
             'padding-left': column === 0 ? BARE_INDENT : 0,
           },
-          listNode(entry.items, depth + 1, opts, ascii)
+          listNode(entry.items, depth + 1, opts)
         )
       );
     }
@@ -422,7 +424,7 @@ export function outlineView(
         'max-width': room,
         'padding-left': indent,
       },
-      listNode(entries, 0, opts, ascii)
+      listNode(entries, 0, { enumerator: opts.enumerator, start: opts.start, ascii })
     ),
     width: room + indent,
   };

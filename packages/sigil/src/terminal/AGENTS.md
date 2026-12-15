@@ -532,3 +532,16 @@ is the vocabulary and the probe, the framing that makes a reply recognisable is
   main, taken back while the alternate screen was up -- is paid by `leaveAltScreen()`,
   and `restore()` pays whatever is left. Covered by `the keyboard protocol (SIG-854)`
   in `test/terminal/terminal.test.ts`.
+
+- **The escape constants, `frameHeight()`, `DEFAULT_HEIGHT` and `clipboardSequence()`
+  are documented, and `isStreamGone()` is not documented here (SIG-1223).** 27 names
+  of `./terminal` had no mention in `README.md`. The 21 constants and three cursor
+  functions go in one table under "Escape sequences", with the rule that whatever
+  writes an enable owes the terminal its disable -- which the table's pairs show and
+  the `Terminal`'s restore list already keeps. `frameHeight()` and `DEFAULT_HEIGHT` have
+  no importer outside this package (`components/chart.ts` has a `DEFAULT_HEIGHT` of its
+  own, a plot's eight rows), and were documented rather than unexported because the
+  first is what a live region of your own has to measure with and the second is what
+  `terminal.height` answers with no terminal to ask. `isStreamGone()` is also exported
+  from `./output`, where it stays (SIG-1115, decision 8), so its existing paragraph under
+  `sigil/terminal` is SIG-1226's to move and was left as it was.

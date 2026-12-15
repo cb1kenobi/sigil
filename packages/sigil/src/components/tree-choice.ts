@@ -57,10 +57,13 @@ const GLYPHS: Readonly<Record<TreeGuide | 'ascii', TreeGlyphs>> = {
  * The pieces a guide style draws.
  *
  * @param guide - The style. Defaults to `plain`.
- * @param ascii - Whether to keep to ASCII.
+ * @param opts - `ascii` keeps to ASCII, whatever the guide. Defaults to `false`.
  * @returns The glyphs.
  */
-export function treeGlyphs(guide: TreeGuide = 'plain', ascii = false): TreeGlyphs {
+export function treeGlyphs(
+  guide: TreeGuide = 'plain',
+  { ascii = false }: { ascii?: boolean } = {}
+): TreeGlyphs {
   if (guide !== 'plain' && guide !== 'rounded') {
     throw new TypeError(`Unknown tree guide ${String(guide)}`);
   }
