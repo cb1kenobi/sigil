@@ -59,6 +59,9 @@ let afterRead: ((path: string) => void) | undefined;
  */
 const unremovable = vi.hoisted(() => ({ removing: (_path: string): boolean => false }));
 
+/** Runs after a removal has succeeded and before `rmSync` returns (SIG-1195). */
+let afterRemove: ((path: string) => void) | undefined;
+
 vi.mock('node:fs', async (original) => {
   const actual = await original<typeof import('node:fs')>();
 
@@ -88,7 +91,11 @@ vi.mock('node:fs', async (original) => {
         });
       }
 
-      return actual.rmSync(path, options);
+      const removed = actual.rmSync(path, options);
+
+      afterRemove?.(String(path));
+
+      return removed;
     },
   };
 });
@@ -207,6 +214,8 @@ describe('verifying a runtime against its own origin', () => {
 
   afterEach(() => {
     unremovable.removing = () => false;
+    // before the next setup's `rmSync`, which is this mock and would run a hook still set
+    afterRemove = undefined;
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
@@ -804,12 +813,18 @@ describe('verifying a runtime against its own origin', () => {
 
           writeFileSync(first, 'TAMPERED');
           unremovable.removing = (path) => path === dirname(first);
-          const said: (boolean | 'replaced' | undefined)[] = [];
+          const said: [string | undefined, boolean | 'replaced' | undefined][] = [];
 
-          const used = await bunTargetRuntime(VERSION, target, (_, __, left) => said.push(left));
+          const used = await bunTargetRuntime(VERSION, target, (_, why, left) =>
+            said.push([why, left])
+          );
 
           expect(readFileSync(used, 'utf-8')).toBe('REAL');
-          expect(said).toEqual([true]);
+          expect(said).toEqual([['no longer matches its verification record', true]]);
+          // the note names the target, which the host-runtime cases do not (SIG-1195)
+          expect(fetchNote('bun', VERSION, said[0]?.[0], target, said[0]?.[1])).toBe(
+            'The cached bun 9.9.9 runtime for bun-linux-x64 no longer matches its verification record and could not be removed, so it was not used. Fetching it again...'
+          );
 
           // and with the origin refusing, the refusal is what comes back, twice over
           writeFileSync(first, 'TAMPERED');
@@ -825,6 +840,29 @@ describe('verifying a runtime against its own origin', () => {
           }
         }
       );
+    });
+
+    it('should not say a recreated entry could not be removed (SIG-1195)', async () => {
+      const path = await seed();
+      writeFileSync(path, 'TAMPERED');
+      const bytes = archive('node', 'REAL');
+      origin({ bytes, digest: sha256(bytes) });
+
+      // another build puts the entry back the moment this removal returns, before any later look
+      afterRemove = (removed) => {
+        if (removed === cached('node')) {
+          mkdirSync(removed);
+        }
+      };
+
+      const said: [string | undefined, boolean | 'replaced' | undefined][] = [];
+      const used = await resolve('node', VERSION, TARGET, (_, why, left) => said.push([why, left]));
+
+      expect(said).toEqual([['no longer matches its verification record', false]]);
+      expect(fetchNote('node', VERSION, said[0]?.[0], undefined, said[0]?.[1])).toBe(
+        'The cached node 9.9.9 no longer matches its verification record, so it was removed. Fetching it again...'
+      );
+      expect(readFileSync(used, 'utf-8')).toBe('REAL');
     });
 
     it('should say what happened in the note `sigil package` prints', () => {

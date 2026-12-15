@@ -1464,13 +1464,14 @@ function isOwn(runtime: Runtime, path: string): boolean {
   return root !== undefined && isInside(root, path);
 }
 
-/** Why a cached runtime failed its check, and whether its entry is still on disk after the removal. */
+/** Why a cached runtime failed its check, and whether removing its entry threw. */
 interface Distrusted {
   /**
-   * Whether removing the entry failed, which leaves it on disk and **unused** -- or `'replaced'`,
-   * when another build changed the entry while it was being checked (SIG-1148), which is not
-   * the entry that failed. Nothing was removed on that account; what `distrustOnce()` does with what
-   * is there afterwards is its own.
+   * Whether this removal threw -- or `'replaced'`, when another build changed the entry while it
+   * was being checked (SIG-1148), which is not the entry that failed. Nothing was removed on that
+   * account; what `distrustOnce()` does with what is there afterwards is its own. A removal that
+   * threw leaves the entry on disk and unused. One that did not is not reported as left behind
+   * when another build has already put the path back (SIG-1195).
    */
   readonly left: boolean | 'replaced';
   /** What was wrong with it, as a clause for a sentence. */
@@ -1516,7 +1517,7 @@ interface Distrusted {
  * @param path - The cached executable.
  * @param target - The platform it is for, when it is a cross target's.
  * @returns `undefined` when it may be used; otherwise what was wrong with it, and whether
- *   the entry is still on disk.
+ *   removing it threw.
  */
 function distrust(
   runtime: Runtime,
@@ -1574,9 +1575,9 @@ function distrust(
 
   const entry = dirname(path);
 
-  removeScratch(entry);
-
-  return { left: existsSync(entry), why };
+  // the removal's own answer, not a look afterwards: another build can recreate the entry
+  // between the two, and that path is not one this removal failed to take (SIG-1195)
+  return { left: removeScratch(entry), why };
 }
 
 /**

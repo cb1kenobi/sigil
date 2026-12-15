@@ -27,11 +27,18 @@ import { rmSync } from 'node:fs';
  * `distrust()` first and a download renames over it.
  *
  * @param scratch - The directory, which is everything under it as well.
+ * @returns `true` if the removal threw and the directory may still be there, `false` if it was
+ *   removed. A caller that only needed the directory gone ignores it. `distrust()` is the one
+ *   that reports the answer, rather than looking to see whether the path is there afterwards: a
+ *   path that is there again may be another build's (SIG-1195).
  */
-export function removeScratch(scratch: string): void {
+export function removeScratch(scratch: string): boolean {
   try {
     rmSync(scratch, { force: true, maxRetries: 5, recursive: true, retryDelay: 100 });
+
+    return false;
   } catch {
     // left for whatever reclaims it
+    return true;
   }
 }

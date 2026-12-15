@@ -4644,14 +4644,38 @@ other is refused with numbers.
     answer and the next kind is asked. Ranking holds only inside one directory: a nearer
     lockfile still beats a `devEngines` at the workspace root, which is what nearest means.
 
-  What the boundary cannot see, recorded rather than guessed around: an app with no repository
-  and no workspace outside a home directory (`/srv/app` under a `/package-lock.json`) still reads
-  up to the root, and a home path that differs from the real one only in case on a
-  case-insensitive file system (macOS), or in a Windows 8.3 short name (`RUNNER~1`, which
-  `realpathSync()` does not expand), is not recognized -- the repository and workspace rules
-  are what stop that walk first, in practice. The tests are hermetic by the same rule an author
-  has, not by a seam beside it: `test/boundary.ts` plants a `.git` at the top of each app a test
-  builds, and `should not read a lockfile above the repository the app is in` plants the
+  **On Windows an 8.3 home is the kernel's path (SIG-1178).** One of the two gaps the boundary
+  above left. The comparison asks `realpathSync.native` and then folds case. Folding case was
+  already the comparison (SIG-1150): `C:\Users\chris` and `C:\Users\Chris` were one directory,
+  and a test that only changes case still passes with the native call removed. What
+  `realpathSync` leaves unexpanded is an 8.3 short name (`RUNNER~1`, which is how a junction
+  stores a target), so `C:\Users\CHRISB~1` was a different directory and the walk went on into
+  the profile. The native call is the long name, in the casing on disk. It is asked of the home
+  directory once per walk and of each ancestor, since each ancestor is a different path. Where
+  it cannot answer, the strings are compared as they are, still folded. It is Windows only. A
+  home path that differs from the real one only in case on macOS is still not recognized: that
+  volume is case-insensitive by default and the comparison there is exact, and closing it would
+  be a second platform's walk rather than the gap this ticket names.
+
+  **The file system root is read only when it declares a project (SIG-1178).** The other gap.
+  A lockfile at a root that is not a workspace and holds no `.git` named the manager of every
+  app outside home with nothing nearer (`/srv/app` under a bare `/package-lock.json`). The root
+  is a project when it is a workspace root (`pnpm-workspace.yaml`, or a `package.json` with
+  `workspaces`) or it holds a `.git`: a container whose workdir is `/`, or a Windows `subst`
+  drive whose root is the repository, keeps the lockfile the walk was built to find, and a
+  submodule under that root still walks up to it. Anything else at the root is not read, so
+  the lockfile there is not an answer. The walk asks whether the root is one of those and,
+  when it is not, reads no lockfile. The directories between the app and the root are still
+  read, because a workspace can sit in any of them (`/srv/pnpm-lock.yaml` is the workspace's)
+  and a tighter ceiling would be a guess. The app's own directory is read when the app is the
+  root. A root the home boundary already removed is not asked, so home stays unread unless the
+  app is in it. `ancestorsOf()`, which the runtime walks, is unchanged and still goes to the
+  root. A test cannot write the root, so those layouts are a temp directory served in its
+  place, the same kind of seam as the 8.3 home.
+
+  The tests are hermetic by the same rule an author has, not by a seam beside it:
+  `test/boundary.ts` plants a `.git` at the top of each app a test builds, and `should not read
+  a lockfile above the repository the app is in` plants the
   lockfile above one. Checked with `TMPDIR` pointed under a directory holding a
   `pnpm-lock.yaml`, a `yarn.lock` and a `.pnp.cjs`: the SIG-1120 file failed three tests there
   and these pass. A planted `.git` is no ceiling under a **workspace root**, though, since the
@@ -7926,13 +7950,26 @@ about what a valid app is would be the worse half of the feature.
   refusal unmentioned. So `distrustOnce()` returns the **second** look's answer when its `left` is
   `true`, and the note is SIG-1129's: "could not be removed, so it was not used", with the second
   look's `why`. A second look that removed the entry, or found it replaced again, still says the
-  first answer, which is the true one. `left` is `existsSync(entry)` after the removal, as it always was, so
-  if another build recreates the entry between the two the note can say "could not be removed" of
-  an entry that was removed; that is the wording of a note and nothing else, a window recorded
-  rather than closed. Nothing unverified was ever used on the strength of either
+  first answer, which is the true one. `left` is whether that look's own removal threw (SIG-1195,
+  below). Nothing unverified was ever used on the strength of either
   note, because every use checks again and the download lays the verified record and executable
   over what was left. Pinned in `runtimes-second-look.test.ts`; returning the first answer
   instead fails its one test of the refusal.
+
+  **`left` is whether the removal threw, not whether the entry is there afterwards (SIG-1195).**
+  `distrust()` used to set `left` from `existsSync(entry)` after `removeScratch()` returned. A
+  removal that threw leaves the entry, so the two agreed for the refusal SIG-1129 is about, and
+  they disagree when another build recreates the entry in between: the removal worked and the
+  note said "could not be removed, so it was not used". SIG-1187 passes that answer through from
+  a second look, so the wrong sentence is the one a user reads. `removeScratch()` still never
+  throws -- a `finally` depends on that -- and now returns whether its own `rmSync` threw.
+  That return is `left`. A path that is there again is another build's entry, and the note says
+  the removal worked. Nothing unverified is used either way: every use checks again, and the
+  download lays the verified record and executable over whatever is there. The removal's `code`
+  and its words are still unread, for the reason SIG-1131 records. Pinned by recreating the
+  entry in the `rmSync` seam of `runtimes-integrity.test.ts` the moment a successful removal
+  returns; putting `existsSync` back fails that test on `left` being `true`. The same file's
+  Bun cross-target case asserts the refused-removal note through `fetchNote()` with a `target`.
 
   **A rename over a running executable** is refused on Windows. The other build put
   the same verified bytes there, so `download()` uses what is there if
@@ -10051,13 +10088,33 @@ executable a test in this package writes for something to run -- a fake `bun`, a
   `stderr` that say why. The helper threw `error` first, so whether a test heard
   `Could not write <path>` or `spawnSync /bin/sh EPIPE` depended on how far the
   write got before `sh` exited -- a race CI's Linux jobs lost often enough to
-  fail `main`'s own run in two jobs and one PR's job twice in a row, while macOS
-  and Windows never did. An `EPIPE` beside a non-zero exit is now passed over in
-  favor of the exit; any other `error` is still thrown. Measured before fixing:
-  `status` is 1 and `stderr` names the file whether or not `EPIPE` is set, and a
-  4 MiB stub meets `EPIPE` on every run on macOS where 10 B and 64 KiB never
+  fail `main`'s own run in two jobs and one PR's job twice in a row. macOS and
+  Windows did not lose it then. An `EPIPE` beside a non-zero exit is now passed
+  over in favor of the exit; any other `error` is still thrown, which is what
+  later rethrew `ENOTCONN` (SIG-1201, below). Measured before fixing: `status`
+  is 1 and `stderr` names the file whether or not `EPIPE` is set, and a 4 MiB
+  stub met `EPIPE` on every run of that measurement, where 10 B and 64 KiB never
   did. So the second test writes 4 MiB, which pins the race rather than leaving
-  it to timing.
+  it to timing. Which errno comes back is the next entry.
+- **`ENOTCONN` is the same refusal as `EPIPE` (SIG-1201).** The child's stdio is
+  a socket pair: libuv's `uv__process_init_stdio()` answers `UV_CREATE_PIPE`
+  with `uv_socketpair(SOCK_STREAM)`, on every Unix. Read from `src/unix/process.c`
+  at libuv 1.51.0 and 1.52.1. Node 22.23.5 reports 1.51.0, and Node 24.18.0 and
+  26.14.0 report 1.52.1, each from a running binary. 22.19.0, the oldest
+  `engines` allows, is the same 1.51.0, read from
+  `deps/uv/include/uv/version.h` at the tag and not reported by a running
+  binary. A write to that socket after its peer has gone came back `ENOTCONN`
+  on a macOS runner. Node's `spawnSync` ignores `ENOTCONN` only from
+  `shutdown()` -- the comment in `src/spawn_sync.cc` names OS X, and the same
+  four versions were read -- and reports it from a write, so the helper rethrew
+  `spawnSync /bin/sh ENOTCONN` and the test that wants the file's name failed.
+  Run 49151749789, attempt 1, the node 24 macOS job. An `ENOTCONN` beside a
+  non-zero exit is passed over the way an `EPIPE` is. Any other code is still
+  thrown, and so is `ENOTCONN` when `sh` exited zero. It could not be had on
+  demand here (darwin 27.2, Node 22.23.5, 24.18.0 and 26.14.0, 200 writes of
+  4 MiB and writes whose peer closed after a short sleep, all `EPIPE` with
+  status 1 and `stderr` naming the file), so the test that pins the errno
+  hands `spawnSync` that result.
 
 ### A tarball's markdown links only to what the tarball holds (SIG-1111)
 

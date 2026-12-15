@@ -2556,8 +2556,9 @@ asserted by reading the record and the mount's directory back.
       other callers failed a build with a raw fs error where the answer was to fetch again.
       **It answers "not usable" whether or not the removal worked, and never throws**: it
       returns `{ why, left }`, through `removeScratch()` (the one definition, retries included),
-      with `left` read back by `existsSync()` of the entry so that it is true whatever the
-      removal threw. There is no sweep for it, which is what the entry above says rules
+      and `left` is that function's own answer: whether the removal threw (SIG-1195). It was
+      `existsSync()` of the entry afterwards, which is also true of an entry another build put
+      back between the two. There is no sweep for it, which is what the entry above says rules
       `removeScratch()` out, and what makes it safe here is that **nothing can use what is left**:
       every use of a cached runtime -- the three callers, and `local()` only offers a version -- asks
       `distrust()` first and is told the same again, so a leftover fails the same check on every
@@ -2602,9 +2603,10 @@ asserted by reading the record and the mount's directory back.
       node 22 and **`EPERM` from `rm` (errno 1, `EPERM, Permission denied: '<path>'`) on node 24 and 26**,
       where `rmSync` moved into C++ -- a message that names neither the call nor a busy resource, so
       nothing may read the removal's `code` or its words. Nothing does: `removeScratch()` swallows
-      whatever it is, and `distrust()` reads the leftover back with `existsSync()`. The one code a
-      message does carry (`withDependenciesOnly()`'s) is a put-back's, which is a **write**, and a
-      write to a file held with no sharing answered `EBUSY` from `open` (errno -4082) on all three. The premise tests assert those answers, so a node that
+      whatever it is and returns only whether it threw, which is what `distrust()` reads (SIG-1195).
+      The one code a message does carry (`withDependenciesOnly()`'s) is a put-back's, which is a
+      **write**, and a write to a file held with no sharing answered `EBUSY` from `open` (errno
+      -4082) on all three. The premise tests assert those answers, so a node that
       changes them fails there and says so rather than in a decision.
       **What each site showed.** `fromTarball()`: a manager that outlives its install in the scratch
       directory, failing the install (exit 1), leaves the manager's error, one `.partial-*` in the
