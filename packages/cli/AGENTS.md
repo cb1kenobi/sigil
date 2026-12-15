@@ -7011,7 +7011,7 @@ export became API by default and was found at the release that had to keep it.
   written for, and stays as the one place such a name may be tolerated. A name the
   declarations call a value and the runtime does not have fails always.
   The resolver reads only the forms the emitter writes today: plain declarations, local
-  `export {}` lists, named imports, `export *` and a types-only namespace. A form it does not read
+  `export {}` lists, named imports, `export *` and a types-only namespace. `export type *` and `export type * as ns` bring every name in as a type, a value included, which is what a TypeScript app sees; a review found them read as `export *`. A form it does not read
   (`import * as ns` re-exported, `export =`, `export import`, a cycle of re-exports) throws rather than guessing,
   so a new shape is a failure to teach the reader and never a name that passes unchecked.
 - **The build protocol is asserted to be exported.** `BUILD_PROTOCOL` repeats the list in

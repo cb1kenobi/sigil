@@ -690,4 +690,27 @@ describe('declaredExports()', () => {
     expect(() => declaredExports(file)).toThrow(/does not parse/);
     expect(() => declaredExports(file)).toThrow(/does not parse/);
   });
+
+  it('should read what `export type *` brings in as types, a value included', () => {
+    writeFileSync(
+      join(dir, 'chunk.d.mts'),
+      'export declare const foo: number;\nexport type Bar = string;\n'
+    );
+    writeFileSync(join(dir, 'all.d.mts'), "export type * from './chunk.mjs';\n");
+    writeFileSync(join(dir, 'ns.d.mts'), "export type * as ns from './chunk.mjs';\n");
+    writeFileSync(
+      join(dir, 'values.d.mts'),
+      "export * from './chunk.mjs';\nexport * as ns from './chunk.mjs';\n"
+    );
+    expect([...declaredExports(join(dir, 'all.d.mts'))]).toEqual([
+      ['foo', 'type'],
+      ['Bar', 'type'],
+    ]);
+    expect([...declaredExports(join(dir, 'ns.d.mts'))]).toEqual([['ns', 'type']]);
+    expect([...declaredExports(join(dir, 'values.d.mts'))]).toEqual([
+      ['foo', 'value'],
+      ['Bar', 'type'],
+      ['ns', 'value'],
+    ]);
+  });
 });

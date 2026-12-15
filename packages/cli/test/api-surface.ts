@@ -305,12 +305,15 @@ function readDeclarations(file: string): Map<string, Kind> {
       }
     } else if (statement.type === 'ExportAllDeclaration') {
       const from = declaredExports(target(file, statement.source.value));
+      // `export type *` brings every name in as a type, a value included, and so does the
+      // namespace of `export type * as ns`: a TypeScript app cannot use either as a value
+      const asType = statement.exportKind === 'type';
       if (statement.exported) {
-        add(nameOf(statement.exported), 'value');
+        add(nameOf(statement.exported), asType ? 'type' : 'value');
       } else {
         for (const [name, kind] of from) {
           if (name !== 'default') {
-            add(name, kind);
+            add(name, asType ? 'type' : kind);
           }
         }
       }
