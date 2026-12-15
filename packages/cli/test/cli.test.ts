@@ -1446,9 +1446,9 @@ describe('@ttylabs/cli', () => {
      * command, and it type-checks with the example's own `tsconfig.json`, so a
      * file the compiler pulls in from outside the directories `include` names
      * is a cache hit the directory check cannot see. Flags do not move that
-     * `tsc`. A `[dir]` argument or a `cd` fails the test that reads the
-     * command, naming the task, so the task cannot leave the set by growing a
-     * flag.
+     * `tsc`. A `[dir]` argument, or any part of the chain that is not a plain
+     * `sigil build`, fails the test that reads the command, naming the task,
+     * so the task cannot leave the set by growing a flag or a directory change.
      *
      * Less what is not source: a dependency's declarations under
      * `node_modules/`, and another workspace package's own build under `dist/`,
@@ -1506,23 +1506,31 @@ describe('@ttylabs/cli', () => {
      * from knowing which directory that type-checks.
      *
      * An exact `command === 'sigil build'` dropped a script the moment it grew
-     * a flag, a `rimraf` in front, or a `node` after, and the length check
-     * below still passed on the ones left (SIG-1176). The chain is split the
-     * way `tscProjects()` splits one -- `&&`, `||`, `;`, `&`, newline -- and a
-     * part runs `sigil build` when its program is `sigil` (or a path to that
-     * binary) and the subcommand is `build`. Flags the type check ignores stay
-     * readable: `typeCheck()` is always `{ cwd: app.root }` over the root
-     * `tsconfig.json`, so `--out` and `--no-sourcemap` do not move the file
-     * list. What does move it is a `[dir]` positional, because that becomes
-     * `inspect()`'s cwd, and a command word that changes directory (`cd`,
-     * `pushd`, `popd`, or `env -C` / `env cd`) before or after the build,
-     * because this test does not reconstruct which side of it `sigil build`
-     * runs on. Either fails naming the command. A quote, a redirection or
-     * anything else this will not tokenize does too, when it is on the part
-     * that invokes the build. A flag the lists below do not name fails the
-     * same way, so a new option on `sigil build` is a test edit rather than a
-     * directory read as a value. `@scope/sigil` is a package name, not the
-     * binary: `pnpm --filter @ttylabs/sigil build` is not this command.
+     * a flag, and the length check below still passed on the ones left
+     * (SIG-1176). The chain is split the way `tscProjects()` splits one --
+     * `&&`, `||`, `;`, `&`, newline -- and every part of it has to be a plain
+     * `sigil build`. A part is that when, after assignments, its program is
+     * `sigil` (or a path to that binary) and the subcommand is `build`. A
+     * launcher with no flags of its own may stand in front: `pnpm exec`,
+     * `pnpm`, `npx`, `bunx` or `yarn`. Anything else in front -- `env` in any
+     * spelling, `pnpm -C`, `command`, `echo` -- is a prefix this test cannot
+     * read, and the part fails naming what stood there. Flags the type check
+     * ignores stay readable: `typeCheck()` is always `{ cwd: app.root }` over
+     * the root `tsconfig.json`, so `--out` and `--no-sourcemap` do not move
+     * the file list. What does move it is a `[dir]` positional, because that
+     * becomes `inspect()`'s cwd.
+     *
+     * A `cd`, a `rimraf` or a `node` beside the build is the same answer
+     * `tscProjects()` gives a part that is not plain `tsc`: the task stays in
+     * the set and the test fails naming the command. A list of the ways a
+     * script can change directory does not end (`command cd`, `{ cd`, `if`,
+     * `env --chdir=sub`), so a part that is not the plain build is refused
+     * rather than read. A quote, a redirection or anything else this will not
+     * tokenize does too, when it is on the part that invokes the build. A flag
+     * the lists below do not name fails the same way, so a new option on
+     * `sigil build` is a test edit rather than a directory read as a value.
+     * `@scope/sigil` is a package name, not the binary: `pnpm --filter
+     * @ttylabs/sigil build` is not this command.
      */
     function sigilBuild(command: string): { runs: boolean; problem?: string } {
       // boolean flags, including the negated twins `--no-clean` declares and
@@ -1543,7 +1551,9 @@ describe('@ttylabs/cli', () => {
         '--no-sourcemap',
       ]);
       const valued = new Set(['--bin', '--commands', '--entry', '--external', '--name', '--out']);
-      const directoryWord = new Set(['cd', 'pushd', 'popd']);
+      // flagless launchers. A match requires the next token to be the program,
+      // so `pnpm` does not swallow `pnpm exec`.
+      const launchers = [['pnpm', 'exec'], ['pnpm'], ['npx'], ['bunx'], ['yarn']];
       // a quote, an escape, a substitution, a pipe or a redirect. The split
       // already took `&&`, `||`, `;` and `&`.
       const opaque = /['"\\$`|><(){}]/;
@@ -1562,6 +1572,12 @@ describe('@ttylabs/cli', () => {
 
       let runs = false;
       let problem: string | undefined;
+      // parts that are not a plain build. Reported only when this command also
+      // runs sigil build: a `cd` beside `tsdown` is that package's own business.
+      const beside: string[] = [];
+      const note = (message: string): void => {
+        problem ??= message;
+      };
 
       for (const raw of command.split(/&&|\|\||[;&\n]/)) {
         const part = raw.trim();
@@ -1569,61 +1585,67 @@ describe('@ttylabs/cli', () => {
           continue;
         }
         const tokens = part.split(/\s+/);
+        if (opaque.test(part)) {
+          if (tokens.some((token) => program(token)) && tokens.includes('build')) {
+            runs = true;
+            note(`${part} is not a plain sigil build`);
+          } else {
+            beside.push(part);
+          }
+          continue;
+        }
+
         let wordAt = 0;
         while (wordAt < tokens.length && assignment.test(tokens[wordAt] ?? '')) {
           wordAt++;
         }
-        const word = tokens[wordAt];
-        if (
-          (word !== undefined && directoryWord.has(word)) ||
-          (word === 'env' &&
-            tokens
-              .slice(wordAt + 1)
-              .some((token) => token === '-C' || token === '--chdir' || directoryWord.has(token)))
-        ) {
-          // recorded, and reported only when this command also runs sigil
-          // build. A `cd` beside `tsdown` is that package's own business.
-          problem ??= `${part} changes directory`;
+        let programAt = -1;
+        if (program(tokens[wordAt] ?? '')) {
+          programAt = wordAt;
+        } else {
+          const matched = launchers.find(
+            (words) =>
+              words.every((word, index) => tokens[wordAt + index] === word) &&
+              program(tokens[wordAt + words.length] ?? '')
+          );
+          if (matched !== undefined) {
+            programAt = wordAt + matched.length;
+          }
         }
-
-        if (opaque.test(part)) {
-          if (tokens.some(program) && tokens.includes('build')) {
+        if (programAt === -1) {
+          const head = tokens.slice(wordAt);
+          const sigilAt = head.findIndex((token) => program(token));
+          if (sigilAt > 0 && head.includes('build')) {
             runs = true;
-            problem ??= `${part} is not a plain sigil build`;
+            const through = head.slice(0, sigilAt).join(' ');
+            note(`${part} runs sigil build through ${through}, which this test cannot read`);
+          } else {
+            beside.push(part);
           }
           continue;
         }
 
-        let at: number | undefined;
-        for (let i = 0; i < tokens.length; i++) {
-          if (!program(tokens[i] ?? '')) {
-            continue;
-          }
-          let j = i + 1;
-          while (j < tokens.length && flags.has(nameOf(tokens[j] ?? ''))) {
-            j++;
-          }
-          if (tokens[j] === 'build') {
-            at = j + 1;
-            break;
-          }
-          if (j < tokens.length && (tokens[j] ?? '').startsWith('-')) {
-            runs = true;
-            problem ??= `${tokens[j]} between sigil and build, which this test cannot read`;
-          }
-          break;
+        let cursor = programAt + 1;
+        while (cursor < tokens.length && flags.has(nameOf(tokens[cursor] ?? ''))) {
+          cursor++;
         }
-        if (at === undefined) {
+        if (tokens[cursor] !== 'build') {
+          if (cursor < tokens.length && (tokens[cursor] ?? '').startsWith('-')) {
+            runs = true;
+            note(`${tokens[cursor]} between sigil and build, which this test cannot read`);
+          } else {
+            beside.push(part);
+          }
           continue;
         }
         runs = true;
 
-        for (let i = at; i < tokens.length; i++) {
+        for (let i = cursor + 1; i < tokens.length; i++) {
           const token = tokens[i] ?? '';
           if (token === '--') {
             const dir = tokens[i + 1];
             if (dir !== undefined) {
-              problem ??= `${part} builds ${dir} rather than the task directory`;
+              note(`${part} builds ${dir} rather than the task directory`);
             }
             break;
           }
@@ -1641,14 +1663,19 @@ describe('@ttylabs/cli', () => {
               }
               continue;
             }
-            problem ??= `${part} has ${name}, which this test cannot read`;
+            note(`${part} has ${name}, which this test cannot read`);
             break;
           }
-          problem ??= `${part} builds ${token} rather than the task directory`;
+          note(`${part} builds ${token} rather than the task directory`);
           break;
         }
       }
 
+      if (runs) {
+        for (const part of beside) {
+          note(`${part} is not a plain sigil build`);
+        }
+      }
       if (!runs) {
         return { runs };
       }
@@ -1656,9 +1683,10 @@ describe('@ttylabs/cli', () => {
     }
 
     it("should say so when a sigil build command is not the task's own directory", () => {
-      // flags, and a step on either side, still type-check the task directory.
-      // A reader that went back to an exact `sigil build` would report these
-      // as not running it, which is the drop the length check cannot see
+      // flags, a flagless launcher and an assignment still type-check the task
+      // directory. A reader that went back to an exact `sigil build` would
+      // report these as not running it, which is the drop the length check
+      // cannot see
       for (const command of [
         'sigil build',
         'sigil build --sourcemap',
@@ -1668,11 +1696,15 @@ describe('@ttylabs/cli', () => {
         'sigil build --external a --external b',
         'sigil build --bin ./dev.ts --entry src/index.ts --name app',
         'sigil --quiet build --no-clean --shake',
-        'rimraf dist && sigil build',
-        'sigil build && node scripts/x.mjs',
         'pnpm exec sigil build',
+        'pnpm sigil build',
+        'npx sigil build',
+        'bunx sigil build',
+        'yarn sigil build',
         './node_modules/.bin/sigil build --commands ./commands',
         'FOO=bar sigil build',
+        'FOO=bar pnpm exec sigil build',
+        'sigil build && sigil build --sourcemap',
         'sigil build --',
         'sigil build --out --sourcemap',
       ]) {
@@ -1684,13 +1716,55 @@ describe('@ttylabs/cli', () => {
       expect(sigilBuild('sigil build --out build app').problem).toMatch(/task directory/);
       expect(sigilBuild('sigil build -- app').problem).toMatch(/task directory/);
       expect(sigilBuild('sigil build --sourcemap ../other').runs).toBe(true);
-      expect(sigilBuild('cd sub && sigil build').problem).toMatch(/changes directory/);
-      expect(sigilBuild('sigil build && cd sub').problem).toMatch(/changes directory/);
-      expect(sigilBuild('cd sub && sigil build --sourcemap').runs).toBe(true);
-      expect(sigilBuild('pushd sub && sigil build').problem).toMatch(/changes directory/);
-      expect(sigilBuild('FOO=bar cd sub && sigil build').problem).toMatch(/changes directory/);
-      expect(sigilBuild('env -C sub sigil build').problem).toMatch(/changes directory/);
-      expect(sigilBuild('env cd sub && sigil build').problem).toMatch(/changes directory/);
+
+      // a part that is not itself sigil build stays in the set and fails by
+      // name. That is how a `cd` behind `command` or `{` is caught without a
+      // list of directory spellings
+      for (const command of [
+        'cd sub && sigil build',
+        'sigil build && cd sub',
+        'cd sub && sigil build --sourcemap',
+        'pushd sub && sigil build',
+        'popd && sigil build',
+        'FOO=bar cd sub && sigil build',
+        'env cd sub && sigil build',
+        'command cd sub && sigil build',
+        'builtin cd sub && sigil build',
+        '{ cd sub; sigil build; }',
+        'rimraf dist && sigil build',
+        'sigil build && node scripts/x.mjs',
+        'sigil check && sigil build',
+        'sigil build && sigil package',
+      ]) {
+        const read = sigilBuild(command);
+        expect(read.runs, command).toBe(true);
+        expect(read.problem, command).toMatch(/not a plain sigil build/);
+      }
+
+      // tokens in front of the program, including the attached spellings of
+      // `env -C` / `--chdir` and a launcher's own directory flag
+      for (const command of [
+        'env -C sub sigil build',
+        'env --chdir sub sigil build',
+        'env --chdir=sub sigil build',
+        'env -Csub sigil build',
+        'pnpm -C ../other exec sigil build',
+        'pnpm --dir ../other exec sigil build',
+        'pnpm --filter @ttylabs/example-hello exec sigil build',
+        'npm --prefix ../other exec sigil build',
+        'yarn --cwd ../other sigil build',
+        'if cd sub; then sigil build; fi',
+        'echo sigil build',
+        'pnpm --filter sigil build',
+        'cross-env A=1 sigil build',
+        'time sigil build',
+        '! sigil build',
+      ]) {
+        const read = sigilBuild(command);
+        expect(read.runs, command).toBe(true);
+        expect(read.problem, command).toMatch(/cannot read/);
+      }
+
       expect(sigilBuild('sigil build > /dev/null').problem).toMatch(/not a plain sigil build/);
       expect(sigilBuild('sigil build --name "my app"').problem).toMatch(/not a plain sigil build/);
       expect(sigilBuild('sigil build --mystery dir').problem).toMatch(/cannot read/);
@@ -1702,6 +1776,7 @@ describe('@ttylabs/cli', () => {
       expect(sigilBuild('rimraf dist && tsdown').runs).toBe(false);
       expect(sigilBuild('cd sub && rimraf dist').runs).toBe(false);
       expect(sigilBuild('pnpm --filter @ttylabs/sigil build').runs).toBe(false);
+      expect(sigilBuild('(cd sub && sigil build)').runs).toBe(false);
       expect(sigilBuild('<NONEXISTENT>').runs).toBe(false);
       expect(sigilBuild('').runs).toBe(false);
     });
@@ -1716,8 +1791,9 @@ describe('@ttylabs/cli', () => {
       // error a cache hit reports as a success. The command is the script as
       // written. The length check fails when nothing runs `sigil build`.
       // Every example that has a build script has to be in that set, so one
-      // script that stops matching -- a flag, a chain, a directory -- fails
-      // here by name while the others would still satisfy the length check.
+      // script that stops matching -- a flag, a directory, a part that is not a
+      // plain sigil build -- fails here by name while the others would still
+      // satisfy the length check.
       const tasks = dryRun()
         .tasks.filter((entry) => entry.taskId.endsWith('#build'))
         .map((entry) => ({ ...entry, read: sigilBuild(entry.command) }));
