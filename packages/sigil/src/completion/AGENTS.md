@@ -2623,9 +2623,10 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   `completion-live` case took 15,981 ms and passed, which is one crash and an answer. A pass
   records no attempts, so that start is not in the log. `command-surface`'s next case took 1,080 ms
   and its bash ran. A start at the end of the failed case died, and a start about one crash length
-  later ran, so when bash came back is known to within a crash length. Five starts cover that
-  window only when the fifth begins as the fourth crash ends, which is no margin past it: an outage
-  of 75 s, the short end of what SIG-1212 recorded, kills all five. Those jobs made each file 75 s
+  later ran, so when bash came back is known to within a crash length. The three starts SIG-1212
+  allowed all died inside that window, and five would cover it only when the fifth begins as the
+  fourth crash ends, which is no margin past it: an outage of 75 s, the short end of what SIG-1212
+  recorded, needs six. Those jobs made each file 75 s
   to 107 s longer than the 32 s median (the file was 117 s, 107 s and 139 s). A call rides out L
   seconds with `ceil(L / 15.1) + 1` starts, because a start that begins while bash is down dies
   about 15.1 s later. 107 s is 9. The bound is 152 s: eight crashes at the 16 s the logs round a
@@ -2638,9 +2639,9 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   152 s. That is a run the retry does not ride out. Sabotaged seven ways
   for SIG-1212, each failing the test written for it: retrying any non-zero exit, no retry, a full
   timeout for every attempt, one more attempt than the cap, zero read as a bound, an exit of zero
-  retried, and a bash spawned the old way. SIG-1234's is putting the cap back at 5 and the bound
-  back at 90 s: the eight-crash stand-in comes back failed, and the bound check expects at least
-  151.2 s. Run end to end on a Mac with a `bash` first on `PATH` that crashed once for each script
+  retried, and a bash spawned the old way. SIG-1234's is putting the cap back at SIG-1212's 3 and
+  the bound back at its 60 s: the four-crash and eight-crash stand-ins come back failed, and the
+  bound check expects at least 151.2 s. Run end to end on a Mac with a `bash` first on `PATH` that crashed once for each script
   and then was the real one: all 29 cases of the block passed, and each of the 35 scripts was
   started twice.
 

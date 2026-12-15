@@ -329,8 +329,8 @@ afterEach(() => {
  * node 26). Each failed case logged three crashes, 15.1 s to 15.3 s. The next case in this file
  * took 15,981 ms and passed, which is one crash and an answer; a pass records no attempts, so
  * that crash is not in the log. Five starts cover that window with no margin. The three jobs
- * SIG-1212 recorded made a file 75 s to 107 s longer than its median, and a 75 s outage kills all
- * five. A call rides out L seconds with `ceil(L / 15.1) + 1` starts. 107 s is 9, and 152 s holds
+ * SIG-1212 recorded made a file 75 s to 107 s longer than its median, and a 75 s outage needs
+ * six. A call rides out L seconds with `ceil(L / 15.1) + 1` starts. 107 s is 9, and 152 s holds
  * eight crashes plus the slowest stalled answer (8 * 16 s + 23.2 s is 151.2 s). The budget:
  *
  * - one retry: 16 s and the answer -- 17 s at the median, and 39.2 s with the 23.2 s stall.

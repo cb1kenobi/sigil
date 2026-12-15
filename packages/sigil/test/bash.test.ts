@@ -146,7 +146,7 @@ describe('a Git Bash that crashed at startup', () => {
 
   it('should be started through eight crashes, which is the longest outage on record', () => {
     // the SIG-1212 jobs made a file 75 s to 107 s longer than its median. ceil(107 / 15.1) + 1
-    // is 9 starts. Five, the previous cap, dies through a 75 s outage (SIG-1234)
+    // is 9 starts. Three, SIG-1212's cap, ride out about 30 s, and a 75 s outage needs 6 (SIG-1234)
     const { result, runs } = start('longest');
 
     expect(runs).toBe(9);
@@ -255,7 +255,7 @@ describe('the timeout', () => {
 
   it('should leave the bound room for the longest outage and the slowest stalled answer', () => {
     // eight crashes at the 16 s the logs round a 15.1 s death up to, then the slowest
-    // answer that still finished (23.2 s, SIG-1208). 90 s ends inside the 107 s outage
+    // answer that still finished (23.2 s, SIG-1208). SIG-1212's 60 s ended inside the 107 s outage
     expect(BASH_BOUND).toBeGreaterThanOrEqual(8 * 16_000 + 23_200);
     // every crash still fails inside the bound, so the message is the helper's and not a
     // vitest timeout: nine starts at 16 s are 144 s
