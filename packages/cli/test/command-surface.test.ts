@@ -144,7 +144,8 @@ function commandLine(stderr: string): string {
  * there and failed throws, with its stderr -- a non-zero exit, or a spawn error
  * that is not `ENOENT`, such as the `ETIMEDOUT` of a bash that ran out of
  * `BASH_BOUND`: a Git Bash that crashed at startup
- * is started again first (SIG-1212), and one that crashed on every attempt
+ * is started again first (SIG-1212), through the longest outage SIG-1234
+ * sizes the helper to, and one that crashed on every attempt
  * says so, where an empty list would have failed as "no `--out`".
  *
  * @param line - The command, from `commandLine()`.

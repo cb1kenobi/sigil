@@ -4644,21 +4644,95 @@ other is refused with numbers.
     answer and the next kind is asked. Ranking holds only inside one directory: a nearer
     lockfile still beats a `devEngines` at the workspace root, which is what nearest means.
 
-  What the boundary cannot see, recorded rather than guessed around: an app with no repository
-  and no workspace outside a home directory (`/srv/app` under a `/package-lock.json`) still reads
-  up to the root, and a home path that differs from the real one only in case on a
-  case-insensitive file system (macOS), or in a Windows 8.3 short name (`RUNNER~1`, which
-  `realpathSync()` does not expand), is not recognized -- the repository and workspace rules
-  are what stop that walk first, in practice. The tests are hermetic by the same rule an author
-  has, not by a seam beside it: `test/boundary.ts` plants a `.git` at the top of each app a test
-  builds, and `should not read a lockfile above the repository the app is in` plants the
+  **On Windows an 8.3 home is the kernel's path (SIG-1178).** One of the two gaps the boundary
+  above left. The comparison asks `realpathSync.native` and then folds case. Folding case was
+  already the comparison (SIG-1150): `C:\Users\chris` and `C:\Users\Chris` were one directory,
+  and a test that only changes case still passes with the native call removed. What
+  `realpathSync` leaves unexpanded is an 8.3 short name (`RUNNER~1`, which is how a junction
+  stores a target), so `C:\Users\CHRISB~1` was a different directory and the walk went on into
+  the profile. The native call is the long name, in the casing on disk. It is asked of the home
+  directory once per walk and of each ancestor, since each ancestor is a different path. Where
+  it cannot answer, the strings are compared as they are, still folded. It is Windows only. A
+  home path that differs from the real one only in case on macOS is still not recognized: that
+  volume is case-insensitive by default and the comparison there is exact, and closing it would
+  be a second platform's walk rather than the gap this ticket names.
+
+  **The file system root is read only when it declares a project (SIG-1178).** The other gap.
+  A lockfile at a root that is not a workspace and holds no `.git` named the manager of every
+  app outside home with nothing nearer (`/srv/app` under a bare `/package-lock.json`). The root
+  is a project when it is a workspace root (`pnpm-workspace.yaml`, or a `package.json` with
+  `workspaces`) or it holds a `.git`: a container whose workdir is `/`, or a Windows `subst`
+  drive whose root is the repository, keeps the lockfile the walk was built to find, and a
+  submodule under that root still walks up to it. Anything else at the root is not read, so
+  the lockfile there is not an answer. The walk asks whether the root is one of those and,
+  when it is not, reads no lockfile. The directories between the app and the root are still
+  read, because a workspace can sit in any of them (`/srv/pnpm-lock.yaml` is the workspace's)
+  and a tighter ceiling would be a guess. The app's own directory is read when the app is the
+  root. A root the home boundary already removed is not asked, so home stays unread unless the
+  app is in it. `ancestorsOf()`, which the runtime walks, is unchanged and still goes to the
+  root. A test cannot write the root, so those layouts are a temp directory served in its
+  place, the same kind of seam as the 8.3 home.
+
+  The tests are hermetic by the same rule an author has, not by a seam beside it:
+  `test/boundary.ts` plants a `.git` at the top of each app a test builds, and `should not read
+  a lockfile above the repository the app is in` plants the
   lockfile above one. Checked with `TMPDIR` pointed under a directory holding a
   `pnpm-lock.yaml`, a `yarn.lock` and a `.pnp.cjs`: the SIG-1120 file failed three tests there
   and these pass. A planted `.git` is no ceiling under a **workspace root**, though, since the
   walk goes past a `.git` with one above it: so `runtime-range-followups.test.ts` also mocks home
   to the temp directory unless a test names another, and nothing at or above `TMPDIR` is read.
-  The spawned toolchain tests in `runtime-range.test.ts` cannot mock `node:os` and have the
-  `.git` alone, so a `TMPDIR` inside a pnpm or Yarn workspace can still break those.
+  A spawned toolchain cannot mock `node:os`. The refusals in `runtime-range.test.ts` plant a
+  workspace root that names no manager (`capped()`, SIG-1179), which stops the walk whatever is
+  above. The one spawned app that is in range never walks.
+
+  **The rest of the suite was audited for a lockfile and for a workspace root above the temp
+  directory (SIG-1179).** SIG-1150 planted the boundary in the tests it was looking at. The
+  walk is reached from a test in exactly two files, and `should list every test that reads a
+  package manager from a temp directory` fails when another file under a `test/` directory
+  imports `build/package-manager` or `build/runtime-range`. Matching the import is what sees
+  a renamed binding (`packageManagerOf as pm`, then `.map(pm)`) and a helper that is not
+  itself a `*.test.ts`, which a scan for `name(` missed.
+  `runtime-range-followups.test.ts` plants `bounded()` and mocks home to the temp directory,
+  and each assertion that names a manager plants that answer in a directory the test owns.
+  `runtime-range.test.ts` plants `bounded()` and `capped()` on every app whose refusal walks.
+  `capped()` writes `workspaces: []`, a workspace root that names no manager, so a
+  `pnpm-workspace.yaml` above the temp directory cannot reopen the walk the way a planted
+  `.git` allows. The hoisted runtime reached through a symlink used to discard the bounded
+  root `appWith()` had made, so a `yarn.lock` above the temp directory changed `npm install`
+  into `yarn add` while the assertion matched only the version. It now plants that lockfile
+  under a workspace root, and the repository is `capped()`, so the refusal has to say `npm
+  install`. Taking `capped()` off fails that test on `yarn add`, and fails `should refuse
+  with npm install when a workspace root sits above the app` on `pnpm add`. A spawned `sigil
+  check` or `sigil build` from this checkout does not walk: the toolchain's peer range is
+  `workspace:^`, and `checkRuntime` returns before the install line. The only spawned
+  toolchain with a real range is `toolchainWith()` in that same file. The app it lets through
+  is in range, so the walk never runs; the three it refuses are `capped()`.
+
+  The first pass ran the suite with `TMPDIR` under a `yarn.lock` and a `bun.lock`: 630 files
+  passed, 2 skipped; 25897 tests passed, 48 skipped. The review then ran it under a
+  `pnpm-workspace.yaml` and a `package.json` with `workspaces`, and six tests failed, four
+  of them in-process `checkRuntime()` calls in `runtime-range.test.ts` and two spawned
+  `sigil check` / `sigil build` refusals from the same file. With `capped()` on those
+  refusals, the same shape -- a `pnpm-workspace.yaml` and `workspaces: ["members/*"]`, a
+  root the walk cannot pass and a glob that does not name the temp directory -- passed:
+  630 files, 2 skipped; 25902 tests passed, 48 skipped. Nothing was written above `TMPDIR`.
+  A glob of `**` is a different question: npm then treats every temp package as a member of
+  that root, which is npm's own workspace membership and not this walk.
+
+  Two nested vitest runs read that same workspace root to place their module cache, and with
+  one above `TMPDIR` they used to write `node_modules/.vitest-cache` there. The pass or fail
+  did not change, and a lockfile alone did not trigger it. They are the guides' `$ npm test`
+  steps (`guides.test.ts`, the Testing guide among them) and the scaffolded suites in
+  `new-tui.test.ts`. Both spread `NESTED_VITEST_CACHE`, which sets
+  `VITEST_FS_MODULE_CACHE_PATH` to `node_modules/.vitest-cache` and vitest resolves inside
+  the app. `should keep a nested vitest cache inside the temp app when a workspace root is
+  above it` fails when that variable is absent: the cache appears above the temp directory.
+  Vitest still asks `searchForWorkspaceRoot` for `server.fs.allow`. That read writes nothing
+  and changes no result. A real `npm install` (`new-linters.test.ts`) and a real `bun install`
+  (`dependencies.test.ts`) do not treat a `yarn.lock` or a `bun.lock` above the temp directory
+  as a workspace. Nothing in the suite runs a real `pnpm install` in a temp directory.
+  `installedPnpmVersion()` only asks `pnpm --version`, and the website's package manager is
+  browser storage.
 
   **`pnpm add` at a workspace root says `-w`, measured (SIG-1150).** Adding a tarball in a
   scratch workspace (`pnpm-workspace.yaml` plus a member package, a scratch store): **pnpm 9.15.9
@@ -7797,7 +7871,17 @@ about what a valid app is would be the worse half of the feature.
   entry and `fetch` refuses; the previous release must survive, and a loss during the compile must not,
   so the limit cannot widen or close unannounced). Removing the call fails the first.
 
-  **A second limit, found in review:** `clean()` is also where a `--out` that holds a module of the bundle's graph is refused, and that one cannot be asked without emptying it, so the look comes before that refusal. With a runtime lost during the bundle **and** such an `--out`, the build fetches (online) or fails on the fetch (offline) where it would have refused. Nothing is lost -- the previous output is untouched either way -- and splitting `clean()` to ask first would change a function `sigil build` shares, for two rare conditions at once; it is recorded rather than done.
+  **The module refusal is asked before that look (SIG-1193).** `clean()` is also where an `--out` that
+  holds a module of the bundle's graph is refused, and the paragraph above put the look first, so a
+  runtime lost during the bundle **and** such an `--out` fetched (online) or failed the fetch
+  (offline) where it would have refused. Nothing was lost -- the previous output is untouched either
+  way -- and the user was told the wrong reason. The refusal is `assertNoBundledModule()`, split out
+  of `clean()` the way `assertCleanable()` was, and `sigil package` calls it before the look.
+  `clean()` still asks it immediately before the removal, so the emptying stays guarded by the
+  question and `sigil build`, which calls `clean()` once from `beforeWrite` with nothing between the
+  two halves, behaves as before. `package-refetch-before-clean.test.ts` pins the ordering: the
+  stand-in bundle returns a module under `--out`, the entry is removed and `fetch` refuses, and the
+  refusal is what is printed. Calling the look before the ask fails that test with `Could not download`.
 
   **Bun's two uses of `holding()` are tested with a stand-in `bun` (SIG-1188).** The cross-target
   runtime that is embedded is a second lease beside the `bun` that bundles, and `bunVersion()` is the
@@ -7822,6 +7906,18 @@ about what a valid app is would be the worse half of the feature.
   fails: `holding([exec], ...)` in place of the embed's lease in `compileAll()` fails all three embed
   cases, and a bare `bunVersion(exec.path)` in place of the one in `resolveEmbeds()` fails all four
   `bunVersion()` cases.
+
+  **A cross-target embed lost before `clean()` is SIG-1190's look before `clean()` (SIG-1194).**
+  SIG-1190's test removes the host runtime, and the embed is the other lease in the same `holding()`
+  call. The embed cases above remove it while bundling with the origin still serving, so the refetch
+  succeeds and a compile runs; none of them is the failure. `should leave the previous output as it
+  was when a cross-target embed went after it was resolved and cannot be fetched again` in
+  `package-bun-lost.test.ts` removes the embed in the stand-in bundle -- after `resolveEmbeds()` and
+  before the look -- and then `fetch` refuses. The previous `--out` survives, the error names that
+  target's download, and no compile runs. Leaving the embeds out of the look empties `--out` and the
+  failure moves into `compileAll()`, which wraps the same download as `Could not package`. The test
+  asserts the previous output and that the error is not that wrap; the edit fails on the wrap. The
+  `compileAll()` sabotage above does not reach this case: the look fails first.
 
   **Not a test: how often it happens unforced**, which is the answer to "reliably". Measured on macOS
   (arm64, node 26.14), 40 runs a row, two builds started a gap apart over an entry holding a stale
@@ -7969,11 +8065,11 @@ about what a valid app is would be the worse half of the feature.
   the build downloads as it did before. An entry that fails its record the second time is removed by that second look and
   fetched, with the **first** answer as what the note says -- `'replaced'`, "was changed by another
   build while it was being checked", which is true -- except when that removal is refused (SIG-1187, below) -- because the second look is only the reason a
-  download did not start, and has nothing to say when one did. The one place it is not applied is the
-  rename `catch` in `download()` (Windows, a rename over a running executable), which asks `distrust()`
-  directly and fails with the rename's own error on a `'replaced'`: it is inside what SIG-1159 is
-  changing, and it never downloaded, so it is not the case the ticket named; recorded as a follow-up. The second look is a check that judges and removes, run when another build is known to be
-  writing, so it can be the SIG-1133 step-2 remover itself: with a leftover executable under a record
+  download did not start, and has nothing to say when one did. The rename `catch` in `download()`
+  asks it too (SIG-1185, below): it was the one place left calling `distrust()` directly, and a
+  `'replaced'` there failed the build with the rename's own error. The second look is a check that
+  judges and removes, run when another build is known to be writing, so it can be the SIG-1133
+  step-2 remover itself: with a leftover executable under a record
   another build has just laid, a second look that observes before that build's executable rename
   removes its record, and that build recovers through its `ENOENT` path. In almost every timing the
   rename lands inside the second hash and the answer is `'replaced'` again. Nothing unverified is
@@ -7982,8 +8078,9 @@ about what a valid app is would be the worse half of the feature.
   target; the bad replacement downloads; a replacement that lands again is looked at twice and not
   three times;) and, between two real processes, by form 1 above:
   `archives - before` is **1** where it was 2, and `runtimes-two-process.test.ts` says so. Disabling
-  the second look fails six tests: three of `runtimes-reuse.test.ts`, form 1, and the two
-  `runtimes-integrity.test.ts` ones that asserted the download.
+  the second look fails ten tests: three of `runtimes-reuse.test.ts`, form 1, the two
+  `runtimes-integrity.test.ts` ones that asserted the download, SIG-1187's refused removal, and the
+  three rename-refused ones (SIG-1185).
 
   **A second look whose removal is refused says so (SIG-1187).** The paragraph above says the note
   after a second look is always the first answer, `'replaced'`. That holds except for one case: the
@@ -7993,18 +8090,46 @@ about what a valid app is would be the worse half of the feature.
   refusal unmentioned. So `distrustOnce()` returns the **second** look's answer when its `left` is
   `true`, and the note is SIG-1129's: "could not be removed, so it was not used", with the second
   look's `why`. A second look that removed the entry, or found it replaced again, still says the
-  first answer, which is the true one. `left` is `existsSync(entry)` after the removal, as it always was, so
-  if another build recreates the entry between the two the note can say "could not be removed" of
-  an entry that was removed; that is the wording of a note and nothing else, a window recorded
-  rather than closed. Nothing unverified was ever used on the strength of either
+  first answer, which is the true one. `left` is whether that look's own removal threw (SIG-1195,
+  below). Nothing unverified was ever used on the strength of either
   note, because every use checks again and the download lays the verified record and executable
   over what was left. Pinned in `runtimes-second-look.test.ts`; returning the first answer
   instead fails its one test of the refusal.
 
-  **A rename over a running executable** is refused on Windows. The other build put
-  the same verified bytes there, so `download()` uses what is there if
-  `distrust()` accepts it and fails with the rename's own error, whether or not the entry could
-  be removed, if not.
+  **`left` is whether the removal threw, not whether the entry is there afterwards (SIG-1195).**
+  `distrust()` used to set `left` from `existsSync(entry)` after `removeScratch()` returned. A
+  removal that threw leaves the entry, so the two agreed for the refusal SIG-1129 is about, and
+  they disagree when another build recreates the entry in between: the removal worked and the
+  note said "could not be removed, so it was not used". SIG-1187 passes that answer through from
+  a second look, so the wrong sentence is the one a user reads. `removeScratch()` still never
+  throws -- a `finally` depends on that -- and now returns whether its own `rmSync` threw.
+  That return is `left`. A path that is there again is another build's entry, and the note says
+  the removal worked. Nothing unverified is used either way: every use checks again, and the
+  download lays the verified record and executable over whatever is there. The removal's `code`
+  and its words are still unread, for the reason SIG-1131 records. Pinned by recreating the
+  entry in the `rmSync` seam of `runtimes-integrity.test.ts` the moment a successful removal
+  returns; putting `existsSync` back fails that test on `left` being `true`. The same file's
+  Bun cross-target case asserts the refused-removal note through `fetchNote()` with a `target`.
+
+  **A rename over a running executable gets the same second look (SIG-1185).** Windows refuses to
+  replace an executable another build is running. That build put the same verified bytes there, so
+  `download()` uses what is there when `distrustOnce()` accepts it and fails with the rename's own
+  error, whether or not the entry could be removed, when it does not. SIG-1157 left this catch
+  calling `distrust()` once: it sat inside what SIG-1159 was changing, and a `'replaced'` here never
+  started a download, so the ticket that saved a fetch did not name it. SIG-1159 has since landed
+  (`place()`), and the reason to look again is the same one. `'replaced'` says the entry that was
+  judged is gone, not that what is there now is bad, and it is very likely a runtime the other build
+  has just verified. A second look that passes is the executable this build returns. One that fails
+  its record is removed by that look, and the build still fails with the rename's own error: there
+  is no fetch to start and no note to correct, which is why SIG-1187's refused-removal wording does
+  not arrive here. **Once**, as everywhere else: a second `'replaced'` is that same error rather
+  than a third look, and the entry the second landing left stays, because a `'replaced'` removes
+  nothing. The second look can still be the SIG-1133 remover, the window SIG-1157 already
+  records, and the other build recovers through its `ENOENT` path. Nothing unverified is returned.
+  Pinned under `a rename over an executable that is in use` in `runtimes-integrity.test.ts`. Calling
+  `distrust()` once fails all three: the verified replacement comes back as the rename's `EPERM`,
+  the one that does not match is hashed once rather than twice, and a second replacement is hashed
+  once and leaves the first landing rather than the second.
 
   **Both renames into the cache retry what Windows refuses as busy (SIG-723).**
   The record's rename and the executable's go through `renameWithRetrySync()` from
@@ -10118,13 +10243,33 @@ executable a test in this package writes for something to run -- a fake `bun`, a
   `stderr` that say why. The helper threw `error` first, so whether a test heard
   `Could not write <path>` or `spawnSync /bin/sh EPIPE` depended on how far the
   write got before `sh` exited -- a race CI's Linux jobs lost often enough to
-  fail `main`'s own run in two jobs and one PR's job twice in a row, while macOS
-  and Windows never did. An `EPIPE` beside a non-zero exit is now passed over in
-  favor of the exit; any other `error` is still thrown. Measured before fixing:
-  `status` is 1 and `stderr` names the file whether or not `EPIPE` is set, and a
-  4 MiB stub meets `EPIPE` on every run on macOS where 10 B and 64 KiB never
+  fail `main`'s own run in two jobs and one PR's job twice in a row. macOS and
+  Windows did not lose it then. An `EPIPE` beside a non-zero exit is now passed
+  over in favor of the exit; any other `error` is still thrown, which is what
+  later rethrew `ENOTCONN` (SIG-1201, below). Measured before fixing: `status`
+  is 1 and `stderr` names the file whether or not `EPIPE` is set, and a 4 MiB
+  stub met `EPIPE` on every run of that measurement, where 10 B and 64 KiB never
   did. So the second test writes 4 MiB, which pins the race rather than leaving
-  it to timing.
+  it to timing. Which errno comes back is the next entry.
+- **`ENOTCONN` is the same refusal as `EPIPE` (SIG-1201).** The child's stdio is
+  a socket pair: libuv's `uv__process_init_stdio()` answers `UV_CREATE_PIPE`
+  with `uv_socketpair(SOCK_STREAM)`, on every Unix. Read from `src/unix/process.c`
+  at libuv 1.51.0 and 1.52.1. Node 22.23.5 reports 1.51.0, and Node 24.18.0 and
+  26.14.0 report 1.52.1, each from a running binary. 22.19.0, the oldest
+  `engines` allows, is the same 1.51.0, read from
+  `deps/uv/include/uv/version.h` at the tag and not reported by a running
+  binary. A write to that socket after its peer has gone came back `ENOTCONN`
+  on a macOS runner. Node's `spawnSync` ignores `ENOTCONN` only from
+  `shutdown()` -- the comment in `src/spawn_sync.cc` names OS X, and the same
+  four versions were read -- and reports it from a write, so the helper rethrew
+  `spawnSync /bin/sh ENOTCONN` and the test that wants the file's name failed.
+  Run 49151749789, attempt 1, the node 24 macOS job. An `ENOTCONN` beside a
+  non-zero exit is passed over the way an `EPIPE` is. Any other code is still
+  thrown, and so is `ENOTCONN` when `sh` exited zero. It could not be had on
+  demand here (darwin 27.2, Node 22.23.5, 24.18.0 and 26.14.0, 200 writes of
+  4 MiB and writes whose peer closed after a short sleep, all `EPIPE` with
+  status 1 and `stderr` naming the file), so the test that pins the errno
+  hands `spawnSync` that result.
 
 ### A tarball's markdown links only to what the tarball holds (SIG-1111)
 

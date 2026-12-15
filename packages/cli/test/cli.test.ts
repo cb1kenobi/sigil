@@ -14,6 +14,7 @@ import {
   withSecretAfterSteps,
 } from './workflow.ts';
 import { readRoutes } from '@ttylabs/sigil/internal/routes';
+import { escapeRegExp } from '@ttylabs/sigil/reference';
 import { spawnSync } from 'node:child_process';
 import {
   existsSync,
@@ -1441,6 +1442,15 @@ describe('@ttylabs/cli', () => {
      * and skipped a `.mjs` one, and the `.d.mts` it brings in was guarded only
      * by a hand-kept list.
      *
+     * The same list is what every task whose command runs `sigil build` is held
+     * to, not only `@ttylabs/cli#build` (SIG-1176). An example's build is that
+     * command, and it type-checks with the example's own `tsconfig.json`, so a
+     * file the compiler pulls in from outside the directories `include` names
+     * is a cache hit the directory check cannot see. Flags do not move that
+     * `tsc`. A `[dir]` argument, or any part of the chain that is not a plain
+     * `sigil build`, fails the test that reads the command, naming the task,
+     * so the task cannot leave the set by growing a flag or a directory change.
+     *
      * Less what is not source: a dependency's declarations under
      * `node_modules/`, and another workspace package's own build under `dist/`,
      * which reaches a package through the `exports` map and is what
@@ -1489,6 +1499,338 @@ describe('@ttylabs/cli', () => {
       expect(outside.length, 'no file outside the package is compiled').toBeGreaterThan(0);
       for (const file of compiled) {
         expect(inputs, `@ttylabs/cli#build compiles ${file} and does not hash it`).toContain(file);
+      }
+    }, 120_000);
+
+    /**
+     * Whether a build command runs `sigil build`, and what stops this test
+     * from knowing which directory that type-checks.
+     *
+     * An exact `command === 'sigil build'` dropped a script the moment it grew
+     * a flag, and the length check below still passed on the ones left
+     * (SIG-1176). The chain is split the way `tscProjects()` splits one --
+     * `&&`, `||`, `;`, `&`, newline -- and every part of it has to be a plain
+     * `sigil build`. A part is that when, after assignments, its program is
+     * `sigil` (or a path to that binary) and the subcommand is `build`. A
+     * launcher with no flags of its own may stand in front: `pnpm exec`,
+     * `pnpm`, `npx`, `bunx` or `yarn`. Anything else in front -- `env` in any
+     * spelling, `pnpm -C`, `command`, `echo` -- is a prefix this test cannot
+     * read, and the part fails naming what stood there. Flags the type check
+     * ignores stay readable: `typeCheck()` is always `{ cwd: app.root }` over
+     * the root `tsconfig.json`, so `--out` and `--no-sourcemap` do not move
+     * the file list. What does move it is a `[dir]` positional, because that
+     * becomes `inspect()`'s cwd.
+     *
+     * A `cd`, a `rimraf` or a `node` beside the build is the same answer
+     * `tscProjects()` gives a part that is not plain `tsc`: the task stays in
+     * the set and the test fails naming the command. A list of the ways a
+     * script can change directory does not end (`command cd`, `{ cd`, `if`,
+     * `env --chdir=sub`), so a part that is not the plain build is refused
+     * rather than read. A quote, a redirection or anything else this will not
+     * tokenize does too, when it is on the part that invokes the build. A flag
+     * the lists below do not name fails the same way, so a new option on
+     * `sigil build` is a test edit rather than a directory read as a value.
+     * `@scope/sigil` is a package name, not the binary: `pnpm --filter
+     * @ttylabs/sigil build` is not this command.
+     */
+    function sigilBuild(command: string): { runs: boolean; problem?: string } {
+      // boolean flags, including the negated twins `--no-clean` declares and
+      // the three the parser adds on the root. A valued flag is one whose next
+      // token is its value unless that token is itself a declared option.
+      const flags = new Set([
+        '--help',
+        '-h',
+        '--version',
+        '-v',
+        '--quiet',
+        '-q',
+        '--clean',
+        '--no-clean',
+        '--shake',
+        '--no-shake',
+        '--sourcemap',
+        '--no-sourcemap',
+      ]);
+      const valued = new Set(['--bin', '--commands', '--entry', '--external', '--name', '--out']);
+      // flagless launchers. A match requires the next token to be the program,
+      // so `pnpm` does not swallow `pnpm exec`.
+      const launchers = [['pnpm', 'exec'], ['pnpm'], ['npx'], ['bunx'], ['yarn']];
+      // a quote, an escape, a substitution, a pipe or a redirect. The split
+      // already took `&&`, `||`, `;` and `&`.
+      const opaque = /['"\\$`|><(){}]/;
+      const assignment = /^[A-Za-z_][A-Za-z0-9_]*=/;
+
+      const nameOf = (token: string): string => {
+        const eq = token.indexOf('=');
+        return eq === -1 ? token : token.slice(0, eq);
+      };
+      const known = (token: string): boolean => {
+        const name = nameOf(token);
+        return flags.has(name) || valued.has(name);
+      };
+      const program = (token: string): boolean =>
+        token === 'sigil' || (token.endsWith('/sigil') && !token.includes('@'));
+
+      let runs = false;
+      let problem: string | undefined;
+      // parts that are not a plain build. Reported only when this command also
+      // runs sigil build: a `cd` beside `tsdown` is that package's own business.
+      const beside: string[] = [];
+      const note = (message: string): void => {
+        problem ??= message;
+      };
+
+      for (const raw of command.split(/&&|\|\||[;&\n]/)) {
+        const part = raw.trim();
+        if (part === '') {
+          continue;
+        }
+        const tokens = part.split(/\s+/);
+        if (opaque.test(part)) {
+          if (tokens.some((token) => program(token)) && tokens.includes('build')) {
+            runs = true;
+            note(`${part} is not a plain sigil build`);
+          } else {
+            beside.push(part);
+          }
+          continue;
+        }
+
+        let wordAt = 0;
+        while (wordAt < tokens.length && assignment.test(tokens[wordAt] ?? '')) {
+          wordAt++;
+        }
+        let programAt = -1;
+        if (program(tokens[wordAt] ?? '')) {
+          programAt = wordAt;
+        } else {
+          const matched = launchers.find(
+            (words) =>
+              words.every((word, index) => tokens[wordAt + index] === word) &&
+              program(tokens[wordAt + words.length] ?? '')
+          );
+          if (matched !== undefined) {
+            programAt = wordAt + matched.length;
+          }
+        }
+        if (programAt === -1) {
+          const head = tokens.slice(wordAt);
+          const sigilAt = head.findIndex((token) => program(token));
+          if (sigilAt > 0 && head.includes('build')) {
+            runs = true;
+            const through = head.slice(0, sigilAt).join(' ');
+            note(`${part} runs sigil build through ${through}, which this test cannot read`);
+          } else {
+            beside.push(part);
+          }
+          continue;
+        }
+
+        let cursor = programAt + 1;
+        while (cursor < tokens.length && flags.has(nameOf(tokens[cursor] ?? ''))) {
+          cursor++;
+        }
+        if (tokens[cursor] !== 'build') {
+          if (cursor < tokens.length && (tokens[cursor] ?? '').startsWith('-')) {
+            runs = true;
+            note(`${tokens[cursor]} between sigil and build, which this test cannot read`);
+          } else {
+            beside.push(part);
+          }
+          continue;
+        }
+        runs = true;
+
+        for (let i = cursor + 1; i < tokens.length; i++) {
+          const token = tokens[i] ?? '';
+          if (token === '--') {
+            const dir = tokens[i + 1];
+            if (dir !== undefined) {
+              note(`${part} builds ${dir} rather than the task directory`);
+            }
+            break;
+          }
+          if (token.startsWith('-')) {
+            const name = nameOf(token);
+            if (flags.has(name)) {
+              continue;
+            }
+            if (valued.has(name)) {
+              if (!token.includes('=')) {
+                const next = tokens[i + 1];
+                if (next !== undefined && next !== '--' && !known(next)) {
+                  i++;
+                }
+              }
+              continue;
+            }
+            note(`${part} has ${name}, which this test cannot read`);
+            break;
+          }
+          note(`${part} builds ${token} rather than the task directory`);
+          break;
+        }
+      }
+
+      if (runs) {
+        for (const part of beside) {
+          note(`${part} is not a plain sigil build`);
+        }
+      }
+      if (!runs) {
+        return { runs };
+      }
+      return problem === undefined ? { runs } : { runs, problem };
+    }
+
+    it("should say so when a sigil build command is not the task's own directory", () => {
+      // flags, a flagless launcher and an assignment still type-check the task
+      // directory. A reader that went back to an exact `sigil build` would
+      // report these as not running it, which is the drop the length check
+      // cannot see
+      for (const command of [
+        'sigil build',
+        'sigil build --sourcemap',
+        'sigil build --no-sourcemap',
+        'sigil build --out build',
+        'sigil build --out=build',
+        'sigil build --external a --external b',
+        'sigil build --bin ./dev.ts --entry src/index.ts --name app',
+        'sigil --quiet build --no-clean --shake',
+        'pnpm exec sigil build',
+        'pnpm sigil build',
+        'npx sigil build',
+        'bunx sigil build',
+        'yarn sigil build',
+        './node_modules/.bin/sigil build --commands ./commands',
+        'FOO=bar sigil build',
+        'FOO=bar pnpm exec sigil build',
+        'sigil build && sigil build --sourcemap',
+        'sigil build --',
+        'sigil build --out --sourcemap',
+      ]) {
+        expect(sigilBuild(command), command).toEqual({ runs: true });
+      }
+
+      expect(sigilBuild('sigil build ../other').problem).toMatch(/task directory/);
+      expect(sigilBuild('sigil build .').problem).toMatch(/task directory/);
+      expect(sigilBuild('sigil build --out build app').problem).toMatch(/task directory/);
+      expect(sigilBuild('sigil build -- app').problem).toMatch(/task directory/);
+      expect(sigilBuild('sigil build --sourcemap ../other').runs).toBe(true);
+
+      // a part that is not itself sigil build stays in the set and fails by
+      // name. That is how a `cd` behind `command` or `{` is caught without a
+      // list of directory spellings
+      for (const command of [
+        'cd sub && sigil build',
+        'sigil build && cd sub',
+        'cd sub && sigil build --sourcemap',
+        'pushd sub && sigil build',
+        'popd && sigil build',
+        'FOO=bar cd sub && sigil build',
+        'env cd sub && sigil build',
+        'command cd sub && sigil build',
+        'builtin cd sub && sigil build',
+        '{ cd sub; sigil build; }',
+        'rimraf dist && sigil build',
+        'sigil build && node scripts/x.mjs',
+        'sigil check && sigil build',
+        'sigil build && sigil package',
+      ]) {
+        const read = sigilBuild(command);
+        expect(read.runs, command).toBe(true);
+        expect(read.problem, command).toMatch(/not a plain sigil build/);
+      }
+
+      // tokens in front of the program, including the attached spellings of
+      // `env -C` / `--chdir` and a launcher's own directory flag
+      for (const command of [
+        'env -C sub sigil build',
+        'env --chdir sub sigil build',
+        'env --chdir=sub sigil build',
+        'env -Csub sigil build',
+        'pnpm -C ../other exec sigil build',
+        'pnpm --dir ../other exec sigil build',
+        'pnpm --filter @ttylabs/example-hello exec sigil build',
+        'npm --prefix ../other exec sigil build',
+        'yarn --cwd ../other sigil build',
+        'if cd sub; then sigil build; fi',
+        'echo sigil build',
+        'pnpm --filter sigil build',
+        'cross-env A=1 sigil build',
+        'time sigil build',
+        '! sigil build',
+      ]) {
+        const read = sigilBuild(command);
+        expect(read.runs, command).toBe(true);
+        expect(read.problem, command).toMatch(/cannot read/);
+      }
+
+      expect(sigilBuild('sigil build > /dev/null').problem).toMatch(/not a plain sigil build/);
+      expect(sigilBuild('sigil build --name "my app"').problem).toMatch(/not a plain sigil build/);
+      expect(sigilBuild('sigil build --mystery dir').problem).toMatch(/cannot read/);
+      expect(sigilBuild('sigil --mystery build').problem).toMatch(/cannot read/);
+
+      // not this command, so the tasks that build another way stay on their
+      // own tests. `@scope/sigil` is the package, and `sigil.ts` is a file
+      expect(sigilBuild('node src/sigil.ts build').runs).toBe(false);
+      expect(sigilBuild('rimraf dist && tsdown').runs).toBe(false);
+      expect(sigilBuild('cd sub && rimraf dist').runs).toBe(false);
+      expect(sigilBuild('pnpm --filter @ttylabs/sigil build').runs).toBe(false);
+      expect(sigilBuild('(cd sub && sigil build)').runs).toBe(false);
+      expect(sigilBuild('<NONEXISTENT>').runs).toBe(false);
+      expect(sigilBuild('').runs).toBe(false);
+    });
+
+    it('should hash every file that a sigil build compiles', () => {
+      // `should hash every file that @ttylabs/cli's build compiles` asks
+      // `@ttylabs/cli#build`, whose command is `node src/sigil.ts build`.
+      // Every example is `sigil build`, which
+      // type-checks with that example's own `tsconfig.json`, and none of
+      // those tasks was asked (SIG-1176). A file `tsc --listFilesOnly` names
+      // is a file the build reads, and one the hash leaves out is a type
+      // error a cache hit reports as a success. The command is the script as
+      // written. The length check fails when nothing runs `sigil build`.
+      // Every example that has a build script has to be in that set, so one
+      // script that stops matching -- a flag, a directory, a part that is not a
+      // plain sigil build -- fails here by name while the others would still
+      // satisfy the length check.
+      const tasks = dryRun()
+        .tasks.filter((entry) => entry.taskId.endsWith('#build'))
+        .map((entry) => ({ ...entry, read: sigilBuild(entry.command) }));
+      const built = tasks.filter((entry) => entry.read.runs);
+      const examples = tasks.filter(
+        (entry) => entry.taskId.startsWith('@ttylabs/example-') && entry.command !== '<NONEXISTENT>'
+      );
+
+      expect(built.length, 'no sigil build to check').toBeGreaterThan(0);
+      expect(examples.length, 'no example build to check').toBeGreaterThan(0);
+      for (const entry of examples) {
+        expect(
+          built.some((item) => item.taskId === entry.taskId),
+          `${entry.taskId} runs \`${entry.command}\` and is not checked`
+        ).toBe(true);
+      }
+
+      for (const entry of built) {
+        expect(
+          entry.read.problem,
+          `${entry.taskId} runs \`${entry.command}\`, which this test cannot list the files of: ${entry.read.problem}`
+        ).toBeUndefined();
+
+        const directory = resolve(root, '../..', entry.directory);
+        const inputs = new Set(hashed(entry.taskId));
+        const compiled = compiledBy(directory, 'tsconfig.json');
+
+        // a task whose tsconfig compiles nothing would pass the loop below
+        // for nothing
+        expect(
+          compiled.length,
+          `${entry.taskId} compiles nothing, so this checks nothing`
+        ).toBeGreaterThan(0);
+        for (const file of compiled) {
+          expect(inputs, `${entry.taskId} compiles ${file} and does not hash it`).toContain(file);
+        }
       }
     }, 120_000);
 
@@ -1755,6 +2097,59 @@ describe('@ttylabs/cli', () => {
           ).toBe(true);
         }
       }
+    });
+
+    it('should name the checks that keep the build-hash guard from going quiet', () => {
+      // a count of the block ("eight assertions", "nine tests", "the other six")
+      // is what went stale each time it grew (SIG-1146, SIG-1176). The paragraph
+      // names the checks. Each backticked name has to be an `it` title: the
+      // line an `it` starts, in that call, or on a following line of it. A
+      // comment that quotes one does not count. The modifier's arguments are
+      // not parsed, so nested parentheses (`it.skipIf(process.platform ===
+      // String('win32'))`, `it.each(...)`) still count, and the title may be
+      // in single quotes, double quotes or backticks. Renaming one fails here
+      // rather than leaving the paragraph pointing at a test that no longer
+      // exists (SIG-1177)
+      const agents = readFileSync(resolve(root, '../../AGENTS.md'), 'utf-8');
+      const start = agents.indexOf('`the build hash` in `packages/cli/test/cli.test.ts`');
+      const end = agents.indexOf('**The local cache evicts');
+      // the paragraph wraps mid-name, so the check is on the words, not the lines
+      const section = agents.slice(start, end).replaceAll(/\s+/g, ' ');
+
+      expect(start, 'the build-hash paragraph').toBeGreaterThan(-1);
+      expect(end, 'the paragraph after it').toBeGreaterThan(start);
+
+      const named = [...section.matchAll(/`(should [^`]+)`/g)].map((match) => match[1]);
+      expect(named.length, 'the build-hash paragraph names no checks').toBeGreaterThan(0);
+
+      const suite = readFileSync(fileURLToPath(import.meta.url), 'utf-8');
+      // the `(` that introduces the title is on the `it` line; the title itself
+      // may be on that line or, after whitespace, on a later one. Not parsing
+      // the arguments is what lets `it.each(published.map(({ dir, name }) =>
+      // ...))(` and `String('win32')` through. A `//` on that line ends it, so
+      // a comment there cannot supply the title
+      const quote = '[\'"`]';
+      for (const name of named) {
+        const titled = new RegExp(
+          String.raw`^\s*it\b(?:(?!//)[^\n])*\(\s*` + quote + escapeRegExp(name) + quote,
+          'm'
+        ).test(suite);
+        expect(titled, `the build-hash paragraph names "${name}", which is not a title here`).toBe(
+          true
+        );
+      }
+
+      // "two ways" in this paragraph is a count with none of these nouns. "the
+      // other six" puts the count before any noun, so the first pattern misses
+      // it and the second is that phrase for any count, not only six. A count
+      // may start a sentence (`Nine tests`); number words past twelve, and a
+      // count with no noun, are left
+      const count = String.raw`\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve`;
+      expect(section).not.toMatch(
+        new RegExp(String.raw`\b(?:${count}) (?:other )?(?:assertions|tests|checks|cases)\b`, 'i')
+      );
+      expect(section).not.toMatch(new RegExp(String.raw`\bthe other (?:${count})\b`, 'i'));
+      expect(section).not.toMatch(/\bboth published packages\b/);
     });
   });
 

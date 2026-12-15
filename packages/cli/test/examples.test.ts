@@ -415,8 +415,9 @@ describe('the examples', () => {
     // `pnpm --filter "@ttylabs/example-*" test` runs the `test` script of each
     // member and skips one with none, in silence: system-monitor had four test
     // files and no script, and the filtered run answered for eleven examples
-    // while naming twelve. The root vitest run reads `examples/*` as projects
-    // and never noticed, which is why nothing failed until somebody filtered
+    // while naming twelve. The root vitest run makes one project per example
+    // directory, by a readdir, and never noticed, which is why nothing failed
+    // until somebody filtered
     //
     // vitest's own default include, `.test.` or `.spec.` at any depth, so a test in a
     // subdirectory is not a way past it

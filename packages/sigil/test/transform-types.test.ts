@@ -2,7 +2,14 @@ import { command } from '../src/command.js';
 import { options } from '../src/options.js';
 import { parse } from '../src/parser/parse.js';
 import type * as Types from '../src/types.js';
-import type { Argument, Option, ParseState, Schema, Transformer } from '../src/types.js';
+import type {
+  Argument,
+  Option,
+  OptionDeclarations,
+  ParseState,
+  Schema,
+  Transformer,
+} from '../src/types.js';
 import { describe, expect, it } from 'vitest';
 
 /**
@@ -347,6 +354,55 @@ describe('an unannotated transform in the args of a command() call', () => {
     command({
       // @ts-expect-error -- a number is neither
       args: [1],
+    });
+    expect(true).toBe(true);
+  });
+});
+
+// SIG-1170. `command()`'s parameter types `args` as `A | wide` so TypeScript 5.0 reads the
+// tuple. `any | wide` is `any`, so an explicit `any` for `A` gave the arrow no contextual
+// type and `v` was TS7006 under `strict`. The parameter is a union of two declarations,
+// and the second spells `args` as the wide list, which `any` does not absorb. `any` is
+// the contextual type `Transformer` has had since SIG-1105; this pins that the parameter
+// has one. The `command<{}>` case was already typed -- `[] | wide` does not collapse --
+// and is pinned so it stays so.
+describe('an unannotated transform when A is any or left at its default', () => {
+  it('should type the parameter of an explicit any, in either form', () => {
+    command<OptionDeclarations, any>({
+      args: [
+        {
+          name: '<n>',
+          transform: (v) => {
+            expectType<any>()<typeof v>(true);
+            return v;
+          },
+        },
+        {
+          name: '[rest...]',
+          transform(v, state) {
+            expectType<any>()<typeof v>(true);
+            expectType<ParseState>()<typeof state>(true);
+            return v;
+          },
+        },
+      ],
+    });
+    expect(true).toBe(true);
+  });
+
+  it('should type the parameter when only the options parameter is specified, so A stays []', () => {
+    command<{}>({
+      args: [
+        {
+          name: '<n>',
+          type: 'int',
+          transform: (v) => {
+            expectType<any>()<typeof v>(true);
+            return Number(v);
+          },
+        },
+      ],
+      options: { '--port <n>': { type: 'int', transform: (v) => Number(v) } },
     });
     expect(true).toBe(true);
   });
