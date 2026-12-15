@@ -681,4 +681,12 @@ describe('the args list command() infers', () => {
     expectType<Command<{}, readonly ['<entry>', '[rest...]']>>()<typeof held>(true);
     expect(held.args).toEqual(['<entry>', '[rest...]']);
   });
+
+  // An overload is not instantiated per call, so passing `command` itself widened this
+  // to the constraint. One signature infers the tuple the element wrote (SIG-1170).
+  it('should infer the tuple when command is passed as a callback', () => {
+    const mapped = [{ args: ['<a>'] as const }].map(command);
+    expectType<Command<{}, readonly ['<a>']>[]>()<typeof mapped>(true);
+    expect(mapped[0]?.args).toEqual(['<a>']);
+  });
 });
