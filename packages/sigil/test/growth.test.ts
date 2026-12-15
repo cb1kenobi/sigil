@@ -537,25 +537,23 @@ describe('growthOf()', () => {
     );
 
     it.skipIf(typeof process.threadCpuUsage !== 'function')(
-      'should refuse a read too fast to fill the span before the cap',
+      'should read a capped batch past a quarter of the span as its growth',
       async () => {
-        // 0.02 µs: the capped batch is a few milliseconds, so the tick clock does
-        // move and the span still does not fill. Returning that ratio is how the
-        // cap used to answer
+        // 0.02 µs: the capped batch is about 5 ms, past the quarter of the 10 ms span
+        // where the sizing stops doubling an uncapped batch, so it is a measurement as
+        // an uncapped batch of that length is. Refusing it made a read near here pass
+        // or throw on the tick's phase
         const clock = await kernel((input) => ({
           cpu: input === small ? 0.02 : 0.02 * 64,
           wait: 0,
         }));
-        const message = new RegExp(
-          `tiny: a small read is too fast to fill ${TICKED_SPAN} ms in ${MOST_READS} reads`
-        );
-        expect(() => clock.growthOf(clock.read, small, large, 8, 'tiny', SPAN, 24)).toThrow(
-          message
-        );
+        const ratio = clock.growthOf(clock.read, small, large, 8, 'tiny', SPAN, 24);
+        expect(ratio).toBeGreaterThan(48);
+        expect(ratio).toBeLessThan(96);
         const awaited = async (input: string): Promise<number> => clock.read(input);
-        await expect(
-          clock.growthOfAsync(awaited, small, large, 8, 'tiny', SPAN, 24)
-        ).rejects.toThrow(message);
+        const again = await clock.growthOfAsync(awaited, small, large, 8, 'tiny', SPAN, 24);
+        expect(again).toBeGreaterThan(48);
+        expect(again).toBeLessThan(96);
       }
     );
 
