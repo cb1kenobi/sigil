@@ -1,3 +1,4 @@
+import { growthOf } from '../../packages/sigil/test/growth.ts';
 import { knownPaths } from '../src/lib/known-paths.ts';
 import { nearestRoute } from '../src/lib/nearest-route.ts';
 import { SITE_URL } from '../src/lib/site.ts';
@@ -57,10 +58,21 @@ describe('the nearest route', () => {
     assert.equal(nearestRoute('/a', ['/b']), undefined);
   });
 
-  it('should answer an enormous address without comparing it', () => {
-    const started = performance.now();
-    assert.equal(nearestRoute(`/${'a'.repeat(100_000)}`, ROUTES), undefined);
-    assert.ok(performance.now() - started < 500);
+  it('should answer an enormous address in time linear in its length', () => {
+    // a ratio and not a bound (SIG-1174). `took < 500` at 100,000 characters
+    // sat about seven hundred times above the cost and on a wall clock a loaded
+    // runner moves. Both sizes are already longer than every route, so the
+    // length bailout is taken on both, and 8,000 rather than 100,000 so a
+    // quadratic returns a ratio instead of spending the read. What is left is
+    // one fold of the address. Eight times it must cost less than three times
+    // eight, where linear is eight and a walk of the address against itself is
+    // sixty-four. Taking the bailout out stays linear: the matrix is the address
+    // times a short route, and a ratio of two sizes cannot see a constant
+    const read = (n: number): void => {
+      assert.equal(nearestRoute(`/${'a'.repeat(n)}`, ROUTES), undefined);
+    };
+    const ratio = growthOf(read, 1_000, 8_000, 8, 'route', undefined, 24);
+    assert.ok(ratio < 24, `grew by ${ratio}`);
   });
 
   it('should suggest from the real sitemap, with no list of its own', () => {

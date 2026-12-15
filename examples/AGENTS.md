@@ -122,6 +122,24 @@ the `ui` tag run by plain `node`.
   input` asks every example build as well as the published ones. `hello` is
   that case: it includes `src` and `test`, as an app `sigil new` scaffolds
   does, so `examples/hello/turbo.json` exists and a test edit rebuilds it.
+  The directories are not the files. That test asks that each `include`
+  directory has something hashed under it, and a file the compiler pulls in
+  from outside those directories is invisible to it -- the `.d.mts` a `.mjs`
+  import brought into `@ttylabs/cli`, which a walk of the specifiers never
+  saw (SIG-1146). `sigil build` type-checks with that same `tsc` over
+  `tsconfig.json`, so `should hash every file that a sigil build compiles`
+  asks `compiledBy()` of every example build and of every other task whose
+  command runs `sigil build`. Flags stay in the check, because `typeCheck()`
+  reads the app root's `tsconfig.json` whatever `--out` or `--no-sourcemap`
+  was. Every part of the chain has to be that command. A flagless `pnpm exec`,
+  `pnpm`, `npx`, `bunx` or `yarn` may stand in front of it, and a `[dir]`
+  argument builds somewhere else. Anything else -- a `cd`, `env`, `pnpm -C`,
+  `command`, a script that runs one -- is a directory this test does not
+  reconstruct, and the test fails naming the task and the command (SIG-1176).
+  An example whose build script the reader does not take for `sigil build`
+  fails the same way, so one build cannot leave the set while the others still
+  satisfy the length check. `@ttylabs/cli`'s build is `node src/sigil.ts build`
+  and stays on the test that names that task.
 
 - **`--version` answers the same from both entries, and only the unbuilt one
   says it.** `sigil build` bakes the manifest's version into the bin and

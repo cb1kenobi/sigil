@@ -13,6 +13,7 @@ import {
   withoutManifestKeys,
   write,
 } from './guides.ts';
+import { NESTED_VITEST_CACHE } from './own-suite.ts';
 import { tempDir } from './temp.ts';
 import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -245,7 +246,13 @@ for (const guide of GUIDES) {
       } else if (step.kind === 'test') {
         it(`should pass the tests it shows for \`$ ${step.typed}\``, async () => {
           upTo(index);
-          const ran = await run(dir, step.argv, environment(all, TEST_ENV));
+          // the cache stays in this temp app. Without the variable, vitest writes it at
+          // the workspace root above `TMPDIR` (SIG-1179).
+          const ran = await run(
+            dir,
+            step.argv,
+            environment(all, { ...TEST_ENV, ...NESTED_VITEST_CACHE })
+          );
 
           // the whole output on failure, since it is what says which test failed
           expect(ran.code, ran.output).toBe(0);

@@ -13,6 +13,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
  */
 const opened = vi.hoisted(() => ({ writes: [] as string[] }));
 
+/**
+ * A stand-in for `spawnSync`, so a test can hand back the `ENOTCONN` a macOS
+ * runner returned and this machine did not (SIG-1201). Unset, the real one runs.
+ */
+const shell = vi.hoisted(() => ({
+  spawnSync: undefined as ((...args: unknown[]) => unknown) | undefined,
+}));
+
 vi.mock('node:fs', async (importOriginal) => {
   const real = await importOriginal<typeof import('node:fs')>();
   /** Wraps `name`, noting the argument that is its target path. */
@@ -45,8 +53,21 @@ vi.mock('node:fs', async (importOriginal) => {
   return { ...wrapped, default: wrapped };
 });
 
+vi.mock('node:child_process', async (importOriginal) => {
+  const real = await importOriginal<typeof import('node:child_process')>();
+  // `spawnSync` is overloaded, so the wrapper is cast back to its type. The
+  // stand-in is what the ENOTCONN tests hand `writeExecutable()`; every other
+  // call is real.
+  const spawnSync = ((...args: unknown[]) =>
+    shell.spawnSync
+      ? shell.spawnSync(...args)
+      : (real.spawnSync as (...forwarded: unknown[]) => unknown)(...args)) as typeof real.spawnSync;
+  return { ...real, spawnSync };
+});
+
 beforeEach(() => {
   opened.writes.length = 0;
+  shell.spawnSync = undefined;
 });
 
 /**
@@ -94,12 +115,55 @@ describe('writeExecutable()', () => {
 
   it('should say which file it could not write when the stub outlasts the shell', () => {
     const dir = tempDir('sigil-executable-');
-    // more than any pipe holds, so `sh` has always exited, without reading a
-    // byte, before the write is done: the EPIPE the stub above meets only when
-    // it loses a race (SIG-531)
+    // more than a pipe or the socket pair's buffer holds, so `sh` has always
+    // exited, without reading a byte, before the write is done. The write then
+    // meets `EPIPE`, or `ENOTCONN` when that socket's peer has gone (macOS).
+    // The short stub above meets either only when it loses a race (SIG-531, SIG-1201)
     const big = `#!/bin/sh\n${'#'.repeat(4 * 1024 * 1024)}\n`;
 
     expect(() => writeExecutable(join(dir, 'no-such-dir', 'stub'), big)).toThrow(/no-such-dir/);
+  });
+
+  it.skipIf(!POSIX)(
+    'should say which file it could not write when the write meets ENOTCONN',
+    () => {
+      const dir = tempDir('sigil-executable-');
+      const path = join(dir, 'no-such-dir', 'stub');
+      // 200 writes of 4 MiB on this machine came back `EPIPE`, so the test above
+      // did not meet the errno the macOS runner threw. This is that result.
+      shell.spawnSync = () => ({
+        pid: 12345,
+        output: [],
+        stdout: '',
+        stderr: `stand-in ${path}\n`,
+        status: 1,
+        signal: null,
+        error: Object.assign(new Error('spawnSync /bin/sh ENOTCONN'), { code: 'ENOTCONN' }),
+      });
+
+      expect(() => writeExecutable(path, SAYS('x'))).toThrow(
+        /Could not write .*no-such-dir.*stand-in/
+      );
+    }
+  );
+
+  it.skipIf(!POSIX)('should rethrow ENOTCONN when the shell exited zero', () => {
+    const dir = tempDir('sigil-executable-');
+    // a non-zero exit is what says the shell has left. The same errno from a
+    // shell that exited zero is still the write's own failure
+    shell.spawnSync = () => ({
+      pid: 12345,
+      output: [],
+      stdout: '',
+      stderr: '',
+      status: 0,
+      signal: null,
+      error: Object.assign(new Error('spawnSync /bin/sh ENOTCONN'), { code: 'ENOTCONN' }),
+    });
+
+    expect(() => writeExecutable(join(dir, 'stub'), SAYS('x'))).toThrow(
+      /spawnSync \/bin\/sh ENOTCONN/
+    );
   });
 
   it.skipIf(!POSIX)('should end with the mode it was asked for, and run', () => {

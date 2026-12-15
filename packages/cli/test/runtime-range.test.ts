@@ -1,6 +1,6 @@
 import { checkRuntime, ownRuntimeRange } from '../src/build/runtime-range.ts';
 import { word } from '../src/shell.ts';
-import { bounded } from './boundary.ts';
+import { bounded, capped } from './boundary.ts';
 import { copyFixture, linkedFixture } from './copy-fixture.ts';
 import { run } from './spawned.ts';
 import { tempDir } from './temp.ts';
@@ -38,19 +38,29 @@ const RUNTIME_VERSION = (
   JSON.parse(readFileSync(join(sigil, 'package.json'), 'utf-8')) as { version: string }
 ).version;
 
-/** An app in a fresh directory, with a `@ttylabs/sigil` at `version` installed, or none. */
-function appWith(version: string | undefined): Parameters<typeof checkRuntime>[0] {
-  // a repository's top, so a lockfile above the temp directory is not the app's (SIG-1150)
-  const root = bounded(tempDir('sigil-runtime-range-'));
+/**
+ * An app in a fresh directory, with a `@ttylabs/sigil` at `version` installed, or none.
+ *
+ * @param version - The installed runtime, or none.
+ * @param root - Where the app lives. A fresh temp directory, unless a test is putting it
+ *   under a workspace root it planted.
+ */
+function appWith(
+  version: string | undefined,
+  root = tempDir('sigil-runtime-range-')
+): Parameters<typeof checkRuntime>[0] {
+  // a repository, and a workspace root that names no manager, so neither a lockfile nor a
+  // workspace above the temp directory is the app's (SIG-1150, SIG-1179)
+  const topped = capped(bounded(root));
   if (version !== undefined) {
-    const pkg = join(root, 'node_modules', '@ttylabs', 'sigil');
+    const pkg = join(topped, 'node_modules', '@ttylabs', 'sigil');
     mkdirSync(pkg, { recursive: true });
     writeFileSync(join(pkg, 'package.json'), JSON.stringify({ name: '@ttylabs/sigil', version }));
   }
   return {
-    entry: join(root, 'index.mjs'),
-    manifest: { dependencies: ['@ttylabs/sigil'], path: join(root, 'package.json') },
-    root,
+    entry: join(topped, 'index.mjs'),
+    manifest: { dependencies: ['@ttylabs/sigil'], path: join(topped, 'package.json') },
+    root: topped,
   };
 }
 
@@ -87,10 +97,36 @@ describe('the runtime an app has installed', () => {
     );
   });
 
-  it('should find a hoisted runtime from an app reached through a symlink', () => {
+  it('should refuse with npm install when a workspace root sits above the app', () => {
+    // a `.git` is not a ceiling once a workspace root is above it, short of home. The
+    // review of SIG-1179 ran the suite with `TMPDIR` under a `pnpm-workspace.yaml` and
+    // this refusal said `pnpm add`. `capped()` stops the walk at the app.
+    const above = tempDir('sigil-runtime-range-workspace-above-');
+    writeFileSync(join(above, 'pnpm-workspace.yaml'), 'packages:\n  - "**"\n');
+    writeFileSync(
+      join(above, 'package.json'),
+      `${JSON.stringify({ private: true, workspaces: ['**'] })}\n`
+    );
+    expect(() => checkRuntime(appWith('2.0.0', join(above, 'app')), own)).toThrow(
+      `npm install ${word('@ttylabs/sigil@^1.2.0')}`
+    );
+  });
+
+  it('should find a hoisted runtime through a symlink without reading a lockfile or a workspace root above its temp directory', () => {
     // `sigil check link` has the runtime above the app's real path and not above the
-    // link's, and refusing it as not installed told the author to install what was there
-    const repo = tempDir('sigil-runtime-range-hoist-');
+    // link's, and refusing it as not installed told the author to install what was there.
+    // The repository used to be a plain temp directory, and the bounded root `appWith`
+    // plants was thrown away with the spread, so the refusal walked out of the temp
+    // directory. A `yarn.lock` above it turned `npm install` into `yarn add`, and the
+    // assertion matched only the version, so the suite still passed (SIG-1179).
+    // A workspace root above that lockfile reopens the walk past the `.git`, and the
+    // same `yarn.lock` is read again. `capped()` on the repository stops it there.
+    const outer = tempDir('sigil-runtime-range-hoist-outer-');
+    writeFileSync(join(outer, 'pnpm-workspace.yaml'), 'packages:\n  - "**"\n');
+    const above = join(outer, 'above');
+    mkdirSync(above);
+    writeFileSync(join(above, 'yarn.lock'), '');
+    const repo = capped(bounded(join(above, 'repo')));
     const pkg = join(repo, 'node_modules', '@ttylabs', 'sigil');
     mkdirSync(pkg, { recursive: true });
     writeFileSync(join(pkg, 'package.json'), JSON.stringify({ version: '1.2.0' }));
@@ -101,7 +137,14 @@ describe('the runtime an app has installed', () => {
 
     const app = { ...appWith(undefined), root: link };
     expect(() => checkRuntime(app, own)).not.toThrow();
-    expect(() => checkRuntime(app, { range: '^2.0.0', version: '2.0.0' })).toThrow(/1\.2\.0/u);
+    let message = '';
+    try {
+      checkRuntime(app, { range: '^2.0.0', version: '2.0.0' });
+    } catch (e: unknown) {
+      message = (e as Error).message;
+    }
+    expect(message).toContain('@ttylabs/sigil 1.2.0');
+    expect(message).toContain(`npm install ${word('@ttylabs/sigil@^2.0.0')}`);
   });
 
   it('should quote what it prints for a shell when the range has a space in it', () => {
@@ -231,7 +274,7 @@ describe('sigil check, from the built toolchain', () => {
   const fixture = join(here, 'fixtures', 'buildable');
 
   it('should refuse an app whose runtime is outside the range, and exit 1', async () => {
-    const app = bounded(linkedFixture(fixture, 'sigil-runtime-range-app-'));
+    const app = capped(bounded(linkedFixture(fixture, 'sigil-runtime-range-app-')));
     const bin = toolchainWith('^99.0.0');
 
     const ran = await run(bin, app, ['check']);
@@ -243,7 +286,7 @@ describe('sigil check, from the built toolchain', () => {
   });
 
   it('should refuse a build the same way, and write no dist', async () => {
-    const app = bounded(linkedFixture(fixture, 'sigil-runtime-range-build-'));
+    const app = capped(bounded(linkedFixture(fixture, 'sigil-runtime-range-build-')));
     const ran = await run(toolchainWith('^99.0.0'), app, ['build']);
 
     expect(ran.code).toBe(1);
@@ -258,14 +301,18 @@ describe('sigil check, from the built toolchain', () => {
       JSON.stringify({ dependencies: { '@ttylabs/sigil': '*' }, name: 'none', type: 'module' })
     );
     writeFileSync(join(app, 'index.js'), "export default { name: 'none' };\n");
+    capped(app);
 
     const ran = await run(toolchainWith('^99.0.0'), app, ['check']);
 
     expect(ran.code).toBe(1);
     expect(ran.stderr).toContain('Found no installed @ttylabs/sigil');
+    expect(ran.stderr).toContain(`npm install ${word('@ttylabs/sigil@^99.0.0')}`);
   });
 
   it('should pass an app whose runtime is inside it, in check', async () => {
+    // in range, so the check returns before the install line and nothing above the
+    // temp directory is read. The three refusals above are the ones that walk.
     const app = linkedFixture(fixture, 'sigil-runtime-range-ok-');
     const ran = await run(toolchainWith(`^${RUNTIME_VERSION}`), app, ['check']);
 

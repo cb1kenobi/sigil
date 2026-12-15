@@ -59,6 +59,9 @@ let afterRead: ((path: string) => void) | undefined;
  */
 const unremovable = vi.hoisted(() => ({ removing: (_path: string): boolean => false }));
 
+/** Runs after a removal has succeeded and before `rmSync` returns (SIG-1195). */
+let afterRemove: ((path: string) => void) | undefined;
+
 vi.mock('node:fs', async (original) => {
   const actual = await original<typeof import('node:fs')>();
 
@@ -88,7 +91,11 @@ vi.mock('node:fs', async (original) => {
         });
       }
 
-      return actual.rmSync(path, options);
+      const removed = actual.rmSync(path, options);
+
+      afterRemove?.(String(path));
+
+      return removed;
     },
   };
 });
@@ -207,6 +214,8 @@ describe('verifying a runtime against its own origin', () => {
 
   afterEach(() => {
     unremovable.removing = () => false;
+    // before the next setup's `rmSync`, which is this mock and would run a hook still set
+    afterRemove = undefined;
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
@@ -731,8 +740,8 @@ describe('verifying a runtime against its own origin', () => {
       // The Windows shape SIG-1129 was probed against and no test held (SIG-1132): all three in one
       // run. The entry fails its check and its removal is refused, so it is left; the download's
       // rename over the left executable is refused too, because it is still held open; and the
-      // rename's `catch` asks `distrust()` again and is told the same. Each of the three has a test
-      // of its own above and below, and none of them reaches the `catch` with a leftover in it.
+      // rename's `catch` asks `distrustOnce()` again and is told the same. Each of the three has a
+      // test of its own above and below, and none of them reaches the `catch` with a leftover in it.
       it('should end with the rename, never use the leftover, and do so again on the next run (SIG-1132)', async () => {
         const path = await seed();
         writeFileSync(path, 'TAMPERED');
@@ -804,12 +813,18 @@ describe('verifying a runtime against its own origin', () => {
 
           writeFileSync(first, 'TAMPERED');
           unremovable.removing = (path) => path === dirname(first);
-          const said: (boolean | 'replaced' | undefined)[] = [];
+          const said: [string | undefined, boolean | 'replaced' | undefined][] = [];
 
-          const used = await bunTargetRuntime(VERSION, target, (_, __, left) => said.push(left));
+          const used = await bunTargetRuntime(VERSION, target, (_, why, left) =>
+            said.push([why, left])
+          );
 
           expect(readFileSync(used, 'utf-8')).toBe('REAL');
-          expect(said).toEqual([true]);
+          expect(said).toEqual([['no longer matches its verification record', true]]);
+          // the note names the target, which the host-runtime cases do not (SIG-1195)
+          expect(fetchNote('bun', VERSION, said[0]?.[0], target, said[0]?.[1])).toBe(
+            'The cached bun 9.9.9 runtime for bun-linux-x64 no longer matches its verification record and could not be removed, so it was not used. Fetching it again...'
+          );
 
           // and with the origin refusing, the refusal is what comes back, twice over
           writeFileSync(first, 'TAMPERED');
@@ -825,6 +840,29 @@ describe('verifying a runtime against its own origin', () => {
           }
         }
       );
+    });
+
+    it('should not say a recreated entry could not be removed (SIG-1195)', async () => {
+      const path = await seed();
+      writeFileSync(path, 'TAMPERED');
+      const bytes = archive('node', 'REAL');
+      origin({ bytes, digest: sha256(bytes) });
+
+      // another build puts the entry back the moment this removal returns, before any later look
+      afterRemove = (removed) => {
+        if (removed === cached('node')) {
+          mkdirSync(removed);
+        }
+      };
+
+      const said: [string | undefined, boolean | 'replaced' | undefined][] = [];
+      const used = await resolve('node', VERSION, TARGET, (_, why, left) => said.push([why, left]));
+
+      expect(said).toEqual([['no longer matches its verification record', false]]);
+      expect(fetchNote('node', VERSION, said[0]?.[0], undefined, said[0]?.[1])).toBe(
+        'The cached node 9.9.9 no longer matches its verification record, so it was removed. Fetching it again...'
+      );
+      expect(readFileSync(used, 'utf-8')).toBe('REAL');
     });
 
     it('should say what happened in the note `sigil package` prints', () => {
@@ -969,6 +1007,144 @@ describe('verifying a runtime against its own origin', () => {
       expect((failure as Error).message).not.toMatch(/EBUSY|rmdir/);
       // it did not pass for a runtime: it is still what the other build left
       expect(readFileSync(join(cached('node'), NAME('node')), 'utf-8')).toBe('SOMETHING ELSE');
+    });
+
+    // SIG-1185. The check can answer `'replaced'` here too: another build lands a new record and
+    // executable while this one is hashing what the refused rename left. That says the entry that
+    // was judged is gone, so it is looked at once more, the same way `resolve()` does, and used
+    // when it passes. A second `'replaced'` is the rename's error and that landing stays: a
+    // `'replaced'` removes nothing, and there is no third look. `landing` keeps the other build's
+    // own rename from being refused as in use.
+    describe('when the check is replaced by another build (SIG-1185)', () => {
+      /** Set while the other build's rename is in progress, so this test does not refuse it. */
+      let landing = false;
+
+      /**
+       * What another build's download does to the entry: a record and an executable each written
+       * beside it and renamed in. The record is the same text, as it is when two builds fetch one
+       * version, so only the file's own identity says it was replaced.
+       */
+      function land(binary: string, content: string): void {
+        const record = join(dirname(binary), 'sigil-verified.json');
+        const text = readFileSync(record, 'utf-8');
+
+        landing = true;
+
+        try {
+          writeFileSync(join(dirname(binary), 'record.other'), text);
+          renameSync(join(dirname(binary), 'record.other'), record);
+          writeFileSync(join(dirname(binary), 'exe.other'), content);
+          renameSync(join(dirname(binary), 'exe.other'), binary);
+        } finally {
+          landing = false;
+        }
+      }
+
+      /** Refuses the executable's rename and leaves `content` where the check will read it. */
+      function refuse(binary: string, content: string): void {
+        beforeRename = (to) => {
+          if (landing || to !== binary) {
+            return;
+          }
+
+          writeFileSync(to, content);
+          throw Object.assign(new Error('EPERM: operation not permitted, rename'), {
+            code: 'EPERM',
+          });
+        };
+      }
+
+      it('should use what another build put there when the rename was refused (SIG-1185)', async () => {
+        const bytes = archive('node', 'REAL');
+        origin({ bytes, digest: sha256(bytes) });
+
+        const binary = join(cached('node'), NAME('node'));
+        let hashed = 0;
+
+        refuse(binary, 'STALE');
+        afterRead = (read) => {
+          if (read !== binary) {
+            return;
+          }
+
+          hashed += 1;
+
+          // once: the read that judges the stale executable. The look after `'replaced'` reads
+          // what this lands, and a third read would be a loop
+          if (hashed === 1) {
+            land(binary, 'REAL');
+          }
+        };
+
+        const path = await resolve('node', VERSION, TARGET);
+
+        expect(hashed).toBe(2);
+        expect(path).toBe(binary);
+        expect(readFileSync(path, 'utf-8')).toBe('REAL');
+      });
+
+      it('should fail with the rename when what replaced it does not answer to the record (SIG-1185)', async () => {
+        const bytes = archive('node', 'REAL');
+        origin({ bytes, digest: sha256(bytes) });
+
+        const binary = join(cached('node'), NAME('node'));
+        let hashed = 0;
+
+        refuse(binary, 'STALE');
+        afterRead = (read) => {
+          if (read !== binary) {
+            return;
+          }
+
+          hashed += 1;
+
+          if (hashed === 1) {
+            land(binary, 'NOT-THE-VERIFIED-BYTES');
+          }
+        };
+
+        await expect(resolve('node', VERSION, TARGET)).rejects.toThrow(/EPERM/);
+
+        // looked at twice, not used, and removed by the second look: a `'replaced'` alone used to
+        // leave it, which is how an unverified executable would still be there
+        expect(hashed).toBe(2);
+        expect(existsSync(cached('node'))).toBe(false);
+      });
+
+      it('should fail with the rename and leave the second landing when it is replaced again (SIG-1185)', async () => {
+        const bytes = archive('node', 'REAL');
+        origin({ bytes, digest: sha256(bytes) });
+
+        const binary = join(cached('node'), NAME('node'));
+        let hashed = 0;
+
+        refuse(binary, 'STALE');
+        afterRead = (read) => {
+          if (read !== binary) {
+            return;
+          }
+
+          hashed += 1;
+
+          // both looks are replaced. A third read would judge the second landing and remove it;
+          // a `'replaced'` removes nothing, so that landing is what stays
+          if (hashed === 1) {
+            land(binary, 'NOT-THE-VERIFIED-BYTES');
+          }
+
+          if (hashed === 2) {
+            land(binary, 'REPLACED-AGAIN');
+          }
+        };
+
+        await expect(resolve('node', VERSION, TARGET)).rejects.toThrow(/EPERM/);
+
+        // twice, not three. The second landing is still the entry: judging these bytes would have
+        // removed them, and one look would have left the first landing
+        expect(hashed).toBe(2);
+        expect(readFileSync(binary, 'utf-8')).toBe('REPLACED-AGAIN');
+        expect(existsSync(cached('node'))).toBe(true);
+      });
     });
   });
 

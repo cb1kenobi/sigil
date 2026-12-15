@@ -67,6 +67,17 @@ type Uninferred<T> = [T][T extends unknown ? 0 : never];
  * whose `args` is a conditional on `A`: TypeScript 5.0 reads a `const` type parameter through
  * a union and not through a conditional, and inferred `string[]` for `A` (SIG-1155).
  *
+ * That union is `any` when `A` is `any`, and `any` is a contextual type for nothing, so
+ * `command<X, any>({ args: [{ transform: (v) => v }] })` was TS7006 (SIG-1170). The
+ * parameter is a union of two declarations. The first is the union above. The second
+ * spells `args` as the wide list alone, so when the first constituent has collapsed to
+ * `any` the arrow is still checked against `Transformer`. `any` absorbs `any | wide`
+ * and it absorbs an intersection; it does not absorb a union of two object types.
+ * A conditional on the one signature would type the arrow and would hide `A` from 5.0,
+ * which is the regression SIG-1155 exists to prevent. An overload types it too, and on
+ * TypeScript 5 a call that fails both is reported on `command`, with `never` in the
+ * message, and a `command` passed as a value is no longer instantiated per call.
+ *
  * @param decl - The command declaration.
  * @returns The same object.
  */
@@ -77,9 +88,15 @@ export function command<
   const O extends OptionDeclarations = {},
   const A extends readonly (string | Argument)[] = [],
 >(
-  decl: CommandDeclaration<O, A, A | readonly (string | Argument)[]> & {
-    options?: OptionDeclarations;
-  }
+  decl:
+    | (CommandDeclaration<O, A, A | readonly (string | Argument)[]> & {
+        options?: OptionDeclarations;
+      })
+    // The wide list on its own. `A | wide` is `any` when `A` is `any`, and this
+    // constituent is what still types an unannotated `transform` then (SIG-1170).
+    | (CommandDeclaration<O, A, readonly (string | Argument)[]> & {
+        options?: OptionDeclarations;
+      })
 ): Command<Uninferred<O>, Uninferred<A>> {
   return decl as Command<Uninferred<O>, Uninferred<A>>;
 }

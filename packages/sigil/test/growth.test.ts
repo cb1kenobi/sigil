@@ -1,4 +1,4 @@
-import { growthOf, growthOfAsync, now, SPAN } from './growth.js';
+import { growthOf, growthOfAsync, MOST_READS, now, SPAN, TICKED_SPAN } from './growth.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -273,13 +273,12 @@ describe('growthOf()', () => {
       'should still say the clock read nothing when it never moves',
       async () => {
         const clock = await fakeClock(() => 0);
-        expect(() => clock.growthOf(clock.read, 'a', 'a'.repeat(8), 8, 'stuck')).toThrow(
-          /stuck: the clock read nothing over 4096 reads/
-        );
-        expect(clock.reads()).toBeGreaterThan(4096);
+        const nothing = new RegExp(`stuck: the clock read nothing over ${MOST_READS} reads`);
+        expect(() => clock.growthOf(clock.read, 'a', 'a'.repeat(8), 8, 'stuck')).toThrow(nothing);
+        expect(clock.reads()).toBeGreaterThan(MOST_READS);
         await expect(
           clock.growthOfAsync(async (input) => clock.read(input), 'a', 'a'.repeat(8), 8, 'stuck')
-        ).rejects.toThrow(/stuck: the clock read nothing over 4096 reads/);
+        ).rejects.toThrow(nothing);
       }
     );
   });
@@ -487,9 +486,11 @@ describe('growthOf()', () => {
     it.skipIf(typeof process.threadCpuUsage !== 'function')(
       "should keep the wall clock's ratio for a read too fast for the CPU clock to tell from none",
       async () => {
-        // a quadratic walk of a tenth of a microsecond: 4096 of the small side are
-        // under a step of the CPU clock, so the second look reads nothing
-        const clock = await kernel((input) => ({ cpu: squared(input) / 100, wait: 0 }));
+        // a quadratic so short that the capped batch stays under one step of the
+        // CPU clock, so the second look reads nothing and the wall clock's ratio
+        // stands. A tenth of a microsecond used to be short enough; the cap now
+        // fills ten milliseconds with that, so this walk is a hundred times shorter
+        const clock = await kernel((input) => ({ cpu: squared(input) / 10_000, wait: 0 }));
         expect(clock.growthOf(clock.read, small, large, 8, 'fast', SPAN, 24)).toBeGreaterThan(24);
       }
     );
@@ -505,6 +506,78 @@ describe('growthOf()', () => {
         expect(
           await clock.growthOfAsync(awaited, small, large, 8, 'quadratic', SPAN, 24)
         ).toBeGreaterThan(48);
+      }
+    );
+
+    // The count doubles until the first batch fills the 10 ms second look. At
+    // 0.12 µs that batch is 131072 reads, 15.7 ms, so the ratio is the growth.
+    // At 4096 the same read is half a millisecond, under one tick, and the
+    // second look kept the wall ratio, 250064, which is (0.12 * 64 + 30000) /
+    // 0.12. The large side waits on every read, which puts the wall clock over
+    // the limit and makes the second look the answer (SIG-1175). 0.12 is a
+    // synthetic cost. Comparing two template-hole stacks is about 0.01 µs, and
+    // that read repeats the comparison.
+    const fraction = (input: string): Cost => ({
+      cpu: input === small ? 0.12 : 0.12 * 64,
+      wait: input === large ? WAIT : 0,
+    });
+
+    it.skipIf(typeof process.threadCpuUsage !== 'function')(
+      'should read a fraction of a microsecond as its growth and not as the cap',
+      async () => {
+        const clock = await kernel(fraction);
+        const ratio = clock.growthOf(clock.read, small, large, 8, 'fraction', SPAN, 24);
+        expect(ratio).toBeGreaterThan(48);
+        expect(ratio).toBeLessThan(96);
+        const awaited = async (input: string): Promise<number> => clock.read(input);
+        const again = await clock.growthOfAsync(awaited, small, large, 8, 'fraction', SPAN, 24);
+        expect(again).toBeGreaterThan(48);
+        expect(again).toBeLessThan(96);
+      }
+    );
+
+    it.skipIf(typeof process.threadCpuUsage !== 'function')(
+      'should read a capped batch past a quarter of the span as its growth',
+      async () => {
+        // 0.02 µs: the capped batch is about 5 ms, past the quarter of the 10 ms span
+        // where the sizing stops doubling an uncapped batch, so it is a measurement as
+        // an uncapped batch of that length is. Refusing it made a read near here pass
+        // or throw on the tick's phase
+        const clock = await kernel((input) => ({
+          cpu: input === small ? 0.02 : 0.02 * 64,
+          wait: 0,
+        }));
+        const ratio = clock.growthOf(clock.read, small, large, 8, 'tiny', SPAN, 24);
+        expect(ratio).toBeGreaterThan(48);
+        expect(ratio).toBeLessThan(96);
+        const awaited = async (input: string): Promise<number> => clock.read(input);
+        const again = await clock.growthOfAsync(awaited, small, large, 8, 'tiny', SPAN, 24);
+        expect(again).toBeGreaterThan(48);
+        expect(again).toBeLessThan(96);
+      }
+    );
+
+    it.skipIf(typeof process.threadCpuUsage !== 'function')(
+      'should refuse a capped batch of only a tick or two',
+      async () => {
+        // 0.006 µs: 262144 reads are 1.6 ms, one or two steps of a millisecond
+        // clock and under a quarter of the 10 ms span. A batch in that band used
+        // to be returned -- a quadratic came back near 96, where the growth is
+        // 64 -- because only a batch past a quarter of the span was refused
+        const clock = await kernel((input) => ({
+          cpu: input === small ? 0.006 : 0.006 * 64,
+          wait: 0,
+        }));
+        const message = new RegExp(
+          `short: a small read is too fast to fill ${TICKED_SPAN} ms in ${MOST_READS} reads`
+        );
+        expect(() => clock.growthOf(clock.read, small, large, 8, 'short', SPAN, 24)).toThrow(
+          message
+        );
+        const awaited = async (input: string): Promise<number> => clock.read(input);
+        await expect(
+          clock.growthOfAsync(awaited, small, large, 8, 'short', SPAN, 24)
+        ).rejects.toThrow(message);
       }
     );
   });

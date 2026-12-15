@@ -2479,7 +2479,7 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   bash 3.2 filtering a list of 200,000 faster than about four seconds, which is
   recorded with its measurements above rather than worked on.
 
-- **The bash block's cases are given the 60 s `tab()` waits, because a runner that stalls
+- **The bash block's cases are given the bound `tab()` waits, because a runner that stalls
   for a few spawns failed them at 10 s, and the number is read from the logs (SIG-1208).**
   `packages/cli/test/completion-live.test.ts` > "in bash" failed on Windows in five of
   the 1,734 jobs that ran it between 2026-12-09 and 2026-12-14 (of 2,198 distinct Windows
@@ -2531,12 +2531,14 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   six cases in one job and for seven in a cancelled one: a shell that did not start, which no
   number here makes pass, and which SIG-1212 is for (the entry after this one).
 
-  So `BASH_CASE` is 60 s, a describe-level `timeout` that is also the bound `tab()` gives its
-  spawn: 23.2 s tripled is 70 s, and a limit above what `tab()` waits would never be the one
-  to fire. It is 2.6 times the slowest stall that ended, and a hang still fails with the spawn's
-  own error (the one runner slow throughout read 99.7 s for it, so the bound is not exact there).
-  Two cases call `tab()` twice, so they can wait longer than the 60 s; their slowest was 4.3 s
-  and 2.1 s. The 15.1 s rows above are mostly kind (3), the shell that did not start. A case's own `timeout` argument wins over it, which is why the four that have one
+  So the bound is one number for the describe and for `tab()`'s spawn: 23.2 s tripled is 70 s,
+  and a limit above what `tab()` waits would never be the one to fire. It was 60 s, 2.6 times the
+  slowest stall that ended. SIG-1234 raised that shared constant to `BASH_BOUND` (152 s) so the
+  longest crash outage on record fits in it; the stall math still holds, and a hang still fails
+  with the spawn's own error. The one runner slow throughout read 99.7 s against the old 60 s,
+  so the bound is not exact there either. A hang now takes 152 s a case to fail, where it took
+  60 s. Two cases call `tab()` twice, so they can wait longer than the bound; their
+  slowest was 4.3 s and 2.1 s. The 15.1 s rows above are mostly kind (3), the shell that did not start. A case's own `timeout` argument wins over it, which is why the four that have one
   on Windows were unchanged -- SIG-1212 took those four's 40 s off, for the reason in the next entry -- and a describe's does not reach a hook (SIG-1167):
   `afterEach` stays at 10 s, having timed out once, after (2). The zsh block does not run on Windows (zsh is not on the
   runner; 150 cases skipped in the logs) and has no figure. Sabotaged by taking the option
@@ -2562,9 +2564,9 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   program again **only** for a non-zero exit whose stderr holds `fatal error - add_item (`. A
   script that fails, a bash that is not there, a timeout, an exit of zero that wrote the line and the
   line on stdout are the test's answer at the first try, each pinned by a stand-in. It starts at most
-  `BASH_ATTEMPTS` (3) times, and a bash that crashes on every one fails with the stderr of
+  `BASH_ATTEMPTS` (9) times, and a bash that crashes on every one fails with the stderr of
   **every** attempt in the message, not only the last. `timeout` is the bound of the whole call: a
-  retry has what the attempts before it left, and none is made once it is spent, so the 60 s `tab()`
+  retry has what the attempts before it left, and none is made once it is spent, so the 152 s `tab()`
   gives its spawn is still what the case waits. There is no pause between attempts, because a
   crashed attempt is 15 s long. The helper lives in `packages/sigil/test/` because both packages'
   tests use it, as `executable.ts` is, so `packages/cli/turbo.json` names it in the `build` and
@@ -2576,20 +2578,26 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   checks, `completion-escape.test.ts`'s two and `cli.test.ts`'s backstop script. The last two
   only run off Windows, and are routed so that "every test that starts a bash" is one claim.
   Left: `completion-words.test.ts` (it reads the shell's output as bytes, which the helper does not
-  give, and `findShells()` finds nothing on Windows), every zsh spawn (zsh is not on the runner), and
-  `completion-live-interrupt.test.ts` (a bun harness starts the shell, and bun is not used on
-  Windows there). `bash.test.ts` reads the tests' source and fails for a spawn of `bash`, or of a
-  `shell` that may be one, that is not the helper's, with that one file named and its reason held.
+  give, and `findShells()` finds nothing on Windows), every zsh spawn (zsh is not on the runner),
+  `completion-live-interrupt.test.ts` and the interactive pty block in `completion.test.ts` (a bun
+  harness starts the shell, and both were skipped on the Windows job SIG-1234 read), and
+  `website/scripts/lib/home-capture.ts` (spawned from `website/test/home-captures.test.ts`, which
+  the Check job runs on Ubuntu and the Windows matrix does not run). `bash.test.ts` reads the
+  tests' source under `packages/*/test` and fails for a spawn of `bash`, or of a `shell` that may
+  be one, that is not the helper's, with that one file named and its reason held.
 
   **The budget, with the retry in it.** One retry costs 16 s and the answer: 17 s at the median
   and 39.2 s with the slowest stalled answer (23.2 s). Both retries cost 32 s and the answer: 55.2 s
   with that stall and 40.5 s with the slowest of the cases that wait on a timer (8.5 s), both
-  inside the 60 s of `BASH_CASE` and **over the 40 s** those four cases (the source that blocks, the
-  slow app, the one that ignores `TERM`, the list of 20,000) had, so they have the describe's 60 s now
-  and not a number of their own. Three crashes end the case at about 48 s with every stderr.
-  What they assert about time (`< 30_000`, `< 15_000`) is read on the attempt that answered
-  (`answered`) and not on the call: the 16 s before it is a crash, and says nothing about a source
-  that never returns.
+  inside `BASH_BOUND` and **over the 40 s** those four cases (the source that blocks, the
+  slow app, the one that ignores `TERM`, the list of 20,000) had, so they have the describe's bound
+  and not a number of their own. Eight crashes and then an answer end at 128 s plus the answer,
+  151.2 s with that stall, which is what the 152 s is for. In `completion-live` the case's limit
+  is that same 152 s, so 151.2 s is 0.8 s under it; past it the pass is a vitest timeout. Nine
+  crashes end the case at about 144 s with every stderr, still inside the bound, so the failure
+  is the helper's message and not a vitest timeout. What they assert about time (`< 30_000`, `< 15_000`) is read on the attempt that
+  answered (`answered`) and not on the call: the 16 s before it is a crash, and says nothing about
+  a source that never returns.
 
   **A retry needs a limit it fits in, and the two other files had the config's 10 s.** A crashed start
   is 15 s, and vitest cannot end a synchronous spawn: it fails the case once the spawn returns, as
@@ -2597,23 +2605,69 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   failed `command-surface.test.ts`'s "a reference with nowhere to go" and every bash case of
   `completion.test.ts`'s "the scripts as shell programs" -- the first review of this found it, and
   reproduced it with a `bash` first on `PATH` that crashed once after 11 s. Both describes have
-  `BASH_TEST` (90 s, in `bash.ts`) now, and their calls have `BASH_BOUND` (60 s, the helper's bound
-  for the whole call): three crashed starts are 48 s, and the 30 s left over is for the case's
+  `BASH_TEST` (182 s, in `bash.ts`) now, and their calls have `BASH_BOUND` (152 s, the helper's bound
+  for the whole call): nine crashed starts are 144 s, and the 30 s left over is for the case's
   other spawns of node (a `sigil reference` is a second or two; a stalled Windows spawn is 10 s to
   23 s). Neither figure is measured on those files, which have no Windows times of their own: they
-  are `completion-live`'s 60 s with that headroom, and 3 x 16 s + 30 s is under 90 s. Run again
+  are `completion-live`'s bound with that headroom, and 9 x 16 s + 30 s is under 182 s. Run again
   with the same `bash`, they pass over a crash of 11 s.
 
-  **What it does not do.** Three attempts are about 48 s, and the runs on record were nine to
-  thirteen crashes, 75 s to 107 s of extra time in a file, so a case that starts early in such a run still fails, now with
-  three stderr and not one, and the cases after it can pass: the retry is for an isolated crash. The
-  logs cannot say whether a run is a stretch of time or of spawns, so no wait or count was chosen
-  to outlast one; a longer run in a future job is what to read first. Sabotaged seven ways, each
-  failing the test written for it: retrying any non-zero exit, no retry, a full timeout for every
-  attempt, a fourth attempt, zero read as a bound, an exit of zero retried, and a bash spawned the
-  old way. Run end to end on a Mac with a `bash` first on `PATH` that crashed once for each script
-  and then was the real one: all 29 cases of the block passed, and each of the 35 scripts was
-  started twice.
+  **What the cap is sized to (SIG-1234).** Run 49436891170 is the future job SIG-1212 said to read
+  first: PR #1134's node 26 Windows job. Both files failed one case each. The durations artifact
+  holds a duration per test and no clock time. The times below are that file's reporter line in the
+  job log (`completion-live` at 01:22:20.734, `command-surface` at 01:21:59.855) minus the durations
+  of the cases after the one named, so they carry the reporter's flush lag. On that reading the
+  failed `completion-live` case runs 01:20:49.7 to 01:21:35.2 (45,538 ms) and the failed
+  `command-surface` case runs 01:21:03.5 to 01:21:49.6 (46,126 ms). Six crashes are in the log,
+  three per file: 15,315 / 15,087 / 15,125 ms and 15,110 / 15,104 / 15,091 ms. The next
+  `completion-live` case took 15,981 ms and passed, which is one crash and an answer. A pass
+  records no attempts, so that start is not in the log. `command-surface`'s next case took 1,080 ms
+  and its bash ran. A start at the end of the failed case died, and a start about one crash length
+  later ran, so when bash came back is known to within a crash length. The three starts SIG-1212
+  allowed all died inside that window, and five would cover it only when the fifth begins as the
+  fourth crash ends, which is no margin past it: an outage of 75 s, the short end of what SIG-1212
+  recorded, needs six. Those jobs made each file 75 s to 107 s longer than the 32 s median (the
+  file was 117 s, 107 s and 139 s). A call rides out L seconds with `ceil(L / 15.1) + 1` starts,
+  because a start that begins while bash is down dies about 15.1 s later. 107 s is 9. The bound is
+  152 s: eight crashes at the 16 s the logs round a death up to, plus the 23.2 s stall, is 151.2 s.
+
+  **What it still does not do.** An outage longer than 107 s still fails, now with nine stderr.
+  No pause was added. A crash is already 15 s, and on this job a start about one crash length
+  after the failed case ran, so a wait would have spent the same time the next start spent
+  finding out. A case that calls `tab()` twice, and both calls ride out eight crashes, is over
+  152 s. That is a run the retry does not ride out. Sabotaged seven ways
+  for SIG-1212, each failing the test written for it: retrying any non-zero exit, no retry, a full
+  timeout for every attempt, one more attempt than the cap, zero read as a bound, an exit of zero
+  retried, and a bash spawned the old way. SIG-1234's is putting the cap back at SIG-1212's 3 and
+  the bound back at its 60 s: the four-crash and eight-crash stand-ins come back failed, and the
+  bound check expects at least 151.2 s. Run end to end on a Mac with a `bash` first on `PATH` that
+  crashed once for each script and then was the real one: all 29 cases of the block passed, and
+  each of the 35 scripts was started twice.
+
+  **A bash that never starts fails each case after the first in one start (SIG-1234).** Nine starts
+  made a Git Bash that is down for the whole job cost every case about 144 s, where SIG-1212's
+  three cost 48 s. So a call that ends with no start of it having run marks an outage in
+  `bash.ts`, and every call after it is given one start until a process runs: a later case fails
+  in about 16 s, and the first process that runs, whatever it answers, puts the nine back for the
+  next outage. No start having run is every start crashing, **or the bound ending the last one
+  partway through a crash**, and the second half is not a corner: nine crashes fit in 152 s only
+  while each is under 16.9 s, against 15.1 s to 15.3 s logged, so on a runner a tenth slower the
+  ninth start is killed mid-crash and a rule that waited for nine crashes would never mark at all
+  -- every case would then cost the whole 152 s, which is worse than what the mark is for. The
+  first review round of the mark found that, by a stand-in scaled down 76 times. A spawn that never
+  ran (a `zsh` that is not installed) and a single start that hung leave the mark alone, because
+  neither says whether Git Bash starts; one start that hung is a hang, and the bound ending a
+  second start counts only because the start before it crashed. The mark is the module's, and
+  vitest evaluates a module once for each test file, so an outage marked in one file never reaches
+  another and each file pays the nine once; that holds while `isolate` is left at its default,
+  which no config sets. A call given one start says so, as `outage` on the result, and as a line
+  in `bashError()`'s message where that start was the crash. What it gives up: an outage that
+  outlasts nine starts and is still on at the next case's one start fails that case too, where
+  nine more starts might have ridden it out. Sabotaged eight ways, each failing the test written
+  for it: never marking, never clearing, marking every call of nine starts whatever it ended in,
+  ignoring the mark, not marking a call the bound ended mid-crash, marking one start that hung,
+  clearing for a program that is not there, and the message's line on a start that ran. Without
+  the reset between the helper's own cases, seven of its tests fail.
 
 ### Completing inside a mounted extension: the app is asked at every level (SIG-1026)
 
