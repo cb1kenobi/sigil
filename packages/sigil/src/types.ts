@@ -341,18 +341,22 @@ export interface Command<
 /**
  * Everything a `Command` declares, with the types of `args` and `options` handed in rather
  * than computed from `A` and `O`. It exists for `command()`, whose parameter is this with
- * `A | readonly (string | Argument)[]` for `Args` and with `O` for `Options`: TypeScript 5.0
- * does not read a `const` type parameter through the conditional `Command` computes for
- * either, so `args` inferred `string[]` (SIG-1155) and, on 5.0 through 5.2, an intersection
- * with the wide options map inferred `choices` as `string` (SIG-1168). Not for an app to name;
+ * `A | readonly (string | Argument)[]` for `Args` and with `O` for `Options` on the
+ * constituent `O` is inferred from. TypeScript 5.0 does not read a `const` type parameter
+ * through the conditional `Command` computes for either, so `args` inferred `string[]`
+ * (SIG-1155) and, on 5.0 through 5.2, intersecting that constituent with the wide options
+ * map inferred `choices` as `string` (SIG-1168). The other constituent keeps the
+ * intersection, which does not reach that inference. Not for an app to name;
  * `Command` is the type.
  */
 export interface CommandDeclaration<
   O extends OptionDeclarations = OptionDeclarations,
   A extends readonly (string | Argument)[] = readonly (string | Argument)[],
   Args = readonly (string | Argument)[],
-  // The default is the conditional `Command.options` uses. `command()` passes `O` instead,
-  // because 5.0 does not read a `const` type parameter through that conditional (SIG-1168).
+  // The default is the conditional `Command.options` uses. `command()` passes `O` on the
+  // constituent it infers from, because 5.0 does not read a `const` type parameter
+  // through that conditional, and 5.0 through 5.2 lose the literal when that constituent
+  // is intersected with the wide map (SIG-1168).
   Options = 0 extends 1 & O ? OptionDeclarations : O,
 > {
   [key: string]: unknown; // custom data
@@ -463,7 +467,9 @@ export interface CommandDeclaration<
   // `any` is what `AnyCommand` instantiates, and an `any` here is a contextual type for
   // nothing: a bare command under `Schema.commands` would give an unannotated
   // `transform` parameter no type (SIG-1136). The default of `Options` is that check.
-  // `command()` passes `O` itself, so a `const` type parameter is not behind it (SIG-1168).
+  // `command()` passes `O` itself on the constituent it infers from, so a `const` type
+  // parameter is not behind it. The other constituent intersects the wide map, which
+  // keeps an explicit `command<O>` checking this property against `O` (SIG-1168).
   options?: Options;
   path?: string;
   /**

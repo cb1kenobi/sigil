@@ -4213,11 +4213,12 @@ written into the name), and each completion rule dropped (the walk, the spec).
   TypeScript infers `O` from everything but the arrow and then contextually types the
   arrow from that inferred `O`, whose `transform` member has no signature to give --
   `Option` and `Transformer` were never consulted, because the constraint is only a
-  fallback for a parameter with no candidate. The call's parameter is
-  `Command<O, A> & { options?: OptionDeclarations }` for that reason: the intersection
-  puts the constraint back as a second contextual type and changes nothing `O` is
-  inferred from, which `infer.test.ts` and the `argv` assertions beside the new tests
-  confirm for a free-standing call. Under `Schema.commands` there is no generic at all: the value is checked
+  fallback for a parameter with no candidate. The call's parameter is a union of two
+  `CommandDeclaration`s for that reason (SIG-1168). The constituent `O` is inferred
+  from spells `options` as `O`. The other intersects `{ options?: OptionDeclarations }`,
+  which puts the constraint back as a contextual type and is not where `O` is inferred
+  from, which `infer.test.ts` and the `argv` assertions beside the new tests confirm
+  for a free-standing call. Under `Schema.commands` there is no generic at all: the value is checked
   against `AnyCommand`, which is `Command<any, any>` on purpose (see its docblock), and
   `options` on that is `any`, a contextual type for nothing. `Command.options` is
   `0 extends 1 & O ? OptionDeclarations : O`, and `Command.args` is the same over `A` (and, for a parameter that is not `any`, the wide
@@ -4528,41 +4529,59 @@ written into the name), and each completion rule dropped (the walk, the spec).
   does not read a `const` type parameter through a conditional, so the naked `O` is
   what it has to see. And each constituent was intersected with
   `{ options?: OptionDeclarations }` so an unannotated `transform` had a contextual
-  type (SIG-1136); 5.0 through 5.2 lose a `const` type parameter to that intersection
-  even when `options` is a naked `O`, which is why 5.1 and 5.2 widened too. The
-  constraint is not it: it is already a `Record`, and a parameter that is only
-  `{ options?: O }` infers the readonly literal on 5.0.4.
+  type (SIG-1136). 5.0 through 5.2 lose a `const` type parameter to that intersection
+  on the constituent `O` is read from, even when `options` there is a naked `O`, which
+  is why 5.1 and 5.2 widened too. An intersection elsewhere in the union does not.
+  One constituent that spells `options` as a naked `O` is enough: `{ options?: O } &
+  { options?: OptionDeclarations }` widens on 5.0.4 and 5.2.2, and `{ options?: O }`
+  alone does not. The constraint is not it: it is already a `Record`.
 
-  The fix spells `options` the way SIG-1155 spells `args`. `CommandDeclaration` takes
-  the property's type as a fourth parameter, defaulting to the conditional, so
-  `Command<O, A>` is the type it was. `command()`'s inferring constituent passes `O`.
-  The other constituent, which already spells `args` as the wide list (SIG-1170),
-  passes `OptionDeclarations`, so the arrow is checked against `Transformer` and `O`
-  is not inferred from that constituent. An intersection is not used. Measured on
-  5.0.4, 5.1.6, 5.2.2, 5.3.3, 5.9.3 and 7.0.2: `choices` is the readonly literal
-  union and `argv.logLevel` is that union, free-standing and under `Schema.commands`;
+  The fix spells `options` the way SIG-1155 spells `args`, on the constituent `O` is
+  inferred from. `CommandDeclaration` takes the property's type as a fourth parameter,
+  defaulting to the conditional, so `Command<O, A>` is the type it was. That
+  constituent passes `O`. The other, which already spells `args` as the wide list
+  (SIG-1170), is intersected with `{ options?: OptionDeclarations }`. The intersection
+  is the contextual type for an unannotated option `transform` (SIG-1136), and it is
+  what checks an explicit `command<O>` against `O`. Spelling that constituent's
+  `options` as the wide map alone accepts any options object, whatever `O` is, on
+  every version measured. `O` is still not inferred from it. Measured on 5.0.4,
+  5.1.6, 5.2.2, 5.3.3, 5.9.3 and 7.0.2: `choices` is the readonly literal union and
+  `argv.logLevel` is that union, free-standing and under `Schema.commands`;
   `type: 'int'` stays `'int'` and an unannotated `transform`, arrow or method, types
   `v`; an args list is still the tuple; `.map(command)` still infers per element; a
   wrong `desc` is still TS2322 on the property. A direct call and the generic wrapper
   in `infer.test.ts` are the same type on 5.0 through 5.2, where the direct call had
-  been the mutable map.
+  been the mutable map. An explicit `command<O>` whose options are a different key, a
+  missing key, a different `type`, or a wide `OptionDeclarations` is TS2322 again.
 
-  **One limit, on 5.1 only.** `command<any>({ options: { '--p <n>': { transform: (v) => v } } })`
-  is TS7006 on 5.1.6 and typed on 5.0.4, 5.2.2, 5.3.3, 5.9.3 and 7.0.2. That version
-  unions a property across the two constituents, and `any | OptionDeclarations` is
-  `any`. The form that types it there is the conditional, which is what 5.0 cannot
-  infer through, so restoring 5.1's explicit `any` would give 5.0 `string` again.
-  `command<OptionDeclarations, any>` is the args case SIG-1170 pins, and its `v` is
-  typed on every version measured, 5.1 included. Nothing in the repo writes
-  `command<any>`.
+  **One regression, on 5.1 only, kept.** Before this change,
+  `command<any>({ options: { '--p <n>': { transform: (v) => v } } })` and the method
+  form `transform(v) { return v; }`, and the same two with `command<any, any>`, were
+  typed on 5.1.6. They are TS7006 there now, and still typed on 5.0.4, 5.2.2, 5.3.3,
+  5.9.3 and 7.0.2. That version unions a property across the two constituents, and
+  `any | OptionDeclarations` is `any`. It takes an explicit `any` type argument, an
+  unannotated option `transform`, `strict`, and a 5.1 compiler, all at once. Nothing
+  in the repo writes `command<any>`. Annotating `v` types it. The form that types it
+  on 5.1 puts a conditional in the inferring constituent, which is what 5.0 cannot
+  infer through, so keeping 5.1's explicit `any` would give 5.0 `string` for
+  `choices` again. `command<OptionDeclarations>` and `command<OptionDeclarations, any>`
+  stay typed on every version measured, 5.1 included. The second is the args case
+  SIG-1170 pins.
 
   **Not pinned by a second compiler.** The suite does not install one, same as
   SIG-1155. What `infer.test.ts` pins is the parameter, which any one TypeScript can
-  see: `options` on it is `O | OptionDeclarations | undefined`. Sabotaged by
-  intersecting both constituents with `{ options?: OptionDeclarations }` again:
-  the assertion's got type is `OptionDeclarations | (O & OptionDeclarations) | undefined`,
-  and the `argv` union beside it still passes, which is what 5.3 and later already
-  inferred.
+  see: `options` on it is
+  `O | ((0 extends 1 & O ? OptionDeclarations : O) & OptionDeclarations) | undefined`,
+  the naked `O` from the inferring constituent and the conditional intersected with
+  the wide map from the other. The explicit-`O` mismatches are `@ts-expect-error`
+  beside it. Sabotaged two ways. Spelling the second constituent's `options` as
+  `OptionDeclarations` again makes the assertion's got type
+  `O | OptionDeclarations | undefined`, and the four `@ts-expect-error` lines are
+  unused. Intersecting the inferring constituent as well makes the got type
+  `(O & OptionDeclarations) | ((0 extends 1 & O ? OptionDeclarations : O) & OptionDeclarations) | undefined`,
+  and the `argv` union beside the pin still passes, which is what 5.3 and later
+  already inferred. That second intersection is what widens `choices` on 5.0
+  through 5.2.
 
 - **`Schema.hooks` is the root command's hooks, and declares the ones the
   root fires (SIG-1118).** The schema is initialized into the root command, so

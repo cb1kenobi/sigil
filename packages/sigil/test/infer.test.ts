@@ -803,18 +803,20 @@ describe('the args list command() infers', () => {
     expect(held.args).toEqual(['<entry>', '[rest...]']);
   });
 
-  // An overload is not instantiated per call, so passing `command` itself widened this
-  // to the constraint. One signature infers the tuple the element wrote (SIG-1170).
-  // SIG-1168. An intersection with the wide options map is what TypeScript 5.0 through
-  // 5.2 lose a `const` type parameter to, so `choices` inferred `string[]` and the map
-  // was not `readonly`. The inferring constituent spells `options` as `O`. This suite
-  // compiles under one TypeScript, so it pins that parameter; the versions are in
-  // `src/parser/AGENTS.md`.
+  // SIG-1168. TypeScript 5.0 through 5.2 lose a `const` type parameter to an
+  // intersection on the constituent `O` is read from, so `choices` inferred `string`
+  // and the map was not `readonly`. That constituent spells `options` as `O`. The
+  // other is intersected with the wide map, which is what an explicit `command<O>`
+  // is checked against: the wide map alone accepts any declaration. This suite
+  // compiles under one TypeScript, so it pins that parameter and those errors; the
+  // versions are in `src/parser/AGENTS.md`.
   it('should declare options as O, which TypeScript 5.0 through 5.2 read as const', () => {
     function parameter<const O extends OptionDeclarations>(
       decl: Parameters<typeof command<O>>[0]
     ): void {
-      expectType<O | OptionDeclarations | undefined>()<(typeof decl)['options']>(true);
+      expectType<
+        O | ((0 extends 1 & O ? OptionDeclarations : O) & OptionDeclarations) | undefined
+      >()<(typeof decl)['options']>(true);
     }
     const held = command({
       options: { '--log-level <l>': { choices: ['trace', 'info', 'warn'] } },
@@ -832,6 +834,49 @@ describe('the args list command() infers', () => {
     expect(held.options?.['--log-level <l>']).toEqual({ choices: ['trace', 'info', 'warn'] });
   });
 
+  it('should reject options an explicit command<O> does not describe', () => {
+    const wrongKey = command<{ '--a <v>': { type: 'int' } }>({
+      // @ts-expect-error -- the declaration is not the options O names
+      options: { '--b': {} },
+      run({ argv }) {
+        expectType<number>()<typeof argv.a>(true);
+      },
+    });
+    const missingKey = command<{ '--a <v>': { type: 'int' }; '--c <v>': {} }>({
+      // @ts-expect-error -- a key O names is missing
+      options: { '--a <v>': { type: 'int' } },
+    });
+    const wrongType = command<{ '--a <v>': { type: 'int' } }>({
+      options: {
+        // @ts-expect-error -- O says int and the declaration says string
+        '--a <v>': { type: 'string' },
+      },
+    });
+    function forwardsWide<const O extends OptionDeclarations>(wide: OptionDeclarations) {
+      // @ts-expect-error -- a wide map is not the O the caller named
+      return command<O>({ options: wide });
+    }
+    function forwardsSame<const O extends OptionDeclarations>(declared: O) {
+      return command<O>({ options: declared });
+    }
+    const matched = command<{ '--a <v>': { type: 'int' } }>({
+      options: { '--a <v>': { type: 'int' } },
+      run({ argv }) {
+        expectType<number>()<typeof argv.a>(true);
+      },
+    });
+    expect(wrongKey.options).toEqual({ '--b': {} });
+    expect(missingKey.options).toEqual({ '--a <v>': { type: 'int' } });
+    expect(wrongType.options?.['--a <v>']).toEqual({ type: 'string' });
+    expect(forwardsWide({ '--b': {} }).options).toEqual({ '--b': {} });
+    expect(forwardsSame({ '--a <v>': { type: 'int' } }).options).toEqual({
+      '--a <v>': { type: 'int' },
+    });
+    expect(matched.options).toEqual({ '--a <v>': { type: 'int' } });
+  });
+
+  // An overload is not instantiated per call, so passing `command` itself widened this
+  // to the constraint. One signature infers the tuple the element wrote (SIG-1170).
   it('should infer the tuple when command is passed as a callback', () => {
     const mapped = [{ args: ['<a>'] as const }].map(command);
     expectType<Command<{}, readonly ['<a>']>[]>()<typeof mapped>(true);
