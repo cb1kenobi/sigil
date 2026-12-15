@@ -1554,8 +1554,8 @@ scripts it will not run are something a caller has to be told; they arrive as
   three seconds, and it starts five processes. The budget costs a case nothing until a
   stall comes, so the cheaper error is to give it.
 
-  Nothing else was changed, and `repository-in.test.ts`'s three `-c` pairs (SIG-1207) were left
-  alone (made one array by the SIG-1207 entry below). The first case there is the count of
+  Nothing else was changed, and `repository-in.test.ts`'s three `-c` pairs were left
+  alone; the SIG-1207 entry below made them one array. The first case there is the count of
   spawns `repositoryIn()` makes (SIG-1205), so its
   budget is a tolerance for the stall and not a measurement of the count. The figures are the read,
   and not a claim about later runs.

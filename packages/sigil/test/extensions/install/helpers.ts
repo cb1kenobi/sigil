@@ -132,7 +132,7 @@ export const GIT_TEST_TIMEOUT = 90_000;
  *
  * One array, and `git()` spreads it. A test that counts the commands a helper spawns takes this
  * prefix off the front, rather than knowing that there are three `-c` pairs and dropping every
- * `-c` (SIG-1207). A pair added here is a pair the count stops seeing, and a `-c` the command
+ * `-c` (SIG-1207). A pair added here is taken off with the others, and a `-c` the command
  * itself passes stays in what the test reads.
  */
 export const GIT_FLAGS: readonly string[] = [
