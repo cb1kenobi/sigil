@@ -19825,10 +19825,18 @@ here" functions both it and the shell scripts ask are `src/completion/typed.ts`.
   a line that **rejected**.
 
   **The value comes from the `afterRun` seam and not from what `main()` resolves
-  with.** `main()` answers `result.value ?? state`, the parse state for a command that
-  returned nothing, so reading its return would need a test for "is this the
-  framework's bookkeeping", which a command that returns a state defeats; and it says
-  nothing about whether a format was selected. The hook is handed `result.value` as
+  with.** `main()` answered `result.value ?? state` when this was written, the parse
+  state for a command that returned nothing, so reading its return would have needed a
+  test for "is this the framework's bookkeeping", which a command that returns a state
+  defeats. It resolves with a `RunResult` now (SIG-1227) and that half is gone, so the
+  value alone could be read off it. The seam stays, and for the half that was always
+  true: a `RunResult` says nothing about whether a format was selected, which is
+  `state.format`, and only the hook is handed the state. Reading the value off one
+  and the format off the other would be two paths to one answer. The two results
+  differ on purpose and agree where they overlap: `main()`'s is `{ ok, value | error }`
+  for the call, this one is `{ exitCode, format, value }` for a line, and a line that
+  failed has the `exitCode` where `main()`'s says `ok: false` -- a host that wants the
+  error reads `lastExitCode` or the rejection, as before. The hook is handed `result.value` as
   `run()` returned it and the state that carries `state.format`, which is the notion of
   a command's result "An `afterRun` hook" in `src/parser/AGENTS.md` keeps one of. So
   `run()` hands `main()` a **copy of the schema** whose `afterRun` records both and then

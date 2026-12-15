@@ -133,8 +133,37 @@ await main({
 });
 ```
 
-Resolves with the command's return value; with the `ParseState` when no command
-ran or the command returned nothing; with `undefined` when an error was handled.
+Resolves with a `RunResult`, so a caller knows whether the run failed without
+reading `process.exitCode`, which every concurrent call shares:
+
+```ts
+type RunResult =
+  | { readonly ok: true; readonly value: unknown }
+  | { readonly ok: false; readonly error: unknown };
+```
+
+- `{ ok: true, value }` when the command's `run()` returned, with `value` as it
+  returned it.
+- `{ ok: true, value: undefined }` when it returned nothing, and when no command
+  ran: `--help`, `--version`, a namespace listing its children. Nothing failed and
+  nothing was returned.
+- `{ ok: false, error }` after an error was handled, whether the built-in handler
+  rendered it or your `errorHandler` did. `error` is the one the `beforeError` hooks
+  left, which is the one that was rendered. `settings.errorHandler: false` is not a
+  result: `main()` rejects with the error, as it always has.
+
+```ts
+const ran = await main({ argv, schema });
+
+if (!ran.ok) {
+  // the error was already rendered and `process.exitCode` set
+  log(ran.error);
+}
+```
+
+It is the same type an [`afterRun` hook](#afterrun) is handed as `result`. The parse
+state is not part of it; a command reads it from the argument `run()` is handed,
+and a hook from the one it is handed.
 
 `main()` also puts a listener on `process.stdout` and `process.stderr` before it
 parses anything, so `mycli list | head -1` ends quietly instead of dying with
@@ -396,7 +425,8 @@ its stack still says which line of the module threw.
 
 > [!NOTE]
 > `parse()` is internal — `main()` is the entry point. The parse state is
-> reachable from `main()`'s return value and from every hook.
+> reachable from every hook and from the argument `run()` is handed, and not from
+> what `main()` resolves with.
 
 ---
 
@@ -948,9 +978,11 @@ Two things to know before composing them:
 
 **`errorHandler: false` is what makes a nested call composable.** Left at the
 default, a nested `main()` _renders_ the error, sets `process.exitCode` and
-resolves `undefined` — so a failed step looks like it succeeded, the caller
-carries on, and the message is printed by the inner call rather than by whoever
-knows what the step was for.
+resolves `{ ok: false, error }` — so a step that does not read it looks like it
+succeeded, the caller carries on, and the message is printed by the inner call
+rather than by whoever knows what the step was for. A step whose answer is wanted
+is the `value` of what a successful call resolves with: returning the nested call's
+result from a command returns `{ ok, value }` as that command's value.
 
 **And `catch` it**, which is what `errorHandler: false` is asking you to do: the
 caller knows what the step was for and the outer handler does not. A `beforeError`
@@ -1180,9 +1212,13 @@ hooks: {
 | `cmd`          | the command that ran                                      |
 | `state`        | the parse state it was handed                             |
 
-**`result.value` is what `run()` returned**, not what `main()` answers with:
-`main()` substitutes the parse state for a command that returned nothing, and
-reporting that as the command's value would be a lie about what the command did.
+**`result.value` is what `run()` returned**, as it returned it, and `main()` resolves
+with the same `value` for a command that returned (a run can still resolve `ok: false`
+where the hook saw `ok: true`, when what follows the command -- presenting its value in a
+format, say -- failed) -- a command that returned nothing is `undefined` in both. (`main()`
+used to substitute the parse state for it, which reported the framework's bookkeeping as
+the command's answer.) `main()`'s own `error` can differ from a hook's, since a
+`beforeError` hook may replace it in between and `main()` answers with what was rendered.
 
 **It fires for a command that ran**, which is all it claims. A run answered by
 `--help` or `--version`, one whose command has no `run`, and one whose parse

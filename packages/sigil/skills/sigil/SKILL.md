@@ -136,7 +136,9 @@ every app, and a built app gets `--version`. Do not declare them by hand.
   [Changing a command from a hook](../../docs/parser.md#changing-a-command-from-a-hook).
 - **To run one command from another, call `main()` again** with a list of
   tokens, `schema: state.schema` and `settings: { errorHandler: false }`, and
-  catch what it throws. Never call another command's `run()` off the registry:
+  catch what it throws. `main()` resolves with `{ ok: true, value }` -- `value` is what
+  the command returned -- or `{ ok: false, error }` once it has rendered an error,
+  and never with the parse state. Never call another command's `run()` off the registry:
   it runs over the wrong values, and a lazily loaded one has no `run` yet. See
   [Running one command from another](../../README.md#running-one-command-from-another).
 - **Settings go on the schema** (`settings: { ... }`) when the app is built.
@@ -461,7 +463,7 @@ Read [docs/testing.md](../../docs/testing.md). The helpers come from
 `@ttylabs/sigil/testing`.
 
 - **`runCommand()` is `main()` with its output read back**: `code`, `out`,
-  `err`, `argv`, `error`. Always pass `argv`, or it reads the test runner's
+  `err`, `argv`, `error`, and `result`, which is the `{ ok, value }` `main()` resolved with. Always pass `argv`, or it reads the test runner's
   own arguments. Run one at a time, never in `it.concurrent`, and keep
   `disableConsoleIntercept` in the vitest config `sigil new` wrote, or output
   written with `console.log()` is lost.

@@ -1,6 +1,6 @@
 import { hosted } from '../completion/hosted.js';
 import { main } from '../index.js';
-import type { AppOptions, ParseState, Schema } from '../types.js';
+import type { AppOptions, ParseState, RunResult, Schema } from '../types.js';
 import { refusedHooks } from '../util/refused-hooks.js';
 
 /**
@@ -27,10 +27,10 @@ import { refusedHooks } from '../util/refused-hooks.js';
  *    alone, a test for a failing command sets the *test runner's* exit code and
  *    a green suite reports a crash -- so it is read and then restored to
  *    whatever it was.
- * 3. **The parse state.** `main()` returns the state only when the command
- *    returned nothing, so a command that returns a value hides it, and an error
- *    before the command ran returns `undefined`. Captured through the schema's
- *    own hooks instead; see `wrap()`.
+ * 3. **The parse state.** `main()` does not return it: it resolves with a
+ *    `RunResult`, which carries what the command returned or the error that was
+ *    handled, and neither is the state. Captured through the schema's own hooks
+ *    instead; see `wrap()`.
  *
  * ## One at a time
  *
@@ -76,8 +76,14 @@ export interface RanCommand {
   readonly error: unknown;
   /** Everything written to stdout: help, `--version`, and the command's own. */
   readonly out: string;
-  /** What `main()` returned, which for a command that returns a value is that. */
-  readonly result: unknown;
+  /**
+   * What `main()` resolved with: `{ ok: true, value }` with the command's own value,
+   * `value` being `undefined` where it returned nothing or no command ran, and
+   * `{ ok: false, error }` after a handled error. `error` there is the same object as
+   * {@link RanCommand.error}, except for a run whose `hooks` `parse()` refuses: nothing
+   * reports that one through a hook, so `RanCommand.error` is `undefined` and this holds it.
+   */
+  readonly result: RunResult;
   /** The parse state, where the parse got far enough to produce one. */
   readonly state: ParseState | undefined;
 }
@@ -172,10 +178,8 @@ export async function runCommand(opts: AppOptions = {}): Promise<RanCommand> {
 
     // the state is the hooks' and only the hooks': `afterParse` fires for every
     // parse that produced one, and `beforeError` reports one for every parse
-    // that threw after `state` existed. A fallback on `main()`'s own return was
-    // written here and deleted for being unreachable -- it answers with the
-    // state only when the command returned nothing, which is exactly when the
-    // hook has already answered with the same object
+    // that threw after `state` existed. `main()`'s own return does not carry it
+    // since it resolves with a `RunResult`, which has no state to fall back on
     const result = await main({ ...opts, schema });
 
     return {
