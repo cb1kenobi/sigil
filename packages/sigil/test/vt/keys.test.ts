@@ -1,5 +1,6 @@
 import { decodeKeys } from '../../src/components/keys.js';
 import { encodeFocus, encodeKey, encodeMouse, encodePaste } from '../../src/vt/keys.js';
+import { growthOf } from '../growth.js';
 import { describe, expect, it } from 'vitest';
 
 /** What a child is sent for the bytes a host terminal sent, decoded as the router would. */
@@ -114,14 +115,17 @@ describe('encoding a paste', () => {
     expect(encodePaste(nested, { bracketedPaste: true })).toBe('\x1b[200~rm -rf\r\x1b[201~');
   });
 
-  it('should cut a deeply nested marker in the time it takes to read the paste', () => {
-    const depth = 20_000;
-    const nested = '\x1b[20'.repeat(depth) + '1~'.repeat(depth) + 'rm';
-    const started = performance.now();
-
-    expect(encodePaste(nested, { bracketedPaste: true })).toBe('\x1b[200~rm\x1b[201~');
-    // a pass per level is quadratic, which at this depth is seconds
-    expect(performance.now() - started).toBeLessThan(1000);
+  it('should cut a deeply nested marker in time linear in the paste', () => {
+    // a ratio and not a bound (SIG-1174). `took < 1000` at depth 20,000 sat
+    // about two hundred times above the cost and on a wall clock a loaded
+    // runner moves. A pass per nesting level is quadratic: sixty-four at eight
+    // times the depth, and seconds at 20,000. Eight times the depth must cost
+    // less than three times eight, where linear is eight
+    const nested = (depth: number): string => '\x1b[20'.repeat(depth) + '1~'.repeat(depth) + 'rm';
+    const read = (text: string): void => {
+      expect(encodePaste(text, { bracketedPaste: true })).toBe('\x1b[200~rm\x1b[201~');
+    };
+    expect(growthOf(read, nested(500), nested(4_000), 8, 'paste', undefined, 24)).toBeLessThan(24);
   });
 
   it('should cut a closing marker out of what was pasted, which would end the bracket early', () => {

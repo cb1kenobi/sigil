@@ -1,4 +1,5 @@
 import { hasAnsi, hasIntroducer, strip, stripWellFormed } from '../../src/ansi/strip.js';
+import { growthOf } from '../growth.js';
 import { describe, expect, it } from 'vitest';
 
 const ESC = String.fromCharCode(0x1b);
@@ -239,10 +240,23 @@ describe('stripWellFormed()', () => {
     expect(stripWellFormed(`a${ESC} Pb`, MARK)).toBe('ab');
   });
 
-  // the first version recursed into what followed each introducer, one frame each
-  it('should read a long run of lone introducers in a loop, not a recursion', () => {
-    // and in linear time: each was matched to the end of the string and rescanned,
-    // which is ten seconds for a hundred thousand and a test that cannot finish
+  // the first version recursed into what followed each introducer, one frame each,
+  // and the loop that replaced it resumed one character into a match that had
+  // already run to the end of the string, so each introducer was matched again
+  it('should read a long run of lone introducers in a loop and in time linear in its length', () => {
+    // a ratio and not a race with the file's ten seconds (SIG-1174). Resuming
+    // one character into each unended match ran every introducer to the end:
+    // 100,000 took 10.8 s, and a check of that size only fails once it has
+    // already spent them. Eight times the run must cost less than three times
+    // eight, where linear is eight and that rescan is sixty-four
+    const read = (n: number): void => {
+      const run = C1(0x9d).repeat(n);
+      expect(stripWellFormed(`a${run}b`, MARK)).toBe(`a${MARK.repeat(n)}b`);
+    };
+    expect(growthOf(read, 1_000, 8_000, 8, 'introducers', undefined, 24)).toBeLessThan(24);
+
+    // the stack, which a ratio cannot see: one frame per introducer overflowed
+    // at about 2,000
     const run = C1(0x9d).repeat(100_000);
     expect(stripWellFormed(`a${run}b`, MARK)).toBe(`a${MARK.repeat(100_000)}b`);
     const words = `word${C1(0x9f)}`.repeat(20_000);
@@ -326,15 +340,22 @@ describe('stripWellFormed() with c1 read as text', () => {
   });
 
   it('should read a long run of C1 characters in linear time and without a recursion', () => {
+    // a ratio and not a bound (SIG-1174). `took < 2_000` sat about sixty times
+    // above the cost and on a wall clock a loaded runner moves. Eight times the
+    // run must cost less than three times eight, where linear is eight and a
+    // scan of the tail at every character is sixty-four
+    const read = (n: number): void => {
+      const run = C1(0x9d).repeat(n);
+      expect(text(`a${run}b`)).toBe(`a${MARK.repeat(n)}b`);
+    };
+    expect(growthOf(read, 2_000, 16_000, 8, 'c1-text', undefined, 24)).toBeLessThan(24);
+
     const run = C1(0x9d).repeat(100_000);
-    const started = performance.now();
     expect(text(`a${run}b`)).toBe(`a${MARK.repeat(100_000)}b`);
     expect(text(`${ESC}]${run}`)).toBe(`${MARK}]${MARK.repeat(100_000)}`);
     expect(text(`${C1(0x9b)}${' '.repeat(100_000)}`)).toBe(`${MARK}${' '.repeat(100_000)}`);
     const words = `word${C1(0x9f)}`.repeat(20_000);
     expect(text(words)).toBe(`word${MARK}`.repeat(20_000));
-    // a bound and not a measurement: it was ten seconds when each was rescanned
-    expect(performance.now() - started).toBeLessThan(2_000);
   });
 
   it('should leave strip() as a terminal reads it', () => {
