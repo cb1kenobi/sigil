@@ -49,12 +49,15 @@ type Uninferred<T> = [T][T extends unknown ? 0 : never];
  * because it has no `run`, or because it is loaded from a module, which inference
  * cannot see into at all -- can stay a plain object.
  *
- * The parameter is intersected with `{ options?: OptionDeclarations }` so that a
- * `transform` written without annotations has a contextual type: the arrow is
- * context-sensitive, `O` is inferred without it, and the type it would otherwise be
- * given is that inferred `O`'s own member, which has no signature (SIG-1136). The
- * intersection adds a second contextual type and no inference site `O` was not
- * already read from.
+ * An unannotated `transform` is context-sensitive, so `O` is inferred without it
+ * and the type it would otherwise be given is that inferred `O`'s own member,
+ * which has no signature (SIG-1136). The second constituent of the parameter
+ * spells `options` as `OptionDeclarations`, which is that contextual type, and
+ * `O` is not inferred from it. Intersecting with `{ options?: OptionDeclarations }`
+ * was the first form of the same idea, and it is the contextual type TypeScript
+ * 5.0 through 5.2 lose a `const` type parameter to: `choices` inferred `string[]`
+ * and the map was not `readonly`, where 5.3 and later keep the literal union
+ * (SIG-1168).
  *
  * The return type is `Uninferred` for a different reason (SIG-1151). A call under
  * `Schema.commands` has `AnyCommand` as its contextual return type, TypeScript reads
@@ -69,12 +72,17 @@ type Uninferred<T> = [T][T extends unknown ? 0 : never];
  * The parameter is `CommandDeclaration` with `args` spelled as that union, not `Command`,
  * whose `args` is a conditional on `A`: TypeScript 5.0 reads a `const` type parameter through
  * a union and not through a conditional, and inferred `string[]` for `A` (SIG-1155).
+ * `options` is the same story one version wider. The conditional `Command` computes is
+ * what 5.0 cannot see through, and the intersection above is what 5.0 through 5.2 lose
+ * the literals to, so the constituent `O` is inferred from spells `options` as `O`
+ * itself (SIG-1168).
  *
  * That union is `any` when `A` is `any`, and `any` is a contextual type for nothing, so
  * `command<X, any>({ args: [{ transform: (v) => v }] })` was TS7006 (SIG-1170). The
- * parameter is a union of two declarations. The first is the union above. The second
- * spells `args` as the wide list alone, so when the first constituent has collapsed to
- * `any` the arrow is still checked against `Transformer`. `any` absorbs `any | wide`
+ * parameter is a union of two declarations. The first spells `args` as the union above
+ * and `options` as `O`. The second spells `args` as the wide list alone and `options`
+ * as `OptionDeclarations`, so when the first constituent has collapsed to `any` the
+ * arrow is still checked against `Transformer`. `any` absorbs `any | wide`
  * and it absorbs an intersection; it does not absorb a union of two object types.
  * A conditional on the one signature would type the arrow and would hide `A` from 5.0,
  * which is the regression SIG-1155 exists to prevent. An overload types it too, and on
@@ -102,14 +110,18 @@ export function command<
   const A extends readonly (string | Argument)[] = [],
 >(
   decl:
-    | (CommandDeclaration<O, A, A | readonly (string | Argument)[]> & {
-        options?: OptionDeclarations;
-      })
-    // The wide list on its own. `A | wide` is `any` when `A` is `any`, and this
-    // constituent is what still types an unannotated `transform` then (SIG-1170).
-    | (CommandDeclaration<O, A, readonly (string | Argument)[]> & {
-        options?: OptionDeclarations;
-      })
+    // `options` is `O`, not the conditional and not an intersection with the wide map.
+    // 5.0 reads a `const` type parameter through a naked `O` and not through the
+    // conditional, and 5.0 through 5.2 lose it to the intersection (SIG-1155, SIG-1168).
+    | CommandDeclaration<O, A, A | readonly (string | Argument)[], O>
+    // The wide list and the wide options map, each with no type parameter in it.
+    // `A | wide` is `any` when `A` is `any`, and `any` does not absorb a union of two
+    // object types, so an unannotated `transform` in an argument is still checked
+    // against `Transformer` (SIG-1170). The wide options map is what types an
+    // unannotated `transform` on an option (SIG-1136). On TypeScript 5.1 an explicit
+    // `command<any>` still loses that one, because that version unions the property
+    // and `any | OptionDeclarations` is `any`.
+    | CommandDeclaration<O, A, readonly (string | Argument)[], OptionDeclarations>
 ): Uninferred<EmptyAsCommand<O, A>> {
   return decl as Uninferred<EmptyAsCommand<O, A>>;
 }

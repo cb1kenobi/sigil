@@ -339,16 +339,21 @@ export interface Command<
 > {}
 
 /**
- * Everything a `Command` declares, with the type of `args` handed in rather than computed
- * from `A`. It exists for `command()`, whose parameter is this with `A | readonly (string |
- * Argument)[]` for `Args`: TypeScript 5.0 does not read a `const` type parameter through the
- * conditional `Command` computes it with, so it inferred `string[]` where 5.1 and later infer
- * the tuple (SIG-1155). Not for an app to name; `Command` is the type.
+ * Everything a `Command` declares, with the types of `args` and `options` handed in rather
+ * than computed from `A` and `O`. It exists for `command()`, whose parameter is this with
+ * `A | readonly (string | Argument)[]` for `Args` and with `O` for `Options`: TypeScript 5.0
+ * does not read a `const` type parameter through the conditional `Command` computes for
+ * either, so `args` inferred `string[]` (SIG-1155) and, on 5.0 through 5.2, an intersection
+ * with the wide options map inferred `choices` as `string` (SIG-1168). Not for an app to name;
+ * `Command` is the type.
  */
 export interface CommandDeclaration<
   O extends OptionDeclarations = OptionDeclarations,
   A extends readonly (string | Argument)[] = readonly (string | Argument)[],
   Args = readonly (string | Argument)[],
+  // The default is the conditional `Command.options` uses. `command()` passes `O` instead,
+  // because 5.0 does not read a `const` type parameter through that conditional (SIG-1168).
+  Options = 0 extends 1 & O ? OptionDeclarations : O,
 > {
   [key: string]: unknown; // custom data
   alias?: string | string[];
@@ -457,8 +462,9 @@ export interface CommandDeclaration<
   name?: string;
   // `any` is what `AnyCommand` instantiates, and an `any` here is a contextual type for
   // nothing: a bare command under `Schema.commands` would give an unannotated
-  // `transform` parameter no type (SIG-1136)
-  options?: 0 extends 1 & O ? OptionDeclarations : O;
+  // `transform` parameter no type (SIG-1136). The default of `Options` is that check.
+  // `command()` passes `O` itself, so a `const` type parameter is not behind it (SIG-1168).
+  options?: Options;
   path?: string;
   /**
    * Claims the rest of argv: every token after this command's name is handed

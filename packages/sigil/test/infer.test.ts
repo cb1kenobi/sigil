@@ -805,6 +805,33 @@ describe('the args list command() infers', () => {
 
   // An overload is not instantiated per call, so passing `command` itself widened this
   // to the constraint. One signature infers the tuple the element wrote (SIG-1170).
+  // SIG-1168. An intersection with the wide options map is what TypeScript 5.0 through
+  // 5.2 lose a `const` type parameter to, so `choices` inferred `string[]` and the map
+  // was not `readonly`. The inferring constituent spells `options` as `O`. This suite
+  // compiles under one TypeScript, so it pins that parameter; the versions are in
+  // `src/parser/AGENTS.md`.
+  it('should declare options as O, which TypeScript 5.0 through 5.2 read as const', () => {
+    function parameter<const O extends OptionDeclarations>(
+      decl: Parameters<typeof command<O>>[0]
+    ): void {
+      expectType<O | OptionDeclarations | undefined>()<(typeof decl)['options']>(true);
+    }
+    const held = command({
+      options: { '--log-level <l>': { choices: ['trace', 'info', 'warn'] } },
+      run: ({ argv }) => {
+        expectType<'trace' | 'info' | 'warn'>()<typeof argv.logLevel>(true);
+      },
+    });
+    expectType<
+      Command<
+        { readonly '--log-level <l>': { readonly choices: readonly ['trace', 'info', 'warn'] } },
+        []
+      >
+    >()<typeof held>(true);
+    expect(parameter).toBeTypeOf('function');
+    expect(held.options?.['--log-level <l>']).toEqual({ choices: ['trace', 'info', 'warn'] });
+  });
+
   it('should infer the tuple when command is passed as a callback', () => {
     const mapped = [{ args: ['<a>'] as const }].map(command);
     expectType<Command<{}, readonly ['<a>']>[]>()<typeof mapped>(true);

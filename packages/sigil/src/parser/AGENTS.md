@@ -4342,10 +4342,11 @@ written into the name), and each completion rule dropped (the walk, the spec).
   After the change **5.1, 5.2, 5.3 and 5.9 are byte-for-byte what they were**, apart from
   the path of the import and the one shape the next paragraph records; 5.0 now reads the
   same as 5.1 (the tuple, `string`, `string[] | undefined`, `number`), which is the whole
-  of what changed on 5.0. What 5.0 to 5.2 still
-  differ from 5.3 on is the `options` map, and is not this: an option's `choices` is
-  `string` rather than the literal union and the declaration is not `readonly` before 5.3,
-  which was so before and after, and is recorded rather than fixed. **Raising the floor was
+  of what changed on 5.0. What 5.0 through 5.2 still
+  differed from 5.3 on, and this did not touch, was the `options` map: an option's
+  `choices` was `string` rather than the literal union and the declaration was not
+  `readonly` before 5.3. That difference is SIG-1168, below, and it is closed there.
+  **Raising the floor was
   not needed, and `NoInfer` is still 5.4**: the floor would have to reach 5.4 to
   replace `Uninferred`, a separate decision and not one this made.
 
@@ -4499,9 +4500,10 @@ written into the name), and each completion rule dropped (the walk, the spec).
   declares `--port` or `<entry>` is not that intersection. A generic wrapper whose
   return type is written `Command<O, []>` or `Command<{}, A>` typechecks, and calling
   it is the same type as the direct call on the TypeScript this repo type-checks with.
-  On 5.0 through 5.2 the wrapper's `const` parameter makes that options object
-  `readonly` and a direct call does not, the options-map difference already recorded
-  above; `argv.port` is `number` either way. Annotating the `--port` call as `Command` is
+  On 5.0 through 5.2 the wrapper's `const` parameter made that options object
+  `readonly` and a direct call did not, until SIG-1168; `argv.port` is `number` either
+  way, and the two calls are the same type on those versions now. Annotating the
+  `--port` call as `Command` is
   still an error, and `argv.port` inside it is still `number`. Sabotaged by returning
   `EmptyAsCommand<Uninferred<O>, Uninferred<A>>` with the empty branch `Command` again:
   the wrapper is TS2322, that conditional is not assignable to `Command<O, []>` (and
@@ -4512,6 +4514,55 @@ written into the name), and each completion rule dropped (the walk, the spec).
   against `Command<{}, readonly ['<a>']>`, the two-element list and `string[]`, TS2345
   as a parameter of the first, and the mixed array is a union of the wide `Command` and
   `Command<{}, readonly ['<a>']>` whose `argv` key is `unknown`.
+
+- **On TypeScript 5.0 through 5.2 an option's `choices` inferred `string`, and the
+  floor stays 5.0 (SIG-1168).** SIG-1155 made `args` a tuple on 5.0 and left this.
+  `@ttylabs/cli` accepts `>=5.0.0`, and on 5.0.4, 5.1.6 and 5.2.2
+  `command({ options: { '--log-level <l>': { choices: ['trace', 'info', 'warn'] } } })`
+  inferred a mutable map whose `choices` was `string[]`, so `argv.logLevel` was
+  `string`, where 5.3.3, 5.9.3 and 7.0.2 inferred
+  `{ readonly '--log-level <l>': { readonly choices: readonly ['trace', 'info', 'warn'] } }`
+  and the union. `options()` already inferred that readonly literal on 5.0.4. The
+  cause is the parameter, in two layers, the same family as the args conditional.
+  `CommandDeclaration.options` is `0 extends 1 & O ? OptionDeclarations : O`, and 5.0
+  does not read a `const` type parameter through a conditional, so the naked `O` is
+  what it has to see. And each constituent was intersected with
+  `{ options?: OptionDeclarations }` so an unannotated `transform` had a contextual
+  type (SIG-1136); 5.0 through 5.2 lose a `const` type parameter to that intersection
+  even when `options` is a naked `O`, which is why 5.1 and 5.2 widened too. The
+  constraint is not it: it is already a `Record`, and a parameter that is only
+  `{ options?: O }` infers the readonly literal on 5.0.4.
+
+  The fix spells `options` the way SIG-1155 spells `args`. `CommandDeclaration` takes
+  the property's type as a fourth parameter, defaulting to the conditional, so
+  `Command<O, A>` is the type it was. `command()`'s inferring constituent passes `O`.
+  The other constituent, which already spells `args` as the wide list (SIG-1170),
+  passes `OptionDeclarations`, so the arrow is checked against `Transformer` and `O`
+  is not inferred from that constituent. An intersection is not used. Measured on
+  5.0.4, 5.1.6, 5.2.2, 5.3.3, 5.9.3 and 7.0.2: `choices` is the readonly literal
+  union and `argv.logLevel` is that union, free-standing and under `Schema.commands`;
+  `type: 'int'` stays `'int'` and an unannotated `transform`, arrow or method, types
+  `v`; an args list is still the tuple; `.map(command)` still infers per element; a
+  wrong `desc` is still TS2322 on the property. A direct call and the generic wrapper
+  in `infer.test.ts` are the same type on 5.0 through 5.2, where the direct call had
+  been the mutable map.
+
+  **One limit, on 5.1 only.** `command<any>({ options: { '--p <n>': { transform: (v) => v } } })`
+  is TS7006 on 5.1.6 and typed on 5.0.4, 5.2.2, 5.3.3, 5.9.3 and 7.0.2. That version
+  unions a property across the two constituents, and `any | OptionDeclarations` is
+  `any`. The form that types it there is the conditional, which is what 5.0 cannot
+  infer through, so restoring 5.1's explicit `any` would give 5.0 `string` again.
+  `command<OptionDeclarations, any>` is the args case SIG-1170 pins, and its `v` is
+  typed on every version measured, 5.1 included. Nothing in the repo writes
+  `command<any>`.
+
+  **Not pinned by a second compiler.** The suite does not install one, same as
+  SIG-1155. What `infer.test.ts` pins is the parameter, which any one TypeScript can
+  see: `options` on it is `O | OptionDeclarations | undefined`. Sabotaged by
+  intersecting both constituents with `{ options?: OptionDeclarations }` again:
+  the assertion's got type is `OptionDeclarations | (O & OptionDeclarations) | undefined`,
+  and the `argv` union beside it still passes, which is what 5.3 and later already
+  inferred.
 
 - **`Schema.hooks` is the root command's hooks, and declares the ones the
   root fires (SIG-1118).** The schema is initialized into the root command, so
