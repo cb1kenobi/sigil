@@ -114,7 +114,9 @@ function failure(mode: string): Error {
   throw new Error(`the stand-in did not fail in mode ${mode}`);
 }
 
-describe('a Git Bash that crashed at startup', () => {
+// up to nine spawns of node a call, and as many as nineteen a case: a stalled Windows spawn of node is
+// 10 s to 23 s, so the config's 10 s is no limit for them
+describe('a Git Bash that crashed at startup', { timeout: BASH_TEST }, () => {
   it('should be started again, and answer with the attempt that ran', () => {
     const { result, runs } = start('once');
 
@@ -182,7 +184,7 @@ describe('a Git Bash that crashed at startup', () => {
  * A bash that never starts would cost every case nine crashes, 144 s on Windows, so a call that
  * crashed on all nine leaves the later ones one start each until one is not a crash (SIG-1234).
  */
-describe('an outage that outlasted every start', () => {
+describe('an outage that outlasted every start', { timeout: BASH_TEST }, () => {
   it('should give the calls after it one start, and say so', () => {
     const first = start('always');
 
@@ -246,7 +248,7 @@ describe('an outage that outlasted every start', () => {
 
     expect(next.runs).toBe(1);
     expect(next.result.outage).toBe(true);
-  }, 30_000);
+  });
 
   it('should be neither marked nor cleared by one start that hung', () => {
     // a hang is not the crash, and a bash that hangs may or may not be one that starts
@@ -254,7 +256,7 @@ describe('an outage that outlasted every start', () => {
     expect(start('always').runs).toBe(9);
     start('hang', { timeout: 1000 });
     expect(start('always').runs).toBe(1);
-  }, 30_000);
+  });
 
   it('should be neither marked nor cleared by a program that is not there', () => {
     // a zsh that is not installed says nothing about whether Git Bash starts
