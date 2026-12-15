@@ -638,6 +638,20 @@ describe('documentedIn()', () => {
     expect(documented.get('./components/palette')?.has('text')).toBeFalsy();
   });
 
+  it('should not read the words of an import path in a prose span as names', () => {
+    const documented = documentedIn(
+      [
+        '### `sigil/components`',
+        '',
+        "Use `import { QRCode } from '@ttylabs/sigil/components/qrcode'`.",
+      ].join('\n')
+    );
+    expect(documented.get('./components')?.has('QRCode')).toBe(true);
+    for (const word of ['qrcode', 'components', 'ttylabs', 'sigil']) {
+      expect(documented.get('./components')?.has(word), word).toBeFalsy();
+    }
+  });
+
   it('should treat a guide whose opening names one subpath as that subpath', () => {
     const documented = documentedIn(
       [

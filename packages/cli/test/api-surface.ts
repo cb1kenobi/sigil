@@ -1008,7 +1008,7 @@ function attribute(
       if (subpathFromSpan(body.trim()) !== undefined) {
         continue;
       }
-      for (const name of identifiers(body)) {
+      for (const name of identifiers(withoutImportSpecifiers(body))) {
         for (const subpath of blockTargets) {
           add(into, subpath, name);
         }
