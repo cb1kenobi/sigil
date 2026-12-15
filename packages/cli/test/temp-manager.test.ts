@@ -56,13 +56,17 @@ const NESTED_SUITES = [
 
 /** Tracked and untracked TypeScript under a `test/` directory, so a new reader fails before it is committed. */
 function testSources(): string[] {
-  return execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], {
-    cwd: root,
-    maxBuffer: 1 << 24,
-  })
-    .toString('utf8')
-    .split('\0')
-    .filter((name) => /(?:^|\/)test\/.*\.tsx?$/u.test(name));
+  return (
+    execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], {
+      cwd: root,
+      maxBuffer: 1 << 24,
+    })
+      .toString('utf8')
+      .split('\0')
+      .filter((name) => /(?:^|\/)test\/.*\.tsx?$/u.test(name))
+      // the index still lists a tracked file deleted from disk but not staged
+      .filter((name) => existsSync(join(root, name)))
+  );
 }
 
 describe('a lockfile above the temp directory', () => {
