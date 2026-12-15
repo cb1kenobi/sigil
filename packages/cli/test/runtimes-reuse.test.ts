@@ -1,7 +1,13 @@
-import { tgz } from '../../sigil/test/tar.ts';
+import {
+  LINUX as TARGET,
+  VERSION,
+  afterRead,
+  failing,
+  hookedRead,
+  land,
+} from './runtimes-fixture.js';
 import { tempDir } from './temp.js';
-import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -21,21 +27,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const box = tempDir('sigil-reuse-');
 
-/** Runs after every `readFileSync` has read its file and before it returns. */
-let afterRead: ((path: string) => void) | undefined;
-
 vi.mock('node:fs', async (original) => {
   const actual = await original<typeof import('node:fs')>();
 
   return {
     ...actual,
-    readFileSync: (...args: Parameters<typeof actual.readFileSync>) => {
-      const read = (actual.readFileSync as (...every: unknown[]) => unknown)(...args);
-
-      afterRead?.(String(args[0]));
-
-      return read;
-    },
+    readFileSync: (...args: Parameters<typeof actual.readFileSync>) => hookedRead(actual, args),
   };
 });
 
@@ -46,84 +43,12 @@ vi.mock('@ttylabs/sigil/paths', async (importOriginal) => ({
 
 const { bunTargetRuntime, resolve } = await import('../src/build/runtimes.ts');
 
-const VERSION = '9.9.9';
-const TARGET = { arch: 'x64', platform: 'linux' } as const;
-const NAME = (runtime: string): string =>
-  process.platform === 'win32' ? `${runtime}.exe` : runtime;
-
-const sha256 = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex');
-const sha512 = (bytes: Buffer): string => createHash('sha512').update(bytes).digest('base64');
-
-/** A real `.tar.gz` holding one executable where the runtime's archive puts it. */
-function archive(runtime: 'bun' | 'node', content: string): Buffer {
-  const inside = runtime === 'node' ? 'node-v9.9.9-x/bin' : 'package/bin';
-
-  return tgz([{ data: content, path: `./${inside}/${NAME(runtime)}` }]);
-}
-
-/** Stubs `fetch` as the origin of `runtime` and records every request. */
-function origin(runtime: 'bun' | 'node', content: string): string[] {
-  const bytes = archive(runtime, content);
-  const urls: string[] = [];
-
-  vi.stubGlobal('fetch', (url: string) => {
-    urls.push(url);
-
-    if (url.endsWith('/SHASUMS256.txt')) {
-      const names = ['darwin', 'linux', 'win'].flatMap((os) =>
-        ['x64', 'arm64'].flatMap((arch) =>
-          ['tar.gz', 'zip'].map((ext) => `node-v${VERSION}-${os}-${arch}.${ext}`)
-        )
-      );
-
-      return Promise.resolve(
-        new Response(`${names.map((name) => `${sha256(bytes)}  ${name}`).join('\n')}\n`)
-      );
-    }
-
-    if (url.startsWith('https://registry.npmjs.org/@oven%2f')) {
-      return Promise.resolve(Response.json({ dist: { integrity: `sha512-${sha512(bytes)}` } }));
-    }
-
-    return Promise.resolve(new Response(new Uint8Array(bytes)));
-  });
-
-  return urls;
-}
-
-/**
- * What another build's download does to the entry: a record and an executable each written beside
- * it and renamed in, the record with the **same text**, as it is when two builds fetch one version.
- */
-function land(path: string, content: string): void {
-  const record = join(dirname(path), 'sigil-verified.json');
-  const text = readFileSync(record, 'utf-8');
-
-  writeFileSync(join(dirname(path), 'record.other'), text);
-  renameSync(join(dirname(path), 'record.other'), record);
-  writeFileSync(join(dirname(path), 'exe.other'), content);
-  renameSync(join(dirname(path), 'exe.other'), path);
-}
-
-/** A cached runtime that fails its check: the executable is not what its record says. */
-async function failing(
-  runtime: 'bun' | 'node',
-  fetched: () => Promise<string>
-): Promise<{ downloads: number; path: string; urls: string[] }> {
-  const urls = origin(runtime, 'REAL');
-  const path = await fetched();
-
-  writeFileSync(path, 'TAMPERED');
-
-  return { downloads: urls.length, path, urls };
-}
-
 const resolveNode = (): Promise<string> => resolve('node', VERSION, TARGET);
 
 describe('an entry another build replaced while it was being checked (SIG-1157)', () => {
   beforeEach(() => {
     rmSync(join(box, 'cache'), { force: true, recursive: true });
-    afterRead = undefined;
+    afterRead.current = undefined;
   });
 
   afterEach(() => {
@@ -134,7 +59,7 @@ describe('an entry another build replaced while it was being checked (SIG-1157)'
     const { downloads, path, urls } = await failing('node', resolveNode);
     let landed = 0;
 
-    afterRead = (read) => {
+    afterRead.current = (read) => {
       if (read === path && landed++ === 0) {
         land(path, 'REAL');
       }
@@ -156,7 +81,7 @@ describe('an entry another build replaced while it was being checked (SIG-1157)'
     const { downloads, path, urls } = await failing('node', resolveNode);
     let landed = 0;
 
-    afterRead = (read) => {
+    afterRead.current = (read) => {
       if (read === path && landed++ === 0) {
         land(path, 'NOT-THE-VERIFIED-BYTES');
       }
@@ -177,7 +102,7 @@ describe('an entry another build replaced while it was being checked (SIG-1157)'
 
     // another build lands in every window it is given: the check that follows a replacement is
     // replaced too, and a loop would be asked for a third look
-    afterRead = (read) => {
+    afterRead.current = (read) => {
       if (read === path) {
         hashed++;
         land(path, 'NOT-THE-VERIFIED-BYTES');
@@ -187,7 +112,7 @@ describe('an entry another build replaced while it was being checked (SIG-1157)'
     const said: [string | undefined, boolean | 'replaced' | undefined][] = [];
     const used = await resolve('node', VERSION, TARGET, (_, why, left) => said.push([why, left]));
 
-    afterRead = undefined;
+    afterRead.current = undefined;
 
     expect(hashed).toBe(2);
     expect(said).toEqual([['was changed by another build while it was being checked', 'replaced']]);
@@ -200,7 +125,7 @@ describe('an entry another build replaced while it was being checked (SIG-1157)'
     const { downloads, path, urls } = await failing('bun', () => bunTargetRuntime(VERSION, TARGET));
     let landed = 0;
 
-    afterRead = (read) => {
+    afterRead.current = (read) => {
       if (read === path && landed++ === 0) {
         land(path, 'REAL');
       }

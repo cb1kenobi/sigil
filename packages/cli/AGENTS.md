@@ -10173,3 +10173,37 @@ executable a test in this package writes for something to run -- a fake `bun`, a
   reader skipped `.mjs`, so `../sigil/scripts/terminal-probe.d.mts` -- the declaration a
   `.mjs` import brings in -- was guarded only by the table. What the table still names
   is what `tsc` does not list: `package.json`, `sigil.json` and `tsconfig.json`.
+
+### The runtime-cache tests share one fixture
+
+SIG-1186. `archive()`, `origin()`, `land()`, `failing()` and the `readFileSync` seam were copied
+from `runtimes-integrity.test.ts` into the files around it, on purpose, so the branches that wrote
+them would not edit one module. A path or a digest spelled in one copy was already a second
+spelling.
+
+- **The helpers live in `test/runtimes-fixture.ts`, and every `runtimes-*.test.ts` imports it.**
+  `vi.mock` stays in the test file. It is hoisted over the imports and module-wide, and each file
+  wraps a different set of `node:fs` calls -- a read, a rename, a removal -- so one mock would be
+  a mock of the union, firing hooks a file never set. What is shared is `hookedRead()`, which a
+  file's own mock calls when a read returns, and `afterRead.current`, which the test sets. The
+  factory calls `hookedRead` from the wrapper rather than while the factory runs: the factory runs
+  as the fixture is imported, because the fixture imports `node:fs`, and the test file's import
+  binding is not initialized yet. An imported `let` cannot be assigned, which is why the hook is
+  a property.
+- **One origin serves one runtime or two.** `digest` is what `SHASUMS256.txt` lists and, when
+  `integrity` is omitted, what the npm document publishes. `integrity` is set only by a stub that
+  serves Node and a Bun package at once, because those are a sha256 and a sha512 of different
+  bytes, and `other` is the Bun archive a URL that is not on nodejs.org serves. Omitting both is
+  the single-runtime stub the integrity tests were written against.
+- **`archive('bun')` names the executable the way the cache does, and a test that names the file
+  itself uses `packageBin()`.** A Windows archive of `bun` holds `bun.exe`.
+  `runtimes-target.test.ts` passes `bun` or `bun.exe` itself, and the sweep's Bun package is
+  `package/bin/bun` on every platform, which is a different file from `archive('bun')` on Windows.
+- **The executable name is read once, when the fixture loads.** `runtimeName()` used to be a
+  `const` at the top of each file, so a test that spoofs `process.platform` for one rename
+  (`runtimes-integrity.test.ts`, the busy rename) still asserted the name the archive was built
+  with. Reading `process.platform` on every call made that assertion look for `node.exe` on a
+  machine that is not Windows, and the retry counted no renames.
+
+Pinned by `should keep the runtime archive, the origin and the read seam in one module` in
+`test/runtimes-fixture.test.ts`.

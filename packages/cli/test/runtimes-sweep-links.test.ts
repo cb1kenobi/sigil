@@ -1,5 +1,5 @@
 import { writeExecutable } from '../../sigil/test/executable.ts';
-import { tgz } from '../../sigil/test/tar.ts';
+import { LINUX as TARGET, VERSION, nodeOrigin, runtimeName } from './runtimes-fixture.js';
 import { tempDir } from './temp.js';
 import { createHash } from 'node:crypto';
 import {
@@ -31,9 +31,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const box = tempDir('sigil-sweep-links-');
 
 const DAY = 24 * 60 * 60 * 1000;
-const VERSION = '9.9.9';
-const TARGET = { arch: 'x64', platform: 'linux' } as const;
-const EXE = process.platform === 'win32' ? 'node.exe' : 'node';
+const EXE = runtimeName('node');
 const MARKER = '.sigil-used';
 
 vi.mock('@ttylabs/sigil/paths', async (importOriginal) => ({
@@ -77,26 +75,6 @@ function link(to: string, at: string): void {
   symlinkSync(to, at, 'junction');
 }
 
-/** Serves a real Node archive for `VERSION`, so a download goes through to its sweep. */
-function origin(): void {
-  const bytes = tgz([{ data: 'REAL', path: `./node-v9.9.9-x/bin/${EXE}` }]);
-  const digest = createHash('sha256').update(bytes).digest('hex');
-
-  const names = ['darwin', 'linux', 'win'].flatMap((os) =>
-    ['x64', 'arm64'].flatMap((arch) =>
-      ['tar.gz', 'zip'].map((ext) => `node-v${VERSION}-${os}-${arch}.${ext}`)
-    )
-  );
-
-  vi.stubGlobal('fetch', (url: string) =>
-    Promise.resolve(
-      url.endsWith('/SHASUMS256.txt')
-        ? new Response(`${names.map((name) => `${digest}  ${name}`).join('\n')}\n`)
-        : new Response(new Uint8Array(bytes))
-    )
-  );
-}
-
 describe('a link in a runtime cache (SIG-1182)', () => {
   const COLD = { timeout: 30_000 };
 
@@ -116,7 +94,7 @@ describe('a link in a runtime cache (SIG-1182)', () => {
       const kept = target(90);
       const marker = statSync(join(kept, MARKER)).mtimeMs;
       link(kept, root('9.9.1'));
-      origin();
+      nodeOrigin();
 
       await resolve('node', VERSION, TARGET);
 
@@ -129,7 +107,7 @@ describe('a link in a runtime cache (SIG-1182)', () => {
   it('should not write a marker through a version directory that is a link', COLD, async () => {
     const kept = target();
     link(kept, root('9.9.1'));
-    origin();
+    nodeOrigin();
 
     await resolve('node', VERSION, TARGET);
 
@@ -142,7 +120,7 @@ describe('a link in a runtime cache (SIG-1182)', () => {
     async () => {
       const kept = target();
       link(kept, join(box, 'cache', 'sigil/runtimes', 'bun-targets', 'bun-darwin-arm64', '9.9.1'));
-      origin();
+      nodeOrigin();
 
       await resolve('node', VERSION, TARGET);
 
@@ -160,7 +138,7 @@ describe('a link in a runtime cache (SIG-1182)', () => {
       mkdirSync(at, { recursive: true });
       mkdirSync(outside(), { recursive: true });
       symlinkSync(elsewhere, join(at, MARKER));
-      origin();
+      nodeOrigin();
 
       await resolve('node', VERSION, TARGET);
 
@@ -174,7 +152,7 @@ describe('a link in a runtime cache (SIG-1182)', () => {
     mkdirSync(join(at, MARKER), { recursive: true });
     age(join(at, MARKER), 90);
     age(at, 90);
-    origin();
+    nodeOrigin();
 
     await resolve('node', VERSION, TARGET);
 
@@ -191,7 +169,7 @@ describe('a link in a runtime cache (SIG-1182)', () => {
       mkdirSync(at, { recursive: true });
       mkdirSync(outside(), { recursive: true });
       symlinkSync(elsewhere, join(at, MARKER));
-      origin();
+      nodeOrigin();
 
       await resolve('node', VERSION, TARGET);
 

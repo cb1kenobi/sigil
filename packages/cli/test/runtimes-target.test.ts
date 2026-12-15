@@ -1,5 +1,5 @@
 import { writeExecutable } from '../../sigil/test/executable.ts';
-import { tgz } from '../../sigil/test/tar.ts';
+import { VERSION, origin, packageBin, sha512 } from './runtimes-fixture.js';
 import { tempDir } from './temp.js';
 import { createHash } from 'node:crypto';
 import {
@@ -39,10 +39,7 @@ vi.mock('@ttylabs/sigil/paths', async (importOriginal) => ({
 
 const { bunTargetRuntime, bunVersion, fetchNote, local } = await import('../src/build/runtimes.ts');
 
-const VERSION = '9.9.9';
 const POSIX = process.platform !== 'win32';
-
-const sha512 = (bytes: Buffer): string => createHash('sha512').update(bytes).digest('base64');
 
 /**
  * A `bun` that prints what a real one prints for each flag.
@@ -67,35 +64,9 @@ function stub(version: string, revision: string): string {
   return path;
 }
 
-/**
- * A real `.tgz` holding one executable where Bun's npm package puts it.
- *
- * Built in this process (SIG-1094), as `runtimes-integrity.test.ts`'s is: it used to
- * write a directory and spawn `tar -czf` over it. What the code under test spawns
- * is still the real `tar`, over these bytes.
- */
-function archive(name: string, content: string): Buffer {
-  return tgz([{ data: content, path: `./package/bin/${name}` }]);
-}
-
-/** Stubs `fetch` as npm and records every request. */
+/** Stubs `fetch` as npm and records every request. The integrity is `digest`, which this origin publishes. */
 function npm(served: { bytes: Buffer; integrity?: string | undefined }) {
-  const calls: string[] = [];
-
-  vi.stubGlobal('fetch', (url: string) => {
-    calls.push(url);
-
-    if (url.startsWith('https://registry.npmjs.org/@oven%2f')) {
-      const dist =
-        served.integrity === undefined ? {} : { integrity: `sha512-${served.integrity}` };
-
-      return Promise.resolve(Response.json({ dist }));
-    }
-
-    return Promise.resolve(new Response(new Uint8Array(served.bytes)));
-  });
-
-  return calls;
+  return origin({ bytes: served.bytes, digest: served.integrity });
 }
 
 const LINUX = { arch: 'x64', platform: 'linux' } as const;
@@ -116,14 +87,14 @@ describe.skipIf(!POSIX)('the runtime embedded for another platform', () => {
   });
 
   it("should be the target's own npm package, checked against its integrity and cached beside a record", async () => {
-    const bytes = archive('bun', 'LINUX-RUNTIME');
+    const bytes = packageBin('bun', 'LINUX-RUNTIME');
     const calls = npm({ bytes, integrity: sha512(bytes) });
 
     const path = await bunTargetRuntime(VERSION, LINUX);
 
     expect(path).toBe(at('bun-linux-x64'));
     expect(readFileSync(path, 'utf-8')).toBe('LINUX-RUNTIME');
-    expect(calls).toEqual([
+    expect(calls.map((one) => one.url)).toEqual([
       'https://registry.npmjs.org/@oven%2fbun-linux-x64/9.9.9',
       'https://registry.npmjs.org/@oven/bun-linux-x64/-/bun-linux-x64-9.9.9.tgz',
     ]);
@@ -133,30 +104,30 @@ describe.skipIf(!POSIX)('the runtime embedded for another platform', () => {
   });
 
   it("should be a Windows target's bun.exe, from the Windows package", async () => {
-    const bytes = archive('bun.exe', 'WINDOWS-RUNTIME');
+    const bytes = packageBin('bun.exe', 'WINDOWS-RUNTIME');
     const calls = npm({ bytes, integrity: sha512(bytes) });
 
     const path = await bunTargetRuntime(VERSION, WINDOWS);
 
     expect(path).toBe(at('bun-windows-x64', 'bun.exe'));
     expect(readFileSync(path, 'utf-8')).toBe('WINDOWS-RUNTIME');
-    expect(calls[1]).toBe(
+    expect(calls[1]?.url).toBe(
       'https://registry.npmjs.org/@oven/bun-windows-x64/-/bun-windows-x64-9.9.9.tgz'
     );
   });
 
   it('should spell arm64 the way npm does', async () => {
-    const bytes = archive('bun', 'MAC-RUNTIME');
+    const bytes = packageBin('bun', 'MAC-RUNTIME');
     const calls = npm({ bytes, integrity: sha512(bytes) });
 
     await bunTargetRuntime(VERSION, MAC);
 
-    expect(calls[0]).toBe('https://registry.npmjs.org/@oven%2fbun-darwin-aarch64/9.9.9');
+    expect(calls[0]?.url).toBe('https://registry.npmjs.org/@oven%2fbun-darwin-aarch64/9.9.9');
     expect(existsSync(at('bun-darwin-aarch64'))).toBe(true);
   });
 
   it('should be refused when the package does not match what npm publishes for it', async () => {
-    const wanted = sha512(archive('bun', 'REAL'));
+    const wanted = sha512(packageBin('bun', 'REAL'));
     const bytes = Buffer.from('not what npm published');
     npm({ bytes, integrity: wanted });
 
@@ -171,7 +142,7 @@ describe.skipIf(!POSIX)('the runtime embedded for another platform', () => {
   });
 
   it('should be refused when npm publishes no integrity to check it against', async () => {
-    const bytes = archive('bun', 'REAL');
+    const bytes = packageBin('bun', 'REAL');
     const calls = npm({ bytes });
 
     await expect(bunTargetRuntime(VERSION, LINUX)).rejects.toThrow(/publishes no sha512 integrity/);
@@ -182,7 +153,7 @@ describe.skipIf(!POSIX)('the runtime embedded for another platform', () => {
   });
 
   it('should be used from the cache, without a request, while it still matches its record', async () => {
-    const bytes = archive('bun', 'LINUX-RUNTIME');
+    const bytes = packageBin('bun', 'LINUX-RUNTIME');
     npm({ bytes, integrity: sha512(bytes) });
     await bunTargetRuntime(VERSION, LINUX);
 
@@ -194,7 +165,7 @@ describe.skipIf(!POSIX)('the runtime embedded for another platform', () => {
   });
 
   it('should be discarded and fetched again when the cached copy no longer matches its record', async () => {
-    const bytes = archive('bun', 'LINUX-RUNTIME');
+    const bytes = packageBin('bun', 'LINUX-RUNTIME');
     npm({ bytes, integrity: sha512(bytes) });
     await bunTargetRuntime(VERSION, LINUX);
     writeFileSync(at('bun-linux-x64'), 'SWAPPED');
@@ -212,7 +183,7 @@ describe.skipIf(!POSIX)('the runtime embedded for another platform', () => {
     // a record says what it was verified as, and a directory can be copied: the
     // Linux runtime put where the Mac one belongs is a binary that matches its
     // record and is not a runtime for that target
-    const bytes = archive('bun', 'LINUX-RUNTIME');
+    const bytes = packageBin('bun', 'LINUX-RUNTIME');
     npm({ bytes, integrity: sha512(bytes) });
     await bunTargetRuntime(VERSION, LINUX);
 
@@ -224,7 +195,7 @@ describe.skipIf(!POSIX)('the runtime embedded for another platform', () => {
       );
     }
 
-    const mac = archive('bun', 'MAC-RUNTIME');
+    const mac = packageBin('bun', 'MAC-RUNTIME');
     const calls = npm({ bytes: mac, integrity: sha512(mac) });
     const path = await bunTargetRuntime(VERSION, MAC);
 
@@ -233,7 +204,7 @@ describe.skipIf(!POSIX)('the runtime embedded for another platform', () => {
   });
 
   it('should never be offered as a bundler this machine could run', async () => {
-    const bytes = archive('bun', 'LINUX-RUNTIME');
+    const bytes = packageBin('bun', 'LINUX-RUNTIME');
     npm({ bytes, integrity: sha512(bytes) });
     await bunTargetRuntime(VERSION, LINUX);
 
@@ -241,12 +212,12 @@ describe.skipIf(!POSIX)('the runtime embedded for another platform', () => {
   });
 
   it("should be the version it was asked for, from that version's package", async () => {
-    const bytes = archive('bun', 'LINUX-RUNTIME');
+    const bytes = packageBin('bun', 'LINUX-RUNTIME');
     const calls = npm({ bytes, integrity: sha512(bytes) });
 
     await bunTargetRuntime('1.2.3', LINUX).catch(() => undefined);
 
-    expect(calls[0]).toBe('https://registry.npmjs.org/@oven%2fbun-linux-x64/1.2.3');
+    expect(calls[0]?.url).toBe('https://registry.npmjs.org/@oven%2fbun-linux-x64/1.2.3');
   });
 });
 

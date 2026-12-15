@@ -1,6 +1,5 @@
-import { tgz } from '../../sigil/test/tar.ts';
+import { LINUX as TARGET, VERSION, bunOrigin, nodeOrigin } from './runtimes-fixture.js';
 import { tempDir } from './temp.js';
-import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -18,8 +17,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const box = tempDir('sigil-triples-');
 
 const DAY = 24 * 60 * 60 * 1000;
-const VERSION = '9.9.9';
-const TARGET = { arch: 'x64', platform: 'linux' } as const;
 
 const seam = vi.hoisted(() => ({
   /** Runs when a scratch directory is about to be made, with the prefix it is made under. */
@@ -53,7 +50,6 @@ vi.mock('@ttylabs/sigil/paths', async (importOriginal) => ({
 
 const { bunTargetRuntime, resolve } = await import('../src/build/runtimes.ts');
 
-const EXE = process.platform === 'win32' ? 'node.exe' : 'node';
 const targets = (...more: string[]): string =>
   join(box, 'cache', 'sigil/runtimes', 'bun-targets', ...more);
 
@@ -65,39 +61,6 @@ function triple(name: string, days: number): string {
   utimesSync(at, when, when);
 
   return at;
-}
-
-/** A Bun target's origin: npm's document for it, and its package. */
-function npm(): void {
-  const bytes = tgz([{ data: 'REAL', path: './package/bin/bun' }]);
-  const integrity = createHash('sha512').update(bytes).digest('base64');
-
-  vi.stubGlobal('fetch', (url: string) =>
-    Promise.resolve(
-      url.startsWith('https://registry.npmjs.org/@oven%2f')
-        ? Response.json({ dist: { integrity: `sha512-${integrity}` } })
-        : new Response(new Uint8Array(bytes))
-    )
-  );
-}
-
-/** Serves a real Node archive for `VERSION`, so a host download goes through to its sweep. */
-function origin(): void {
-  const bytes = tgz([{ data: 'REAL', path: `./node-v9.9.9-x/bin/${EXE}` }]);
-  const digest = createHash('sha256').update(bytes).digest('hex');
-  const names = ['darwin', 'linux', 'win'].flatMap((os) =>
-    ['x64', 'arm64'].flatMap((arch) =>
-      ['tar.gz', 'zip'].map((ext) => `node-v${VERSION}-${os}-${arch}.${ext}`)
-    )
-  );
-
-  vi.stubGlobal('fetch', (url: string) =>
-    Promise.resolve(
-      url.endsWith('/SHASUMS256.txt')
-        ? new Response(`${names.map((name) => `${digest}  ${name}`).join('\n')}\n`)
-        : new Response(new Uint8Array(bytes))
-    )
-  );
 }
 
 describe('an emptied bun-targets triple directory (SIG-1183)', () => {
@@ -120,7 +83,7 @@ describe('an emptied bun-targets triple directory (SIG-1183)', () => {
       COLD,
       async () => {
         const dormant = triple('bun-darwin-arm64', 31);
-        origin();
+        nodeOrigin();
 
         await resolve('node', VERSION, TARGET);
 
@@ -130,7 +93,7 @@ describe('an emptied bun-targets triple directory (SIG-1183)', () => {
 
     it('should keep an empty triple that changed within thirty days', COLD, async () => {
       const recent = triple('bun-darwin-arm64', 29);
-      origin();
+      nodeOrigin();
 
       await resolve('node', VERSION, TARGET);
 
@@ -147,7 +110,7 @@ describe('an emptied bun-targets triple directory (SIG-1183)', () => {
       utimesSync(join(old, '.sigil-used'), when, when);
       utimesSync(old, when, when);
       utimesSync(join(old, '..'), when, when);
-      origin();
+      nodeOrigin();
 
       await resolve('node', VERSION, TARGET);
 
@@ -160,7 +123,7 @@ describe('an emptied bun-targets triple directory (SIG-1183)', () => {
       // something this sweep does not take for a stale entry: not a version, so not its to remove
       writeFileSync(join(held, 'README'), 'mine');
       utimesSync(held, new Date(Date.now() - 90 * DAY), new Date(Date.now() - 90 * DAY));
-      origin();
+      nodeOrigin();
 
       await resolve('node', VERSION, TARGET);
 
@@ -169,7 +132,7 @@ describe('an emptied bun-targets triple directory (SIG-1183)', () => {
 
     it('should not remove the triple it is downloading into', COLD, async () => {
       const own = triple('bun-linux-x64', 90);
-      npm();
+      bunOrigin();
 
       const path = await bunTargetRuntime(VERSION, TARGET);
 
@@ -195,7 +158,7 @@ describe('an emptied bun-targets triple directory (SIG-1183)', () => {
             rmSync(own, { recursive: true });
           }
         };
-        npm();
+        bunOrigin();
 
         const path = await bunTargetRuntime(VERSION, TARGET);
 
@@ -212,7 +175,7 @@ describe('an emptied bun-targets triple directory (SIG-1183)', () => {
         removed++;
         rmSync(own, { recursive: true });
       };
-      npm();
+      bunOrigin();
 
       await expect(bunTargetRuntime(VERSION, TARGET)).rejects.toThrow(
         /another build removed its cache directory twice/
@@ -226,7 +189,7 @@ describe('an emptied bun-targets triple directory (SIG-1183)', () => {
         made++;
         throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
       };
-      npm();
+      bunOrigin();
 
       await expect(bunTargetRuntime(VERSION, TARGET)).rejects.toThrow(/EACCES/);
       expect(made).toBe(1);

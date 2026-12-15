@@ -1,8 +1,14 @@
 import { writeExecutable } from '../../sigil/test/executable.ts';
-import { tgz } from '../../sigil/test/tar.ts';
+import {
+  LINUX as TARGET,
+  VERSION,
+  archivesServed,
+  nodeOrigin,
+  runtimeName,
+  sha256,
+} from './runtimes-fixture.js';
 import { tempDir } from './temp.js';
 import { CLIError } from '@ttylabs/sigil/error-handler';
-import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -30,36 +36,13 @@ vi.mock('@ttylabs/sigil/paths', async (importOriginal) => ({
 const { holding, resolve } = await import('../src/build/runtimes.ts');
 type Lease = import('../src/build/runtimes.ts').Lease;
 
-const VERSION = '9.9.9';
-const TARGET = { arch: 'x64', platform: 'linux' } as const;
-const EXE = process.platform === 'win32' ? 'node.exe' : 'node';
+const EXE = runtimeName('node');
 const ENTRY = join(box, 'cache', 'sigil/runtimes', 'node', VERSION);
 
-/** How many archives the stand-in origin served. */
-let archives = 0;
+/** The requests the stand-in origin has seen. An archive is every one but the digest document. */
+let calls: ReturnType<typeof nodeOrigin> = [];
 
-/** Serves a real Node archive for `VERSION`, and counts the downloads. */
-function origin(): void {
-  const bytes = tgz([{ data: 'REAL', path: `./node-v${VERSION}-x/bin/${EXE}` }]);
-  const digest = createHash('sha256').update(bytes).digest('hex');
-  const names = ['darwin', 'linux', 'win'].flatMap((os) =>
-    ['x64', 'arm64'].flatMap((arch) =>
-      ['tar.gz', 'zip'].map((ext) => `node-v${VERSION}-${os}-${arch}.${ext}`)
-    )
-  );
-
-  vi.stubGlobal('fetch', (url: string) => {
-    if (url.endsWith('/SHASUMS256.txt')) {
-      return Promise.resolve(
-        new Response(`${names.map((name) => `${digest}  ${name}`).join('\n')}\n`)
-      );
-    }
-
-    archives += 1;
-
-    return Promise.resolve(new Response(new Uint8Array(bytes)));
-  });
-}
+const archives = (): number => archivesServed(calls);
 
 /** Puts a verified runtime in the cache, the way a download leaves one. */
 function entry(): string {
@@ -68,7 +51,7 @@ function entry(): string {
   writeFileSync(
     join(ENTRY, 'sigil-verified.json'),
     JSON.stringify({
-      binary: `sha256:${createHash('sha256').update('REAL').digest('hex')}`,
+      binary: `sha256:${sha256(Buffer.from('REAL'))}`,
       runtime: 'node',
       version: VERSION,
     })
@@ -113,8 +96,7 @@ const open = (held: Lease): string => readFileSync(held.path, 'utf-8');
 describe('a cached runtime that is gone by the time it is used (SIG-1156)', () => {
   beforeEach(() => {
     rmSync(join(box, 'cache'), { force: true, recursive: true });
-    archives = 0;
-    origin();
+    calls = nodeOrigin();
     entry();
   });
 
@@ -133,7 +115,7 @@ describe('a cached runtime that is gone by the time it is used (SIG-1156)', () =
         return open(held);
       })
     ).toBe('REAL');
-    expect([runs, held.asked, archives]).toEqual([1, 0, 0]);
+    expect([runs, held.asked, archives()]).toEqual([1, 0, 0]);
   });
 
   it('should resolve it again before the use when it was removed after it was handed out', async () => {
@@ -153,7 +135,7 @@ describe('a cached runtime that is gone by the time it is used (SIG-1156)', () =
     });
 
     expect(content).toBe('REAL');
-    expect([runs, held.asked, archives]).toEqual([1, 1, 1]);
+    expect([runs, held.asked, archives()]).toEqual([1, 1, 1]);
     expect(held.path).toBe(was);
   });
 
@@ -172,7 +154,7 @@ describe('a cached runtime that is gone by the time it is used (SIG-1156)', () =
     });
 
     expect(content).toBe('REAL');
-    expect([runs, held.asked, archives]).toEqual([2, 1, 1]);
+    expect([runs, held.asked, archives()]).toEqual([2, 1, 1]);
   });
 
   it('should say which runtime was lost, and that the entry was removed while in use, the second time', async () => {
@@ -189,7 +171,7 @@ describe('a cached runtime that is gone by the time it is used (SIG-1156)', () =
     expect((error as Error).message).toContain(held.path);
     // once, and not in a loop
     expect(held.asked).toBe(1);
-    expect(archives).toBe(1);
+    expect(archives()).toBe(1);
   });
 
   it('should say the same when the use finds it gone again after the refetch', async () => {
@@ -205,7 +187,7 @@ describe('a cached runtime that is gone by the time it is used (SIG-1156)', () =
 
     expect(error).toBeInstanceOf(CLIError);
     expect((error as Error).message).toContain(`node ${VERSION} runtime was removed`);
-    expect([runs, held.asked, archives]).toEqual([2, 1, 1]);
+    expect([runs, held.asked, archives()]).toEqual([2, 1, 1]);
   });
 
   it('should spend the one refetch on a failed use whose entry is back before the next look', async () => {

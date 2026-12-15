@@ -1,8 +1,14 @@
-import { tgz } from '../../sigil/test/tar.ts';
+import {
+  LINUX as TARGET,
+  VERSION,
+  afterRead,
+  hookedRead,
+  land,
+  nodeOrigin,
+} from './runtimes-fixture.js';
 import { tempDir } from './temp.js';
-import { createHash } from 'node:crypto';
-import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -19,9 +25,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const box = tempDir('sigil-second-look-');
 
-/** Runs after every `readFileSync` has read its file and before it returns. */
-let afterRead: ((path: string) => void) | undefined;
-
 /** Whether a removal of this path fails, as it does for a directory a scanner holds. */
 const unremovable = vi.hoisted(() => ({ removing: (_path: string): boolean => false }));
 
@@ -30,13 +33,7 @@ vi.mock('node:fs', async (original) => {
 
   return {
     ...actual,
-    readFileSync: (...args: Parameters<typeof actual.readFileSync>) => {
-      const read = (actual.readFileSync as (...every: unknown[]) => unknown)(...args);
-
-      afterRead?.(String(args[0]));
-
-      return read;
-    },
+    readFileSync: (...args: Parameters<typeof actual.readFileSync>) => hookedRead(actual, args),
     rmSync: (path: string, options?: Parameters<typeof actual.rmSync>[1]) => {
       if (unremovable.removing(String(path))) {
         throw Object.assign(new Error(`EBUSY: resource busy or locked, rmdir '${path}'`), {
@@ -56,51 +53,13 @@ vi.mock('@ttylabs/sigil/paths', async (importOriginal) => ({
 
 const { fetchNote, resolve } = await import('../src/build/runtimes.ts');
 
-const VERSION = '9.9.9';
-const TARGET = { arch: 'x64', platform: 'linux' } as const;
-const NAME = process.platform === 'win32' ? 'node.exe' : 'node';
-
-const sha256 = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex');
-
-/** Stubs `fetch` as the origin of Node's archive. */
-function origin(content: string): void {
-  const bytes = tgz([{ data: content, path: `./node-v9.9.9-x/bin/${NAME}` }]);
-
-  vi.stubGlobal('fetch', (url: string) => {
-    if (url.endsWith('/SHASUMS256.txt')) {
-      const names = ['darwin', 'linux', 'win'].flatMap((os) =>
-        ['x64', 'arm64'].flatMap((arch) =>
-          ['tar.gz', 'zip'].map((ext) => `node-v${VERSION}-${os}-${arch}.${ext}`)
-        )
-      );
-
-      return Promise.resolve(
-        new Response(`${names.map((name) => `${sha256(bytes)}  ${name}`).join('\n')}\n`)
-      );
-    }
-
-    return Promise.resolve(new Response(new Uint8Array(bytes)));
-  });
-}
-
-/** What another build's download does to the entry: a record and an executable renamed in. */
-function land(path: string, content: string): void {
-  const record = join(dirname(path), 'sigil-verified.json');
-  const text = readFileSync(record, 'utf-8');
-
-  writeFileSync(join(dirname(path), 'record.other'), text);
-  renameSync(join(dirname(path), 'record.other'), record);
-  writeFileSync(join(dirname(path), 'exe.other'), content);
-  renameSync(join(dirname(path), 'exe.other'), path);
-}
-
 type Told = [string | undefined, boolean | 'replaced' | undefined];
 
 /** Seeds a verified entry, tampers with it, and has another build replace it with `replacement`. */
 async function replaced(
   replacement: string
 ): Promise<{ again: (told: Told[]) => Promise<string>; landed: () => number }> {
-  origin('REAL');
+  nodeOrigin('REAL');
 
   const path = await resolve('node', VERSION, TARGET);
 
@@ -108,7 +67,7 @@ async function replaced(
 
   let landed = 0;
 
-  afterRead = (read) => {
+  afterRead.current = (read) => {
     if (read === path && landed++ === 0) {
       land(path, replacement);
     }
@@ -126,13 +85,13 @@ async function replaced(
 describe('a second look whose removal is refused (SIG-1187)', () => {
   beforeEach(() => {
     rmSync(join(box, 'cache'), { force: true, recursive: true });
-    afterRead = undefined;
+    afterRead.current = undefined;
     unremovable.removing = () => false;
   });
 
   afterEach(() => {
     vi.unstubAllGlobals();
-    afterRead = undefined;
+    afterRead.current = undefined;
     unremovable.removing = () => false;
   });
 

@@ -1,4 +1,5 @@
 import { writeExecutable } from '../../sigil/test/executable.ts';
+import { runtimeName as EXE } from './runtimes-fixture.js';
 import { tempDir } from './temp.js';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { candidates } from '@ttylabs/sigil/which';
@@ -46,7 +47,6 @@ const { bunTriple, choices, local } = await import('../src/build/runtimes.ts');
 /** The `PATH` this file started with, which `writeExecutable()` needs for `sh` and `cat`. */
 const REAL_PATH = process.env.PATH ?? '';
 const POSIX = process.platform !== 'win32';
-const EXE = (runtime: string) => (POSIX ? runtime : `${runtime}.exe`);
 
 /** The host's own target, which is what decides which of Bun's cache entries run here. */
 const target = {

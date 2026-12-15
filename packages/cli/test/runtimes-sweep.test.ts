@@ -1,5 +1,11 @@
 import { writeExecutable } from '../../sigil/test/executable.ts';
-import { tgz } from '../../sigil/test/tar.ts';
+import {
+  LINUX as TARGET,
+  VERSION,
+  bunOrigin,
+  nodeOrigin,
+  runtimeName,
+} from './runtimes-fixture.js';
 import { tempDir } from './temp.js';
 import { createHash } from 'node:crypto';
 import {
@@ -27,9 +33,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const box = tempDir('sigil-sweep-');
 
 const DAY = 24 * 60 * 60 * 1000;
-const VERSION = '9.9.9';
-const TARGET = { arch: 'x64', platform: 'linux' } as const;
-const EXE = process.platform === 'win32' ? 'node.exe' : 'node';
+const EXE = runtimeName('node');
 
 /** Which removals and which marks fail, as a file system that refuses them would. */
 const refuse = vi.hoisted(() => ({
@@ -133,26 +137,6 @@ function entry(version: string, { changed, under = root(), used }: Entry = {}): 
   utimesSync(at, dir, dir);
 
   return at;
-}
-
-/** Serves a real Node archive for `VERSION`, so a download goes through to its sweep. */
-function origin(): void {
-  const bytes = tgz([{ data: 'REAL', path: `./node-v9.9.9-x/bin/${EXE}` }]);
-  const digest = createHash('sha256').update(bytes).digest('hex');
-
-  const names = ['darwin', 'linux', 'win'].flatMap((os) =>
-    ['x64', 'arm64'].flatMap((arch) =>
-      ['tar.gz', 'zip'].map((ext) => `node-v${VERSION}-${os}-${arch}.${ext}`)
-    )
-  );
-
-  vi.stubGlobal('fetch', (url: string) =>
-    Promise.resolve(
-      url.endsWith('/SHASUMS256.txt')
-        ? new Response(`${names.map((name) => `${digest}  ${name}`).join('\n')}\n`)
-        : new Response(new Uint8Array(bytes))
-    )
-  );
 }
 
 /** Stubs `fetch` to fail the test that reaches it, for what must be answered from the cache. */
@@ -267,7 +251,7 @@ describe('a runtime nothing has used for thirty days (SIG-1134)', () => {
         const old = entry('9.9.1', { used: 31 });
         const recent = entry('9.9.2', { used: 29 });
         const fresh = entry('9.9.3', { used: 0 });
-        origin();
+        nodeOrigin();
 
         const path = await resolve('node', VERSION, TARGET);
 
@@ -287,7 +271,7 @@ describe('a runtime nothing has used for thirty days (SIG-1134)', () => {
           marked.push(existsSync(join(root(), VERSION, MARKER)));
         }
       };
-      origin();
+      nodeOrigin();
 
       await resolve('node', VERSION, TARGET);
 
@@ -296,7 +280,7 @@ describe('a runtime nothing has used for thirty days (SIG-1134)', () => {
 
     it('should keep an entry with no marker and start its thirty days', COLD, async () => {
       const unmarked = entry('9.9.1');
-      origin();
+      nodeOrigin();
 
       await resolve('node', VERSION, TARGET);
 
@@ -310,7 +294,7 @@ describe('a runtime nothing has used for thirty days (SIG-1134)', () => {
       async () => {
         // a leftover entry a download is renaming into: the directory changed a moment ago
         const writing = entry('9.9.1', { changed: 0, used: 90 });
-        origin();
+        nodeOrigin();
 
         await resolve('node', VERSION, TARGET);
 
@@ -328,7 +312,7 @@ describe('a runtime nothing has used for thirty days (SIG-1134)', () => {
       const file = join(root(), '9.9.0');
       writeFileSync(file, 'a file where a directory belongs');
       utimesSync(file, when, when);
-      origin();
+      nodeOrigin();
 
       await resolve('node', VERSION, TARGET);
 
@@ -343,7 +327,7 @@ describe('a runtime nothing has used for thirty days (SIG-1134)', () => {
         const stuck = entry('9.9.0', { used: 40 });
         const next = entry('9.9.1', { used: 40 });
         refuse.removing = (path) => path === stuck;
-        origin();
+        nodeOrigin();
 
         const path = await resolve('node', VERSION, TARGET);
 
@@ -358,25 +342,11 @@ describe('a runtime nothing has used for thirty days (SIG-1134)', () => {
     const targets = (...more: string[]): string =>
       join(box, 'cache', 'sigil/runtimes', 'bun-targets', ...more);
 
-    /** A Bun target's origin: npm's document for it, and its package. */
-    function npm(): void {
-      const bytes = tgz([{ data: 'REAL', path: './package/bin/bun' }]);
-      const integrity = createHash('sha512').update(bytes).digest('base64');
-
-      vi.stubGlobal('fetch', (url: string) =>
-        Promise.resolve(
-          url.startsWith('https://registry.npmjs.org/@oven%2f')
-            ? Response.json({ dist: { integrity: `sha512-${integrity}` } })
-            : new Response(new Uint8Array(bytes))
-        )
-      );
-    }
-
     it("should be swept by a download into another target's directory", COLD, async () => {
       const old = entry('9.9.1', { under: targets('bun-darwin-arm64'), used: 31 });
       const recent = entry('9.9.2', { under: targets('bun-darwin-arm64'), used: 29 });
       const older = entry('9.9.3', { under: targets('bun-windows-x64'), used: 90 });
-      npm();
+      bunOrigin();
 
       const path = await bunTargetRuntime(VERSION, TARGET);
 
@@ -390,7 +360,7 @@ describe('a runtime nothing has used for thirty days (SIG-1134)', () => {
     it('should be swept by a download of the host runtime too', COLD, async () => {
       const old = entry('9.9.1', { under: targets('bun-darwin-arm64'), used: 31 });
       const recent = entry('9.9.2', { under: targets('bun-darwin-arm64'), used: 29 });
-      origin();
+      nodeOrigin();
 
       await resolve('node', VERSION, TARGET);
 
@@ -400,7 +370,7 @@ describe('a runtime nothing has used for thirty days (SIG-1134)', () => {
 
     it('should keep an entry with no marker and start its thirty days', COLD, async () => {
       const unmarked = entry('9.9.1', { under: targets('bun-darwin-arm64') });
-      origin();
+      nodeOrigin();
 
       await resolve('node', VERSION, TARGET);
 
@@ -413,7 +383,7 @@ describe('a runtime nothing has used for thirty days (SIG-1134)', () => {
       mkdirSync(left, { recursive: true });
       const when = new Date(Date.now() - 2 * 60 * 60 * 1000);
       utimesSync(left, when, when);
-      origin();
+      nodeOrigin();
 
       await resolve('node', VERSION, TARGET);
 
@@ -429,7 +399,7 @@ describe('a runtime nothing has used for thirty days (SIG-1134)', () => {
         const file = targets('a-file');
         writeFileSync(file, 'a file where a triple belongs');
         refuse.removing = (path) => path === stuck;
-        origin();
+        nodeOrigin();
 
         const path = await resolve('node', VERSION, TARGET);
 
@@ -445,7 +415,7 @@ describe('a runtime nothing has used for thirty days (SIG-1134)', () => {
       const kept = entry('9.9.1', { under: outside, used: 90 });
       mkdirSync(targets(), { recursive: true });
       symlinkSync(outside, targets('bun-darwin-arm64'), 'junction');
-      origin();
+      nodeOrigin();
 
       await resolve('node', VERSION, TARGET);
 
