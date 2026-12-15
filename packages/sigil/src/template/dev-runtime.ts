@@ -22,8 +22,8 @@
  */
 
 import type { Element as SigilElement } from '../element/index.js';
+import { build } from './build.js';
 import type { ComponentRef } from './ir.js';
-import { build } from './runtime.js';
 
 // the namespace as well as the runtime: `"jsx": "react-jsxdev"` looks the `JSX`
 // types up in *this* module, not in `jsx-runtime`, so exporting only `jsxDEV`

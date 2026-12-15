@@ -21,7 +21,7 @@ export {
   digestOf,
   formatIntegrity,
   INTEGRITY_ALGORITHMS,
-  matches,
+  matchesIntegrity,
   parseIntegrity,
   readBody,
   redactUrl,

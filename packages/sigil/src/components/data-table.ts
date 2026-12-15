@@ -673,8 +673,7 @@ export function DataTable<T, K = T>(props: DataTableProps<T, K>): Element {
       // on does not move every column to its right -- `selectRow()`'s rule
       list.map((spec) => (head && spec.sortable ? `${spec.heading}  ` : spec.heading)),
       cells,
-      list.map((spec) => ({ maxWidth: spec.column.maxWidth })),
-      head
+      { columns: list.map((spec) => ({ maxWidth: spec.column.maxWidth })), head }
     );
     widest = widest.map((was, i) => Math.max(was, measured[i] as number));
   };

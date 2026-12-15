@@ -655,6 +655,16 @@ the entry it belongs to.
   reported that instead of "takes a function". It falls back to
   `Object.prototype.toString`.
 
+- **`build()` and `applyProps()` are not exported (SIG-1225).** `build()` was
+  exported from `jsx-runtime` so that `jsx-dev-runtime` could import it, which put
+  it in the published surface although the automatic runtime's contract is `jsx`,
+  `jsxs`, `jsxDEV` and `Fragment`. It is in `build.ts` now, a module of its own that
+  both entries import and neither exports. `applyProps()` in `ir.ts` was re-exported
+  from `./template` beside the style cascade's `applyProps()`, a different function
+  of the same name, and nothing imported it: `sigil build` writes `applyProp()` for
+  each prop (`#applyProps()` in the emitter is its own method, and prints that), so
+  it is private to `ir.ts`, where three of its own functions call it.
+
 ### Coded diagnostics for templates, elements and styles (SIG-904)
 
 SIG-534 started coded diagnostics in the signals and the renderer, and this is
@@ -759,3 +769,16 @@ grep for `new Error`.
   does carry the table, as a type, because `templateDiagnostic()` is public and takes
   a `DiagnosticCode`). Every one is well inside the SIG-635
   ceilings.
+
+- **The seven helpers `sigil build` writes are documented as a protocol (SIG-1223).**
+  `rootElement`, `applyProp`, `applyRef`, `applyText`, `appendValue`, `rawElement` and
+  `runComponent` are in a table under "What `sigil build` writes into an app" in the
+  README, with the sentence that they are covered by semver and not meant to be called by
+  hand: a change to the signature or meaning of one is a major release of both packages,
+  which is the rule `packages/cli/AGENTS.md` records under SIG-1114. The same section
+  lists the rest of what a build writes (`box` and `text`; `main`, `errorHandler` and
+  `CLIError`; `loadMountedCatalog` and `__`; the two `Symbol.for` keys), because a
+  protocol listed in one place only is one a new import can join unseen. The other
+  exports of `./template` (`splitRefs`, `componentChildren`, `emit`, `Expr` and the rest)
+  are the compiler's and are not part of what a build writes; they stay as they were, and
+  `applyProps` is SIG-1225's to unexport.

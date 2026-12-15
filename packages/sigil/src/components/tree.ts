@@ -155,9 +155,9 @@ function treeLines(
   room: number
 ): TreeLine[] {
   const ascii = opts.ascii ?? !unicodeSupported(opts.env, opts.platform);
-  const glyphs = treeGlyphs(opts.guide, ascii);
+  const glyphs = treeGlyphs(opts.guide, { ascii });
   const lines: TreeLine[] = [];
-  const marking = { enumerator: opts.enumerator ?? 'none', start: opts.start };
+  const marking = { ascii, enumerator: opts.enumerator ?? 'none', start: opts.start };
 
   const add = (guide: string, rest: string, marker: string, text: string): void => {
     const width = Math.max(1, room - stringWidth(guide) - stringWidth(marker));
@@ -168,7 +168,7 @@ function treeLines(
   };
 
   const walk = (entries: readonly OutlineEntry[], depth: number, base: string): void => {
-    const { column, drawn } = outlineMarkers(entries, depth, marking, ascii);
+    const { column, drawn } = outlineMarkers(entries, depth, marking);
     for (const [index, entry] of entries.entries()) {
       const last = index === entries.length - 1;
       const rest = base + (last ? glyphs.after : glyphs.through);
@@ -360,8 +360,8 @@ export function selectTree<T = string>(opts: SelectTreeOptions<T>): Promise<T> {
   const terminal = opts.terminal ?? defaultTerminal;
   const loop = opts.loop ?? true;
   const ascii = opts.ascii ?? !unicodeSupported(opts.env, opts.platform);
-  const glyphs = treeGlyphs(opts.guide, ascii);
-  const marking = { enumerator: opts.enumerator ?? 'none', start: opts.start };
+  const glyphs = treeGlyphs(opts.guide, { ascii });
+  const marking = { ascii, enumerator: opts.enumerator ?? 'none', start: opts.start };
 
   let top: TreeNode<T>[] = [];
   let active: TreeNode<T> | undefined;
@@ -448,8 +448,7 @@ export function selectTree<T = string>(opts: SelectTreeOptions<T>): Promise<T> {
     const { column, drawn } = outlineMarkers(
       choices.map((parts) => ({ items: [], text: parts.text })),
       depth,
-      marking,
-      ascii
+      marking
     );
     return choices.map((parts, index) =>
       nodeOf(

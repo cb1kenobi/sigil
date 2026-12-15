@@ -18,7 +18,7 @@ import {
   digestOf,
   DOWNLOAD_MAX,
   formatIntegrity,
-  matches,
+  matchesIntegrity,
   parseIntegrity,
   readBody,
   hasCredentials,
@@ -199,7 +199,11 @@ async function fetchAndInstall(
 
   const bytes = await download(resolved.tarball, { npmrc, registry });
 
-  if (given && given.algorithm !== resolved.integrity.algorithm && !matches(bytes, given)) {
+  if (
+    given &&
+    given.algorithm !== resolved.integrity.algorithm &&
+    !matchesIntegrity(bytes, given)
+  ) {
     throw different();
   }
 
@@ -609,7 +613,7 @@ async function fromTarball(
 ): Promise<InstalledExtension | undefined> {
   const { dir } = options;
 
-  if (given && !matches(bytes, given)) {
+  if (given && !matchesIntegrity(bytes, given)) {
     throw new CLIError(
       `Refusing the download: it does not match the ${given.algorithm} digest it was given.\n  expected ${formatIntegrity(given)}\n  got      ${given.algorithm}-${Buffer.from(digestOf(bytes, given.algorithm), 'hex').toString('base64')}\n  Nothing was extracted, and nothing was installed.`
     );

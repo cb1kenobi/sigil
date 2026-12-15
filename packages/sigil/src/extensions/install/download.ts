@@ -560,7 +560,7 @@ export function digestOf(bytes: Uint8Array, algorithm: IntegrityAlgorithm): stri
  * @param integrity - What it should be.
  * @returns Whether it is.
  */
-export function matches(bytes: Uint8Array, integrity: Integrity): boolean {
+export function matchesIntegrity(bytes: Uint8Array, integrity: Integrity): boolean {
   return digestOf(bytes, integrity.algorithm) === integrity.hex;
 }
 

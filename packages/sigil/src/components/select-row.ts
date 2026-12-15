@@ -175,8 +175,7 @@ export function selectRow<R extends object = TableRow>(opts: SelectRowOptions<R>
   const widths = tableWidths(
     headers.map((header, i) => (head && sortable[i] ? `${header}  ` : header)),
     cells,
-    columns,
-    head
+    { columns, head }
   );
   const values = data.map((row) =>
     columns.map((column, i) => tableValue(row as TableRow, column, i))
