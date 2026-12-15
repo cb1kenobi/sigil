@@ -433,10 +433,10 @@ function commandFromSync(options: SyncOptions): string {
   return commandLine([basename(file), ...rest]);
 }
 
-if (syncBinding && !Reflect.get(syncBinding, SYNC)) {
-  Reflect.set(syncBinding, SYNC, true);
-  const spawn = syncBinding.spawn;
-  syncBinding.spawn = function (this: unknown, options: SyncOptions): unknown {
+/** Wraps the binding's `spawn`, or leaves it alone if the binding refuses. */
+function wrapSync(binding: SyncBinding): void {
+  const spawn = binding.spawn;
+  const wrapped = function (this: unknown, options: SyncOptions): unknown {
     const start = now();
     let result: unknown;
     try {
@@ -456,6 +456,19 @@ if (syncBinding && !Reflect.get(syncBinding, SYNC)) {
       }
     }
   };
+  // a binding a Node release made frozen, read-only or a proxy throws here, in a
+  // strict module, at import: that would fail every test file the setup file is
+  // given, where it should only leave synchronous children unnamed
+  try {
+    binding.spawn = wrapped;
+    Reflect.set(binding, SYNC, true);
+  } catch {
+    // refused: left as it was, the way a missing binding is
+  }
+}
+
+if (syncBinding && !Reflect.get(syncBinding, SYNC)) {
+  wrapSync(syncBinding);
 }
 
 // the first hook a setup file registers is the outermost, so this store is the
