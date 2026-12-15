@@ -6,9 +6,9 @@ import {
   type ElementProps,
   raw,
   resolveStyles,
-  selectableAt,
   text,
 } from '../../src/element/index.js';
+import { selectableAt } from '../../src/element/selection.js';
 import type { Measurement } from '../../src/layout/index.js';
 import { describe, expect, it } from 'vitest';
 

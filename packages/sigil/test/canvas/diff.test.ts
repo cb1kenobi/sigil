@@ -4,13 +4,13 @@ import {
   createCanvas,
   createSelection,
   diffCells,
-  paintSelection,
   Painter,
   palette,
   rgb,
   type Selection,
   StyleTable,
 } from '../../src/canvas/index.js';
+import { paintSelection } from '../../src/canvas/selection.js';
 import { stringWidth } from '../../src/width/index.js';
 import { ESC, FakeTerminal, replay, style, written } from './fake-terminal.js';
 import { describe, expect, it, vi } from 'vitest';

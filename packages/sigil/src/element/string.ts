@@ -25,13 +25,12 @@ import {
   CONTINUATION,
   DEFAULT_COLOR,
   DEFAULT_STYLE,
-  LINK_OFF,
   Painter,
-  RESET,
   type Style as CellStyle,
   StyleTable,
   transition,
 } from '../canvas/index.js';
+import { LINK_OFF, RESET } from '../canvas/style.js';
 import { measureSubtree } from '../layout/index.js';
 import { Cascade, type ColorScheme, Restyler } from '../style/index.js';
 import type { Element } from './index.js';

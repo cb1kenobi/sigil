@@ -18,9 +18,9 @@ import {
   scrollBy,
   scrollIntoView,
   scrollRange,
-  selectableAt,
   text,
 } from '../../src/element/index.js';
+import { selectableAt } from '../../src/element/selection.js';
 import type { KeyEvent, MouseEvent } from '../../src/input/index.js';
 import type { MouseButton, MouseEventKind, WheelDirection } from '../../src/input/mouse.js';
 import { onCleanup } from '../../src/renderer/index.js';

@@ -12,13 +12,8 @@ import {
   tokenLayer,
   tokensOf,
 } from '../../src/components/prompt.js';
-import {
-  arrange,
-  box,
-  renderToString,
-  resolveStyles,
-  selectableAt,
-} from '../../src/element/index.js';
+import { arrange, box, renderToString, resolveStyles } from '../../src/element/index.js';
+import { selectableAt } from '../../src/element/selection.js';
 import { themedCascade } from '../../src/theme/index.js';
 import { graphemes } from '../../src/width/index.js';
 import { type ScreenHarness, screenSetup, tick } from './helpers.js';

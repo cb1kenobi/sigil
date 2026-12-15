@@ -24,7 +24,8 @@
  */
 
 import type { CanvasBackend } from '../canvas/index.js';
-import { arrange, arrangedExtent, type Element, type Placed } from '../element/index.js';
+import { arrange, type Element, type Placed } from '../element/index.js';
+import { arrangedExtent } from '../element/paint.js';
 import { measureSubtree } from '../layout/index.js';
 import type { Terminal } from '../terminal/index.js';
 

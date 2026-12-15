@@ -3,14 +3,8 @@ import type { Key } from '../../src/components/keys.js';
 import { Pane, type PaneProps, paneControl } from '../../src/components/pane.js';
 import { Panel } from '../../src/components/panel.js';
 import { ScrollBox } from '../../src/components/scroll-box.js';
-import {
-  box,
-  type Element,
-  hitTest,
-  renderToLines,
-  resolveStyles,
-  text,
-} from '../../src/element/index.js';
+import { hitTest } from '../../src/element/hit.js';
+import { box, type Element, renderToLines, resolveStyles, text } from '../../src/element/index.js';
 import { createInput, type KeyEvent, type MouseEvent } from '../../src/input/index.js';
 import type { MouseButton, MouseEventKind } from '../../src/input/mouse.js';
 import { flush, State } from '../../src/signals/index.js';

@@ -2822,3 +2822,87 @@ parsers, which are the one place an error is **wrapped** by a second parser.
   the first line of each refusal, the code and its sentence.
 - **`gradient.ts` and `output.ts` stay plain `TypeError`s.** They are functions
   checking their own arguments, which is SIG-534's line.
+
+### The layers are API, and the frame loop's steps are not exported (SIG-1224)
+
+`canvas`, `style` and `element` are published subpaths, and `demos/element/01-tree.js`
+drives all three by hand with no renderer, so SIG-1115 decided they are public API under
+the package's semver. What that left open was **which names**: a barrel re-exports whatever
+a module exports, so each of the three carried the names the renderer and the input router
+call between layers, exported because nothing said not to. 88 names were undocumented
+across the three, and a name that is public at 1.0 has to be kept. The README's "The
+layers" says what each layer is and how they stack; this is how a name was sorted.
+
+- **A name is documented when something outside the package calls it, or when it is a
+  piece of a model the README explains; it is unexported when it exists so that two
+  layers can cooperate inside one frame.** The first is tested against the demos, the
+  toolchain and `@ttylabs/screenshot`, which import `PROPERTY_NAMES`, `kebab`,
+  `readDeclarations`, `getQuiet`, `forcedScheme`, `paletteRgb`, `CONTINUATION` and
+  `DEFAULT_STYLE` among them. The second is a judgment, and the cheap side of it is that
+  adding a name back is a minor release and removing one is not -- so a doubtful name went.
+- **What went.** From `style`: `Animator` and `AnimationFrame` (the clocked half of
+  transitions; nothing outside the renderer ran one, and the pure half -- `ease()`,
+  `parseEasing()`, `interpolate()` -- stays), `DIRTY_ORDER`, `UNIVERSAL_KEY` and `keysFor()`
+  (the cascade's rule index), `SCHEME_MIDPOINT`, `degradeInto()` (`degradeStyle()` is the
+  copying form and the one that stays), `oklab()` and `rgbFromOklab()` (`mixColors()` and
+  `degradeColor()` are what they were for), and the declaration plumbing
+  `readSettings()`, `resolveKeyword()`, `wideKeyword()`, `longhandsFor()` and
+  `shorthandLonghands()` with the `Setting` and `WideKeyword` types, which
+  `readDeclarations()` and `expandShorthand()` cover from outside. From `canvas`:
+  `composite()` and `compositeAll()` (`canvas.layers` is how a layer is added, and
+  `present()` composites it), `RESET` and `LINK_OFF` (escape strings the diff writes), and
+  `selectionRuns()`, `selectionText()`, `inSelection()` and `paintSelection()` (the frame's
+  reading and painting of a selection; `createSelection()`, `Renderer.setSelection()` and
+  `Renderer.selectionText()` are the API). From `element`: `hitTest()`, `ancestry()`,
+  `paintOrder()` and `contains()` (the input router's), `clipsContent()` and `overlaps()`,
+  `selectableAt()`, `arrangedExtent()`, `settleResized()` and `settleStyles()`
+  (`resolveStyles()` is the settle a caller who is not a frame loop wants). None is
+  imported by a copied component, which was checked against the generated registry
+  before anything moved: a name `sigil add` copies can never be unexported.
+- **They are still exported from the module that defines them.** Every in-repo import
+  of one -- the renderer's, and 23 test files -- was repointed from the barrel to that
+  file, so nothing but the three entries changed. `test/layers.test.ts` lists the names
+  and fails if one comes back, and pins twelve names the demos and
+  `@ttylabs/screenshot` drive the layers with (the cell constants, `createTree()`,
+  `resolveStyles()`, `Cascade`, `Restyler` and the rest of that hand-driven path). It does
+  not pin every name something outside imports: the check against the demos, the toolchain
+  and the registry was made by reading them when this was decided, and SIG-1220's test is
+  the standing one.
+- **A layer imports nothing above it, and that is a test now.** The same file reads every
+  relative import under `canvas`, `style`, `layout` and `element`, in a file at any depth and
+  up any number of levels, resolves it against the importing file and takes the first folder
+  under `src/` it lands in. It is an **allowlist**: a layer may import itself, a layer below it
+  and `FOUNDATION` (`ansi`, `output`, `png`, `signals`, `terminal`, `util`, `width`, `wrap`), and anything
+  else fails, so a module nobody listed as above cannot be reached quietly. The first version
+  listed what was above instead, read one folder deep and matched one `../`, so a nested file,
+  a `../../` or an `element` import of `form` all passed; review found it. What a layer **loads** is held to the same list too: every value import is followed
+  from the layer's files, file by file and through the foundation, and a file reached outside
+  the list fails with the chain that reached it. Held to it file by file rather than by folder,
+  because `util` is a folder of unrelated helpers and one of them reaching `types.ts` and the
+  parser does not put the parser under a layer that never loads that helper; a type import is
+  not followed, since it loads nothing. The second review found the first version of this
+  check, which only asked a foundation module not to import a layer directly, so
+  `canvas -> signals -> renderer` passed. `output` joined `FOUNDATION`, measured: `terminal`
+  loads it. Comments are taken out before imports are read, so a docblock example is not one. A type-only clause ends at a `;` or an `=`, so `export type Size = { ... }` is an alias and the value import after it is still read as one; the third review found it reading on to the next `from`. The one exception is `TYPE_ONLY`: `element/index.ts` imports the
+  handler _types_ from `input`, which builds on element, so the edge is tolerated as `import
+  type` and a value import there fails. The reader is tested on a fixture tree, and sabotaged
+  on the real one with a `style/zz/x.ts` importing `../../form`, and with `width/index.ts`
+  importing `../form`, which the load check names for every layer that loads `width`.
+- **`StyleError` is documented, and `code` is not in its type.** It is what
+  `parseStylesheet()`, `declare()`, every value parser and the selector and media-query
+  readers throw, and an app that takes a stylesheet from a user plausibly catches it. The
+  README documents `instanceof`, `sentence` and the codes in `docs/errors.md`. `code` is on
+  the error at run time and absent from the class, because `diagnostic()` accepts a class
+  only if its `code` is `undefined` -- that constraint is what keeps a `CLIError` from
+  being given one -- so reading it is `(error as { code?: string }).code`. Declaring it
+  would mean changing that constraint, which is the coded-diagnostics design (SIG-534) and
+  not a documentation ticket; it is listed as a follow-up on the PR.
+- **Types were left as they were.** `SelectionRun` and `Selectable` are still exported
+  with no function left to return them, and `ReducedMotion`, `Update` and the rest are
+  exported with the functions that use them. SIG-1220's check is on values, and a type
+  follows the function that takes or returns it, so sorting them is the follow-up that
+  adds a type check.
+- **`arrange()` keeps two parameters that are the frame loop's.** `resized` and `shifted`
+  are collectors the renderer passes, and they are in a public signature. They are not
+  documented beyond one sentence saying a caller drawing once leaves them out; changing
+  the signature is SIG-1225's kind of ticket, and is a follow-up.

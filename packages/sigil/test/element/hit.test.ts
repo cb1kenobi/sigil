@@ -1,12 +1,5 @@
-import {
-  ancestry,
-  arrange,
-  box,
-  type Element,
-  hitTest,
-  resolveStyles,
-  text,
-} from '../../src/element/index.js';
+import { ancestry, hitTest } from '../../src/element/hit.js';
+import { arrange, box, type Element, resolveStyles, text } from '../../src/element/index.js';
 import { describe, expect, it } from 'vitest';
 
 /**

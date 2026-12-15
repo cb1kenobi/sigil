@@ -1,7 +1,8 @@
 import { strip } from '../../src/ansi/index.js';
 import { openModal } from '../../src/components/modal.js';
 import { showToast, type ToastCloseReason, type ToastOptions } from '../../src/components/toast.js';
-import { box, type Element, hitTest, renderToLines, text } from '../../src/element/index.js';
+import { hitTest } from '../../src/element/hit.js';
+import { box, type Element, renderToLines, text } from '../../src/element/index.js';
 import { createInput } from '../../src/input/index.js';
 import { createEffect, createRoot, render } from '../../src/renderer/index.js';
 import { flush, State } from '../../src/signals/index.js';

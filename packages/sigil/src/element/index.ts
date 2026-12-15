@@ -2087,24 +2087,7 @@ export function createTree(root: Element, onMark?: () => void): Tree {
   return new TreeImpl(root, onMark);
 }
 
-export { ancestry, contains, hitTest, paintOrder } from './hit.js';
-export {
-  clipsContent,
-  overlaps,
-  scrollBy,
-  scrollIntoView,
-  type ScrollIntoViewOptions,
-  scrollRange,
-} from './scroll.js';
-export {
-  arrange,
-  arrangedExtent,
-  cellStyle,
-  paint,
-  type Placed,
-  resolveStyles,
-  settleResized,
-  settleStyles,
-} from './paint.js';
-export { type Selectable, selectableAt } from './selection.js';
+export { scrollBy, scrollIntoView, type ScrollIntoViewOptions, scrollRange } from './scroll.js';
+export { arrange, cellStyle, paint, type Placed, resolveStyles } from './paint.js';
+export type { Selectable } from './selection.js';
 export { renderToLines, renderToString, type RenderStringOptions } from './string.js';

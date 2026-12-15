@@ -61,7 +61,7 @@ export {
   Painter,
 } from './buffer.js';
 export { diffCells, type DiffOptions, type DiffResult } from './diff.js';
-export { composite, compositeAll, type Layer } from './layer.js';
+export type { Layer } from './layer.js';
 export {
   blueNoiseMask,
   dissolveMask,
@@ -80,15 +80,11 @@ export {
 export {
   type Cell,
   createSelection,
-  inSelection,
-  paintSelection,
   type Selectable,
   type Selection,
   type SelectionMode,
   type SelectionRun,
   selectedStyle,
-  selectionRuns,
-  selectionText,
 } from './selection.js';
 export { type ImageRect, resampleImage } from './image.js';
 export { Dots, Pixels, type PixelsBlitOptions } from './subcell.js';
@@ -97,9 +93,7 @@ export {
   type Color,
   DEFAULT_COLOR,
   DEFAULT_STYLE,
-  LINK_OFF,
   palette,
-  RESET,
   rgb,
   rgbChannels,
   type Style,

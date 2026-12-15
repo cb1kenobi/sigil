@@ -867,3 +867,26 @@ styles" in `src/template/AGENTS.md`. What is particular to the tree:
   insert before is not a child` is a broken invariant between `#parent` and
   `#children`, which is a bug in this file and says so in a comment. Coding it would
   give a guide to something nobody can do.
+
+### What the element layer leaves unexported (SIG-1224)
+
+The element tree is the layer a program drives with `createTree()`, `resolveStyles()`,
+`arrange()` and `paint()` and nothing else (README, "The layers under the renderer"). The rule, the list and the
+reasons are under "The layers are API, and the frame loop's steps are not exported" in
+`src/style/AGENTS.md`; what is particular to this file:
+
+- **The hit test is the input router's.** `hitTest()`, `ancestry()`, `paintOrder()` and
+  `contains()` are one module, `hit.ts`, whose own header says it exists to stay clear of
+  the drawing stack so the router can import it. A program that wants to know what is under
+  a point has the router, which dispatches to it. They are exported from `hit.ts` and
+  nothing else moved.
+- **`settleStyles()` and `settleResized()` are the frame's.** `resolveStyles()` is the
+  same settle handing back the restyler, which is what a caller that resolves and draws
+  wants. `settleStyles()` hands back the `Update` a loop needs to decide what to lay out
+  again, and a caller that is not writing a frame loop has no use for it.
+- **`clipsContent()` and `overlaps()` are `scroll.ts`'s, for the input router.** The
+  header of that file records that they live there so the router can read them without the
+  drawing stack behind it, which is also the reason they are not an API.
+- **The element layer has no frame loop, and the README says so.** What redraws is the
+  renderer's decision about _when_, and the example under "The layers under the renderer" is a complete
+  program that draws, reports what `tree.take()` returned to the restyler, and draws again.

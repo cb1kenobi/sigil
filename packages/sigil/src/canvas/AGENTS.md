@@ -1144,3 +1144,26 @@ name.
   settled table from ever being walked. `should sweep a still photograph once at
   every size` pins the live counts at all three sizes exactly, so the table
   cannot drift from the code without a failure.
+
+### What the canvas leaves unexported (SIG-1224)
+
+The canvas is the bottom of the three published layers a program can drive by hand
+(README, "The layers under the renderer"), and what it exports is what such a program calls. The rule, the
+list and the reasons are recorded under "The layers are API, and the frame loop's steps are
+not exported" in `src/style/AGENTS.md`; what is particular to this file:
+
+- **`composite()` and `compositeAll()` are the canvas's own step.** `canvas.layers` is the
+  public way to put a layer over a frame, and `present()` composites it, so nothing a caller
+  does reaches either function with anything it could not have given the canvas. The
+  `Layer` type stays, since `canvas.layers` is typed by it.
+- **A selection is a value, and what reads one is the frame's.** `createSelection()` is
+  the way to make `{ anchor, focus, mode }` for `Renderer.setSelection()`, and the three
+  functions that turn one into runs, text and a highlight take a `CellBuffer` and a
+  `selectable` predicate that only the renderer holds. `selectedStyle()` stays, since the text
+  area `sigil add` copies imports it.
+- **`RESET` and `LINK_OFF` are escape strings.** They are what the diff writes to put a
+  terminal back, and a program that wants them has `ansi`.
+- **`BLANK`, `CONTINUATION` and `DEFAULT_STYLE` are documented** because
+  `@ttylabs/screenshot` reads a canvas through them and a cell is not interpretable
+  without them: the second half of a wide cluster is `CONTINUATION`, and `DEFAULT_STYLE`
+  is `StyleTable`'s index `0`.

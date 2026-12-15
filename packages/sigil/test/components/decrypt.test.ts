@@ -25,10 +25,10 @@ import {
   raw,
   renderToString,
   resolveStyles,
-  selectableAt,
   text as textNode,
   toDisplayText,
 } from '../../src/element/index.js';
+import { selectableAt } from '../../src/element/selection.js';
 import { createRoot } from '../../src/renderer/index.js';
 import { createEffects } from '../../src/signals/index.js';
 import { themedCascade } from '../../src/theme/index.js';
