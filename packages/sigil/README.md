@@ -8971,7 +8971,7 @@ there for a component you write yourself too:
 
 #### Called on their own
 
-These four are the call, rather than a helper another built-in imports:
+These five are called on their own, rather than being a helper another built-in imports:
 
 - `qrcode(value)`, from `@ttylabs/sigil/components/qrcode`, draws a QR code as
   text: the tree is painted onto a grid of its own and read back as lines.
@@ -8983,13 +8983,14 @@ These four are the call, rather than a helper another built-in imports:
 - `decrypt(text)`, from `@ttylabs/sigil/components/decrypt`, plays the effect and
   resolves when it is over.
 - `createDecrypt(options)`, from `@ttylabs/sigil/components/decrypt`, is the
-  handle `decrypt()` is built on, returned not yet started. `start(text?)` plays
-  it, assigning `text` restarts it over the new text, `stop()` snaps to the
-  finished text and leaves it, `cancel()` erases what was drawn,
-  `write(line)` writes a line that stays above the effect, `decrypting` says
-  whether anything is still hidden, and `done` resolves when it is over, however
-  it ended. With no terminal, or under a reduced-motion opt-out, the text is
-  written once and `done` resolves.
+  same effect as a handle, returned not yet started, for a caller that wants to
+  stop or retarget it rather than only wait. `decrypt(text)` is this, started
+  and awaited. `start(text?)` plays it, assigning `text` restarts it over the
+  new text, `stop()` snaps to the finished text and leaves it, `cancel()` erases
+  what was drawn, `write(line)` writes a line that stays above the effect,
+  `decrypting` says whether anything is still hidden, and `done` resolves when
+  it is over, however it ended. With no terminal, or under a reduced-motion
+  opt-out, the text is written once and `done` resolves.
 
 ### `sigil/canvas`
 
