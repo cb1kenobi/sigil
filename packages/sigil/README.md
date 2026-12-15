@@ -4136,9 +4136,9 @@ the fields) and `selected`, and on `confirm()` it is what Enter alone means. A
 `value` a prompt cannot show -- no choice holds it, a fraction on an integer
 field, text that does not fit a mask -- is dropped rather than refused, because it
 is usually an earlier answer to a question that has since changed.
-`commandPalette()` takes none: it is not asked for a value.
 
-`commandPalette` comes from `@ttylabs/sigil/components/palette`.
+`commandPalette()`, from `@ttylabs/sigil/components/palette`, takes none: it is
+not asked for a value.
 
 Editing keys are the usual ones, and the same in every single-line field -- `text()`,
 `number()`, `path()`, `list()`, `autocomplete()`, the palette's query and
@@ -4676,9 +4676,7 @@ cancelled prompt, and the answer is held to the prompt's own rules (`validate`,
 the choices on offer, `min` and `max`). A `password()` is never asked remotely. It
 is how [`@ttylabs/mcp`](https://github.com/cb1kenobi/sigil/tree/main/packages/mcp) turns a prompt into an MCP elicitation.
 
-`askRemotely` comes from `@ttylabs/sigil/components/prompt`.
-
-`password` comes from `@ttylabs/sigil/components/prompt`.
+`askRemotely` and `password` both come from `@ttylabs/sigil/components/prompt`.
 
 #### Prompts as one flow
 
@@ -8960,6 +8958,10 @@ there for a component you write yourself too:
   where nothing is, as it is in an app. `on` is the stream the hook would be on --
   `terminal.stdin` -- and may be `undefined`. The toast, the clock and the decrypt
   arm their timers through it, and so does the input router.
+- `decryptReveal(state, options)`, from `@ttylabs/sigil/components/decrypt`, is
+  the helper `decrypt()` calls. Run it inside a component body. It drives the
+  effect for a `DecryptState`: one timer, rescheduled per tick, and none once
+  nothing is hidden. The timer is unref'd unless `hold` says otherwise.
 
 #### Called on their own
 
@@ -8973,8 +8975,7 @@ These four are the call, rather than a helper another built-in imports:
   a string as large text. The tree is painted onto a grid of its own and read back
   as lines, as wide as it came out rather than as wide as the terminal.
 - `decrypt(text)`, from `@ttylabs/sigil/components/decrypt`, plays the effect and
-  resolves when it is over. `decryptReveal(state, options)` writes one frame of
-  it into the state it is handed and schedules nothing itself.
+  resolves when it is over.
 
 ### `sigil/canvas`
 
@@ -10117,7 +10118,8 @@ A fractional length is refused rather than rounded. Rounding silently is how a
 layout ends up a column out with nobody able to say which declaration did it.
 `NONE` is no limit, which is what `max-width` and `max-height` start as, and it
 is a different answer from `auto`: a width of `auto` sizes to the content, and a
-maximum of `none` is unbounded.
+maximum of `none` is unbounded. `cells(value)` builds a length of that many whole
+cells, and `percent(value)` builds one that is a share of the parent.
 
 #### Colours
 
@@ -10952,7 +10954,10 @@ expand('~/x'); // '/Users/you/x'
 ```
 
 `XDG_*_HOME` and `XDG_*_DIRS` are honored everywhere. Linux and Windows get
-their own tables; other platforms follow the Linux ones.
+their own tables; other platforms follow the Linux ones. `runtime()` is the
+user's runtime directory, `XDG_RUNTIME_DIR`. It has no platform fallback, so it
+is `undefined` where the variable is unset, and segments passed to it are joined
+on when the directory is set.
 
 `baseDir(value)` is the rule each of those applies to one variable: expand the
 `~`, then require an absolute path, else nothing. The spec says a relative base

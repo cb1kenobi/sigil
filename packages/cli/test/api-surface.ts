@@ -472,11 +472,105 @@ const IDENTIFIER = /[A-Za-z_$][\w$]*/g;
 /** A fenced block, or one prose block: a paragraph, a list item, a heading, a table row. */
 type Block = { kind: 'fence'; lines: string[] } | { kind: 'prose'; text: string };
 
+/**
+ * Whether one subpath is the other, or extends it.
+ *
+ * `./components` and `./components/spinner` are one entry and a child of it.
+ * `./layout` and `./style` are not. The root entry is a prefix of every subpath.
+ *
+ * @param a - A subpath.
+ * @param b - A subpath.
+ * @returns Whether either contains the other.
+ */
+function relatedSubpath(a: string, b: string): boolean {
+  if (a === b) {
+    return true;
+  }
+  const left = a === '.' ? '' : a.slice(2);
+  const right = b === '.' ? '' : b.slice(2);
+  if (left === '' || right === '') {
+    return true;
+  }
+  return left.startsWith(`${right}/`) || right.startsWith(`${left}/`);
+}
+
+/**
+ * An import makes a section about its subpath only when no heading in the chain
+ * names a different one. A spinner section under `./components` still imports
+ * `./components/spinner`. A layout section that imports `declare` from `./style`
+ * does not become about `./style`.
+ *
+ * @param subpath - The imported subpath.
+ * @param headings - Subpaths the headings above and here name.
+ * @returns Whether the import documents the section.
+ */
+function importCounts(subpath: string, headings: readonly string[]): boolean {
+  return headings.every((heading) => relatedSubpath(heading, subpath));
+}
+
+/**
+ * A fence with the text of its strings and comments blanked.
+ *
+ * A word in either is not a name the fence documents. What a heading names is
+ * asked of the fence as written; this is only for a subpath the fence imports.
+ *
+ * @param source - The fence.
+ * @returns The same text, with quoted and commented stretches turned into spaces.
+ */
+function withoutQuoted(source: string): string {
+  let out = '';
+  let i = 0;
+  while (i < source.length) {
+    if (source.startsWith('//', i)) {
+      const end = source.indexOf('\n', i);
+      const stop = end === -1 ? source.length : end;
+      out += ' '.repeat(stop - i);
+      i = stop;
+      continue;
+    }
+    if (source.startsWith('/*', i)) {
+      const end = source.indexOf('*/', i + 2);
+      const stop = end === -1 ? source.length : end + 2;
+      out += ' '.repeat(stop - i);
+      i = stop;
+      continue;
+    }
+    const quote = source[i];
+    if (quote === "'" || quote === '"') {
+      const start = i;
+      i += 1;
+      while (i < source.length && source[i] !== quote && source[i] !== '\n') {
+        i += source[i] === '\\' ? 2 : 1;
+      }
+      if (i < source.length && source[i] === quote) {
+        i += 1;
+      }
+      out += ' '.repeat(i - start);
+      continue;
+    }
+    if (quote === '`') {
+      const start = i;
+      i += 1;
+      while (i < source.length && source[i] !== '`') {
+        i += source[i] === '\\' ? 2 : 1;
+      }
+      if (i < source.length && source[i] === '`') {
+        i += 1;
+      }
+      out += ' '.repeat(i - start);
+      continue;
+    }
+    out += source[i];
+    i += 1;
+  }
+  return out;
+}
+
 /** A heading and the blocks that belong to it, down to the next heading of the same rank or higher. */
 interface Section {
   level: number;
-  /** The subpath the heading names, when it names one. */
-  named: string | undefined;
+  /** Subpaths the heading names. Empty when it names none. The root holds the page's, if it has one. */
+  named: readonly string[];
   /** Subpaths a value import in this section's own fences names. */
   imports: Set<string>;
   blocks: Block[];
@@ -593,13 +687,17 @@ function mentionedSubpaths(text: string): string[] {
  * allowlists the whole subpath through the section, and a default binding is
  * not the export `default`.
  *
+ * A statement is one that starts a line. Its clause stops at `;` or at a
+ * newline that begins another `import`, so two statements with no semicolon
+ * stay two, and the word `import` in a comment is not one.
+ *
  * @param source - The fence.
  * @returns Each subpath with the names it imports.
  */
 function importsIn(source: string): { subpath: string; names: string[] }[] {
   const found: { subpath: string; names: string[] }[] = [];
   const statement =
-    /import\s+(type\b\s+)?([^;]*?)\s+from\s+['"](@ttylabs\/sigil(?:\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*)?)['"]|import\s+['"](@ttylabs\/sigil(?:\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*)?)['"]/g;
+    /(?:^|\n)[ \t]*import\s+(type\b\s+)?((?:[^;\n]|\n(?![ \t]*import\b))*?)\s+from\s+['"](@ttylabs\/sigil(?:\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*)?)['"]|(?:^|\n)[ \t]*import\s+['"](@ttylabs\/sigil(?:\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*)?)['"]/g;
   for (const match of source.matchAll(statement)) {
     if (match[1]) {
       continue;
@@ -670,9 +768,10 @@ function pageSubpath(markdown: string): string | undefined {
 
 /** The heading tree of a page. The root is the introduction, and a guide's subpath lives there. */
 function sections(markdown: string): Section {
+  const page = pageSubpath(markdown);
   const root: Section = {
     level: 0,
-    named: pageSubpath(markdown),
+    named: page === undefined ? [] : [page],
     imports: new Set(),
     blocks: [],
     children: [],
@@ -686,7 +785,7 @@ function sections(markdown: string): Section {
     }
     const section: Section = {
       level,
-      named: mentionedSubpaths(block.text)[0],
+      named: [...new Set(mentionedSubpaths(block.text))],
       imports: new Set(),
       blocks: [block],
       children: [],
@@ -731,12 +830,16 @@ function add(into: Map<string, Set<string>>, subpath: string, name: string): voi
 /**
  * Attributes every code identifier to the subpaths its section is about.
  *
- * A section is about the subpath its heading names, any an ancestor heading
- * names, and any subpath a value import in the section or an ancestor names.
- * A prose block is also about a subpath whose span that block itself holds, so
+ * A section is about every subpath its heading names and any an ancestor
+ * heading names. A value import counts too, unless a heading in that chain
+ * names a different subpath: `./components` over `./components/spinner` counts,
+ * and `./layout` over `./style` does not. An import's own names are that
+ * import's subpath either way. A word in a string or a comment counts for a
+ * subpath a heading names, and not for a subpath the fence only imports. A
+ * prose block is also about a subpath whose span that block itself holds, so
  * one sentence can name the entry it is documenting without the whole section
- * becoming about it. An import's own names are that import's subpath, and the
- * rest of its fence is the section's plus every subpath that fence imports.
+ * becoming about it. An import in a level-1 heading's own blocks is the
+ * introduction and is not inherited by later sections.
  *
  * @param section - A heading.
  * @param ancestorNamed - Subpaths the headings above this one name.
@@ -749,40 +852,57 @@ function attribute(
   ancestorImports: ReadonlySet<string>,
   into: Map<string, Set<string>>
 ): void {
-  const named = section.named === undefined ? ancestorNamed : [...ancestorNamed, section.named];
-  const imports = new Set(ancestorImports);
+  const headings = [...ancestorNamed, ...section.named];
+  const imported = new Set(ancestorImports);
   for (const subpath of section.imports) {
-    imports.add(subpath);
+    imported.add(subpath);
   }
-  const targets = new Set<string>([...named, ...imports]);
+  const fromHeading = new Set(headings);
+  const fromImport = new Set<string>();
+  for (const subpath of imported) {
+    if (importCounts(subpath, headings)) {
+      fromImport.add(subpath);
+    }
+  }
   for (const block of section.blocks) {
     if (block.kind === 'fence') {
-      const fenceSubs = new Set<string>();
-      for (const { subpath, names } of importsIn(block.lines.join('\n'))) {
-        fenceSubs.add(subpath);
+      const source = block.lines.join('\n');
+      for (const { subpath, names } of importsIn(source)) {
         for (const name of names) {
           add(into, subpath, name);
         }
+        if (importCounts(subpath, headings)) {
+          fromImport.add(subpath);
+        }
       }
-      const fenceTargets = new Set<string>([...targets, ...fenceSubs]);
-      for (const line of block.lines) {
-        for (const name of identifiers(line)) {
-          for (const subpath of fenceTargets) {
+      const code = new Set(identifiers(withoutQuoted(source)));
+      for (const name of identifiers(source)) {
+        for (const subpath of fromHeading) {
+          add(into, subpath, name);
+        }
+        if (code.has(name)) {
+          for (const subpath of fromImport) {
             add(into, subpath, name);
           }
         }
       }
       continue;
     }
-    const blockTargets = new Set<string>([...targets, ...mentionedSubpaths(block.text)]);
+    const blockTargets = new Set<string>([
+      ...fromHeading,
+      ...fromImport,
+      ...mentionedSubpaths(block.text),
+    ]);
     for (const name of spanBodies(block.text).flatMap(identifiers)) {
       for (const subpath of blockTargets) {
         add(into, subpath, name);
       }
     }
   }
+  // the page title's import is about the introduction, not every section after it
+  const carried = section.level === 1 ? ancestorImports : imported;
   for (const child of section.children) {
-    attribute(child, named, imports, into);
+    attribute(child, headings, carried, into);
   }
 }
 

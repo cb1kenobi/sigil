@@ -51,15 +51,19 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
  *   is a follow-up.
  * - **"Documented" is a name in a code span or a code block of the section about
  *   that subpath** -- see `documentedIn()`. A section runs from a heading to the
- *   next of the same rank or higher, and it is about the subpath its heading
- *   names, any an ancestor heading names, and any subpath a value import in the
- *   section or an ancestor names. A prose block is also about a subpath a span
- *   in that block names, so one sentence can point at the entry it documents. A
- *   guide whose opening paragraph names exactly one subpath is that subpath, and
- *   a mention later in the introduction is not. A name exported from two
- *   subpaths has to be shown for both, or be imported by a copied component,
- *   which is still matched by name across subpaths because the barrels
- *   re-export one binding. `default` is never a documented name.
+ *   next of the same rank or higher, and it is about every subpath its heading
+ *   names and any an ancestor heading names. A value import counts too, unless a
+ *   heading in that chain names a different subpath (`./layout` does not document
+ *   `./style`). An import's own names are still that import's. A word in a string
+ *   or a comment counts for a heading's subpath and not for one the fence only
+ *   imports. An import in the page title is not inherited by later sections. A
+ *   prose block is also about a subpath a span in that block names, so one
+ *   sentence can point at the entry it documents. A guide whose opening paragraph
+ *   names exactly one subpath is that subpath, and a mention later in the
+ *   introduction is not. A name exported from two subpaths has to be shown for
+ *   both, or be imported by a copied component, which is still matched by name
+ *   across subpaths because the barrels re-export one binding. `default` is
+ *   never a documented name.
  * - **The allowlist of names a copied component imports is computed** from
  *   `registry/`, which `generate-registry.mjs` writes from `src/components/`. A
  *   hand-kept copy of it is a second list that drifts, and these names cannot be
@@ -673,6 +677,123 @@ describe('documentedIn()', () => {
     );
     expect(documented.get('./style')?.has('parseSelector')).toBeFalsy();
     expect(documented.get('./signals')?.has('parseSelector')).toBeFalsy();
+  });
+
+  it('should not count a name under a heading about a different subpath just because that section imports another', () => {
+    const documented = documentedIn(
+      [
+        '### `sigil/layout`',
+        '',
+        '```js',
+        "import { declare } from '@ttylabs/sigil/style';",
+        '```',
+        '',
+        '`percent` of `available`.',
+      ].join('\n')
+    );
+    expect(documented.get('./style')?.has('declare')).toBe(true);
+    expect(documented.get('./style')?.has('percent')).toBeFalsy();
+    expect(documented.get('./layout')?.has('percent')).toBe(true);
+  });
+
+  it('should not count a string in a fence for a subpath that fence only imports', () => {
+    const documented = documentedIn(
+      [
+        '## Config files',
+        '',
+        '```js',
+        "import { configHome } from '@ttylabs/sigil/paths';",
+        "const layer = { name: 'runtime', store: object() };",
+        '// runtime is not a call here',
+        '```',
+      ].join('\n')
+    );
+    expect(documented.get('./paths')?.has('configHome')).toBe(true);
+    expect(documented.get('./paths')?.has('runtime')).toBeFalsy();
+    expect(documented.get('./paths')?.has('object')).toBe(true);
+  });
+
+  it('should still count a string for a subpath the heading names', () => {
+    const documented = documentedIn(
+      ['### `sigil/paths`', '', '```js', "const dir = 'runtime';", '```'].join('\n')
+    );
+    expect(documented.get('./paths')?.has('runtime')).toBe(true);
+  });
+
+  it('should still count a child section for the subpath it imports under a parent of that subpath', () => {
+    const documented = documentedIn(
+      [
+        '### `sigil/components`',
+        '',
+        '#### Spinner',
+        '',
+        '```js',
+        "import { Spinner } from '@ttylabs/sigil/components/spinner';",
+        '```',
+        '',
+        '`DOTS` is a frame set.',
+      ].join('\n')
+    );
+    expect(documented.get('./components/spinner')?.has('Spinner')).toBe(true);
+    expect(documented.get('./components/spinner')?.has('DOTS')).toBe(true);
+    expect(documented.get('./components')?.has('DOTS')).toBe(true);
+  });
+
+  it('should read an import that starts a line, and every subpath a heading names', () => {
+    const typed = documentedIn(
+      [
+        '```ts',
+        "import type { A } from 'x'",
+        "import { wrap } from '@ttylabs/sigil/wrap'",
+        '```',
+      ].join('\n')
+    );
+    // `A` is still a code word in the fence, so it counts for `./wrap` once that
+    // import is seen. What the missing semicolon used to do was drop `wrap`.
+    expect(typed.get('./wrap')?.has('wrap')).toBe(true);
+
+    const merged = documentedIn(
+      [
+        '```js',
+        "import { readFileSync } from 'node:fs'",
+        "import { wrap } from '@ttylabs/sigil/wrap'",
+        '```',
+      ].join('\n')
+    );
+    expect(merged.get('./wrap')?.has('wrap')).toBe(true);
+
+    const comment = documentedIn(
+      [
+        '```js',
+        '// import the helper',
+        'const x = 1',
+        "const y = 1 // from '@ttylabs/sigil/ansi'",
+        '```',
+      ].join('\n')
+    );
+    expect(comment.has('./ansi')).toBe(false);
+
+    const both = documentedIn(['### `sigil/a` and `sigil/b`', '', '`foo` here'].join('\n'));
+    expect(both.get('./a')?.has('foo')).toBe(true);
+    expect(both.get('./b')?.has('foo')).toBe(true);
+  });
+
+  it('should not carry an import from the page title into later sections', () => {
+    const documented = documentedIn(
+      [
+        '# sigil',
+        '',
+        '```js',
+        "import { main } from '@ttylabs/sigil';",
+        '```',
+        '',
+        '## Later',
+        '',
+        '`bold` is mentioned.',
+      ].join('\n')
+    );
+    expect(documented.get('.')?.has('main')).toBe(true);
+    expect(documented.get('.')?.has('bold')).toBeFalsy();
   });
 });
 

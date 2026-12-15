@@ -7006,14 +7006,30 @@ export became API by default and was found at the release that had to keep it.
   and an unclosed fence throws: the word `text` in a sentence documents nothing.
   Which subpath that name counts for is `documentedIn()`. A section runs from a
   heading to the next heading of the same rank or higher. It documents its names
-  for the subpath the heading names, for any subpath an ancestor heading names,
-  and for any subpath a value import in the section or an ancestor names. A prose
-  block also documents its own names for a subpath a span in that block spells
-  exactly (`` `@ttylabs/sigil/components/palette` ``, `` `sigil/ansi` ``), so one
-  sentence can name the entry it is about without the rest of the section becoming
-  about it. A guide whose first paragraph names exactly one subpath, and whose
-  introduction names no other, is that subpath: `testing.md` is `./testing`, and
-  a mention of `@ttylabs/sigil/signals` further down `errors.md` is not the page.
+  for every subpath the heading names, and for any subpath an ancestor heading
+  names. A value import counts too, unless a heading in that chain names a
+  different subpath: `./components` over an import from `./components/spinner`
+  counts, because one extends the other, and `./layout` over an import from
+  `./style` does not. That is how `` `percent` of `available` `` in the layout
+  table stopped counting as `percent()` on `./style` (SIG-1230). An import's own
+  names are still that import's subpath. A word in a string or a comment inside a
+  fence counts for a subpath a heading names, and not for a subpath the fence only
+  imports, which is how the config layer `'runtime'` stopped counting as
+  `runtime()`. An import in a level-1 heading's own blocks is the introduction
+  and is not inherited by later sections, so the README's opening import from
+  `@ttylabs/sigil` does not document the root entry for the rest of the page. A
+  span that is exactly `` `sigil` `` still makes that one block about the root
+  entry, and in prose that span usually means the command. Nothing the root
+  exports is decided only by that span. An import is a
+  statement that starts a line, and its clause stops at the next line that starts
+  an import, so a missing semicolon cannot merge two statements and the word
+  `import` in a comment is not one. A heading that names two subpaths is about
+  both. A prose block also documents its own names for a subpath a span in that
+  block spells exactly (`` `@ttylabs/sigil/components/palette` ``, `` `sigil/ansi` ``),
+  so one sentence can name the entry it is about without the rest of the section
+  becoming about it. A guide whose first paragraph names exactly one subpath, and
+  whose introduction names no other, is that subpath: `testing.md` is `./testing`,
+  and a mention of `@ttylabs/sigil/signals` further down `errors.md` is not the page.
   SIG-1220 matched by name alone, so a name written under one subpath covered
   every other subpath that exported the spelling. `parseSelector`, written in the
   selector-syntax error and not under `./style`, was one. A name exported from
