@@ -7926,13 +7926,26 @@ about what a valid app is would be the worse half of the feature.
   refusal unmentioned. So `distrustOnce()` returns the **second** look's answer when its `left` is
   `true`, and the note is SIG-1129's: "could not be removed, so it was not used", with the second
   look's `why`. A second look that removed the entry, or found it replaced again, still says the
-  first answer, which is the true one. `left` is `existsSync(entry)` after the removal, as it always was, so
-  if another build recreates the entry between the two the note can say "could not be removed" of
-  an entry that was removed; that is the wording of a note and nothing else, a window recorded
-  rather than closed. Nothing unverified was ever used on the strength of either
+  first answer, which is the true one. `left` is whether that look's own removal threw (SIG-1195,
+  below). Nothing unverified was ever used on the strength of either
   note, because every use checks again and the download lays the verified record and executable
   over what was left. Pinned in `runtimes-second-look.test.ts`; returning the first answer
   instead fails its one test of the refusal.
+
+  **`left` is whether the removal threw, not whether the entry is there afterwards (SIG-1195).**
+  `distrust()` used to set `left` from `existsSync(entry)` after `removeScratch()` returned. A
+  removal that threw leaves the entry, so the two agreed for the refusal SIG-1129 is about, and
+  they disagree when another build recreates the entry in between: the removal worked and the
+  note said "could not be removed, so it was not used". SIG-1187 passes that answer through from
+  a second look, so the wrong sentence is the one a user reads. `removeScratch()` still never
+  throws -- a `finally` depends on that -- and now returns whether its own `rmSync` threw.
+  That return is `left`. A path that is there again is another build's entry, and the note says
+  the removal worked. Nothing unverified is used either way: every use checks again, and the
+  download lays the verified record and executable over whatever is there. The removal's `code`
+  and its words are still unread, for the reason SIG-1131 records. Pinned by recreating the
+  entry in the `rmSync` seam of `runtimes-integrity.test.ts` the moment a successful removal
+  returns; putting `existsSync` back fails that test on `left` being `true`. The same file's
+  Bun cross-target case asserts the refused-removal note through `fetchNote()` with a `target`.
 
   **A rename over a running executable** is refused on Windows. The other build put
   the same verified bytes there, so `download()` uses what is there if
