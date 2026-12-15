@@ -14269,8 +14269,10 @@ there is the bars, which are drawn on every line.
     clock, so a stall of over about 500 ms between `beforeEach` and the takeover moved
     the takeover onto the next look (4,000 against 3,600, reproduced with a 700 ms
     busy-wait, passing at 0 and 300). The test now sets that stamp with `utimesSync`
-    to a time on the fake clock, the 700 ms included, and reads the mtime back, so the
-    bound is the age it chose (SIG-1173).
+    to a time on the fake clock and reads the mtime back, so the bound is the age it
+    chose. One case sets the stamp 700 ms ahead of that clock, which only moves the
+    takeover onto another look; the age is still the stamp, so the offset is not that
+    stall (SIG-1173).
     `frame-timer.test.ts` injects its clock, and `website/test/highlight.test.ts`
     jumps `Date.now()` on purpose.
   - **A timestamp compared with a timestamp a minute away**: `trash.test.ts`'s
@@ -19233,10 +19235,17 @@ is where a schema meets it.
   nothing, where a waiter that gave up reports `Could not lock`; and a second test holds
   the lock and shows the takeover comes at three seconds and the look after, not before.
   The age is the lock's mtime, which that test sets with `utimesSync` (SIG-1173), because
-  the clock it counts is fake and the stamp the file system writes is not.
-  Sabotaged: ten seconds fails both, one second fails the live-holder test, and the touch
-  put back fails the first; `RELEASE_WAIT` back at two seconds fails neither of those two,
-  and fails the one SIG-756 added for it.
+  the clock it counts is fake and the stamp the file system writes is not. The five-second
+  case stamps the fake time the lock was made, not the time the holder gave up: the lock
+  has to go stale while its unlink is still refused, and stamping the later time, after the
+  holder has spent its second failing to delete, puts that look past the refusal, so a
+  takeover that touches first costs nothing and the test no longer catches it. The
+  live-holder cases stamp the time the lock was left, one of them 700 ms ahead, which only
+  moves which look takes it over.
+  Sabotaged: ten seconds fails the five-second takeover, the live-holder test and the one
+  that stamps ahead; one second fails the live-holder test and the one that stamps ahead,
+  and not the five-second takeover; and the touch put back fails the first. `RELEASE_WAIT`
+  back at two seconds fails none of those, and fails the one SIG-756 added for it.
 - **A lock is deleted only by whoever made the one that is there (SIG-756).** SIG-742
   left a holder that stalled past `STALE_LOCK` deleting its taker's lock by name when it
   woke, so a third process could enter beside the taker. The lock now holds a token -- the

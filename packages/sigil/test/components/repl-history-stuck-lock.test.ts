@@ -69,10 +69,12 @@ afterEach(() => {
 });
 
 /**
- * How far ahead of a frozen clock a loaded runner was measured to leave a lock
- * (SIG-1144). 700 ms of real time, and the takeover moved from 3,600 to 4,000.
+ * How far ahead of the fake now the stamp sits, so the takeover lands off the
+ * look the other case hits. 700 ms is what SIG-1144 measured a loaded runner
+ * leaving a lock ahead of a frozen clock; counted from the stamp, the offset
+ * only moves that look.
  */
-const STALL = 700;
+const AHEAD = 700;
 
 /** Three seconds, then one look, plus the slack that bound already carried. */
 const TAKEOVER = 3000 + 500 + 100;
@@ -124,17 +126,23 @@ describe('a lock whose unlink keeps failing', () => {
     const first = createHistory({ file });
     const errors: unknown[] = [];
     const second = createHistory({ file, onError: (error) => errors.push(error) });
-    // refused for longer than the holder retries, and for less than a waiter waits
-    held.until = Date.now() + 4000;
+    // refused for longer than the holder retries, and for less than a waiter waits.
+    // `born` is the fake time the lock is made; the stamp below has to be that.
+    const born = Date.now();
+    held.until = born + 4000;
 
     first.add('one');
 
     // the holder gave up on deleting it, and what it left is the lock
     expect(held.unlinks).toBeGreaterThan(0);
     expect(existsSync(lock)).toBe(true);
-    // the age the waiter reads is the fake clock minus the real mtime. Stamp it
-    // so a stall while Date is frozen cannot push the takeover past the wait.
-    stamp(lock, Date.now());
+    // the waiter reads the age as the fake clock minus the file's mtime. Stamp
+    // the time the lock was made, not now: it has to go stale while this unlink
+    // is still refused, which is what tells a takeover that touches the lock
+    // first from one that does not. Stamping now, a second later, puts that
+    // look past the refusal (SIG-742). The stamp is also what keeps a real
+    // stall out of the age (SIG-1173).
+    stamp(lock, born);
 
     const started = Date.now();
     second.add('two');
@@ -158,11 +166,12 @@ describe('a lock whose unlink keeps failing', () => {
     expect(age).toBeLessThanOrEqual(TAKEOVER);
   });
 
-  it(`should take over a lock stamped ${STALL} ms ahead within one look of three seconds`, () => {
-    // the stall SIG-1144 measured: real time moved 700 ms while the clock was frozen,
-    // the lock's own mtime sat that far ahead, and the old bound (counted from when
-    // the file happened to be written) read 4,000 against 3,600. The age is the stamp.
-    const age = takeoverAge(STALL);
+  it(`should take over a lock stamped ${AHEAD} ms ahead within one look of three seconds`, () => {
+    // off the look the other case lands on. The age is the stamp, so this is the
+    // same bound at another phase, not the stall SIG-1144 measured: that one
+    // counted a real mtime against the fake clock, and any offset still inside
+    // the bound passes here.
+    const age = takeoverAge(AHEAD);
 
     expect(age).toBeGreaterThanOrEqual(3000);
     expect(age).toBeLessThanOrEqual(TAKEOVER);
