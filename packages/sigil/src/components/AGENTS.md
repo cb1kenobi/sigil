@@ -14326,8 +14326,10 @@ there is the bars, which are drawn on every line.
   `growthOf()` already has the CPU clock, the extra samples and the tick-clock
   look. A bound is one clock. Each check reads a size and eight times it and must
   come in under 24, where linear is eight and quadratic is sixty-four. The sizes
-  are small enough that a quadratic fails the assertion in a few seconds, inside
-  the file's ten-second timeout, rather than spending the read.
+  are small enough that a quadratic fails the assertion in a few seconds rather
+  than spending the read. The two vitest checks fail inside the file's
+  ten-second timeout. The website check runs under `node --test`, which has no
+  timeout, and fails its assertion after about 14 s.
 
   `stripWellFormed()` of a run of lone U+009D is the shape that resumed one
   character into a match and took 10.8 s at 100,000. 1,000 against 8,000 read
@@ -14349,8 +14351,9 @@ there is the bars, which are drawn on every line.
   instead of one read of a minute. Walking the address against itself before the
   bailout read 65.3. Taking the bailout out stayed linear, 7.8: the matrix is the
   address times a short route, a constant on a linear walk, which is the 78 ms
-  against 5.9 ms already written beside `nearMiss()`. A ratio of two sizes cannot
-  see a constant, and the old 500 ms bound could not either, since 78 is under 500. It is not pinned separately.
+  against 5.9 ms already written beside `nearMiss()`. A ratio of two sizes
+  cannot see a constant, and the old 500 ms bound could not either, since
+  78 is under 500. It is not pinned separately.
 
 - **The read count is sized after a warm-up read and sized again by a batch that
   does not fill the span, because one cold read decided it (SIG-727).**
