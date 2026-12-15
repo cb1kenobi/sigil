@@ -1635,8 +1635,10 @@ and answering with its screen would hide every other command there is.
 Parsing sets `state.help` and runs no command; it never writes anything. `main()`
 is what answers: it prints the screen `resolveHelp(state)` builds and resolves with
 `{ ok: true, value: undefined }`, which is what a command that returned nothing resolves
-with too. A caller that needs to know help was what ran reads `state.help` in
-an `afterParse` hook, which fires for every parse that produced a state:
+with too. A caller that needs to know argv asked for help reads `state.help` in
+an `afterParse` hook, which fires for every parse that produced a state. Keep the
+app's own hooks and call its `afterParse` from yours, because `hooks` replaces the
+whole object:
 
 ```js
 let helped = false;
@@ -1646,8 +1648,10 @@ await main({
   schema: {
     ...schema,
     hooks: {
-      afterParse(state) {
+      ...schema.hooks,
+      async afterParse(state) {
         helped = state.help !== undefined;
+        await schema.hooks?.afterParse?.(state);
       },
     },
   },
@@ -1657,6 +1661,12 @@ if (helped) {
   // the help screen is printed and no command ran
 }
 ```
+
+`state.help` is set only when argv asked for help: `--help`, `-h` or the `help`
+command. The screen `main()` prints when an app that declares commands is given none,
+or names a namespace with nothing after it, is decided after the parse, so
+`state.help` is unset there and `helped` stays `false`. That run resolves
+`{ ok: true, value: undefined }` like any other that returned nothing.
 
 `main()` also sets `process.exitCode` from
 `settings.helpExitCode` — `0` unless the app says otherwise, since being asked

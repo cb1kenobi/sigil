@@ -3972,9 +3972,12 @@ written into the name), and each completion rule dropped (the walk, the spec).
   `{ ok: true, value: undefined }`: nothing failed and nothing was returned, and a
   third shape (`{ ok: true, ran: false }`) would be a field every caller learns for
   the one case that has no value to carry. The two are not told apart by the result,
-  and a caller that needs to know help was what ran reads `state.help` in an
-  `afterParse` hook, which is what `runCommand()` does for `state`. `null` is a value
-  now: `?? state` used to read it as nothing.
+  and a caller that needs to know argv asked for help reads `state.help` in an
+  `afterParse` hook, which is what `runCommand()` does for `state`. That covers
+  `--help`, `-h` and the `help` command and **not** the screen printed for an app
+  given no command or a namespace given nothing after it: `main()` decides that after
+  the parse and prints it from a copy, so the hook never sees it, and the docs say so
+  rather than promise it. `null` is a value now: `?? state` used to read it as nothing.
 - **`{ ok: false, error }` carries the error that was rendered**, which is the one the
   `beforeError` hooks left and not always the one `afterRun` saw, since a hook may
   replace it in between. It is returned for the built-in handler and for a function
