@@ -10051,13 +10051,30 @@ executable a test in this package writes for something to run -- a fake `bun`, a
   `stderr` that say why. The helper threw `error` first, so whether a test heard
   `Could not write <path>` or `spawnSync /bin/sh EPIPE` depended on how far the
   write got before `sh` exited -- a race CI's Linux jobs lost often enough to
-  fail `main`'s own run in two jobs and one PR's job twice in a row, while macOS
-  and Windows never did. An `EPIPE` beside a non-zero exit is now passed over in
-  favor of the exit; any other `error` is still thrown. Measured before fixing:
-  `status` is 1 and `stderr` names the file whether or not `EPIPE` is set, and a
-  4 MiB stub meets `EPIPE` on every run on macOS where 10 B and 64 KiB never
+  fail `main`'s own run in two jobs and one PR's job twice in a row. macOS and
+  Windows did not lose it then. An `EPIPE` beside a non-zero exit is now passed
+  over in favor of the exit; any other `error` is still thrown, which is what
+  later rethrew `ENOTCONN` (SIG-1201, below). Measured before fixing: `status`
+  is 1 and `stderr` names the file whether or not `EPIPE` is set, and a 4 MiB
+  stub met `EPIPE` on every run of that measurement, where 10 B and 64 KiB never
   did. So the second test writes 4 MiB, which pins the race rather than leaving
-  it to timing.
+  it to timing. Which errno comes back is the next entry.
+- **`ENOTCONN` is the same refusal as `EPIPE` (SIG-1201).** The child's stdio is
+  a socket pair: libuv's `uv__process_init_stdio()` answers `UV_CREATE_PIPE`
+  with `uv_socketpair(SOCK_STREAM)`, on every Unix. Read from `src/unix/process.c`
+  at libuv 1.51.0 and 1.52.1, which are what Node 22.19.0 (the oldest `engines`
+  allows), 22.23.5, 24.18.0 and 26.14.0 report. A write to that socket after its
+  peer has gone came back `ENOTCONN` on a macOS runner. Node's `spawnSync`
+  ignores `ENOTCONN` only from `shutdown()` -- the comment in `src/spawn_sync.cc`
+  names OS X, and the same four versions were read -- and reports it from a
+  write, so the helper rethrew `spawnSync /bin/sh ENOTCONN` and the test that
+  wants the file's name failed. Run 49151749789, attempt 1, the node 24 macOS
+  job. An `ENOTCONN` beside a non-zero exit is passed over the way an `EPIPE`
+  is. Any other code is still thrown, and so is `ENOTCONN` when `sh` exited
+  zero. It could not be had on demand here (darwin 27.2, those three Nodes, 200
+  writes of 4 MiB and writes whose peer closed after a short sleep, all `EPIPE`
+  with status 1 and `stderr` naming the file), so the test that pins the errno
+  hands `spawnSync` that result.
 
 ### A tarball's markdown links only to what the tarball holds (SIG-1111)
 

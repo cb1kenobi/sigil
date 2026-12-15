@@ -50,11 +50,18 @@ export function writeExecutable(path: string, contents: string | Uint8Array, mod
   });
 
   // `sh` that cannot open the file exits without reading its stdin, and a
-  // stub still being written then fails to go in with `EPIPE` -- which of the
-  // two a caller heard used to depend on how far the write got first (SIG-531).
-  // `status` and `stderr` are filled in either way, and they say what went wrong
-  const refused =
-    (wrote.error as NodeJS.ErrnoException | undefined)?.code === 'EPIPE' && wrote.status !== 0;
+  // stub still being written then fails to go in. libuv gives the child a
+  // `SOCK_STREAM` socket pair (`uv_socketpair` in `uv__process_init_stdio`,
+  // for `UV_CREATE_PIPE`), read in libuv 1.51.0 (Node 22.19.0 and 22.23.5) and
+  // 1.52.1 (Node 24.18.0 and 26.14.0). The write comes back `EPIPE`, or
+  // `ENOTCONN` when the peer has gone on macOS. Node ignores `ENOTCONN` only
+  // from `shutdown()` (`spawn_sync.cc` in those versions) and reports it from
+  // the write, which is what a macOS runner threw (`spawnSync /bin/sh
+  // ENOTCONN`, SIG-1201). Either code beside a non-zero exit means the shell
+  // has left. `status` and `stderr` are filled in either way, and they say
+  // what went wrong (SIG-531).
+  const code = (wrote.error as NodeJS.ErrnoException | undefined)?.code;
+  const refused = (code === 'EPIPE' || code === 'ENOTCONN') && wrote.status !== 0;
 
   if (wrote.error && !refused) {
     throw wrote.error;
