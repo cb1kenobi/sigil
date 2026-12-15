@@ -210,6 +210,8 @@ function finished(children: readonly Child[], at: number): string {
 /**
  * One line for the children a stopped body started after the ones whose exits
  * were printed. Written once, when the hold ends, so a poll cannot fill the log.
+ * It follows "the body finished" and can sit far from those exit lines, so it
+ * says what it is counting rather than reading as the next clause of one.
  */
 function laterLine(children: readonly Child[], at: number): string {
   if (children.length === 0) {
@@ -217,7 +219,7 @@ function laterLine(children: readonly Child[], at: number): string {
   }
   const ranked = [...children].sort((a, b) => (b.end ?? at) - b.start - ((a.end ?? at) - a.start));
   const shown = ranked.slice(0, SLOWEST_NAMED);
-  return `and ${children.length} more child processes, the slowest: ${listChildren(shown, at)}.`;
+  return `${children.length} more child processes exited after the stop, the slowest: ${listChildren(shown, at)}.`;
 }
 
 /** `file > describe > test`, as vitest names it in its own report. */
@@ -492,30 +494,38 @@ beforeEach(({ task }) => {
   // own end, so its reads are not taken for it
   // what is held belongs to the task and not to the attempt: a retry defines the
   // accessor again, and an assertion nobody awaited in the attempt before it is
-  // still what vitest has to wait for
+  // still what vitest has to wait for. The read itself belongs to whichever
+  // attempt is on the stack. That is the store, because the abandoned attempt's
+  // body ends inside its own continuation, and the accessor it finds is the
+  // later attempt's. Landing the read on the closure would mark the later
+  // attempt finished and drop every child it starts afterwards
+  const stored = (): Attempt => owners.getStore() ?? attempt;
   Object.defineProperty(task, 'promises', {
     configurable: true,
     get() {
-      if (entry.asserted) {
+      const current = stored();
+      const record = current.running;
+      if (record.asserted) {
         return held.get(task);
       }
-      entry.read = now();
-      const watched = entry.stopped;
+      record.read = now();
+      const watched = record.stopped;
       if (watched && watched.finished === undefined) {
-        watched.finished = entry.read;
+        watched.finished = record.read;
         // synchronous children the body ran after it was stopped. The ones from
         // before that were named on the stopped line
-        const since = finished(attempt.sync.slice(watched.syncNamed), entry.read);
+        const since = finished(current.sync.slice(watched.syncNamed), record.read);
         say(
-          `${watched.name}: the body finished ${seconds(entry.read - watched.start)} after the test started (limit ${watched.limit} ms)${since ? `.${since}` : ''}`
+          `${watched.name}: the body finished ${seconds(record.read - watched.start)} after the test started (limit ${watched.limit} ms)${since ? `.${since}` : ''}`
         );
       }
       return held.get(task);
     },
     set(value: unknown) {
+      const record = stored().running;
       // the read that came just before this write was the assertion looking for the list
-      entry.asserted = true;
-      entry.read = undefined;
+      record.asserted = true;
+      record.read = undefined;
       held.set(task, value);
     },
   });

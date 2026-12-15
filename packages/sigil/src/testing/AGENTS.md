@@ -1509,10 +1509,12 @@ reporter's summary, and a run with no timeout has none of them.
      throwing for an unhandled one). When a test is stopped the children it had
      started are named with how long each had run. A child that was running then
      is named again when it exits, and so are the first three the body starts
-     afterwards. The rest are not a line each: when the hold ends, one line gives
-     the count and the slowest three, the same bound as a synchronous line. A
-     body that polls with a short-lived child would otherwise write one line per
-     spawn for the whole of `WAIT` (SIG-1210). Which test started it is the store
+     afterwards. The rest are not a line each. When the hold ends, one line
+     says how many more exited after the stop and names the slowest three, the
+     same bound as a synchronous line, and it stands alone rather than reading
+     as the next clause of an exit line. A body that polls with a short-lived
+     child would otherwise write one line per spawn for the whole of `WAIT`
+     (SIG-1210). Which test started it is the store
      `aroundEach` entered, so a child started after the stop is still that
      test's. This is the
      number the Windows stalls are about: a `git`
@@ -1562,16 +1564,22 @@ reporter's summary, and a run with no timeout has none of them.
   body keeps the store after the hook has returned, which is when a timeout has
   already abandoned the promise: a `spawn` there still names the test, so a
   chain's next child is counted against it and `GRACE` only has to cover the
-  gap before that spawn. Concurrent tests each enter their own store, so a
-  timeout lists only that test's children. The hold waits for those, and for a
-  timed-out suite hook's children. A suite hook runs outside the store. What it
-  is charged is every child still running that no stopped test owns: one it
-  started itself, and one a test that passed started, which an `afterAll` is
-  there to wait for. A child of a test this file already stopped for stays with
+  gap before that spawn. The accessor on `task.promises` is redefined by each
+  attempt, and a read or a write is applied to the attempt in the store. The
+  attempt that installed the accessor is only the fallback, for a read in
+  nobody's store. An earlier attempt's body, ending after the next one was
+  stopped, therefore finishes its own record, and the later attempt keeps the
+  children it starts afterwards (SIG-1210). Concurrent tests each enter their
+  own store, so a timeout lists only that test's children. The hold waits for
+  those, and for a timed-out suite hook's children. A suite hook runs outside
+  the store. What it is charged is every child still running that no stopped
+  test owns: one it started itself, and one a test that passed started, which
+  an `afterAll` is there to wait for. A child of a test this file already
+  stopped for stays with
   that test. A child some other test started does not keep the file open, unless
   a suite hook timed out, which is charged every such child. A passing run
   still prints nothing. Pinned by the chain, concurrent, hold, synchronous,
-  mixed, retry, afterAll, many-sync, poll and leftover fixtures in
+  mixed, retry, afterAll, many-sync, poll, leftover and retry-chain fixtures in
   `timeout-report.test.ts`.
 - **What it does not see.** A body that **throws** after its limit is never seen
   to end, because nothing is read after a throw; it ends with "not seen to
@@ -1596,10 +1604,7 @@ reporter's summary, and a run with no timeout has none of them.
   that fails stops vitest running the rest, and this file's runs last, so a
   timeout in one of those is not reported. A test that passes on a `retry` says
   so once, for the attempt that timed out, and a test marked `fails` is left
-  alone. A test that
-  stalls on **both** attempts of a retry can be given a wrong "body returned"
-  for the second, because the first attempt's body, ending late, reads the list
-  the second attempt put an accessor on. A body that makes its first tracked
+  alone. A body that makes its first tracked
   assertion only **after** its limit (the `expect` on the test context) can
   print "the body finished" before the write that says it was an assertion's
   read, and a test file's own `afterEach` that makes a tracked assertion wipes

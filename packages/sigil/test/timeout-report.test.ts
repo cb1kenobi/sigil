@@ -107,11 +107,12 @@ describe('a test that timed out says how long it really took', () => {
   let idle: Ran;
   let hold: Ran;
   let poll: Ran;
+  let retrychain: Ran;
 
   beforeAll(async () => {
     // the runs that hold a file open for something to finish are given a long hold, which
     // costs nothing once it has finished, so that a loaded machine does not fail them
-    [stalls, without, passing, last, idle, hold, poll] = await Promise.all([
+    [stalls, without, passing, last, idle, hold, poll, retrychain] = await Promise.all([
       run([]),
       run([], { SIGIL_NO_TIMEOUT_REPORT: '1' }),
       run(['passes']),
@@ -123,6 +124,9 @@ describe('a test that timed out says how long it really took', () => {
       // twelve process starts after the stop, and the summary has to see them
       // exit. A slow start must not look like the bound failed to engage
       run(['poll'], { SIGIL_TIMEOUT_REPORT_WAIT: '20000' }),
+      // the later attempt's chain is 3.8 s of children. The hold has to outlast
+      // that, or the worker is gone before the body is seen to finish
+      run(['retrychain'], { SIGIL_TIMEOUT_REPORT_WAIT: '20000' }),
     ]);
   }, RUNS_TIMEOUT);
 
@@ -223,6 +227,7 @@ describe('a test that timed out says how long it really took', () => {
     expect(exits.length).toBeGreaterThan(0);
     const summary = reported.find((line) => line.includes('more child processes'));
     expect(summary).toBeDefined();
+    expect(summary).toContain('exited after the stop');
     const more = /(\d+) more child processes/.exec(summary ?? '');
     expect(more).not.toBeNull();
     expect(Number(more?.[1])).toBeGreaterThanOrEqual(1);
@@ -233,12 +238,13 @@ describe('a test that timed out says how long it really took', () => {
 
   it('should not charge a child a finished test spawns from a callback it left behind', () => {
     const reported = lines(stalls).filter((line) =>
-      line.includes('finishes and a callback keeps spawning')
+      line.includes('finishes and a callback it left behind spawns')
     );
     expect(reported.some((line) => line.includes('the body finished'))).toBe(true);
-    // the following test passes only when a spawn really did happen after that
+    // the following test passes only when that child really did exit, so a
+    // missing line is the rule and not a process that had not started yet
     const followed = Object.entries(results(stalls)).find(([name]) =>
-      name.includes('gives the callback a moment')
+      name.includes('waits for the leftover child to exit')
     );
     expect(followed?.[1]).toBe('passed: ');
     expect(lines(stalls).some((line) => line.includes('leftover-child'))).toBe(false);
@@ -341,6 +347,35 @@ describe('a test that timed out says how long it really took', () => {
     expect(
       retried.filter((line) => line.includes('exited') && line.includes('attempt-2'))
     ).toHaveLength(1);
+  });
+
+  it('should name the children a later attempt starts after the earlier attempt ends', () => {
+    const reported = lines(retrychain).filter((line) =>
+      line.includes('retries a chain after the earlier attempt')
+    );
+    const stopped = reported.filter((line) => line.includes('stopped at its limit'));
+    expect(stopped).toHaveLength(2);
+    expect(stopped[0]).toContain('retry-chain-1');
+    expect(stopped[1]).toContain('retry-chain-first');
+    expect(stopped[1]).not.toContain('retry-chain-second');
+    const second = reported.find(
+      (line) => line.includes('exited') && line.includes('retry-chain-second')
+    );
+    const third = reported.find(
+      (line) => line.includes('exited') && line.includes('retry-chain-third')
+    );
+    expect(second).toBeDefined();
+    expect(third).toBeDefined();
+    expect(secondsIn(second!, /exited after running/)).toBeGreaterThanOrEqual(1.4);
+    expect(secondsIn(third!, /exited after running/)).toBeGreaterThanOrEqual(1.4);
+    // the earlier attempt's end is the short line. Landing it on the later
+    // attempt used to finish that record at 0.6 s and leave these children unnamed
+    const finished = reported.filter((line) => line.includes('the body finished'));
+    expect(finished).toHaveLength(2);
+    const durations = finished.map((line) => secondsIn(line, /the body finished/));
+    expect(Math.min(...durations)).toBeLessThan(2);
+    expect(Math.max(...durations)).toBeGreaterThanOrEqual(3.5);
+    expect(reported.some((line) => line.includes('not seen to finish'))).toBe(false);
   });
 
   it('should name only the synchronous children of the current attempt when a test is retried', () => {
