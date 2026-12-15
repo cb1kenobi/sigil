@@ -87,11 +87,12 @@ that knowledge was undiscoverable from outside this repository.
   restored -- left alone, a test for a failing command sets the _test runner's_
   exit code and a green suite reports a crash, which is why `command.test.ts`
   has an `afterEach` asserting it for every test in the file. And the **parse state**, which
-  `main()` returns only when the command returned nothing.
+  `main()` does not return at all (SIG-1227): it resolves with a `RunResult`.
 
 - **The state comes off the schema's own hooks, wrapped rather than replaced.**
-  `main()` returns `(await run()) ?? state`, so a command that returns a value
-  hides it and an error before the command ran returns `undefined`. `afterParse`
+  `main()` used to return `(await run()) ?? state`, which hid the state behind a
+  command's value and answered `undefined` for an error before the command ran;
+  it resolves with a `RunResult` now and the state is still only in the hooks. `afterParse`
   is where it is read, because that fires after `processArgs()` and
   `processOptions()` have written `state.argv` and before anything judges it --
   which is the window that hook exists for, and it means a _failing_ parse still

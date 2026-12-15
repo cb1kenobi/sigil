@@ -121,7 +121,7 @@ bin configures it, and it returns:
 | `err`    | Everything written to stderr, which is where an error message goes            |
 | `argv`   | The parsed values, which is what the command's `run()` received               |
 | `error`  | The error object, for a run that failed (not one whose `hooks` are refused)   |
-| `result` | What `main()` returned, which is the command's return value if it had one     |
+| `result` | What `main()` resolved with: `{ ok: true, value }` or `{ ok: false, error }`  |
 | `state`  | The whole parse state, where the parse got far enough to make one             |
 
 Because it _is_ `main()`, help outranks a missing argument, `--version` is

@@ -186,7 +186,7 @@ describe('the schema command', () => {
       argv: ['schema'],
       schema: app({ commands: { schema: { run: () => 'ours' } } }),
     });
-    expect(ours.result).toBe('ours');
+    expect(ours.result).toEqual({ ok: true, value: 'ours' });
     expect(ours.out).toBe('');
 
     // an alias of that name is the app's too, which is what `find()` answers
@@ -194,6 +194,6 @@ describe('the schema command', () => {
       argv: ['schema'],
       schema: app({ commands: { describe: { alias: 'schema', run: () => 'aliased' } } }),
     });
-    expect(aliased.result).toBe('aliased');
+    expect(aliased.result).toEqual({ ok: true, value: 'aliased' });
   });
 });
