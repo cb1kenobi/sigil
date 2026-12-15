@@ -29,27 +29,65 @@ import { spawnSync, type SpawnSyncOptions, type SpawnSyncReturns } from 'node:ch
  * is spent, so a caller's bound on its spawn is a bound on the retries too and a case sized to
  * that bound is still inside it. A crashed attempt is itself about 15 s long, so there is no wait
  * of its own between two attempts.
+ *
+ * Nine starts, not three (SIG-1234). Run 49436891170 (PR #1134, node 26) logged three crashes in
+ * each failed case, 15.1 s to 15.3 s, and the next completion-live case took 15,981 ms, which is
+ * one crash and an answer. The three starts SIG-1212 allowed all died inside that window, and five
+ * would cover it only when the fifth begins as the fourth crash ends, which is no margin. The
+ * three jobs SIG-1212 recorded made a file 75 s to 107 s longer than its median, and a call needs
+ * `ceil(L / 15.1) + 1` starts to ride out L seconds. 107 s is 9. The bound is 152 s so eight
+ * crashes at 16 s and the slowest stalled answer on record (23.2 s) still fit.
+ *
+ * A bash that never starts would make every call that wants one cost nine crashes, 144 s. So a
+ * call that ends with no start of it having run marks an outage, and each call after it is given
+ * one start until a process runs (SIG-1234). That is every start crashing, or the bound ending the
+ * last one partway through a crash, which is how a call ends when nine crashes do not fit in it:
+ * over 16.9 s a crash, against 15.1 s to 15.3 s logged. A later case then fails in one crash,
+ * about 16 s, and the first process that runs, whatever it answers, puts the nine back for the
+ * next outage. A program that is not there, or one start that hung, leaves the mark alone, since
+ * neither says whether Git Bash starts. The mark is this module's, and
+ * vitest evaluates a module once for each test file, so it is one file's and is never carried into
+ * another. A call that was given one start for it says so, in `outage` and in `bashError()`.
  */
 
 /** The line a Git Bash that did not start writes to stderr. */
 export const ADD_ITEM: RegExp = /fatal error - add_item \(/u;
 
-/** How many times a bash is started for one call: the first, and two more. */
-export const BASH_ATTEMPTS = 3;
+/**
+ * How many times a bash is started for one call: the first, and eight more. Eight of them dying is
+ * the longest outage on record (107 s, SIG-1212); the ninth is the one that can run after it.
+ */
+export const BASH_ATTEMPTS = 9;
 
 /**
  * The `timeout` for a call, retries included, where the test has no figure of its own: what
- * `completion-live.test.ts` gives its `tab()` (SIG-1208). Three crashed starts are about 48 s of it.
+ * `completion-live.test.ts` gives its `tab()` (SIG-1208, widened by SIG-1234). Eight crashed
+ * starts at 16 s are 128 s, and the slowest stalled answer on record is 23.2 s. SIG-1212's 60 s
+ * ended inside the longest outage.
  */
-export const BASH_BOUND = 60_000;
+export const BASH_BOUND = 152_000;
 
 /**
  * The limit of a test case that makes one call under `BASH_BOUND` and some spawns of node besides.
  * It has to be over what a retry costs, or a crash that is started again still fails the case:
  * vitest cannot end a synchronous spawn, it fails the case once the spawn returns, as "Test timed
- * out" with none of the stderr. A crashed start is 15 s and the default limit is 10 s.
+ * out" with none of the stderr. A crashed start is 15 s and the default limit is 10 s. The 30 s
+ * past `BASH_BOUND` is that other work: a `sigil reference` is a second or two, and a stalled
+ * Windows spawn of node is 10 s to 23 s.
  */
-export const BASH_TEST = 90_000;
+export const BASH_TEST = 182_000;
+
+/**
+ * Whether a call ended with no start of it having run -- every start crashed, or the bound ended
+ * the last one partway through a crash -- and no process has run since: while it is, a call is
+ * given one start.
+ */
+let outage = false;
+
+/** Forgets an outage, so that the next call is given every start again. For the helper's tests. */
+export function forgetOutage(): void {
+  outage = false;
+}
 
 /** One start of the program. */
 export interface BashAttempt {
@@ -63,9 +101,11 @@ export interface BashAttempt {
   timeout: number | undefined;
 }
 
-/** What `spawnBashSync()` hands back: the last attempt's result, and every attempt. */
+/** What `spawnBashSync()` hands back: the last attempt's result, every attempt, and the outage. */
 export interface BashResult extends SpawnSyncReturns<string> {
   attempts: BashAttempt[];
+  /** Whether the call was given one start, because an earlier one ended with no start having run. */
+  outage: boolean;
 }
 
 /**
@@ -83,6 +123,11 @@ function crashed(result: SpawnSyncReturns<string>): boolean {
     result.status !== 0 &&
     ADD_ITEM.test(result.stderr ?? '')
   );
+}
+
+/** Whether a spawn was ended by its `timeout`. */
+function timedOut(result: SpawnSyncReturns<string>): boolean {
+  return (result.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT';
 }
 
 /**
@@ -107,7 +152,30 @@ export function spawnBashSync(
   const bound = options.timeout || undefined;
   const started = performance.now();
   const attempts: BashAttempt[] = [];
+  // read once, so that what this call was given is what it reports
+  const given = outage;
+  const limit = given ? 1 : BASH_ATTEMPTS;
   let last: SpawnSyncReturns<string> | undefined;
+
+  /** The answer, and what it says about the outage for the calls after this one. */
+  const settle = (result: SpawnSyncReturns<string>): BashResult => {
+    if (result.error === undefined && !crashed(result)) {
+      // a process ran and answered, whatever it answered: bash is not down
+      outage = false;
+    } else if (crashed(result) || (attempts.length > 1 && timedOut(result))) {
+      // taken as no start of this call having run. Every start but the last crashed, since
+      // nothing else is started again, and the last crashed too or was ended by what the crashes
+      // left of the bound -- which is where nine crashes over 16.9 s each end under 152 s. A last
+      // start the bound ended may have been a bash that started and was slow; the next call's
+      // one start is what finds that out
+      outage = true;
+    }
+    // a spawn that never ran (a program that is not there), one start that hung, and a process
+    // that ran past `maxBuffer` (`ENOBUFS`, which no caller sets) leave the mark as it was: the
+    // first two say nothing about whether Git Bash starts, and the third is read as an error
+
+    return { ...result, attempts, outage: given };
+  };
 
   for (;;) {
     // the first attempt has all of it, and one after has what the ones before left
@@ -118,7 +186,7 @@ export function spawnBashSync(
 
     if (last !== undefined && timeout !== undefined && timeout <= 0) {
       // spent: the answer stands as the last attempt gave it
-      return { ...last, attempts };
+      return settle(last);
     }
 
     const at = performance.now();
@@ -131,8 +199,8 @@ export function spawnBashSync(
       timeout,
     });
 
-    if (!crashed(last) || attempts.length >= BASH_ATTEMPTS) {
-      return { ...last, attempts };
+    if (!crashed(last) || attempts.length >= limit) {
+      return settle(last);
     }
   }
 }
@@ -157,6 +225,15 @@ export function bashError(
       ? `Command failed: ${command} ${args.join(' ')}`
       : result.error.message,
   ];
+
+  // only where the one start was the crash: a start that ran and failed was never going to be
+  // started again, so the outage had nothing to do with it
+  if (result.outage && crashed(result)) {
+    lines.push(
+      `Started once and not ${BASH_ATTEMPTS} times: an earlier call in this test file ended ` +
+        'with no start having run (add_item at startup), and no process has run since.'
+    );
+  }
 
   if (attempts.length > 1) {
     const crashes = attempts.filter((attempt) => ADD_ITEM.test(attempt.stderr)).length;
