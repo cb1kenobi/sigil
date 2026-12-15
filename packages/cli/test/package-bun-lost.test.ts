@@ -302,9 +302,11 @@ describe('sigil package, with a Bun runtime removed while it is in use (SIG-1188
       const err = await pack();
 
       expect(process.exitCode).toBe(1);
-      // the cross target's own package, which is the download the look asked for
-      expect(err).toContain(`Could not download bun ${VERSION}`);
-      expect(err).toContain(bunTriple(CROSS_TARGET));
+      // the registry document for that target: only the error names the download.
+      // the progress note says the triple, with no URL, before the fetch is tried
+      expect(err).toContain(
+        `Could not download bun ${VERSION}: https://registry.npmjs.org/@oven%2f${bunTriple(CROSS_TARGET)}/${VERSION}`
+      );
       // compileAll() wraps a failure of its own look; this one is the look before clean()
       expect(err).not.toContain('Could not package');
       expect(err).not.toContain('ENOENT');
