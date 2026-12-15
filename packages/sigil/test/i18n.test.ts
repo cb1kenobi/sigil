@@ -184,14 +184,21 @@ describe('the keys a yes-or-no prompt accepts', () => {
   // translated on its own cannot end up naming a key nothing reads. Asserted
   // here rather than through a prompt because it is a function of a string and a
   // boolean, which is the split `rowWindow()` and `thumbExtent()` already keep
-  it('should refuse the boolean the call took before SIG-1222, not draw (y/N) from it', () => {
-    // destructuring `true` gives `fallback: undefined`, a hint that says no is the default
-    // over a prompt whose Enter says yes -- from a caller `tsc` never reads
-    const old: unknown = confirmKeys;
+  it('should read the boolean the call took before SIG-1222 as the fallback, so a copied prompt keeps working', () => {
+    // a prompt `sigil add` copied before the change still passes one, from code `tsc` never reads
+    const old = confirmKeys as unknown as (pair: string, fallback: unknown) => unknown;
 
-    expect(() => (old as (pair: string, fallback: boolean) => unknown)('y/n', true)).toThrow(
-      /confirmKeys\(\) options/
-    );
+    expect(old('y/n', true)).to.deep.equal(confirmKeys('y/n', { fallback: true }));
+    expect(old('y/n', false)).to.deep.equal(confirmKeys('y/n', { fallback: false }));
+    expect((old('y/n', true) as { hint: string }).hint).to.equal('(Y/n)');
+  });
+
+  it('should refuse options that say no fallback', () => {
+    const loose = confirmKeys as unknown as (pair: string, options: unknown) => unknown;
+
+    for (const options of [undefined, null, {}, { fallback: 'yes' }, 1]) {
+      expect(() => loose('y/n', options)).toThrow(/confirmKeys\(\) options/);
+    }
   });
 
   it('should draw the English pair with the default capitalized', () => {

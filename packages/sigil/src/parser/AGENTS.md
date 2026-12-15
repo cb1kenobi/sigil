@@ -2544,8 +2544,12 @@ the barrel no longer names it.
 `confirmKeys(pair, { fallback })` took the one positional boolean of the i18n
 barrel into an options object in the same change, because it lives in the file this
 one edits and is on a public subpath (SIG-1225's rule about a positional boolean).
-Its three callers -- two prompts and the i18n demo -- are copies an app may hold,
-which is why the old call is a type error and not a deprecation.
+Its three callers -- two prompts and the i18n demo -- are copies an app may hold, so
+the old call is a type error and still works: a boolean in that position is read as
+the fallback at run time. Refusing it, which the first version did, made every
+yes-or-no question in an app holding a copied `confirm()` throw on upgrade, where the
+worst the boolean ever did was the hint. Anything else that names no boolean
+`fallback` throws.
 
 ### A route's name is the file system's, taken literally (SIG-389)
 

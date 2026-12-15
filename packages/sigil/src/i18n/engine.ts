@@ -552,14 +552,16 @@ function capitalize(half: string): string {
  * @returns The hint and the keys.
  */
 export function confirmKeys(pair: string, options: { fallback: boolean }): ConfirmKeys {
-  // refused rather than read: a boolean in this position is the call as it was before SIG-1222,
-  // which destructures to `undefined` and would draw `(y/N)` over a prompt whose Enter says yes --
-  // from a caller `tsc` never sees, a `.js` file or a copy ejected before the change
-  if (typeof options !== 'object' || options === null) {
+  // a boolean in this position is the call as it was before SIG-1222, from a caller `tsc` never
+  // sees: a `.js` file, or a prompt `sigil add` copied before the change. It is read as the
+  // fallback, because refusing it would make every yes-or-no question in such an app throw
+  // on upgrade, and destructuring it would draw `(y/N)` over a prompt whose Enter says yes.
+  // The type names only the object, so code that type-checks writes the new form
+  const fallback: unknown =
+    typeof options === 'boolean' ? options : (options as { fallback?: unknown } | null)?.fallback;
+  if (typeof fallback !== 'boolean') {
     throw new TypeError('Expected confirmKeys() options to be { fallback: boolean }');
   }
-
-  const { fallback } = options;
   const halves = pair.split('/').map((half) => half.trim());
   const [yesHalf = '', noHalf = ''] = halves;
 
