@@ -7919,6 +7919,21 @@ about what a valid app is would be the worse half of the feature.
   file and the link to a file fail on `EEXIST`, the link through a file on `ENOTDIR` and the self-link
   on `ELOOP`.
 
+  **The removal command is quoted for the shell that pastes it (SIG-1192).** The hint above wrapped
+  the path in double quotes. bash, zsh and PowerShell still expand `$` and a backtick inside those,
+  and a `"` ends the quote, so a cache path holding one of the three was a command that did not
+  remove the path it printed. The path goes through `word()` in `src/shell.ts` -- the quoter every
+  other pasted command in this package already uses -- and then `escapeControls()`, so a control
+  character is still not a sequence. A path that is one plain word stays bare, which is `word()`'s
+  own rule, and every other path is single-quoted, which is the form those shells do not expand.
+  `cmd.exe` is the limit `word()` already has, recorded on the install line: it reads a single quote
+  as a character of the name, so a Windows hint pasted there names a path that includes the quotes.
+  The commands stay `rmdir` and `del`, which PowerShell runs as `Remove-Item`. Pinned by
+  `should quote a cache path holding` in `test/runtimes-broken-link.test.ts`, which hands each
+  printed command to bash and to zsh for a path holding `$`, a path holding a backtick and a path
+  holding `"`. With the double quotes put back, each fails. A `"` cannot be a file name on Windows,
+  so that one case skips there; the other two run.
+
   **An entry another build replaced is looked at once more, and used if it passes (SIG-1157).** The
   sentences above that say a `'replaced'` build "downloads, which costs one archive" are the state
   before this. `'replaced'` says the entry that was judged is gone, not that what is there is bad:

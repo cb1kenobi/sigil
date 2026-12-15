@@ -50,6 +50,7 @@
  * `compile.executablePath` -- see "Bun cross-targets" in AGENTS.md.
  */
 
+import { word } from '../shell.ts';
 import {
   BUN_COMPILES_FROM,
   canBuildSea,
@@ -1208,9 +1209,18 @@ function leftBy(path: string): string | undefined {
   }
 }
 
-/** How to remove what `leftBy()` found, in the words of the platform the user is on. */
+/**
+ * How to remove what `leftBy()` found, as a command the shell reads back as this path (SIG-1192).
+ *
+ * `word()` is the quoter every pasted command in this package uses. It single-quotes, so `$`, a
+ * backtick and `"` stay part of the path in bash, zsh and PowerShell, and a path that is one plain
+ * word stays bare. `escapeControls()` runs after it, so a control character in the path is still
+ * not a sequence on the terminal. On Windows the commands are `rmdir` and `del`, which PowerShell
+ * runs as `Remove-Item`. `cmd.exe` reads those single quotes as characters of the name, which is
+ * the limit `word()` already has.
+ */
 function removeHint(path: string): string {
-  const quoted = `"${escapeControls(path)}"`;
+  const quoted = escapeControls(word(path));
 
   return process.platform === 'win32'
     ? `rmdir ${quoted}, or del ${quoted} for a file`

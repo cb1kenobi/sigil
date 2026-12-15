@@ -2,10 +2,8 @@
  * Printing a command somebody will paste into a shell.
  *
  * A message that says what to run has to say it in a form a shell reads back as
- * the same arguments, and two messages in this package do: `sigil reference`'s
- * refresh command and the type check's "run `tsc` yourself" when it stops
- * reading. One definition, so the two cannot come to disagree about what needs
- * quoting.
+ * the same arguments. `word()` is that form, so the messages that print an
+ * argument cannot come to disagree about what needs quoting.
  */
 
 /**

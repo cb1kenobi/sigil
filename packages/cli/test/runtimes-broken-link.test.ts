@@ -1,3 +1,4 @@
+import { BASH_BOUND, BASH_TEST, bashError, spawnBashSync } from '../../sigil/test/bash.ts';
 import { tgz } from '../../sigil/test/tar.ts';
 import { tempDir } from './temp.js';
 import { CLIError } from '@ttylabs/sigil/error-handler';
@@ -34,7 +35,11 @@ const TARGET = { arch: 'x64', platform: 'linux' } as const;
 const EXE = process.platform === 'win32' ? 'node.exe' : 'node';
 const RECORD = 'sigil-verified.json';
 
-const seam = vi.hoisted(() => ({ renaming: undefined as ((to: string) => void) | undefined }));
+const seam = vi.hoisted(() => ({
+  renaming: undefined as ((to: string) => void) | undefined,
+  /** Set by a test whose cache path has to hold a character `word()` must quote. */
+  root: undefined as string | undefined,
+}));
 
 vi.mock('node:fs', async (original) => {
   const actual = await original<typeof import('node:fs')>();
@@ -51,12 +56,12 @@ vi.mock('node:fs', async (original) => {
 
 vi.mock('@ttylabs/sigil/paths', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@ttylabs/sigil/paths')>()),
-  cache: (...paths: string[]) => join(box, 'cache', ...paths),
+  cache: (...paths: string[]) => join(seam.root ?? box, 'cache', ...paths),
 }));
 
 const { resolve } = await import('../src/build/runtimes.ts');
 
-const entry = (): string => join(box, 'cache', 'sigil/runtimes', 'node', VERSION);
+const entry = (): string => join(seam.root ?? box, 'cache', 'sigil/runtimes', 'node', VERSION);
 
 /** A link whose target is not there. A junction on Windows, which needs no privilege. */
 function dangle(at: string, target: string): void {
@@ -85,6 +90,7 @@ function origin(): void {
 
 describe('a broken link at the cache entry path (SIG-1184)', () => {
   beforeEach(() => {
+    seam.root = undefined;
     rmSync(join(box, 'cache'), { force: true, recursive: true });
     seam.renaming = undefined;
     origin();
@@ -147,6 +153,7 @@ describe('a broken link at the cache entry path (SIG-1184)', () => {
 
 describe('a file or a link mkdir refuses at the cache entry path (SIG-1191)', () => {
   beforeEach(() => {
+    seam.root = undefined;
     rmSync(join(box, 'cache'), { force: true, recursive: true });
     seam.renaming = undefined;
     origin();
@@ -246,6 +253,131 @@ describe('a file or a link mkdir refuses at the cache entry path (SIG-1191)', ()
 
       expect(message).toContain(`is a link to ${entry()}`);
       expect(lstatSync(entry()).isSymbolicLink()).toBe(true);
+    }
+  );
+});
+
+describe('a cache path the removal command has to quote (SIG-1192)', { timeout: BASH_TEST }, () => {
+  beforeEach(() => {
+    seam.root = undefined;
+    rmSync(join(box, 'cache'), { force: true, recursive: true });
+    seam.renaming = undefined;
+    origin();
+  });
+
+  afterEach(() => {
+    seam.root = undefined;
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  /**
+   * The commands the hint tells the reader to paste: `rm <path>`, or on Windows `rmdir <path>` and
+   * `del <path>`. The English around the second is not part of the command.
+   */
+  function removalCommands(message: string): string[] {
+    const held = /Remove it \((.*)\) and run it again\./.exec(message);
+
+    if (held?.[1] === undefined) {
+      throw new Error(`no removal command in:\n${message}`);
+    }
+
+    const hint = held[1];
+    const clause = hint.indexOf(', or del ');
+
+    if (clause === -1) {
+      return [hint];
+    }
+
+    return [hint.slice(0, clause), hint.slice(clause + ', or '.length).replace(/ for a file$/, '')];
+  }
+
+  /**
+   * The path a shell passes when the printed command is pasted into it.
+   *
+   * A string compare against the quotes `word()` writes cannot see a quoting a shell still
+   * expands. A shell that is not installed answers nothing; one that ran and failed throws.
+   */
+  function shellArgument(command: string, shell: string): string | undefined {
+    const script = [
+      `rm() { printf '%s\\n' "$1"; }`,
+      `rmdir() { printf '%s\\n' "$1"; }`,
+      `del() { printf '%s\\n' "$1"; }`,
+      command,
+    ].join('\n');
+    const args = ['-c', script];
+    const out = spawnBashSync(shell, args, { timeout: BASH_BOUND });
+
+    if ((out.error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') {
+      return undefined;
+    }
+
+    if (out.error !== undefined || out.status !== 0) {
+      throw bashError(shell, args, out);
+    }
+
+    return out.stdout.replace(/\n$/, '');
+  }
+
+  /** A file at an entry whose path holds `segment`, and the refusal `resolve()` prints. */
+  async function blocked(segment: string): Promise<string> {
+    seam.root = join(tempDir('sigil-quote-'), segment);
+    mkdirSync(dirname(entry()), { recursive: true });
+    writeFileSync(entry(), 'not a runtime');
+
+    const failure = await resolve('node', VERSION, TARGET).catch((error: Error) => error);
+
+    expect(failure).toBeInstanceOf(CLIError);
+    expect((failure as Error).message).toContain(entry());
+    expect(lstatSync(entry()).isFile()).toBe(true);
+
+    return (failure as Error).message;
+  }
+
+  /**
+   * The printed command has to come back from the shell as the path it names.
+   *
+   * `$` and a backtick expand inside the double quotes the hint used to print, and a `"` ends
+   * them, so each of the three is its own path. zsh as well as bash: both expand those, and zsh
+   * is the shell a diagnostic is pasted into by default where it is installed.
+   */
+  function pins(message: string, path: string): void {
+    for (const command of removalCommands(message)) {
+      const bash = shellArgument(command, 'bash');
+
+      if (bash !== undefined) {
+        expect(bash).toBe(path);
+      }
+
+      const zsh = shellArgument(command, 'zsh');
+
+      if (zsh !== undefined) {
+        expect(zsh).toBe(path);
+      }
+
+      // where neither shell is installed, the spelling is what still pins the quotes
+      expect(command).toContain(`'${path}'`);
+    }
+  }
+
+  // `$HOME` and `echo` are the expansions a broken quoting would perform. The payload is `echo`,
+  // so a quoting that still expands runs nothing else.
+  it.each([
+    ['$', 'hold$HOME'],
+    ['a backtick', 'hold`echo PWNED`'],
+  ])('should quote a cache path holding %s', async (_label, segment) => {
+    const message = await blocked(segment);
+
+    pins(message, entry());
+  });
+
+  // a file name cannot hold `"` on Windows, so this case is the platforms that can make one
+  it.skipIf(process.platform === 'win32')(
+    'should quote a cache path holding a double quote',
+    async () => {
+      const message = await blocked('hold"quote');
+
+      pins(message, entry());
     }
   );
 });
