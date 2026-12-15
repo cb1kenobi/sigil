@@ -4684,6 +4684,29 @@ other is refused with numbers.
   The spawned toolchain tests in `runtime-range.test.ts` cannot mock `node:os` and have the
   `.git` alone, so a `TMPDIR` inside a pnpm or Yarn workspace can still break those.
 
+  **The rest of the suite was audited, and the one unbounded refusal now plants its own
+  ceiling (SIG-1179).** SIG-1150 planted the boundary in the tests it was looking at. The
+  walk is reached from a test in exactly two files, and `should list every test that reads a
+  package manager from a temp directory` fails when a third calls `packageManagerOf`,
+  `detectedManager`, `installCommand`, `pnpFileOf` or `checkRuntime`.
+  `runtime-range-followups.test.ts` plants `bounded()` and mocks home to the temp directory,
+  and each assertion that names a manager plants that answer in a directory the test owns.
+  `runtime-range.test.ts` plants `bounded()` on every app whose refusal prints an install
+  line. The one that did not was the hoisted runtime reached through a symlink: it built the
+  repository with `tempDir()` and then discarded the bounded root `appWith()` had made, so
+  the refusal walked past the temp directory and a `yarn.lock` above it changed `npm install`
+  into `yarn add`. The assertion matched only the version, so the suite still passed. It now
+  plants that lockfile above a repository it bounds, and the refusal has to say `npm install`.
+  Taking the boundary off fails that test on `yarn add`. A spawned `sigil check` or `sigil
+  build` from this checkout does not walk: the toolchain's peer range is `workspace:^`, and
+  `checkRuntime` returns before the install line. The only spawned toolchain with a real
+  range is `toolchainWith()` in that same file. The app it lets through is in range, so the
+  walk never runs; the three it refuses are `bounded()`. The same audit ran the suite with
+  `TMPDIR` under a directory holding a `yarn.lock` and a `bun.lock`. Nothing else failed. A
+  real `npm`, `pnpm` or `bun` install in a temp directory does not treat those two files as a
+  workspace, `installedPnpmVersion()` only asks `pnpm --version`, and the website's package
+  manager is browser storage.
+
   **`pnpm add` at a workspace root says `-w`, measured (SIG-1150).** Adding a tarball in a
   scratch workspace (`pnpm-workspace.yaml` plus a member package, a scratch store): **pnpm 9.15.9
   exits 1 with `ERR_PNPM_ADDING_TO_ROOT`** and asks for `-w`, while **10.34.10, 11.29.1 and 12.23.0

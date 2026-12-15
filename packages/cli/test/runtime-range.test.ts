@@ -87,10 +87,16 @@ describe('the runtime an app has installed', () => {
     );
   });
 
-  it('should find a hoisted runtime from an app reached through a symlink', () => {
+  it('should find a hoisted runtime through a symlink without reading a lockfile above its temp directory', () => {
     // `sigil check link` has the runtime above the app's real path and not above the
-    // link's, and refusing it as not installed told the author to install what was there
-    const repo = tempDir('sigil-runtime-range-hoist-');
+    // link's, and refusing it as not installed told the author to install what was there.
+    // The repository used to be a plain temp directory, and the bounded root `appWith`
+    // plants was thrown away with the spread, so the refusal walked out of the temp
+    // directory. A `yarn.lock` above it turned `npm install` into `yarn add`, and the
+    // assertion matched only the version, so the suite still passed (SIG-1179).
+    const above = tempDir('sigil-runtime-range-hoist-above-');
+    writeFileSync(join(above, 'yarn.lock'), '');
+    const repo = bounded(join(above, 'repo'));
     const pkg = join(repo, 'node_modules', '@ttylabs', 'sigil');
     mkdirSync(pkg, { recursive: true });
     writeFileSync(join(pkg, 'package.json'), JSON.stringify({ version: '1.2.0' }));
@@ -101,7 +107,14 @@ describe('the runtime an app has installed', () => {
 
     const app = { ...appWith(undefined), root: link };
     expect(() => checkRuntime(app, own)).not.toThrow();
-    expect(() => checkRuntime(app, { range: '^2.0.0', version: '2.0.0' })).toThrow(/1\.2\.0/u);
+    let message = '';
+    try {
+      checkRuntime(app, { range: '^2.0.0', version: '2.0.0' });
+    } catch (e: unknown) {
+      message = (e as Error).message;
+    }
+    expect(message).toContain('@ttylabs/sigil 1.2.0');
+    expect(message).toContain(`npm install ${word('@ttylabs/sigil@^2.0.0')}`);
   });
 
   it('should quote what it prints for a shell when the range has a space in it', () => {
