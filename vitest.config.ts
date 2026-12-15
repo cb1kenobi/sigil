@@ -1,4 +1,12 @@
-import { configDefaults, defineConfig, type ViteUserConfig } from 'vitest/config';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  configDefaults,
+  defineConfig,
+  type TestProjectInlineConfiguration,
+  type ViteUserConfig,
+} from 'vitest/config';
 
 /**
  * One vitest run over every package, rather than one vitest per package driven
@@ -13,8 +21,63 @@ import { configDefaults, defineConfig, type ViteUserConfig } from 'vitest/config
  * cached run replays fifteen hundred lines of output that look like a fresh one.
  * The whole suite runs in under a second, so there was never much cache to win.
  *
- * Each package keeps its own config; this only gathers them.
+ * Each package keeps its own config; this only gathers them. An example has no
+ * config of its own, and a directory project inherits nothing, so each example
+ * is an inline project below -- the one place it is given the timeout report.
+ * See "A test that timed out says how long it really took" in
+ * `packages/sigil/src/testing/AGENTS.md`.
  */
+const rootDir = dirname(fileURLToPath(import.meta.url));
+
+/**
+ * The one setup file. Its path is absolute because vitest resolves a setup file
+ * from the project root, and an example's root is its own directory.
+ * `SIGIL_NO_TIMEOUT_REPORT` is how the test of the file runs an example without
+ * it; a normal run never sets it.
+ */
+const timeoutReport = join(rootDir, 'packages/sigil/test/timeout-report.ts');
+const exampleSetup = process.env.SIGIL_NO_TIMEOUT_REPORT ? [] : [timeoutReport];
+
+/** The manifest's name, which is the project name a directory project would have had. */
+function exampleName(dir: string, fallback: string): string {
+  const manifestPath = join(dir, 'package.json');
+  if (!existsSync(manifestPath)) {
+    return fallback;
+  }
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as { name?: unknown };
+  return typeof manifest.name === 'string' && manifest.name !== '' ? manifest.name : fallback;
+}
+
+/**
+ * One project per example directory. `extends: false` keeps the defaults a
+ * directory project has. The default `extends` re-loads this file, and with
+ * `SIGIL_TEST_DURATIONS` set that puts the durations reporter on the example,
+ * which a directory project does not have. The name and the root are what the
+ * `examples/*` glob used to resolve, and the setup file is the only thing added.
+ * A config file in the directory is not read. `timeout-report.test.ts` fails
+ * if one of the names `resolveDirectoryConfig` searches for appears there, so
+ * whoever adds it decides rather than having this run ignore the file.
+ */
+function exampleProjects(setupFiles: string[]): TestProjectInlineConfiguration[] {
+  const examples = join(rootDir, 'examples');
+  return readdirSync(examples, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort((a, b) => a.localeCompare(b))
+    .map((name) => {
+      const dir = join(examples, name);
+      const project: TestProjectInlineConfiguration = {
+        extends: false,
+        test: {
+          name: exampleName(dir, name),
+          root: dir,
+          setupFiles,
+        },
+      };
+      return project;
+    });
+}
+
 const config: ViteUserConfig = defineConfig({
   test: {
     // coverage is workspace-global rather than per-project, so each package's
@@ -26,11 +89,10 @@ const config: ViteUserConfig = defineConfig({
       include: ['packages/*/src/**/*.ts'],
       reporter: ['html', 'lcov', 'text'],
     },
-    // each example is a project of its own, so its tests run under its own
-    // name with nothing to configure. The markdown beside them has to be
-    // excluded by name: a glob that matches a file is read as a config file,
-    // and vitest refuses `examples/AGENTS.md` as one rather than skipping it
-    projects: ['packages/*', 'examples/*', '!examples/*.md'],
+    // packages keep the config in their own directory. Examples are inline, one
+    // per directory, so a file beside them (examples/AGENTS.md) is not a project
+    // and is not read as a config. See the comment on exampleProjects()
+    projects: ['packages/*', ...exampleProjects(exampleSetup)],
     // a second reporter, beside whatever vitest would have used (its own default
     // list, which is the agent reporter under an agent and adds
     // `github-actions` on Actions), only when a run asks for it by naming a

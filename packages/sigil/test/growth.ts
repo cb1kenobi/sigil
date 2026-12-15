@@ -7,7 +7,7 @@
  * `markdown-malformed.test.ts` each had their own, and the one that had not been
  * through SIG-627 and SIG-640 timed out on a macOS runner.
  *
- * Six things make it stable, each one a failure measured on a loaded machine.
+ * Seven things make it stable, each one a failure measured on a loaded machine.
  *
  * - **CPU time rather than wall time** where the platform can say it (SIG-627). A
  *   wall-clock best of seven survives a stall that lands on some of the runs and
@@ -81,6 +81,20 @@
  *   the samples over: a best that holds a zero is zero for every run after it, and a
  *   batch of one or two clock steps is not a span. A clock that never moves still
  *   ends at {@link MOST_READS} and says so.
+ * - **A cap a fast read can fill the span under** (SIG-1175). The count stops at
+ *   {@link MOST_READS}, and a batch that reaches it without filling the span is
+ *   the cap's ratio rather than the clock's. Comparing two template-hole stacks
+ *   costs about 0.01 µs, and 4096 of those are a few hundredths of a millisecond,
+ *   so on a tick clock that ratio was the cap's. The read repeats the comparison
+ *   and one read is then about 1 µs, which fills the span. An unclosed comment
+ *   of 32 KB is about 1.3 µs. 4096 of those are about 5 ms, short of the 10 ms
+ *   second look, and SIG-1145's diagnostic -- the same sizing, at a cap of 4096 --
+ *   read that shape from 6.5 to 63 against a limit of 24 (run 49090516064). The
+ *   count is sized so a read of about 0.05 µs fills {@link TICKED_SPAN} with room. A
+ *   tick-clock look that reaches the cap with the clock having moved, under a quarter
+ *   of the span where the sizing would have kept doubling, is refused. A batch the
+ *   clock read as nothing keeps the wall ratio, and a fine clock's short batch is
+ *   still a measurement.
  */
 
 /** Milliseconds this thread has spent running, in the units the CPU clock keeps. */
@@ -203,7 +217,19 @@ export const TICKED_SPAN = 10;
  * ever.
  */
 export const SPAN = 3;
-export const MOST_READS = 4096;
+
+/**
+ * The most reads of the small side one batch may make (SIG-1175). The batch
+ * stops when it fills the span or when it reaches this, and on a clock that
+ * bills in ticks a batch that reaches it without filling the span is not a
+ * measurement: 4096 of a read under about 2.4 µs never fill the 10 ms second
+ * look, so the ratio was how the cap and a tick divide. A template-hole
+ * comparison is about 0.01 µs; the read that makes one repeats it until a read
+ * is about 1 µs. An unclosed block comment of 32 KB is about 1.3 µs. A read of
+ * about 0.05 µs fills {@link TICKED_SPAN} with room at this cap. A read that
+ * cannot, and whose clock did move, is refused on that look.
+ */
+export const MOST_READS = 262144;
 
 /** How many times each side is read, taking turns, the best of which is kept. */
 const RUNS = 7;
@@ -249,6 +275,25 @@ const largeReadsFor = (smallReads: number, factor: number): number =>
  */
 const regrow = (elapsed: number, smallReads: number, span: number): boolean =>
   elapsed < span / 4 && smallReads < MOST_READS;
+
+/**
+ * Whether the shortest batch hit {@link MOST_READS} under a quarter of the span,
+ * and the clock moved (SIG-1175). That is where {@link regrow} would have gone on
+ * doubling, so the cap is what stopped it, and the two rules agree: an uncapped
+ * batch from a quarter of the span up is a measurement, and so is a capped one.
+ * Refusing every capped batch short of the whole span made a read near 0.02 µs
+ * pass or throw on the tick's phase, as a 2-tick batch stopped and a 3-tick one
+ * grew to the cap. A shortest batch of zero is a clock that read nothing, and the
+ * second look keeps the wall ratio. A fine clock is not asked. A short batch there
+ * is still a measurement.
+ */
+const cappedShort = (elapsed: number, reads: number, span: number): boolean =>
+  reads >= MOST_READS && elapsed > 0 && elapsed < span / 4;
+
+/** What {@link cappedShort} says, naming the shape. One wording for both forms. */
+function tooFast(label: string, span: number): never {
+  throw new Error(`${label}: a small read is too fast to fill ${span} ms in ${MOST_READS} reads`);
+}
 
 /** The ratio of the two best reads, or the error that says the clock read nothing. */
 function ratioOf(bestSmall: number, bestLarge: number, reads: number, label: string): number {
@@ -321,7 +366,7 @@ export function growthOf<Input = string>(
   span: number = SPAN,
   limit: number = Infinity
 ): number {
-  const look = (clock: Clock, wide: number, extra: number): Bests => {
+  const look = (clock: Clock, wide: number, extra: number, refuse = false): Bests => {
     const time = (input: Input, reads: number): number => {
       const stop = clock();
       for (let at = 0; at < reads; at++) {
@@ -339,6 +384,9 @@ export function growthOf<Input = string>(
     let largeReads = largeReadsFor(smallReads, factor);
     let bestSmall = Infinity;
     let bestLarge = Infinity;
+    // the shortest of the seven small batches. A zero among them is a clock that
+    // read nothing, so one positive sample does not refuse ahead of it (SIG-1175)
+    let bestElapsed = Infinity;
     // the budget is counted from the first run, so that a read whose seven runs
     // already took longer than it has no extra ones; a count sized again within the
     // seven starts it over, one sized again after them does not (SIG-727)
@@ -356,11 +404,18 @@ export function growthOf<Input = string>(
         largeReads = largeReadsFor(smallReads, factor);
         bestSmall = Infinity;
         bestLarge = Infinity;
+        bestElapsed = Infinity;
         run = 0;
         continue;
       }
+      bestElapsed = Math.min(bestElapsed, elapsed);
       bestSmall = Math.min(bestSmall, elapsed / smallReads);
       bestLarge = Math.min(bestLarge, time(large, largeReads) / largeReads);
+      // judged on the shortest batch, after seven runs and not on the first
+      // sample: a zero among them is a clock that read nothing (SIG-1175)
+      if (run >= RUNS && refuse && cappedShort(bestElapsed, smallReads, wide)) {
+        tooFast(label, wide);
+      }
       if (run >= RUNS && (settled(bestSmall, bestLarge, limit) || performance.now() >= until)) {
         return { bestLarge, bestSmall, reads: smallReads };
       }
@@ -368,7 +423,7 @@ export function growthOf<Input = string>(
   };
   let found = look(plain, span, ticked ? 0 : EXTRA_MS);
   if (ticked && !settled(found.bestSmall, found.bestLarge, limit)) {
-    const again = look(ticks, Math.max(span, TICKED_SPAN), EXTRA_MS);
+    const again = look(ticks, Math.max(span, TICKED_SPAN), EXTRA_MS, true);
     // a read too fast for a tick clock to tell from none has no second look to give,
     // and the first one's ratio, which is over the limit, stands
     if (again.bestSmall > 0) {
@@ -406,7 +461,12 @@ export async function growthOfAsync<Input = string>(
   span: number = SPAN,
   limit: number = Infinity
 ): Promise<number> {
-  const look = async (clock: Clock, wide: number, extra: number): Promise<Bests> => {
+  const look = async (
+    clock: Clock,
+    wide: number,
+    extra: number,
+    refuse = false
+  ): Promise<Bests> => {
     const time = async (input: Input, reads: number): Promise<number> => {
       const stop = clock();
       for (let at = 0; at < reads; at++) {
@@ -423,6 +483,8 @@ export async function growthOfAsync<Input = string>(
     let largeReads = largeReadsFor(smallReads, factor);
     let bestSmall = Infinity;
     let bestLarge = Infinity;
+    // for the reason {@link growthOf} gives (SIG-1175)
+    let bestElapsed = Infinity;
     // counted from the first run, and started over by a count sized again within
     // the seven, for the reasons {@link growthOf} gives
     let until = performance.now() + extra;
@@ -439,11 +501,17 @@ export async function growthOfAsync<Input = string>(
         largeReads = largeReadsFor(smallReads, factor);
         bestSmall = Infinity;
         bestLarge = Infinity;
+        bestElapsed = Infinity;
         run = 0;
         continue;
       }
+      bestElapsed = Math.min(bestElapsed, elapsed);
       bestSmall = Math.min(bestSmall, elapsed / smallReads);
       bestLarge = Math.min(bestLarge, (await time(large, largeReads)) / largeReads);
+      // for the reason {@link growthOf} gives (SIG-1175)
+      if (run >= RUNS && refuse && cappedShort(bestElapsed, smallReads, wide)) {
+        tooFast(label, wide);
+      }
       if (run >= RUNS && (settled(bestSmall, bestLarge, limit) || performance.now() >= until)) {
         return { bestLarge, bestSmall, reads: smallReads };
       }
@@ -451,7 +519,7 @@ export async function growthOfAsync<Input = string>(
   };
   let found = await look(plain, span, ticked ? 0 : EXTRA_MS);
   if (ticked && !settled(found.bestSmall, found.bestLarge, limit)) {
-    const again = await look(ticks, Math.max(span, TICKED_SPAN), EXTRA_MS);
+    const again = await look(ticks, Math.max(span, TICKED_SPAN), EXTRA_MS, true);
     // for the reason {@link growthOf} gives
     if (again.bestSmall > 0) {
       found = again;

@@ -8953,8 +8953,10 @@ have.
   U+009C interrupted and take the text between. The linear pass over an unended string
   sequence is unchanged and holds for a run of C1: 100,000 lone U+009D took 10 ms, an
   `ESC ]` over them 2.8 ms, and 30,000 quote pairs 5.5 ms, and `test/ansi/strip.test.ts`
-  asserts the first two, a CSI over 100,000 spaces and 20,000 words with a 2 s bound. The SIG-724 sabotage, each case failing where it
-  should: `formatLine()` without the option fails two, a U+009C that terminates fails
+  asserts the first two, a CSI over 100,000 spaces and 20,000 words. The time is a
+  ratio now (SIG-1174), in the entry on the checks SIG-1144 left. The SIG-724
+  sabotage, each case failing where it should: `formatLine()` without the option
+  fails two, a U+009C that terminates fails
   two, the CSI keeping its U+009B fails three, and ignoring the option fails six. Of the
   places the grammar is read with the option, `whole` and `any` each fail nothing
   alone, since the other still refuses what only a C1 form would match, and fail six
@@ -14284,8 +14286,8 @@ there is the bars, which are drawn on every line.
   | `completion-live-interrupt.test.ts`, Ctrl-C back at the prompt                                         | 2,000 ms                              | 10 to 55 ms                                                    | 36x                                                               | safe; the bound is under the watchdog's 3 s, which is what an app left to it reads                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
   | `completion-live.test.ts` (sigil), a source that never answers                                         | 5,000 ms                              | 32 ms, for a 30 ms timeout                                     | 150x                                                              | safe                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
   | `vt/spawn.test.ts` and the Bun host, the wait at the cap                                               | 1,900 to 5,000 ms                     | 2,004 to 2,500 ms                                              | 2x the design's own ceiling                                       | **upper bound safe, lower bound was not**: 2,500 is nominally the cap and the 500 ms read after it, so a stall of 2.5 s past that is what it takes. But the child exits at once and the grandchild has to start and write within the 250 ms a quiet pipe is given; at 400 ms it ends at about 252 ms with nothing read, which fails `reads > 0` and `waited >= 1900` together. Measured gap at load 18 to 27: 21 to 43 ms, 6 to 12x. Fixed: the grandchild writes, tells its parent on a pipe of their own, and the parent exits on that; passes with the grandchild held back 600 ms |
-  | `vt/keys.test.ts`, a 20,000-deep paste marker                                                          | 1,000 ms                              | 4 ms                                                           | 250x                                                              | safe; the quadratic is seconds                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-  | `ansi/strip.test.ts`, 100,000 C1 characters                                                            | 2,000 ms                              | 32 ms                                                          | 62x                                                               | safe; the quadratic was ten seconds                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+  | `vt/keys.test.ts`, a 20,000-deep paste marker                                                          | 1,000 ms                              | 4 ms                                                           | 250x                                                              | a ratio now (SIG-1174); the quadratic is seconds                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+  | `ansi/strip.test.ts`, 100,000 C1 characters                                                            | 2,000 ms                              | 32 ms                                                          | 62x                                                               | a ratio now (SIG-1174); the quadratic was ten seconds                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
   | `png/decode.test.ts`, the inflate bomb                                                                 | 1,000 ms                              | 2 ms                                                           | 500x                                                              | safe, SIG-657's hang guard                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
   | `screenshot/rasterize.test.ts`, refusing a 4000 x 4000 grid                                            | 250 ms                                | under 1 ms                                                     | over 250x                                                         | safe, and `read` is asserted 0, which is the work counted                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
   | `screenshot/rasterize.test.ts`, a glyph off the 16-bit plane                                           | 2,000 ms                              | under 1 ms                                                     | over 2,000x                                                       | safe                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
@@ -14295,27 +14297,63 @@ there is the bars, which are drawn on every line.
   | `cli/test/repl-history.test.ts`, a trim and an append against `STALE_LOCK`                             | median 1,500, p95 3,000, p99 1,500 ms | median 3.9 ms and p95 6.3 for the trim, p99 3.1 for the append | 380x here, 4.6x on the Windows job the test names (median 326 ms) | safe: sized from Windows jobs already, and a median and a percentile rather than a maximum                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
   | `signals/deep-chain.test.ts`, `passonce`                                                               | 2,000 ms                              | 0 ms                                                           | 0 ms of 2,000                                                     | safe: it is a hang guard, a write that never returns                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
   | `examples/chat/test/assistant.test.ts`, an abort over a 60 s pace                                      | 5,000 ms                              | 11 ms                                                          | 450x                                                              | safe                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-  | `website/test/nearest-route.test.ts`, an enormous address                                              | 500 ms                                | 0.7 ms                                                         | 700x                                                              | safe                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+  | `website/test/nearest-route.test.ts`, an enormous address                                              | 500 ms                                | 0.7 ms                                                         | 700x                                                              | a ratio now (SIG-1174)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 
   `extensions/install/dependencies.test.ts` holds three more (`timeout + 5000`,
   `timeout + 8000`, `< 8000` over a stand-in that sleeps 10 s and a 2.5 s deadline).
   They are not assessed here: another ticket's stack owns that file (SIG-1127,
   SIG-1128). Margins: 5 s and 8 s past the kill and 5.5 s past the listing's deadline.
 
-  What was **not** changed, and why it is not a gap. A `growthOf()` over a few of
-  the linear-time bounds above (`strip`, `keys`, `nearest-route`) would be a better
-  test than a bound and was left, because each already has two orders of magnitude
-  of headroom against a loaded machine and a quadratic is another order over that, so
-  a ratio would buy a margin that is not short. The smallest margin is the 2x on the cap
-  above and the 4.6x of the trim on Windows; the thinnest on this machine is the 6.5x of
-  the 20,000-value list. The shells' bounds read 3 s
-  whatever the load because that is the script's own watchdog, a timer and not CPU.
+  What was **not** changed then. A `growthOf()` over `strip`, `keys` and
+  `nearest-route` would have been a better test than a bound. They were left,
+  because each already had two orders of magnitude of headroom against a loaded
+  machine and a quadratic is another order over that. SIG-1174 moved those three
+  onto `growthOf()` anyway, in the entry below: a bound is one clock, and the
+  checks that already used the ratio had the CPU clock, the extra samples and the
+  tick-clock look, which a bound does not. The rest of the table stayed. The
+  smallest margin is the 2x on the cap above and the 4.6x of the trim on Windows;
+  the thinnest on this machine is the 6.5x of the 20,000-value list. The shells'
+  bounds read 3 s whatever the load because that is the script's own watchdog, a
+  timer and not CPU.
   Not looked at: a test with a timeout and no
   clock, which is SIG-861's, and a test that sleeps a fixed real time and then asserts
   something happened, which reads no clock and is a wall-clock bound all the same
   (SIG-1144's review sampled `terminal/signals.test.ts` at 100 ms for an EPIPE,
   `testing/spawn.test.ts` at 450 and 350 ms against 300 and 200, `install/upgrade.test.ts`
   at 150 ms, `examples/disk-usage` at 50 to 300 ms: about 200 sites, none measured).
+
+- **The three linear-time bounds SIG-1144 left are ratios now (SIG-1174).**
+  `growthOf()` already has the CPU clock, the extra samples and the tick-clock
+  look. A bound is one clock. Each check reads a size and eight times it and must
+  come in under 24, where linear is eight and quadratic is sixty-four. The sizes
+  are small enough that a quadratic fails the assertion in a few seconds rather
+  than spending the read. The two vitest checks fail inside the file's
+  ten-second timeout. The website check runs under `node --test`, which has no
+  timeout, and fails its assertion after about 14 s.
+
+  `stripWellFormed()` of a run of lone U+009D is the shape that resumed one
+  character into a match and took 10.8 s at 100,000. 1,000 against 8,000 read
+  6.8. Resuming at `found.index + 1`, instead of marking every introducer in the
+  match in one pass, read 53.4. The 100,000 stays, for the stack: a ratio cannot
+  see a recursion that overflows at about 2,000. The same function with
+  `{ c1: 'text' }` was the 2,000 ms bound (32 ms at SIG-1144's load). 2,000
+  against 16,000 read 7.9. Text mode matches each C1 as one character, so that
+  resume stays linear there; a scan of the tail at every match read 48.5. The
+  four shapes at 100,000 stay as the answers, untimed.
+
+  `encodePaste()` of a marker nested 500 deep against 4,000 was the 1,000 ms
+  bound at depth 20,000 (4 ms at that load). It read 7.6. Joining the whole paste
+  on every character, instead of the six-character tail, read 64.8.
+
+  `nearestRoute()` of an address of 1,000 characters against 8,000 read 5.1.
+  Both sizes are already longer than every route, so the length bailout is taken
+  on both, and 8,000 rather than the old 100,000 so a quadratic returns a ratio
+  instead of one read of a minute. Walking the address against itself before the
+  bailout read 65.3. Taking the bailout out stayed linear, 7.8: the matrix is the
+  address times a short route, a constant on a linear walk, which is the 78 ms
+  against 5.9 ms already written beside `nearMiss()`. A ratio of two sizes
+  cannot see a constant, and the old 500 ms bound could not either, since
+  78 is under 500. It is not pinned separately.
 
 - **The read count is sized after a warm-up read and sized again by a batch that
   does not fill the span, because one cold read decided it (SIG-727).**
@@ -14356,6 +14394,41 @@ there is the bars, which are drawn on every line.
   whole steps of fifty microseconds, so nothing in it is a wall-clock bound: with
   `growth.ts` as it was on `main` 10 of the 25 tests in the file fail, with the CI
   message, and with the regrow reduced to a zero check 4 do.
+
+- **A small read under about 2.4 µs used to be measured as the cap (SIG-1175).**
+  `growthOf()` repeats the small side until the batch fills the span, and stops at
+  `MOST_READS`. At 4096, a read under about 2.4 µs can never fill the 10 ms second
+  look, and the ratio is then how that cap and one tick of the CPU clock divide.
+  Comparing two template-hole stacks (`equal()` in `highlight.test.ts`) is about
+  0.01 µs, measured on this machine: the stacks are told apart by their hash before
+  any walk, and 262144 of those comparisons are about 3 ms, which still does not
+  fill the look. The read does the comparison 128 times. One read is then about
+  1 µs and fills the span well under the cap, and the ratio is unchanged because
+  both sides repeat alike. An unclosed block comment of 32 KB is about 1.3 µs
+  here. SIG-1145's diagnostic is the same sizing as `growthOf`, at a cap of 4096,
+  three repetitions of it -- not a loop of a hundred. On the hosted Ubuntu jobs of
+  run 49090516064 that shape's 10 ms tick-clock readings ran from 6.5 to 63 against
+  a limit of 24. 63 is one of those readings. There is no 0. The other callers are
+  slower. The shell and markdown highlighters, the malformed-markdown parses, the
+  paste, the re-match and the redaction are tens of microseconds to milliseconds;
+  the heading with a line separator is 5.3 µs at the 512 characters it is held to,
+  and 4096 of those are 22 ms, so the span fills and the size stays, because a
+  larger one makes the cubic regression hang. `groupMultiselect()` opening a list
+  carries a screen and two ticks, which is not this. The cap is 262144, so a read
+  of about 0.05 µs fills 10 ms with room. A tick-clock look that reaches it with the
+  clock having moved, under a quarter of the span, is refused, a batch of one or
+  two ticks included. A quarter is where the sizing stops doubling an uncapped
+  batch, so a capped batch past it is a measurement as an uncapped one is: refusing
+  every capped batch short of the whole span made a read near 0.02 µs pass or throw
+  on the tick's phase, since a 2-tick batch stopped growing and a 3-tick one grew to
+  the cap. A batch the clock read as nothing keeps the wall ratio. A
+  fine clock is not asked: the wall clock resolved the same short batch. A clean
+  four-millisecond clock stays on the wall clock, as SIG-1145 recorded; scaling
+  its span is still the thing to do when one turns up, and a read this cap cannot
+  fill would then say so rather than pass. Pinned by `should read a fraction of a
+  microsecond as its growth and not as the cap`, `should read a capped batch past
+  a quarter of the span as its growth` and `should refuse a capped batch of only a
+  tick or two`, on the fake tick clock the rest of that file uses.
 
 - **The ticket's other lazy figure, 0.54 s for 128 KB, was the parser, and is
   left.** `parseMarkdown()` of 64,000 lazy lines took 8 ms unquoted and 493 ms

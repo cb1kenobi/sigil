@@ -10,7 +10,7 @@ import {
   type Tui,
 } from '../src/scaffold/index.ts';
 import { installSigil } from './installed-sigil.ts';
-import { OWN_SUITE } from './own-suite.ts';
+import { NESTED_VITEST_CACHE, OWN_SUITE } from './own-suite.ts';
 import { REMOVAL_TIMEOUT, removeTempDir, tempDir } from './temp.ts';
 import { ttyPreload, typeKeys } from './tty-child.ts';
 import { whichSync } from '@ttylabs/sigil/which';
@@ -1873,7 +1873,9 @@ function spawnNode(cwd: string, signal: AbortSignal, argv: readonly string[]): P
   return new Promise((settle, fail) => {
     const child = spawn(process.execPath, argv, {
       cwd,
-      env: { ...process.env, COLUMNS: '80', NO_COLOR: '1' },
+      // `NESTED_VITEST_CACHE` keeps a nested suite's module cache inside the temp app
+      // when a workspace root sits above `TMPDIR` (SIG-1179). Other node runs ignore it.
+      env: { ...process.env, COLUMNS: '80', NO_COLOR: '1', ...NESTED_VITEST_CACHE },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     // a failure to end the tree is what the child's promise rejects with, so

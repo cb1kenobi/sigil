@@ -122,6 +122,24 @@ the `ui` tag run by plain `node`.
   input` asks every example build as well as the published ones. `hello` is
   that case: it includes `src` and `test`, as an app `sigil new` scaffolds
   does, so `examples/hello/turbo.json` exists and a test edit rebuilds it.
+  The directories are not the files. That test asks that each `include`
+  directory has something hashed under it, and a file the compiler pulls in
+  from outside those directories is invisible to it -- the `.d.mts` a `.mjs`
+  import brought into `@ttylabs/cli`, which a walk of the specifiers never
+  saw (SIG-1146). `sigil build` type-checks with that same `tsc` over
+  `tsconfig.json`, so `should hash every file that a sigil build compiles`
+  asks `compiledBy()` of every example build and of every other task whose
+  command runs `sigil build`. Flags stay in the check, because `typeCheck()`
+  reads the app root's `tsconfig.json` whatever `--out` or `--no-sourcemap`
+  was. Every part of the chain has to be that command. A flagless `pnpm exec`,
+  `pnpm`, `npx`, `bunx` or `yarn` may stand in front of it, and a `[dir]`
+  argument builds somewhere else. Anything else -- a `cd`, `env`, `pnpm -C`,
+  `command`, a script that runs one -- is a directory this test does not
+  reconstruct, and the test fails naming the task and the command (SIG-1176).
+  An example whose build script the reader does not take for `sigil build`
+  fails the same way, so one build cannot leave the set while the others still
+  satisfy the length check. `@ttylabs/cli`'s build is `node src/sigil.ts build`
+  and stays on the test that names that task.
 
 - **`--version` answers the same from both entries, and only the unbuilt one
   says it.** `sigil build` bakes the manifest's version into the bin and
@@ -255,8 +273,9 @@ the `ui` tag run by plain `node`.
   and a table beside its `KEYED` would cover both entries of every example with no
   copy -- at the cost of the tests leaving the example, and of a new example owing
   a row there instead of a file. A loose file in `examples/` is not an answer:
-  `vitest.config.ts` reads every entry of `examples/*` as a project, so it is
-  parsed as a config. What _was_ copied, and is not now, is reading which mouse
+  the root vitest config makes one project per example directory, rooted in that
+  directory, so a file beside the directories is neither a project nor a test
+  the suite runs. What _was_ copied, and is not now, is reading which mouse
   modes the run turned on: SIG-616 published that as `Screen.mouse` in
   `@ttylabs/sigil/testing`, which the tests read the way `alternate` is read -- on
   after the first frame, off after `q` -- instead of searching the child's bytes
@@ -386,9 +405,26 @@ the `ui` tag run by plain `node`.
   have was removed rather than kept as a ritual, and the sabotage that puts it
   back fails nothing, which is the evidence it was never load bearing.
 
-- **`'!examples/*.md'` in the root vitest `projects`.** A projects glob that
-  matches a file reads it as a config file, and vitest refuses
-  `examples/AGENTS.md` as one with a startup error rather than skipping it.
+- **An example is an inline project of the root vitest config, and it has no
+  config of its own (SIG-1209).** `projects` names `packages/*` and one inline
+  project per directory under `examples/`. A glob of `examples/*` used to find
+  those projects, and it also matched `examples/AGENTS.md`, which vitest refused
+  as a config file rather than skipping it; `!examples/*.md` was that glob's
+  exclusion. There is no glob now, so a markdown file beside the directories is
+  not read as a config. Each project sets `extends: false` and adds only the
+  timeout-report setup file, the one `packages/sigil` defines, so a test in an
+  example that times out prints the same lines a package's does. The report is
+  the root run's. An example's own `test` script is `vitest run` with no
+  config, so a vitest started in the example directory prints only the limit.
+  That was accepted: no example gains a config it does not otherwise need, and
+  CI runs the root. An inline project does not consult a config file in the
+  directory, which is what `resolveDirectoryConfig` did for the glob, so the
+  static test fails when an example directory holds one of the twelve
+  `vitest.config.*` or `vite.config.*` names vitest 5.1.2 searches for. Its root
+  is the example directory, which is what a directory project had, and its name
+  is the manifest's. The decision is recorded with what vitest 5.1.2 actually merges,
+  under "A test that timed out says how long it really took" in
+  `packages/sigil/src/testing/AGENTS.md`.
 
 - **Sabotage, against the first harness: fifteen, none survived, one caught by
   the build rather than the suite, and one test written before the pass.** Dropping the example from the

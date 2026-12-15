@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /**
@@ -13,9 +13,9 @@ import { join } from 'node:path';
  * It is a ceiling only while no workspace root -- a `pnpm-workspace.yaml`, or a `package.json`
  * with `workspaces` -- is above the temp directory short of home: the walk goes past a `.git`
  * with one above it, which is how a submodule or a clone inside a workspace finds it. So a
- * `TMPDIR` inside a workspace breaks it. `runtime-range-followups.test.ts` mocks home to the
- * temp directory, which closes that; a test that spawns the toolchain cannot mock `node:os` and
- * relies on the `.git` alone.
+ * `TMPDIR` inside a workspace breaks a test that planted only this. `capped()` is the ceiling
+ * that case cannot pass, and it names no manager. `runtime-range-followups.test.ts` mocks home
+ * to the temp directory instead, which closes it without a workspace root of the app's own.
  *
  * @param dir - The directory, made if it is not there.
  * @param how - `directory` for a `.git` directory, `file` for what a worktree and a
@@ -29,5 +29,33 @@ export function bounded(dir: string, how: 'directory' | 'file' = 'directory'): s
   } else {
     mkdirSync(join(dir, '.git'), { recursive: true });
   }
+  return dir;
+}
+
+/**
+ * Makes `dir` a workspace root that names no package manager, and returns it (SIG-1179).
+ *
+ * A `.git` stops the walk unless a workspace root sits above it, short of home. A
+ * `package.json` with `workspaces` stops the walk whatever is above, and an empty list is
+ * not a manager: there is no lockfile and no `pnpm-workspace.yaml`, so the answer stays
+ * `npm`. A `pnpm-workspace.yaml` would name pnpm, which is why the ceiling is this field.
+ * A manifest already there keeps every other field. A `workspaces` it already has is left
+ * alone, because that one may be the answer a test planted.
+ *
+ * @param dir - The directory, made if it is not there.
+ * @returns `dir`.
+ */
+export function capped(dir: string): string {
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, 'package.json');
+  const parsed: unknown = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new Error(`Expected ${file} to be a JSON object`);
+  }
+  const manifest = parsed as Record<string, unknown>;
+  if (!Object.hasOwn(manifest, 'workspaces')) {
+    manifest.workspaces = [];
+  }
+  writeFileSync(file, `${JSON.stringify(manifest)}\n`);
   return dir;
 }
