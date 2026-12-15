@@ -197,7 +197,6 @@ describe('verifying a runtime against its own origin', () => {
     renames.length = 0;
     beforeRename = undefined;
     afterRead = undefined;
-    afterRemove = undefined;
     waited.length = 0;
 
     // nothing in this file may sleep: on Windows the `refuse()` cases below are
@@ -215,6 +214,8 @@ describe('verifying a runtime against its own origin', () => {
 
   afterEach(() => {
     unremovable.removing = () => false;
+    // before the next setup's `rmSync`, which is this mock and would run a hook still set
+    afterRemove = undefined;
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
