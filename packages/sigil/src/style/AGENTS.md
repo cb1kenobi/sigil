@@ -2868,11 +2868,18 @@ layers" says what each layer is and how they stack; this is how a name was sorte
   not pin every name something outside imports: the check against the demos, the toolchain
   and the registry was made by reading them when this was decided, and SIG-1220's test is
   the standing one.
-- **A layer imports nothing above it, and that is a test now.** The same file reads the
-  imports of `canvas`, `style`, `layout` and `element` and fails when one names a layer
-  above it or one of the modules built on all of them. `element/index.ts` imports a
-  _type_ from `input`, which is the one edge that is not between two layers, since input
-  is built on element and not above it; it is left alone and the test is not about it.
+- **A layer imports nothing above it, and that is a test now.** The same file reads every
+  relative import under `canvas`, `style`, `layout` and `element`, in a file at any depth and
+  up any number of levels, resolves it against the importing file and takes the first folder
+  under `src/` it lands in. It is an **allowlist**: a layer may import itself, a layer below it
+  and `FOUNDATION` (`ansi`, `png`, `signals`, `terminal`, `util`, `width`, `wrap`), and anything
+  else fails, so a module nobody listed as above cannot be reached quietly. The first version
+  listed what was above instead, read one folder deep and matched one `../`, so a nested file,
+  a `../../` or an `element` import of `form` all passed; review found it. `FOUNDATION` is
+  held to importing no layer. The one exception is `TYPE_ONLY`: `element/index.ts` imports the
+  handler _types_ from `input`, which builds on element, so the edge is tolerated as `import
+  type` and a value import there fails. The reader is tested on a fixture tree, and sabotaged
+  on the real one with a `style/zz/x.ts` importing `../../form`.
 - **`StyleError` is documented, and `code` is not in its type.** It is what
   `parseStylesheet()`, `declare()`, every value parser and the selector and media-query
   readers throw, and an app that takes a stylesheet from a user plausibly catches it. The
