@@ -33,33 +33,20 @@
  */
 
 import type { ColorLevel } from '../ansi/index.js';
-import {
-  type CanvasBackend,
-  createInlineCanvas,
-  paintSelection,
-  type Selection,
-  selectionRuns,
-  selectionText,
-} from '../canvas/index.js';
-import {
-  createTree,
-  type Element,
-  overlaps,
-  paint,
-  selectableAt,
-  settleResized,
-  settleStyles,
-  type Tree,
-} from '../element/index.js';
+import { type CanvasBackend, createInlineCanvas, type Selection } from '../canvas/index.js';
+import { paintSelection, selectionRuns, selectionText } from '../canvas/selection.js';
+import { createTree, type Element, paint, type Tree } from '../element/index.js';
+import { settleResized, settleStyles } from '../element/paint.js';
+import { overlaps } from '../element/scroll.js';
+import { selectableAt } from '../element/selection.js';
 import { errorHandler as defaultErrorHandler } from '../error-handler.js';
 import type { Capabilities, DetectOptions } from '../input/capabilities.js';
 import type { InputRouter } from '../input/index.js';
 import type { Box } from '../layout/index.js';
 import { captureSlot, handOver } from '../signals/effect.js';
 import { createEffects, type Effects, untrack } from '../signals/index.js';
+import { type AnimationFrame, Animator } from '../style/animate.js';
 import {
-  type AnimationFrame,
-  Animator,
   Cascade,
   type ColorScheme,
   type ReducedMotion,

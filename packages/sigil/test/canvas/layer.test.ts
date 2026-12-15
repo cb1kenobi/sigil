@@ -1,8 +1,6 @@
 import {
   CellBuffer,
   cellWidth,
-  composite,
-  compositeAll,
   createCanvas,
   DEFAULT_STYLE,
   dissolveMask,
@@ -18,6 +16,7 @@ import {
   StyleTable,
   wipeMask,
 } from '../../src/canvas/index.js';
+import { composite, compositeAll } from '../../src/canvas/layer.js';
 import { ESC, replay } from './fake-terminal.js';
 import { describe, expect, it } from 'vitest';
 

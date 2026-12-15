@@ -1,10 +1,10 @@
 import { palette } from '../../src/canvas/index.js';
+import { resolveKeyword } from '../../src/style/declaration.js';
 import {
   Cascade,
   compareSpecificity,
   inheritFrom,
   initialStyle,
-  keysFor,
   LAYERS,
   type Matched,
   matches,
@@ -13,12 +13,12 @@ import {
   type Origin,
   parseStylesheet,
   type PropertyName,
-  resolveKeyword,
   type Rule,
   type Style,
   type StyleNode,
   type Stylesheet,
 } from '../../src/style/index.js';
+import { keysFor } from '../../src/style/selector.js';
 import { describe, expect, it } from 'vitest';
 
 /**

@@ -1,9 +1,9 @@
 import { CellBuffer, Painter, StyleTable } from '../../src/canvas/index.js';
+import { hitTest } from '../../src/element/hit.js';
 import {
   arrange,
   box,
   type Element,
-  hitTest,
   paint,
   raw,
   resolveStyles,

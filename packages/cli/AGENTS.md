@@ -6991,7 +6991,7 @@ export became API by default and was found at the release that had to keep it.
   What a component imports can never move under `internal/*` or be unexported, which is
   the reason this list exists at all: copied code is the app's.
 - **The pending list is a ratchet.** `PENDING` is grouped by the ticket that settles each
-  name (SIG-1224 is the one left), and one group has **no ticket**: names nobody has decided,
+  name, and one group has **no ticket**: names nobody has decided,
   which is a follow-up and not a place to leave them. An entry fails when the name is no
   longer exported, is documented, or is imported by a copied component -- so a list cannot
   outlive its reason, and a ticket that documents or unexports a name fails the test until
@@ -7032,7 +7032,7 @@ SIG-1225, 5 for SIG-1226 and 139 for no ticket. Once SIG-1221, SIG-1223 and SIG-
 merged it was 234: 1 for SIG-1222, 89 for SIG-1224 (`diffCells`, SIG-1225's rename of the
 canvas `diff`, joined it, since the old name passed only because the components' `diff()`
 is documented), 5 for SIG-1226 and 139 for no ticket. With SIG-1222 and SIG-1226 merged
-too it was 228: 89 for SIG-1224 and 139 for no ticket. Sabotaged each way: an export appended to
+too it was 228: 89 for SIG-1224 and 139 for no ticket. With SIG-1224 merged it is the 139 with no ticket, and every ticketed group is gone. Sabotaged each way: an export appended to
 `dist/ansi.mjs` fails the decided check and the declarations check; a name taken out of
 `dist/ansi.d.mts`'s export list fails the declarations check; an `internal/routes` import added to
 a registry file fails the copied-component check; a name taken off `PENDING` fails the decided
