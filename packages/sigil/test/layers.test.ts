@@ -10,7 +10,7 @@ const src = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'src');
 
 /**
  * The layers, lowest first, and what sits above each: the other layers over it, and the modules
- * built on all of them. The README says "a layer imports nothing above it" (The layers), and this
+ * built on all of them. The README says "a layer imports nothing above it" (The layers under the renderer), and this
  * is where that sentence is held to the source -- a correct sentence turns wrong the first time
  * somebody reaches up, and nothing in a build reads prose.
  */
@@ -26,9 +26,9 @@ function importedDirectories(layer: string): Set<string> {
       continue;
     }
     const source = readFileSync(join(dir, file), 'utf-8');
-    // static imports, re-exports and dynamic imports alike: any `'../x/...'` string a
-    // module path can be reached through
-    for (const match of source.matchAll(/(?:from|import\()\s*'\.\.\/([a-z-]+)\//g)) {
+    // static imports, re-exports, side-effect imports and dynamic imports alike, in either quote:
+    // any `'../x/...'` string a module path can be reached through
+    for (const match of source.matchAll(/(?:from|import\(?)\s*['"]\.\.\/([a-z-]+)\//g)) {
       found.add(match[1]!);
     }
   }
@@ -48,7 +48,8 @@ describe('the layers', () => {
   });
 
   it('should not export what the frame loop calls between layers', () => {
-    // SIG-1224: each of these is one step the renderer or the input router runs in a frame, and
+    // SIG-1224: (the `AnimationFrame` type went with `Animator`; a type is not a key to read.)
+    // each of these is one step the renderer or the input router runs in a frame, and
     // none means anything called outside one. They were exported by default because a barrel
     // re-exports whatever a module does, which is how a name becomes API without anybody
     // deciding it. The tests that read them import the module that defines them
@@ -84,7 +85,6 @@ describe('the layers', () => {
       style: {
         module: style,
         names: [
-          'AnimationFrame',
           'Animator',
           'degradeInto',
           'DIRTY_ORDER',

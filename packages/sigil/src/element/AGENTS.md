@@ -871,7 +871,7 @@ styles" in `src/template/AGENTS.md`. What is particular to the tree:
 ### What the element layer leaves unexported (SIG-1224)
 
 The element tree is the layer a program drives with `createTree()`, `resolveStyles()`,
-`arrange()` and `paint()` and nothing else (README, "The layers"). The rule, the list and the
+`arrange()` and `paint()` and nothing else (README, "The layers under the renderer"). The rule, the list and the
 reasons are under "The layers are API, and the frame loop's steps are not exported" in
 `src/style/AGENTS.md`; what is particular to this file:
 
@@ -888,5 +888,5 @@ reasons are under "The layers are API, and the frame loop's steps are not export
   header of that file records that they live there so the router can read them without the
   drawing stack behind it, which is also the reason they are not an API.
 - **The element layer has no frame loop, and the README says so.** What redraws is the
-  renderer's decision about _when_, and the example under "The layers" is a complete
-  program that draws twice and shows what `tree.take()` returns in between.
+  renderer's decision about _when_, and the example under "The layers under the renderer" is a complete
+  program that draws, reports what `tree.take()` returned to the restyler, and draws again.

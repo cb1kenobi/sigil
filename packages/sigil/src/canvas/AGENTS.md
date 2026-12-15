@@ -1148,7 +1148,7 @@ name.
 ### What the canvas leaves unexported (SIG-1224)
 
 The canvas is the bottom of the three published layers a program can drive by hand
-(README, "The layers"), and what it exports is what such a program calls. The rule, the
+(README, "The layers under the renderer"), and what it exports is what such a program calls. The rule, the
 list and the reasons are recorded under "The layers are API, and the frame loop's steps are
 not exported" in `src/style/AGENTS.md`; what is particular to this file:
 

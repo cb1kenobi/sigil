@@ -2862,8 +2862,12 @@ layers" says what each layer is and how they stack; this is how a name was sorte
 - **They are still exported from the module that defines them.** Every in-repo import
   of one -- the renderer's, and 23 test files -- was repointed from the barrel to that
   file, so nothing but the three entries changed. `test/layers.test.ts` lists the names
-  and fails if one comes back, and fails the other way if a name the demos and the
-  screenshot package import goes.
+  and fails if one comes back, and pins twelve names the demos and
+  `@ttylabs/screenshot` drive the layers with (the cell constants, `createTree()`,
+  `resolveStyles()`, `Cascade`, `Restyler` and the rest of that hand-driven path). It does
+  not pin every name something outside imports: the check against the demos, the toolchain
+  and the registry was made by reading them when this was decided, and SIG-1220's test is
+  the standing one.
 - **A layer imports nothing above it, and that is a test now.** The same file reads the
   imports of `canvas`, `style`, `layout` and `element` and fails when one names a layer
   above it or one of the modules built on all of them. `element/index.ts` imports a

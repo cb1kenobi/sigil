@@ -93,7 +93,7 @@ plain JavaScript, with the commands worth trying at the top of every one.
 - [Testing](#testing) — `runCommand()`, `runOnTerminal()`, `createTestTerminal()`, `frame()`, `resetEffects()`, `KEYS`
 - [Config files](#config-files) — `createConfig()`, layers, a schema, dotted paths, `save()`
 - [Extensions in a packaged app](#extensions-in-a-packaged-app) — which kinds a `sigil package` binary can mount
-- [Subpath modules](#subpath-modules) — [the layers](#the-layers), then `app`, `ansi`, `wrap`, `width`, `help`, `i18n`, `terminal`, `components`, `canvas`, `input`, `style`, `signals`, `form`, `paths`, `config`, `output`, `which`, `trash`, `updates`, `vt`, `testing`, `reference`, `png`, `layout`, `extensions`
+- [Subpath modules](#subpath-modules) — [the layers](#the-layers-under-the-renderer), then `app`, `ansi`, `wrap`, `width`, `help`, `i18n`, `terminal`, `components`, `canvas`, `input`, `style`, `signals`, `form`, `paths`, `config`, `output`, `which`, `trash`, `updates`, `vt`, `testing`, `reference`, `png`, `layout`, `extensions`
 
 ---
 
@@ -3127,7 +3127,7 @@ To pass a child's signal on, remove those handlers and signal yourself.
 
 Each is independently importable and has no dependencies.
 
-### The layers
+### The layers under the renderer
 
 sigil is built in layers, and every one under the renderer is public API: you can use any of
 them without the ones above it.
@@ -3175,8 +3175,8 @@ const draw = () => {
 
 draw();
 root.children[0].setProp('class', 'done'); // nothing redraws by itself...
-tree.take(); // ...but the tree says what changed, which a frame loop acts on
-draw();
+for (const element of tree.take().classes) restyler.touchClasses(element); // ...the tree says what changed
+draw(); // ...and a frame loop acts on it, here by hand
 backend.done();
 ```
 
@@ -3186,7 +3186,7 @@ it uses between layers (the settle steps, the animator, the hit test the input r
 not exported, because calling one outside a frame loop has no meaning; `render()` is how a program
 gets them. Everything a layer does export is covered by the same promise as the rest of the
 package. The sections for [`sigil/canvas`](#sigilcanvas), [`sigil/style`](#sigilstyle) and
-[`sigil/element`](#sigilelement) say what each exports.
+[`sigil/element`](#sigilelement) say what each is for.
 
 ### `sigil/ansi`
 
@@ -3457,7 +3457,7 @@ takes a glyph.
 #### The tree, and the passes that draw it
 
 This is the layer above [`sigil/style`](#sigilstyle) and [`sigil/layout`](#sigillayout) and
-below the frame loop: see [The layers](#the-layers). An element is the one object each of them
+below the frame loop: see [The layers](#the-layers-under-the-renderer). An element is the one object each of them
 reads, and four functions are the whole of putting a tree on a canvas by hand.
 
 `createTree(root, onMark?)` wraps a root so that mutations are recorded, and returns a `Tree`:
@@ -8832,7 +8832,7 @@ Every coordinate here is relative to the canvas's own top-left, and every
 movement the diff emits is relative to where the cursor started.
 
 This is the bottom layer. It knows nothing about styles, elements or layout, and the layers above
-draw onto it: see [The layers](#the-layers).
+draw onto it: see [The layers](#the-layers-under-the-renderer).
 
 #### The diff is the point
 
@@ -9032,8 +9032,8 @@ view.setSelection(undefined);
 ```
 
 `Renderer.setSelection()` takes one and repaints, and `selectionText()` reads it back off the
-last frame. `enableSelection()` makes the same selection from a drag, and puts the text on the
-clipboard.
+last frame. `enableSelection()` makes the same selection from a drag, and can copy it to the clipboard on
+release.
 
 #### Where a canvas sits: a backend
 
@@ -9639,7 +9639,7 @@ engine, invalidation, and animation all ask it rather than keeping lists of
 their own, so a property is added in one place.
 
 This is the layer above [`sigil/canvas`](#sigilcanvas) and under [`sigil/layout`](#sigillayout)
-and [`sigil/element`](#sigilelement): see [The layers](#the-layers). Nothing in it needs an
+and [`sigil/element`](#sigilelement): see [The layers](#the-layers-under-the-renderer). Nothing in it needs an
 element, a renderer or a terminal -- a selector is matched against a plain object -- so
 everything it exports can be called on its own, and the sections after the gradients say what
 each name is for.
@@ -9990,9 +9990,11 @@ disagree about, compared by value, since two resolutions of `width: 4` are two e
 `Dirty` names the three kinds of work, `style`, `layout` and `paint`, each implying the ones
 after it: a change to a style can move a box, and a moved box changes what is on screen.
 
-By default an update visits every element, which is what a caller that appends to the tree and
-updates again relies on. Pass `incremental: true` and promise to report **every** change, and an
-update visits only what the reports lead to:
+By default an update walks every element, so one that was added and never reported is still
+resolved the first time -- which is what a caller that appends to the tree and updates again
+relies on. A change to an element that has already been resolved is seen only when it is
+reported with one of the calls below. Pass `incremental: true` and promise to report **every**
+change, and an update visits only what the reports lead to:
 
 | Call                      | When                                                                                   |
 | ------------------------- | -------------------------------------------------------------------------------------- |
@@ -10027,7 +10029,7 @@ promise, since it drains the tree's marks before every update.
 | -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `initialStyle()`                 | A style with every property at its initial value. A new object every call                                                                                                          |
 | `inheritFrom(parent)`            | A child's starting style: the parent's inherited properties, everything else initial                                                                                               |
-| `isProperty(name)`               | Whether a name is a property, in either spelling and any case. A shorthand is not: `isProperty('padding')` is `false`                                                              |
+| `isProperty(name)`               | Whether a name is a property, in either spelling (any case for the kebab one). A shorthand is not: `isProperty('padding')` is `false`                                              |
 | `isShorthand(name)`              | Whether it is a shorthand                                                                                                                                                          |
 | `isKnownProperty(name)`          | Whether it is either, which is whether a declaration of it would be read                                                                                                           |
 | `kebab(name)`                    | `backgroundColor` to `background-color`                                                                                                                                            |
@@ -10045,7 +10047,7 @@ string the same way and name the property in the message of the error they throw
 
 | Call                                   | Reads                                                                                                                      |
 | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `parseBoolean(input, name)`            | `true`, `false`, and the spellings `on`, `off`, `yes`, `no`, `1` and `0`                                                   |
+| `parseBoolean(input, name)`            | `true` or `false`, and the spellings `t`, `f`, `yes`, `y`, `no`, `n`, `on`, `off`, `1` and `0`, in any case                |
 | `parseInteger(input, name)`            | A whole number, negative included                                                                                          |
 | `parseIterations(input, name)`         | An iteration count, where `infinite` is `Infinity`                                                                         |
 | `parseTime(input, name, { negative })` | A time in **milliseconds**: `300ms`, `0.3s` and a bare `300` are all `300`. `negative: true` allows a delay to be negative |
@@ -10082,8 +10084,8 @@ types reaches one, so it is not a `CLIError` and `main()` treats it as a crash.
 
 A declared colour degrades to what the terminal can show, and the ladder is one function:
 `degradeColor(color, level)` takes truecolour to the xterm cube and grey ramp at level 2, to
-the nearest of the sixteen in Oklab at level 1, and to no colour at level 0 -- a colour _declared_
-as one of the sixteen passes through, since it is the user's theme's to decide. `degradeStyle(style, level)`
+the nearest of the sixteen in Oklab at level 1, and to no colour at level 0. A colour _declared_
+as one of the sixteen passes through at levels 1 and 2, since it is the user's theme's to decide. `degradeStyle(style, level)`
 does it to every colour in a style and returns a new one. Nothing but the colours changes: a
 meaning carried by colour alone is lost at level 0, which is a reason to write `error` beside a
 red.
