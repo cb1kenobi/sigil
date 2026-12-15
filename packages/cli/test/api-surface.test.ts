@@ -79,13 +79,6 @@ interface Pending {
 
 const PENDING: readonly Pending[] = [
   {
-    // SIG-1222: toolchain-only: moves under `./internal/*`
-    names: {
-      './i18n': ['inEnglish'],
-    },
-    ticket: 'SIG-1222',
-  },
-  {
     // SIG-1224: the lower layers, documented as API
     names: {
       './style': [
@@ -185,16 +178,6 @@ const PENDING: readonly Pending[] = [
       ],
     },
     ticket: 'SIG-1224',
-  },
-  {
-    // SIG-1226: the default exports, and the barrel names that have another home
-    names: {
-      '.': ['default'],
-      './ansi': ['default'],
-      './terminal': ['default'],
-      './components': ['FRAMEWORK_CSS', 'frameworkSheet'],
-    },
-    ticket: 'SIG-1226',
   },
   {
     // covered by no ticket yet: each is a decision, document it or unexport it

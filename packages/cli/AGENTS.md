@@ -6975,7 +6975,7 @@ export became API by default and was found at the release that had to keep it.
   follow-up. The planner's decision, 2026-12-14.
 - **"Documented" is an identifier in a code span or a code block, by name and not by
   subpath.** `codeIdentifiers()` reads a fenced block whole and a backtick span anywhere
-  else, and **never prose**, one paragraph at a time so a stray backtick cannot turn the rest of a page into code, and an unclosed fence throws: the word `text` in a sentence documents nothing. It is by
+  else, and **never prose**, one block at a time so a stray backtick cannot turn the rest of a page into code -- a paragraph, a list item, a blockquote, a heading or a table row, since a span crosses none of them, and a list with no blank lines between its items is one block per item -- and an unclosed fence throws: the word `text` in a sentence documents nothing. It is by
   name because a section per subpath would dictate the README's layout, and the price is
   that one name documented anywhere covers a same-named export elsewhere (the two `text`
   functions, the two `applyProps`). `default` is never found, since it is a keyword in
@@ -6991,7 +6991,7 @@ export became API by default and was found at the release that had to keep it.
   What a component imports can never move under `internal/*` or be unexported, which is
   the reason this list exists at all: copied code is the app's.
 - **The pending list is a ratchet.** `PENDING` is grouped by the ticket that settles each
-  name (SIG-1222, SIG-1224 and SIG-1226 are left), and one group has **no ticket**: names nobody has decided,
+  name (SIG-1224 is the one left), and one group has **no ticket**: names nobody has decided,
   which is a follow-up and not a place to leave them. An entry fails when the name is no
   longer exported, is documented, or is imported by a copied component -- so a list cannot
   outlive its reason, and a ticket that documents or unexports a name fails the test until
@@ -7031,7 +7031,8 @@ on `PENDING`: 6 for SIG-1221, 1 for SIG-1222, 60 for SIG-1223, 88 for SIG-1224, 
 SIG-1225, 5 for SIG-1226 and 139 for no ticket. Once SIG-1221, SIG-1223 and SIG-1225 had
 merged it was 234: 1 for SIG-1222, 89 for SIG-1224 (`diffCells`, SIG-1225's rename of the
 canvas `diff`, joined it, since the old name passed only because the components' `diff()`
-is documented), 5 for SIG-1226 and 139 for no ticket. Sabotaged each way: an export appended to
+is documented), 5 for SIG-1226 and 139 for no ticket. With SIG-1222 and SIG-1226 merged
+too it was 228: 89 for SIG-1224 and 139 for no ticket. Sabotaged each way: an export appended to
 `dist/ansi.mjs` fails the decided check and the declarations check; a name taken out of
 `dist/ansi.d.mts`'s export list fails the declarations check; an `internal/routes` import added to
 a registry file fails the copied-component check; a name taken off `PENDING` fails the decided
