@@ -4469,7 +4469,10 @@ written into the name), and each completion rule dropped (the walk, the spec).
   a call that wrote `options: {}` and `args: []`. Its `argv` is `unknown`. A call that
   declares `--port` or `<entry>` is not that intersection. A generic wrapper whose
   return type is written `Command<O, []>` or `Command<{}, A>` typechecks, and calling
-  it is the same type as the direct call. Annotating the `--port` call as `Command` is
+  it is the same type as the direct call on the TypeScript this repo type-checks with.
+  On 5.0 through 5.2 the wrapper's `const` parameter makes that options object
+  `readonly` and a direct call does not, the options-map difference already recorded
+  above; `argv.port` is `number` either way. Annotating the `--port` call as `Command` is
   still an error, and `argv.port` inside it is still `number`. Sabotaged by returning
   `EmptyAsCommand<Uninferred<O>, Uninferred<A>>` with the empty branch `Command` again:
   the wrapper is TS2322, that conditional is not assignable to `Command<O, []>` (and
