@@ -13,7 +13,7 @@ import { bounded } from './boundary.ts';
 import { tempDir } from './temp.ts';
 import { existsSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -26,11 +26,13 @@ const homes = vi.hoisted(() => ({ override: undefined as string | undefined }));
 /**
  * How `realpathSync` answers for one path, when a test is simulating the Windows pair:
  * node's own leaves an 8.3 short name as it was given, and `realpathSync.native` returns
- * the long name. Unset, both call through.
+ * the long name. `redirect` serves another directory's files for a path, which is how a
+ * layout at the file system root is written in a temp directory. Unset, the real calls run.
  */
 const fsSeam = vi.hoisted(() => ({
   preserve: undefined as ((path: string) => string | undefined) | undefined,
   expand: undefined as ((path: string) => string | undefined) | undefined,
+  redirect: undefined as ((path: string) => string | undefined) | undefined,
 }));
 
 /** Paths `packageManagerOf()` asked the filesystem about, while `fsSeen.on` is set. */
@@ -48,6 +50,14 @@ vi.mock('node:fs', async (original) => {
     if (fsSeen.on && (typeof path === 'string' || path instanceof URL)) {
       fsSeen.paths.push(String(path));
     }
+  };
+
+  /** The path a root layout asked to serve `path` from, or `path` when none does. */
+  const relocated = (path: unknown): unknown => {
+    if (typeof path !== 'string' || fsSeam.redirect === undefined) {
+      return path;
+    }
+    return fsSeam.redirect(path) ?? path;
   };
 
   const realpathSync = Object.assign(
@@ -68,15 +78,21 @@ vi.mock('node:fs', async (original) => {
     realpathSync,
     existsSync: ((path: Parameters<typeof fs.existsSync>[0]) => {
       note(path);
-      return fs.existsSync(path);
+      return fs.existsSync(relocated(path) as Parameters<typeof fs.existsSync>[0]);
     }) as typeof fs.existsSync,
     readFileSync: ((...args: Parameters<typeof fs.readFileSync>) => {
       note(args[0]);
-      return fs.readFileSync(...args);
+      return fs.readFileSync(
+        relocated(args[0]) as Parameters<typeof fs.readFileSync>[0],
+        args[1] as Parameters<typeof fs.readFileSync>[1]
+      );
     }) as typeof fs.readFileSync,
     statSync: ((...args: Parameters<typeof fs.statSync>) => {
       note(args[0]);
-      return fs.statSync(...args);
+      return fs.statSync(
+        relocated(args[0]) as Parameters<typeof fs.statSync>[0],
+        args[1] as Parameters<typeof fs.statSync>[1]
+      );
     }) as typeof fs.statSync,
   };
 });
@@ -100,10 +116,10 @@ vi.mock('node:fs', async (original) => {
  * workspace -- a `tmp/` in a monorepo -- would carry every planted ceiling up to that root's
  * lockfile. With home at the temp directory, nothing at or above it is read or asked about.
  *
- * The SIG-1178 tests are the exception: an app with no repository, whose home is a sibling
- * rather than an ancestor, or a short name of the directory the app is in. Each one that
- * asserts a manager plants that answer inside the temp tree, so a lockfile above it cannot
- * decide the result.
+ * The SIG-1178 tests are the exception: an app whose home is a sibling, a short name of the
+ * directory the app is in, or a walk served as the file system root from a temp directory,
+ * since a test cannot write the real root. Each one that asserts a manager plants that
+ * answer in the stand-in, so a lockfile above the temp directory cannot decide the result.
  */
 
 const own = { range: '^1.2.0', version: '1.4.0' };
@@ -130,6 +146,7 @@ beforeEach(() => {
   homes.override = TEMP_HOME;
   fsSeam.preserve = undefined;
   fsSeam.expand = undefined;
+  fsSeam.redirect = undefined;
   fsSeen.on = false;
   fsSeen.paths = [];
 });
@@ -156,6 +173,66 @@ function filesystemRoot(dir: string): string {
       return at;
     }
     at = parent;
+  }
+}
+
+/**
+ * Runs `ask` as if its app lived at `packages/app` under the file system root.
+ *
+ * The root, and the directory between it and the app, are temp directories: a test cannot
+ * write the real root. `realpathSync` of the app returns that virtual path, and a read of a
+ * file in one of the three directories is served from the stand-in. `paths` are what the walk
+ * asked for, before that serving.
+ */
+function atFilesystemRoot<T>(
+  files: {
+    root?: Record<string, string>;
+    mid?: Record<string, string>;
+    app?: Record<string, string>;
+  },
+  ask: (app: Parameters<typeof packageManagerOf>[0]) => T
+): { root: string; paths: string[]; result: T } {
+  const scratch = tempDir('sigil-runtime-followups-virtroot-');
+  const rootDir = join(scratch, 'root');
+  const midDir = join(scratch, 'mid');
+  const appDir = join(scratch, 'app');
+  const write = (dir: string, entries: Record<string, string> | undefined): void => {
+    mkdirSync(dir, { recursive: true });
+    for (const [name, text] of Object.entries(entries ?? {})) {
+      writeFileSync(join(dir, name), text);
+    }
+  };
+  write(rootDir, files.root);
+  write(midDir, files.mid);
+  const app = appIn(appDir, undefined, files.app);
+  const root = filesystemRoot(scratch);
+  const virtualMid = join(root, 'packages');
+  const virtualApp = join(virtualMid, 'app');
+  const standIn = (path: string): string | undefined => {
+    const parent = dirname(path);
+    const name = basename(path);
+    if (parent === virtualApp) {
+      return join(appDir, name);
+    }
+    if (parent === virtualMid) {
+      return join(midDir, name);
+    }
+    if (parent === root) {
+      return join(rootDir, name);
+    }
+    return undefined;
+  };
+
+  fsSeam.preserve = (path) => (path === resolve(app.root) ? virtualApp : undefined);
+  fsSeam.redirect = standIn;
+  fsSeen.paths = [];
+  fsSeen.on = true;
+  try {
+    return { root, paths: fsSeen.paths, result: ask(app) };
+  } finally {
+    fsSeen.on = false;
+    fsSeam.preserve = undefined;
+    fsSeam.redirect = undefined;
   }
 }
 
@@ -555,8 +632,10 @@ describe('where the walk for the package manager stops (SIG-1150)', () => {
   });
 
   it.skipIf(!CASE_FOLDING)(
-    'should treat a differently cased home directory as the home directory on Windows',
+    'should treat a differently cased Windows home as the home directory, which case-folding already did',
     () => {
+      // SIG-1150 folded case. This pins that, and it passes with the native call removed.
+      // The 8.3 test below is the half SIG-1178 adds.
       const parent = tempDir('sigil-runtime-followups-case-');
       const home = join(parent, 'Home');
       mkdirSync(home);
@@ -593,24 +672,81 @@ describe('where the walk for the package manager stops (SIG-1150)', () => {
     }
   });
 
-  it('should not read the file system root for an app outside the home directory', () => {
-    const above = tempDir('sigil-runtime-followups-root-');
-    const home = join(above, 'home');
-    mkdirSync(home);
-    const appDir = join(above, 'srv', 'app');
-    const app = appIn(appDir, '2.0.0');
-    homes.override = home;
-    fsSeen.paths = [];
-    fsSeen.on = true;
-    try {
-      packageManagerOf(app);
-    } finally {
-      fsSeen.on = false;
+  it('should not let a lockfile at an undeclared file system root name the manager', () => {
+    const { root, paths, result } = atFilesystemRoot({ root: { 'yarn.lock': '' } }, (app) =>
+      packageManagerOf(app)
+    );
+    expect(result).toBe('npm');
+    const atRoot = paths.filter((path) => dirname(path) === root).map((path) => basename(path));
+    // the walk asks whether the root is a project, and does not go on to a lockfile
+    expect(atRoot).toEqual(expect.arrayContaining(['package.json', 'pnpm-workspace.yaml', '.git']));
+    for (const lock of [
+      'pnpm-lock.yaml',
+      'package-lock.json',
+      'npm-shrinkwrap.json',
+      'yarn.lock',
+      'bun.lock',
+      'bun.lockb',
+      'vlt-lock.json',
+    ]) {
+      expect(atRoot).not.toContain(lock);
     }
+  });
 
-    const root = filesystemRoot(realpathSync(appDir));
-    expect(fsSeen.paths.filter((path) => dirname(path) === root)).toEqual([]);
-    expect(fsSeen.paths.some((path) => dirname(path) === realpathSync(appDir))).toBe(true);
+  it('should read a workspace whose root is the file system root', () => {
+    const { result } = atFilesystemRoot(
+      {
+        root: {
+          'pnpm-workspace.yaml': 'packages:\n  - packages/*\n',
+          'pnpm-lock.yaml': '',
+        },
+      },
+      (app) => packageManagerOf(app)
+    );
+    expect(result).toBe('pnpm');
+  });
+
+  it('should read a package.json workspaces root at the file system root', () => {
+    const { result } = atFilesystemRoot(
+      {
+        root: {
+          'package.json': JSON.stringify({ workspaces: ['packages/*'] }),
+          'yarn.lock': '',
+        },
+      },
+      (app) => packageManagerOf(app)
+    );
+    expect(result).toBe('yarn');
+  });
+
+  it('should read a repository whose root is the file system root', () => {
+    const { result } = atFilesystemRoot(
+      { root: { '.git': '', 'package.json': '{}', 'pnpm-lock.yaml': '' } },
+      (app) => packageManagerOf(app)
+    );
+    expect(result).toBe('pnpm');
+  });
+
+  it('should walk past a repository to a workspace at the file system root', () => {
+    const { result } = atFilesystemRoot(
+      {
+        root: {
+          'pnpm-workspace.yaml': 'packages:\n  - packages/*\n',
+          'pnpm-lock.yaml': '',
+        },
+        mid: { '.git': '' },
+      },
+      (app) => packageManagerOf(app)
+    );
+    expect(result).toBe('pnpm');
+  });
+
+  it('should find a Plug and Play file in a repository at the file system root', () => {
+    const { root, result } = atFilesystemRoot(
+      { root: { '.git': '', 'yarn.lock': '', '.pnp.cjs': '' } },
+      (app) => pnpFileOf(app)
+    );
+    expect(result).toBe(join(root, '.pnp.cjs'));
   });
 
   it('should still read a lockfile above an app that sits outside the home directory', () => {

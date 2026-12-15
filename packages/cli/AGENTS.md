@@ -4644,26 +4644,38 @@ other is refused with numbers.
     answer and the next kind is asked. Ranking holds only inside one directory: a nearer
     lockfile still beats a `devEngines` at the workspace root, which is what nearest means.
 
-  **On Windows the home directory is the kernel's path, and the file system root is not read
-  (SIG-1178).** Two gaps the boundary above left. The comparison asks `realpathSync.native` of
-  both directories and then folds case: node's own `realpathSync` leaves an 8.3 short name as
-  it was given (`RUNNER~1`, which is how a junction stores a target) and can keep the casing it
-  was asked in, so `C:\Users\CHRISB~1` and `C:\Users\chris` were two directories and the walk
-  went on into the profile. Where the native call cannot answer, the strings are compared as
-  they are, still folded, which is the rule the comparison already had. It is Windows only. A
+  **On Windows an 8.3 home is the kernel's path (SIG-1178).** One of the two gaps the boundary
+  above left. The comparison asks `realpathSync.native` and then folds case. Folding case was
+  already the comparison (SIG-1150): `C:\Users\chris` and `C:\Users\Chris` were one directory,
+  and a test that only changes case still passes with the native call removed. What
+  `realpathSync` leaves unexpanded is an 8.3 short name (`RUNNER~1`, which is how a junction
+  stores a target), so `C:\Users\CHRISB~1` was a different directory and the walk went on into
+  the profile. The native call is the long name, in the casing on disk. It is asked of the home
+  directory once per walk and of each ancestor, since each ancestor is a different path. Where
+  it cannot answer, the strings are compared as they are, still folded. It is Windows only. A
   home path that differs from the real one only in case on macOS is still not recognized: that
   volume is case-insensitive by default and the comparison there is exact, and closing it would
   be a second platform's walk rather than the gap this ticket names.
-  **An app outside the home directory, with no repository and no workspace, stops before the
-  file system root.** A lockfile at the root named the manager of every such app (`/srv/app`
-  under a `/package-lock.json`). The root is the one directory that is not a project. The
-  directories between the app and the root are still read, because a workspace can sit in any
-  of them (`/srv/pnpm-lock.yaml` is the workspace's) and a tighter ceiling would be a guess.
-  The app's own directory is read when the app is the root. `ancestorsOf()`, which the runtime
-  walks, is unchanged and still goes to the root.
 
-  The tests are hermetic by the same rule an author has, not by a seam beside it: `test/boundary.ts` plants a `.git` at the top of each app a test
-  builds, and `should not read a lockfile above the repository the app is in` plants the
+  **The file system root is read only when it declares a project (SIG-1178).** The other gap.
+  A lockfile at a root that is not a workspace and holds no `.git` named the manager of every
+  app outside home with nothing nearer (`/srv/app` under a bare `/package-lock.json`). The root
+  is a project when it is a workspace root (`pnpm-workspace.yaml`, or a `package.json` with
+  `workspaces`) or it holds a `.git`: a container whose workdir is `/`, or a Windows `subst`
+  drive whose root is the repository, keeps the lockfile the walk was built to find, and a
+  submodule under that root still walks up to it. Anything else at the root is not read, so
+  the lockfile there is not an answer. The walk asks whether the root is one of those and,
+  when it is not, reads no lockfile. The directories between the app and the root are still
+  read, because a workspace can sit in any of them (`/srv/pnpm-lock.yaml` is the workspace's)
+  and a tighter ceiling would be a guess. The app's own directory is read when the app is the
+  root. A root the home boundary already removed is not asked, so home stays unread unless the
+  app is in it. `ancestorsOf()`, which the runtime walks, is unchanged and still goes to the
+  root. A test cannot write the root, so those layouts are a temp directory served in its
+  place, the same kind of seam as the 8.3 home.
+
+  The tests are hermetic by the same rule an author has, not by a seam beside it:
+  `test/boundary.ts` plants a `.git` at the top of each app a test builds, and `should not read
+  a lockfile above the repository the app is in` plants the
   lockfile above one. Checked with `TMPDIR` pointed under a directory holding a
   `pnpm-lock.yaml`, a `yarn.lock` and a `.pnp.cjs`: the SIG-1120 file failed three tests there
   and these pass. A planted `.git` is no ceiling under a **workspace root**, though, since the
