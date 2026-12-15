@@ -255,8 +255,9 @@ the `ui` tag run by plain `node`.
   and a table beside its `KEYED` would cover both entries of every example with no
   copy -- at the cost of the tests leaving the example, and of a new example owing
   a row there instead of a file. A loose file in `examples/` is not an answer:
-  `vitest.config.ts` reads every entry of `examples/*` as a project, so it is
-  parsed as a config. What _was_ copied, and is not now, is reading which mouse
+  the root vitest config makes one project per example directory, rooted in that
+  directory, so a file beside the directories is neither a project nor a test
+  the suite runs. What _was_ copied, and is not now, is reading which mouse
   modes the run turned on: SIG-616 published that as `Screen.mouse` in
   `@ttylabs/sigil/testing`, which the tests read the way `alternate` is read -- on
   after the first frame, off after `q` -- instead of searching the child's bytes
@@ -386,9 +387,19 @@ the `ui` tag run by plain `node`.
   have was removed rather than kept as a ritual, and the sabotage that puts it
   back fails nothing, which is the evidence it was never load bearing.
 
-- **`'!examples/*.md'` in the root vitest `projects`.** A projects glob that
-  matches a file reads it as a config file, and vitest refuses
-  `examples/AGENTS.md` as one with a startup error rather than skipping it.
+- **An example is an inline project of the root vitest config, and it has no
+  config of its own (SIG-1209).** `projects` names `packages/*` and one inline
+  project per directory under `examples/`. A glob of `examples/*` used to find
+  those projects, and it also matched `examples/AGENTS.md`, which vitest refused
+  as a config file rather than skipping it; `!examples/*.md` was that glob's
+  exclusion. There is no glob now, so a markdown file beside the directories is
+  not read as a config. Each project sets `extends: false` and adds only the
+  timeout-report setup file, the one `packages/sigil` defines, so a test in an
+  example that times out prints the same lines a package's does. Its root is the
+  example directory, which is what a directory project had, and its name is the
+  manifest's. The decision is recorded with what vitest 5.1.2 actually merges,
+  under "A test that timed out says how long it really took" in
+  `packages/sigil/src/testing/AGENTS.md`.
 
 - **Sabotage, against the first harness: fifteen, none survived, one caught by
   the build rather than the suite, and one test written before the pass.** Dropping the example from the
