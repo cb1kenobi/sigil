@@ -122,6 +122,15 @@ the `ui` tag run by plain `node`.
   input` asks every example build as well as the published ones. `hello` is
   that case: it includes `src` and `test`, as an app `sigil new` scaffolds
   does, so `examples/hello/turbo.json` exists and a test edit rebuilds it.
+  The directories are not the files. That test asks that each `include`
+  directory has something hashed under it, and a file the compiler pulls in
+  from outside those directories is invisible to it -- the `.d.mts` a `.mjs`
+  import brought into `@ttylabs/cli`, which a walk of the specifiers never
+  saw (SIG-1146). `sigil build` type-checks with that same `tsc` over
+  `tsconfig.json`, so `should hash every file that a sigil build compiles`
+  asks `compiledBy()` of every task whose command is `sigil build` and fails
+  naming the task and the file (SIG-1176). `@ttylabs/cli`'s build is
+  `node src/sigil.ts build` and stays on the test that names that task.
 
 - **`--version` answers the same from both entries, and only the unbuilt one
   says it.** `sigil build` bakes the manifest's version into the bin and

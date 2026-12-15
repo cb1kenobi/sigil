@@ -1441,6 +1441,12 @@ describe('@ttylabs/cli', () => {
      * and skipped a `.mjs` one, and the `.d.mts` it brings in was guarded only
      * by a hand-kept list.
      *
+     * The same list is what every task whose command is `sigil build` is held
+     * to, not only `@ttylabs/cli#build` (SIG-1176). An example's build is that
+     * command, and it type-checks with the example's own `tsconfig.json`, so a
+     * file the compiler pulls in from outside the directories `include` names
+     * is a cache hit the directory check cannot see.
+     *
      * Less what is not source: a dependency's declarations under
      * `node_modules/`, and another workspace package's own build under `dist/`,
      * which reaches a package through the `exports` map and is what
@@ -1489,6 +1495,36 @@ describe('@ttylabs/cli', () => {
       expect(outside.length, 'no file outside the package is compiled').toBeGreaterThan(0);
       for (const file of compiled) {
         expect(inputs, `@ttylabs/cli#build compiles ${file} and does not hash it`).toContain(file);
+      }
+    }, 120_000);
+
+    it('should hash every file that a sigil build compiles', () => {
+      // the test above asks `@ttylabs/cli#build`, whose command is
+      // `node src/sigil.ts build`. Every example is `sigil build`, which
+      // type-checks with that example's own `tsconfig.json`, and none of
+      // those tasks was asked (SIG-1176). A file `tsc --listFilesOnly` names
+      // is a file the build reads, and one the hash leaves out is a type
+      // error a cache hit reports as a success. The command is the script as
+      // written, so the length check fails when nothing is `sigil build`
+      // rather than the loop passing over an empty set.
+      const built = dryRun().tasks.filter((entry) => entry.command === 'sigil build');
+
+      expect(built.length, 'no sigil build to check').toBeGreaterThan(0);
+
+      for (const entry of built) {
+        const directory = resolve(root, '../..', entry.directory);
+        const inputs = new Set(hashed(entry.taskId));
+        const compiled = compiledBy(directory, 'tsconfig.json');
+
+        // a task whose tsconfig compiles nothing would pass the loop below
+        // for nothing
+        expect(
+          compiled.length,
+          `${entry.taskId} compiles nothing, so this checks nothing`
+        ).toBeGreaterThan(0);
+        for (const file of compiled) {
+          expect(inputs, `${entry.taskId} compiles ${file} and does not hash it`).toContain(file);
+        }
       }
     }, 120_000);
 
