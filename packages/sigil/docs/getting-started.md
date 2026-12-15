@@ -496,5 +496,7 @@ here with this version's number filled in.
   [Translating](../README.md#translating).
 - [Help](../README.md#help): option groups, examples, and writing your own
   screen.
+- [What semver covers](../README.md#what-semver-covers): which subpaths and names a
+  major release protects, and what is outside it.
 - [docs/parser.md](parser.md): the full reference for how a command line is
   parsed.

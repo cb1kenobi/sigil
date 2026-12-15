@@ -93,6 +93,7 @@ plain JavaScript, with the commands worth trying at the top of every one.
 - [Testing](#testing) — `runCommand()`, `runOnTerminal()`, `createTestTerminal()`, `frame()`, `resetEffects()`, `KEYS`
 - [Config files](#config-files) — `createConfig()`, layers, a schema, dotted paths, `save()`
 - [Extensions in a packaged app](#extensions-in-a-packaged-app) — which kinds a `sigil package` binary can mount
+- [What semver covers](#what-semver-covers) — which subpaths and names a major release protects, and what is outside it
 - [Subpath modules](#subpath-modules) — [the layers](#the-layers-under-the-renderer), then `app`, `ansi`, `wrap`, `width`, `help`, `i18n`, `terminal`, `components`, `canvas`, `input`, `style`, `signals`, `form`, `paths`, `config`, `output`, `which`, `trash`, `updates`, `vt`, `testing`, `reference`, `png`, `layout`, `extensions`
 
 ---
@@ -3155,6 +3156,49 @@ To pass a child's signal on, remove those handlers and signal yourself.
   their own imports. The module has to have **no top-level `await`**
   (`ERR_REQUIRE_ASYNC_MODULE`): an extension that has one is refused with a message naming
   the file, and `sigil build` writes one with none.
+
+---
+
+## What semver covers
+
+From 1.0, a breaking change to anything below is a major release.
+
+- **Every subpath in the package's `exports` map is covered, except `./internal/*`.**
+  That is the root and each `@ttylabs/sigil/<name>` in the map, the per-component
+  ones included; [Subpath modules](#subpath-modules) describes them. The names are the values it exports and
+  the types its declarations export.
+- **That includes every name a component copied by `sigil add` imports.** Copied code
+  becomes the app's own code, so what it imports is the app's API too: such a name
+  is never moved to `./internal/*` or unexported within a major.
+  `sigil add` copies from `registry/` in this package, so what a component imports
+  is the list.
+- **That includes the names `sigil build` writes into an app.** The generated entry
+  and the compiled templates import them from the app's own installed runtime, so
+  they are a protocol between the two packages: `main`, `errorHandler` and
+  `CLIError` from the root; `box` and `text` from `@ttylabs/sigil/element`; `__` and
+  `loadMountedCatalog` from `@ttylabs/sigil/i18n`; and the template helpers
+  `rootElement`, `applyProp`, `applyRef`, `applyText`, `appendValue`, `rawElement` and
+  `runComponent` from `@ttylabs/sigil/template`. Changing the signature or the meaning
+  of any of them is major for `@ttylabs/cli` as well, which declares the range of
+  runtimes it writes code for.
+- **`./internal/*` is for `@ttylabs/cli` only, and an app gets no promise there.** Under
+  pnpm the toolchain runs on the app's copy of the runtime, so a change there still
+  must not break an older toolchain within a major. That is why `internal/*` is kept
+  small, and why no copied component may import it.
+- **A type that is inferred may become more precise in a minor release.** A type the
+  framework works out from a declaration, such as the type of `argv` for a schema, can
+  narrow from a wide type to an exact one. Code that relied on the wide type can stop
+  compiling, and that is not a breaking change.
+
+What keeps it true is a test over the built package, `packages/cli/test/api-surface.test.ts`.
+It fails when a public subpath exports a value that nothing documents: a name has to
+appear as code in this README or in a page of `docs/`, be imported by a copied component,
+or be on a short list of exceptions with the reason. The names that were already
+exported when the test was written are on a second list, of names still to be decided, which
+only shrinks, and is meant to be empty by 1.0. The test also fails when a built entry's
+declarations and its runtime exports disagree, or when a copied component imports from
+`internal/*`. A new export therefore costs a line of documentation, or a decision not to
+export it.
 
 ---
 
