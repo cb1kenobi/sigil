@@ -509,13 +509,14 @@ describe('growthOf()', () => {
       }
     );
 
-    // 0.12 µs over this cap is about 31 ms, so the batch fills the 10 ms second
-    // look and the ratio is the growth. At 4096 the same read is half a
-    // millisecond, under one tick, and the second look kept the wall ratio: 0
-    // for a linear walk and 250064 for a quadratic one. The large side waits on
-    // every read, which puts the wall clock over the limit and makes the second
-    // look the answer (SIG-1175). 0.12 is a synthetic cost. Comparing two
-    // template-hole stacks is about 0.01 µs, and that read repeats the comparison.
+    // The count doubles until the first batch fills the 10 ms second look. At
+    // 0.12 µs that batch is 131072 reads, 15.7 ms, so the ratio is the growth.
+    // At 4096 the same read is half a millisecond, under one tick, and the
+    // second look kept the wall ratio, 250064, which is (0.12 * 64 + 30000) /
+    // 0.12. The large side waits on every read, which puts the wall clock over
+    // the limit and makes the second look the answer (SIG-1175). 0.12 is a
+    // synthetic cost. Comparing two template-hole stacks is about 0.01 µs, and
+    // that read repeats the comparison.
     const fraction = (input: string): Cost => ({
       cpu: input === small ? 0.12 : 0.12 * 64,
       wait: input === large ? WAIT : 0,

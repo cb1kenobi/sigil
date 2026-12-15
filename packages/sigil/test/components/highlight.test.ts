@@ -863,9 +863,9 @@ describe('highlightCode.lines', () => {
     expect(lines.equal!(pair(8).a, pair(8).b)).toBe(false);
     expect(lines.equal!(pair(8).a, pair(8).a)).toBe(true);
     // One comparison is about 0.01 µs. 262144 of them are about 3 ms, so the 10 ms
-    // second look stops on the cap and a tick clock measures the cap (SIG-1175).
+    // second look stops on the cap and a tick clock refuses the read (SIG-1175).
     // Repeating it a fixed number of times keeps the ratio -- both sides repeat
-    // alike -- and puts one read at about 1.4 µs, which fills that span.
+    // alike -- and puts one read at about 1 µs, which fills that span.
     const TIMES = 128;
     const growth = growthOf(
       ({ a, b }) => {

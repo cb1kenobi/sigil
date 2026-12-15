@@ -86,11 +86,11 @@
  *   the cap's ratio rather than the clock's. Comparing two template-hole stacks
  *   costs about 0.01 µs, and 4096 of those are a few hundredths of a millisecond,
  *   so on a tick clock that ratio was the cap's. The read repeats the comparison
- *   and one read is then about 1.4 µs, which fills the span. An unclosed comment
+ *   and one read is then about 1 µs, which fills the span. An unclosed comment
  *   of 32 KB is about 1.3 µs. 4096 of those are about 5 ms, short of the 10 ms
  *   second look, and SIG-1145's diagnostic -- the same sizing, at a cap of 4096 --
  *   read that shape from 6.5 to 63 against a limit of 24 (run 49090516064). The
- *   count is sized so a read of about 0.04 µs still fills {@link TICKED_SPAN}. A
+ *   count is sized so a read of about 0.05 µs fills {@link TICKED_SPAN} with room. A
  *   tick-clock look that reaches the cap with the clock having moved, and without
  *   filling the span, is refused. A batch the clock read as nothing keeps the wall
  *   ratio, and a fine clock's short batch is still a measurement.
@@ -224,9 +224,9 @@ export const SPAN = 3;
  * measurement: 4096 of a read under about 2.4 µs never fill the 10 ms second
  * look, so the ratio was how the cap and a tick divide. A template-hole
  * comparison is about 0.01 µs; the read that makes one repeats it until a read
- * is about 1.4 µs. An unclosed block comment of 32 KB is about 1.3 µs. 262144
- * of a read of about 0.04 µs is about 10 ms, which fills {@link TICKED_SPAN}. A
- * read that cannot, and whose clock did move, is refused on that look.
+ * is about 1 µs. An unclosed block comment of 32 KB is about 1.3 µs. A read of
+ * about 0.05 µs fills {@link TICKED_SPAN} with room at this cap. A read that
+ * cannot, and whose clock did move, is refused on that look.
  */
 export const MOST_READS = 262144;
 

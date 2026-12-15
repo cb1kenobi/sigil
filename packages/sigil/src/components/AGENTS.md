@@ -14365,7 +14365,7 @@ there is the bars, which are drawn on every line.
   0.01 µs, measured on this machine: the stacks are told apart by their hash before
   any walk, and 262144 of those comparisons are about 3 ms, which still does not
   fill the look. The read does the comparison 128 times. One read is then about
-  1.4 µs and fills the span well under the cap, and the ratio is unchanged because
+  1 µs and fills the span well under the cap, and the ratio is unchanged because
   both sides repeat alike. An unclosed block comment of 32 KB is about 1.3 µs
   here. SIG-1145's diagnostic is the same sizing as `growthOf`, at a cap of 4096,
   three repetitions of it -- not a loop of a hundred. On the hosted Ubuntu jobs of
@@ -14377,7 +14377,7 @@ there is the bars, which are drawn on every line.
   and 4096 of those are 22 ms, so the span fills and the size stays, because a
   larger one makes the cubic regression hang. `groupMultiselect()` opening a list
   carries a screen and two ticks, which is not this. The cap is 262144, so a read
-  of about 0.04 µs still fills 10 ms. A tick-clock look that reaches it with the
+  of about 0.05 µs fills 10 ms with room. A tick-clock look that reaches it with the
   clock having moved, and without filling the span, is refused, a batch of one or
   two ticks included. A batch the clock read as nothing keeps the wall ratio. A
   fine clock is not asked: the wall clock resolved the same short batch. A clean
