@@ -2644,6 +2644,21 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   crashed once for each script and then was the real one: all 29 cases of the block passed, and
   each of the 35 scripts was started twice.
 
+  **A bash that never starts fails each case after the first in one start (SIG-1234).** Nine starts
+  made a Git Bash that is down for the whole job cost every case about 144 s, where SIG-1212's
+  three cost 48 s. So a call that crashed on all nine marks an outage in `bash.ts`, and every call
+  after it is given one start until one is not a crash: a later case fails in about 16 s, and the
+  first start that runs, or fails some way of its own, puts the nine back for the next outage. A
+  call the bound ended before its last start leaves the mark as it found it. The mark is the
+  module's, and vitest evaluates a module once for each test file, so an outage marked in one file
+  never reaches another and each file pays the nine once. A call given one start says so, as
+  `outage` on the result and as a line in `bashError()`'s message. What it gives up: an outage
+  that outlasts nine starts and is still on at the next case's one start fails that case too,
+  where nine more starts might have ridden it out. Sabotaged four ways, each failing the test
+  written for it: never marking, never clearing, marking every call of nine starts whatever it
+  ended in, and ignoring the mark. Without the reset between the helper's own cases, five of its
+  tests fail.
+
 ### Completing inside a mounted extension: the app is asked at every level (SIG-1026)
 
 SIG-1002 made a mounted sigil extension a leaf in the script: listed by name and

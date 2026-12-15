@@ -37,6 +37,13 @@ import { spawnSync, type SpawnSyncOptions, type SpawnSyncReturns } from 'node:ch
  * three jobs SIG-1212 recorded made a file 75 s to 107 s longer than its median, and a call needs
  * `ceil(L / 15.1) + 1` starts to ride out L seconds. 107 s is 9. The bound is 152 s so eight
  * crashes at 16 s and the slowest stalled answer on record (23.2 s) still fit.
+ *
+ * A bash that never starts would make every call that wants one cost nine crashes, 144 s. So a
+ * call that crashed on all nine starts marks an outage, and each call after it is given one start
+ * until one is not a crash (SIG-1234). A later case then fails in one crash, about 15 s, and the
+ * first start that runs puts the nine back for the next outage. The mark is this module's, and
+ * vitest evaluates a module once for each test file, so it is one file's and is never carried into
+ * another. A call that was given one start for it says so, in `outage` and in `bashError()`.
  */
 
 /** The line a Git Bash that did not start writes to stderr. */
@@ -66,6 +73,17 @@ export const BASH_BOUND = 152_000;
  */
 export const BASH_TEST = 182_000;
 
+/**
+ * Whether a call has crashed on all `BASH_ATTEMPTS` starts and no call since has started: while it
+ * is, a call is given one start.
+ */
+let outage = false;
+
+/** Forgets an outage, so that the next call is given every start again. For the helper's tests. */
+export function forgetOutage(): void {
+  outage = false;
+}
+
 /** One start of the program. */
 export interface BashAttempt {
   /** How long the spawn took, so that a bound on the answer can leave out the crashes before it. */
@@ -78,9 +96,11 @@ export interface BashAttempt {
   timeout: number | undefined;
 }
 
-/** What `spawnBashSync()` hands back: the last attempt's result, and every attempt. */
+/** What `spawnBashSync()` hands back: the last attempt's result, every attempt, and the outage. */
 export interface BashResult extends SpawnSyncReturns<string> {
   attempts: BashAttempt[];
+  /** Whether the call was given one start, because an earlier one crashed on all of them. */
+  outage: boolean;
 }
 
 /**
@@ -122,7 +142,23 @@ export function spawnBashSync(
   const bound = options.timeout || undefined;
   const started = performance.now();
   const attempts: BashAttempt[] = [];
+  // read once, so that what this call was given is what it reports
+  const given = outage;
+  const limit = given ? 1 : BASH_ATTEMPTS;
   let last: SpawnSyncReturns<string> | undefined;
+
+  /** The answer, and what it says about the outage for the calls after this one. */
+  const settle = (result: SpawnSyncReturns<string>): BashResult => {
+    if (!crashed(result)) {
+      // it started, or failed some way of its own: either way bash is not down
+      outage = false;
+    } else if (attempts.length >= BASH_ATTEMPTS) {
+      outage = true;
+    }
+    // a call the bound stopped before its last start leaves the mark as it was
+
+    return { ...result, attempts, outage: given };
+  };
 
   for (;;) {
     // the first attempt has all of it, and one after has what the ones before left
@@ -133,7 +169,7 @@ export function spawnBashSync(
 
     if (last !== undefined && timeout !== undefined && timeout <= 0) {
       // spent: the answer stands as the last attempt gave it
-      return { ...last, attempts };
+      return settle(last);
     }
 
     const at = performance.now();
@@ -146,8 +182,8 @@ export function spawnBashSync(
       timeout,
     });
 
-    if (!crashed(last) || attempts.length >= BASH_ATTEMPTS) {
-      return { ...last, attempts };
+    if (!crashed(last) || attempts.length >= limit) {
+      return settle(last);
     }
   }
 }
@@ -172,6 +208,13 @@ export function bashError(
       ? `Command failed: ${command} ${args.join(' ')}`
       : result.error.message,
   ];
+
+  if (result.outage) {
+    lines.push(
+      `Started once and not ${BASH_ATTEMPTS} times: an earlier call in this test file crashed at ` +
+        'startup (add_item) on every start, and no start has run since.'
+    );
+  }
 
   if (attempts.length > 1) {
     const crashes = attempts.filter((attempt) => ADD_ITEM.test(attempt.stderr)).length;

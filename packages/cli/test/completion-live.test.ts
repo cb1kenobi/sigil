@@ -339,7 +339,8 @@ afterEach(() => {
  *   they take the describe's bound and not a number of their own.
  * - eight crashes and then an answer: 128 s and the answer -- 151.2 s, 0.8 s under the case's
  *   limit; past it the pass is a vitest timeout. Nine crashes fail the case with every attempt's
- *   stderr, at about 144 s, inside the bound.
+ *   stderr, at about 144 s, inside the bound. Each case after that in the file is given one start,
+ *   about 16 s, until a start runs (`outage` in `bash.ts`).
  * - a case that calls `tab()` twice, and both calls ride out eight crashes, is over 152 s. That
  *   is a run the retry does not ride out.
  *

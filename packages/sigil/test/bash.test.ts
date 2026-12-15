@@ -4,6 +4,7 @@ import {
   BASH_BOUND,
   BASH_TEST,
   execBashSync,
+  forgetOutage,
   spawnBashSync,
   type BashOptions,
 } from './bash.js';
@@ -11,7 +12,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it } from 'vitest';
 
 /**
  * The retry of a Git Bash that did not start (SIG-1212).
@@ -27,6 +28,11 @@ const dir = mkdtempSync(join(tmpdir(), 'sigil-bash-test-'));
 
 afterAll(() => {
   rmSync(dir, { force: true, recursive: true });
+});
+
+// an outage one case marks is that case's: every other case starts with every start
+afterEach(() => {
+  forgetOutage();
 });
 
 /** The line of a CI log (run 49249973608), as a Git Bash writes it. */
@@ -56,6 +62,7 @@ const modes = {
   // eight deaths, then an answer: the longest outage on record, 107 s (SIG-1234)
   longest: () => (run < 9 ? crash() : answer()),
   always: crash,
+  ran: answer,
   other,
   stdout: () => { process.stdout.write(process.env.STAND_IN_CRASH); process.exit(1); },
   clean: () => { process.stderr.write(process.env.STAND_IN_CRASH); process.exit(0); },
@@ -166,6 +173,60 @@ describe('a Git Bash that crashed at startup', () => {
       expect(message).toContain(`[run ${n}] ${CRASH.trimEnd()}`);
       expect(message).toContain(`--- attempt ${n}, exit 5,`);
     }
+  });
+});
+
+/**
+ * A bash that never starts would cost every case nine crashes, 144 s on Windows, so a call that
+ * crashed on all nine leaves the later ones one start each until one is not a crash (SIG-1234).
+ */
+describe('an outage that outlasted every start', () => {
+  it('should give the calls after it one start, and say so', () => {
+    const first = start('always');
+
+    expect(first.runs).toBe(9);
+    expect(first.result.outage).toBe(false);
+
+    const second = start('always');
+
+    expect(second.runs).toBe(1);
+    expect(second.result.outage).toBe(true);
+    expect(second.result.status).toBe(5);
+    // still down after the one start, so the call after that is given one as well
+    expect(start('always').runs).toBe(1);
+    expect(failure('always').message).toContain(
+      'Started once and not 9 times: an earlier call in this test file crashed at startup'
+    );
+  });
+
+  it('should give every start back once a start runs', () => {
+    start('always');
+
+    const back = start('ran');
+
+    expect(back.runs).toBe(1);
+    expect(back.result.status).toBe(0);
+    expect(back.result.stdout).toBe('ran 1 marked\n');
+    // it was given one start, which is what it reports, and the one after it has all nine
+    expect(back.result.outage).toBe(true);
+    expect(start('always').runs).toBe(9);
+  });
+
+  it('should give every start back after the program failed some way of its own', () => {
+    // a bash that ran a script that failed is a bash that started
+    start('always');
+    expect(start('other').runs).toBe(1);
+    expect(start('always').runs).toBe(9);
+  });
+
+  it('should not be marked by nine starts that ended in an answer', () => {
+    // the longest outage on record is ridden out, and is not an outage the next call pays for
+    expect(start('longest').result.status).toBe(0);
+
+    const next = start('always');
+
+    expect(next.runs).toBe(9);
+    expect(next.result.outage).toBe(false);
   });
 });
 
