@@ -67,6 +67,14 @@ type Uninferred<T> = [T][T extends unknown ? 0 : never];
  * whose `args` is a conditional on `A`: TypeScript 5.0 reads a `const` type parameter through
  * a union and not through a conditional, and inferred `string[]` for `A` (SIG-1155).
  *
+ * That union is `any` when `A` is `any`, and `any` is a contextual type for nothing, so
+ * `command<X, any>({ args: [{ transform: (v) => v }] })` was TS7006 (SIG-1170). A conditional
+ * on the one inference signature would type it and would also hide `A` from 5.0, which is
+ * the regression SIG-1155 exists to prevent. The first overload is that conditional as its
+ * *whole parameter*: taken only when `A` is `any`, where `args` is the wide list and the
+ * arrow gets `Transformer`. Every other call fails it and falls through to the second
+ * overload, which is the union above and is last so a type-position reference still sees it.
+ *
  * @param decl - The command declaration.
  * @returns The same object.
  */
@@ -74,6 +82,22 @@ export function command<
   // the defaults are what an absent property contributes: nothing. Without them a
   // parameter with no inference candidate falls back to its constraint, which is
   // the wide type, and one wide part makes the whole `argv` wide again.
+  const O extends OptionDeclarations = {},
+  const A extends readonly (string | Argument)[] = [],
+>(
+  decl: 0 extends 1 & A
+    ? CommandDeclaration<O, A, readonly (string | Argument)[]> & { options?: OptionDeclarations }
+    : never
+): Command<Uninferred<O>, Uninferred<A>>;
+export function command<
+  const O extends OptionDeclarations = {},
+  const A extends readonly (string | Argument)[] = [],
+>(
+  decl: CommandDeclaration<O, A, A | readonly (string | Argument)[]> & {
+    options?: OptionDeclarations;
+  }
+): Command<Uninferred<O>, Uninferred<A>>;
+export function command<
   const O extends OptionDeclarations = {},
   const A extends readonly (string | Argument)[] = [],
 >(

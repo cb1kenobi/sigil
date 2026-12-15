@@ -4348,14 +4348,8 @@ written into the name), and each completion rule dropped (the walk, the spec).
   not needed, and `NoInfer` is still 5.4**: the floor would have to reach 5.4 to
   replace `Uninferred`, a separate decision and not one this made.
 
-  **Two things the review of it found, both recorded.** One declared shape now differs on
-  every version: `command<X, any>({ args: [{ name: '<n>', transform: (v) => v }] })` --
-  `any` written as the type argument for `A` -- is TS7006 where it compiled, because the
-  parameter's `args` is `any | wide`, which is `any` and gives the arrow no contextual type,
-  where `Command<O, any>` took the conditional's wide branch. Nothing inferred reaches it
-  (`Uninferred` keeps the `AnyCommand` return context from supplying `any`, and a list cast
-  `as any` has no entry to carry a transform), so it is an explicit-type-argument limit,
-  accepted: the annotated `(v: string) =>` is unaffected. And `CommandDeclaration` is public
+  **Two things the review of it found.** The explicit-`any` limit is closed by SIG-1170,
+  below. The other is that `CommandDeclaration` is public
   from the package root, through `export * from './types.js'`, and is what a hover or an
   error on `command(`'s parameter now names where it named `Command<O, A>`; a declaration
   file has to be able to name it, so that is a consequence rather than a defect. Whether a version reads
@@ -4372,6 +4366,43 @@ written into the name), and each completion rule dropped (the walk, the spec).
   deferred and is not the union. Sabotaged by writing the parameter `Command<O, A>` again:
   `pnpm check` fails on that assertion (and on nothing else), while the tuple assertion
   beside it still passes, which is what says it needs the first.
+
+  **An explicit `any` for the arguments types an unannotated `transform`, and the
+  inference signature is still the union (SIG-1170).** `command<X, any>({ args: [{ name:
+  '<n>', transform: (v) => v }] })` was TS7006 on 5.0.4, 5.1.6, 5.2.2, 5.3.3, 5.9.3 and
+  7.0.2. `args` is `A | wide`, and `any | wide` is `any`, which gives the arrow no
+  contextual type; `Command<O, any>` used to take the conditional's wide branch, and that
+  conditional is exactly what SIG-1155 took off the parameter so 5.0 would see `A`. Putting
+  it back over the one signature widens a tuple to `string[]` on 5.0 (measured again for
+  this ticket), and intersecting the parameter with `{ args?: wide }` does the same on 5.0,
+  5.1 and 5.2. So `command()` is two overloads. The first is taken only when `A` is `any`
+  -- its parameter is `0 extends 1 & A ?` the declaration with the wide list `: never` --
+  and there the element's `transform` is `Transformer`, so `v` is `any`, which is what an
+  unannotated transform has been since SIG-1105. Every other call fails that overload and
+  falls through to the second, which is SIG-1155's signature unchanged and **last**, so
+  `Parameters<typeof command<{}, A>>` is still the union and 5.0 still infers the tuple.
+  The same measurement, after the change: the tuple, the object entry, the mixed list, a
+  command with no `args`, and `command<{}>` (which leaves `A` at `[]`) agree with 7.0.2 on
+  every one of those versions, and the `any` call types `v` on each of them.
+
+  **`A` left at its default was already typed.** `command<{}>({ args: [{ transform: (v) =>
+  v }] })` specifies the options parameter and leaves `A` at `[]`. `[] | wide` does not
+  collapse, and the entry is checked against the wide list, so `v` has a contextual type.
+  That holds on the same six versions, before this change and after it. The limit SIG-1136
+  recorded -- an unannotated entry is context-sensitive, so `A` is fixed at `[]` before the
+  entry is read -- is the one SIG-1151 closed with the union; it was re-measured here rather
+  than found open. Pinned beside the `any` case in `test/transform-types.test.ts`, which
+  `pnpm type-check` fails: deleting the first overload is TS7006 on the `any` lines and
+  leaves the `command<{}>` lines, and the tuple assertion, compiling.
+
+  **SIG-1171 is not fixed by this, and the overload is the wrong layer for it.**
+  `const c: Command = command({ run() {} })` is still an error. The call returns
+  `Command<{}, []>`, and `Command` is invariant in `A`: `args` is covariant in it and `run`
+  takes `InferArgv`, which puts it in contravariant position, so `[]` is not the wide
+  list. The error says so -- the wide list is `readonly` and cannot be assigned to the
+  mutable `[]`. Returning the wide `Command` from the call's own context is the mechanism
+  SIG-1151 removed, because that context is where an unconstrained `A` became `any` and the
+  whole `argv` went wide. A slot that holds a command whatever it declared is `AnyCommand`.
 
 - **`Schema.hooks` is the root command's hooks, and declares the ones the
   root fires (SIG-1118).** The schema is initialized into the root command, so
