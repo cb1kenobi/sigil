@@ -884,9 +884,9 @@ scripts it will not run are something a caller has to be told; they arrive as
       new message, the new loop passes) and the parentage by removing it; the Windows jobs
       are the only real proof of either.
     - **The real-bun case's steps share one budget, and what runs out first is named (SIG-1128).**
-      Each read had its own deadline (SIG-1126's 40 s; 20 s for a while, which a cold first read
-      on node 22 failed; 40 s again in SIG-1127; `LISTING_DEADLINE` since SIG-1213), and the case
-      makes several slow steps in a row --
+      Each read has a deadline of its own, `LISTING_DEADLINE` (SIG-1126's 40 s; 20 s for a while,
+      which a cold first read on node 22 failed; 40 s again in SIG-1127; set again in SIG-1213),
+      and the case makes several slow steps in a row --
       the first read, the install with its stop (30 s on Windows), the reads that wait for bun and
       git to show up, and the wait and read that check the tree is gone -- each with a limit of its
       own and none counted against the others. A run in which each was slow and one read hung
@@ -959,8 +959,8 @@ scripts it will not run are something a caller has to be told; they arrive as
       Windows copies in process (`copyFileSync`), which nothing in this process can end, so a hang
       there is still vitest's timeout, and a listening that errors rather than waits is not caught
       either. The two limits are the rest of the budget: `COPY_DEADLINE` + `LISTEN_DEADLINE` +
-      `LISTING_DEADLINE` + the install's stop and slack, which `should leave the install its time
-      after a first read that took the whole deadline` holds, with 10 s of `BUDGET` over that sum.
+      `LISTING_DEADLINE` + the install's stop and slack is a sum `should leave the install its time
+      after a first read that took the whole deadline` holds, and it leaves 10 s of `BUDGET` over.
       That over is room and not a figure to spend. The same sum was 75 s of a 75 s budget when the
       deadline was 20 s and the test's timeout 90 s, and 95 s of 105 s when the deadline was 40 s
       and the timeout 120 s.
