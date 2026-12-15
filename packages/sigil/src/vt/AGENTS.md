@@ -143,8 +143,11 @@ and `TextDecoder`, which is what the zero-dependency rule asks of it.
   report that reached it as a key, which is nothing: it must not be typed into a shell.
 - **A paste is bracketed when the child asked, and the closing marker is cut out of
   it.** A paste that carried `ESC [ 201 ~` would end the bracket early and have the
-  rest read as keys, which is the whole of what bracketing is meant to prevent. Without
-  brackets a paste is typed, with a CR for each line break, as xterm does.
+  rest read as keys, which is the whole of what bracketing is meant to prevent. The
+  cut is one pass, looking at the tail when a `~` arrives, and
+  `should cut a deeply nested marker in time linear in the paste` reads that with
+  `growthOf()` (SIG-1174). Without brackets a paste is typed, with a CR for each
+  line break, as xterm does.
 - **Bindings come first, and Tab is the child's.** The router consults bindings before
   the focused element, so `input.bind('ctrl+q', quit)` always works and a view can
   never be the reason an app cannot be quit -- which is why `TerminalView` has no
