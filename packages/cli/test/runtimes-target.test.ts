@@ -1,5 +1,5 @@
 import { writeExecutable } from '../../sigil/test/executable.ts';
-import { VERSION, origin, packageBin, sha512 } from './runtimes-fixture.js';
+import { LINUX, VERSION, origin, packageBin, sha512 } from './runtimes-fixture.js';
 import { tempDir } from './temp.js';
 import { createHash } from 'node:crypto';
 import {
@@ -69,7 +69,6 @@ function npm(served: { bytes: Buffer; integrity?: string | undefined }) {
   return origin({ bytes: served.bytes, digest: served.integrity });
 }
 
-const LINUX = { arch: 'x64', platform: 'linux' } as const;
 const WINDOWS = { arch: 'x64', platform: 'windows' } as const;
 const MAC = { arch: 'arm64', platform: 'darwin' } as const;
 

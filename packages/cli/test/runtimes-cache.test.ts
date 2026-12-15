@@ -1,4 +1,3 @@
-import { VERSION } from './runtimes-fixture.js';
 import { tempDir } from './temp.js';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, sep } from 'node:path';
@@ -60,9 +59,9 @@ describe('caching the version listings', () => {
       asked++;
       throw new Error('offline');
     });
-    hold('bun', [{ major: 9, version: VERSION }], 0);
+    hold('bun', [{ major: 9, version: '9.9.9' }], 0);
 
-    expect(await latest('bun')).toEqual([{ major: 9, version: VERSION }]);
+    expect(await latest('bun')).toEqual([{ major: 9, version: '9.9.9' }]);
     expect(asked).toBe(0);
   });
 
@@ -75,7 +74,7 @@ describe('caching the version listings', () => {
       asked++;
       throw new Error('offline');
     });
-    hold('bun', [{ major: 9, version: VERSION }], 86_400_001);
+    hold('bun', [{ major: 9, version: '9.9.9' }], 86_400_001);
 
     await latest('bun');
 
@@ -150,7 +149,7 @@ describe('caching the version listings', () => {
  */
 function stamp(runtime: 'bun' | 'node', ts: string): void {
   mkdirSync(dirname(file(runtime)), { recursive: true });
-  writeFileSync(file(runtime), `{"releases":[{"major":9,"version":"${VERSION}"}],"ts":${ts}}`);
+  writeFileSync(file(runtime), `{"releases":[{"major":9,"version":"9.9.9"}],"ts":${ts}}`);
 }
 
 /** How many times `latest()` asked a registry, offline, for the listing it was handed. */
@@ -219,7 +218,7 @@ describe('a version listing stamped in the future', () => {
     });
     stamp('bun', String(Date.now() + 365 * 86_400_000));
 
-    expect(await latest('bun')).toEqual([{ major: 9, version: VERSION }]);
+    expect(await latest('bun')).toEqual([{ major: 9, version: '9.9.9' }]);
   });
 
   it('should not offer a listing whose ts is not a number when the fetch fails', async () => {

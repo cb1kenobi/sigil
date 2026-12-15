@@ -9,15 +9,35 @@ import { describe, expect, it } from 'vitest';
  *
  * They were copied into each `runtimes-*.test.ts` so the branches that wrote them would not
  * edit one file. A copy is how a digest or a path comes to be spelled twice, and this is what
- * says the copy is gone.
+ * says the copy is gone. A file that names none of them -- the version listing -- is not asked
+ * to import the module.
  */
 
 const here = dirname(fileURLToPath(import.meta.url));
 
+/**
+ * Helpers a test file must not declare for itself.
+ *
+ * `const calls = origin(...)` does not match: the name after `const` is `calls`. `function npm`
+ * does not match either. `sha256:` in a record is not a declaration of `sha256`.
+ */
+const DECLARED =
+  /\b(?:function|const|let)\s+(?:afterRead|archive|failing|hookedRead|hostFile|land|origin|sha256|sha512|shasums)\b/g;
+
+/**
+ * A use of a shared helper. A digest field (`sha256:`, `sha512:`) is stripped first, so a record
+ * does not count as a call. The version-listing file names none of these, so it is not required
+ * to import the fixture.
+ */
+const USED =
+  /\b(?:afterRead|archive|archivesServed|bunOrigin|failing|hookedRead|hostFile|hostsOrigin|land|nodeOrigin|origin|packageBin|runtimeName|sha256|sha512|shasums)\b/;
+
+/** The old read seam optional-chained its hook. `hookedRead` calls `afterRead.current` instead. */
+const SEAM = ['afterRead', '?.('].join('');
+
 describe('the runtime-cache fixture (SIG-1186)', () => {
   it('should keep the runtime archive, the origin and the read seam in one module', () => {
-    // the module the files import is the one that holds the helpers, not a barrel that
-    // re-exports a copy still sitting beside it
+    // fails when an export stops being a function. A rename fails at the import above.
     expect(typeof archive).toBe('function');
     expect(typeof origin).toBe('function');
     expect(typeof land).toBe('function');
@@ -34,27 +54,25 @@ describe('the runtime-cache fixture (SIG-1186)', () => {
 
     for (const name of files) {
       const source = readFileSync(join(here, name), 'utf-8');
+      const uses = USED.test(source.replace(/\bsha(?:256|512):/g, ''));
 
-      if (!source.includes("from './runtimes-fixture.js'")) {
-        copies.push(`${name} does not import the fixture`);
-      }
-
-      // this file names the list in order to forbid it; the forbid is about the other files
-      if (name === 'runtimes-fixture.test.ts') {
-        continue;
+      if (uses && !source.includes("from './runtimes-fixture.js'")) {
+        copies.push(`${name} uses a fixture helper without importing it`);
       }
 
       // the name list is the sentence every copied origin spelled for itself
-      if (source.includes("['darwin', 'linux', 'win']")) {
+      if (name !== 'runtimes-fixture.test.ts' && source.includes("['darwin', 'linux', 'win']")) {
         copies.push(`${name} spells the Node archive names`);
       }
 
-      if (/function archive\(/.test(source) || /function origin\(/.test(source)) {
-        copies.push(`${name} defines archive() or origin()`);
+      const declared = source.match(DECLARED);
+
+      if (declared) {
+        copies.push(`${name} defines ${declared.join(', ')}`);
       }
 
-      if (/function land\(/.test(source) || /function failing\(/.test(source)) {
-        copies.push(`${name} defines land() or failing()`);
+      if (source.includes(SEAM)) {
+        copies.push(`${name} keeps its own read seam`);
       }
     }
 

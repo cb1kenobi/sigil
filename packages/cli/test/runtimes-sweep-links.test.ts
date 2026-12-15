@@ -1,7 +1,6 @@
 import { writeExecutable } from '../../sigil/test/executable.ts';
-import { LINUX as TARGET, VERSION, nodeOrigin, runtimeName } from './runtimes-fixture.js';
+import { LINUX as TARGET, VERSION, nodeOrigin, runtimeName, sha256 } from './runtimes-fixture.js';
 import { tempDir } from './temp.js';
-import { createHash } from 'node:crypto';
 import {
   existsSync,
   lstatSync,
@@ -190,7 +189,7 @@ describe('a link in a runtime cache (SIG-1182)', () => {
       writeFileSync(
         join(at, 'sigil-verified.json'),
         JSON.stringify({
-          binary: `sha256:${createHash('sha256').update(bytes).digest('hex')}`,
+          binary: `sha256:${sha256(Buffer.from(bytes))}`,
           runtime: 'node',
           version: '9.9.1',
         })

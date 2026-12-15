@@ -728,23 +728,22 @@ describe('verifying a runtime against its own origin', () => {
       it.skipIf(process.platform === 'win32')(
         'should be fetched again over, and never used, for a Bun cross target (SIG-1129)',
         async () => {
-          const target = { arch: 'x64', platform: 'linux' } as const;
           const bytes = archive('bun', 'REAL');
           origin({ bytes, digest: sha512(bytes) });
-          const first = await bunTargetRuntime(VERSION, target);
+          const first = await bunTargetRuntime(VERSION, TARGET);
 
           writeFileSync(first, 'TAMPERED');
           unremovable.removing = (path) => path === dirname(first);
           const said: [string | undefined, boolean | 'replaced' | undefined][] = [];
 
-          const used = await bunTargetRuntime(VERSION, target, (_, why, left) =>
+          const used = await bunTargetRuntime(VERSION, TARGET, (_, why, left) =>
             said.push([why, left])
           );
 
           expect(readFileSync(used, 'utf-8')).toBe('REAL');
           expect(said).toEqual([['no longer matches its verification record', true]]);
           // the note names the target, which the host-runtime cases do not (SIG-1195)
-          expect(fetchNote('bun', VERSION, said[0]?.[0], target, said[0]?.[1])).toBe(
+          expect(fetchNote('bun', VERSION, said[0]?.[0], TARGET, said[0]?.[1])).toBe(
             'The cached bun 9.9.9 runtime for bun-linux-x64 no longer matches its verification record and could not be removed, so it was not used. Fetching it again...'
           );
 
@@ -753,7 +752,7 @@ describe('verifying a runtime against its own origin', () => {
           origin({ bytes: Buffer.from('not an archive'), digest: sha512(Buffer.from('x')) });
 
           for (const attempt of [1, 2]) {
-            const refusal = await bunTargetRuntime(VERSION, target).catch((error: Error) => error);
+            const refusal = await bunTargetRuntime(VERSION, TARGET).catch((error: Error) => error);
 
             expect((refusal as Error).message, `attempt ${attempt}`).toMatch(
               /Refusing bun 9\.9\.9/

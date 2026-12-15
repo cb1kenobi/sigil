@@ -10181,10 +10181,12 @@ from `runtimes-integrity.test.ts` into the files around it, on purpose, so the b
 them would not edit one module. A path or a digest spelled in one copy was already a second
 spelling.
 
-- **The helpers live in `test/runtimes-fixture.ts`, and every `runtimes-*.test.ts` imports it.**
-  `vi.mock` stays in the test file. It is hoisted over the imports and module-wide, and each file
-  wraps a different set of `node:fs` calls -- a read, a rename, a removal -- so one mock would be
-  a mock of the union, firing hooks a file never set. What is shared is `hookedRead()`, which a
+- **The helpers live in `test/runtimes-fixture.ts`, and every `runtimes-*.test.ts` that uses one
+  imports it.** `runtimes-cache.test.ts` does not. It caches a version listing and fetches no
+  archive, and the `9.9.9` in that listing sits beside a literal `major: 9`, so it is not
+  `VERSION`. `vi.mock` stays in the test file. It is hoisted over the imports and module-wide,
+  and each file wraps a different set of `node:fs` calls -- a read, a rename, a removal -- so
+  one mock would be a mock of the union, firing hooks a file never set. What is shared is `hookedRead()`, which a
   file's own mock calls when a read returns, and `afterRead.current`, which the test sets. The
   factory calls `hookedRead` from the wrapper rather than while the factory runs: the factory runs
   as the fixture is imported, because the fixture imports `node:fs`, and the test file's import
@@ -10200,10 +10202,12 @@ spelling.
   `runtimes-target.test.ts` passes `bun` or `bun.exe` itself, and the sweep's Bun package is
   `package/bin/bun` on every platform, which is a different file from `archive('bun')` on Windows.
 - **The executable name is read once, when the fixture loads.** `runtimeName()` used to be a
-  `const` at the top of each file, so a test that spoofs `process.platform` for one rename
-  (`runtimes-integrity.test.ts`, the busy rename) still asserted the name the archive was built
-  with. Reading `process.platform` on every call made that assertion look for `node.exe` on a
-  machine that is not Windows, and the retry counted no renames.
+  `const` at the top of `runtimes-integrity.test.ts`, so a test that spoofs `process.platform`
+  for one rename (the busy rename) still asserted the name the archive was built with. Reading
+  `process.platform` on every call made that assertion look for `node.exe` on a machine that is
+  not Windows, and the retry counted no renames.
 
 Pinned by `should keep the runtime archive, the origin and the read seam in one module` in
-`test/runtimes-fixture.test.ts`.
+`test/runtimes-fixture.test.ts`. A local helper is refused whether it is a `function`, a `const`
+or a `let`, and a read seam written `afterRead?.()` is refused with it. A file that names none of
+the helpers is not required to import the fixture, and a digest field (`sha256:`) is not a name.

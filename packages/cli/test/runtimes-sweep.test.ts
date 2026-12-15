@@ -5,9 +5,9 @@ import {
   bunOrigin,
   nodeOrigin,
   runtimeName,
+  sha256,
 } from './runtimes-fixture.js';
 import { tempDir } from './temp.js';
-import { createHash } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
@@ -121,7 +121,7 @@ function entry(version: string, { changed, under = root(), used }: Entry = {}): 
   writeFileSync(
     join(at, 'sigil-verified.json'),
     JSON.stringify({
-      binary: `sha256:${createHash('sha256').update(bytes).digest('hex')}`,
+      binary: `sha256:${sha256(Buffer.from(bytes))}`,
       runtime: 'node',
       version,
     })
@@ -205,7 +205,7 @@ describe('a runtime nothing has used for thirty days (SIG-1134)', () => {
       writeFileSync(
         join(at, 'sigil-verified.json'),
         JSON.stringify({
-          binary: `sha256:${createHash('sha256').update(bytes).digest('hex')}`,
+          binary: `sha256:${sha256(Buffer.from(bytes))}`,
           runtime: 'bun',
           target: 'bun-linux-x64',
           version: '9.9.1',
