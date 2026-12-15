@@ -6956,6 +6956,75 @@ people's software and will move.
   before anything is written. `should name --yes when nobody is there to answer the question` in
   `test/add.test.ts`; sabotaged by taking the check out, which brings back `Cannot prompt`.
 
+#### The published surface is held to its documentation, and to what it ships (SIG-1220)
+
+`test/api-surface.test.ts`, with `test/api-surface.ts` holding the three readers it asks
+questions with, is what makes the README's "What semver covers" true as the surface grows. It
+reads the **built** package, as `demos.test.ts` does, and for the same reason: a source
+read could not see what the bundler emitted into an entry or what the declaration
+emitter left out of one. 1.0 ships nearly every backlog feature, so without it each new
+export became API by default and was found at the release that had to keep it.
+
+- **Every public value is decided.** A value a subpath exports is settled when its name is
+  shown as code in `packages/sigil/README.md` or a page under `packages/sigil/docs/`, **or**
+  a copied component imports it, **or** it is on `ALLOWED` with a reason, **or** it is on
+  `PENDING` with the ticket that will settle it. Anything else fails, naming the subpath
+  and the name. `./internal/*` is exempt: it is outside semver.
+- **Values only, for now.** A type follows the function that takes or returns it, so a
+  type check would ask a second time what the first answer settled. A type check is a
+  follow-up. The planner's decision, 2026-12-14.
+- **"Documented" is an identifier in a code span or a code block, by name and not by
+  subpath.** `codeIdentifiers()` reads a fenced block whole and a backtick span anywhere
+  else, and **never prose**: the word `text` in a sentence documents nothing. It is by
+  name because a section per subpath would dictate the README's layout, and the price is
+  that one name documented anywhere covers a same-named export elsewhere (the two `text`
+  functions, the two `applyProps`). `default` is never found, since it is a keyword in
+  every example that has one. A name that merely occurs in an example's code, as `box`
+  does in a snippet about something else, counts: the test cannot tell a mention from a
+  definition, and a real page for it is the reviewer's call and not this test's.
+- **The copied components' allowlist is computed.** `registryImports()` parses each
+  `registry/*.ts` with `oxc-parser` and reads its import and re-export declarations, so a
+  docblock's example import is not an import, and a `type` import is not a value. The
+  list lives in no file, so it cannot drift from what `sigil add` copies. The set is
+  asked **by name across subpaths** rather than per subpath, because a component imports
+  `Button` from `./components/button` while the barrel exports the same binding.
+  What a component imports can never move under `internal/*` or be unexported, which is
+  the reason this list exists at all: copied code is the app's.
+- **The pending list is a ratchet.** `PENDING` is grouped by the ticket that settles each
+  name (SIG-1221 to SIG-1226), and one group has **no ticket**: names nobody has decided,
+  which is a follow-up and not a place to leave them. An entry fails when the name is no
+  longer exported, is documented, or is imported by a copied component -- so a list cannot
+  outlive its reason, and a ticket that documents or unexports a name fails the test until
+  it takes the name off. Also when it is listed twice. `ALLOWED` follows the same rule and
+  needs a reason string; it holds `InternalState` today, which SIG-1115 considered fine.
+- **The runtime and the declarations are compared as values.** Each entry's `.d.mts` is
+  parsed and every exported name followed through the chunks it is re-exported from to
+  the declaration it names. That is the only way to say value or type: the emitter writes
+  `export { ButtonProps, Button }` with no `type` on either. A namespace holding only types
+  (`JSX` on `./jsx-runtime`) erases, so it is a type. A name the runtime exports and the
+  declarations do not is a failure, **except** while it is on `PENDING`, because that is the
+  state the `@internal` plumbing (`saveLocale`, `mountContext`) is in until SIG-1221
+  unexports it: the emitter drops it from the types and the runtime still has it. A name the
+  declarations call a value and the runtime does not have fails always.
+- **The build protocol is asserted to be exported.** `BUILD_PROTOCOL` repeats the list in
+  the SIG-1114 entry above and fails if any of those names goes. It is a hand-kept list by
+  nature -- a new import in an emitter is a new entry on it -- and it is exempt from the
+  "documented" half only in that SIG-1223 documents the template helpers.
+- **A copied component importing `internal/*` fails**, by a read of the registry: a static
+  import or re-export, or an `import()` of such a specifier. The test also checks that a
+  name a component imports is exported by that subpath, so the allowlist cannot be built
+  from names that are not there.
+
+Measured when it was written: 133 subpaths, 1,334 runtime exports across them, 65 registry
+files importing from 63 subpaths. 300 value names were undecided on 2026-12-14 and are
+`PENDING`: 6 for SIG-1221, 1 for SIG-1222, 60 for SIG-1223, 88 for SIG-1224, 1 for SIG-1225,
+5 for SIG-1226 and 139 for no ticket. Sabotaged each way: an export appended to
+`dist/ansi.mjs` fails the decided check and the declarations check; a name taken out of
+`dist/ansi.d.mts`'s export list fails the declarations check; an `internal/routes` import added to
+a registry file fails the copied-component check; a name taken off `PENDING` fails the decided
+check, a stale one fails the ratchet, and taking `mountContext` off while the emitter still drops it
+fails both.
+
 ### `sigil package`: a binary, and which runtime is inside it
 
 `sigil build` produces an app that still needs a runtime installed.

@@ -1,0 +1,662 @@
+import {
+  codeIdentifiers,
+  declaredExports,
+  declaredValues,
+  documentedNames,
+  entries,
+  isInternal,
+  key,
+  registryImports,
+  runtimeNames,
+  type Entry,
+} from './api-surface.ts';
+import { beforeAll, describe, expect, it } from 'vitest';
+
+/**
+ * The published surface, held to what the README says about it.
+ *
+ * `@ttylabs/sigil` has 133 subpaths and a semver promise over every one but
+ * `./internal/*` (README, "What semver covers"). 1.0 will ship nearly every feature
+ * in the backlog, so exports keep arriving, and without this each of them became
+ * API by default: nobody decided, the build said nothing, and the first anyone knew
+ * was the release that had to keep it.
+ *
+ * Three questions, asked of the **built** package because that is what an app
+ * installs -- which is why this lives with `demos.test.ts` rather than beside the
+ * source, and why it needs `pnpm build` first.
+ *
+ * 1. **Is every export decided?** A value a public subpath exports is documented in
+ *    the README or `docs/`, imported by a component `sigil add` copies, or named in
+ *    one of the two lists below. A new export fails until somebody does one of the
+ *    four things to it: documents it, allowlists it with a reason, unexports it, or
+ *    puts it on the pending list with the ticket that will.
+ * 2. **Do the runtime and the declarations agree?** The emitter drops an export whose
+ *    comment merely contains the internal tag, so a wanted export could vanish from
+ *    the types with nothing failing.
+ * 3. **Does a copied component import nothing from `internal/*`?** Copied code is the
+ *    app's code, and an app gets no promise there.
+ *
+ * ## What it decides, and where it is deliberately loose
+ *
+ * - **Values only.** A type follows the function that takes or returns it, so checking
+ *   types would ask a second time what the first answer already settled. A type check
+ *   is a follow-up.
+ * - **"Documented" is a name in a code span or a code block** of `README.md` or of
+ *   any page under `docs/` -- see `codeIdentifiers()`. By name and not by subpath, so
+ *   a name documented under one subpath covers another subpath's export of it: the
+ *   two `text` functions, the two `applyProps`. Looser than it could be, and a
+ *   deliberate trade, since a section per subpath is a layout this test would then
+ *   dictate to the README.
+ * - **The allowlist of names a copied component imports is computed** from
+ *   `registry/`, which `generate-registry.mjs` writes from `src/components/`. A
+ *   hand-kept copy of it is a second list that drifts, and these names cannot be
+ *   unexported or moved anyway: copied code imports them.
+ */
+
+/**
+ * Names that are undecided today, with the ticket that settles each.
+ *
+ * It starts as every undecided name on 2026-12-14 and may only shrink. An entry
+ * fails the moment it is no longer true -- the name is documented, a copied
+ * component imports it, or it is no longer exported -- so a list like this one
+ * cannot outlive its reason. Taking a name off is the other half of the ticket that
+ * documents or unexports it, and a ticket that does either fails here until it does.
+ *
+ * A name with no ticket is the part nobody has decided yet.
+ */
+interface Pending {
+  /** Subpath to names. */
+  readonly names: Readonly<Record<string, readonly string[]>>;
+  /** The ticket that settles them. */
+  readonly ticket: string | undefined;
+}
+
+const PENDING: readonly Pending[] = [
+  {
+    // SIG-1221: plumbing that wires up `main()` and the locale: unexported
+    names: {
+      './i18n': ['mountContext', 'saveLocale'],
+      './output': ['runCrashes', 'runStream', 'setRunExitCode'],
+      './error-handler': ['effectCrashLine'],
+    },
+    ticket: 'SIG-1221',
+  },
+  {
+    // SIG-1222: toolchain-only: moves under `./internal/*`
+    names: {
+      './i18n': ['inEnglish'],
+    },
+    ticket: 'SIG-1222',
+  },
+  {
+    // SIG-1223: `./input` and `./terminal`, documented as API
+    names: {
+      './input': [
+        'BACKGROUND_COLOR',
+        'CELL_PIXELS',
+        'CURSOR_POSITION',
+        'DA1',
+        'DA2',
+        'FOREGROUND_COLOR',
+        'HELD_LIMIT',
+        'InputError',
+        'KEYBOARD_QUERY',
+        'KEY_NAMES',
+        'KeySpecError',
+        'PALETTE_COLORS',
+        'PALETTE_SIZE',
+        'PASTE_LIMIT',
+        'PASTE_TIMEOUT',
+        'QUERY_TIMEOUT',
+        'SEQUENCE_TIMEOUT',
+        'TEXT_AREA_PIXELS',
+        'XTVERSION',
+        'addBinding',
+        'createTrie',
+        'detectCapabilities',
+        'formatKeys',
+        'isCapabilityResponse',
+        'parseCapabilityResponse',
+        'parseFallbackKey',
+        'parseKeys',
+        'parseMouseReport',
+        'parseReportedColor',
+        'queryCursor',
+        'queryKeyboard',
+        'queryMode',
+        'readCapabilities',
+        'refineColorLevel',
+        'requestMode',
+        'requestPaletteColor',
+      ],
+      './terminal': [
+        'CURSOR_TOP_LEFT',
+        'DEFAULT_HEIGHT',
+        'DISABLE_MOUSE_BUTTONS',
+        'DISABLE_MOUSE_MOTION',
+        'DISABLE_MOUSE_SGR',
+        'DISABLE_PASTE',
+        'ENABLE_MOUSE_BUTTONS',
+        'ENABLE_MOUSE_MOTION',
+        'ENABLE_MOUSE_SGR',
+        'ENABLE_PASTE',
+        'ENTER_ALT_SCREEN',
+        'ERASE_LINE',
+        'ERASE_LINE_END',
+        'HIDE_CURSOR',
+        'LEAVE_ALT_SCREEN',
+        'PASTE_END',
+        'PASTE_START',
+        'POP_KEYBOARD_FLAGS',
+        'PUSH_KEYBOARD_FLAGS',
+        'SHOW_CURSOR',
+        'clipboardSequence',
+        'cursorDown',
+        'cursorRight',
+        'frameHeight',
+      ],
+    },
+    ticket: 'SIG-1223',
+  },
+  {
+    // SIG-1224: the lower layers, documented as API
+    names: {
+      './style': [
+        'ANIMATABLE_PROPERTIES',
+        'AUTO',
+        'Animator',
+        'COLOR_PROPERTIES',
+        'DIRTY_ORDER',
+        'INHERITED',
+        'INTERPOLATION',
+        'LAYERS',
+        'LAYOUT_PROPERTIES',
+        'LINEAR',
+        'ORIGINS',
+        'PROPERTY_NAMES',
+        'Restyler',
+        'SCHEME_MIDPOINT',
+        'SHORTHAND_NAMES',
+        'STATES',
+        'StyleError',
+        'UNIVERSAL_KEY',
+        'UTILITY_CSS',
+        'applyProps',
+        'compareSpecificity',
+        'degradeColor',
+        'degradeInto',
+        'degradeStyle',
+        'difference',
+        'expandShorthand',
+        'forcedMotion',
+        'forcedScheme',
+        'getQuiet',
+        'inheritFrom',
+        'initialStyle',
+        'interpolate',
+        'isKnownProperty',
+        'isProperty',
+        'isShorthand',
+        'kebab',
+        'keysFor',
+        'longhandsFor',
+        'luminance',
+        'matchesMedia',
+        'mixColors',
+        'oklab',
+        'paletteRgb',
+        'parseBoolean',
+        'parseDeclaration',
+        'parseEasing',
+        'parseInteger',
+        'parseIterations',
+        'parseMediaQueryList',
+        'parseSelectorList',
+        'parseTime',
+        'readDeclarations',
+        'readSettings',
+        'resolveKeyword',
+        'resolveMotion',
+        'rgbFromOklab',
+        'schemeForBackground',
+        'schemeFromTerminalEnv',
+        'shorthandLonghands',
+        'utilitySheet',
+        'wideKeyword',
+      ],
+      './canvas': [
+        'BLANK',
+        'CONTINUATION',
+        'DEFAULT_STYLE',
+        'LINK_OFF',
+        'MASK_MAX',
+        'RESET',
+        'composite',
+        'compositeAll',
+        'createInlineCanvas',
+        'createSelection',
+        'inSelection',
+        'openMask',
+        'paintSelection',
+        'selectionRuns',
+        'selectionText',
+      ],
+      './element': [
+        'ancestry',
+        'arrangedExtent',
+        'clipsContent',
+        'contains',
+        'createTree',
+        'hitTest',
+        'overlaps',
+        'paintOrder',
+        'resolveStyles',
+        'selectableAt',
+        'settleResized',
+        'settleStyles',
+      ],
+    },
+    ticket: 'SIG-1224',
+  },
+  {
+    // SIG-1225: unexported, since nothing outside uses it
+    names: {
+      './template': ['applyProps'],
+    },
+    ticket: 'SIG-1225',
+  },
+  {
+    // SIG-1226: the default exports, and the barrel names that have another home
+    names: {
+      '.': ['default'],
+      './ansi': ['default'],
+      './terminal': ['default'],
+      './components': ['FRAMEWORK_CSS', 'frameworkSheet'],
+    },
+    ticket: 'SIG-1226',
+  },
+  {
+    // covered by no ticket yet: each is a decision, document it or unexport it
+    names: {
+      './ansi': ['ansiMatcher', 'codes'],
+      './components': [
+        'ASCII',
+        'BORDER_RUN_MIN',
+        'CP437',
+        'LOG_SYMBOLS',
+        'MAX_MATCHES',
+        'SPARK_ASCII',
+        'SPARK_BLOCKS',
+        'borderRun',
+        'byLine',
+        'byWord',
+        'calendarView',
+        'checkSlotValue',
+        'clockView',
+        'createDecrypt',
+        'createRepl',
+        'createTypewriter',
+        'decrypt',
+        'decryptFrameAt',
+        'decryptPlan',
+        'decryptState',
+        'decryptView',
+        'decryptedFrame',
+        'encodeQr',
+        'entryPath',
+        'fitColumns',
+        'fitKeyHelp',
+        'formatClock',
+        'isTableCellView',
+        'keyHelpEntries',
+        'largeTextView',
+        'multiProgressView',
+        'pagerLines',
+        'parentOf',
+        'parseFlf',
+        'pendingLength',
+        'promptAnswerFits',
+        'promptRowCap',
+        'qrLines',
+        'qrcodeView',
+        'renderFiglet',
+        'resolveEditor',
+        'revealSteps',
+        'searchLines',
+        'searchPattern',
+        'slotsFor',
+        'softWrap',
+        'thumbExtent',
+        'typewriterReveal',
+        'typewriterState',
+        'typewriterView',
+      ],
+      './components/border-label': ['BORDER_RUN_MIN', 'borderRun'],
+      './components/calendar': ['calendarView'],
+      './components/catalog': ['slotsFor'],
+      './components/chart': ['SPARK_ASCII', 'SPARK_BLOCKS'],
+      './components/clock': ['clockView', 'formatClock'],
+      './components/data-table': ['fitColumns'],
+      './components/decrypt': [
+        'ASCII',
+        'CP437',
+        'createDecrypt',
+        'decrypt',
+        'decryptFrameAt',
+        'decryptPlan',
+        'decryptState',
+        'decryptView',
+        'decryptedFrame',
+      ],
+      './components/editor': ['resolveEditor'],
+      './components/file-picker': ['entryPath', 'parentOf'],
+      './components/key-help': ['fitKeyHelp', 'keyHelpEntries'],
+      './components/keys': ['pendingLength'],
+      './components/large-text': ['largeTextView', 'parseFlf', 'renderFiglet'],
+      './components/log': ['LOG_SYMBOLS'],
+      './components/multi-progress': ['multiProgressView'],
+      './components/pager': [
+        'MAX_MATCHES',
+        'pagerLines',
+        'searchLines',
+        'searchPattern',
+        'softWrap',
+      ],
+      './components/palette': ['checkSlotValue'],
+      './components/prompt': ['promptAnswerFits', 'promptRowCap'],
+      './components/qrcode': ['encodeQr', 'qrLines', 'qrcodeView'],
+      './components/repl': ['createRepl'],
+      './components/scroll-box': ['thumbExtent'],
+      './components/table': ['isTableCellView'],
+      './components/typewriter': [
+        'byLine',
+        'byWord',
+        'createTypewriter',
+        'revealSteps',
+        'typewriterReveal',
+        'typewriterState',
+        'typewriterView',
+      ],
+      './extensions/install': ['INTEGRITY_ALGORITHMS'],
+      './help': ['createSections', 'definitions', 'hanging', 'labelLines', 'section'],
+      './jsx-dev-runtime': ['Fragment', 'jsxDEV'],
+      './jsx-runtime': ['Fragment', 'jsxDEV', 'jsxs'],
+      './png': ['MAX_PIXELS'],
+      './reference': ['JSON_SCHEMA_DIALECT'],
+      './signals': ['introspectSinks', 'sinkCount', 'unowned'],
+      './template': ['Expr', 'emit', 'isHost', 'templateDiagnostic', 'templateError', 'textValue'],
+      './theme': ['FRAMEWORK_CSS', 'frameworkSheet'],
+      './updates': ['isNewer', 'versionFrom'],
+      './vt': ['Emulator', 'Line', 'MAX_OSC', 'createParser'],
+      './which': ['candidates'],
+      './width': ['charWidth', 'wideRanges'],
+      './wrap': ['ASCII_ELLIPSIS', 'createSgrState', 'isSgr', 'tokenize'],
+    },
+    ticket: undefined,
+  },
+];
+
+/**
+ * Names that are not documented and are public on purpose, each with why.
+ *
+ * Not a place to put a name to make the test pass: a name belongs here only where
+ * somebody decided that it should be API without a page, and the reason is that
+ * decision. It fails when it stops being needed, as the pending list does.
+ */
+const ALLOWED: readonly {
+  readonly name: string;
+  readonly reason: string;
+  readonly subpath: string;
+}[] = [
+  {
+    name: 'InternalState',
+    reason:
+      'the root exports `Internal`, `ErrorState` and `InternalState` so that code holding a state can read it; SIG-1115 considered all three fine',
+    subpath: '.',
+  },
+];
+
+/**
+ * What `sigil build` writes into an app: the protocol of SIG-1114, read off the
+ * emitters in `packages/cli/AGENTS.md`. A change to the signature or meaning of any
+ * of them is semver-major for both packages, so it has to stay exported, and it
+ * is exempt from being documented -- SIG-1223 documents the template helpers.
+ *
+ * The two baked `Symbol.for()` keys are not exports and are not here.
+ */
+const BUILD_PROTOCOL: Readonly<Record<string, readonly string[]>> = {
+  '.': ['CLIError', 'errorHandler', 'main'],
+  './element': ['box', 'text'],
+  './i18n': ['__', 'loadMountedCatalog'],
+  './template': [
+    'appendValue',
+    'applyProp',
+    'applyRef',
+    'applyText',
+    'rawElement',
+    'rootElement',
+    'runComponent',
+  ],
+};
+
+/** Every pending name as the key `key()` makes of it. */
+function pendingKeys(): Set<string> {
+  const found = new Set<string>();
+  for (const { names } of PENDING) {
+    for (const [subpath, list] of Object.entries(names)) {
+      for (const name of list) {
+        found.add(key(subpath, name));
+      }
+    }
+  }
+  return found;
+}
+
+describe('the published surface', () => {
+  const published = entries();
+  const runtime = new Map<string, string[]>();
+  const documented = documentedNames();
+  const registry = registryImports();
+  /** Every name any copied component imports, from whichever subpath. */
+  const copied = new Set([...registry.names.values()].flatMap((names) => [...names]));
+
+  beforeAll(async () => {
+    for (const entry of published) {
+      runtime.set(entry.subpath, await runtimeNames(entry));
+    }
+  }, 120_000);
+
+  /** Whether a name is settled without either list. */
+  function decided(subpath: string, name: string): boolean {
+    return documented.has(name) || copied.has(name) || registry.namespaces.has(subpath);
+  }
+
+  it('should have found the subpaths it checks', () => {
+    // a map that came back empty makes every assertion below vacuous
+    expect(published.length).toBeGreaterThan(100);
+    const subpaths = published.map((entry) => entry.subpath);
+    expect(subpaths).toContain('.');
+    expect(subpaths).toContain('./internal/routes');
+    expect(subpaths).not.toContain('./package.json');
+    expect(documented.size).toBeGreaterThan(1000);
+    expect(registry.names.size).toBeGreaterThan(20);
+  });
+
+  describe('every export is decided', () => {
+    it('should document, allowlist, or list as pending every value a public subpath exports', () => {
+      const pending = pendingKeys();
+      const allowed = new Set(ALLOWED.map(({ name, subpath }) => key(subpath, name)));
+      const undecided: string[] = [];
+      for (const [subpath, names] of runtime) {
+        // `./internal/*` is outside semver, so it has nothing to decide
+        if (isInternal(subpath)) {
+          continue;
+        }
+        for (const name of names) {
+          if (
+            !decided(subpath, name) &&
+            !pending.has(key(subpath, name)) &&
+            !allowed.has(key(subpath, name))
+          ) {
+            undecided.push(`${subpath} exports ${name}`);
+          }
+        }
+      }
+      expect(
+        undecided,
+        'A new export is public API from the day it ships. Show it as code in README.md or docs/, ' +
+          'put it on ALLOWED with the reason, or unexport it'
+      ).toEqual([]);
+    });
+
+    it('should keep the pending list to names that are still undecided', () => {
+      const stale: string[] = [];
+      const seen = new Set<string>();
+      for (const { names } of PENDING) {
+        for (const [subpath, list] of Object.entries(names)) {
+          for (const name of list) {
+            const where = `${subpath} ${name}`;
+            if (seen.has(key(subpath, name))) {
+              stale.push(`${where} is listed twice`);
+            }
+            seen.add(key(subpath, name));
+            if (!runtime.get(subpath)?.includes(name)) {
+              stale.push(`${where} is no longer exported: take it off`);
+            } else if (documented.has(name)) {
+              stale.push(`${where} is documented now: take it off`);
+            } else if (decided(subpath, name)) {
+              stale.push(`${where} is imported by a copied component now: take it off`);
+            }
+          }
+        }
+      }
+      expect(stale, 'The pending list may only shrink').toEqual([]);
+    });
+
+    it('should keep the allowlist to names that need it', () => {
+      const stale: string[] = [];
+      for (const { name, reason, subpath } of ALLOWED) {
+        const where = `${subpath} ${name}`;
+        if (reason.length === 0) {
+          stale.push(`${where} has no reason`);
+        } else if (!runtime.get(subpath)?.includes(name)) {
+          stale.push(`${where} is no longer exported: take it off`);
+        } else if (decided(subpath, name)) {
+          stale.push(`${where} is documented or imported by a component now: take it off`);
+        }
+      }
+      expect(stale).toEqual([]);
+    });
+
+    it('should keep every name `sigil build` writes exported', () => {
+      const missing: string[] = [];
+      for (const [subpath, names] of Object.entries(BUILD_PROTOCOL)) {
+        for (const name of names) {
+          if (!runtime.get(subpath)?.includes(name)) {
+            missing.push(`${subpath} does not export ${name}`);
+          }
+        }
+      }
+      expect(missing, 'The build protocol is semver-major to change (SIG-1114)').toEqual([]);
+    });
+  });
+
+  describe('the runtime and the declarations agree', () => {
+    it('should declare as a value every name a built entry exports, and nothing else', () => {
+      const pending = pendingKeys();
+      const mismatched: string[] = [];
+      for (const entry of published) {
+        const exported = runtime.get(entry.subpath) ?? [];
+        const declared = declaredValues(entry);
+        for (const name of exported) {
+          // pending names are tolerated here because the plumbing is `@internal` and the
+          // emitter drops it from the types: that is what SIG-1221 unexports
+          if (!declared.includes(name) && !pending.has(key(entry.subpath, name))) {
+            mismatched.push(`${entry.subpath} exports ${name} but its declarations do not`);
+          }
+        }
+        for (const name of declared) {
+          if (!exported.includes(name)) {
+            mismatched.push(`${entry.subpath} declares ${name} but does not export it`);
+          }
+        }
+      }
+      expect(
+        mismatched,
+        'The declaration emitter drops an export whose comment contains the internal tag'
+      ).toEqual([]);
+    });
+
+    it('should read a value and a type apart, by following a name to its declaration', () => {
+      // `ButtonProps` and `Button` are both written `export { ... }` with no `type`
+      const button = published.find((entry) => entry.subpath === './components/button') as Entry;
+      const kinds = declaredExports(button.declarations);
+      expect(kinds.get('Button')).toBe('value');
+      expect(kinds.get('ButtonProps')).toBe('type');
+      // a namespace of types alone erases, and that is `JSX`
+      const jsx = published.find((entry) => entry.subpath === './jsx-runtime') as Entry;
+      expect(declaredExports(jsx.declarations).get('JSX')).toBe('type');
+    });
+  });
+
+  describe('a copied component', () => {
+    it('should import nothing from `internal/*`', () => {
+      expect(
+        registry.internal,
+        "`internal/*` is for @ttylabs/cli only, and copied code is the app's"
+      ).toEqual([]);
+    });
+
+    it('should import only names its subpath exports', () => {
+      const missing: string[] = [];
+      for (const [subpath, names] of registry.names) {
+        const exported = runtime.get(subpath);
+        if (!exported) {
+          missing.push(`${subpath} is not a subpath`);
+          continue;
+        }
+        for (const name of names) {
+          if (!exported.includes(name)) {
+            missing.push(`${subpath} does not export ${name}`);
+          }
+        }
+      }
+      expect(missing).toEqual([]);
+    });
+  });
+});
+
+describe('codeIdentifiers()', () => {
+  it('should read a fenced block and a span, and not prose', () => {
+    const found = codeIdentifiers(
+      [
+        'A `Button` and the word text and `{ a, b }`.',
+        '',
+        '```js',
+        "import { runApp } from '@ttylabs/sigil/app';",
+        '```',
+        '',
+        'Then build, and ``` `quoted` ``` too.',
+      ].join('\n')
+    );
+    expect(found.has('Button')).toBe(true);
+    expect(found.has('a')).toBe(true);
+    expect(found.has('runApp')).toBe(true);
+    expect(found.has('quoted')).toBe(true);
+    // prose
+    expect(found.has('text')).toBe(false);
+    expect(found.has('build')).toBe(false);
+    expect(found.has('word')).toBe(false);
+  });
+
+  it('should close a fence only with the same character and no less of it', () => {
+    const found = codeIdentifiers(['````md', '```', 'inside', '```', '````', 'after'].join('\n'));
+    expect(found.has('inside')).toBe(true);
+    expect(found.has('after')).toBe(false);
+  });
+
+  it('should not close a span at a longer run of backticks', () => {
+    // a lone backtick span containing a doubled one is one span
+    expect(codeIdentifiers('`` a ` b ``').has('b')).toBe(true);
+  });
+});
