@@ -2,7 +2,7 @@
  * Printing a command somebody will paste into a shell.
  *
  * A message that says what to run has to say it in a form a shell reads back as
- * the same arguments. `word()` is that form for bash, zsh and PowerShell, and
+ * the same arguments. `word()` is that form for bash and zsh, and
  * `windowsWord()` is the form a native Windows path needs, where `cmd.exe` and
  * PowerShell have to read one command. The messages that print an argument
  * cannot come to disagree about what needs quoting.
@@ -75,9 +75,14 @@ export function word(text: string): string {
  * does not treat the typographic quotes as quotes. The path that needs the
  * single-quoted form is the rare one.
  *
+ * Quoting is all this does. `rmdir` and `del` are `Remove-Item` in PowerShell,
+ * whose `-Path` is a wildcard pattern, so a `[`, a `]` or a backtick that
+ * reaches it intact is still read as wildcard syntax there. That is outside
+ * SIG-1192 and is not handled.
+ *
  * @param text - The argument, a native Windows path.
- * @returns It, safe to paste into PowerShell. Safe to paste into `cmd.exe`
- *   when it is double-quoted and holds no `%NAME%` for a variable that is set.
+ * @returns It, quoted for PowerShell. Quoted for `cmd.exe` too when it is
+ *   double-quoted and holds no `%NAME%` for a variable that is set.
  */
 export function windowsWord(text: string): string {
   // the rare path. PowerShell expands `$` and a backtick inside double quotes,

@@ -7937,8 +7937,7 @@ about what a valid app is would be the worse half of the feature.
   path into `cmd.exe` removes a different path. A lone `%`, or `%NAME%` where `NAME` is unset,
   stays literal at the prompt. There is no escape for `%` inside quotes at the `cmd.exe` prompt,
   and no one spelling both shells read, so that path stays double-quoted and is right in
-  PowerShell only. A
-  path holding `$` or a backtick is a PowerShell single-quoted string, because those two expand
+  PowerShell only. A path holding `$` or a backtick is a PowerShell single-quoted string, because those two expand
   inside PowerShell's double quotes. PowerShell also reads U+201C, U+201D and U+201E as double
   quotes, so a path holding one of them takes the same form: each ends a double-quoted string. An
   apostrophe in that form is doubled, and so are U+2018, U+2019, U+201A and U+201B, which
@@ -7948,7 +7947,9 @@ about what a valid app is would be the worse half of the feature.
   `$`, a backtick or a typographic double quote stays double-quoted. `cmd.exe` reads the
   single-quoted form as characters of the name, and it does not treat the typographic quotes as
   quotes. The path that needs the single-quoted form is the rare one; an ordinary Windows path
-  stays in the double quotes the hint used before. Pinned by `should quote a cache path holding` in
+  stays in the double quotes the hint used before. Quoting is all of it: `Remove-Item` reads its
+  `-Path` as a wildcard pattern, so a `[`, a `]` or a backtick that reaches it intact is still
+  wildcard syntax in PowerShell, which this does not handle. Pinned by `should quote a cache path holding` in
   `test/runtimes-broken-link.test.ts`, which hands each printed command to bash and to zsh for `$`,
   a backtick and `"`, by `should leave a cache path that is one plain word bare` for the POSIX bare
   form, and by `should quote a Windows cache path` for a plain `C:\` path, a space, `'`, `$`, a
