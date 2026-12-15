@@ -1648,4 +1648,60 @@ describe('the shipped declarations', () => {
 
     expect(output).toBe('');
   });
+
+  // `id` is stripped from `Context<T>` as @internal, which left the type structural and
+  // a literal `{ defaultValue }` a context to an app (SIG-1228). The brand is what
+  // is left to refuse it, and it has to survive the same stripping: this compiles an
+  // app against the built declarations, where `context-brand.test.ts` reads the source
+  it('should refuse a plain object as a context to an app compiled against them', () => {
+    // the path comes from the exports map, which is what an app resolves through
+    const renderer = (
+      JSON.parse(
+        readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'package.json'), 'utf8')
+      ) as { exports: Record<string, { types: string }> }
+    ).exports['./renderer']!;
+    const dir = tempDir('sigil-context-brand-');
+    writeFileSync(
+      join(dir, 'app.ts'),
+      [
+        "import { createContext, provideContext, type Context } from '@ttylabs/sigil/renderer';",
+        "const made: Context<string> = createContext('plain');",
+        "provideContext(made, 'dark', () => 0);",
+        "const literal: Context<string> = { defaultValue: 'plain' };",
+        'void literal;',
+      ].join('\n')
+    );
+    writeFileSync(
+      join(dir, 'tsconfig.json'),
+      JSON.stringify({
+        compilerOptions: {
+          module: 'esnext',
+          moduleResolution: 'bundler',
+          noEmit: true,
+          paths: { '@ttylabs/sigil/renderer': [join(dist, '..', renderer.types)] },
+          skipLibCheck: false,
+          strict: true,
+          types: [],
+        },
+        files: ['app.ts'],
+      })
+    );
+
+    const tsc = join(dist, '..', 'node_modules', 'typescript', 'bin', 'tsc');
+    let output = '';
+    try {
+      execFileSync(process.execPath, [tsc, '-p', join(dir, 'tsconfig.json')], {
+        encoding: 'utf8',
+        stdio: 'pipe',
+      });
+    } catch (err) {
+      const { stdout, stderr } = err as { stdout?: string; stderr?: string };
+      output = `${stdout ?? ''}${stderr ?? ''}`;
+    }
+
+    // only the literal is refused: the first lines of the app are what `createContext()`
+    // returned, and a second error would be the brand refusing it too
+    expect(output).toMatch(/app\.ts\(4,\d+\): error TS2741: Property '\[contextBrand\]'/);
+    expect(output.match(/error TS/g)).toHaveLength(1);
+  });
 });
