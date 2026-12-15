@@ -7010,12 +7010,12 @@ export became API by default and was found at the release that had to keep it.
   declarations call a value and the runtime does not have fails always.
   The resolver reads only the forms the emitter writes today: plain declarations, local
   `export {}` lists, named imports, `export *` and a types-only namespace. A form it does not read
-  (`import * as ns` re-exported, `export =`, a cycle of `export *`) throws rather than guessing,
+  (`import * as ns` re-exported, `export =`, `export import`, a cycle of re-exports) throws rather than guessing,
   so a new shape is a failure to teach the reader and never a name that passes unchecked.
 - **The build protocol is asserted to be exported.** `BUILD_PROTOCOL` repeats the list in
   the SIG-1114 entry above and fails if any of those names goes. It is a hand-kept list by
-  nature -- a new import in an emitter is a new entry on it -- and it is exempt from the
-  "documented" half only in that SIG-1223 documents the template helpers.
+  nature -- a new import in an emitter is a new entry on it -- and it is not exempt from
+  anything: every name on it is documented today, and SIG-1223 documents the template helpers further.
 - **A copied component importing `internal/*` fails**, by a read of the registry: a static
   import or re-export of any kind (a type import breaks the app's own type check just the
   same), or an `import()` of such a specifier. A registry file that does not parse throws,

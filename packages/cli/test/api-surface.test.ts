@@ -431,8 +431,8 @@ const DROPPED_BY_EMITTER: Readonly<Record<string, readonly string[]>> = {
 /**
  * What `sigil build` writes into an app: the protocol of SIG-1114, read off the
  * emitters in `packages/cli/AGENTS.md`. A change to the signature or meaning of any
- * of them is semver-major for both packages, so it has to stay exported, and it
- * is exempt from being documented -- SIG-1223 documents the template helpers.
+ * of them is semver-major for both packages, so it has to stay exported. Each is
+ * documented today, and SIG-1223 documents the template helpers further.
  *
  * The two baked `Symbol.for()` keys are not exports and are not here.
  */
@@ -543,6 +543,21 @@ describe('the published surface', () => {
         }
       }
       expect(stale, 'An entry no longer describes an undecided name').toEqual([]);
+    });
+
+    it('should keep what the emitter drops to names that are still dropped, and still pending', () => {
+      const stale: string[] = [];
+      const pending = pendingKeys();
+      for (const [subpath, names] of Object.entries(DROPPED_BY_EMITTER)) {
+        for (const name of names) {
+          if (!runtime.get(subpath)?.includes(name)) {
+            stale.push(`${subpath} ${name} is no longer exported: take it off`);
+          } else if (!pending.has(key(subpath, name))) {
+            stale.push(`${subpath} ${name} is not pending: it is dropped and undecided together`);
+          }
+        }
+      }
+      expect(stale).toEqual([]);
     });
 
     it('should keep the allowlist to names that need it', () => {

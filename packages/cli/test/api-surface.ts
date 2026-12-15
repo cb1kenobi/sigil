@@ -163,6 +163,9 @@ function nameOf(name: ModuleExportName): string {
 /** A declaration file's exports, by name, as the kind each one is. */
 const cache = new Map<string, Map<string, Kind>>();
 
+/** The files being read now, so a cycle of re-exports is named rather than recursed into. */
+const reading = new Set<string>();
+
 /** The declaration file a relative specifier from a declaration file names. */
 function target(from: string, source: string): string {
   const file = resolve(dirname(from), source.replace(/\.mjs$/, '.d.mts'));
@@ -188,6 +191,10 @@ export function declaredExports(file: string): Map<string, Kind> {
   if (cached) {
     return cached;
   }
+  if (reading.has(file)) {
+    throw new Error(`${file} is read while it is being read: its exports lead back to itself`);
+  }
+  reading.add(file);
 
   const { errors, program } = parseSync(file, readFileSync(file, 'utf-8'), { lang: 'dts' });
   if (errors.length > 0) {
@@ -290,6 +297,14 @@ export function declaredExports(file: string): Map<string, Kind> {
           }
         }
       }
+    } else if (
+      statement.type === 'TSExportAssignment' ||
+      (statement.type === 'ExportNamedDeclaration' &&
+        statement.declaration?.type === 'TSImportEqualsDeclaration')
+    ) {
+      // `export = f` and `export import a = b.c` say what is exported by a rule this reader
+      // does not follow, and an export that went unread is one that could not be checked
+      throw new Error(`${file} uses a form of export this reader does not follow`);
     } else if (statement.type === 'ExportDefaultDeclaration') {
       const declaration = statement.declaration;
       if (declaration.type === 'Identifier') {
@@ -300,6 +315,7 @@ export function declaredExports(file: string): Map<string, Kind> {
     }
   }
 
+  reading.delete(file);
   cache.set(file, found);
   return found;
 }
