@@ -108,11 +108,12 @@ describe('a test that timed out says how long it really took', () => {
   let hold: Ran;
   let poll: Ran;
   let retrychain: Ran;
+  let leftserver: Ran;
 
   beforeAll(async () => {
     // the runs that hold a file open for something to finish are given a long hold, which
     // costs nothing once it has finished, so that a loaded machine does not fail them
-    [stalls, without, passing, last, idle, hold, poll, retrychain] = await Promise.all([
+    [stalls, without, passing, last, idle, hold, poll, retrychain, leftserver] = await Promise.all([
       run([]),
       run([], { SIGIL_NO_TIMEOUT_REPORT: '1' }),
       run(['passes']),
@@ -127,6 +128,9 @@ describe('a test that timed out says how long it really took', () => {
       // the later attempt's chain is 3.8 s of children. The hold has to outlast
       // that, or the worker is gone before the body is seen to finish
       run(['retrychain'], { SIGIL_TIMEOUT_REPORT_WAIT: '20000' }),
+      // the server the first test leaves runs 12 s, under a WAIT of 20 s, so a hold
+      // that waited for it could not be mistaken for GRACE
+      run(['leftserver'], { SIGIL_TIMEOUT_REPORT_WAIT: '20000' }),
     ]);
   }, RUNS_TIMEOUT);
 
@@ -272,6 +276,21 @@ describe('a test that timed out says how long it really took', () => {
     const held = secondsIn(never[0]!, /after it started,/);
     expect(held).toBeGreaterThanOrEqual(2.9);
     expect(held).toBeLessThan(8);
+  });
+
+  it('should not hold a file open for a child left by a stopped test whose body finished', () => {
+    // the server runs 12 s and is charged to a test that is over. The other test
+    // waits on a promise, so the hold is GRACE (3 s) unless that server counts
+    const reported = lines(leftserver);
+    expect(
+      reported.some(
+        (line) => line.includes('times out, finishes') && line.includes('the body finished')
+      )
+    ).toBe(true);
+    const never = reported.filter((line) => line.includes('not seen to finish'));
+    expect(never).toHaveLength(1);
+    expect(never[0]).toContain('stalls on a promise after it');
+    expect(secondsIn(never[0]!, /after it started,/)).toBeLessThan(8);
   });
 
   it('should say how long a body that never finished had run when its file ended', () => {

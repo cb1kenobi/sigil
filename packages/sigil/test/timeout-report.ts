@@ -246,9 +246,14 @@ function timeoutOf(task: Task, from = 0): { hook: boolean; limit: number } | und
   return undefined;
 }
 
-/** Whether a stopped test or hook still has a child process running. */
+/** Whether a stopped test or hook that is not over still has a child process running. */
 function stillRunning(): boolean {
   for (const watched of watching) {
+    // a test whose body was seen to finish is over, and a server it left running
+    // is not what another stopped test is waiting on
+    if (isOver(watched)) {
+      continue;
+    }
     for (const child of watched.children) {
       if (child.end === undefined) {
         return true;
@@ -360,7 +365,10 @@ if (!proto[GUARD]) {
         if (!watched.children.has(child)) {
           continue;
         }
-        watchedExit = true;
+        // only a watcher still being waited on counts towards the grace
+        if (!isOver(watched)) {
+          watchedExit = true;
+        }
         // a child running at the stop, and the first few started afterwards, each
         // get a line. The rest would be one line per spawn for the whole of the
         // hold: a poll writes hundreds, so they are counted and named once at the end
