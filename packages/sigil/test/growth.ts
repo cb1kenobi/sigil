@@ -91,9 +91,10 @@
  *   second look, and SIG-1145's diagnostic -- the same sizing, at a cap of 4096 --
  *   read that shape from 6.5 to 63 against a limit of 24 (run 49090516064). The
  *   count is sized so a read of about 0.05 µs fills {@link TICKED_SPAN} with room. A
- *   tick-clock look that reaches the cap with the clock having moved, and without
- *   filling the span, is refused. A batch the clock read as nothing keeps the wall
- *   ratio, and a fine clock's short batch is still a measurement.
+ *   tick-clock look that reaches the cap with the clock having moved, under a quarter
+ *   of the span where the sizing would have kept doubling, is refused. A batch the
+ *   clock read as nothing keeps the wall ratio, and a fine clock's short batch is
+ *   still a measurement.
  */
 
 /** Milliseconds this thread has spent running, in the units the CPU clock keeps. */
@@ -276,16 +277,18 @@ const regrow = (elapsed: number, smallReads: number, span: number): boolean =>
   elapsed < span / 4 && smallReads < MOST_READS;
 
 /**
- * Whether the shortest batch hit {@link MOST_READS} without filling the span,
- * and the clock moved (SIG-1175). The count was sized to fill the span and
- * stopped on the cap, so a batch short of the span is the cap's length. A
- * shortest batch of zero is a clock that read nothing, and the second look keeps
- * the wall ratio. Anything that batch did read, one step or a fraction of one,
- * is refused. A fine clock is not asked. A short batch there is still a
- * measurement.
+ * Whether the shortest batch hit {@link MOST_READS} under a quarter of the span,
+ * and the clock moved (SIG-1175). That is where {@link regrow} would have gone on
+ * doubling, so the cap is what stopped it, and the two rules agree: an uncapped
+ * batch from a quarter of the span up is a measurement, and so is a capped one.
+ * Refusing every capped batch short of the whole span made a read near 0.02 µs
+ * pass or throw on the tick's phase, as a 2-tick batch stopped and a 3-tick one
+ * grew to the cap. A shortest batch of zero is a clock that read nothing, and the
+ * second look keeps the wall ratio. A fine clock is not asked. A short batch there
+ * is still a measurement.
  */
 const cappedShort = (elapsed: number, reads: number, span: number): boolean =>
-  reads >= MOST_READS && elapsed > 0 && elapsed < span;
+  reads >= MOST_READS && elapsed > 0 && elapsed < span / 4;
 
 /** What {@link cappedShort} says, naming the shape. One wording for both forms. */
 function tooFast(label: string, span: number): never {

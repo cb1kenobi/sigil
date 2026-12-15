@@ -14378,14 +14378,18 @@ there is the bars, which are drawn on every line.
   larger one makes the cubic regression hang. `groupMultiselect()` opening a list
   carries a screen and two ticks, which is not this. The cap is 262144, so a read
   of about 0.05 µs fills 10 ms with room. A tick-clock look that reaches it with the
-  clock having moved, and without filling the span, is refused, a batch of one or
-  two ticks included. A batch the clock read as nothing keeps the wall ratio. A
+  clock having moved, under a quarter of the span, is refused, a batch of one or
+  two ticks included. A quarter is where the sizing stops doubling an uncapped
+  batch, so a capped batch past it is a measurement as an uncapped one is: refusing
+  every capped batch short of the whole span made a read near 0.02 µs pass or throw
+  on the tick's phase, since a 2-tick batch stopped growing and a 3-tick one grew to
+  the cap. A batch the clock read as nothing keeps the wall ratio. A
   fine clock is not asked: the wall clock resolved the same short batch. A clean
   four-millisecond clock stays on the wall clock, as SIG-1145 recorded; scaling
   its span is still the thing to do when one turns up, and a read this cap cannot
   fill would then say so rather than pass. Pinned by `should read a fraction of a
-  microsecond as its growth and not as the cap`, `should refuse a read too fast
-  to fill the span before the cap` and `should refuse a capped batch of only a
+  microsecond as its growth and not as the cap`, `should read a capped batch past
+  a quarter of the span as its growth` and `should refuse a capped batch of only a
   tick or two`, on the fake tick clock the rest of that file uses.
 
 - **The ticket's other lazy figure, 0.54 s for 128 KB, was the parser, and is
