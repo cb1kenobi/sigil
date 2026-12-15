@@ -1214,8 +1214,11 @@ function leftBy(path: string): string | undefined {
  *
  * On POSIX the path goes through `word()`, so `$`, a backtick and `"` stay part of the path, and a
  * path that is one plain word stays bare. On Windows it goes through `windowsWord()`: double quotes,
- * which `cmd.exe` and PowerShell both read, unless the path holds `$` or a backtick. That path is a
- * PowerShell single-quoted string, and `cmd.exe` reads the quotes as characters of the name.
+ * which `cmd.exe` and PowerShell both read, unless the path holds `$`, a backtick or a
+ * typographic double quote (U+201C, U+201D, U+201E). That path is a PowerShell single-quoted
+ * string, and `cmd.exe` reads the quotes as characters of the name. A double-quoted path
+ * holding `%NAME%` for a variable that is set is right in PowerShell only: `cmd.exe` expands
+ * `%NAME%` inside the quotes.
  * `escapeControls()` runs after either quoter, so a control character in the path is still not a
  * sequence on the terminal. The Windows commands are `rmdir` and `del`, which PowerShell runs as
  * `Remove-Item`.

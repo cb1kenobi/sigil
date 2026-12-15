@@ -49,26 +49,45 @@ export function word(text: string): string {
  * `word()` single-quotes, and a backslash is not a plain word, so every native
  * path would be a name that begins and ends with `'`. `cmd.exe` has no
  * single-quote quoting, so those quotes are characters of the name and a space
- * splits the command. Double quotes are the form both shells read. A `"` cannot
- * occur in a Windows name, and a space or an apostrophe needs nothing else
- * inside them.
+ * splits the command. Double quotes are the form both shells read. A `"`
+ * (U+0022) cannot occur in a Windows name. A space, an apostrophe, `&` and
+ * `^` are literal inside the double quotes in both shells.
  *
- * `$` and a backtick are literal to `cmd.exe` and expand inside PowerShell's
- * double quotes, so a path that holds either is a PowerShell single-quoted
- * string instead. An apostrophe in that form is doubled, which is PowerShell's
- * own escape: `'\''` is bash's, and PowerShell reads it as a string that never
- * closes. `cmd.exe` reads this single-quoted form as characters of the name.
- * The path that needs it is the rare one.
+ * `cmd.exe` also expands `%NAME%` inside those double quotes when `NAME` is
+ * set: the expansion happens before quoting is looked at, and the quotes do
+ * not stop it. Pasted into `cmd.exe`, that path is a different path. It is
+ * right in PowerShell only, where `%` is literal. A lone `%`, or `%NAME%`
+ * where `NAME` is unset, stays literal at the `cmd.exe` prompt. There is no
+ * escape for `%` inside quotes there, and no one spelling both shells read,
+ * so the path stays double-quoted.
+ *
+ * `$` and a backtick expand inside PowerShell's double quotes and are literal
+ * to `cmd.exe`. PowerShell also reads U+201C, U+201D and U+201E as double
+ * quotes, so each of them ends a double-quoted string, and a path holding
+ * one of them takes the same branch. That branch is a PowerShell
+ * single-quoted string. An apostrophe in it is doubled, and so are U+2018,
+ * U+2019, U+201A and U+201B, which PowerShell reads as single quotes.
+ * Doubling each is PowerShell's own `EscapeSingleQuotedStringContent`;
+ * `'\''` is bash's, and PowerShell reads it as a string that never closes.
+ * Those four are literal inside double quotes, so a path that holds one and
+ * none of `$`, a backtick or a typographic double quote stays double-quoted.
+ * `cmd.exe` reads the single-quoted form as characters of the name, and it
+ * does not treat the typographic quotes as quotes. The path that needs the
+ * single-quoted form is the rare one.
  *
  * @param text - The argument, a native Windows path.
- * @returns It, safe to paste into PowerShell, and into `cmd.exe` when it holds
- *   neither `$` nor a backtick.
+ * @returns It, safe to paste into PowerShell. Safe to paste into `cmd.exe`
+ *   when it is double-quoted and holds no `%NAME%` for a variable that is set.
  */
 export function windowsWord(text: string): string {
-  // the rare path. PowerShell expands both inside double quotes; `cmd.exe` does
-  // not, and it cannot read the single quotes this branch prints
-  if (/[$`]/.test(text)) {
-    return `'${text.replaceAll("'", "''")}'`;
+  // the rare path. PowerShell expands `$` and a backtick inside double quotes,
+  // and reads U+201C, U+201D and U+201E as double quotes. `cmd.exe` does
+  // neither, and it cannot read the single quotes this branch prints
+  if (/[$`\u201c\u201d\u201e]/u.test(text)) {
+    // double every character PowerShell reads as a single quote: `'`, U+2018,
+    // U+2019, U+201A and U+201B. A function, so a `$` in the path is not a
+    // replacement pattern
+    return `'${text.replaceAll(/['\u2018\u2019\u201a\u201b]/gu, (quote) => quote + quote)}'`;
   }
 
   return `"${text}"`;

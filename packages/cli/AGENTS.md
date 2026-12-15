@@ -7930,17 +7930,32 @@ about what a valid app is would be the worse half of the feature.
   goes through `windowsWord()` beside `word()`. A backslash is not a plain word, so `word()` would
   single-quote every native path, and `cmd.exe` has no single-quote quoting: the quotes become
   characters of the name, and a space splits the command. Double quotes are what `cmd.exe` and
-  PowerShell both read, for a plain path, a space and an apostrophe, and a `"` cannot occur in a
-  Windows name. A path holding `$` or a backtick is a PowerShell single-quoted string with `'`
-  doubled, because those two expand inside PowerShell's double quotes, and `'\''` is bash's escape,
-  which PowerShell reads as a string that never closes. `cmd.exe` reads that single-quoted form as
-  characters of the name. The path that needs it is the rare one; an ordinary Windows path stays in
-  the double quotes the hint used before. Pinned by `should quote a cache path holding` in
+  PowerShell both read, for a plain path, a space and an apostrophe, and a `"` (U+0022) cannot
+  occur in a Windows name. `&` and `^` are literal inside those double quotes in both shells, and so
+  is a lone `%`. `cmd.exe` also expands `%NAME%` inside the double quotes when `NAME` is set. The
+  expansion happens before quoting is looked at, and the quotes do not stop it, so pasting that
+  path into `cmd.exe` removes a different path. A lone `%`, or `%NAME%` where `NAME` is unset,
+  stays literal at the prompt. There is no escape for `%` inside quotes at the `cmd.exe` prompt,
+  and no one spelling both shells read, so that path stays double-quoted and is right in
+  PowerShell only. A
+  path holding `$` or a backtick is a PowerShell single-quoted string, because those two expand
+  inside PowerShell's double quotes. PowerShell also reads U+201C, U+201D and U+201E as double
+  quotes, so a path holding one of them takes the same form: each ends a double-quoted string. An
+  apostrophe in that form is doubled, and so are U+2018, U+2019, U+201A and U+201B, which
+  PowerShell reads as single quotes. Doubling each is PowerShell's own
+  `EscapeSingleQuotedStringContent`; `'\''` is bash's, which PowerShell reads as a string that
+  never closes. Those four are literal inside double quotes, so a path that holds one and none of
+  `$`, a backtick or a typographic double quote stays double-quoted. `cmd.exe` reads the
+  single-quoted form as characters of the name, and it does not treat the typographic quotes as
+  quotes. The path that needs the single-quoted form is the rare one; an ordinary Windows path
+  stays in the double quotes the hint used before. Pinned by `should quote a cache path holding` in
   `test/runtimes-broken-link.test.ts`, which hands each printed command to bash and to zsh for `$`,
   a backtick and `"`, by `should leave a cache path that is one plain word bare` for the POSIX bare
   form, and by `should quote a Windows cache path` for a plain `C:\` path, a space, `'`, `$`, a
-  backtick, and `$` beside `'`. With the double quotes put back on POSIX, the three shell tests
-  fail. A `"` cannot be a file name on Windows, so that one case skips there; the other two run.
+  backtick, `$` beside `'`, `&`, `^`, a lone `%`, a typographic apostrophe, each of the three
+  typographic double quotes, and `$` beside the four typographic single quotes. With the double
+  quotes put back on POSIX, the three shell tests fail. A `"` cannot be a file name on Windows, so
+  that one case skips there; the other two run.
 
   **An entry another build replaced is looked at once more, and used if it passes (SIG-1157).** The
   sentences above that say a `'replaced'` build "downloads, which costs one archive" are the state

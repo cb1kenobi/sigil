@@ -410,14 +410,29 @@ describe('the removal command on Windows (SIG-1192)', () => {
 
   // string assertions, because this machine has no `cmd.exe` and no `pwsh` to paste into.
   // `word()` single-quotes every one of these (a backslash is not a plain word), which `cmd.exe`
-  // reads as part of the name. Double quotes are what both Windows shells read, until the path
-  // holds `$` or a backtick, which PowerShell expands inside them
+  // reads as part of the name. Double quotes are what both Windows shells read for a plain path,
+  // a space, an apostrophe, `&`, `^` and a lone `%`. `$`, a backtick and U+201C, U+201D or U+201E
+  // are a PowerShell single-quoted string: the first two expand in double quotes, and each of the
+  // three ends one. `%NAME%` for a set variable still expands in `cmd.exe` inside the double
+  // quotes. A lone `%` is the case this table pins: there is no spelling both shells read for
+  // `%NAME%`
   const plain = String.raw`C:\Users\chris\AppData\Local\sigil\runtimes\node\22.19.0`;
   const spaced = String.raw`C:\Users\Chris Smith\AppData\Local\sigil\runtimes\node\22.19.0`;
   const apostrophe = String.raw`C:\Users\O'Brien\AppData\Local\sigil\runtimes\node\22.19.0`;
   const dollar = String.raw`C:\Users\foo$HOME\AppData\Local\sigil\runtimes\node\22.19.0`;
   const ticked = 'C:\\Users\\foo`bar`\\AppData\\Local\\sigil\\runtimes\\node\\22.19.0';
   const both = String.raw`C:\Users\O'Brien\$HOME\AppData\Local\sigil\runtimes\node\22.19.0`;
+  const ampersand = String.raw`C:\Users\a&b\AppData\Local\sigil\runtimes\node\22.19.0`;
+  const caret = String.raw`C:\Users\a^b\AppData\Local\sigil\runtimes\node\22.19.0`;
+  const percent = String.raw`C:\Users\a%b\AppData\Local\sigil\runtimes\node\22.19.0`;
+  // U+2019 is a single quote to PowerShell and stays literal inside double quotes
+  const curlyApostrophe = 'C:\\Users\\O\u2019Brien\\AppData\\Local\\sigil\\runtimes\\node\\22.19.0';
+  const leftDouble = 'C:\\Users\\a\u201cb\\AppData\\Local\\sigil\\runtimes\\node\\22.19.0';
+  const rightDouble = 'C:\\Users\\a\u201db\\AppData\\Local\\sigil\\runtimes\\node\\22.19.0';
+  const lowDouble = 'C:\\Users\\a\u201eb\\AppData\\Local\\sigil\\runtimes\\node\\22.19.0';
+  // `$` sends this to the single-quoted branch, where each of U+2018 through U+201B is doubled
+  const smartSingles =
+    'C:\\Users\\\u2018a\u2019b\u201ac\u201b\\$HOME\\AppData\\Local\\sigil\\runtimes\\node\\22.19.0';
 
   it.each([
     ['a plain path', plain, `"${plain}"`],
@@ -430,6 +445,22 @@ describe('the removal command on Windows (SIG-1192)', () => {
       'a dollar beside an apostrophe',
       both,
       String.raw`'C:\Users\O''Brien\$HOME\AppData\Local\sigil\runtimes\node\22.19.0'`,
+    ],
+    // `&` and `^` are literal inside double quotes in both shells. A lone `%` is too.
+    // Escaping any of the three fails these rows
+    ['an ampersand', ampersand, `"${ampersand}"`],
+    ['a caret', caret, `"${caret}"`],
+    ['a lone percent', percent, `"${percent}"`],
+    ['a typographic apostrophe', curlyApostrophe, `"${curlyApostrophe}"`],
+    // U+201C, U+201D and U+201E each end a PowerShell double-quoted string
+    ['a left double quotation mark', leftDouble, `'${leftDouble}'`],
+    ['a right double quotation mark', rightDouble, `'${rightDouble}'`],
+    ['a low-9 double quotation mark', lowDouble, `'${lowDouble}'`],
+    [
+      'a dollar beside typographic single quotes',
+      smartSingles,
+      "'C:\\Users\\\u2018\u2018a\u2019\u2019b\u201a\u201ac\u201b\u201b\\$HOME\\" +
+        "AppData\\Local\\sigil\\runtimes\\node\\22.19.0'",
     ],
   ])('should quote a Windows cache path with %s', (_label, path, quoted) => {
     expect(removeHint(path)).toBe(`rmdir ${quoted}, or del ${quoted} for a file`);
