@@ -7857,6 +7857,18 @@ about what a valid app is would be the worse half of the feature.
   cases, and a bare `bunVersion(exec.path)` in place of the one in `resolveEmbeds()` fails all four
   `bunVersion()` cases.
 
+  **A cross-target embed lost before `clean()` is SIG-1190's look before `clean()` (SIG-1194).**
+  SIG-1190's test removes the host runtime, and the embed is the other lease in the same `holding()`
+  call. The embed cases above remove it while bundling with the origin still serving, so the refetch
+  succeeds and a compile runs; none of them is the failure. `should leave the previous output as it
+  was when a cross-target embed went after it was resolved and cannot be fetched again` in
+  `package-bun-lost.test.ts` removes the embed in the stand-in bundle -- after `resolveEmbeds()` and
+  before the look -- and then `fetch` refuses. The previous `--out` survives, the error names that
+  target's download, and no compile runs. Leaving the embeds out of the look empties `--out` and the
+  failure moves into `compileAll()`, which wraps the same download as `Could not package`. The test
+  asserts the previous output and that the error is not that wrap; the edit fails on the wrap. The
+  `compileAll()` sabotage above does not reach this case: the look fails first.
+
   **Not a test: how often it happens unforced**, which is the answer to "reliably". Measured on macOS
   (arm64, node 26.14), 40 runs a row, two builds started a gap apart over an entry holding a stale
   executable of the given size, with a probe that was deleted, not committed -- load average 4 to 17,
