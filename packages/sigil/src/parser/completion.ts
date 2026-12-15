@@ -82,8 +82,9 @@
 // where that happens
 import { SHELL_NAMES } from '../completion/shells.js';
 import { __ } from '../i18n/index.js';
-import { setRunExitCode, writeOut } from '../output.js';
+import { writeOut } from '../output.js';
 import { Internal, type InternalCommand, type ParseState, type Schema } from '../types.js';
+import { setRunExitCode } from '../util/run-slot.js';
 import { UsageError } from '../util/usage-error.js';
 import { initCommand } from './command/init-command.js';
 

@@ -19749,7 +19749,7 @@ here" functions both it and the shell scripts ask are `src/completion/typed.ts`.
   and a line finishing just after a failure cleared it first. `main()` still resolves with
   `undefined` and still sets `process.exitCode`; what changed is that the places it
   chooses a code itself -- `errorHandler()`, the help screen and the completion installer -- write it through
-  `setRunExitCode()` in `src/output.ts`, which sets the process's code as ever and then
+  `setRunExitCode()` in `src/util/run-slot.ts`, which sets the process's code as ever and then
   tells whoever opened a slot for it. `run()` opens one with `withExitReport()` from
   `src/run-output.ts` around its `main()`, which is the same `AsyncLocalStorage` slot as
   SIG-745's sinks, so a nested `main()` inside a command reports to the line that ran it,

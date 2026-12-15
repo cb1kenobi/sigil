@@ -3,11 +3,12 @@
  */
 
 import { command } from '../../command.js';
-import { setRunExitCode, writeOut } from '../../output.js';
+import { writeOut } from '../../output.js';
 import type { Command } from '../../types.js';
 import { defaultRegistryURL } from '../../updates/registry.js';
 import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
+import { setRunExitCode } from '../../util/run-slot.js';
 import type { ExtensionRecord } from '../record.js';
 import { redactGitUrl, redactUrl } from './download.js';
 import type { InstalledExtension } from './types.js';

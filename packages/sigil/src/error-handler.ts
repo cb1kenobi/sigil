@@ -3,11 +3,13 @@ import { supportsColor } from './ansi/color-support.js';
 import debug from './debug/index.js';
 import { assertSerialized, formatFor, type SerializedError } from './format.js';
 import { __ } from './i18n/index.js';
-import { isStreamGone, runCrashes, runStream, setRunExitCode, writeTo } from './output.js';
+import { isStreamGone, writeTo } from './output.js';
 import type { ErrorContext, ErrorHandlerOptions } from './types.js';
 import { isCLIError } from './util/cli-error.js';
+import { genericCrashLine, genericCrashMessage } from './util/crash-line.js';
 import { errorMessage, readString } from './util/error-message.js';
 import { escapeControls } from './util/escape-controls.js';
+import { runCrashes, runStream, setRunExitCode } from './util/run-slot.js';
 import { safeLog as safeLogTo } from './util/safe-log.js';
 import { isSystemError } from './util/system-error.js';
 import { trimTrailingNewlines } from './util/trim-trailing-newlines.js';
@@ -81,57 +83,6 @@ function errorLine(err: unknown): string {
  */
 function systemErrorLine(err: Error): string {
   return __`Error: ${escapeControls(errorMessage(err))}`;
-}
-
-/**
- * What a crash says when it may not say what it was.
- *
- * Written for the person running a built app, who cannot do anything with
- * `Cannot read properties of undefined` and should not be shown a path on the
- * author's machine: it names no error and no frame, and tells them how to get
- * the rest. `DEBUG=sigil:error` is the route that already existed, since the
- * handler logs the whole error before it renders it.
- *
- * @returns The sentence, translated.
- */
-function genericCrashMessage(): string {
-  return __`Something went wrong. Run it again with DEBUG=sigil:error set to see what happened.`;
-}
-
-/**
- * The line a crash is printed as when it may not say what it was.
- *
- * @returns `Error: ` and the generic sentence, translated.
- */
-function genericCrashLine(): string {
-  return __`Error: ${genericCrashMessage()}`;
-}
-
-/**
- * What the default effect error handler prints for an error, if not its message
- * (SIG-905).
- *
- * The same rule `humanText()` applies, asked by an error that did not come through
- * `main()`'s own path: an effect threw. A `CLIError` and a system error are
- * reports and keep their message, and a crash in a call that prints crashes as
- * one generic line is that line, with the whole error logged to `DEBUG=sigil:error`
- * as `errorHandler()` logs it. Read from the slot the effect captured, so a nested call
- * that says otherwise is answered for.
- *
- * @param err - What the effect threw.
- * @param crashes - The slot's `crashes`, which the effect captured with the slot
- * rather than reading from the running call (SIG-906).
- * @returns The line, or `undefined` for the message to be printed whole.
- */
-export function effectCrashLine(
-  err: unknown,
-  crashes: 'message' | 'stack' | undefined
-): string | undefined {
-  if (isCLIError(err) || isSystemError(err) || crashes !== 'message') {
-    return undefined;
-  }
-  safeLog(err);
-  return genericCrashLine();
 }
 
 /**
