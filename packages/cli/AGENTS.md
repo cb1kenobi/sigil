@@ -6997,15 +6997,35 @@ export became API by default and was found at the release that had to keep it.
 - **Values only, for now.** A type follows the function that takes or returns it, so a
   type check would ask a second time what the first answer settled. A type check is a
   follow-up. The planner's decision, 2026-12-14.
-- **"Documented" is an identifier in a code span or a code block, by name and not by
-  subpath.** `codeIdentifiers()` reads a fenced block whole and a backtick span anywhere
-  else, and **never prose**, one block at a time so a stray backtick cannot turn the rest of a page into code -- a paragraph, a list item, a blockquote, a heading or a table row, since a span crosses none of them, and a list with no blank lines between its items is one block per item -- and an unclosed fence throws: the word `text` in a sentence documents nothing. It is by
-  name because a section per subpath would dictate the README's layout, and the price is
-  that one name documented anywhere covers a same-named export elsewhere (the two `text`
-  functions, the two `applyProps`). `default` is never found, since it is a keyword in
-  every example that has one. A name that merely occurs in an example's code, as `box`
-  does in a snippet about something else, counts: the test cannot tell a mention from a
-  definition, and a real page for it is the reviewer's call and not this test's.
+- **"Documented" is an identifier in a code span or a code block of the section
+  about that subpath (SIG-1230).** `codeIdentifiers()` still reads a fenced block
+  whole and a backtick span anywhere else, and **never prose**, one block at a time
+  so a stray backtick cannot turn the rest of a page into code -- a paragraph, a
+  list item, a blockquote, a heading or a table row, since a span crosses none of
+  them, and a list with no blank lines between its items is one block per item --
+  and an unclosed fence throws: the word `text` in a sentence documents nothing.
+  Which subpath that name counts for is `documentedIn()`. A section runs from a
+  heading to the next heading of the same rank or higher. It documents its names
+  for the subpath the heading names, for any subpath an ancestor heading names,
+  and for any subpath a value import in the section or an ancestor names. A prose
+  block also documents its own names for a subpath a span in that block spells
+  exactly (`` `@ttylabs/sigil/components/palette` ``, `` `sigil/ansi` ``), so one
+  sentence can name the entry it is about without the rest of the section becoming
+  about it. A guide whose first paragraph names exactly one subpath, and whose
+  introduction names no other, is that subpath: `testing.md` is `./testing`, and
+  a mention of `@ttylabs/sigil/signals` further down `errors.md` is not the page.
+  SIG-1220 matched by name alone, so a name written under one subpath covered
+  every other subpath that exported the spelling. `parseSelector`, written in the
+  selector-syntax error and not under `./style`, was one. A name exported from
+  two subpaths now has to be shown for both.
+  The copied-component allowlist stays by name across subpaths, because a barrel
+  re-exports the same binding the component imported from the leaf. `default` is
+  never a documented name. A name that merely occurs in an example's code, as
+  `box` does in a snippet about something else, still counts for the subpaths
+  that section is about: the test cannot tell a mention from a definition, and a
+  real page for it is the reviewer's call and not this test's. `should not count
+  a name documented under one subpath as documented under another` is the guard,
+  and it fails when the lookup is a flat set again.
 - **The copied components' allowlist is computed.** `registryImports()` parses each
   `registry/*.ts` with `oxc-parser` and reads its import and re-export declarations, so a
   docblock's example import is not an import, and a `type` import is not a value. The
@@ -7017,7 +7037,7 @@ export became API by default and was found at the release that had to keep it.
 - **The pending list is a ratchet.** `PENDING` is grouped by the ticket that settles each
   name, and one group has **no ticket**: names nobody has decided,
   which is a follow-up and not a place to leave them. An entry fails when the name is no
-  longer exported, is documented, or is imported by a copied component -- so a list cannot
+  longer exported, is documented for that subpath, or is imported by a copied component -- so a list cannot
   outlive its reason, and a ticket that documents or unexports a name fails the test until
   it takes the name off. Also when it is listed twice, or is on `ALLOWED` too, since a name
   allowed on purpose is decided. `ALLOWED` follows the same rule, fails a name listed twice and
@@ -7056,11 +7076,13 @@ SIG-1225, 5 for SIG-1226 and 139 for no ticket. Once SIG-1221, SIG-1223 and SIG-
 merged it was 234: 1 for SIG-1222, 89 for SIG-1224 (`diffCells`, SIG-1225's rename of the
 canvas `diff`, joined it, since the old name passed only because the components' `diff()`
 is documented), 5 for SIG-1226 and 139 for no ticket. With SIG-1222 and SIG-1226 merged
-too it was 228: 89 for SIG-1224 and 139 for no ticket. With SIG-1224 merged it is the 139 with no ticket, and every ticketed group is gone. Sabotaged each way: an export appended to
+too it was 228: 89 for SIG-1224 and 139 for no ticket. With SIG-1224 merged it was the 139 with no ticket, and every ticketed group is gone. SIG-1230 documented `decrypt()` and took that name off `./components` and `./components/decrypt`, leaving 137. Sabotaged each way: an export appended to
 `dist/ansi.mjs` fails the decided check and the declarations check; a name taken out of
 `dist/ansi.d.mts`'s export list fails the declarations check; an `internal/routes` import added to
 a registry file fails the copied-component check; a name taken off `PENDING` fails the decided
-check, a stale one fails the ratchet, and a name put on `DROPPED_BY_EMITTER` fails the
+check, a stale one fails the ratchet, a name documented under one subpath and read as
+documented under another fails `should not count a name documented under one subpath as
+documented under another`, and a name put on `DROPPED_BY_EMITTER` fails the
 emitter-drop check unless it is on `PENDING` and the declarations check while it is still
 declared (`./which` `candidates`, which is both).
 

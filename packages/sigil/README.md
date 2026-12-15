@@ -3192,8 +3192,9 @@ From 1.0, a breaking change to anything below is a major release.
 
 What keeps it true is a test over the built package, `packages/cli/test/api-surface.test.ts`.
 It fails when a public subpath exports a value that nothing documents: a name has to
-appear as code in this README or in a page of `docs/`, be imported by a copied component,
-or be on a short list of exceptions with the reason. The names that were already
+appear as code in the part of this README or of a page of `docs/` that is about that
+subpath, be imported by a copied component, or be on a short list of exceptions with the
+reason. A name written under a different subpath does not count. The names that were already
 exported when the test was written are on a second list, of names still to be decided, which
 only shrinks, and is meant to be empty by 1.0. The test also fails when a built entry's
 declarations and its runtime exports disagree, or when a copied component imports from
@@ -3297,7 +3298,8 @@ const forced = createAnsi({ level: 3 });
 
 Color support is detected from `TERM`, `COLORTERM`, `FORCE_COLOR`, `NO_COLOR`,
 CI variables, and whether the stream is a TTY. `strip()` removes SGR, OSC, DCS,
-and CSI sequences, not just colors. `hasIntroducer()` asks whether a string
+and CSI sequences, not just colors. `CSI` is the single-byte form of `ESC [`,
+the C1 character U+009B. `hasIntroducer()` asks whether a string
 holds an `ESC` or a C1 character, which every sequence starts with: unlike
 `hasAnsi()`, a `false` holds for every slice of the string too, which is what
 code measuring a string piece by piece needs. `stripWellFormed(str, mark)` is
@@ -3582,7 +3584,7 @@ resized, and the viewports that moved. A caller drawing once leaves them out.
 
 ### `sigil/template`
 
-The `ui` tag, its parser, and the emitter's leaves -- `applyProp()`,
+The `ui` tag, its parser `parse()`, and the emitter's leaves -- `applyProp()`,
 `applyRef()`, `splitRefs()`, `refuseHandlerName()`, `applyText()`,
 `appendValue()`, `rawElement()`, `rootElement()`, `componentChildren()`,
 `rawParts()`, `refuseUnknownProps()`, `trackedFlag()`, `textPart()` and
@@ -3749,7 +3751,8 @@ renderHelp(state, { width: 100 }); // renders a context chain directly
 ```
 
 `HelpOptions` takes `ansi`, `gap`, `indent`, `maxLabel`, `name`, `sections`,
-and `width`.
+and `width`. `heading(title)` is a section heading with its punctuation included,
+so the colon is part of the one string a translation can change.
 
 Five of help's own rules are published for anything else that lists a command:
 `formatValue(value)` is how a default or a choice reads in help -- a string as it
@@ -4133,8 +4136,11 @@ the fields) and `selected`, and on `confirm()` it is what Enter alone means. A
 `value` a prompt cannot show -- no choice holds it, a fraction on an integer
 field, text that does not fit a mask -- is dropped rather than refused, because it
 is usually an earlier answer to a question that has since changed.
-`commandPalette()` takes none: it is not asked for a value. Editing keys
-are the usual ones, and the same in every single-line field -- `text()`,
+`commandPalette()` takes none: it is not asked for a value.
+
+`commandPalette` comes from `@ttylabs/sigil/components/palette`.
+
+Editing keys are the usual ones, and the same in every single-line field -- `text()`,
 `number()`, `path()`, `list()`, `autocomplete()`, the palette's query and
 `TextField` -- through `editLine()` in `@ttylabs/sigil/components/editing`:
 arrows, Home/End, Ctrl-A/E/U, Backspace and Delete, and by word Ctrl-W, Ctrl-K,
@@ -4257,6 +4263,9 @@ variable is the person's standing preference, so it belongs in a shell profile;
 the option beats it either way, and an app with a setting of its own passes that.
 It reads `1`, `on`, `yes` and `true`, and their opposites; `forcedAccessible()`
 answers what it says.
+
+`forcedAccessible` is exported from `@ttylabs/sigil/components/accessible` and from
+`@ttylabs/sigil/components/prompt`.
 
 It does **not** lift the rule that a prompt needs a terminal at both ends. A line
 prompt reading a pipe would take whatever the pipe carries as its answers, and the
@@ -4666,6 +4675,10 @@ the prompt fails as above. A terminal still wins, a declined question is a
 cancelled prompt, and the answer is held to the prompt's own rules (`validate`,
 the choices on offer, `min` and `max`). A `password()` is never asked remotely. It
 is how [`@ttylabs/mcp`](https://github.com/cb1kenobi/sigil/tree/main/packages/mcp) turns a prompt into an MCP elicitation.
+
+`askRemotely` comes from `@ttylabs/sigil/components/prompt`.
+
+`password` comes from `@ttylabs/sigil/components/prompt`.
 
 #### Prompts as one flow
 
@@ -5853,6 +5866,9 @@ index.js    1.2 kB
 日本語.js    48 kB
 🙂emoji.js    3 kB
 ```
+
+`tableView(rows, options)` is the element tree behind that string, for a component
+that wants the cells rather than the text.
 
 Every one of those lines is exactly 18 columns wide. Columns are sized and
 padded with `stringWidth()`, so CJK text and emoji line up where counting
@@ -8945,6 +8961,21 @@ there for a component you write yourself too:
   `terminal.stdin` -- and may be `undefined`. The toast, the clock and the decrypt
   arm their timers through it, and so does the input router.
 
+#### Called on their own
+
+These four are the call, rather than a helper another built-in imports:
+
+- `qrcode(value)`, from `@ttylabs/sigil/components/qrcode`, draws a QR code as
+  text: the tree is painted onto a grid of its own and read back as lines.
+- `enableDebugOverlay(view, options)`, from `@ttylabs/sigil/components/debug-overlay`,
+  mounts a debug pane over a running renderer, appended to the root and out of flow.
+- `largeText(value, options)`, from `@ttylabs/sigil/components/large-text`, renders
+  a string as large text. The tree is painted onto a grid of its own and read back
+  as lines, as wide as it came out rather than as wide as the terminal.
+- `decrypt(text)`, from `@ttylabs/sigil/components/decrypt`, plays the effect and
+  resolves when it is over. `decryptReveal(state, options)` writes one frame of
+  it into the state it is handed and schedules nothing itself.
+
 ### `sigil/canvas`
 
 A cell-addressable drawing surface, and the diff that puts it on screen.
@@ -8995,7 +9026,8 @@ app's own output, and it did not ask to be coloured.
 
 A cell holds one grapheme cluster. A cluster two columns wide — most CJK, most
 emoji — occupies its own cell and leaves a **continuation** in the next one, so
-the grid stays addressable by column even where the text is not:
+the grid stays addressable by column even where the text is not.
+`cellWidth(cluster)` is how many cells one grapheme takes: zero, one, or two.
 
 ```js
 import { CellBuffer, StyleTable } from '@ttylabs/sigil/canvas';
@@ -9041,7 +9073,9 @@ Colours are one number whatever their kind, so any two compare with `===`:
 
 Styles are interned: a cell holds an index into a `StyleTable` rather than an
 object, because a grid repeats a handful of styles across thousands of cells and
-the diff asks "same style?" once per cell.
+the diff asks "same style?" once per cell. `transition(from, to)` is the SGR
+sequence that turns one cell style into the other, or nothing when they already
+agree. A layer dissolving into the next is a mask and a threshold, below, not this.
 
 Extended colours are emitted in the semicolon form (`38;2;255;128;0`), matching
 `sigil/ansi`. That is the spelling every terminal that does 256 or 24-bit colour
@@ -9088,7 +9122,9 @@ themselves — the rest is `layers`, which is an ordinary array, and the last en
 is on top.
 
 A mask is one byte per cell saying _when_ that cell shows, plus a threshold: a
-cell is in when `values[i] <= threshold`. `dissolveMask()` is a shuffled even
+cell is in when `values[i] <= threshold`. `masked(mask, x, y)` is that question
+for one cell, and a cell outside the mask's rectangle is not in it.
+`dissolveMask()` is a shuffled even
 ramp, `blueNoiseMask()` is the same ramp spread so no step of it clumps (a
 repeating 64x32 tile of blue noise, built once per process, so a mask costs about
 a millisecond at any terminal size), `wipeMask()` is a hard edge, and
@@ -10079,6 +10115,9 @@ parseLength('1.5'); // throws: a terminal cannot draw half a cell
 
 A fractional length is refused rather than rounded. Rounding silently is how a
 layout ends up a column out with nobody able to say which declaration did it.
+`NONE` is no limit, which is what `max-width` and `max-height` start as, and it
+is a different answer from `auto`: a width of `auto` sizes to the content, and a
+maximum of `none` is unbounded.
 
 #### Colours
 
@@ -10333,8 +10372,10 @@ inside `@media` applies when `matchesMedia(lists, context)` says its lists all h
 `parseMediaQueryList(source)` reads the text after an `@media`: comma-separated alternatives of
 `(feature: value)` tests joined by `and`, with no media types, `not` or `only`.
 
-`parseSelectorList(source)` reads a comma-separated selector list into one selector for each,
-and `compareSpecificity(a, b)` orders two specificities, negative, zero or positive. `STATES`
+`parseSelector(source)` reads one selector, and `parseSelectorList(source)` reads a
+comma-separated list into one selector for each. `matches(selector, node)` says whether
+a node matches one, and `compareSpecificity(a, b)` orders two specificities, negative,
+zero or positive. `STATES`
 is the state pseudo-classes an element can carry: `checked`, `disabled`, `focus`,
 `focus-within` and `hover`. The cascade resolves anything with a `type`, and optionally
 `classes`, `id`, `states`, `parent` and `children`, which a literal does as well as an element:
