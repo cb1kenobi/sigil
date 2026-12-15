@@ -387,8 +387,8 @@ and the check, and `src/i18n/keys.ts` is generated.
   `main()`, and mounts an extension that imports the i18n entry and so shares the host's
   runtime (SIG-1013, SIG-1116). Sabotaged with a second copy of the engine behind the entry
   while the root entry kept the first, all three fail. `loadCatalog()` was the precedent the old comment cited and stays
-  public, because an app calls it (a test clears a locale with it). `inEnglish()` is still on
-  the entry; SIG-1222 moves it. Pinned in
+  public, because an app calls it (a test clears a locale with it). `inEnglish()` is not on
+  the entry: SIG-1222 moved it to `@ttylabs/sigil/internal/toolchain`. Pinned in
   `test/i18n.test.ts` under `a nested main() leaves the outer app`s locale alone`,
   one case per defect above, each failing with its half of the mechanism removed.
 
@@ -433,8 +433,9 @@ and the check, and `src/i18n/keys.ts` is generated.
   of the `@ttylabs/sigil` that app actually depends on, and the toolchain is a
   devDependency on its own version line -- a copy there could be a release ahead
   and report a missing key for a message the installed runtime does not have,
-  which is the argument the registry already records. On `./i18n-keys` rather
-  than on `./i18n` so it is on nobody's runtime path, which is the call `./themes`
+  which is the argument the registry already records. On `./i18n-keys` (now
+  `./internal/i18n-keys`, SIG-1222) rather
+  than on `./i18n` so it is on nobody's runtime path, which is the call `./theme/presets`
   already made against `./theme`: verified, the root entry's static graph does
   not hold it.
 
@@ -486,7 +487,7 @@ and the check, and `src/i18n/keys.ts` is generated.
   `packages/cli/test/i18n-keys.test.ts` fails on any key beginning `Expected `
   but that one, naming it, which is the convention every one of these followed and the one
   that makes the check cheap -- it is a convention rather than a proof, so a
-  developer error written another way is not caught by it. And `the i18n-keys
+  developer error written another way is not caught by it. And `the internal/i18n-keys
   entry` in `test/dist.test.ts` pins the other half: one module, importing
   nothing, costing what its strings cost to within 512 B, so that a second table
   or pulled-in code fails by name where a ceiling would stay green until it had
@@ -911,7 +912,7 @@ the two width defects it turned up were already wrong in English.
   guessed at, because a hint nobody can read is worse than an English one.
 
 - **The lookup is at the call site and the parsing is in `i18n`, and the split is
-  forced from both ends.** `confirmKeys(__`y/n`, fallback)` -- the tag is in
+  forced from both ends.** `confirmKeys(__`y/n`, { fallback })` -- the tag is in
   `prompt.ts` because the key generator deliberately **skips** the i18n module:
   `__` there is a local declaration rather than an import binding, so
   `importBindings()` has nothing to match and a tag written there is a key

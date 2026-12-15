@@ -1,6 +1,6 @@
 import { readExtension } from '../../src/extensions/manifest.js';
 import { runProgram } from '../../src/extensions/spawn.js';
-import main from '../../src/index.js';
+import { main } from '../../src/index.js';
 import { isCLIError } from '../../src/util/cli-error.js';
 import { tree } from './fixtures.js';
 import { chmodSync, existsSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';

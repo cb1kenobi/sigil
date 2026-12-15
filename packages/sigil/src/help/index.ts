@@ -28,7 +28,7 @@ import { escapeControls } from '../util/escape-controls.js';
 import { programName } from '../util/program-name.js';
 import { topicSeparator } from '../util/topic.js';
 import { terminalWidth } from '../wrap/index.js';
-import { commandSlotIsOptional } from './command-slot.js';
+import { commandSlotIsOptional, usageTakesOptions } from './command-slot.js';
 import { type BuiltSection, byGroup, createSections, withoutTwins } from './sections.js';
 import { type Definition, hanging, heading, type ListOptions, section } from './template.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -42,7 +42,6 @@ export {
   type ListOptions,
   section,
 } from './template.js';
-export { commandSlotIsOptional } from './command-slot.js';
 export { type BuiltSection, createSections } from './sections.js';
 
 /**
@@ -308,33 +307,6 @@ export function helpView(target: HelpTarget, opts: HelpOptions = {}): Element {
  */
 export function defaultPassthroughNote(): string {
   return __`The options of the commands above it still apply when it runs without being named.`;
-}
-
-/**
- * Whether a usage line says `[options]`.
- *
- * A command's own options always do. What it inherits, and what a `help` hook
- * contributes, do not under a command that claims the rest of argv: nothing after
- * its name is read as an option of the app's, so the line would promise what the
- * parser will not read (SIG-1003, SIG-1054). **One definition** of that rule,
- * because help and the markdown reference each decided it and a hook section was
- * the part they decided differently. The reference has no hook to ask, so it
- * passes `contributed: false`.
- *
- * @param parts - What the command could put on the line.
- * @param parts.contributed - Whether a `help` hook section has an option in it.
- * @param parts.inherited - Whether an ancestor declares an option a reader can see.
- * @param parts.own - Whether the command declares a visible option itself.
- * @param parts.passthrough - Whether the command claims the rest of argv.
- * @returns Whether to print `[options]`.
- */
-export function usageTakesOptions(parts: {
-  contributed: boolean;
-  inherited: boolean;
-  own: boolean;
-  passthrough: boolean;
-}): boolean {
-  return parts.own || (!parts.passthrough && (parts.inherited || parts.contributed));
 }
 
 /**

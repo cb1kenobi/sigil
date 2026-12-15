@@ -26,7 +26,7 @@ supported.
 | `s`          | Cycle the sort column: CPU, memory, pid, name                |
 | `/`          | Filter by name, user or pid; Enter keeps it, Escape drops it |
 | `x`          | Send SIGTERM to the selected process, after a confirm        |
-| `t`          | Cycle the themes `@ttylabs/sigil/themes` ships               |
+| `t`          | Cycle the themes `@ttylabs/sigil/theme/presets` ships        |
 | `q`          | Quit, with 0                                                 |
 | Ctrl-C       | Quit, with 130                                               |
 
@@ -82,7 +82,7 @@ and asserts the code it exits with.
 
 ## Themes
 
-`t` calls `app.setTheme()` with the next theme `@ttylabs/sigil/themes` ships, and
+`t` calls `app.setTheme()` with the next theme `@ttylabs/sigil/theme/presets` ships, and
 `sigil` -- the framework's own colours -- is `setTheme(undefined)`. The runner
 replaces its theme sheet in place and the screen follows, so a dialog, which is
 appended beside the root, takes the theme too, and nothing is scoped under a

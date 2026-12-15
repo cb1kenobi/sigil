@@ -184,13 +184,38 @@ describe('the keys a yes-or-no prompt accepts', () => {
   // translated on its own cannot end up naming a key nothing reads. Asserted
   // here rather than through a prompt because it is a function of a string and a
   // boolean, which is the split `rowWindow()` and `thumbExtent()` already keep
+  it('should read the boolean the call took before SIG-1222 as the fallback, so a copied prompt keeps working', () => {
+    // a prompt `sigil add` copied before the change still passes one, from code `tsc` never reads
+    const old = confirmKeys as unknown as (pair: string, fallback: unknown) => unknown;
+
+    expect(old('y/n', true)).to.deep.equal(confirmKeys('y/n', { fallback: true }));
+    expect(old('y/n', false)).to.deep.equal(confirmKeys('y/n', { fallback: false }));
+    expect((old('y/n', true) as { hint: string }).hint).to.equal('(Y/n)');
+  });
+
+  it('should refuse options that say no fallback', () => {
+    const loose = confirmKeys as unknown as (pair: string, options: unknown) => unknown;
+
+    for (const options of [undefined, null, {}, { fallback: 'yes' }, 1]) {
+      expect(() => loose('y/n', options)).toThrow(/confirmKeys\(\) options/);
+    }
+  });
+
   it('should draw the English pair with the default capitalized', () => {
-    expect(confirmKeys('y/n', true)).to.deep.equal({ hint: '(Y/n)', no: ['n'], yes: ['y'] });
-    expect(confirmKeys('y/n', false)).to.deep.equal({ hint: '(y/N)', no: ['n'], yes: ['y'] });
+    expect(confirmKeys('y/n', { fallback: true })).to.deep.equal({
+      hint: '(Y/n)',
+      no: ['n'],
+      yes: ['y'],
+    });
+    expect(confirmKeys('y/n', { fallback: false })).to.deep.equal({
+      hint: '(y/N)',
+      no: ['n'],
+      yes: ['y'],
+    });
   });
 
   it('should accept the key a translated pair names, and keep English beside it', () => {
-    const keys = confirmKeys('j/n', true);
+    const keys = confirmKeys('j/n', { fallback: true });
 
     expect(keys.hint).to.equal('(J/n)');
     expect(keys.yes).to.deep.equal(['j', 'y']);
@@ -202,7 +227,7 @@ describe('the keys a yes-or-no prompt accepts', () => {
     // the hint is what is on screen, so it is authoritative and English is
     // additive: a romanized `n/a` has `n` meaning *yes*, as the reader was told,
     // and accepting English `n` as no would give one keypress both answers
-    const keys = confirmKeys('n/a', true);
+    const keys = confirmKeys('n/a', { fallback: true });
 
     expect(keys.hint).to.equal('(N/a)');
     expect(keys.yes).to.deep.equal(['n', 'y']);
@@ -214,7 +239,7 @@ describe('the keys a yes-or-no prompt accepts', () => {
     // the fourth combination, which the table was missing: each English letter is
     // claimed by the opposite half, so neither is added and both mean what the
     // hint says they mean
-    const keys = confirmKeys('n/y', true);
+    const keys = confirmKeys('n/y', { fallback: true });
 
     expect(keys.hint).to.equal('(N/y)');
     expect(keys.yes).to.deep.equal(['n']);
@@ -224,7 +249,7 @@ describe('the keys a yes-or-no prompt accepts', () => {
   it('should refuse English y where the pair made it the no key', () => {
     // the mirror of the case above, which a fixture that only moved the yes half
     // would not reach
-    const keys = confirmKeys('t/y', true);
+    const keys = confirmKeys('t/y', { fallback: true });
 
     expect(keys.yes).to.deep.equal(['t']);
     expect(keys.no).to.deep.equal(['y', 'n']);
@@ -234,12 +259,12 @@ describe('the keys a yes-or-no prompt accepts', () => {
   it('should take the first character of a word, not the word', () => {
     // a single character is the degenerate case of that rule rather than a second
     // rule, so a locale that spells the words out gets `(Ja/nein)` and `j`/`n`
-    const keys = confirmKeys('ja/nein', true);
+    const keys = confirmKeys('ja/nein', { fallback: true });
 
     expect(keys.hint).to.equal('(Ja/nein)');
     expect(keys.yes).to.deep.equal(['j', 'y']);
     expect(keys.no).to.deep.equal(['n']);
-    expect(confirmKeys('ja/nein', false).hint).to.equal('(ja/Nein)');
+    expect(confirmKeys('ja/nein', { fallback: false }).hint).to.equal('(ja/Nein)');
   });
 
   it('should leave the half alone where the capital would not be the key', () => {
@@ -253,7 +278,7 @@ describe('the keys a yes-or-no prompt accepts', () => {
       ['\uFB01', '\uFB01'],
       ['\u0131', '\u0131'],
     ] as const) {
-      const keys = confirmKeys(`${half}/n`, true);
+      const keys = confirmKeys(`${half}/n`, { fallback: true });
 
       expect(keys.hint, half).to.equal(`(${half}/n)`);
       expect(keys.yes, half).to.deep.equal([key, 'y']);
@@ -266,15 +291,15 @@ describe('the keys a yes-or-no prompt accepts', () => {
     // `\u{10428}` upper-cases to `\u{10400}`, while upper-casing its leading
     // surrogate is a no-op and rejoining gives the original back. Found by a
     // sabotage that survived a fixture built out of thumbs
-    expect(confirmKeys('\u{10428}/n', true).hint).to.equal('(\u{10400}/n)');
-    expect(confirmKeys('\u{10428}/n', true).yes).to.deep.equal(['\u{10428}', 'y']);
+    expect(confirmKeys('\u{10428}/n', { fallback: true }).hint).to.equal('(\u{10400}/n)');
+    expect(confirmKeys('\u{10428}/n', { fallback: true }).yes).to.deep.equal(['\u{10428}', 'y']);
   });
 
   it('should read a character by code point rather than by code unit', () => {
     // an astral character is one key rather than half a surrogate pair, which is
     // the rule `highlightRuns()` already keeps -- and a key that is half a pair
     // is one no terminal can send and no comparison can match
-    const keys = confirmKeys('\u{1F44D}/\u{1F44E}', true);
+    const keys = confirmKeys('\u{1F44D}/\u{1F44E}', { fallback: true });
 
     expect(keys.yes).to.deep.equal(['\u{1F44D}', 'y']);
     expect(keys.no).to.deep.equal(['\u{1F44E}', 'n']);
@@ -284,12 +309,12 @@ describe('the keys a yes-or-no prompt accepts', () => {
   it('should lowercase the key it reads, so the capital is presentational', () => {
     // a translator writing the default in capitals is saying which is the
     // default, not naming a different key
-    expect(confirmKeys('J/N', true).yes).to.deep.equal(['j', 'y']);
-    expect(confirmKeys('J/N', true).no).to.deep.equal(['n']);
+    expect(confirmKeys('J/N', { fallback: true }).yes).to.deep.equal(['j', 'y']);
+    expect(confirmKeys('J/N', { fallback: true }).no).to.deep.equal(['n']);
   });
 
   it('should trim each half', () => {
-    const keys = confirmKeys(' ja / nein ', true);
+    const keys = confirmKeys(' ja / nein ', { fallback: true });
 
     expect(keys.hint).to.equal('(Ja/nein)');
     expect(keys.yes).to.deep.equal(['j', 'y']);
@@ -302,7 +327,7 @@ describe('the keys a yes-or-no prompt accepts', () => {
     // cluster is not the fix: a keystroke is decoded by code point, so a
     // two-code-point key could never match. Found by review
     for (const pair of ['e\u0301/n', 'y/n\u0303', 'n\u0301ee/j']) {
-      expect(confirmKeys(pair, true), JSON.stringify(pair)).to.deep.equal({
+      expect(confirmKeys(pair, { fallback: true }), JSON.stringify(pair)).to.deep.equal({
         hint: '(Y/n)',
         no: ['n'],
         yes: ['y'],
@@ -310,17 +335,20 @@ describe('the keys a yes-or-no prompt accepts', () => {
     }
 
     // a *precomposed* é is one code point and one glyph, so it is a key
-    expect(confirmKeys('\u00E9/n', true).yes).to.deep.equal(['\u00E9', 'y']);
-    expect(confirmKeys('\u00E9/n', true).hint).to.equal('(\u00C9/n)');
+    expect(confirmKeys('\u00E9/n', { fallback: true }).yes).to.deep.equal(['\u00E9', 'y']);
+    expect(confirmKeys('\u00E9/n', { fallback: true }).hint).to.equal('(\u00C9/n)');
     // and an ordinary multi-letter half still works
-    expect(confirmKeys('ja/nein', true).yes, 'ja/nein').to.deep.equal(['j', 'y']);
+    expect(confirmKeys('ja/nein', { fallback: true }).yes, 'ja/nein').to.deep.equal(['j', 'y']);
 
     // the two cases a "is the next code point a mark" rule refused and should
     // not: an emoji with a variation selector draws the glyph its base code
     // point is the key for, and a flag's regional indicators have no
     // precomposed form, so pressing one sends the first indicator -- the key
-    expect(confirmKeys('\u263A\uFE0F/n', true).yes).to.deep.equal(['\u263A', 'y']);
-    expect(confirmKeys('\u{1F1E9}\u{1F1EA}/n', true).yes).to.deep.equal(['\u{1F1E9}', 'y']);
+    expect(confirmKeys('\u263A\uFE0F/n', { fallback: true }).yes).to.deep.equal(['\u263A', 'y']);
+    expect(confirmKeys('\u{1F1E9}\u{1F1EA}/n', { fallback: true }).yes).to.deep.equal([
+      '\u{1F1E9}',
+      'y',
+    ]);
   });
 
   it('should refuse a half whose first character is not a key', () => {
@@ -329,7 +357,7 @@ describe('the keys a yes-or-no prompt accepts', () => {
     // the hint opens with -- so `\u0301a/n` drew `(\u0301a/n)`, whose first half
     // advertises `a`, which is not the key. English stands instead
     for (const pair of ['\u0301a/n', 'y/\u0301b', '\u200Dy/n', '\u0007/n']) {
-      expect(confirmKeys(pair, true), JSON.stringify(pair)).to.deep.equal({
+      expect(confirmKeys(pair, { fallback: true }), JSON.stringify(pair)).to.deep.equal({
         hint: '(Y/n)',
         no: ['n'],
         yes: ['y'],
@@ -337,9 +365,11 @@ describe('the keys a yes-or-no prompt accepts', () => {
     }
 
     // and a real key is not refused by that guard, or it refuses everything
-    expect(confirmKeys('\u{1F44D}/\u{1F44E}', true).yes[0]).to.equal('\u{1F44D}');
-    expect(confirmKeys('\u00DF/n', true).yes[0]).to.equal('\u00DF');
-    expect(confirmKeys('\u306F\u3044/\u3044\u3044\u3048', true).yes[0]).to.equal('\u306F');
+    expect(confirmKeys('\u{1F44D}/\u{1F44E}', { fallback: true }).yes[0]).to.equal('\u{1F44D}');
+    expect(confirmKeys('\u00DF/n', { fallback: true }).yes[0]).to.equal('\u00DF');
+    expect(confirmKeys('\u306F\u3044/\u3044\u3044\u3048', { fallback: true }).yes[0]).to.equal(
+      '\u306F'
+    );
   });
 
   it('should fall back to English for an entry it cannot read', () => {
@@ -347,7 +377,7 @@ describe('the keys a yes-or-no prompt accepts', () => {
     // follows: English stands, because a hint nobody can read is worse than an
     // English one. Every shape that is not two halves naming two distinct keys
     for (const pair of ['', 'ja oder nein', 'j/', '/n', 'j/n/m', 'ja/jein', ' / ']) {
-      expect(confirmKeys(pair, true), pair).to.deep.equal({
+      expect(confirmKeys(pair, { fallback: true }), pair).to.deep.equal({
         hint: '(Y/n)',
         no: ['n'],
         yes: ['y'],

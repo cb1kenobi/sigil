@@ -167,6 +167,19 @@ describe('the registry', () => {
     expect(siblings).toContain(`${pkg.name}/components/mount`);
   });
 
+  it.each(names)('should import no internal subpath, for %s', (name) => {
+    // SIG-1222: `./internal/*` is for `@ttylabs/cli` and is outside the semver an app is
+    // promised, and an ejected component is the app's own code. A name a copy needs is
+    // public and documented instead
+    const internal = (manifest.entries[name]?.imports ?? []).filter((spec) =>
+      spec.startsWith(`${pkg.name}/internal/`)
+    );
+    const source = readFileSync(join(registry, `${name}.ts`), 'utf-8');
+
+    expect(internal).toEqual([]);
+    expect(source).not.toContain(`${pkg.name}/internal/`);
+  });
+
   it.each(names)('should import only names the published subpath exports, for %s', async (name) => {
     // the specifier being published is half of it: `number` imported
     // `layoutField` from `@ttylabs/sigil/components` for as long as the barrel

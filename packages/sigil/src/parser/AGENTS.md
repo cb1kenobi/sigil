@@ -2511,6 +2511,46 @@ in `dist.test.ts` follow the name without a rule of their own. The two importers
 `@ttylabs/cli`, `build/tree.ts` and `build/discover.ts`, and four of its tests,
 read it by the new name.
 
+**The toolchain's own names are on `@ttylabs/sigil/internal/toolchain`, and the
+key table is at `@ttylabs/sigil/internal/i18n-keys` (SIG-1222).** Five names sat on
+public subpaths only because `@ttylabs/cli` imports them -- `inEnglish()` on
+`./i18n`, `splitDiagnostic()` (and `DiagnosticParts`) on `./error-handler`,
+`descriptionLine()` on `./reference`, and `commandSlotIsOptional()` and
+`usageTakesOptions()` on `./help` -- and a name on a public entry is semver after
+1.0. One subpath rather than one per subsystem, because the point is that an
+`internal/` segment says "not an app's", and five names in four groups would be four
+entries to keep in `exports`, `tsdown.config.ts`, the ceilings and the website's
+`NOT_MODULES` for what is one claim. `./i18n-keys` was always the toolchain's and
+`sigil check` reading it is the whole of what uses it, so the subpath moved whole,
+with no alias at the old name; the README's `sigil/i18n-keys` section went with it,
+which is what `exports.test.ts` already holds the README to for `internal`.
+`sigil check`'s own warning still names the subpath, because it is where `SIGIL_KEYS`
+is and the person reading it is a translator with a `node_modules`.
+
+What decided each name was the generated `registry/`: a name a copied component
+imports can never move, and `should import no internal subpath` in
+`test/registry.test.ts` holds the other direction -- no copy imports `./internal/*`,
+which is for `@ttylabs/cli` only. `byCodeUnit()` and `escapeRegExp()` are on
+`./reference` for that reason and stay. `usageTakesOptions()` moved into
+`help/command-slot.ts` beside `commandSlotIsOptional()` rather than being re-exported
+from `help/index.ts`: re-exporting it made the entry's graph the help screen's,
+201,390 B against 7,242 B as of this change, which is what the ceiling in
+`dist.test.ts` records. `the toolchain's names` there reads every built entry and
+asks that each name is on this one and no other; it is the guard that a name does not
+quietly come back to a public subpath through a barrel. The internal modules that
+need `inEnglish()` (`parse.ts`, `routes.ts`) import it from `i18n/engine.ts`, since
+the barrel no longer names it.
+
+`confirmKeys(pair, { fallback })` took the one positional boolean of the i18n
+barrel into an options object in the same change, because it lives in the file this
+one edits and is on a public subpath (SIG-1225's rule about a positional boolean).
+Its three callers -- two prompts and the i18n demo -- are copies an app may hold, so
+the old call is a type error and still works: a boolean in that position is read as
+the fallback at run time. Refusing it, which the first version did, made every
+yes-or-no question in an app holding a copied `confirm()` throw on upgrade, where the
+worst the boolean ever did was the hint. Anything else that names no boolean
+`fallback` throws.
+
 ### A route's name is the file system's, taken literally (SIG-389)
 
 - **A name a file, a directory or a manifest gave is never a name string.** It
@@ -3599,8 +3639,8 @@ app that had somebody looking. Chris decided on 2026-11-24 that both are
   `writeFully()`, `writeTo()` and `writeOut()` were `packages/cli/src/output.ts`,
   and the toolchain imports them from `@ttylabs/sigil/output` now rather than
   keeping a copy. `isStreamGone()` moved with them from `terminal/index.ts`,
-  which re-exports it, so the name is unchanged for everybody who imports it
-  from there. The subpath exists because `main()` is on the root entry's static
+  which re-exported it until SIG-1226 took that away, so `@ttylabs/sigil/output`
+  is the only place it is imported from. The subpath exists because `main()` is on the root entry's static
   graph and must not drag the terminal, the wrapper and the width tables onto
   every app for a predicate: `output.mjs` imports `node:fs` and nothing else
   (`test/dist.test.ts` holds both halves, as of this entry about 1.1 kB), against

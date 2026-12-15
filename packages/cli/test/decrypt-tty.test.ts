@@ -51,7 +51,8 @@ const TTY_PRELOAD = `data:text/javascript,${encodeURIComponent(
 
 /** The sentinel is printed after the await, so it is absent if nothing resolved. */
 const SOURCE = `
-import { decrypt, seeded } from '@ttylabs/sigil/components';
+import { seeded } from '@ttylabs/sigil/canvas';
+import { decrypt } from '@ttylabs/sigil/components';
 await decrypt('Setec Astronomy', { jumble: 60, random: seeded(1989), reveal: 120 });
 console.log('AWAIT-RETURNED');
 `;
@@ -67,7 +68,8 @@ console.log('AWAIT-RETURNED');
  * rather than of a particular one.
  */
 const COLOURED = `
-import { decrypt, seeded } from '@ttylabs/sigil/components';
+import { seeded } from '@ttylabs/sigil/canvas';
+import { decrypt } from '@ttylabs/sigil/components';
 await decrypt('Setec Astronomy: too many secrets', {
   jumble: 100,
   random: seeded(1989),
