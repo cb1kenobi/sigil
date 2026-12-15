@@ -1986,9 +1986,29 @@ decided once, for all of them. The runs and the sabotage passes are in
   eight of the prompts' layout functions, with their types. Published, each is a
   name that can never be renamed. So `src/components/subpaths/<name>.ts` is one
   `export { ... } from '../<name>.js'` -- the barrel's list for that module,
-  moved rather than copied -- and `index.ts` is `export *` over the facades, plus
-  the theme. The list is written once, and a name two facades both export is
-  TS2308 in the barrel rather than a name `export *` silently drops.
+  moved rather than copied -- and `index.ts` is `export *` over the facades and
+  nothing else (SIG-1226 took the theme out; see below). The list is written once,
+  and a name two facades both export is TS2308 in the barrel rather than a name
+  `export *` silently drops.
+
+- **The barrel re-exports nothing that has a home of its own (SIG-1226).** It used to
+  add `FRAMEWORK_CSS`, `frameworkSheet`, `parseTheme`, `themedCascade`,
+  `StyledOptions` and `ThemeOptions`, which are `@ttylabs/sigil/theme`'s, and its
+  facades carried `TOKEN_ROLE` (the theme's), `ESCAPE_TIMEOUT` (`./input`'s) and
+  `seeded` (`./canvas`'s), so each was one export on two or three subpaths: a name
+  that can never move once 1.0 ships and that a reader finds by two spellings. Each is
+  now on the subpath that owns it. The modules still re-export them -- the `prompt` and
+  `decrypt` entries `sigil add` copies carry those lines, and a test of ours imports
+  them from the module -- and it is the **facades** that stopped publishing them, so a
+  copied component's own exports are unchanged. `isAbort` is the exception worth
+  knowing: it is `./input`'s, but the menu and the modal `sigil add` copies import it
+  from `@ttylabs/sigil/components/keys`, and a name a copied component imports can never
+  leave a subpath. So `components/keys` keeps it and the barrel alone leaves it out, by
+  naming the other three of that facade's exports; `NOT_ON_BARREL` in
+  `test/component-subpaths.test.ts` is where that is written with its reason, and
+  `test/one-home.test.ts` holds every name above to its one subpath. `Random`, the type
+  `seeded()` returns, is left on `components/decrypt` for now: it types `decrypt()'s`
+  `random` option, and types follow the functions that use them.
 
 - **The list is kept honest by the manifest and a test rather than a
   generator.** `exports` has to be literal JSON, so the manifest names every

@@ -185,7 +185,7 @@ const config: UserConfig = defineConfig({
     testing: './src/testing/index.ts',
     terminal: './src/terminal/index.ts',
     theme: './src/theme/index.ts',
-    themes: './src/theme/themes.ts',
+    'theme/presets': './src/theme/themes.ts',
     trash: './src/trash/index.ts',
     updates: './src/updates/index.ts',
     vt: './src/vt/index.ts',

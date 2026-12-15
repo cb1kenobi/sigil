@@ -596,5 +596,3 @@ function assertCwd() {
     }
   }
 }
-
-export default main;

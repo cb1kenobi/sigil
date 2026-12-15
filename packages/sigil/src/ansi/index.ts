@@ -144,5 +144,3 @@ function decorate(
     supportsColor: { configurable: true, value: supportsColor, writable: true },
   });
 }
-
-export default ansi;

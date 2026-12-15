@@ -1161,7 +1161,7 @@ same property; the last section is what the parser refuses and what it says
 about it. Edit a sheet in the file and re-run it — that is what it is for.
 
 `04-theme-switcher.js` is the vocabulary rather than the mechanism, and what ships
-with it: the five named themes come from `@ttylabs/sigil/themes`, which an app
+with it: the five named themes come from `@ttylabs/sigil/theme/presets`, which an app
 imports by name so a bundler drops the ones it did not take. Every
 declaration the framework shares between two built-ins is on a **role** —
 `.sigil-accent`, `.sigil-muted`, `.sigil-heading`, `.sigil-success`,

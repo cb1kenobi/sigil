@@ -39,6 +39,17 @@ const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf-8')) as {
  */
 const INTERNAL = new Set(['spinner-frames']);
 
+/**
+ * Names a subpath exports and the barrel does not, each with the reason.
+ *
+ * A list rather than a rule, so that the next one is a decision somebody makes.
+ * `isAbort()` is `@ttylabs/sigil/input`'s, and `components/keys` keeps it because the
+ * menu and the modal `sigil add` copies import it from there -- a copied component's
+ * imports are public API, so that spelling can never go. The barrel is the third place
+ * it would have been, which is the one SIG-1226 took away.
+ */
+const NOT_ON_BARREL: Record<string, string> = { isAbort: 'keys' };
+
 /** Every module in the directory, by file name without `.ts`, the barrel aside. */
 const modules = readdirSync(components)
   .filter((file) => file.endsWith('.ts') && file !== 'index.ts')
@@ -109,8 +120,8 @@ describe('a subpath per component', () => {
   it('should be the union of the subpaths, so the barrel exports nothing a subpath does not', () => {
     // so that every name `@ttylabs/sigil/components` exports can be reached from
     // a subpath, and an app moving to subpaths never keeps the barrel for one
-    // leftover helper. The theme is the one re-export from outside the
-    // directory, and is `@ttylabs/sigil/theme`
+    // leftover helper. It re-exports nothing from outside the directory: the
+    // theme was the one, and is `@ttylabs/sigil/theme` alone (SIG-1226)
     expect(barrelled).toEqual(subpaths.map((name) => `./subpaths/${name}.js`).sort());
   });
 
@@ -158,10 +169,6 @@ describe('a subpath per component, as built', () => {
       string,
       unknown
     >;
-    const theme = (await import(pathToFileURL(join(dist, 'theme.mjs')).href)) as Record<
-      string,
-      unknown
-    >;
     const reached = new Set<string>();
 
     for (const name of subpaths) {
@@ -169,17 +176,20 @@ describe('a subpath per component, as built', () => {
         pathToFileURL(join(dist, 'components', `${name}.mjs`)).href
       )) as Record<string, unknown>;
       for (const [key, value] of Object.entries(sub)) {
-        expect(barrel[key], `${key} from components/${name}`).toBe(value);
         reached.add(key);
+        if (key in NOT_ON_BARREL) {
+          continue;
+        }
+        expect(barrel[key], `${key} from components/${name}`).toBe(value);
       }
     }
 
-    // and the barrel has nothing else but what it re-exports from the theme,
-    // which has a subpath of its own
+    // and the barrel has nothing else, except where it leaves a name out on purpose
     const rest = Object.keys(barrel).filter((key) => !reached.has(key));
-    expect(rest.length).toBeGreaterThan(0);
-    for (const key of rest) {
-      expect(barrel[key], `${key} is on the barrel and on no subpath`).toBe(theme[key]);
+    expect(rest).toEqual([]);
+    for (const key of Object.keys(NOT_ON_BARREL)) {
+      expect(barrel, `${key} is on the barrel`).not.toHaveProperty(key);
+      expect(reached.has(key), `${key} is on no subpath either`).toBe(true);
     }
   });
 

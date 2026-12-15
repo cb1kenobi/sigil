@@ -4,7 +4,7 @@ import {
   installedExtensions,
 } from '../../src/extensions/index.js';
 import { ExtensionError, readExtension } from '../../src/extensions/manifest.js';
-import main from '../../src/index.js';
+import { main } from '../../src/index.js';
 import { recorded, sigilPackage, tree } from './fixtures.js';
 import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { basename, delimiter, dirname, join, relative, sep } from 'node:path';

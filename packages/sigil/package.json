@@ -529,9 +529,9 @@
       "types": "./dist/theme.d.mts",
       "default": "./dist/theme.mjs"
     },
-    "./themes": {
-      "types": "./dist/themes.d.mts",
-      "default": "./dist/themes.mjs"
+    "./theme/presets": {
+      "types": "./dist/theme/presets.d.mts",
+      "default": "./dist/theme/presets.mjs"
     },
     "./trash": {
       "types": "./dist/trash.d.mts",

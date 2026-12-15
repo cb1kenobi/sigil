@@ -39,16 +39,12 @@
  * which element painted a cell.
  */
 import { createFullscreenCanvas } from '@ttylabs/sigil/canvas';
-import {
-  captureConsole,
-  createLogRing,
-  enableDebugOverlay,
-  themedCascade,
-} from '@ttylabs/sigil/components';
+import { captureConsole, createLogRing, enableDebugOverlay } from '@ttylabs/sigil/components';
 import { box, text } from '@ttylabs/sigil/element';
 import { createInput, isAbort } from '@ttylabs/sigil/input';
 import { createEffect, render } from '@ttylabs/sigil/renderer';
 import { State } from '@ttylabs/sigil/signals';
+import { themedCascade } from '@ttylabs/sigil/theme';
 
 if (!process.stdin.isTTY || !process.stdout.isTTY) {
   console.log('This demo takes the whole screen and reads keys, so it needs a terminal.');

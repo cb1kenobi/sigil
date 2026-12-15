@@ -1394,7 +1394,7 @@ const CEILINGS: Record<string, [kib: number, measured: number]> = {
   terminal: [34, 16_905],
   testing: [118, 60_191],
   theme: [208, 106_113],
-  themes: [9, 4_130],
+  'theme/presets': [9, 4_130],
   // SIG-481: most of it is the C# the Windows half hands PowerShell, which is a
   // string the minifier cannot shorten, and the rest is `__` and `baseDir()`
   trash: [55, 27_768],

@@ -15,7 +15,8 @@
  *
  * It reads no keys, so there is nothing here that needs a terminal on both sides.
  */
-import { ASCII, decrypt, seeded } from '@ttylabs/sigil/components';
+import { seeded } from '@ttylabs/sigil/canvas';
+import { ASCII, decrypt } from '@ttylabs/sigil/components';
 
 // a seed rather than `Math.random`, so that two runs of this file are the same
 // run: every visible property of the effect comes out of the generator, which is

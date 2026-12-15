@@ -435,7 +435,7 @@ and the check, and `src/i18n/keys.ts` is generated.
   and report a missing key for a message the installed runtime does not have,
   which is the argument the registry already records. On `./i18n-keys` (now
   `./internal/i18n-keys`, SIG-1222) rather
-  than on `./i18n` so it is on nobody's runtime path, which is the call `./themes`
+  than on `./i18n` so it is on nobody's runtime path, which is the call `./theme/presets`
   already made against `./theme`: verified, the root entry's static graph does
   not hold it.
 

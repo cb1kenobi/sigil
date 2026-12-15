@@ -1,7 +1,7 @@
 import { completionSpec } from '../../src/completion/spec.js';
 import { commandCatalog } from '../../src/components/catalog.js';
 import { CLIError, errorHandler, renderError } from '../../src/error-handler.js';
-import main from '../../src/index.js';
+import { main } from '../../src/index.js';
 import { parse } from '../../src/parser/parse.js';
 import { commandSurface } from '../../src/reference/surface.js';
 import { getQuiet, setQuiet } from '../../src/style/output.js';

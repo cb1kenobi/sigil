@@ -3630,20 +3630,10 @@ and writes are no-ops.
 
 A program that goes through `main()` already has a listener on `process.stdout`
 and `process.stderr`, and one that writes to them without it attaches
-[`guardOutput()`](#sigiloutput). `isStreamGone()` is the question both ask, and is
-what to ask in a listener of your own:
-
-```js
-import { isStreamGone } from '@ttylabs/sigil/terminal';
-
-isStreamGone(err); // `EPIPE`, `EOF`, `ERR_STREAM_DESTROYED` or `ERR_STREAM_WRITE_AFTER_END`
-isStreamGone(err, process.stdout); // ...and `EIO`, when the stream is a TTY that hung up
-```
-
-The terminal's own listener swallows every error, since its output is
-best-effort, and leaves the exit code alone; a program with output that must not
-be cut short silently rethrows what `isStreamGone()` does not call the reader
-leaving, which is what `guardOutput()` does.
+[`guardOutput()`](#sigiloutput). `isStreamGone()`, the question both ask, is
+`@ttylabs/sigil/output`'s and not this subpath's -- see there. The terminal's own
+listener swallows every error, since its output is best-effort, and leaves the exit code
+alone.
 
 `width` is deliberately **uncapped**, unlike `terminalWidth()`, which stops at
 `MAX_WIDTH`: that cap is a readability limit on generated prose, while this is
@@ -7760,7 +7750,7 @@ around it. Up, Down and Ctrl-C are left alone too. Validation and an error line
 are the form's or the caller's, not the field's. `.sigil-text-field`, `-before`,
 `-caret`, `-after` and `-placeholder` are the theme hooks: the host carries the
 background, and the caret of a focused field carries `.sigil-focus`, the role a
-control puts on the part that shows its focus -- `sigil/themes` below says which
+control puts on the part that shows its focus -- `sigil/theme/presets` below says which
 controls do.
 
 #### A text area
@@ -9225,7 +9215,7 @@ the theme; swap it there with `app.cascade.replace(old, next)`.
 
 ```js
 import { runApp, useApp } from '@ttylabs/sigil/app';
-import { AMBER, VIOLET } from '@ttylabs/sigil/themes';
+import { AMBER, VIOLET } from '@ttylabs/sigil/theme/presets';
 
 const app = runApp(App, { theme: VIOLET });
 app.setTheme(AMBER); // the next frame is amber
@@ -9707,13 +9697,13 @@ not wrap, so wrap to the width wanted first.
 Neither reads `--quiet`: each returns a string and the caller does the writing,
 which puts them on `table()`'s side of the line.
 
-### `sigil/themes`
+### `sigil/theme/presets`
 
 Themes sigil ships, as the CSS an app hands to `themedCascade({ theme })`.
 
 ```js
 import { themedCascade } from '@ttylabs/sigil/theme';
-import { VIOLET } from '@ttylabs/sigil/themes';
+import { VIOLET } from '@ttylabs/sigil/theme/presets';
 
 const cascade = themedCascade({ theme: VIOLET });
 ```
@@ -10386,6 +10376,19 @@ reader leaves, later writes land nowhere and the exit code is whatever the
 command's own result was; it is not `141`, and it is not a stack trace. Pass
 streams to guard others. It is never taken off, because the `EPIPE` for the last
 write arrives after the program has finished.
+
+**`isStreamGone()`** is the question `guardOutput()` and the terminal's own listener
+both ask, and is what to ask in a listener of your own.
+
+```js
+import { isStreamGone } from '@ttylabs/sigil/output';
+
+isStreamGone(err); // `EPIPE`, `EOF`, `ERR_STREAM_DESTROYED` or `ERR_STREAM_WRITE_AFTER_END`
+isStreamGone(err, process.stdout); // ...and `EIO`, when the stream is a TTY that hung up
+```
+
+A program with output that must not be cut short silently rethrows what
+`isStreamGone()` does not call the reader leaving, which is what `guardOutput()` does.
 
 **`writeOut()`** and **`writeTo()`** are for output somebody will read as data.
 When the stream is the process's own `process.stdout` or `process.stderr` and is

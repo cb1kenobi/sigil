@@ -222,7 +222,7 @@ the entry it belongs to.
   buys is that a report's light half is reachable from a test at all.
 
 - **The themes sigil ships are their own subpath, and every colour in them is a
-  palette index.** `@ttylabs/sigil/themes` holds `MONO`, `VIOLET`, `PHOSPHOR`,
+  palette index.** `@ttylabs/sigil/theme/presets` holds `MONO`, `VIOLET`, `PHOSPHOR`,
   `AMBER` and `NEON` as CSS string constants, each a value for all seven roles. Two
   measurements shaped it and both were taken rather than assumed.
 
@@ -230,7 +230,7 @@ the entry it belongs to.
   `components.mjs` and `help` both import it -- it is where `themedCascade()` is,
   which is the one place every built-in's cascade comes from -- so putting the
   themes there taxes every unbundled app for themes most of them never name. On
-  their own subpath they cost nothing unless imported: `themes.mjs` is **4,119
+  their own subpath they cost nothing unless imported: `theme/presets.mjs` is **4,119
   bytes** of string constants and **imports nothing at all**, so an app that names
   one drags in no module behind it. The figure here used to read 1.26 kB, which was
   four themes with a base half each and went stale when the second palette and
@@ -241,7 +241,7 @@ the entry it belongs to.
   verified by bundling a fixture and grepping the chunks for a marker unique to
   each -- re-measured when the fifth theme landed: a one-import entry comes out at
   **938 bytes** with four of the five markers absent, against 4,023 bytes of CSS in
-  the module. So `sigil/themes/violet` would buy nothing a named export does not --
+  the module. So `sigil/theme/presets/violet` would buy nothing a named export does not --
   which is worth knowing, because a subpath per theme is the obvious shape to
   reach for.
 
@@ -251,6 +251,18 @@ the entry it belongs to.
   Caught by measuring, not by reading. An app offering a `--theme` option writes its
   own map of the themes it chose to offer, which is the honest version anyway, since
   which themes an app offers is the app's decision.
+
+  **The subpath is `./theme/presets`, and `./themes` is gone with no alias left at it
+  (SIG-1226).** `./theme` beside `./themes` was two names for one idea that differed by
+  a letter, and `presets` says what the second holds: values to hand to `./theme`'s
+  `themedCascade({ theme })`. It is the one subpath with a slash that is not a
+  directory of its own -- `dist/theme.mjs` and `dist/theme/presets.mjs` sit side by
+  side -- and the source is still `src/theme/themes.ts`, which only the build entry
+  names. An alias at `./themes` was refused because it would be the second spelling
+  of a name the freeze exists to make single, and the repository was the only
+  importer. `should live at ./theme/presets and nowhere else` in
+  `test/one-home.test.ts` holds it, and `test/themes.test.ts` keeps its name, being
+  about the module.
 
 - **A shipped theme names palette indices because there is no hex value that is
   safe on an unknown background.** The tension is arithmetic rather than
