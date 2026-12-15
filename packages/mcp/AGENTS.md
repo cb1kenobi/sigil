@@ -114,9 +114,10 @@ full.
   allowed it is accepted as one. `main({ input })` and `parse({ input })` put each
   value on its destination, judged by `checkValue()`, `choices` and the required
   checks like a typed value. The test that proves it calls `echo` with `-5`.
-- **The command's return value is read off an `afterRun` hook** wrapped around
-  the app's own, because `main()` answers with the parse state for a command that
-  returned nothing. A value is sent over IPC as JSON, so a `Map` arrives as `{}`;
+- **The command's return value is the `value` of what `main()` resolves with.** It
+  was read off an `afterRun` hook wrapped around the app's own, because `main()`
+  answered with the parse state for a command that returned nothing; since SIG-1227
+  it resolves with a `RunResult` and the hook is gone. A value is sent over IPC as JSON, so a `Map` arrives as `{}`;
   a value IPC cannot carry at all is reported as a failure rather than a call that
   never ends.
 - **A tool name is the path joined with `_`, and a collision is refused.**

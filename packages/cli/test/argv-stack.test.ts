@@ -65,17 +65,18 @@ const { parentPort, workerData } = require('node:worker_threads');
   }
   let parsed;
   try {
+    const go = async (opts) => (await main(opts)).value;
     const run = ({ _, argv }) => ({ extra: _.length, files: argv.files?.length, last: _[_.length - 1] });
     if (workerData.path === 'variadic') {
-      parsed = await main({ argv: values, schema: { args: ['<files...>'], run }, settings: { errorHandler: false } });
+      parsed = await go({ argv: values, schema: { args: ['<files...>'], run }, settings: { errorHandler: false } });
     } else if (workerData.path === 'terminator') {
-      parsed = await main({
+      parsed = await go({
         argv: ['--', ...values],
         schema: { run },
         settings: { allowExtraArguments: true, errorHandler: false },
       });
     } else {
-      parsed = await main({
+      parsed = await go({
         argv: ['-' + 'v'.repeat(workerData.count), 'pos'],
         schema: { args: ['[p]'], options: { '-v': { type: 'count' } }, run: ({ argv }) => argv },
         settings: { errorHandler: false },

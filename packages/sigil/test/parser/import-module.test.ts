@@ -139,7 +139,7 @@ describe('importModule', () => {
     });
 
     expect(ran.code, ran.err).toBe(0);
-    expect(ran.result).toBe('importer');
+    expect(ran.result).toEqual({ ok: true, value: 'importer' });
     // asked again when argv matched it, which a module cache answers with one
     // evaluation -- node's, or vitest's
     expect(new Set(seen)).toEqual(new Set([pathToFileURL(entry).href]));
@@ -181,7 +181,10 @@ describe('importModule', () => {
       main({ argv: ['ops'], importModule: slow('b'), schema }),
     ]);
 
-    expect([a, b]).toEqual(['a', 'b']);
+    expect([a, b]).toEqual([
+      { ok: true, value: 'a' },
+      { ok: true, value: 'b' },
+    ]);
     expect(answered.sort()).toEqual(['a', 'b']);
   });
 
