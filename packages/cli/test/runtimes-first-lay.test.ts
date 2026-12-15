@@ -1,6 +1,5 @@
-import { tgz } from '../../sigil/test/tar.ts';
+import { LINUX as TARGET, VERSION, nodeOrigin, runtimeName } from './runtimes-fixture.js';
 import { tempDir } from './temp.js';
-import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -21,9 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const box = tempDir('sigil-first-lay-');
 
-const VERSION = '9.9.9';
-const TARGET = { arch: 'x64', platform: 'linux' } as const;
-const EXE = process.platform === 'win32' ? 'node.exe' : 'node';
+const EXE = runtimeName('node');
 const RECORD = 'sigil-verified.json';
 
 /** What runs when something is renamed to `to`, so a test can act at that moment. */
@@ -52,31 +49,11 @@ const { resolve } = await import('../src/build/runtimes.ts');
 /** The entry for `VERSION`, which is what a removal takes. */
 const entry = (): string => join(box, 'cache', 'sigil/runtimes', 'node', VERSION);
 
-/** Serves a real Node archive for `VERSION`. */
-function origin(): void {
-  const bytes = tgz([{ data: 'REAL', path: `./node-v9.9.9-x/bin/${EXE}` }]);
-  const digest = createHash('sha256').update(bytes).digest('hex');
-
-  const names = ['darwin', 'linux', 'win'].flatMap((os) =>
-    ['x64', 'arm64'].flatMap((arch) =>
-      ['tar.gz', 'zip'].map((ext) => `node-v${VERSION}-${os}-${arch}.${ext}`)
-    )
-  );
-
-  vi.stubGlobal('fetch', (url: string) =>
-    Promise.resolve(
-      url.endsWith('/SHASUMS256.txt')
-        ? new Response(`${names.map((name) => `${digest}  ${name}`).join('\n')}\n`)
-        : new Response(new Uint8Array(bytes))
-    )
-  );
-}
-
 describe('an entry removed before the first record is moved in (SIG-1159)', () => {
   beforeEach(() => {
     rmSync(join(box, 'cache'), { force: true, recursive: true });
     seam.renaming = undefined;
-    origin();
+    nodeOrigin();
   });
 
   afterEach(() => {

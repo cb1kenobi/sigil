@@ -1,8 +1,21 @@
 import { writeExecutable } from '../../sigil/test/executable.ts';
-import { tgz } from '../../sigil/test/tar.ts';
+import {
+  LINUX as TARGET,
+  VERSION,
+  afterRead,
+  archive,
+  failing,
+  hookedRead,
+  hostFile,
+  land,
+  origin,
+  runtimeName as NAME,
+  sha256,
+  sha512,
+  shasums,
+} from './runtimes-fixture.js';
 import { tempDir } from './temp.js';
 import { CLIError } from '@ttylabs/sigil/error-handler';
-import { createHash } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
@@ -24,7 +37,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  * and again every time it is used from the cache (SIG-411).
  *
  * No network: `fetch` is stubbed with what each origin would answer, and the
- * archives are real `tar` archives built here, so a download that passes goes
+ * archives are real `tar` archives from `runtimes-fixture.ts`, so a download that passes goes
  * through the real extraction. `cache()` is mocked for the reason
  * `runtimes-cache.test.ts` records -- `XDG_CACHE_HOME` is ignored on macOS --
  * and the file is its own because `vi.mock` is module-wide.
@@ -48,12 +61,6 @@ const waited: number[] = [];
 let beforeRename: ((to: string) => void) | undefined;
 
 /**
- * Runs after every `readFileSync` has read its file and before it returns, which is where a build
- * that is hashing an executable has read the bytes it will judge and not yet answered (SIG-1148).
- */
-let afterRead: ((path: string) => void) | undefined;
-
-/**
  * Whether a removal of this path fails, as Windows' `EBUSY` does for a directory a scanner holds
  * (SIG-1125). Nothing else makes `rmSync` fail the same way on every platform.
  */
@@ -67,13 +74,7 @@ vi.mock('node:fs', async (original) => {
 
   return {
     ...actual,
-    readFileSync: (...args: Parameters<typeof actual.readFileSync>) => {
-      const read = (actual.readFileSync as (...every: unknown[]) => unknown)(...args);
-
-      afterRead?.(String(args[0]));
-
-      return read;
-    },
+    readFileSync: (...args: Parameters<typeof actual.readFileSync>) => hookedRead(actual, args),
     renameSync: (from: string, to: string) => {
       renames.push({
         record: actual.existsSync(join(dirname(String(to)), 'sigil-verified.json')),
@@ -107,86 +108,7 @@ vi.mock('@ttylabs/sigil/paths', async (importOriginal) => ({
 
 const { bunTargetRuntime, fetchNote, resolve } = await import('../src/build/runtimes.ts');
 
-const VERSION = '9.9.9';
-const TARGET = { arch: 'x64', platform: 'linux' } as const;
-const EXE = process.platform === 'win32' ? 'exe' : '';
-const NAME = (runtime: string): string => (EXE ? `${runtime}.${EXE}` : runtime);
-
 type Runtime = 'bun' | 'node';
-
-/**
- * A real `.tar.gz` holding one executable where the runtime's archive puts it.
- *
- * Built in this process (SIG-1083): it used to spawn `tar -czf` over a directory
- * it had written, which was one of the three spawns the first test made when it
- * ran past vitest's timeout on Windows (SIG-1069), and one for every archive a test after it made.
- * What the code under test spawns is still the real `tar`, over these bytes. A
- * tar name is spelled with `/` whatever the platform, so these are not file
- * system paths.
- */
-function archive(runtime: Runtime, content: string, extra: string[] = []): Buffer {
-  const inside = runtime === 'node' ? 'node-v9.9.9-x/bin' : 'package/bin';
-
-  return tgz([
-    { data: content, path: `./${inside}/${NAME(runtime)}` },
-    ...extra.map((name, at) => ({ data: `EXTRA-${at}`, path: `./extra-${at}/${NAME(name)}` })),
-  ]);
-}
-
-const sha256 = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex');
-const sha512 = (bytes: Buffer): string => createHash('sha512').update(bytes).digest('base64');
-
-/** Every file name Node could publish this version's archive under, with one digest. */
-function shasums(digest: string, version = VERSION): string {
-  const names = ['darwin', 'linux', 'win'].flatMap((os) =>
-    ['x64', 'arm64'].flatMap((arch) =>
-      ['tar.gz', 'zip'].map((ext) => `node-v${version}-${os}-${arch}.${ext}`)
-    )
-  );
-
-  return `${names.map((name) => `${digest}  ${name}`).join('\n')}\n`;
-}
-
-/** The name Node publishes this host's archive under, as `downloadUrl()` spells it. */
-function hostFile(): string {
-  const os =
-    process.platform === 'win32' ? 'win' : process.platform === 'darwin' ? 'darwin' : 'linux';
-  const arch = process.arch === 'x64' ? 'x64' : 'arm64';
-
-  return `node-v${VERSION}-${os}-${arch}.${process.platform === 'win32' ? 'zip' : 'tar.gz'}`;
-}
-
-interface Origin {
-  /** What the archive URL serves. */
-  readonly bytes: Buffer;
-  /** What the digest document says; `undefined` serves a document with none. */
-  readonly digest?: string | undefined;
-  /** Replaces the whole Node digest document. */
-  readonly sums?: string;
-}
-
-/** Stubs `fetch` as an origin and records every request. */
-function origin(served: Origin) {
-  const calls: { init: RequestInit | undefined; url: string }[] = [];
-
-  vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
-    calls.push({ init, url });
-
-    if (url.endsWith('/SHASUMS256.txt')) {
-      return Promise.resolve(new Response(served.sums ?? shasums(served.digest ?? '')));
-    }
-
-    if (url.startsWith('https://registry.npmjs.org/@oven%2f')) {
-      const integrity = served.digest === undefined ? {} : { integrity: `sha512-${served.digest}` };
-
-      return Promise.resolve(Response.json({ dist: integrity }));
-    }
-
-    return Promise.resolve(new Response(new Uint8Array(served.bytes)));
-  });
-
-  return calls;
-}
 
 /** Where a cached runtime of this version is. */
 const cached = (runtime: Runtime): string => join(box, 'cache', 'sigil/runtimes', runtime, VERSION);
@@ -196,7 +118,7 @@ describe('verifying a runtime against its own origin', () => {
     rmSync(join(box, 'cache'), { force: true, recursive: true });
     renames.length = 0;
     beforeRename = undefined;
-    afterRead = undefined;
+    afterRead.current = undefined;
     waited.length = 0;
 
     // nothing in this file may sleep: on Windows the `refuse()` cases below are
@@ -806,23 +728,22 @@ describe('verifying a runtime against its own origin', () => {
       it.skipIf(process.platform === 'win32')(
         'should be fetched again over, and never used, for a Bun cross target (SIG-1129)',
         async () => {
-          const target = { arch: 'x64', platform: 'linux' } as const;
           const bytes = archive('bun', 'REAL');
           origin({ bytes, digest: sha512(bytes) });
-          const first = await bunTargetRuntime(VERSION, target);
+          const first = await bunTargetRuntime(VERSION, TARGET);
 
           writeFileSync(first, 'TAMPERED');
           unremovable.removing = (path) => path === dirname(first);
           const said: [string | undefined, boolean | 'replaced' | undefined][] = [];
 
-          const used = await bunTargetRuntime(VERSION, target, (_, why, left) =>
+          const used = await bunTargetRuntime(VERSION, TARGET, (_, why, left) =>
             said.push([why, left])
           );
 
           expect(readFileSync(used, 'utf-8')).toBe('REAL');
           expect(said).toEqual([['no longer matches its verification record', true]]);
           // the note names the target, which the host-runtime cases do not (SIG-1195)
-          expect(fetchNote('bun', VERSION, said[0]?.[0], target, said[0]?.[1])).toBe(
+          expect(fetchNote('bun', VERSION, said[0]?.[0], TARGET, said[0]?.[1])).toBe(
             'The cached bun 9.9.9 runtime for bun-linux-x64 no longer matches its verification record and could not be removed, so it was not used. Fetching it again...'
           );
 
@@ -831,7 +752,7 @@ describe('verifying a runtime against its own origin', () => {
           origin({ bytes: Buffer.from('not an archive'), digest: sha512(Buffer.from('x')) });
 
           for (const attempt of [1, 2]) {
-            const refusal = await bunTargetRuntime(VERSION, target).catch((error: Error) => error);
+            const refusal = await bunTargetRuntime(VERSION, TARGET).catch((error: Error) => error);
 
             expect((refusal as Error).message, `attempt ${attempt}`).toMatch(
               /Refusing bun 9\.9\.9/
@@ -1020,21 +941,16 @@ describe('verifying a runtime against its own origin', () => {
       let landing = false;
 
       /**
-       * What another build's download does to the entry: a record and an executable each written
-       * beside it and renamed in. The record is the same text, as it is when two builds fetch one
-       * version, so only the file's own identity says it was replaced.
+       * What another build's download does to the entry, which is the fixture's `land()`: the
+       * record is the same text, as it is when two builds fetch one version, so only the file's
+       * own identity says it was replaced. `landing` is set for its renames, which are the other
+       * build's and are not refused.
        */
-      function land(binary: string, content: string): void {
-        const record = join(dirname(binary), 'sigil-verified.json');
-        const text = readFileSync(record, 'utf-8');
-
+      function landAsAnother(binary: string, content: string): void {
         landing = true;
 
         try {
-          writeFileSync(join(dirname(binary), 'record.other'), text);
-          renameSync(join(dirname(binary), 'record.other'), record);
-          writeFileSync(join(dirname(binary), 'exe.other'), content);
-          renameSync(join(dirname(binary), 'exe.other'), binary);
+          land(binary, content);
         } finally {
           landing = false;
         }
@@ -1062,7 +978,7 @@ describe('verifying a runtime against its own origin', () => {
         let hashed = 0;
 
         refuse(binary, 'STALE');
-        afterRead = (read) => {
+        afterRead.current = (read) => {
           if (read !== binary) {
             return;
           }
@@ -1072,7 +988,7 @@ describe('verifying a runtime against its own origin', () => {
           // once: the read that judges the stale executable. The look after `'replaced'` reads
           // what this lands, and a third read would be a loop
           if (hashed === 1) {
-            land(binary, 'REAL');
+            landAsAnother(binary, 'REAL');
           }
         };
 
@@ -1091,7 +1007,7 @@ describe('verifying a runtime against its own origin', () => {
         let hashed = 0;
 
         refuse(binary, 'STALE');
-        afterRead = (read) => {
+        afterRead.current = (read) => {
           if (read !== binary) {
             return;
           }
@@ -1099,7 +1015,7 @@ describe('verifying a runtime against its own origin', () => {
           hashed += 1;
 
           if (hashed === 1) {
-            land(binary, 'NOT-THE-VERIFIED-BYTES');
+            landAsAnother(binary, 'NOT-THE-VERIFIED-BYTES');
           }
         };
 
@@ -1119,7 +1035,7 @@ describe('verifying a runtime against its own origin', () => {
         let hashed = 0;
 
         refuse(binary, 'STALE');
-        afterRead = (read) => {
+        afterRead.current = (read) => {
           if (read !== binary) {
             return;
           }
@@ -1129,11 +1045,11 @@ describe('verifying a runtime against its own origin', () => {
           // both looks are replaced. A third read would judge the second landing and remove it;
           // a `'replaced'` removes nothing, so that landing is what stays
           if (hashed === 1) {
-            land(binary, 'NOT-THE-VERIFIED-BYTES');
+            landAsAnother(binary, 'NOT-THE-VERIFIED-BYTES');
           }
 
           if (hashed === 2) {
-            land(binary, 'REPLACED-AGAIN');
+            landAsAnother(binary, 'REPLACED-AGAIN');
           }
         };
 
@@ -1278,34 +1194,13 @@ describe('verifying a runtime against its own origin', () => {
   // other build's verified runtime. Both builds are in this process: a hook that runs after the
   // executable has been read is the moment the other one lands.
   describe('an entry another build replaced while it was being hashed (SIG-1148)', () => {
-    /** A cached runtime that fails its check: the executable is not what its record says. */
-    async function failing(): Promise<string> {
-      const bytes = archive('node', 'REAL');
-      origin({ bytes, digest: sha256(bytes) });
-      const path = await resolve('node', VERSION, TARGET);
-      writeFileSync(path, 'TAMPERED');
-
-      return path;
-    }
-
-    /**
-     * What another build's download does to the entry: a record and an executable each written
-     * beside it and renamed in. The record is the **same text** the entry holds, as it is when two
-     * builds fetch one version, so only the file's own identity says it was replaced.
-     */
-    function land(path: string): void {
-      const record = join(dirname(path), 'sigil-verified.json');
-      const text = readFileSync(record, 'utf-8');
-
-      writeFileSync(join(dirname(path), 'record.other'), text);
-      renameSync(join(dirname(path), 'record.other'), record);
-      writeFileSync(join(dirname(path), 'exe.other'), 'REAL');
-      renameSync(join(dirname(path), 'exe.other'), path);
-    }
+    /** A cached node that fails its check. `failing()` is the shared one; this is that call. */
+    const tampered = (): Promise<string> =>
+      failing('node', () => resolve('node', VERSION, TARGET)).then((held) => held.path);
 
     // what the entry is then asked, and what it costs, is `runtimes-reuse.test.ts` (SIG-1157)
     it('should leave an entry that was replaced during the hash, and use it when it is verified', async () => {
-      const path = await failing();
+      const path = await tampered();
       const bytes = archive('node', 'REAL');
       origin({ bytes, digest: sha256(bytes) });
 
@@ -1318,7 +1213,7 @@ describe('verifying a runtime against its own origin', () => {
 
       let landed = false;
 
-      afterRead = (read) => {
+      afterRead.current = (read) => {
         if (read === path && !landed) {
           landed = true;
           land(path);
@@ -1338,7 +1233,7 @@ describe('verifying a runtime against its own origin', () => {
     });
 
     it('should not remove an entry on the first judgment when its executable alone was replaced by one of the same size and time', async () => {
-      const path = await failing();
+      const path = await tampered();
       const bytes = archive('node', 'REAL');
       origin({ bytes, digest: sha256(bytes) });
 
@@ -1349,9 +1244,9 @@ describe('verifying a runtime against its own origin', () => {
         return false;
       };
 
-      afterRead = (read) => {
+      afterRead.current = (read) => {
         if (read === path) {
-          afterRead = undefined;
+          afterRead.current = undefined;
 
           // `tar` restores an executable's modification time and one archive has one size, so
           // two builds' executables differ in neither: what is left is the file's own identity
@@ -1376,13 +1271,13 @@ describe('verifying a runtime against its own origin', () => {
     });
 
     it('should leave an entry that was removed during the hash, and fetch it', async () => {
-      const path = await failing();
+      const path = await tampered();
       const bytes = archive('node', 'REAL');
       origin({ bytes, digest: sha256(bytes) });
 
-      afterRead = (read) => {
+      afterRead.current = (read) => {
         if (read === path) {
-          afterRead = undefined;
+          afterRead.current = undefined;
           rmSync(cached('node'), { force: true, recursive: true });
         }
       };
@@ -1397,13 +1292,13 @@ describe('verifying a runtime against its own origin', () => {
     });
 
     it('should still remove an entry nothing touched during the hash', async () => {
-      const path = await failing();
+      const path = await tampered();
       const bytes = archive('node', 'REAL');
       origin({ bytes, digest: sha256(bytes) });
 
       const said: [string | undefined, boolean | 'replaced' | undefined][] = [];
 
-      afterRead = (read) => {
+      afterRead.current = (read) => {
         if (read === path) {
           // the use marker is not another build's work on the record or the executable
           writeFileSync(join(cached('node'), '.sigil-used'), '');

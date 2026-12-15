@@ -1,7 +1,6 @@
-import { tgz } from '../../sigil/test/tar.ts';
+import { archive, hostFile, sha256 } from './runtimes-fixture.js';
 import { tempDir } from './temp.js';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -34,20 +33,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 const box = tempDir('sigil-two-process-');
 const child = join(dirname(fileURLToPath(import.meta.url)), 'runtimes-two-process-child.ts');
-const VERSION = '9.9.9';
-const EXE = process.platform === 'win32' ? 'node.exe' : 'node';
-
-/** The archive's name as the origin publishes it for this host, which is what a build asks for. */
-const hostFile = (): string => {
-  const os =
-    process.platform === 'win32' ? 'win' : process.platform === 'darwin' ? 'darwin' : 'linux';
-  const arch = process.arch === 'x64' ? 'x64' : 'arm64';
-
-  return `node-v${VERSION}-${os}-${arch}.${process.platform === 'win32' ? 'zip' : 'tar.gz'}`;
-};
-
-const archive = tgz([{ data: 'REAL', path: `./node-v${VERSION}-x/bin/${EXE}` }]);
-const digest = createHash('sha256').update(archive).digest('hex');
+const bytes = archive('node', 'REAL');
+const digest = sha256(bytes);
 
 /** A held response: the archive's request has arrived, and the answer waits for `release()`. */
 interface Hold {
@@ -75,7 +62,7 @@ beforeAll(async () => {
     const hold = held;
     held = undefined;
 
-    void (hold ? (hold.arrived(), hold.gate) : Promise.resolve()).then(() => response.end(archive));
+    void (hold ? (hold.arrived(), hold.gate) : Promise.resolve()).then(() => response.end(bytes));
   });
 
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));

@@ -1,8 +1,7 @@
 import { BASH_BOUND, BASH_TEST, bashError, spawnBashSync } from '../../sigil/test/bash.ts';
-import { tgz } from '../../sigil/test/tar.ts';
+import { LINUX as TARGET, VERSION, nodeOrigin, runtimeName } from './runtimes-fixture.js';
 import { tempDir } from './temp.js';
 import { CLIError } from '@ttylabs/sigil/error-handler';
-import { createHash } from 'node:crypto';
 import {
   existsSync,
   lstatSync,
@@ -30,9 +29,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const box = tempDir('sigil-broken-link-');
 
-const VERSION = '9.9.9';
-const TARGET = { arch: 'x64', platform: 'linux' } as const;
-const EXE = process.platform === 'win32' ? 'node.exe' : 'node';
+const EXE = runtimeName('node');
 const RECORD = 'sigil-verified.json';
 
 const seam = vi.hoisted(() => ({
@@ -69,31 +66,12 @@ function dangle(at: string, target: string): void {
   symlinkSync(target, at, 'junction');
 }
 
-function origin(): void {
-  const bytes = tgz([{ data: 'REAL', path: `./node-v9.9.9-x/bin/${EXE}` }]);
-  const digest = createHash('sha256').update(bytes).digest('hex');
-
-  const names = ['darwin', 'linux', 'win'].flatMap((os) =>
-    ['x64', 'arm64'].flatMap((arch) =>
-      ['tar.gz', 'zip'].map((ext) => `node-v${VERSION}-${os}-${arch}.${ext}`)
-    )
-  );
-
-  vi.stubGlobal('fetch', (url: string) =>
-    Promise.resolve(
-      url.endsWith('/SHASUMS256.txt')
-        ? new Response(`${names.map((name) => `${digest}  ${name}`).join('\n')}\n`)
-        : new Response(new Uint8Array(bytes))
-    )
-  );
-}
-
 describe('a broken link at the cache entry path (SIG-1184)', () => {
   beforeEach(() => {
     seam.root = undefined;
     rmSync(join(box, 'cache'), { force: true, recursive: true });
     seam.renaming = undefined;
-    origin();
+    nodeOrigin();
   });
 
   afterEach(() => {
@@ -156,7 +134,7 @@ describe('a file or a link mkdir refuses at the cache entry path (SIG-1191)', ()
     seam.root = undefined;
     rmSync(join(box, 'cache'), { force: true, recursive: true });
     seam.renaming = undefined;
-    origin();
+    nodeOrigin();
   });
 
   afterEach(() => {
@@ -262,7 +240,7 @@ describe('a cache path the removal command has to quote (SIG-1192)', { timeout: 
     seam.root = undefined;
     rmSync(join(box, 'cache'), { force: true, recursive: true });
     seam.renaming = undefined;
-    origin();
+    nodeOrigin();
   });
 
   afterEach(() => {

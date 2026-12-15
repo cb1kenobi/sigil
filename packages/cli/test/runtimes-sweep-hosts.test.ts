@@ -1,7 +1,6 @@
 import { writeExecutable } from '../../sigil/test/executable.ts';
-import { tgz } from '../../sigil/test/tar.ts';
+import { LINUX as TARGET, VERSION, hostsOrigin, runtimeName, sha256 } from './runtimes-fixture.js';
 import { tempDir } from './temp.js';
-import { createHash } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
@@ -26,10 +25,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const box = tempDir('sigil-sweep-hosts-');
 
 const DAY = 24 * 60 * 60 * 1000;
-const VERSION = '9.9.9';
-const EXE = process.platform === 'win32' ? 'node.exe' : 'node';
-const TARGET = { arch: 'x64', platform: 'linux' } as const;
-const BUN = process.platform === 'win32' ? 'bun.exe' : 'bun';
+const BUN = runtimeName('bun');
 const MARKER = '.sigil-used';
 
 vi.mock('@ttylabs/sigil/paths', async (importOriginal) => ({
@@ -55,34 +51,6 @@ function entry(under: string, version: string, used: number): string {
   return at;
 }
 
-/** Serves a Node archive for `VERSION`, and Bun's npm document and package, for any download. */
-function origin(bunName = BUN): void {
-  const node = tgz([{ data: 'REAL', path: `./node-v9.9.9-x/bin/${EXE}` }]);
-  const bun = tgz([{ data: 'REAL', path: `./package/bin/${bunName}` }]);
-  const nodeDigest = createHash('sha256').update(node).digest('hex');
-  const integrity = createHash('sha512').update(bun).digest('base64');
-
-  const names = ['darwin', 'linux', 'win'].flatMap((os) =>
-    ['x64', 'arm64'].flatMap((arch) =>
-      ['tar.gz', 'zip'].map((ext) => `node-v${VERSION}-${os}-${arch}.${ext}`)
-    )
-  );
-
-  vi.stubGlobal('fetch', (url: string) => {
-    if (url.endsWith('/SHASUMS256.txt')) {
-      return Promise.resolve(
-        new Response(`${names.map((name) => `${nodeDigest}  ${name}`).join('\n')}\n`)
-      );
-    }
-
-    if (url.startsWith('https://registry.npmjs.org/@oven%2f')) {
-      return Promise.resolve(Response.json({ dist: { integrity: `sha512-${integrity}` } }));
-    }
-
-    return Promise.resolve(new Response(new Uint8Array(url.includes('nodejs.org') ? node : bun)));
-  });
-}
-
 describe('a download sweeps the other host runtime too (SIG-1181)', () => {
   const COLD = { timeout: 30_000 };
 
@@ -97,7 +65,7 @@ describe('a download sweeps the other host runtime too (SIG-1181)', () => {
   it('should remove an unused node entry when a bun runtime is downloaded', COLD, async () => {
     const old = entry(runtimes('node'), '9.9.1', 90);
     const recent = entry(runtimes('node'), '9.9.2', 5);
-    origin();
+    hostsOrigin(BUN);
 
     const path = await resolve('bun', VERSION, TARGET);
 
@@ -110,7 +78,7 @@ describe('a download sweeps the other host runtime too (SIG-1181)', () => {
     const node = entry(runtimes('node'), '9.9.1', 90);
     const bun = entry(runtimes('bun'), '9.9.1', 90);
     const recent = entry(runtimes('bun'), '9.9.2', 5);
-    origin('bun');
+    hostsOrigin('bun');
 
     const path = await bunTargetRuntime(VERSION, TARGET);
 
@@ -123,7 +91,7 @@ describe('a download sweeps the other host runtime too (SIG-1181)', () => {
   it('should remove an unused bun entry when a node runtime is downloaded', COLD, async () => {
     const old = entry(runtimes('bun'), '9.9.1', 90);
     const recent = entry(runtimes('bun'), '9.9.2', 5);
-    origin();
+    hostsOrigin(BUN);
 
     const path = await resolve('node', VERSION, TARGET);
 
@@ -138,7 +106,7 @@ describe('a download sweeps the other host runtime too (SIG-1181)', () => {
     async () => {
       const unmarked = join(runtimes('bun'), '9.9.1');
       mkdirSync(unmarked, { recursive: true });
-      origin();
+      hostsOrigin(BUN);
 
       await resolve('node', VERSION, TARGET);
 
@@ -152,7 +120,7 @@ describe('a download sweeps the other host runtime too (SIG-1181)', () => {
     const kept = entry(outside, '9.9.1', 90);
     mkdirSync(runtimes(), { recursive: true });
     symlinkSync(outside, runtimes('bun'), 'junction');
-    origin();
+    hostsOrigin(BUN);
 
     await resolve('node', VERSION, TARGET);
 
@@ -167,7 +135,7 @@ describe('a download sweeps the other host runtime too (SIG-1181)', () => {
     writeFileSync(
       join(at, 'sigil-verified.json'),
       JSON.stringify({
-        binary: `sha256:${createHash('sha256').update('REAL').digest('hex')}`,
+        binary: `sha256:${sha256(Buffer.from('REAL'))}`,
         runtime: 'bun',
         version: '9.9.2',
       })

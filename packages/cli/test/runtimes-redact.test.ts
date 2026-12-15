@@ -1,3 +1,4 @@
+import { LINUX as TARGET, VERSION, hostFile } from './runtimes-fixture.js';
 import { tempDir } from './temp.js';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -30,12 +31,10 @@ vi.mock('@ttylabs/sigil/extensions/install', async (importOriginal) => ({
 
 const { bunTriple, resolve } = await import('../src/build/runtimes.ts');
 
-const VERSION = '9.9.9';
-const TARGET = { arch: 'x64', platform: 'linux' } as const;
 const NODE = `https://nodejs.org/dist/v${VERSION}`;
 const SUMS = `${NODE}/SHASUMS256.txt`;
 /** The name Node publishes this host's archive under, as `downloadUrl()` spells it. */
-const FILE = `node-v${VERSION}-${process.platform === 'win32' ? 'win' : process.platform === 'darwin' ? 'darwin' : 'linux'}-${process.arch === 'x64' ? 'x64' : 'arm64'}.${process.platform === 'win32' ? 'zip' : 'tar.gz'}`;
+const FILE = hostFile();
 const ARCHIVE = `${NODE}/${FILE}`;
 /** Bun's version document for this host, which is the one `resolve()` asks for with no target. */
 const DOC = `https://registry.npmjs.org/@oven%2f${bunTriple({
