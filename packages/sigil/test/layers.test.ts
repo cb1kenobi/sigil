@@ -63,8 +63,10 @@ function specifiersOf(file: string): Specifier[] {
   const code = readFileSync(file, 'utf-8')
     .replace(/\/\*[\s\S]*?\*\//g, '')
     .replace(/(^|[^:'"])\/\/.*$/gm, '$1');
+  // a type-only clause stops at a `;` or an `=`: `export type Size = { ... }` is an alias, and
+  // reading on from it to the next `from` would make a value import after it look like a type
   const pattern =
-    /\b(import\s+type\b[^'"]*?\bfrom|export\s+type\b[^'"]*?\bfrom|from|import\s*\(?)\s*['"](\.{1,2}\/[^'"]+)['"]/g;
+    /\b(import\s+type\b[^'";=]*?\bfrom|export\s+type\b[^'";=]*?\bfrom|from|import\s*\(?)\s*['"](\.{1,2}\/[^'"]+)['"]/g;
   return [...code.matchAll(pattern)].map((match) => ({
     specifier: match[2]!,
     typeOnly: /^(?:import|export)\s+type\b/.test(match[1]!),
@@ -225,6 +227,29 @@ describe('the layers', () => {
       "import type { K } from '../input/index.js';\nimport { focus } from '../input/focus.js';\n"
     );
     expect(reachesUp(root, 'element')).toEqual([`element${sep}a.ts imports input`]);
+  });
+
+  it('should read a value import after a type alias as a value import', () => {
+    // a type-only clause that read on past an alias to the next `from` hid both of these
+    const root = tempDir('sigil-layers-');
+    for (const dir of ['element', 'canvas', 'util', 'renderer', 'input']) {
+      mkdirSync(join(root, dir), { recursive: true });
+    }
+    writeFileSync(
+      join(root, 'element', 'x.ts'),
+      "export type Size = { width: number };\nexport { focus } from '../input/focus.js';\n"
+    );
+    expect(reachesUp(root, 'element')).toEqual([`element${sep}x.ts imports input`]);
+
+    writeFileSync(join(root, 'canvas', 'a.ts'), "import { h } from '../util/h.js';\n");
+    writeFileSync(
+      join(root, 'util', 'h.ts'),
+      "export type A = { a: number }\nimport { r } from '../renderer/index.js';\n"
+    );
+    writeFileSync(join(root, 'renderer', 'index.ts'), 'export const r = 1;\n');
+    expect(loadsUp(root, 'canvas')).toEqual([
+      [`canvas${sep}a.ts`, `util${sep}h.ts`, `renderer${sep}index.ts`].join(' -> '),
+    ]);
   });
 
   it('should follow a layer through the foundation, and not through a type', () => {

@@ -2883,7 +2883,7 @@ layers" says what each layer is and how they stack; this is how a name was sorte
   not followed, since it loads nothing. The second review found the first version of this
   check, which only asked a foundation module not to import a layer directly, so
   `canvas -> signals -> renderer` passed. `output` joined `FOUNDATION`, measured: `terminal`
-  loads it. Comments are taken out before imports are read, so a docblock example is not one. The one exception is `TYPE_ONLY`: `element/index.ts` imports the
+  loads it. Comments are taken out before imports are read, so a docblock example is not one. A type-only clause ends at a `;` or an `=`, so `export type Size = { ... }` is an alias and the value import after it is still read as one; the third review found it reading on to the next `from`. The one exception is `TYPE_ONLY`: `element/index.ts` imports the
   handler _types_ from `input`, which builds on element, so the edge is tolerated as `import
   type` and a value import there fails. The reader is tested on a fixture tree, and sabotaged
   on the real one with a `style/zz/x.ts` importing `../../form`, and with `width/index.ts`
