@@ -1,4 +1,4 @@
-import { growthOf, growthOfAsync, now, SPAN } from './growth.js';
+import { growthOf, growthOfAsync, MOST_READS, now, SPAN, TICKED_SPAN } from './growth.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -273,13 +273,12 @@ describe('growthOf()', () => {
       'should still say the clock read nothing when it never moves',
       async () => {
         const clock = await fakeClock(() => 0);
-        expect(() => clock.growthOf(clock.read, 'a', 'a'.repeat(8), 8, 'stuck')).toThrow(
-          /stuck: the clock read nothing over 4096 reads/
-        );
-        expect(clock.reads()).toBeGreaterThan(4096);
+        const nothing = new RegExp(`stuck: the clock read nothing over ${MOST_READS} reads`);
+        expect(() => clock.growthOf(clock.read, 'a', 'a'.repeat(8), 8, 'stuck')).toThrow(nothing);
+        expect(clock.reads()).toBeGreaterThan(MOST_READS);
         await expect(
           clock.growthOfAsync(async (input) => clock.read(input), 'a', 'a'.repeat(8), 8, 'stuck')
-        ).rejects.toThrow(/stuck: the clock read nothing over 4096 reads/);
+        ).rejects.toThrow(nothing);
       }
     );
   });
@@ -487,9 +486,11 @@ describe('growthOf()', () => {
     it.skipIf(typeof process.threadCpuUsage !== 'function')(
       "should keep the wall clock's ratio for a read too fast for the CPU clock to tell from none",
       async () => {
-        // a quadratic walk of a tenth of a microsecond: 4096 of the small side are
-        // under a step of the CPU clock, so the second look reads nothing
-        const clock = await kernel((input) => ({ cpu: squared(input) / 100, wait: 0 }));
+        // a quadratic so short that the capped batch stays under one step of the
+        // CPU clock, so the second look reads nothing and the wall clock's ratio
+        // stands. A tenth of a microsecond used to be short enough; the cap now
+        // fills ten milliseconds with that, so this walk is a hundred times shorter
+        const clock = await kernel((input) => ({ cpu: squared(input) / 10_000, wait: 0 }));
         expect(clock.growthOf(clock.read, small, large, 8, 'fast', SPAN, 24)).toBeGreaterThan(24);
       }
     );
@@ -505,6 +506,53 @@ describe('growthOf()', () => {
         expect(
           await clock.growthOfAsync(awaited, small, large, 8, 'quadratic', SPAN, 24)
         ).toBeGreaterThan(48);
+      }
+    );
+
+    // 0.12 µs is what comparing two template-hole stacks costs, and 4096 of them
+    // are half a millisecond: under one tick, so the capped batch read 0 for a
+    // linear walk and 250064 for a quadratic one. The large side waits on every
+    // read, which puts the wall clock over the limit and makes the second look
+    // the answer (SIG-1175)
+    const fraction = (input: string): Cost => ({
+      cpu: input === small ? 0.12 : 0.12 * 64,
+      wait: input === large ? WAIT : 0,
+    });
+
+    it.skipIf(typeof process.threadCpuUsage !== 'function')(
+      'should read a fraction of a microsecond as its growth and not as the cap',
+      async () => {
+        const clock = await kernel(fraction);
+        const ratio = clock.growthOf(clock.read, small, large, 8, 'fraction', SPAN, 24);
+        expect(ratio).toBeGreaterThan(48);
+        expect(ratio).toBeLessThan(96);
+        const awaited = async (input: string): Promise<number> => clock.read(input);
+        const again = await clock.growthOfAsync(awaited, small, large, 8, 'fraction', SPAN, 24);
+        expect(again).toBeGreaterThan(48);
+        expect(again).toBeLessThan(96);
+      }
+    );
+
+    it.skipIf(typeof process.threadCpuUsage !== 'function')(
+      'should refuse a read too fast to fill the span before the cap',
+      async () => {
+        // 0.02 µs: the capped batch is a few milliseconds, so the tick clock does
+        // move and the span still does not fill. Returning that ratio is how the
+        // cap used to answer
+        const clock = await kernel((input) => ({
+          cpu: input === small ? 0.02 : 0.02 * 64,
+          wait: 0,
+        }));
+        const message = new RegExp(
+          `tiny: a small read is too fast to fill ${TICKED_SPAN} ms in ${MOST_READS} reads`
+        );
+        expect(() => clock.growthOf(clock.read, small, large, 8, 'tiny', SPAN, 24)).toThrow(
+          message
+        );
+        const awaited = async (input: string): Promise<number> => clock.read(input);
+        await expect(
+          clock.growthOfAsync(awaited, small, large, 8, 'tiny', SPAN, 24)
+        ).rejects.toThrow(message);
       }
     );
   });

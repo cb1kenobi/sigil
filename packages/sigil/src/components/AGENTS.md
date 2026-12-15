@@ -14357,6 +14357,35 @@ there is the bars, which are drawn on every line.
   `growth.ts` as it was on `main` 10 of the 25 tests in the file fail, with the CI
   message, and with the regrow reduced to a zero check 4 do.
 
+- **A small read under about a microsecond used to be measured as the cap
+  (SIG-1175).** `growthOf()` repeats the small side until the batch fills the span,
+  and stops at `MOST_READS`. At 4096, a read under about 2.4 µs can never fill the
+  10 ms second look, and the ratio is then how that cap and one tick of the CPU
+  clock divide: a linear walk of 0.12 µs read 0 and a quadratic one read 250064,
+  where the two are 8 and 64. SIG-1145 saw it in a diagnostic loop of a hundred
+  iterations, not in a check. Measured here, three real callers are on the same
+  side of it. Comparing two template-hole stacks (`equal()` in
+  `highlight.test.ts`) is 0.12 µs, because the stacks are told apart by their hash
+  before any walk. The 256-character walk in `growth.test.ts` is 0.64 µs. An
+  unclosed block comment of 32 KB is 1.4 µs, and 4096 of those are about 6 ms, so
+  the second look stopped on the cap: on the hosted runners that shape read
+  anywhere from 0 to 63 against a limit of 24. The other callers are not. The
+  shell and markdown highlighters, the malformed-markdown parses, the paste, the
+  re-match and the redaction are tens of microseconds to milliseconds; the heading
+  with a line separator is 5.3 µs at the 512 characters it is held to, and 4096 of
+  those are 22 ms, so the span fills and the size stays, because a larger one
+  makes the cubic regression hang. `groupMultiselect()` opening a list carries a
+  screen and two ticks, which is not this. The cap is 262144, the count at which a
+  read of 0.05 µs, about half the stack comparison, still fills 10 ms. A tick-clock
+  look that reaches it without filling the span is refused. A fine clock is not:
+  the wall clock resolved the same short batch, which is why a read too fast for
+  the tick clock to move still keeps the wall ratio. A clean four-millisecond
+  clock stays on the wall clock, as SIG-1145 recorded; scaling its span is still
+  the thing to do when one turns up, and a read this cap cannot fill would then
+  say so rather than pass. Pinned by `should read a fraction of a microsecond as
+  its growth and not as the cap` and `should refuse a read too fast to fill the
+  span before the cap`, on the fake tick clock the rest of that file uses.
+
 - **The ticket's other lazy figure, 0.54 s for 128 KB, was the parser, and is
   left.** `parseMarkdown()` of 64,000 lazy lines took 8 ms unquoted and 493 ms
   under 99 quotes, on both builds. Every level of quote asks `interrupts()` of
