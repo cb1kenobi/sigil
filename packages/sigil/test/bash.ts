@@ -30,29 +30,31 @@ import { spawnSync, type SpawnSyncOptions, type SpawnSyncReturns } from 'node:ch
  * that bound is still inside it. A crashed attempt is itself about 15 s long, so there is no wait
  * of its own between two attempts.
  *
- * Five starts, not three (SIG-1234). Run 49436891170 (PR #1134, node 26) had bash down for 61 s:
- * four starts died, 15.1 s to 15.3 s each, and the fifth ran. Three returns at about 45 s, while
- * bash is still down, which is the failure that job recorded in `completion-live.test.ts` and
- * `command-surface.test.ts`. The bound is 90 s so those four crashes and the slowest stalled
- * answer on record (23.2 s) still fit.
+ * Nine starts, not three (SIG-1234). Run 49436891170 (PR #1134, node 26) logged three crashes in
+ * each failed case, 15.1 s to 15.3 s, and the next completion-live case took 15,981 ms, which is
+ * one crash and an answer. Five starts cover that window only when the fifth begins as the fourth
+ * crash ends, which is no margin. The three jobs SIG-1212 recorded made a file 75 s to 107 s
+ * longer than its median, and a call needs `ceil(L / 15.1) + 1` starts to ride out L seconds.
+ * 107 s is 9. The bound is 152 s so eight crashes at 16 s and the slowest stalled answer on
+ * record (23.2 s) still fit.
  */
 
 /** The line a Git Bash that did not start writes to stderr. */
 export const ADD_ITEM: RegExp = /fatal error - add_item \(/u;
 
 /**
- * How many times a bash is started for one call: the first, and four more. Four of them dying is
- * the outage SIG-1234 measured; the fifth is the one that ran.
+ * How many times a bash is started for one call: the first, and eight more. Eight of them dying is
+ * the longest outage on record (107 s, SIG-1212); the ninth is the one that can run after it.
  */
-export const BASH_ATTEMPTS = 5;
+export const BASH_ATTEMPTS = 9;
 
 /**
  * The `timeout` for a call, retries included, where the test has no figure of its own: what
- * `completion-live.test.ts` gives its `tab()` (SIG-1208, widened by SIG-1234). Four crashed
- * starts are about 64 s of it, and the slowest stalled answer on record is 23.2 s, so 60 s ends
- * inside the outage.
+ * `completion-live.test.ts` gives its `tab()` (SIG-1208, widened by SIG-1234). Eight crashed
+ * starts at 16 s are 128 s, and the slowest stalled answer on record is 23.2 s, so 90 s ends
+ * inside the longest outage.
  */
-export const BASH_BOUND = 90_000;
+export const BASH_BOUND = 152_000;
 
 /**
  * The limit of a test case that makes one call under `BASH_BOUND` and some spawns of node besides.
@@ -62,7 +64,7 @@ export const BASH_BOUND = 90_000;
  * past `BASH_BOUND` is that other work: a `sigil reference` is a second or two, and a stalled
  * Windows spawn of node is 10 s to 23 s.
  */
-export const BASH_TEST = 120_000;
+export const BASH_TEST = 182_000;
 
 /** One start of the program. */
 export interface BashAttempt {

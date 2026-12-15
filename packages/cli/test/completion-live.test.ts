@@ -314,37 +314,38 @@ afterEach(() => {
  * The slowest case of the first kind is 23.2 s, so three times it is 70 s. The bound is one
  * constant for the describe and for what `tab()` waits, so a limit above the spawn would never
  * be the one to fire. It was 60 s, 2.6 times that stall: a stall that ends is a pass, and a hang
- * fails with the spawn's own error (a runner slow throughout read 99.7 s for the 60 s bound, so
- * the bound is not exact there). SIG-1234 raised it to `BASH_BOUND`, 90 s. Two cases call `tab()`
- * twice and so can wait longer; they read 4.3 s and 2.1 s at the slowest. The two POSIX-only
- * cases that set a limit of their own keep it, and the one hook is left at 10 s: the one time it
- * timed out was after `tab()`'s bound on the runner that was slow throughout.
+ * fails with the spawn's own error (a runner slow throughout read 99.7 s for the 60 s bound, which
+ * 152 s contains). SIG-1234 raised it to `BASH_BOUND`, 152 s. Two cases call `tab()` twice and so
+ * can wait longer; they read 4.3 s and 2.1 s at the slowest. The two POSIX-only cases that set a
+ * limit of their own keep it, and the one hook is left at 10 s: the one time it timed out was
+ * after `tab()`'s bound on the runner that was slow throughout.
  *
  * A shell that did not start is started again (SIG-1212), by `spawnBashSync()`: for that line on
  * stderr with a non-zero exit and for nothing else, and the bound is the whole call, the retries
  * in it, so what is left of it is all a retry is given. A crashed attempt is 15.1 s to 15.9 s in
  * the logs (the 15.1 s rows above are mostly this kind), call it 16 s. SIG-1212 allowed two more
- * starts, about 48 s. That ends inside the outage PR #1134 measured (SIG-1234, run 49436891170,
- * node 26): bash was down for 61 s, four starts died (15.1 s to 15.3 s) and the fifth ran. This
- * file's case gave up after three, and the next case's first start died and its second ran.
- * `command-surface.test.ts` gave up after three in the same minute, with time left on its bound.
- * So a call starts five times, and 90 s holds four crashes plus the slowest stalled answer
- * (4 * 16 s + 23.2 s). The budget:
+ * starts, about 48 s. That ends inside the outage run 49436891170 recorded (SIG-1234, PR #1134,
+ * node 26). Each failed case logged three crashes, 15.1 s to 15.3 s. The next case in this file
+ * took 15,981 ms and passed, which is one crash and an answer; a pass records no attempts, so
+ * that crash is not in the log. Five starts cover that window with no margin. The three jobs
+ * SIG-1212 recorded made a file 75 s to 107 s longer than its median, and a 75 s outage kills all
+ * five. A call rides out L seconds with `ceil(L / 15.1) + 1` starts. 107 s is 9, and 152 s holds
+ * eight crashes plus the slowest stalled answer (8 * 16 s + 23.2 s is 151.2 s). The budget:
  *
  * - one retry: 16 s and the answer -- 17 s at the median, and 39.2 s with the 23.2 s stall.
  * - two retries: 32 s and the answer -- 55.2 s with that stall, and 40.5 s with the slowest of
  *   the cases that wait on a timer (8.5 s). Over the 40 s those four cases had, which is why
  *   they take the describe's bound and not a number of their own.
- * - four crashes and then an answer: 64 s and the answer -- 87.2 s with that stall, which is
- *   what 90 s is for. Five crashes fail the case with every attempt's stderr, at about 80 s.
- * - a case that calls `tab()` twice, and both calls crash four times, is over 90 s. That is a
- *   run the retry does not ride out.
+ * - eight crashes and then an answer: 128 s and the answer -- 151.2 s with that stall, which is
+ *   what 152 s is for. Nine crashes fail the case with every attempt's stderr, at about 144 s,
+ *   inside the bound.
+ * - a case that calls `tab()` twice, and both calls ride out eight crashes, is over 152 s. That
+ *   is a run the retry does not ride out.
  *
  * The `< 30_000`, `< 20_000` and `< 15_000` below are asserted on the attempt that answered
  * (`answered`) and not on the call, because the time before it is a crash and says nothing about a
- * source that never returns or a list that is quadratic. The jobs before the retry had 9 to 13
- * crashes in a row and 75 s to 107 s of extra time in a file. Five starts cover the 61 s outage
- * and not one of that length: a case that begins at the start of it still fails.
+ * source that never returns or a list that is quadratic. An outage longer than 107 s still fails
+ * a case that begins at the start of it.
  */
 
 describe.skipIf(!bash)('in bash', { timeout: BASH_BOUND }, () => {
