@@ -160,6 +160,44 @@ describe('a test that timed out says how long it really took', () => {
     expect(secondsIn(named[0]!, /the body returned/)).toBeGreaterThanOrEqual(0.4);
   });
 
+  it('should name a synchronous spawn in a body that goes on to await', () => {
+    const mixed = lines(stalls).filter((line) => line.includes('sync then await'));
+    const stopped = mixed.find((line) => line.includes('stopped at its limit'));
+    expect(stopped).toBeDefined();
+    expect(stopped).toContain('mixed-sync');
+    expect(secondsIn(stopped!, /mixed-sync` \(pid \d+,/)).toBeGreaterThanOrEqual(0.5);
+    // already named on the stopped line, so the finish line does not repeat it
+    const done = mixed.find((line) => line.includes('the body finished'));
+    expect(done).toBeDefined();
+    expect(done).not.toContain('mixed-sync');
+  });
+
+  it('should name a synchronous spawn a body makes after it was stopped', () => {
+    const later = lines(stalls).filter((line) => line.includes('awaits then sync after the stop'));
+    const stopped = later.find((line) => line.includes('stopped at its limit'));
+    expect(stopped).toBeDefined();
+    expect(stopped).not.toContain('sync-after-stop');
+    const done = later.find((line) => line.includes('the body finished'));
+    expect(done).toBeDefined();
+    expect(done).toContain('sync-after-stop');
+    expect(secondsIn(done!, /sync-after-stop` \(pid \d+,/)).toBeGreaterThanOrEqual(0.2);
+  });
+
+  it('should name the slowest synchronous children and count the rest', () => {
+    const many = lines(stalls).filter((line) => line.includes('stalls > many sync'));
+    expect(many).toHaveLength(1);
+    expect(many[0]).toContain('the body returned');
+    expect(many[0]).toContain('many-slow');
+    expect(many[0]).toContain('and 2 more');
+    expect(many[0]!.match(/many-/g)).toHaveLength(3);
+    const durations = [...many[0]!.matchAll(/pid \d+, (\d+\.\d) s/g)].map((match) =>
+      Number(match[1])
+    );
+    expect(durations).toHaveLength(3);
+    expect(durations[0]).toBeGreaterThanOrEqual(durations[1]!);
+    expect(durations[1]).toBeGreaterThanOrEqual(durations[2]!);
+  });
+
   it('should charge a child started after a test was stopped to that test', () => {
     const chain = lines(stalls).filter((line) =>
       line.includes('starts the next child after it was stopped')
@@ -214,6 +252,16 @@ describe('a test that timed out says how long it really took', () => {
     expect(secondsIn(hook[1]!, /exited after running/)).toBeGreaterThanOrEqual(0.9);
   });
 
+  it('should name a child a passing test started when the suite afterAll waiting for it times out', () => {
+    const hook = lines(stalls).filter((line) => line.includes('afterAll waits for a test'));
+    const timed = hook.find((line) => line.includes('a hook timed out'));
+    expect(timed).toBeDefined();
+    expect(timed).toContain('afterall-child');
+    const exited = hook.find((line) => line.includes('exited after running'));
+    expect(exited).toBeDefined();
+    expect(secondsIn(exited!, /exited after running/)).toBeGreaterThanOrEqual(1.2);
+  });
+
   it('should name a hook of a test that timed out', () => {
     const hook = lines(stalls).filter((line) => line.includes('a test hook > is never run either'));
     expect(hook).toHaveLength(1);
@@ -243,6 +291,13 @@ describe('a test that timed out says how long it really took', () => {
     const held = secondsIn(never[0]!, /after it started,/);
     expect(held).toBeGreaterThanOrEqual(2.9);
     expect(held).toBeLessThan(7);
+  });
+
+  it('should name only the synchronous children of the current attempt when a test is retried', () => {
+    const retried = lines(stalls).filter((line) => line.includes('retries a synchronous spawn'));
+    expect(retried).toHaveLength(2);
+    expect(retried.every((line) => line.includes('the body returned'))).toBe(true);
+    expect(retried.map((line) => line.match(/retry-sync/g)?.length ?? 0)).toEqual([1, 1]);
   });
 
   it('should say a retry once, and leave a test alone that times out on purpose', () => {

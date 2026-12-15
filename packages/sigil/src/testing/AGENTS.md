@@ -1472,15 +1472,18 @@ reporter's summary, and a run with no timeout has none of them.
 - **What vitest 5.1.2 lets a setup file see, and what it does not.** A reporter
   (the main process) gets `onTestCaseResult` with a duration equal to the limit
   and an error, and nothing after: it never sees the body again. A setup file
-  gets `beforeEach`, `afterEach` and `afterAll` in the worker, and in
-  `afterEach` the test's `result.errors` holds the timeout. When the limit
-  fires, vitest aborts the test's `signal`, runs `onTestFinished` and
-  `afterEach` **at once, with the body's promise still pending**, and goes on to
-  the next test. The promise itself is not reachable: `test()` stores the handler
-  inside `withTimeout(withCancel(withAwaitAsyncAssertions(withFixtures(handler))))`
+  gets `beforeEach`, `afterEach`, `afterAll` and `aroundEach` in the worker, and
+  in `afterEach` the test's `result.errors` holds the timeout. `aroundEach` is
+  handed the test's context and runs its `beforeEach`, its body and its
+  `afterEach`, which is how a later `spawn` is charged to that test (SIG-1210).
+  When the limit fires, vitest aborts the test's `signal`, runs `onTestFinished`
+  and `afterEach` **at once, with the body's promise still pending**, and goes
+  on to the next test. The promise itself is not reachable: `test()` stores the
+  handler inside `withTimeout(withCancel(withAwaitAsyncAssertions(withFixtures(handler))))`
   in a `WeakMap`, and `runner.runTask` and `onBeforeTryTask` are handed only that
-  outer function. So a reporter cannot do this at all, and a setup file cannot
-  wrap the body.
+  outer function. So a reporter cannot do this at all, and `aroundEach` still
+  cannot see the body's promise: it is given a function that runs the body, not
+  the promise the body returned.
 - **The worker does not live long enough to see a stall end, which is the
   finding the rest follows from.** A thread is torn down when its file's last
   hook has run. A test with a 500 ms limit and a 1.5 s body, followed by one with
@@ -1526,10 +1529,24 @@ reporter's summary, and a run with no timeout has none of them.
      through `ChildProcess.prototype.spawn`. Replacing those exports does not
      reach an `import` of them, and `execFileSync` does not call the exported
      `spawnSync`, so the wrapper is on `process.binding('spawn_sync').spawn`,
-     which is the one function all three call. A synchronous spawn blocks the
-     worker, so the time is that wrapper's own clock, and the children are
-     named on that same line (SIG-1210). The line is also written for a body
-     that was ended by its own `afterEach`.
+     which is the one function all three call. That binding is a deprecated
+     internal (DEP0111). Checked on node 22.23.5, 24.18.0 and 26.14.0: under
+     default flags one wrapper sees all three, and a `spawnSync` with
+     `shell: true`, and prints no warning. `--pending-deprecation` prints the
+     warning once per worker. `--permission` throws `ERR_ACCESS_DENIED` on the
+     lookup. The lookup and the replacement sit in `try`/`catch` and the wrap
+     is skipped unless `spawn` is a function, so a node that removes the
+     binding, or a run that refuses it, leaves synchronous children unnamed
+     and does not fail the file. A synchronous spawn blocks the worker, so the
+     time is that wrapper's own clock. They are named on the line the body
+     already gets, including one that awaited before or after the call: on
+     "the body returned" when the whole body is synchronous, on "stopped" for
+     ones that had already exited when the test was stopped, and on "the body
+     finished" for ones it ran after the stop (SIG-1210). A retry's line names
+     that attempt's children, because `beforeEach` clears the list the attempt
+     before it filled. A line names the slowest three and a count of the rest,
+     the same bound as the children that have already exited. The line is also
+     written for a body that was ended by its own `afterEach`.
 - **A child is charged to the test that started it, across `await`s and after
   the test was stopped (SIG-1210).** `aroundEach` in the setup file runs that
   test's `beforeEach`, its body and its `afterEach` inside an `AsyncLocalStorage`.
@@ -1539,25 +1556,36 @@ reporter's summary, and a run with no timeout has none of them.
   child is counted against it and `GRACE` only has to cover the gap before that
   spawn. Concurrent tests each enter their own store, so a timeout lists only
   that test's children. The hold waits for those, and for a timed-out suite
-  hook's children (a suite hook runs outside the store, so its children are the
-  ones still running that no test owns), and a child some other test started
-  does not keep the file open. A passing run still prints nothing. Pinned by
-  the chain, concurrent, hold and synchronous fixtures in
-  `timeout-report.test.ts`.
+  hook's children. A suite hook runs outside the store. What it is charged is
+  every child still running that no stopped test owns: one it started itself,
+  and one a test that passed started, which an `afterAll` is there to wait for.
+  A child of a test this file already stopped for stays with that test, and a
+  child some other test started does not keep the file open. A passing run
+  still prints nothing. Pinned by the chain, concurrent, hold, synchronous,
+  mixed, retry, afterAll and many-sync fixtures in `timeout-report.test.ts`.
 - **What it does not see.** A body that **throws** after its limit is never seen
   to end, because nothing is read after a throw; it ends with "not seen to
   finish in N s", which is a floor, and so does a body that made a tracked
   assertion. Something that is neither a child process nor an `await` that
   returns -- a `fetch`, a file system call -- shows only as a body that ended or
-  did not. A hook (`beforeAll`, `beforeEach`) has no body to see, so it is
-  reported with the children that were running for it, from the end of its file
-  for a suite hook. A test file's own `afterEach` or `afterAll` that fails stops
-  vitest running the rest, and this file's runs last, so a timeout in one of
-  those is not reported. A test that passes on a `retry` says so once, for the
+  did not. A child spawned outside the test's async context -- a callback of
+  something made in `beforeAll` or at module level, a shared queue or a pool --
+  is charged to nobody and does not hold the file. Attribution used to be by
+  start time, which charged it to whichever test was running (SIG-1210). A hook
+  (`beforeAll`, `beforeEach`) has no body to see, so it is reported with the
+  children that were running for it, from the end of its file for a suite hook.
+  A suite `afterAll` that times out is reported too: this file's `afterAll` runs
+  after the file's own and names the children that hook was waiting on. A test
+  file's own `afterEach` that fails stops vitest running the rest, and this
+  file's runs last, so a timeout in that `afterEach` is not reported. A test
+  that passes on a `retry` says so once, for the
   attempt that timed out, and a test marked `fails` is left alone. A test that
   stalls on **both** attempts of a retry can be given a wrong "body returned"
   for the second, because the first attempt's body, ending late, reads the list
-  the second attempt put an accessor on. A body that makes its first tracked
+  the second attempt put an accessor on. A child the abandoned first attempt
+  starts after the second has begun is looked up through `entries.get(task)`,
+  which is by then the second attempt's entry, so it is not added to the first
+  attempt's record. A body that makes its first tracked
   assertion only **after** its limit (the `expect` on the test context) can
   print "the body finished" before the write that says it was an assertion's
   read, and a test file's own `afterEach` that makes a tracked assertion wipes
@@ -1604,7 +1632,12 @@ reporter's summary, and a run with no timeout has none of them.
   the durations reporter and write the file the outer CI run writes; the
   variable is set on the inherited environment first, naming a file in that
   directory, and the test requires the file to be absent. Cost on a passing
-  run: per test, one accessor and one `WeakMap` entry; per spawn, two listeners.
+  run: per test, one accessor, one `WeakMap` entry and the store `aroundEach`
+  enters; per spawn, two listeners. `AsyncLocalStorage` on node 22 is built on
+  async hooks. 300 tests of 20,000 `await`s each took 165 ms without the store
+  and 540 ms with it on 22.23.5, and 140 to 150 ms either way on 26.14.0; the
+  `renderer`, `components` and `layout` suites together (8,048 tests, node 22)
+  took 7.6 s without and 8.0 to 8.3 s with.
   Measured as three alternating runs with and without it, on a run of 2,629 tests (1.34, 1.02 and
   1.24 s without; 1.17, 1.05 and 1.00 s with) and on three spawning files (35.77,
   35.85 and 35.72 s without; 35.75, 35.90 and 35.60 s with); the difference is

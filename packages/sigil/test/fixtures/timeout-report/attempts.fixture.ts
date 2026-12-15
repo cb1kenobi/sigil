@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { expect, it } from 'vitest';
 
 let attempt = 0;
@@ -7,6 +8,11 @@ let attempt = 0;
 it('passes on its retry', { retry: 1 }, async () => {
   attempt++;
   await new Promise((resolve) => setTimeout(resolve, attempt === 1 ? 600 : 1));
+});
+
+// both attempts block past the limit, and the second line must not name the first
+it('retries a synchronous spawn', { retry: 1 }, () => {
+  spawnSync(process.execPath, ['-e', 'setTimeout(() => {}, 400) // retry-sync']);
 });
 
 it.fails('passes by timing out', async () => {

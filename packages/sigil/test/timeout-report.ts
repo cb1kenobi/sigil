@@ -61,6 +61,11 @@ interface Stopped {
   /** When it was seen to be over, once it has been. */
   finished?: number;
   limit: number;
+  /**
+   * How many synchronous children were already named, on the stopped line.
+   * Ones the body runs afterwards are named when it is seen to finish.
+   */
+  syncNamed: number;
   name: string;
   start: number;
 }
@@ -87,7 +92,10 @@ const { setTimeout: later } = globalThis;
 /** Seconds to a tenth: a stall is measured in seconds, and a limit in milliseconds. */
 const seconds = (ms: number): string => `${(ms / 1000).toFixed(1)} s`;
 
-/** Every child that has not exited, and the three slowest that have. */
+/** How many of the slowest children one line names. The rest are a count. */
+const SLOWEST_NAMED = 3;
+
+/** Every child that has not exited, and the slowest few that have. */
 const live = new Set<Child>();
 const slowest: Child[] = [];
 const watching: Stopped[] = [];
@@ -150,10 +158,20 @@ function running(children: Iterable<Child>, at: number): string {
   return listed ? ` Child processes running: ${listed}.` : '';
 }
 
-/** ` Child processes: ...`, for ones that have already exited, or nothing. */
+/**
+ * ` Child processes: ...`, for ones that have already exited, or nothing.
+ * The slowest few are named and the rest are a count, the same bound as the
+ * children this file keeps after they exit.
+ */
 function finished(children: readonly Child[], at: number): string {
-  const listed = listChildren(children, at);
-  return listed ? ` Child processes: ${listed}.` : '';
+  const ranked = [...children].sort((a, b) => (b.end ?? at) - b.start - ((a.end ?? at) - a.start));
+  const shown = ranked.slice(0, SLOWEST_NAMED);
+  const listed = listChildren(shown, at);
+  if (!listed) {
+    return '';
+  }
+  const rest = ranked.length - shown.length;
+  return ` Child processes: ${listed}${rest > 0 ? ` and ${rest} more` : ''}.`;
 }
 
 /** `file > describe > test`, as vitest names it in its own report. */
@@ -213,8 +231,17 @@ const owners = new AsyncLocalStorage<Task>();
 /** What each test now running is waiting on, by task: tests may run concurrently. */
 const entries = new WeakMap<Task, Running>();
 
-/** Synchronous children of a test. They have already exited; the returned line names them. */
+/**
+ * Synchronous children of one attempt. They have already exited. `beforeEach`
+ * clears the list, because a retry reuses the task and the line would otherwise
+ * name the attempt before this one as well.
+ */
 const syncChildren = new WeakMap<Task, Child[]>();
+
+/** The synchronous children recorded for this attempt, oldest first. */
+function syncSoFar(task: Task): readonly Child[] {
+  return syncChildren.get(task) ?? [];
+}
 
 /** Charge `child` to the test that is current, and to its stopped record if it has one. */
 function claim(child: Child): void {
@@ -256,7 +283,7 @@ if (!proto[GUARD]) {
       live.delete(child);
       slowest.push(child);
       slowest.sort((a, b) => b.end! - b.start - (a.end! - a.start));
-      slowest.length = Math.min(slowest.length, 3);
+      slowest.length = Math.min(slowest.length, SLOWEST_NAMED);
       let watchedExit = false;
       for (const watched of watching) {
         if (watched.children.has(child)) {
@@ -280,8 +307,10 @@ if (!proto[GUARD]) {
 // spawnSync, execFileSync and execSync do not go through the prototype. Replacing
 // the exported functions does not reach an `import` of them, and execFileSync
 // does not call the exported spawnSync: the one function all three call is this
-// binding. A synchronous spawn blocks the worker, so the time is the wrapper's
-// own clock. A passing test records them and prints nothing
+// binding. It is a deprecated internal, so a missing or refused one is skipped
+// and those children go unnamed rather than failing the file. A synchronous
+// spawn blocks the worker, so the time is the wrapper's own clock. A passing
+// test records them and prints nothing
 interface SyncOptions {
   args?: readonly string[];
   file?: string;
@@ -289,10 +318,23 @@ interface SyncOptions {
 interface SyncBinding {
   spawn: (this: unknown, options: SyncOptions) => unknown;
 }
-const syncBinding = (process as unknown as { binding(name: string): SyncBinding }).binding(
-  'spawn_sync'
-);
 const SYNC = Symbol.for('sigil.timeout-report.sync');
+
+let syncBinding: SyncBinding | undefined;
+try {
+  const bind = (process as unknown as { binding?(name: string): unknown }).binding;
+  const found = typeof bind === 'function' ? bind.call(process, 'spawn_sync') : undefined;
+  if (
+    typeof found === 'object' &&
+    found !== null &&
+    typeof (found as SyncBinding).spawn === 'function'
+  ) {
+    syncBinding = found as SyncBinding;
+  }
+} catch {
+  // removed, or refused (ERR_ACCESS_DENIED under --permission)
+  syncBinding = undefined;
+}
 
 function pidOf(result: unknown): number | undefined {
   if (typeof result === 'object' && result !== null && 'pid' in result) {
@@ -312,7 +354,7 @@ function commandFromSync(options: SyncOptions): string {
   return commandLine([basename(file), ...rest]);
 }
 
-if (!Reflect.get(syncBinding, SYNC)) {
+if (syncBinding && !Reflect.get(syncBinding, SYNC)) {
   Reflect.set(syncBinding, SYNC, true);
   const spawn = syncBinding.spawn;
   syncBinding.spawn = function (this: unknown, options: SyncOptions): unknown {
@@ -354,7 +396,9 @@ const held = new WeakMap<Task, unknown>();
 beforeEach(({ task }) => {
   // this setup file's `beforeEach` runs before the test file's own, so a body is
   // timed from before its file's hooks: a test with a slow one reads longer than
-  // vitest's limit, which counts the body alone
+  // vitest's limit, which counts the body alone. A retry reuses the task, so the
+  // attempt before this one must not leave its synchronous children here
+  syncChildren.delete(task);
   const entry: Running = { errors: task.result?.errors?.length ?? 0, start: now() };
   entries.set(task, entry);
   if (!held.has(task)) {
@@ -380,8 +424,11 @@ beforeEach(({ task }) => {
       const watched = entry.stopped;
       if (watched && watched.finished === undefined) {
         watched.finished = entry.read;
+        // synchronous children the body ran after it was stopped. The ones from
+        // before that were named on the stopped line
+        const later = finished(syncSoFar(task).slice(watched.syncNamed), entry.read);
         say(
-          `${watched.name}: the body finished ${seconds(entry.read - watched.start)} after the test started (limit ${watched.limit} ms)`
+          `${watched.name}: the body finished ${seconds(entry.read - watched.start)} after the test started (limit ${watched.limit} ms)${later ? `.${later}` : ''}`
         );
       }
       return held.get(task);
@@ -409,12 +456,13 @@ afterEach(({ task }) => {
     // the body had already returned when vitest found it overdue: one that never
     // yields cannot be stopped, since the timer waits for it, and one that was
     // ended by its own `afterEach` returns before this runs
-    const named = finished(syncChildren.get(task) ?? [], at);
+    const named = finished(syncSoFar(task), at);
     say(
       `${nameOf(task)}: the body returned ${seconds(entry.read - entry.start)} after the test started, past its limit of ${limit} ms${named ? `.${named}` : ''}`
     );
     return;
   }
+  const sync = syncSoFar(task);
   const watched: Stopped = {
     body: !timeout.hook,
     // a child started later is added by claim(), including one the body starts
@@ -423,11 +471,13 @@ afterEach(({ task }) => {
     limit,
     name: nameOf(task),
     start: entry.start,
+    // these have already exited; ones the body runs after this are named when it finishes
+    syncNamed: sync.length,
   };
   watching.push(watched);
   entry.stopped = watched;
   say(
-    `${watched.name}: ${timeout.hook ? 'a hook timed out' : 'stopped'} at its limit of ${limit} ms${timeout.hook ? '.' : ', and its body is still running.'}${running(watched.children, at)}`
+    `${watched.name}: ${timeout.hook ? 'a hook timed out' : 'stopped'} at its limit of ${limit} ms${timeout.hook ? '.' : ', and its body is still running.'}${running(watched.children, at)}${finished(sync, at)}`
   );
 });
 
@@ -449,15 +499,21 @@ function suitesWithHookTimeouts(suite: Suite): Suite[] {
 afterAll(async ({}, suite) => {
   const ended = now();
   // a suite hook runs outside the per-test store, so a child it started has no
-  // test. The ones still running are its own once its tests have been skipped:
-  // a test's child carries that test and is not this hook's
+  // test. Keep every live child that is not a stopped test's: one with no test,
+  // and one whose test passed, which an afterAll is waiting on. A child of a
+  // test this file already stopped for stays with that test
   for (const hooked of suitesWithHookTimeouts(suite)) {
     const watched: Stopped = {
       body: false,
-      children: new Set([...live].filter((child) => child.task === undefined)),
+      children: new Set(
+        [...live].filter(
+          (child) => child.task === undefined || entries.get(child.task)?.stopped === undefined
+        )
+      ),
       limit: timeoutOf(hooked)!.limit,
       name: nameOf(hooked),
       start: ended,
+      syncNamed: 0,
     };
     watching.push(watched);
     const slow = listChildren(slowest, ended);
