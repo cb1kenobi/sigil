@@ -2,17 +2,28 @@ import { tgz } from '../../sigil/test/tar.ts';
 import { tempDir } from './temp.js';
 import { CLIError } from '@ttylabs/sigil/error-handler';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readdirSync, rmSync, symlinkSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
- * What a build says when the cache entry's path holds a link that leads nowhere (SIG-1184).
+ * What a build says when the cache entry's path is not a directory it can fill.
  *
- * A dangling link at the entry path makes `mkdir` answer `ENOENT` on every try, so the second
- * `ENOENT` of `place()` (SIG-1159) is not another build's removal and "run it again" cannot help.
- * The message names what is there and how to clear it, and a real double removal still gets the
- * old one. `cache()` is mocked into a directory of this file's own and `fetch` is stubbed, so
+ * A dangling link makes `mkdir` answer `ENOENT` on every try, so the second `ENOENT` of
+ * `place()` (SIG-1159) is not another build's removal (SIG-1184). A file or a link to a file
+ * makes `mkdir` answer `EEXIST`, a link to itself answers `ELOOP`, and a link whose target runs
+ * through a file answers `ENOTDIR`, before that second `ENOENT` can be asked about (SIG-1191).
+ * Each names what is there and how to clear it, and a real double removal still gets the old
+ * message. `cache()` is mocked into a directory of this file's own and `fetch` is stubbed, so
  * nothing here reads or writes the user's real runtime cache or the network.
  */
 
@@ -132,4 +143,109 @@ describe('a broken link at the cache entry path (SIG-1184)', () => {
     expect((failure as Error).message).toMatch(/another build removed its cache entry twice/);
     expect((failure as Error).message).not.toMatch(/is a link/);
   });
+});
+
+describe('a file or a link mkdir refuses at the cache entry path (SIG-1191)', () => {
+  beforeEach(() => {
+    rmSync(join(box, 'cache'), { force: true, recursive: true });
+    seam.renaming = undefined;
+    origin();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  /** The refusal names the path, says a directory has to be there, and says how to remove it. */
+  function refusal(error: unknown): string {
+    expect(error).toBeInstanceOf(CLIError);
+    const message = (error as Error).message;
+
+    expect(message).toContain(entry());
+    expect(message).toMatch(/has to be a directory there/);
+    expect(message).toMatch(/Remove it \((rm|rmdir) /);
+    expect(message).not.toMatch(/removed its cache entry twice/);
+    expect(message).not.toMatch(/EEXIST|ELOOP|ENOTDIR/);
+    // the obstacle is left as it was, and the download cached nothing
+    expect(readdirSync(dirname(entry())).filter((name) => name.includes('.partial-'))).toEqual([]);
+
+    return message;
+  }
+
+  it('should name a file at the entry path and how to remove it', async () => {
+    mkdirSync(dirname(entry()), { recursive: true });
+    writeFileSync(entry(), 'not a runtime');
+
+    const message = refusal(await resolve('node', VERSION, TARGET).catch((error: Error) => error));
+
+    expect(message).toMatch(/is a file,/);
+    // on Windows the hint for a file names `del`
+    if (process.platform === 'win32') {
+      expect(message).toMatch(/, or del /);
+    }
+    expect(lstatSync(entry()).isFile()).toBe(true);
+    expect(readFileSync(entry(), 'utf-8')).toBe('not a runtime');
+  });
+
+  // a link to a file, a link through a file, and a link to itself need a privilege on Windows that
+  // a directory junction does not. A junction is a directory link, which `mkdir` accepts, so it is
+  // not a stand-in for any of the three: the first two point at a file, and a junction to itself
+  // would be a directory. All three skip there. The file above runs everywhere, and on Windows it
+  // checks that the hint names `del`
+  it.skipIf(process.platform === 'win32')(
+    'should name a link to a file at the entry path and how to remove it',
+    async () => {
+      const target = join(box, 'real-file');
+
+      mkdirSync(dirname(entry()), { recursive: true });
+      writeFileSync(target, 'kept');
+      symlinkSync(target, entry());
+
+      const message = refusal(
+        await resolve('node', VERSION, TARGET).catch((error: Error) => error)
+      );
+
+      expect(message).toMatch(/is a link to /);
+      expect(message).toContain(target);
+      expect(lstatSync(entry()).isSymbolicLink()).toBe(true);
+      expect(readFileSync(target, 'utf-8')).toBe('kept');
+    }
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'should name a link through a file at the entry path and how to remove it',
+    async () => {
+      const file = join(box, 'real-file');
+      const target = join(file, 'x');
+
+      mkdirSync(dirname(entry()), { recursive: true });
+      writeFileSync(file, 'kept');
+      symlinkSync(target, entry());
+
+      const message = refusal(
+        await resolve('node', VERSION, TARGET).catch((error: Error) => error)
+      );
+
+      expect(message).toMatch(/is a link to /);
+      expect(message).toContain(target);
+      expect(lstatSync(entry()).isSymbolicLink()).toBe(true);
+      expect(readFileSync(file, 'utf-8')).toBe('kept');
+    }
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'should name a link to itself at the entry path and how to remove it',
+    async () => {
+      mkdirSync(dirname(entry()), { recursive: true });
+      symlinkSync(entry(), entry());
+
+      const message = refusal(
+        await resolve('node', VERSION, TARGET).catch((error: Error) => error)
+      );
+
+      expect(message).toContain(`is a link to ${entry()}`);
+      expect(lstatSync(entry()).isSymbolicLink()).toBe(true);
+    }
+  );
 });

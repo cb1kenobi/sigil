@@ -1126,9 +1126,19 @@ async function download(runtime: Runtime, version: string, target?: Target): Pro
         return binary;
       }
 
-      if (again && (error as NodeJS.ErrnoException).code === 'ENOENT') {
-        // two `ENOENT`s are a removal twice only if what is at the entry path is what a removal
-        // leaves: nothing, or a directory a third build made. A link there is not (SIG-1184)
+      const code = (error as NodeJS.ErrnoException).code;
+
+      // two `ENOENT`s are a removal twice only if what is at the entry path is what a removal
+      // leaves: nothing, or a directory a third build made. A link there is not (SIG-1184). A file
+      // or a link to a file makes `mkdir` answer `EEXIST`, a link to itself answers `ELOOP`, and a
+      // link whose target runs through a file answers `ENOTDIR`, before a second `ENOENT` can be
+      // asked about, and those are the same situation (SIG-1191)
+      if (
+        code === 'EEXIST' ||
+        code === 'ELOOP' ||
+        code === 'ENOTDIR' ||
+        (again && code === 'ENOENT')
+      ) {
         const left = leftBy(into);
 
         if (left) {
@@ -1136,7 +1146,9 @@ async function download(runtime: Runtime, version: string, target?: Target): Pro
             `Could not cache ${runtime} ${version}: ${escapeControls(into)} is ${left}, and the cache entry has to be a directory there.\n  Nothing unverified was used and nothing was cached. Remove it (${removeHint(into)}) and run it again.`
           );
         }
+      }
 
+      if (again && code === 'ENOENT') {
         throw new CLIError(
           `Could not cache ${runtime} ${version}: another build removed its cache entry twice while this one was filling it.\n  Nothing unverified was used. Run it again.`
         );
@@ -1156,33 +1168,41 @@ async function download(runtime: Runtime, version: string, target?: Target): Pro
 
 /**
  * What is at a cache entry's path that no removal leaves behind, as the words that finish
- * "<path> is ...", or `undefined` when it is what a removal leaves (SIG-1184).
+ * "<path> is ...", or `undefined` when it is what a removal leaves (SIG-1184, SIG-1191).
  *
- * Asked after the second `ENOENT` of a download's `place()`, because a dangling link makes
- * `mkdir` answer `ENOENT` every time and that is not another build's doing. `lstat`, so a link
- * is seen and not followed. A removal leaves nothing, or a directory a third build made since,
- * so those are the answers it is not. Only a link is reported: a file there makes `mkdir` answer
- * `EEXIST`, which ends the build before a second `ENOENT` can be asked about. The read is itself racy against a third build, and that
- * is accepted: the answer is a message, and nothing unverified is used either way.
+ * Asked when `mkdir` failed in a way that is not another build's removal: a second `ENOENT`
+ * (a dangling link makes `mkdir` answer that every time, SIG-1184), an `EEXIST` (a file, or a
+ * link `mkdir` followed to a file), an `ELOOP` (a link to itself) or an `ENOTDIR` (a link `mkdir`
+ * followed through a file, SIG-1191). `lstat`, so a link is seen and not followed. A removal leaves
+ * nothing, or a directory a third build made since, so those are the answers it is not. The read is
+ * itself racy against a third build, and that is accepted: the answer is a message, and nothing
+ * unverified is used either way.
  *
  * @param path - The entry's directory.
  * @returns A description of what is there, escaped, or `undefined`.
  */
 function leftBy(path: string): string | undefined {
   try {
-    if (!lstatSync(path).isSymbolicLink()) {
-      return undefined;
+    const found = lstatSync(path);
+
+    if (found.isSymbolicLink()) {
+      let target = '';
+
+      try {
+        target = ` to ${escapeControls(readlinkSync(path))}`;
+      } catch {
+        // a link that cannot be read is still a link
+      }
+
+      return `a link${target}`;
     }
 
-    let target = '';
-
-    try {
-      target = ` to ${escapeControls(readlinkSync(path))}`;
-    } catch {
-      // a link that cannot be read is still a link
+    // a directory is what a removal leaves. anything else `mkdir` refused is in the way
+    if (!found.isDirectory()) {
+      return 'a file';
     }
 
-    return `a link${target}`;
+    return undefined;
   } catch {
     return undefined;
   }
