@@ -2097,6 +2097,68 @@ describe('@ttylabs/cli', () => {
         }
       }
     });
+
+    it('should name the checks that keep the build-hash guard from going quiet', () => {
+      // a count of the tests ("eight assertions", "the other six", "both published
+      // packages") is what went stale each time the block grew (SIG-1146, SIG-1176).
+      // The paragraph names the checks, so the next test added here changes nothing
+      // in it (SIG-1177)
+      const agents = readFileSync(resolve(root, '../../AGENTS.md'), 'utf-8');
+      const start = agents.indexOf('`the build hash` in `packages/cli/test/cli.test.ts`');
+      const end = agents.indexOf('**The local cache evicts');
+      // the paragraph wraps mid-name, so the check is on the words, not the lines
+      const section = agents.slice(start, end).replaceAll(/\s+/g, ' ');
+
+      expect(start, 'the build-hash paragraph').toBeGreaterThan(-1);
+      expect(end, 'the paragraph after it').toBeGreaterThan(start);
+      expect(section).toContain('should report the tasks and the field this suite means to check');
+      expect(section).toContain("should hash every file that @ttylabs/cli's build compiles");
+      expect(section).toContain('should hash every file that a sigil build compiles');
+      expect(section).toContain(
+        "should say so when a sigil build command is not the task's own directory"
+      );
+      expect(section).not.toMatch(
+        /(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve) assertions/
+      );
+      expect(section).not.toMatch(/\b(?:the other six|both published packages)\b/);
+    });
+  });
+
+  describe('the listing deadline in the install notes', () => {
+    const notes = readFileSync(resolve(root, '../sigil/src/extensions/install/AGENTS.md'), 'utf-8');
+
+    it('should name the constants where those notes used to state a 40 s listing deadline', () => {
+      // SIG-1126's 40 s, SIG-1127's 20 s and the return to 40 s, then SIG-1213's 50 s:
+      // each left a present-tense figure in an earlier entry. The live figures are
+      // `LISTING_DEADLINE` and `TEST_TIMEOUT`; the earlier entries name those (SIG-1177)
+      const budgetAt = notes.indexOf("**The real-bun case's steps share one budget");
+      const afterBudget = notes.indexOf('**The real-bun case is one function');
+      const deadlineAt = notes.indexOf('the table has a deadline');
+
+      expect(budgetAt, 'the SIG-1128 entry').toBeGreaterThan(-1);
+      expect(afterBudget, 'the entry after SIG-1128').toBeGreaterThan(budgetAt);
+      expect(deadlineAt, 'the SIG-1123 limit').toBeGreaterThan(-1);
+      expect(deadlineAt).toBeLessThan(budgetAt);
+
+      const budget = notes.slice(budgetAt, afterBudget);
+      expect(budget).toContain('LISTING_DEADLINE');
+      expect(budget).toContain('TEST_TIMEOUT');
+      expect(budget).toContain('SIG-1177');
+      expect(budget).not.toContain('40 s is a limit');
+      expect(budget).not.toContain('40 s each');
+      expect(budget).not.toContain('120 s since SIG-1127');
+
+      const limits = notes.slice(deadlineAt, budgetAt);
+      expect(limits).toContain('LISTING_DEADLINE');
+      expect(limits).not.toMatch(/deadline \(40 s/);
+
+      expect(notes).not.toMatch(/deadline is \d+ s/);
+      expect(notes).not.toContain('80 of 105 now');
+      expect(notes).not.toContain('40 s deadline that fires');
+      expect(notes).not.toContain('95 s of the 105');
+      expect(notes).toContain('should leave the install its time');
+      expect(notes).toContain("The listing's numbers");
+    });
   });
 
   describe('the built bin', () => {

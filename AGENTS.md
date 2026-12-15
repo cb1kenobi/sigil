@@ -394,11 +394,17 @@ turbo's own dry-run rather than `turbo.json`: the manifest is the cause and the
 hash is the effect, turbo already has two ways to put a file in the global hash,
 and a check that only read `package.json` would go on passing through a third. It
 asserts the root manifest separately anyway, so that the failure says what to do
-rather than only that a number moved. Two of its eight assertions exist only to
-stop the other six going quiet -- the tasks have to resolve, the `reads` table has
-to name both published packages, and `hashOfInternalDependencies` has to still be
-a key turbo reports, because it is asked about by name and a renamed field would
-read as `undefined`, compare equal to the empty string, and pass forever.
+rather than only that a number moved. `should report the tasks and the field this
+suite means to check` is what stops the rest of the block going quiet: the
+published builds have to resolve, the `reads` table has to name exactly those
+builds, and `hashOfInternalDependencies` has to still be a key turbo reports,
+because it is asked about by name and a renamed field would read as `undefined`,
+compare equal to the empty string, and pass forever. The block also asks the
+compiler what a build compiles, in `should hash every file that @ttylabs/cli's
+build compiles` (SIG-1146) and `should hash every file that a sigil build
+compiles` (SIG-1176). `should say so when a sigil build command is not the
+task's own directory` keeps a flag or a directory change from dropping a task
+out of that second check.
 
 **The local cache evicts old entries, because turbo keeps every one until
 something removes it (SIG-505).** A `website#build` entry stores about 450 MB of
