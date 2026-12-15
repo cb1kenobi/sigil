@@ -1,7 +1,7 @@
 import { dist, graphBytes, shippedModules, staticBuiltins, staticGraph } from './static-graph.js';
 import { tempDir } from './temp.js';
 import { execFile, execFileSync } from 'node:child_process';
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
@@ -34,6 +34,15 @@ const execFileAsync = promisify(execFile);
  * macOS runner (SIG-1221, CI run 49430328742).
  */
 const ENTRIES_TEST = 60_000;
+
+/**
+ * One `tsc` over every published declaration entry (SIG-1233).
+ *
+ * The default is 10s, and a check that imported each entry on its own timed out
+ * on CI's macOS runners. This is one compiler run; 60s is the room the
+ * entry-import tests already take (`ENTRIES_TEST`) when the runner is loaded.
+ */
+const DECLARATIONS_TEST = 60_000;
 
 describe('the shipped bundles', () => {
   const files = shippedModules();
@@ -1581,6 +1590,30 @@ describe('the shipped declarations', () => {
       .sort();
   }
 
+  /**
+   * Every declaration path an `exports` value names, under `types`.
+   *
+   * The map nests: a condition holds another, an array is a fallback list, and
+   * `types` is the condition this check reads. A string condition is a runtime
+   * path and names no declaration.
+   */
+  function typeTargets(value: unknown): string[] {
+    const found: string[] = [];
+    const visit = (node: unknown): void => {
+      if (Array.isArray(node)) {
+        for (const entry of node) visit(entry);
+        return;
+      }
+      if (!node || typeof node !== 'object') return;
+      for (const [key, child] of Object.entries(node as Record<string, unknown>)) {
+        if (key === 'types' && typeof child === 'string') found.push(child);
+        else visit(child);
+      }
+    };
+    visit(value);
+    return [...new Set(found)];
+  }
+
   it('should ship no member marked @internal', () => {
     // a count from a clean build: `dist/` can hold chunks an earlier branch left
     // behind when a cached build skipped the `rimraf`, which is also why the
@@ -1594,34 +1627,81 @@ describe('the shipped declarations', () => {
     expect(marked).toEqual([]);
   });
 
-  it('should not name a member it omitted', () => {
+  it('should not name a member it omitted', { timeout: DECLARATIONS_TEST }, () => {
     // the other half of stripping: `declare class State<T> implements Producer`
     // survives the strip with the members `Producer` needs gone, and an app that
     // compiles without `skipLibCheck` fails TS2420 over a package it did nothing
-    // wrong with. So every subpath is compiled with the check on, which finds
-    // that and any later declaration that refers to a removed member
-    const exports = (
-      JSON.parse(
-        readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'package.json'), 'utf8')
-      ) as { exports: Record<string, { types?: string } | string> }
-    ).exports;
-    const paths: Record<string, string[]> = {};
-    const subpaths: string[] = [];
+    // wrong with. An `@internal` tag on a type a public signature still names is
+    // the same failure one step over: the declaration is gone and the name is
+    // not (SIG-1233). So every types entry of every published package is
+    // compiled with the check on, which finds that and any later declaration
+    // that refers to a removed member. One compiler run: importing each entry
+    // on its own timed out on CI's macOS runners.
+    const packagesDir = join(dist, '..', '..');
+    const published = readdirSync(packagesDir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => {
+        const dir = join(packagesDir, entry.name);
+        const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as {
+          exports?: unknown;
+          name: string;
+          private?: boolean;
+        };
+        return { dir, manifest, name: manifest.name };
+      })
+      .filter(({ manifest }) => manifest.private !== true);
+    expect(published.map(({ name }) => name).sort()).toEqual([
+      '@ttylabs/cli',
+      '@ttylabs/config-xml',
+      '@ttylabs/config-yaml',
+      '@ttylabs/mcp',
+      '@ttylabs/pty',
+      '@ttylabs/screenshot',
+      '@ttylabs/sigil',
+    ]);
 
-    for (const [key, value] of Object.entries(exports)) {
-      const types = typeof value === 'string' ? undefined : value.types;
-      if (types) {
-        const specifier = key === '.' ? '@ttylabs/sigil' : `@ttylabs/sigil/${key.slice(2)}`;
-        paths[specifier] = [join(dist, '..', types)];
-        subpaths.push(specifier);
+    const paths: Record<string, string[]> = {};
+    const specifiers: string[] = [];
+    const typed: string[] = [];
+    for (const { dir, manifest, name } of published) {
+      const exports = manifest.exports;
+      if (!exports || typeof exports !== 'object' || Array.isArray(exports)) continue;
+      let contributed = false;
+      for (const [key, value] of Object.entries(exports)) {
+        if (key !== '.' && !key.startsWith('./')) continue;
+        const targets = typeTargets(value);
+        if (targets.length === 0) continue;
+        // `paths` uses the first file that exists, so a second declaration for
+        // the same specifier would be compiled as if it were not there
+        expect(targets, `${name} ${key}`).toHaveLength(1);
+        const file = join(dir, targets[0]);
+        expect(existsSync(file), `${file} is missing; run \`pnpm build\``).toBe(true);
+        const specifier = key === '.' ? name : `${name}/${key.slice(2)}`;
+        expect(paths[specifier], specifier).toBeUndefined();
+        paths[specifier] = [file];
+        specifiers.push(specifier);
+        contributed = true;
       }
+      if (contributed) typed.push(name);
     }
-    expect(subpaths.length).toBeGreaterThan(40);
+    specifiers.sort();
+    // `@ttylabs/cli` publishes no declarations: its exports name `package.json`
+    // and nothing else, so it contributes no specifier. A package that grows
+    // one joins `typed` and fails here until the list says so.
+    expect(specifiers.length).toBeGreaterThan(40);
+    expect(typed.sort()).toEqual([
+      '@ttylabs/config-xml',
+      '@ttylabs/config-yaml',
+      '@ttylabs/mcp',
+      '@ttylabs/pty',
+      '@ttylabs/screenshot',
+      '@ttylabs/sigil',
+    ]);
 
     const dir = tempDir('sigil-declarations-');
     writeFileSync(
       join(dir, 'app.ts'),
-      subpaths
+      specifiers
         .map((specifier, i) => `import * as m${i} from '${specifier}'; void m${i};`)
         .join('\n')
     );

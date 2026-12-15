@@ -968,8 +968,9 @@ the entry it belongs to.
   invisible to this repository, which compiles with it. So the three classes say
   nothing after their name now, and the use sites that ask for a `Producer` or a
   `Consumer` check it structurally, as they did. `dist.test.ts` compiles every
-  subpath with `skipLibCheck: false` so the next one is found, and a second test
-  fails if any `.d.mts` holds the tag.
+  published declaration entry, this package's and the other packages', with
+  `skipLibCheck: false` so the next one is found (SIG-1233), and a second test
+  fails if any of this package's `.d.mts` files holds the tag.
 
   **What is published for the toolchain.** `inEnglish()` is imported by name by
   `@ttylabs/cli` (`src/reference/markdown.ts`, `test/reference.test.ts`), so it carries no
