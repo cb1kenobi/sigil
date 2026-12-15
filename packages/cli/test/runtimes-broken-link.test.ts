@@ -59,7 +59,7 @@ vi.mock('@ttylabs/sigil/paths', async (importOriginal) => ({
   cache: (...paths: string[]) => join(seam.root ?? box, 'cache', ...paths),
 }));
 
-const { resolve } = await import('../src/build/runtimes.ts');
+const { removeHint, resolve } = await import('../src/build/runtimes.ts');
 
 const entry = (): string => join(seam.root ?? box, 'cache', 'sigil/runtimes', 'node', VERSION);
 
@@ -380,4 +380,58 @@ describe('a cache path the removal command has to quote (SIG-1192)', { timeout: 
       pins(message, entry());
     }
   );
+
+  // an ordinary temp path is slashes, dots and hyphens, which is `word()`'s plain word. On
+  // Windows the same entry holds backslashes, so the bare form is a POSIX claim
+  it.skipIf(process.platform === 'win32')(
+    'should leave a cache path that is one plain word bare',
+    async () => {
+      mkdirSync(dirname(entry()), { recursive: true });
+      writeFileSync(entry(), 'not a runtime');
+
+      const failure = await resolve('node', VERSION, TARGET).catch((error: Error) => error);
+
+      expect(failure).toBeInstanceOf(CLIError);
+      expect((failure as Error).message).toContain(`Remove it (rm ${entry()}) and run it again.`);
+    }
+  );
+});
+
+describe('the removal command on Windows (SIG-1192)', () => {
+  const origPlatform = Object.getOwnPropertyDescriptor(process, 'platform') as PropertyDescriptor;
+
+  beforeEach(() => {
+    Object.defineProperty(process, 'platform', { ...origPlatform, value: 'win32' });
+  });
+
+  afterEach(() => {
+    Object.defineProperty(process, 'platform', origPlatform);
+  });
+
+  // string assertions, because this machine has no `cmd.exe` and no `pwsh` to paste into.
+  // `word()` single-quotes every one of these (a backslash is not a plain word), which `cmd.exe`
+  // reads as part of the name. Double quotes are what both Windows shells read, until the path
+  // holds `$` or a backtick, which PowerShell expands inside them
+  const plain = String.raw`C:\Users\chris\AppData\Local\sigil\runtimes\node\22.19.0`;
+  const spaced = String.raw`C:\Users\Chris Smith\AppData\Local\sigil\runtimes\node\22.19.0`;
+  const apostrophe = String.raw`C:\Users\O'Brien\AppData\Local\sigil\runtimes\node\22.19.0`;
+  const dollar = String.raw`C:\Users\foo$HOME\AppData\Local\sigil\runtimes\node\22.19.0`;
+  const ticked = 'C:\\Users\\foo`bar`\\AppData\\Local\\sigil\\runtimes\\node\\22.19.0';
+  const both = String.raw`C:\Users\O'Brien\$HOME\AppData\Local\sigil\runtimes\node\22.19.0`;
+
+  it.each([
+    ['a plain path', plain, `"${plain}"`],
+    ['a space', spaced, `"${spaced}"`],
+    ['an apostrophe', apostrophe, `"${apostrophe}"`],
+    ['a dollar', dollar, `'${dollar}'`],
+    ['a backtick', ticked, `'${ticked}'`],
+    // PowerShell doubles `'`, which is not bash's `'\''`. A dollar alone cannot see that
+    [
+      'a dollar beside an apostrophe',
+      both,
+      String.raw`'C:\Users\O''Brien\$HOME\AppData\Local\sigil\runtimes\node\22.19.0'`,
+    ],
+  ])('should quote a Windows cache path with %s', (_label, path, quoted) => {
+    expect(removeHint(path)).toBe(`rmdir ${quoted}, or del ${quoted} for a file`);
+  });
 });
