@@ -8,6 +8,19 @@ const require = createRequire(import.meta.url);
 const vitest = dirname(require.resolve('vitest/package.json'));
 
 /**
+ * Where a nested vitest keeps its module cache, inside the app the suite is run from.
+ *
+ * Vitest otherwise walks to the workspace root above the temp directory and writes
+ * `node_modules/.vitest-cache` there (SIG-1179). The path is relative, so vitest's
+ * `resolve(root, path)` lands in the app, which the suite's own removal then deletes.
+ * The two tests that spawn a nested suite spread this into the child's environment:
+ * `guides.test.ts` and `new-tui.test.ts`. `guides.ts` only builds the argv.
+ */
+export const NESTED_VITEST_CACHE: Readonly<Record<string, string>> = {
+  VITEST_FS_MODULE_CACHE_PATH: 'node_modules/.vitest-cache',
+};
+
+/**
  * The argv that runs a scaffolded app's own suite, from the app's directory:
  * what its `test` script runs, `vitest run`, with node directly rather than
  * through a package manager, and vitest's bin found under the

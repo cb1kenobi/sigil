@@ -874,7 +874,8 @@ scripts it will not run are something a caller has to be told; they arrive as
       the fallback is keyed on this process's pid, which every test file of the threads pool
       shares, so a bun another file started directly at the same moment could match it (it
       would need a `git` under it to be taken, and the failure says what was read); a read of
-      the table has a deadline (40 s, see SIG-1127 below) and is killed when it passes
+      the table has a deadline (`LISTING_DEADLINE`; SIG-1127 says why, and since SIG-1213 the
+      figures are under "The listing's numbers" below) and is killed when it passes
       it, the failure naming the listing and the time (SIG-1126; `processes()` takes the listing
       and the deadline, so a stand-in that never answers proves it); and a first
       read that takes longer than the whole timeout still misses the tree, which a longer
@@ -883,14 +884,17 @@ scripts it will not run are something a caller has to be told; they arrive as
       new message, the new loop passes) and the parentage by removing it; the Windows jobs
       are the only real proof of either.
     - **The real-bun case's steps share one budget, and what runs out first is named (SIG-1128).**
-      SIG-1126's 40 s is a limit on one read (it was 20 s for a while, which a cold first read on node 22 failed; see SIG-1127), and the case makes several slow steps in a row --
+      Each read has a deadline of its own, `LISTING_DEADLINE` (SIG-1126's 40 s; 20 s for a while,
+      which a cold first read on node 22 failed; 40 s again in SIG-1127; set again in SIG-1213),
+      and the case makes several slow steps in a row --
       the first read, the install with its stop (30 s on Windows), the reads that wait for bun and
       git to show up, and the wait and read that check the tree is gone -- each with a limit of its
       own and none counted against the others. A run in which each was slow and one read hung
       reached vitest's timeout (90 s then) first, and that failure says only that the test timed out, which is
-      what SIG-1126 set out to stop. Now `budgetOf(BUDGET)` is made when the case begins, with
-      `BUDGET` the test's timeout less 15 s (90 s then, 120 s since SIG-1127; `new-linters.test.ts`'s shape, which gives its install
-      and two lint runs one deadline), and every read is `listed(spent, step)`: it gets at most
+      what SIG-1126 set out to stop. Now `budgetOf(BUDGET)` is made when the case begins.
+      `BUDGET` is `TEST_TIMEOUT` less 15 s (the timeout was 90 s, then 120 s in SIG-1127; the
+      same shape `new-linters.test.ts` gives its install and two lint runs). Every read is
+      `listed(spent, step)`: it gets at most
       `LISTING_DEADLINE` and no more than is left, and one that does not answer fails as
       `<step> failed after it was given N ms: listing the process table ... timed out`. A step
       that begins with nothing left says so (`the budget ran out in <step>`, since SIG-1149) without starting. The
@@ -910,8 +914,8 @@ scripts it will not run are something a caller has to be told; they arrive as
       take its whole deadline. **Measured first, on macOS, before building the budget** (three runs
       of the real case at a load of 15 to 21): a read took 42 to 79 ms, and the check read the
       table **0 times** -- every process was gone by the first look or within one 25 ms poll. So
-      the multiplication is a failure-path cost (a tree of four, a survivor, four reads of up to
-      40 s each) and one read removes the multiplication and not the risk, which is what the budget
+      the multiplication is a failure-path cost (a tree of four, a survivor, four reads each up to
+      the read's own deadline) and one read removes the multiplication and not the risk, which is what the budget
       is for. Windows is SIG-1127's, below. **Proved** with stand-ins that use the
       budget up: a pause and then a read that never answers fails naming the second step in the
       budget's time and not the stand-in's 10 s; a step that begins with nothing left fails
@@ -921,7 +925,10 @@ scripts it will not run are something a caller has to be told; they arrive as
       failing only its own: `listed()` giving every read `LISTING_DEADLINE` (the two budget cases
       fail, the stand-in answering empty at 10 s and so not failing at all), and a read per
       survivor (the count is three). **Not shown** then, and shown by SIG-1149 below: that the real
-      case is wired to it. Still not shown: Windows's reads.
+      case is wired to it. Still not shown: Windows's reads. The seconds a read may take, and the
+      test's timeout, are `LISTING_DEADLINE` and `TEST_TIMEOUT`. The entry that sets them is where
+      a later change writes the number (SIG-1213's "The listing's numbers"); a second copy of the
+      seconds is what went stale here (SIG-1177).
     - **The real-bun case is one function the stand-ins run too, and its two unbounded steps have
       limits (SIG-1149).** SIG-1128 proved the budget with stand-in steps and left the real case
       to be read: putting any `listed(spent, ...)` in it back to `processes()` failed no test, since
@@ -952,17 +959,18 @@ scripts it will not run are something a caller has to be told; they arrive as
       Windows copies in process (`copyFileSync`), which nothing in this process can end, so a hang
       there is still vitest's timeout, and a listening that errors rather than waits is not caught
       either. The two limits are the rest of the budget: `COPY_DEADLINE` + `LISTEN_DEADLINE` +
-      `LISTING_DEADLINE` + the install's stop and slack is 95 s of the 105 s `BUDGET` (75 s of 75 s when
-      the deadline was 20 s and the test's timeout 90 s), so every step at its own limit still leaves
-      the install its time, with 10 s over that is room and not a figure to spend (the invariant test
-      holds the sum).
+      `LISTING_DEADLINE` + the install's stop and slack is a sum `should leave the install its time
+      after a first read that took the whole deadline` holds, and it leaves 10 s of `BUDGET` over.
+      That over is room and not a figure to spend. The same sum was 75 s of a 75 s budget when the
+      deadline was 20 s and the test's timeout 90 s, and 95 s of 105 s when the deadline was 40 s
+      and the timeout 120 s.
       A read given less than `MIN_LISTING` (1 s) is not started, and fails as `the budget ran out in
       <step>: N ms of the T ms ... were left, and it needs at least 1000 ms`: the warmest read
       measured on Windows took 0.45 s (SIG-1127), so a read given under a second says nothing about
       the listing, and a "timed out after 40 ms" blamed one that was never given the time. A read
       given more than that and less than `LISTING_DEADLINE` that still times out says so, and not
       that the budget ran out: the message gives the milliseconds it had, which is how to tell.
-    - **A listing's deadline is 40 s, and a cold first read is why (SIG-1127).**
+    - **A cold first read is why the listing's deadline went back to 40 s (SIG-1127).**
       SIG-1126's 40 s was taken from SIG-1123's 45.7 s case and nothing had timed a read on
       Windows. A first measurement said 20 s, and the first CI run that used it failed with
       `the first read of the process table failed after it was given 20000 ms` (run
@@ -997,7 +1005,7 @@ scripts it will not run are something a caller has to be told; they arrive as
       **The test's timeout went from 90 s to 120 s with it**, and `BUDGET` with it (105 s), because
       `LISTING_DEADLINE + INSTALL_WINDOWS + INSTALL_SLACK` has to stay inside `BUDGET` for a read
       that ends at its deadline not to be what makes the install refuse to start, and 40 + 30 + 10
-      is not inside 75. It is 80 of 105 now, which leaves 25 s for what `copyExecutable()` and the
+      is not inside 75. That was 80 of 105, which left 25 s for what `copyExecutable()` and the
       server cost and for ending the tree. The timeout is a bound on a failing test (a passing
       one is not slower), so a longer one costs nothing but a hung test's wait, which the named
       budget failures arrive before. `should leave the install its time after a first read that took
@@ -1005,10 +1013,10 @@ scripts it will not run are something a caller has to be told; they arrive as
       not at most 105000). The first version of this entry chose 20 s (run 49095445702 failed on it)
       and said no cheaper listing was warranted; that conclusion stands, since the slow part is the
       machine's first CIM query, which any listing that asks for a parent pid pays.
-      **Not shown:** the slowest cold first read there is (the failed run stopped at 20 s); a
-      40 s deadline that fires would say so by name and is the evidence to raise it from. Whether
-      node 22's jobs are slower because of the image they got is not known. (Since SIG-1213 the
-      deadline is 50 s and the test's timeout 130 s: see the SIG-1131 entry below.)
+      **Not shown:** the slowest cold first read there is (the failed run stopped at 20 s). A
+      `LISTING_DEADLINE` that fires would say so by name and is the evidence to raise it from.
+      Whether node 22's jobs are slower because of the image they got is not known. SIG-1213
+      set the deadline again; the figures are under "The listing's numbers", below.
 
   - **A manager has no controlling terminal, and a git dependency's ssh passphrase cannot
     be typed.** Measured on macOS (Darwin 27, node 24) under a pty from `Bun.spawn({

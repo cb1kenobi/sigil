@@ -10,6 +10,7 @@ import {
 } from '../../../src/extensions/install/index.js';
 import type { OutputStream } from '../../../src/terminal/index.js';
 import { runCommand } from '../../../src/testing/command.js';
+import { escapeRegExp } from '../../../src/util/escape-regexp.js';
 import { whichSync } from '../../../src/which.js';
 import { bunPty } from '../../bun-pty.js';
 import { copyExecutable, writeExecutable } from '../../executable.js';
@@ -3727,6 +3728,102 @@ describe('the process tree a test reads from the table', () => {
       ).toBe(105_000);
       // and the 10 s over it, which the steps after the first read use: it is room and not a figure
       expect(BUDGET - 105_000).toBe(10_000);
+    });
+
+    it('should name the constants where those notes used to state a 40 s listing deadline', () => {
+      // SIG-1126's 40 s, SIG-1127's 20 s and the return to 40 s, then SIG-1213:
+      // each left a present-tense figure in an earlier entry. The entries from
+      // SIG-1123's limit through the end of SIG-1127 hold history only, so they
+      // may not state the live figure of LISTING_DEADLINE, TEST_TIMEOUT or
+      // BUDGET, in any sentence. The spellings checked are `N s` and `N ms`
+      // (`50 s`, `50000 ms`): these notes already quote milliseconds
+      // (`given 20000 ms`). `50 seconds`, `50s` and `fifty seconds` are not how
+      // they write a duration. A digit or a dot before the figure is a longer
+      // number or a fraction (`150 s`, `0.50 s`), which a word boundary reads
+      // as the figure. Writing the current number back is how it went stale
+      // (SIG-1177). The notes wrap mid-phrase, so the check is on the words.
+      //
+      // What it costs: a future deadline that returns to a figure already in the
+      // history (it went 40, 20, 40 once) fails on true text, and the answer then
+      // is to drop that constant from the check, not to reword history. A figure
+      // dated `N s in SIG-` is history and is left alone (`50 s in SIG-1213`
+      // does not go stale). `SIG-1213's 50 s` is the present tense and is
+      // refused; the failure names the dated spelling. The milliseconds have no
+      // such exemption. The shape checks below only refuse the old sentence
+      // shapes.
+      const notes = readFileSync(
+        join(import.meta.dirname, '../../../src/extensions/install/AGENTS.md'),
+        'utf-8'
+      );
+      const flat = notes.replaceAll(/\s+/g, ' ');
+      const budgetAt = flat.indexOf("**The real-bun case's steps share one budget");
+      const afterBudget = flat.indexOf('**The real-bun case is one function');
+      const deadlineAt = flat.indexOf('the table has a deadline');
+      const coldRead = flat.indexOf("**A cold first read is why the listing's deadline");
+      const afterListing = flat.indexOf('**A manager has no controlling terminal');
+
+      expect(budgetAt, 'the SIG-1128 entry').toBeGreaterThan(-1);
+      expect(afterBudget, 'the entry after SIG-1128').toBeGreaterThan(budgetAt);
+      expect(deadlineAt, 'the SIG-1123 limit').toBeGreaterThan(-1);
+      expect(deadlineAt).toBeLessThan(budgetAt);
+      expect(coldRead, 'the SIG-1127 entry').toBeGreaterThan(afterBudget);
+      expect(afterListing, 'the entry after SIG-1127').toBeGreaterThan(coldRead);
+
+      const rewritten = flat.slice(deadlineAt, afterListing);
+      // `\b` sits between `.` and a digit, so `0.50 s` was read as `50 s`.
+      const boundary = String.raw`(?<![\d.])`;
+
+      for (const [name, ms] of [
+        ['LISTING_DEADLINE', LISTING_DEADLINE],
+        ['TEST_TIMEOUT', TEST_TIMEOUT],
+        ['BUDGET', BUDGET],
+      ] as const) {
+        const seconds = `${ms / 1000} s`;
+        const millis = `${ms} ms`;
+        // `50 s in SIG-1213` names when the figure was set. An undated `50 s` is
+        // the present tense that went stale. The same number of milliseconds is
+        // refused with no dated form: the way to record history is `N s in SIG-`.
+        const undated = rewritten.replaceAll(
+          new RegExp(boundary + escapeRegExp(seconds) + String.raw` in SIG-`, 'g'),
+          ''
+        );
+
+        expect(
+          undated,
+          `the entries through SIG-1127 state ${name}'s live figure, ${seconds} (write "${seconds} in SIG-nnnn" if it is history)`
+        ).not.toMatch(new RegExp(boundary + escapeRegExp(seconds) + String.raw`\b`));
+        expect(
+          undated,
+          `the entries through SIG-1127 state ${name}'s live figure, ${millis}`
+        ).not.toMatch(new RegExp(boundary + escapeRegExp(millis) + String.raw`\b`));
+      }
+
+      const budget = flat.slice(budgetAt, afterBudget);
+      expect(budget).toContain('LISTING_DEADLINE');
+      expect(budget).toContain('TEST_TIMEOUT');
+      expect(budget).not.toMatch(/\d+ s is a limit/);
+      expect(budget).not.toMatch(/up to \d+ s each/);
+      expect(budget).not.toMatch(/\d+ s since SIG-/);
+
+      const limits = flat.slice(deadlineAt, budgetAt);
+      expect(limits).toContain('LISTING_DEADLINE');
+      expect(limits).not.toMatch(/deadline \(\d+ s/);
+
+      // the old sentence shapes, only. A later note's own deadline is not this one
+      expect(rewritten).not.toMatch(/deadline is \d+ s/);
+      expect(flat).not.toContain('80 of 105 now');
+      expect(flat).not.toContain('40 s deadline that fires');
+      expect(flat).not.toContain('95 s of the 105');
+      // what the pointers name has to exist, and the pointers hold both phrases
+      // themselves: so the section by its own bold lead, and the test by its `it`
+      // line in this file's source
+      expect(flat).toContain("**The listing's numbers.**");
+      const title =
+        'should leave the install its time after a first read that took the whole deadline';
+      expect(flat).toContain(`\`${title}\``);
+      expect(readFileSync(import.meta.filename, 'utf-8')).toMatch(
+        new RegExp(String.raw`^\s*it\(\s*'` + escapeRegExp(title), 'm')
+      );
     });
 
     it('should refuse a step that needs more than is left, with what it had', () => {

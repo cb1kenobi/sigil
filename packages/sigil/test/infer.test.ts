@@ -3,7 +3,7 @@ import { options } from '../src/options.js';
 import type { CommandRegistry } from '../src/parser/command/command-registry.js';
 import { initCommand } from '../src/parser/command/init-command.js';
 import { parse } from '../src/parser/parse.js';
-import type { AnyCommand, Argument, Command, Schema } from '../src/types.js';
+import type { AnyCommand, Argument, Command, OptionDeclarations, Schema } from '../src/types.js';
 import { describe, expect, it } from 'vitest';
 
 /**
@@ -638,9 +638,14 @@ describe('a command declared under Schema.commands', () => {
   });
 });
 
-// SIG-1151. A `command()` that declares neither options nor args is `Command<{}, []>`,
-// which `Command` itself refuses (it is invariant in `A`) and `AnyCommand` takes. These
-// are the places a hook or a host puts one.
+// SIG-1151 left a `command()` that declares neither options nor args as `Command<{}, []>`,
+// which `Command` refuses: it is invariant in `A`, so neither instantiation assigns to
+// the other. That call declares nothing, so a key read off `argv` is `unknown` and
+// `argv` itself is the wide record. The result is `Command & Command<{}, []>` (SIG-1171):
+// assignable to `Command`, to `Command<{}, []>` and to any `Command<{}, A>`. A call that
+// declared something stays `Command<O, A>`. Inside a generic wrapper the result is the
+// deferred conditional, which is assignable to the `Command<O, A>` the wrapper names; it
+// is not that type. `AnyCommand` holds a command whatever it declared.
 describe('a command() handed to the places that hold any command', () => {
   it('should be accepted by the registry, by initCommand() and by AnyCommand', () => {
     async function hand(registry: CommandRegistry): Promise<void> {
@@ -650,6 +655,122 @@ describe('a command() handed to the places that hold any command', () => {
       void held;
     }
     expect(hand).toBeTypeOf('function');
+  });
+
+  it('should be assignable to Command and to Command<{}, []> when it declares nothing', () => {
+    const bare = command({ run() {} });
+    const held: Command = bare;
+    const narrow: Command<{}, []> = bare;
+    expectType<Command & Command<{}, []>>()<typeof bare>(true);
+    expectType<Command>()<typeof held>(true);
+    expectType<Command<{}, []>>()<typeof narrow>(true);
+    const explicit = command({ options: {}, args: [] });
+    const explicitWide: Command = explicit;
+    const explicitNarrow: Command<{}, []> = explicit;
+    const annotated: Command = command({
+      run({ argv }) {
+        expectType<unknown>()<typeof argv.anything>(true);
+      },
+    });
+    expect(bare).toBe(held);
+    expect(narrow).toBe(bare);
+    expect(explicit).toBe(explicitWide);
+    expect(explicit).toBe(explicitNarrow);
+    expect(annotated.run).toBeTypeOf('function');
+  });
+
+  it('should be the Command<O, A> a generic wrapper names as its return type', () => {
+    function optionsOnly<const O extends OptionDeclarations>(options: O): Command<O, []> {
+      return command({ options });
+    }
+    function argsOnly<const A extends readonly (string | Argument)[]>(args: A): Command<{}, A> {
+      return command({ args });
+    }
+    const port = optionsOnly({ '--port <n>': { type: 'int' } });
+    const directPort = command({ options: { '--port <n>': { type: 'int' } } });
+    const entry = argsOnly(['<entry>']);
+    const directEntry = command({ args: ['<entry>'] });
+    expectType<typeof directPort>()<typeof port>(true);
+    expectType<typeof directEntry>()<typeof entry>(true);
+    expect(port).toEqual(directPort);
+    expect(entry.args).toEqual(directEntry.args);
+  });
+
+  it('should stay the narrow command when it declares an option or an argument', () => {
+    type Different<A, B> = Exact<A, B> extends true ? false : true;
+    const withOption = command({
+      options: { '--port <n>': { type: 'int' } },
+      run({ argv }) {
+        expectType<number>()<typeof argv.port>(true);
+      },
+    });
+    const withArg = command({
+      args: ['<entry>'],
+      run({ argv }) {
+        expectType<string>()<typeof argv.entry>(true);
+      },
+    });
+    expectType<true>()<Different<typeof withOption, Command>>(true);
+    expectType<true>()<Different<typeof withArg, Command>>(true);
+    // annotating the result Command must not widen argv, and the assignment stays an error
+    // @ts-expect-error -- a command that declared an option is not the wide Command
+    const annotated: Command = command({
+      options: { '--port <n>': { type: 'int' } },
+      run({ argv }) {
+        expectType<number>()<typeof argv.port>(true);
+      },
+    });
+    expect(withOption).toBeTypeOf('object');
+    expect(withArg.args).toEqual(['<entry>']);
+    expect(annotated).toBeTypeOf('object');
+  });
+
+  // The intersection is related property by property, so the bare result assigns to a
+  // slot whose args list it never declared. Neither `Command` nor `Command<{}, []>`
+  // does, and a slot whose options require a key does not either (SIG-1171).
+  it('should be assignable to any Command<{}, A> when it declares nothing', () => {
+    const bare = command({ run() {} });
+    const one: Command<{}, readonly ['<a>']> = bare;
+    const two: Command<{}, readonly ['<a>', '[b...]']> = bare;
+    const strings: Command<{}, string[]> = bare;
+    function runIt(c: Command<{}, readonly ['<a>']>): Command<{}, readonly ['<a>']> {
+      return c;
+    }
+    const passed = runIt(bare);
+    function refusesWide(wide: Command): void {
+      // @ts-expect-error -- Command is invariant in A, so the wide command is not a declared list
+      const declared: Command<{}, readonly ['<a>']> = wide;
+      expect(declared).toBe(wide);
+    }
+    function refusesEmpty(empty: Command<{}, []>): void {
+      // @ts-expect-error -- Command<{}, []> alone is not a declared args list
+      const declared: Command<{}, readonly ['<a>']> = empty;
+      expect(declared).toBe(empty);
+    }
+    function refusesRequiredOptions(): void {
+      // @ts-expect-error -- {} does not extend an options object with a required key
+      const ported: Command<{ '--port <n>': { type: 'int' } }, []> = bare;
+      expect(ported).toBe(bare);
+    }
+    expect(one).toBe(bare);
+    expect(two).toBe(bare);
+    expect(strings).toBe(bare);
+    expect(passed).toBe(bare);
+    expect(refusesWide).toBeTypeOf('function');
+    expect(refusesEmpty).toBeTypeOf('function');
+    expect(refusesRequiredOptions).toBeTypeOf('function');
+  });
+
+  // Subtype reduction drops the bare member, which is assignable to the declared one,
+  // so the array is that element's type and its `argv` names the argument (SIG-1171).
+  it('should reduce a mixed array literal to the command that declared an argument', () => {
+    const mixed = [command({ run() {} }), command({ args: ['<a>'] })];
+    expectType<Command<{}, readonly ['<a>']>[]>()<typeof mixed>(true);
+    type Elem = (typeof mixed)[number];
+    type ElemArgv = Parameters<NonNullable<Elem['run']>>[0]['argv'];
+    expectType<string>()<ElemArgv['a']>(true);
+    expect(mixed[0]).toBeTypeOf('object');
+    expect(mixed[1]?.args).toEqual(['<a>']);
   });
 });
 
@@ -680,5 +801,13 @@ describe('the args list command() infers', () => {
     });
     expectType<Command<{}, readonly ['<entry>', '[rest...]']>>()<typeof held>(true);
     expect(held.args).toEqual(['<entry>', '[rest...]']);
+  });
+
+  // An overload is not instantiated per call, so passing `command` itself widened this
+  // to the constraint. One signature infers the tuple the element wrote (SIG-1170).
+  it('should infer the tuple when command is passed as a callback', () => {
+    const mapped = [{ args: ['<a>'] as const }].map(command);
+    expectType<Command<{}, readonly ['<a>']>[]>()<typeof mapped>(true);
+    expect(mapped[0]?.args).toEqual(['<a>']);
   });
 });

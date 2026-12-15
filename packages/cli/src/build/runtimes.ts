@@ -50,6 +50,7 @@
  * `compile.executablePath` -- see "Bun cross-targets" in AGENTS.md.
  */
 
+import { windowsWord, word } from '../shell.ts';
 import {
   BUN_COMPILES_FROM,
   canBuildSea,
@@ -954,8 +955,8 @@ export async function holding<T>(leases: readonly Lease[], run: () => T): Promis
  * rename is atomic, and the loser's record and executable are byte-identical to
  * the winner's -- both hashed the same verified archive -- and replace them. Where
  * a rename over a running executable is refused (Windows, while another build is
- * running that very file), the entry already there is used if `distrust()`
- * accepts it.
+ * running that very file), the entry already there is used if `distrustOnce()`
+ * accepts it, including on the second look a `'replaced'` gets (SIG-1185).
  *
  * A directory an interrupted run left behind is removed once it is an hour old
  * (`sweep()`), because Ctrl-C ends the process without running a `finally`. A
@@ -1119,16 +1120,29 @@ async function download(runtime: Runtime, version: string, target?: Target): Pro
     } catch (error) {
       // Windows refuses to replace an executable another build is running. That
       // build put the same verified bytes there, so what is there is used if it
-      // still answers to the record -- and its removal is attempted (unless another build changed it
-      // meanwhile, SIG-1148), and this fails with the rename's own error, whether or not
-      // the removal worked (SIG-1129), if not
-      if (existsSync(binary) && distrust(runtime, version, binary, target) === undefined) {
+      // still answers to the record. A `'replaced'` is looked at once more
+      // (SIG-1185, the same second look `resolve()` gets): the entry that was
+      // judged is gone, and what is there now is used when that look passes.
+      // Otherwise its removal is attempted (unless another build changed it
+      // meanwhile, SIG-1148), and this fails with the rename's own error, whether
+      // or not the removal worked (SIG-1129)
+      if (existsSync(binary) && distrustOnce(runtime, version, binary, target) === undefined) {
         return binary;
       }
 
-      if (again && (error as NodeJS.ErrnoException).code === 'ENOENT') {
-        // two `ENOENT`s are a removal twice only if what is at the entry path is what a removal
-        // leaves: nothing, or a directory a third build made. A link there is not (SIG-1184)
+      const code = (error as NodeJS.ErrnoException).code;
+
+      // two `ENOENT`s are a removal twice only if what is at the entry path is what a removal
+      // leaves: nothing, or a directory a third build made. A link there is not (SIG-1184). A file
+      // or a link to a file makes `mkdir` answer `EEXIST`, a link to itself answers `ELOOP`, and a
+      // link whose target runs through a file answers `ENOTDIR`, before a second `ENOENT` can be
+      // asked about, and those are the same situation (SIG-1191)
+      if (
+        code === 'EEXIST' ||
+        code === 'ELOOP' ||
+        code === 'ENOTDIR' ||
+        (again && code === 'ENOENT')
+      ) {
         const left = leftBy(into);
 
         if (left) {
@@ -1136,7 +1150,9 @@ async function download(runtime: Runtime, version: string, target?: Target): Pro
             `Could not cache ${runtime} ${version}: ${escapeControls(into)} is ${left}, and the cache entry has to be a directory there.\n  Nothing unverified was used and nothing was cached. Remove it (${removeHint(into)}) and run it again.`
           );
         }
+      }
 
+      if (again && code === 'ENOENT') {
         throw new CLIError(
           `Could not cache ${runtime} ${version}: another build removed its cache entry twice while this one was filling it.\n  Nothing unverified was used. Run it again.`
         );
@@ -1156,41 +1172,68 @@ async function download(runtime: Runtime, version: string, target?: Target): Pro
 
 /**
  * What is at a cache entry's path that no removal leaves behind, as the words that finish
- * "<path> is ...", or `undefined` when it is what a removal leaves (SIG-1184).
+ * "<path> is ...", or `undefined` when it is what a removal leaves (SIG-1184, SIG-1191).
  *
- * Asked after the second `ENOENT` of a download's `place()`, because a dangling link makes
- * `mkdir` answer `ENOENT` every time and that is not another build's doing. `lstat`, so a link
- * is seen and not followed. A removal leaves nothing, or a directory a third build made since,
- * so those are the answers it is not. Only a link is reported: a file there makes `mkdir` answer
- * `EEXIST`, which ends the build before a second `ENOENT` can be asked about. The read is itself racy against a third build, and that
- * is accepted: the answer is a message, and nothing unverified is used either way.
+ * Asked when `mkdir` failed in a way that is not another build's removal: a second `ENOENT`
+ * (a dangling link makes `mkdir` answer that every time, SIG-1184), an `EEXIST` (a file, or a
+ * link `mkdir` followed to a file), an `ELOOP` (a link to itself) or an `ENOTDIR` (a link `mkdir`
+ * followed through a file, SIG-1191). `lstat`, so a link is seen and not followed. A removal leaves
+ * nothing, or a directory a third build made since, so those are the answers it is not. The read is
+ * itself racy against a third build, and that is accepted: the answer is a message, and nothing
+ * unverified is used either way.
  *
  * @param path - The entry's directory.
  * @returns A description of what is there, escaped, or `undefined`.
  */
 function leftBy(path: string): string | undefined {
   try {
-    if (!lstatSync(path).isSymbolicLink()) {
-      return undefined;
+    const found = lstatSync(path);
+
+    if (found.isSymbolicLink()) {
+      let target = '';
+
+      try {
+        target = ` to ${escapeControls(readlinkSync(path))}`;
+      } catch {
+        // a link that cannot be read is still a link
+      }
+
+      return `a link${target}`;
     }
 
-    let target = '';
-
-    try {
-      target = ` to ${escapeControls(readlinkSync(path))}`;
-    } catch {
-      // a link that cannot be read is still a link
+    // a directory is what a removal leaves. anything else `mkdir` refused is in the way
+    if (!found.isDirectory()) {
+      return 'a file';
     }
 
-    return `a link${target}`;
+    return undefined;
   } catch {
     return undefined;
   }
 }
 
-/** How to remove what `leftBy()` found, in the words of the platform the user is on. */
-function removeHint(path: string): string {
-  const quoted = `"${escapeControls(path)}"`;
+/**
+ * How to remove what `leftBy()` found, as a command the shell reads back as this path (SIG-1192).
+ *
+ * On POSIX the path goes through `word()`, so `$`, a backtick and `"` stay part of the path, and a
+ * path that is one plain word stays bare. On Windows it goes through `windowsWord()`: double quotes,
+ * which `cmd.exe` and PowerShell both read, unless the path holds `$`, a backtick or a
+ * typographic double quote (U+201C, U+201D, U+201E). That path is a PowerShell single-quoted
+ * string, and `cmd.exe` reads the quotes as characters of the name. A double-quoted path
+ * holding `%NAME%` for a variable that is set is right in PowerShell only: `cmd.exe` expands
+ * `%NAME%` inside the quotes.
+ * `escapeControls()` runs after either quoter, so a control character in the path is still not a
+ * sequence on the terminal. The Windows commands are `rmdir` and `del`, which PowerShell runs as
+ * `Remove-Item`.
+ *
+ * Exported so a test can hand it a `C:\` path. Reaching the hint through `resolve()` means a
+ * download, and on POSIX that path is not one the cache can hold.
+ *
+ * @param path - The cache entry's path.
+ * @returns The command, or on Windows the two commands, with the path quoted for that shell.
+ */
+export function removeHint(path: string): string {
+  const quoted = escapeControls(process.platform === 'win32' ? windowsWord(path) : word(path));
 
   return process.platform === 'win32'
     ? `rmdir ${quoted}, or del ${quoted} for a file`
@@ -1589,7 +1632,9 @@ function distrust(
  * checked against its own record by the same `distrust()` -- the same record, the same hash, and a
  * removal if it fails -- and used if it passes, which saves the download the first answer would
  * have started. **Once**: a second `'replaced'` is another build at work again, and chasing it is
- * a loop with no end, so the caller downloads as it did before.
+ * a loop with no end, so the caller downloads as it did before. The rename `catch` in `download()`
+ * asks too (SIG-1185): it uses only whether the answer is `undefined`, and fails with the rename's
+ * own error where the other two callers download.
  *
  * What the caller is told when it does download is the **first** answer, which is the true one:
  * the entry it judged was changed by another build. The second check is only a reason it did not

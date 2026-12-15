@@ -4681,8 +4681,58 @@ other is refused with numbers.
   and these pass. A planted `.git` is no ceiling under a **workspace root**, though, since the
   walk goes past a `.git` with one above it: so `runtime-range-followups.test.ts` also mocks home
   to the temp directory unless a test names another, and nothing at or above `TMPDIR` is read.
-  The spawned toolchain tests in `runtime-range.test.ts` cannot mock `node:os` and have the
-  `.git` alone, so a `TMPDIR` inside a pnpm or Yarn workspace can still break those.
+  A spawned toolchain cannot mock `node:os`. The refusals in `runtime-range.test.ts` plant a
+  workspace root that names no manager (`capped()`, SIG-1179), which stops the walk whatever is
+  above. The one spawned app that is in range never walks.
+
+  **The rest of the suite was audited for a lockfile and for a workspace root above the temp
+  directory (SIG-1179).** SIG-1150 planted the boundary in the tests it was looking at. The
+  walk is reached from a test in exactly two files, and `should list every test that reads a
+  package manager from a temp directory` fails when another file under a `test/` directory
+  imports `build/package-manager` or `build/runtime-range`. Matching the import is what sees
+  a renamed binding (`packageManagerOf as pm`, then `.map(pm)`) and a helper that is not
+  itself a `*.test.ts`, which a scan for `name(` missed.
+  `runtime-range-followups.test.ts` plants `bounded()` and mocks home to the temp directory,
+  and each assertion that names a manager plants that answer in a directory the test owns.
+  `runtime-range.test.ts` plants `bounded()` and `capped()` on every app whose refusal walks.
+  `capped()` writes `workspaces: []`, a workspace root that names no manager, so a
+  `pnpm-workspace.yaml` above the temp directory cannot reopen the walk the way a planted
+  `.git` allows. The hoisted runtime reached through a symlink used to discard the bounded
+  root `appWith()` had made, so a `yarn.lock` above the temp directory changed `npm install`
+  into `yarn add` while the assertion matched only the version. It now plants that lockfile
+  under a workspace root, and the repository is `capped()`, so the refusal has to say `npm
+  install`. Taking `capped()` off fails that test on `yarn add`, and fails `should refuse
+  with npm install when a workspace root sits above the app` on `pnpm add`. A spawned `sigil
+  check` or `sigil build` from this checkout does not walk: the toolchain's peer range is
+  `workspace:^`, and `checkRuntime` returns before the install line. The only spawned
+  toolchain with a real range is `toolchainWith()` in that same file. The app it lets through
+  is in range, so the walk never runs; the three it refuses are `capped()`.
+
+  The first pass ran the suite with `TMPDIR` under a `yarn.lock` and a `bun.lock`: 630 files
+  passed, 2 skipped; 25897 tests passed, 48 skipped. The review then ran it under a
+  `pnpm-workspace.yaml` and a `package.json` with `workspaces`, and six tests failed, four
+  of them in-process `checkRuntime()` calls in `runtime-range.test.ts` and two spawned
+  `sigil check` / `sigil build` refusals from the same file. With `capped()` on those
+  refusals, the same shape -- a `pnpm-workspace.yaml` and `workspaces: ["members/*"]`, a
+  root the walk cannot pass and a glob that does not name the temp directory -- passed:
+  630 files, 2 skipped; 25902 tests passed, 48 skipped. Nothing was written above `TMPDIR`.
+  A glob of `**` is a different question: npm then treats every temp package as a member of
+  that root, which is npm's own workspace membership and not this walk.
+
+  Two nested vitest runs read that same workspace root to place their module cache, and with
+  one above `TMPDIR` they used to write `node_modules/.vitest-cache` there. The pass or fail
+  did not change, and a lockfile alone did not trigger it. They are the guides' `$ npm test`
+  steps (`guides.test.ts`, the Testing guide among them) and the scaffolded suites in
+  `new-tui.test.ts`. Both spread `NESTED_VITEST_CACHE`, which sets
+  `VITEST_FS_MODULE_CACHE_PATH` to `node_modules/.vitest-cache` and vitest resolves inside
+  the app. `should keep a nested vitest cache inside the temp app when a workspace root is
+  above it` fails when that variable is absent: the cache appears above the temp directory.
+  Vitest still asks `searchForWorkspaceRoot` for `server.fs.allow`. That read writes nothing
+  and changes no result. A real `npm install` (`new-linters.test.ts`) and a real `bun install`
+  (`dependencies.test.ts`) do not treat a `yarn.lock` or a `bun.lock` above the temp directory
+  as a workspace. Nothing in the suite runs a real `pnpm install` in a temp directory.
+  `installedPnpmVersion()` only asks `pnpm --version`, and the website's package manager is
+  browser storage.
 
   **`pnpm add` at a workspace root says `-w`, measured (SIG-1150).** Adding a tarball in a
   scratch workspace (`pnpm-workspace.yaml` plus a member package, a scratch store): **pnpm 9.15.9
@@ -6997,15 +7047,67 @@ export became API by default and was found at the release that had to keep it.
 - **Values only, for now.** A type follows the function that takes or returns it, so a
   type check would ask a second time what the first answer settled. A type check is a
   follow-up. The planner's decision, 2026-12-14.
-- **"Documented" is an identifier in a code span or a code block, by name and not by
-  subpath.** `codeIdentifiers()` reads a fenced block whole and a backtick span anywhere
-  else, and **never prose**, one block at a time so a stray backtick cannot turn the rest of a page into code -- a paragraph, a list item, a blockquote, a heading or a table row, since a span crosses none of them, and a list with no blank lines between its items is one block per item -- and an unclosed fence throws: the word `text` in a sentence documents nothing. It is by
-  name because a section per subpath would dictate the README's layout, and the price is
-  that one name documented anywhere covers a same-named export elsewhere (the two `text`
-  functions, the two `applyProps`). `default` is never found, since it is a keyword in
-  every example that has one. A name that merely occurs in an example's code, as `box`
-  does in a snippet about something else, counts: the test cannot tell a mention from a
-  definition, and a real page for it is the reviewer's call and not this test's.
+- **"Documented" is an identifier in a code span or a code block of the section
+  about that subpath (SIG-1230).** `codeIdentifiers()` still reads a fenced block
+  whole and a backtick span anywhere else, and **never prose**, one block at a time
+  so a stray backtick cannot turn the rest of a page into code -- a paragraph, a
+  list item, a blockquote, a heading or a table row, since a span crosses none of
+  them, and a list with no blank lines between its items is one block per item --
+  and an unclosed fence throws: the word `text` in a sentence documents nothing.
+  Which subpath that name counts for is `documentedIn()`. A section runs from a
+  heading to the next heading of the same rank or higher. It documents its names
+  for every subpath the heading names, and for any subpath an ancestor heading
+  names. A value import counts too, unless a heading in that chain names a
+  different subpath: `./components` over an import from `./components/spinner`
+  counts, because one extends the other, and `./layout` over an import from
+  `./style` does not. The root is not an extension of a subpath, nor a subpath
+  of one, so an import from `@ttylabs/sigil` under `./layout` does not document
+  the root for that section. That is how `` `percent` of `available` `` in the layout
+  table stopped counting as `percent()` on `./style` (SIG-1230). An import's own
+  names are still that import's subpath. A word in a string or a comment inside a
+  fence counts for a subpath a heading names, and not for a subpath the fence only
+  imports, which is how the config layer `'runtime'` stopped counting as
+  `runtime()`. A template literal is a string around its `${}` interpolations,
+  and an interpolation is code, so a name there counts for a subpath the fence
+  only imports. An import's specifier is a path and is not read for names, and
+  neither is a span that spells a subpath exactly: `` `@ttylabs/sigil/jsx-runtime` ``
+  does not document `jsx`, and a leaf import under `./components` does not
+  document the leaf's function on the barrel. An import in a level-1 heading's
+  own blocks is the introduction and is not inherited by later sections, so the
+  README's opening import from `@ttylabs/sigil` does not document the root entry
+  for the rest of the page. A span that is exactly `` `sigil` `` still makes that
+  one block about the root
+  entry, and in prose that span usually means the command. Nothing the root
+  exports is decided only by that span. An import is a statement that starts a
+  line. Its clause stops at `;`, at the next line that
+  starts an import, or at the first `from` followed by a quote, so a missing
+  semicolon cannot attach a later specifier to an earlier import, and the word
+  `import` in a comment is not one. A line that starts with the word `import`
+  and whose first such `from` names a sigil subpath is still read as one, which
+  is what a wrapped import is, and a text fence is not told apart from code. A
+  heading that names two subpaths is about both. A prose block also documents
+  its own names for a subpath a span in that block spells exactly
+  (`` `@ttylabs/sigil/components/palette` ``, `` `sigil/ansi` ``),
+  so one sentence can name the entry it is about without the rest of the section
+  becoming about it. The cost is the other spans in that same block: one span
+  naming `./element` makes every span in the block count for it, which is how a
+  list of Markdown block kinds counted `paragraph` for `./element`. `paragraph()`
+  is written under `sigil/element`, which is the function. A guide whose first
+  paragraph names exactly one subpath, and whose introduction names no other, is
+  that subpath: `testing.md` is `./testing`,
+  and a mention of `@ttylabs/sigil/signals` further down `errors.md` is not the page.
+  SIG-1220 matched by name alone, so a name written under one subpath covered
+  every other subpath that exported the spelling. `parseSelector`, written in the
+  selector-syntax error and not under `./style`, was one. A name exported from
+  two subpaths now has to be shown for both.
+  The copied-component allowlist stays by name across subpaths, because a barrel
+  re-exports the same binding the component imported from the leaf. `default` is
+  never a documented name. A name that merely occurs in an example's code, as
+  `box` does in a snippet about something else, still counts for the subpaths
+  that section is about: the test cannot tell a mention from a definition, and a
+  real page for it is the reviewer's call and not this test's. `should not count
+  a name documented under one subpath as documented under another` is the guard,
+  and it fails when the lookup is a flat set again.
 - **The copied components' allowlist is computed.** `registryImports()` parses each
   `registry/*.ts` with `oxc-parser` and reads its import and re-export declarations, so a
   docblock's example import is not an import, and a `type` import is not a value. The
@@ -7017,7 +7119,7 @@ export became API by default and was found at the release that had to keep it.
 - **The pending list is a ratchet.** `PENDING` is grouped by the ticket that settles each
   name, and one group has **no ticket**: names nobody has decided,
   which is a follow-up and not a place to leave them. An entry fails when the name is no
-  longer exported, is documented, or is imported by a copied component -- so a list cannot
+  longer exported, is documented for that subpath, or is imported by a copied component -- so a list cannot
   outlive its reason, and a ticket that documents or unexports a name fails the test until
   it takes the name off. Also when it is listed twice, or is on `ALLOWED` too, since a name
   allowed on purpose is decided. `ALLOWED` follows the same rule, fails a name listed twice and
@@ -7056,11 +7158,13 @@ SIG-1225, 5 for SIG-1226 and 139 for no ticket. Once SIG-1221, SIG-1223 and SIG-
 merged it was 234: 1 for SIG-1222, 89 for SIG-1224 (`diffCells`, SIG-1225's rename of the
 canvas `diff`, joined it, since the old name passed only because the components' `diff()`
 is documented), 5 for SIG-1226 and 139 for no ticket. With SIG-1222 and SIG-1226 merged
-too it was 228: 89 for SIG-1224 and 139 for no ticket. With SIG-1224 merged it is the 139 with no ticket, and every ticketed group is gone. Sabotaged each way: an export appended to
+too it was 228: 89 for SIG-1224 and 139 for no ticket. With SIG-1224 merged it was the 139 with no ticket, and every ticketed group is gone. SIG-1230 documented `decrypt()` and took that name off `./components` and `./components/decrypt`, leaving 137. A second pass put `jsx` on that list beside `Fragment`, `jsxDEV` and `jsxs`, the one export whose only evidence was the spelling of `./jsx-runtime`, and took `createDecrypt` off `./components` and `./components/decrypt` because the README now has a `createDecrypt(options)` entry of its own under `sigil/components`, beside `decrypt(text)`. Being named as the caller in the `decryptReveal()` sentence would not have been enough. That left 136. Sabotaged each way: an export appended to
 `dist/ansi.mjs` fails the decided check and the declarations check; a name taken out of
 `dist/ansi.d.mts`'s export list fails the declarations check; an `internal/routes` import added to
 a registry file fails the copied-component check; a name taken off `PENDING` fails the decided
-check, a stale one fails the ratchet, and a name put on `DROPPED_BY_EMITTER` fails the
+check, a stale one fails the ratchet, a name documented under one subpath and read as
+documented under another fails `should not count a name documented under one subpath as
+documented under another`, and a name put on `DROPPED_BY_EMITTER` fails the
 emitter-drop check unless it is on `PENDING` and the declarations check while it is still
 declared (`./which` `candidates`, which is both).
 
@@ -7821,7 +7925,17 @@ about what a valid app is would be the worse half of the feature.
   entry and `fetch` refuses; the previous release must survive, and a loss during the compile must not,
   so the limit cannot widen or close unannounced). Removing the call fails the first.
 
-  **A second limit, found in review:** `clean()` is also where a `--out` that holds a module of the bundle's graph is refused, and that one cannot be asked without emptying it, so the look comes before that refusal. With a runtime lost during the bundle **and** such an `--out`, the build fetches (online) or fails on the fetch (offline) where it would have refused. Nothing is lost -- the previous output is untouched either way -- and splitting `clean()` to ask first would change a function `sigil build` shares, for two rare conditions at once; it is recorded rather than done.
+  **The module refusal is asked before that look (SIG-1193).** `clean()` is also where an `--out` that
+  holds a module of the bundle's graph is refused, and the paragraph above put the look first, so a
+  runtime lost during the bundle **and** such an `--out` fetched (online) or failed the fetch
+  (offline) where it would have refused. Nothing was lost -- the previous output is untouched either
+  way -- and the user was told the wrong reason. The refusal is `assertNoBundledModule()`, split out
+  of `clean()` the way `assertCleanable()` was, and `sigil package` calls it before the look.
+  `clean()` still asks it immediately before the removal, so the emptying stays guarded by the
+  question and `sigil build`, which calls `clean()` once from `beforeWrite` with nothing between the
+  two halves, behaves as before. `package-refetch-before-clean.test.ts` pins the ordering: the
+  stand-in bundle returns a module under `--out`, the entry is removed and `fetch` refuses, and the
+  refusal is what is printed. Calling the look before the ask fails that test with `Could not download`.
 
   **Bun's two uses of `holding()` are tested with a stand-in `bun` (SIG-1188).** The cross-target
   runtime that is embedded is a second lease beside the `bun` that bundles, and `bunVersion()` is the
@@ -7846,6 +7960,18 @@ about what a valid app is would be the worse half of the feature.
   fails: `holding([exec], ...)` in place of the embed's lease in `compileAll()` fails all three embed
   cases, and a bare `bunVersion(exec.path)` in place of the one in `resolveEmbeds()` fails all four
   `bunVersion()` cases.
+
+  **A cross-target embed lost before `clean()` is SIG-1190's look before `clean()` (SIG-1194).**
+  SIG-1190's test removes the host runtime, and the embed is the other lease in the same `holding()`
+  call. The embed cases above remove it while bundling with the origin still serving, so the refetch
+  succeeds and a compile runs; none of them is the failure. `should leave the previous output as it
+  was when a cross-target embed went after it was resolved and cannot be fetched again` in
+  `package-bun-lost.test.ts` removes the embed in the stand-in bundle -- after `resolveEmbeds()` and
+  before the look -- and then `fetch` refuses. The previous `--out` survives, the error names that
+  target's download, and no compile runs. Leaving the embeds out of the look empties `--out` and the
+  failure moves into `compileAll()`, which wraps the same download as `Could not package`. The test
+  asserts the previous output and that the error is not that wrap; the edit fails on the wrap. The
+  `compileAll()` sabotage above does not reach this case: the look fails first.
 
   **Not a test: how often it happens unforced**, which is the answer to "reliably". Measured on macOS
   (arm64, node 26.14), 40 runs a row, two builds started a gap apart over an entry holding a stale
@@ -7898,22 +8024,89 @@ about what a valid app is would be the worse half of the feature.
   `mkdir` answer `ENOENT` every time. After the second `ENOENT`, `download()` now `lstat`s the entry's
   directory, never following a link: a **link** there ends in
   `<path> is a link to <target>, and the cache entry has to be a directory there`, with `rm` (or `rmdir`
-  and `del` on Windows) to clear it and the old message's bare "Run it again." gone, and **anything else**,
-  nothing or a directory,
+  and `del` on Windows) to clear it and the old message's bare "Run it again." gone, and **nothing or a
+  directory**,
   which is what a removal leaves and what a third build recreating the entry leaves, keeps the
   `removed its cache entry twice` message as before. The path and the link's target are echoed through
-  `escapeControls()`, since a link's target is whatever its maker wrote. A file at the path is not asked about: it makes `mkdir` answer `EEXIST`, which fails the build at once
-  with that error, and neither it nor a link to a file reaches a second `ENOENT` (measured by the review;
-  a link to itself is `ELOOP`). **The limit that stays:** the
-  `lstat` is a second look and is itself racy against a third build -- a build that recreates the entry
-  between the `ENOENT` and the look is read as a double removal, and one that replaced a link in that
+  `escapeControls()`, since a link's target is whatever its maker wrote. A file at the path, a link to a
+  file, a link to itself, and a link whose target is a path under a file do not reach a second `ENOENT`:
+  `mkdir` answers `EEXIST` for a file and a link to a file and `ELOOP` for a link to itself (measured by
+  the review of SIG-1184), and `ENOTDIR` for a link through a file (measured by the review of SIG-1191).
+  They are the same refusal, read on those codes rather than left as Node's error (SIG-1191, below).
+  **The limit that stays:** the `lstat` is a second look and is itself racy against a third build -- a
+  build that recreates the entry between the `ENOENT` and the look is read as a double removal, and one
+  that replaced a link in that
   window is read as nothing -- which is accepted because the answer is only which message is written:
   nothing unverified is used and nothing is cached either way, and the link is never removed or
   followed by the build. Only the entry's directory is looked at; a dangling link at the record or the
   executable path inside an entry is replaced by the rename onto it and never reached this error.
   `runtimes-broken-link.test.ts` makes the link (a junction, which needs no privilege on Windows), and
-  with the `lstat` taken out the first two of its three tests fail; with the target left unescaped the
-  second does.
+  with the `lstat` taken out the first two tests of the dangling-link describe fail; with the target
+  left unescaped the second does.
+
+  **A file, a link to a file, a link to itself, or a link through a file is the same refusal (SIG-1191).**
+  The paragraph above stopped at a dangling link, because a file makes `mkdir` answer `EEXIST` and a
+  link to itself answers `ELOOP`, so the build failed with Node's own error before a second `ENOENT`
+  could be asked about. A link to a file is that same `EEXIST`: `mkdir` follows the link, sees a file,
+  and stops. A link whose target is a path under a file is `ENOTDIR` instead: `mkdir` follows it, and
+  the component before the last is a file rather than a directory (measured by the review of SIG-1191).
+  Nothing unverified is used in any of them, and the message named the syscall rather than what is in
+  the way or how to clear it. So an `EEXIST`, an `ELOOP` or an `ENOTDIR` from `place()` is read by the
+  same `leftBy()` as the second `ENOENT`, and thrown as the same `CLIError`: the path, `is a file` or
+  `is a link to <target>`, that a directory has to be there, and `rm` (or `rmdir` and `del` on Windows)
+  to clear it. `leftBy()` already answers `a link to <target>` for that link, and nothing when the entry
+  is a real directory or is not there, so an `ENOTDIR` whose obstacle is not the entry itself is
+  rethrown. Anything `lstat` does not report as a directory or a link is called a file, because that is
+  what has to be removed and `mkdir` has already refused it. A directory is still not this. Recursive
+  `mkdir` does not raise on one, and `leftBy()` still answers nothing for one, so a third build's
+  directory keeps the `removed its cache entry twice` message. The `lstat` is still a second look and
+  still racy, accepted for the reason above: the answer is only which message is written, and the build
+  neither removes what it found nor follows it. `runtimes-broken-link.test.ts` plants each shape in a
+  scratch cache. A link to a file, a link through a file, and a link to itself need a privilege on
+  Windows that a junction does not, and a junction is a directory link, which `mkdir` accepts, so it
+  stands in for none of them. Those three tests skip there; the file runs everywhere, and on Windows
+  it is what asserts the hint names `del`. With the `EEXIST`, `ELOOP` and `ENOTDIR` arms taken out, the
+  file and the link to a file fail on `EEXIST`, the link through a file on `ENOTDIR` and the self-link
+  on `ELOOP`.
+
+  **The removal command is quoted for the shell that pastes it (SIG-1192).** The hint above wrapped
+  the path in double quotes. bash, zsh and PowerShell still expand `$` and a backtick inside those,
+  and a `"` ends the quote, so a cache path holding one of the three was a command that did not
+  remove the path it printed. `escapeControls()` still runs after the quoting, so a control character
+  is still not a sequence. On POSIX the path goes through `word()` in `src/shell.ts`, the quoter
+  every other pasted command in this package already uses. A path that is one plain word stays bare
+  there, and every other path is single-quoted, which is the form those shells do not expand. On
+  Windows the commands stay `rmdir` and `del`, which PowerShell runs as `Remove-Item`, and the path
+  goes through `windowsWord()` beside `word()`. A backslash is not a plain word, so `word()` would
+  single-quote every native path, and `cmd.exe` has no single-quote quoting: the quotes become
+  characters of the name, and a space splits the command. Double quotes are what `cmd.exe` and
+  PowerShell both read, for a plain path, a space and an apostrophe, and a `"` (U+0022) cannot
+  occur in a Windows name. `&` and `^` are literal inside those double quotes in both shells, and so
+  is a lone `%`. `cmd.exe` also expands `%NAME%` inside the double quotes when `NAME` is set. The
+  expansion happens before quoting is looked at, and the quotes do not stop it, so pasting that
+  path into `cmd.exe` removes a different path. A lone `%`, or `%NAME%` where `NAME` is unset,
+  stays literal at the prompt. There is no escape for `%` inside quotes at the `cmd.exe` prompt,
+  and no one spelling both shells read, so that path stays double-quoted and is right in
+  PowerShell only. A path holding `$` or a backtick is a PowerShell single-quoted string, because those two expand
+  inside PowerShell's double quotes. PowerShell also reads U+201C, U+201D and U+201E as double
+  quotes, so a path holding one of them takes the same form: each ends a double-quoted string. An
+  apostrophe in that form is doubled, and so are U+2018, U+2019, U+201A and U+201B, which
+  PowerShell reads as single quotes. Doubling each is PowerShell's own
+  `EscapeSingleQuotedStringContent`; `'\''` is bash's, which PowerShell reads as a string that
+  never closes. Those four are literal inside double quotes, so a path that holds one and none of
+  `$`, a backtick or a typographic double quote stays double-quoted. `cmd.exe` reads the
+  single-quoted form as characters of the name, and it does not treat the typographic quotes as
+  quotes. The path that needs the single-quoted form is the rare one; an ordinary Windows path
+  stays in the double quotes the hint used before. Quoting is all of it: `Remove-Item` reads its
+  `-Path` as a wildcard pattern, so a `[`, a `]` or a backtick that reaches it intact is still
+  wildcard syntax in PowerShell, which this does not handle. Pinned by `should quote a cache path holding` in
+  `test/runtimes-broken-link.test.ts`, which hands each printed command to bash and to zsh for `$`,
+  a backtick and `"`, by `should leave a cache path that is one plain word bare` for the POSIX bare
+  form, and by `should quote a Windows cache path` for a plain `C:\` path, a space, `'`, `$`, a
+  backtick, `$` beside `'`, `&`, `^`, a lone `%`, a typographic apostrophe, each of the three
+  typographic double quotes, and `$` beside the four typographic single quotes. With the double
+  quotes put back on POSIX, the three shell tests fail. A `"` cannot be a file name on Windows, so
+  that one case skips there; the other two run.
 
   **An entry another build replaced is looked at once more, and used if it passes (SIG-1157).** The
   sentences above that say a `'replaced'` build "downloads, which costs one archive" are the state
@@ -7926,11 +8119,11 @@ about what a valid app is would be the worse half of the feature.
   the build downloads as it did before. An entry that fails its record the second time is removed by that second look and
   fetched, with the **first** answer as what the note says -- `'replaced'`, "was changed by another
   build while it was being checked", which is true -- except when that removal is refused (SIG-1187, below) -- because the second look is only the reason a
-  download did not start, and has nothing to say when one did. The one place it is not applied is the
-  rename `catch` in `download()` (Windows, a rename over a running executable), which asks `distrust()`
-  directly and fails with the rename's own error on a `'replaced'`: it is inside what SIG-1159 is
-  changing, and it never downloaded, so it is not the case the ticket named; recorded as a follow-up. The second look is a check that judges and removes, run when another build is known to be
-  writing, so it can be the SIG-1133 step-2 remover itself: with a leftover executable under a record
+  download did not start, and has nothing to say when one did. The rename `catch` in `download()`
+  asks it too (SIG-1185, below): it was the one place left calling `distrust()` directly, and a
+  `'replaced'` there failed the build with the rename's own error. The second look is a check that
+  judges and removes, run when another build is known to be writing, so it can be the SIG-1133
+  step-2 remover itself: with a leftover executable under a record
   another build has just laid, a second look that observes before that build's executable rename
   removes its record, and that build recovers through its `ENOENT` path. In almost every timing the
   rename lands inside the second hash and the answer is `'replaced'` again. Nothing unverified is
@@ -7939,8 +8132,9 @@ about what a valid app is would be the worse half of the feature.
   target; the bad replacement downloads; a replacement that lands again is looked at twice and not
   three times;) and, between two real processes, by form 1 above:
   `archives - before` is **1** where it was 2, and `runtimes-two-process.test.ts` says so. Disabling
-  the second look fails six tests: three of `runtimes-reuse.test.ts`, form 1, and the two
-  `runtimes-integrity.test.ts` ones that asserted the download.
+  the second look fails ten tests: three of `runtimes-reuse.test.ts`, form 1, the two
+  `runtimes-integrity.test.ts` ones that asserted the download, SIG-1187's refused removal, and the
+  three rename-refused ones (SIG-1185).
 
   **A second look whose removal is refused says so (SIG-1187).** The paragraph above says the note
   after a second look is always the first answer, `'replaced'`. That holds except for one case: the
@@ -7971,10 +8165,25 @@ about what a valid app is would be the worse half of the feature.
   returns; putting `existsSync` back fails that test on `left` being `true`. The same file's
   Bun cross-target case asserts the refused-removal note through `fetchNote()` with a `target`.
 
-  **A rename over a running executable** is refused on Windows. The other build put
-  the same verified bytes there, so `download()` uses what is there if
-  `distrust()` accepts it and fails with the rename's own error, whether or not the entry could
-  be removed, if not.
+  **A rename over a running executable gets the same second look (SIG-1185).** Windows refuses to
+  replace an executable another build is running. That build put the same verified bytes there, so
+  `download()` uses what is there when `distrustOnce()` accepts it and fails with the rename's own
+  error, whether or not the entry could be removed, when it does not. SIG-1157 left this catch
+  calling `distrust()` once: it sat inside what SIG-1159 was changing, and a `'replaced'` here never
+  started a download, so the ticket that saved a fetch did not name it. SIG-1159 has since landed
+  (`place()`), and the reason to look again is the same one. `'replaced'` says the entry that was
+  judged is gone, not that what is there now is bad, and it is very likely a runtime the other build
+  has just verified. A second look that passes is the executable this build returns. One that fails
+  its record is removed by that look, and the build still fails with the rename's own error: there
+  is no fetch to start and no note to correct, which is why SIG-1187's refused-removal wording does
+  not arrive here. **Once**, as everywhere else: a second `'replaced'` is that same error rather
+  than a third look, and the entry the second landing left stays, because a `'replaced'` removes
+  nothing. The second look can still be the SIG-1133 remover, the window SIG-1157 already
+  records, and the other build recovers through its `ENOENT` path. Nothing unverified is returned.
+  Pinned under `a rename over an executable that is in use` in `runtimes-integrity.test.ts`. Calling
+  `distrust()` once fails all three: the verified replacement comes back as the rename's `EPERM`,
+  the one that does not match is hashed once rather than twice, and a second replacement is hashed
+  once and leaves the first landing rather than the second.
 
   **Both renames into the cache retry what Windows refuses as busy (SIG-723).**
   The record's rename and the executable's go through `renameWithRetrySync()` from

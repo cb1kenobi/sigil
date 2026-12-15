@@ -60,12 +60,36 @@ type Uninferred<T> = [T][T extends unknown ? 0 : never];
  * `Schema.commands` has `AnyCommand` as its contextual return type, TypeScript reads
  * that as an inference site, and a parameter nothing else constrains -- `A` in a
  * command with no `args` -- took `any` from it, which widens the whole `argv`.
+ * It wraps the whole result, not `O` and `A` inside it: a branch that intersects
+ * `Command` with `Command<Uninferred<O>, A>` is not assignable to `Command<O, A>`,
+ * which is what a generic wrapper writes for its return type (SIG-1171).
  * `Command.args` takes the wide list beside `A` so that an `args` entry holding an
  * unannotated `transform` has a contextual type before `A` has a candidate.
  *
  * The parameter is `CommandDeclaration` with `args` spelled as that union, not `Command`,
  * whose `args` is a conditional on `A`: TypeScript 5.0 reads a `const` type parameter through
  * a union and not through a conditional, and inferred `string[]` for `A` (SIG-1155).
+ *
+ * That union is `any` when `A` is `any`, and `any` is a contextual type for nothing, so
+ * `command<X, any>({ args: [{ transform: (v) => v }] })` was TS7006 (SIG-1170). The
+ * parameter is a union of two declarations. The first is the union above. The second
+ * spells `args` as the wide list alone, so when the first constituent has collapsed to
+ * `any` the arrow is still checked against `Transformer`. `any` absorbs `any | wide`
+ * and it absorbs an intersection; it does not absorb a union of two object types.
+ * A conditional on the one signature would type the arrow and would hide `A` from 5.0,
+ * which is the regression SIG-1155 exists to prevent. An overload types it too, and on
+ * TypeScript 5 a call that fails both is reported on `command`, with `never` in the
+ * message, and a `command` passed as a value is no longer instantiated per call.
+ *
+ * A call that declares neither options nor args leaves `O` and `A` at `{}` and `[]`.
+ * `Command` is invariant in `A`, so `Command<{}, []>` and the wide `Command` are not
+ * assignable to each other (SIG-1171). Nothing was declared, so `argv` is already the
+ * wide record, and the result is `Command & Command<O, A>`: assignable to both of
+ * those slots and, property by property, to any `Command<{}, A>`. A slot whose options
+ * require a key still refuses it. A call that declared options or args stays
+ * `Command<O, A>`. Widening that one is what made `argv` wide under `Schema.commands`
+ * (SIG-1151). `any` is not an empty object and not an empty list, so an explicit `any`
+ * stays as inferred.
  *
  * @param decl - The command declaration.
  * @returns The same object.
@@ -77,9 +101,63 @@ export function command<
   const O extends OptionDeclarations = {},
   const A extends readonly (string | Argument)[] = [],
 >(
-  decl: CommandDeclaration<O, A, A | readonly (string | Argument)[]> & {
-    options?: OptionDeclarations;
-  }
-): Command<Uninferred<O>, Uninferred<A>> {
-  return decl as Command<Uninferred<O>, Uninferred<A>>;
+  decl:
+    | (CommandDeclaration<O, A, A | readonly (string | Argument)[]> & {
+        options?: OptionDeclarations;
+      })
+    // The wide list on its own. `A | wide` is `any` when `A` is `any`, and this
+    // constituent is what still types an unannotated `transform` then (SIG-1170).
+    | (CommandDeclaration<O, A, readonly (string | Argument)[]> & {
+        options?: OptionDeclarations;
+      })
+): Uninferred<EmptyAsCommand<O, A>> {
+  return decl as Uninferred<EmptyAsCommand<O, A>>;
 }
+
+/**
+ * `Command & Command<O, A>` when the declaration has neither options nor args, and
+ * `Command<O, A>` otherwise (SIG-1171).
+ *
+ * `Command<{}, []>` is not assignable to the wide `Command`, and the wide `Command`
+ * is not assignable to `Command<{}, []>`: `A` is invariant, so each list fails the
+ * other direction. The intersection is assignable to both, and to any `Command<{}, A>`.
+ * An intersection is related property by property: `args` comes from the wide member,
+ * which already holds every list, and `run` from whichever member fits. The bare
+ * handler's `argv` is the wide record, and a function parameter is contravariant, so
+ * that handler accepts the narrower `argv` the slot passes. The wide `Command` is still
+ * not assignable to `Command<{}, readonly ['<a>']>`, and a command that declared an
+ * argument is still not assignable to `Command`. A slot whose options require a key
+ * refuses the intersection, because `{}` does not extend an object with a required key.
+ *
+ * The same relation is what an array literal reduces by. A bare call beside a call that
+ * declared `<a>` is assignable to that element's type, so the array is
+ * `Command<{}, readonly ['<a>']>[]` and its first element's `run` is typed as taking
+ * `argv.a: string`. The function still accepts any `argv`.
+ *
+ * A bare `Command` in that branch is not enough on its own. While `O` or `A` is still
+ * a type parameter the conditional stays deferred, both branches are checked, and
+ * `Command` is not assignable to the `Command<O, A>` a wrapper names as its return
+ * type. The intersection is.
+ *
+ * `{}` extends an options object only when that object requires no keys, and `keyof`
+ * of that object is `never` only when it declares none. A union of two different
+ * option objects also has `keyof` `never` -- the keys are an intersection -- and `{}`
+ * does not extend the union, which is what keeps the check from widening it. `any`
+ * is answered first: `any extends readonly []` is both branches, and collapsing it
+ * would turn an explicit `any` into the intersection. The tuple around `A` stops a
+ * union of lists distributing.
+ */
+type EmptyAsCommand<
+  O extends OptionDeclarations,
+  A extends readonly (string | Argument)[],
+> = 0 extends 1 & O
+  ? Command<O, A>
+  : 0 extends 1 & A
+    ? Command<O, A>
+    : {} extends O
+      ? [keyof O] extends [never]
+        ? [A] extends [readonly []]
+          ? Command & Command<O, A>
+          : Command<O, A>
+        : Command<O, A>
+      : Command<O, A>;

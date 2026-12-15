@@ -2,7 +2,7 @@ import { tgz } from '../../sigil/test/tar.ts';
 import { linkedFixture } from './copy-fixture.ts';
 import { tempDir } from './temp.js';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve as resolvePath } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -26,6 +26,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  * `bunTargetRuntime()` the command uses, so the record each entry carries is the real one. The
  * bundle and the compile are stand-ins, as in the Node file; the compile opens what it was handed,
  * as the real one does, and the bundle is where another build removes an entry.
+ *
+ * SIG-1194 is that embed removed in the same window, after `resolveEmbeds()` and before the look
+ * that precedes `clean()`, with `fetch` then refusing. The other embed cases still have a serving
+ * origin, so the refetch succeeds and a compile runs; this one has to leave the previous `--out`
+ * alone and never compile.
  *
  * `cache()` is mocked into a directory of this file's own, so nothing here reads or writes the
  * user's real runtime cache. A file of its own, because `vi.mock` is hoisted and module-wide.
@@ -282,6 +287,31 @@ describe('sigil package, with a Bun runtime removed while it is in use (SIG-1188
       expect(archives(CROSS_TARGET)).toBe(2);
       // the host's `bun` was not the one that went, and was not fetched again
       expect(archives(HOST)).toBe(1);
+    }, 60_000);
+
+    it('should leave the previous output as it was when a cross-target embed went after it was resolved and cannot be fetched again', async () => {
+      await seed();
+      // the stand-in bundle runs after resolveEmbeds() and before the look that precedes clean()
+      plan.afterBundle = () => remove(embed);
+      mkdirSync(join(app, 'binaries'), { recursive: true });
+      const previous = join(app, 'binaries', 'previous-release');
+      writeFileSync(previous, 'RELEASE 1');
+      // the seed already filled the cache; the refetch is what has to fail
+      vi.stubGlobal('fetch', () => Promise.reject(new TypeError('fetch failed')));
+
+      const err = await pack();
+
+      expect(process.exitCode).toBe(1);
+      // the registry document for that target: only the error names the download.
+      // the progress note says the triple, with no URL, before the fetch is tried
+      expect(err).toContain(
+        `Could not download bun ${VERSION}: https://registry.npmjs.org/@oven%2f${bunTriple(CROSS_TARGET)}/${VERSION}`
+      );
+      // compileAll() wraps a failure of its own look; this one is the look before clean()
+      expect(err).not.toContain('Could not package');
+      expect(err).not.toContain('ENOENT');
+      expect(readFileSync(previous, 'utf-8')).toBe('RELEASE 1');
+      expect(plan.compiles).toHaveLength(0);
     }, 60_000);
 
     it('should fetch it again, and compile once more, when it went during the compile', async () => {
