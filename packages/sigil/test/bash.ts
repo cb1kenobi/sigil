@@ -33,10 +33,10 @@ import { spawnSync, type SpawnSyncOptions, type SpawnSyncReturns } from 'node:ch
  * Nine starts, not three (SIG-1234). Run 49436891170 (PR #1134, node 26) logged three crashes in
  * each failed case, 15.1 s to 15.3 s, and the next completion-live case took 15,981 ms, which is
  * one crash and an answer. The three starts SIG-1212 allowed all died inside that window, and five
- * would cover it only when the fifth begins as the fourth crash ends, which is no margin. The three jobs SIG-1212 recorded made a file 75 s to 107 s
- * longer than its median, and a call needs `ceil(L / 15.1) + 1` starts to ride out L seconds.
- * 107 s is 9. The bound is 152 s so eight crashes at 16 s and the slowest stalled answer on
- * record (23.2 s) still fit.
+ * would cover it only when the fifth begins as the fourth crash ends, which is no margin. The
+ * three jobs SIG-1212 recorded made a file 75 s to 107 s longer than its median, and a call needs
+ * `ceil(L / 15.1) + 1` starts to ride out L seconds. 107 s is 9. The bound is 152 s so eight
+ * crashes at 16 s and the slowest stalled answer on record (23.2 s) still fit.
  */
 
 /** The line a Git Bash that did not start writes to stderr. */

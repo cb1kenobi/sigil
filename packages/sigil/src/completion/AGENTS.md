@@ -2626,11 +2626,10 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   later ran, so when bash came back is known to within a crash length. The three starts SIG-1212
   allowed all died inside that window, and five would cover it only when the fifth begins as the
   fourth crash ends, which is no margin past it: an outage of 75 s, the short end of what SIG-1212
-  recorded, needs six. Those jobs made each file 75 s
-  to 107 s longer than the 32 s median (the file was 117 s, 107 s and 139 s). A call rides out L
-  seconds with `ceil(L / 15.1) + 1` starts, because a start that begins while bash is down dies
-  about 15.1 s later. 107 s is 9. The bound is 152 s: eight crashes at the 16 s the logs round a
-  death up to, plus the 23.2 s stall, is 151.2 s.
+  recorded, needs six. Those jobs made each file 75 s to 107 s longer than the 32 s median (the
+  file was 117 s, 107 s and 139 s). A call rides out L seconds with `ceil(L / 15.1) + 1` starts,
+  because a start that begins while bash is down dies about 15.1 s later. 107 s is 9. The bound is
+  152 s: eight crashes at the 16 s the logs round a death up to, plus the 23.2 s stall, is 151.2 s.
 
   **What it still does not do.** An outage longer than 107 s still fails, now with nine stderr.
   No pause was added. A crash is already 15 s, and on this job a start about one crash length
@@ -2641,9 +2640,9 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   timeout for every attempt, one more attempt than the cap, zero read as a bound, an exit of zero
   retried, and a bash spawned the old way. SIG-1234's is putting the cap back at SIG-1212's 3 and
   the bound back at its 60 s: the four-crash and eight-crash stand-ins come back failed, and the
-  bound check expects at least 151.2 s. Run end to end on a Mac with a `bash` first on `PATH` that crashed once for each script
-  and then was the real one: all 29 cases of the block passed, and each of the 35 scripts was
-  started twice.
+  bound check expects at least 151.2 s. Run end to end on a Mac with a `bash` first on `PATH` that
+  crashed once for each script and then was the real one: all 29 cases of the block passed, and
+  each of the 35 scripts was started twice.
 
 ### Completing inside a mounted extension: the app is asked at every level (SIG-1026)
 
