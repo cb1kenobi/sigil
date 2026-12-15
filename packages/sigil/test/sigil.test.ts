@@ -1,7 +1,7 @@
 import { CLIError } from '../src/error-handler.js';
 import { main } from '../src/index.js';
-import type { ErrorContext, ParseState } from '../src/types.js';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ErrorContext, ParseState, RunResult } from '../src/types.js';
+import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 
 /**
  * Captures whatever the built-in error handler writes to the real stderr.
@@ -37,13 +37,18 @@ describe('sigil', () => {
   });
 
   describe('happy path', () => {
-    it('should resolve the parse state when no command runs', async () => {
-      const result = (await main({
+    it('should resolve with no value when no command runs', async () => {
+      let state: ParseState | undefined;
+      const result = await main({
         argv: ['--verbose'],
-        schema: { options: { '-v, --verbose': 'Print more output' } },
-      })) as ParseState;
+        schema: {
+          hooks: { afterParse: (parsed) => void (state = parsed) },
+          options: { '-v, --verbose': 'Print more output' },
+        },
+      });
 
-      expect(result.argv.verbose).toBe(true);
+      expect(state?.argv.verbose).toBe(true);
+      expect(result).toEqual({ ok: true, value: undefined });
       expect(process.exitCode).toBe(exitCode);
     });
 
@@ -53,16 +58,121 @@ describe('sigil', () => {
         schema: { commands: { build: { run: () => 'built' } } },
       });
 
-      expect(result).toBe('built');
+      expect(result).toEqual({ ok: true, value: 'built' });
     });
 
-    it('should resolve the parse state when the command returns nothing', async () => {
-      const result = (await main({
+    it('should resolve with no value when the command returns nothing, not the parse state', async () => {
+      const result = await main({
         argv: ['build'],
         schema: { commands: { build: { run: () => undefined } } },
-      })) as ParseState;
+      });
 
-      expect(result.cmd?.name).toBe('build');
+      expect(result).toEqual({ ok: true, value: undefined });
+    });
+
+    it.each([['--help'], ['--version']])(
+      'should resolve ok with no value where %s answered',
+      async (flag) => {
+        const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+        const result = await main({
+          argv: [flag],
+          schema: { commands: { build: { run: () => 'built' } }, version: '1.2.3' },
+        });
+        stdout.mockRestore();
+
+        expect(result).toEqual({ ok: true, value: undefined });
+      }
+    );
+  });
+
+  // SIG-1227: `main()` resolved `ParseState | unknown`, so a caller could not tell a failure
+  // (`undefined`) from a command that returned nothing (the state)
+  describe('what it resolves with', () => {
+    it('should be typed as a RunResult', () => {
+      expectTypeOf(main).returns.toEqualTypeOf<Promise<RunResult>>();
+    });
+
+    it('should tell a failed run from one that returned nothing', async () => {
+      const schema = {
+        commands: {
+          boom: {
+            run() {
+              throw new CLIError('boom');
+            },
+          },
+          nothing: { run: () => undefined },
+        },
+      };
+
+      const stderr = captureStderr();
+      const failed = await main({ argv: ['boom'], schema });
+      const quiet = await main({ argv: ['nothing'], schema });
+      stderr.restore();
+
+      expect(failed.ok).toBe(false);
+      expect(quiet).toEqual({ ok: true, value: undefined });
+    });
+
+    it('should resolve the error a beforeError hook left, which is the one rendered', async () => {
+      const replaced = new CLIError('replaced');
+      const stderr = captureStderr();
+      const result = await main({
+        argv: ['boom'],
+        schema: {
+          commands: {
+            boom: {
+              run() {
+                throw new CLIError('original');
+              },
+            },
+          },
+          hooks: { beforeError: () => replaced },
+        },
+      });
+      stderr.restore();
+
+      expect(stderr.text).toBe('Error: replaced\n');
+      expect(result).toEqual({ error: replaced, ok: false });
+      expect((result as { error: unknown }).error).toBe(replaced);
+    });
+
+    it('should resolve an error a custom handler took, and one a hook saw before', async () => {
+      const result = await main({
+        argv: ['boom'],
+        schema: {
+          commands: {
+            boom: {
+              run() {
+                throw new CLIError('handled elsewhere');
+              },
+            },
+          },
+        },
+        settings: { errorHandler: () => undefined },
+      });
+
+      expect(result).toMatchObject({ error: { message: 'handled elsewhere' }, ok: false });
+    });
+
+    it('should resolve a fresh object each time, so a caller may keep it', async () => {
+      const schema = { commands: { build: { run: () => ({ n: 1 }) } } };
+      const one = await main({ argv: ['build'], schema });
+      const two = await main({ argv: ['build'], schema });
+
+      expect(one).toEqual(two);
+      expect(one).not.toBe(two);
+      expect(Object.isFrozen(one)).toBe(false);
+    });
+
+    it('should resolve ok with no value where a namespace listed its children', async () => {
+      const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+      const result = await main({
+        argv: [],
+        schema: { commands: { build: { run: () => 'built' } } },
+      });
+      stdout.mockRestore();
+
+      expect(result).toEqual({ ok: true, value: undefined });
     });
   });
 
@@ -77,7 +187,11 @@ describe('sigil', () => {
 
       expect(stderr.text).toBe('Error: Missing required options: --name\n');
       expect(stderr.text).not.toContain('at ');
-      expect(result).toBeUndefined();
+      // a handled error is a result and not a rejection, and the error is the one rendered
+      expect(result).toMatchObject({
+        error: { message: 'Missing required options: --name' },
+        ok: false,
+      });
       expect(process.exitCode).toBe(2);
     });
 
@@ -197,7 +311,7 @@ describe('sigil', () => {
 
       expect((seen as Error).message).toBe('build failed');
       expect(ctx?.state?.cmd?.name).toBe('build');
-      expect(result).toBeUndefined();
+      expect(result).toEqual({ error: seen, ok: false });
       // a custom handler owns the exit code
       expect(process.exitCode).toBe(exitCode);
     });
@@ -649,8 +763,8 @@ describe('sigil', () => {
 
     it('should let a nested failure reach the caller only with errorHandler false', async () => {
       // the default renders the error, sets the exit code and resolves
-      // `undefined`, so a failed step looks like it succeeded -- which is
-      // why a composing command passes `errorHandler: false`
+      // `{ ok: false }`, which a step that does not read it takes for success --
+      // which is why a composing command passes `errorHandler: false`
       const outcomes: string[] = [];
       const schema = {
         commands: {
@@ -662,7 +776,7 @@ describe('sigil', () => {
           build: {
             run: async (state: ParseState) => {
               const handled = await main({ argv: ['boom'], schema: state.schema });
-              outcomes.push(`default resolved ${handled === undefined ? 'undefined' : 'a value'}`);
+              outcomes.push(`default resolved ok: ${handled.ok}`);
 
               try {
                 await main({
@@ -683,7 +797,7 @@ describe('sigil', () => {
       await main({ argv: ['build'], schema });
       stderr.restore();
 
-      expect(outcomes).toEqual(['default resolved undefined', 'rethrow threw step failed']);
+      expect(outcomes).toEqual(['default resolved ok: false', 'rethrow threw step failed']);
       // and the half that makes it a trap: the inner call printed it
       expect(stderr.text).toBe('Error: step failed\n');
     });
@@ -702,7 +816,12 @@ describe('sigil', () => {
         },
       };
 
-      expect(await main({ argv: ['build'], schema })).toBe('deployed');
+      // a command that returns the nested call's answer returns its `RunResult`, which is
+      // then the outer command's value
+      expect(await main({ argv: ['build'], schema })).toEqual({
+        ok: true,
+        value: { ok: true, value: 'deployed' },
+      });
     });
   });
 });

@@ -127,9 +127,9 @@ export interface CommandLineResult {
    */
   readonly format?: string;
   /**
-   * What the command's `run()` returned, as `afterRun` is handed it: not
-   * `main()`'s own answer, which is the parse state for a command that returned
-   * nothing. `undefined` where no command ran -- `--help`, `--version`, a
+   * What the command's `run()` returned, which is the `value` of `main()`'s own
+   * `RunResult` and is read through `afterRun` for the reason `format` is.
+   * `undefined` where no command ran -- `--help`, `--version`, a
    * namespace, a parse error -- where the command threw, and where it returned
    * nothing, since a hook cannot tell those two apart either. Returned whether or
    * not a format was selected, so `format` is what says it was already written.
@@ -594,9 +594,9 @@ function usageView(usage: Usage): Element {
 
 /**
  * A copy of the schema whose `afterRun` hook also records what the command
- * returned, which is how a run learns the value: `main()` answers with the parse
- * state for a command that returned nothing, and has no word for a format having
- * been written, where the hook is handed `result.value` as `run()` returned it and
+ * returned, which is how a run learns the value and the format: `main()`'s
+ * `RunResult` carries the value and has no word for a format having been
+ * written, where the hook is handed `result.value` as `run()` returned it and
  * the state that says which format argv selected. The app's own hook, if it has
  * one, is called after, so wrapping it changes nothing it sees -- and a copy per
  * run rather than a slot on the line, so that two runs at once each read their own.

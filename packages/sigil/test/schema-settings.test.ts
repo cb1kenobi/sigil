@@ -169,14 +169,15 @@ describe('both together', () => {
     });
     await main({ argv: ['build'], schema, settings: passed });
 
-    const later = (await main({
+    let later: ParseState | undefined;
+    await main({
       argv: ['--foo'],
-      schema: { name: 'other', run() {} },
+      schema: { name: 'other', run: (state) => void (later = state) },
       settings: passed,
-    })) as ParseState;
+    });
 
     expect(passed).toEqual({});
-    expect(later.argv.foo).toBe(true);
+    expect(later?.argv.foo).toBe(true);
   });
 });
 
@@ -568,10 +569,10 @@ describe('a nested main()', () => {
         commands: {
           go: {
             async run() {
-              inner = (await main({
+              await main({
                 argv: ['--typo'],
-                schema: { name: 'inner', run() {} },
-              })) as ParseState;
+                schema: { name: 'inner', run: (state) => void (inner = state) },
+              });
             },
           },
         },

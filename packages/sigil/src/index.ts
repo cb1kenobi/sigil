@@ -46,19 +46,27 @@ get cwd(): string {
 /**
  * Parses argv against the schema and runs the command that wins.
  *
+ * Resolves with a {@link RunResult}, which says how the run went without a caller reading
+ * `process.exitCode` -- one value every concurrent call shares:
+ *
+ * - `{ ok: true, value }` when the command's `run()` returned, with `value` as it
+ *   returned it;
+ * - `{ ok: true, value: undefined }` when it returned nothing, or when no command ran
+ *   because argv asked for `--help` or `--version`, or named a namespace;
+ * - `{ ok: false, error }` after an error was handled, with `error` the one the
+ *   `beforeError` hooks left, which is the one that was rendered.
+ *
  * Errors thrown by `parse()` or by the command's `run()` are rendered by
  * `errorHandler()` -- the message, no stack trace -- and turned into a
- * non-zero `process.exitCode`; `main()` then resolves with `undefined`. A
+ * non-zero `process.exitCode`; `main()` then resolves rather than rejecting. A
  * bin script is the expected caller, so failing loudly through an unhandled
  * rejection is the wrong default. Set `settings.errorHandler` to `false` to
  * have the error rethrown instead, or to a function to render it yourself.
  *
  * @param opts - The app options.
- * @returns The command's return value, the parse state when the command
- * returned nothing or no command ran, or `undefined` when an error was
- * handled.
+ * @returns What the run came to.
  */
-export function main(opts: AppOptions = {}): Promise<ParseState | unknown> {
+export function main(opts: AppOptions = {}): Promise<RunResult> {
   // in a slot of its own, so that every module this call imports for the app --
   // from the parse, from help, from completion -- reads the `importModule` this
   // call was given, and a nested call reads its own. See `import-module.ts`
@@ -71,7 +79,7 @@ export function main(opts: AppOptions = {}): Promise<ParseState | unknown> {
  * @param opts - The app options.
  * @returns What `main()` resolves with.
  */
-async function runMain(opts: AppOptions): Promise<ParseState | unknown> {
+async function runMain(opts: AppOptions): Promise<RunResult> {
   let state: ParseState | undefined;
   let hooksFired = false;
   /** What the process-wide quiet request was before this run, if it moved. */
@@ -188,14 +196,14 @@ async function runMain(opts: AppOptions): Promise<ParseState | unknown> {
 
     if (state.help) {
       await printHelp(state);
-      return state;
+      return { ok: true, value: undefined };
     }
 
     // after help, which outranks it, and before the command runs: `--version`
     // is a question about the program rather than work to do
     if (state.version !== undefined) {
       writeOut(`${state.version}\n`);
-      return state;
+      return { ok: true, value: undefined };
     }
 
     // the command argv matched, or the **root** when argv matched none. The
@@ -284,11 +292,12 @@ async function runMain(opts: AppOptions): Promise<ParseState | unknown> {
         await announce();
       }
 
-      // the `?? state` substitution is `main()`'s return value and not the
-      // command's result: `result.value` is what `run()` handed back, so a
-      // command that returned nothing is a command that returned nothing
-      // wherever a hook asks what it did
-      return result.value ?? state;
+      // a new object rather than `result`, which `fireAfterRun()` froze for the hooks:
+      // what `main()` hands its caller is the caller's. And `value` is what `run()`
+      // returned, as it returned it -- there is no `?? state` any more, so a command
+      // that returned nothing resolves `{ ok: true, value: undefined }`, which is
+      // what a hook is told as well
+      return { ok: true, value: result.value };
     }
 
     // nothing ran and there was nothing to run: a CLI that is all subcommands
@@ -321,7 +330,7 @@ async function runMain(opts: AppOptions): Promise<ParseState | unknown> {
       await printHelp({ ...state, help: { contexts: state.contexts, via: 'empty' } });
     }
 
-    return state;
+    return { ok: true, value: undefined };
   } catch (err) {
     // a parse error never got to return a state, but it carries the one it
     // died with, which is where the matched command comes from
@@ -456,7 +465,7 @@ async function handleError(
   state: ParseState | undefined,
   opts: AppOptions,
   hooksFired = false
-): Promise<undefined> {
+): Promise<RunResult> {
   // the hooks fire before anything is rendered and before the opt-out below,
   // so the error a hook replaced is the one that gets rendered, handed to a
   // custom handler, or rethrown -- the same error whichever way it leaves
@@ -477,10 +486,11 @@ async function handleError(
 
   if (typeof handler === 'function') {
     await handler(reported, { crashes, state });
-    return;
+    return { error: reported, ok: false };
   }
 
   errorHandler(reported, { crashes, state });
+  return { error: reported, ok: false };
 }
 
 /**

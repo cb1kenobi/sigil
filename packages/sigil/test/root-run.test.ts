@@ -68,15 +68,15 @@ describe('a run on the schema', () => {
   it('should resolve what it returned', async () => {
     const ran = await runCommand({ argv: [], schema: { name: 'demo', run: () => 'answered' } });
 
-    expect(ran.result).toBe('answered');
+    expect(ran.result).toEqual({ ok: true, value: 'answered' });
   });
 
-  it('should resolve the parse state when it returned nothing', async () => {
-    // `main()`'s `?? state`, which is its answer for every command that
-    // returns nothing rather than a rule of its own
+  it('should resolve with no value when it returned nothing', async () => {
+    // `main()` answered the parse state here, as it did for every command that
+    // returned nothing, until SIG-1227: the root is not a special case of that
     const ran = await runCommand({ argv: [], schema: { name: 'demo', run: () => undefined } });
 
-    expect(ran.result).toBe(ran.state);
+    expect(ran.result).toEqual({ ok: true, value: undefined });
   });
 
   it('should leave state.cmd undefined, because the root was never matched', async () => {
@@ -134,7 +134,7 @@ describe('a run on the schema', () => {
         }),
       });
 
-      expect(ran.result).toBe('served');
+      expect(ran.result).toEqual({ ok: true, value: 'served' });
       expect(ran.out).toBe('');
     });
 
@@ -144,7 +144,7 @@ describe('a run on the schema', () => {
         schema: single({ commands: { build: command({ run: () => 'built' }) } }),
       });
 
-      expect(ran.result).toBe('built');
+      expect(ran.result).toEqual({ ok: true, value: 'built' });
       expect(ran.out).toBe('');
     });
   });

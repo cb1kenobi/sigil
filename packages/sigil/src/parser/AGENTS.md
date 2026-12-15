@@ -3954,6 +3954,54 @@ skipped on the ordinary match and on the topic path (one each), the default's em
 array dropped, the refusal dropped (four declarations, the loaded module, and an argument
 written into the name), and each completion rule dropped (the walk, the spec).
 
+### What `main()` resolves with: a `RunResult` (SIG-1227)
+
+- **`main()` resolves with the type the `afterRun` hook is handed, and never with the
+  parse state.** It was typed `Promise<ParseState | unknown>`, which is
+  `Promise<unknown>`, and answered one of three things: the command's return value,
+  the state when the command returned nothing (`result.value ?? state`), or `undefined`
+  after a handled error. A caller could not tell a failure from a command with
+  nothing to say, and a host reading `process.exitCode` to find out was reading a value
+  every concurrent call in the process shares. Now it is `{ ok: true, value }` or
+  `{ ok: false, error }`, and the `RunResult` docblock that called the substitution
+  "a lie" has nothing left to call one: the hook and the caller are told the same thing.
+- **What `value` holds where nothing returned one, and where nothing ran.** A command
+  that returned nothing is `{ ok: true, value: undefined }`, exactly what its hook is
+  told. A run no command answered -- `--help`, `--version`, a namespace printing its
+  children, an app that declared commands and was given none -- is also
+  `{ ok: true, value: undefined }`: nothing failed and nothing was returned, and a
+  third shape (`{ ok: true, ran: false }`) would be a field every caller learns for
+  the one case that has no value to carry. The two are not told apart by the result,
+  and a caller that needs to know help was what ran reads `state.help` in an
+  `afterParse` hook, which is what `runCommand()` does for `state`. `null` is a value
+  now: `?? state` used to read it as nothing.
+- **`{ ok: false, error }` carries the error that was rendered**, which is the one the
+  `beforeError` hooks left and not always the one `afterRun` saw, since a hook may
+  replace it in between. It is returned for the built-in handler and for a function
+  `errorHandler` alike, whatever the function did with it. `errorHandler: false` is
+  **not** a result: it rethrows, as it always has, and that is what a composing
+  command catches.
+- **A new object each time, never the hook's.** `fireAfterRun()` freezes the result it
+  hands hooks, and what `main()` returns is the caller's to do with as it likes.
+- **`ParseState` is reachable from `run()`'s argument and every hook, and no longer
+  from here.** That is the whole of what the change removes, and every caller that
+  read it off the return moved: the testing helper reads it off the hooks as it
+  already did, the MCP child reads `value` off the result instead of wrapping the app's
+  `afterRun`, and the tests that wanted a state took it from `afterParse` or
+  `runCommand()`. `RanCommand.result` is the `RunResult` for the same reason
+  (`error` beside it is the same object on a failure).
+- **`commandLine().run()` differs, on purpose.** It resolves with
+  `{ exitCode, format, value }`, and its `value` is still read off an `afterRun` hook
+  rather than off `main()`'s result. The value alone could be read off the result now, but
+  `format` is `state.format`, which only the hook is handed, so the result would be
+  one path and the format another to one answer; and a line that failed is its
+  `exitCode` rather than an `ok: false`, because it rejects or reports through the
+  code a host is already reading. See "`run()` resolves with `{ exitCode, format,
+  value }`" in `src/components/AGENTS.md`.
+- A command that returns a nested `main()`'s answer returns its `RunResult` as its own
+  value; `return (await main(...)).value` is what an app that meant to forward the
+  value writes, and `demos/parser/11-dispatch.js` does.
+
 ### Type inference
 
 - **`src/infer.ts` is `initOption()` and `initArg()` written again in the type
