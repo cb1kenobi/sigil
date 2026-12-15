@@ -2,7 +2,7 @@ import { bindingName, importBindings } from '../src/build/bindings.ts';
 import { keysIn } from '../src/build/i18n.ts';
 import { MODULE_RE, parseModule } from '../src/build/parse-module.ts';
 import { walk } from '../src/build/walk.ts';
-import { SIGIL_KEYS, SIGIL_PLURAL_KEYS } from '@ttylabs/sigil/i18n-keys';
+import { SIGIL_KEYS, SIGIL_PLURAL_KEYS } from '@ttylabs/sigil/internal/i18n-keys';
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';

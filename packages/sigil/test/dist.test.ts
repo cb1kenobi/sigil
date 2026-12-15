@@ -1373,12 +1373,16 @@ const CEILINGS: Record<string, [kib: number, measured: number]> = {
   // 8,610 B at 305 when SIG-658 took them back out, and 8,251 B at 300 when
   // SIG-668 took five more, and 8,197 B at 299 when SIG-677 took the one
   // `new Error` of 92 that only a developer reaches -- see "src/i18n/keys.ts is
-  // generated" in `src/i18n/AGENTS.md`. `the i18n-keys entry` below is what
+  // generated" in `src/i18n/AGENTS.md`. `the internal/i18n-keys entry` below is what
   // says the figure is the key table and not something pulled in beside it
-  'i18n-keys': [18, 8_197],
+  'internal/i18n-keys': [18, 8_197],
   // SIG-324: a `commands.json` is read with the config module's JSONC reader,
   // which brings `__` and the debug logger with it -- 2,604 B over two before
   'internal/routes': [32, 16_234],
+  // SIG-1222: 7,242 B over eight files, the entry included -- `inEnglish()`, the two usage-line rules, `descriptionLine()` and
+  // `splitDiagnostic()`, and none of the help screen: `usageTakesOptions()` moved into the leaf
+  // `command-slot.ts` for that, since beside `renderHelp()` it brought the whole help graph, 201,390 B
+  'internal/toolchain': [16, 7_242],
   'jsx-dev-runtime': [358, 183_070],
   'jsx-runtime': [358, 182_836],
   // SIG-338: the signal graph and the owner tree, which is what `touchOnLeave()`'s effect
@@ -1400,7 +1404,7 @@ const CEILINGS: Record<string, [kib: number, measured: number]> = {
   terminal: [34, 16_905],
   testing: [118, 60_191],
   theme: [208, 106_113],
-  themes: [9, 4_130],
+  'theme/presets': [9, 4_130],
   // SIG-481: most of it is the C# the Windows half hands PowerShell, which is a
   // string the minifier cannot shorten, and the rest is `__` and `baseDir()`
   trash: [55, 27_768],
@@ -1414,7 +1418,7 @@ const CEILINGS: Record<string, [kib: number, measured: number]> = {
 };
 
 /**
- * What the `i18n-keys` entry is made of, which is its keys and nothing else.
+ * What the `internal/i18n-keys` entry is made of, which is its keys and nothing else.
  *
  * The entry doubled between SIG-328 and #646's raise of its ceiling, and SIG-658 asked whether that
  * was growth or a leak. It was neither of the two the ticket offered: the table
@@ -1423,14 +1427,14 @@ const CEILINGS: Record<string, [kib: number, measured: number]> = {
  * cannot say that, so these two say what a leak would have to break instead --
  * the entry is one module, and that module costs what its strings cost.
  */
-describe('the i18n-keys entry', () => {
+describe('the internal/i18n-keys entry', () => {
   it('should be one module and import nothing', () => {
-    expect([...staticGraph('i18n-keys.mjs')]).toEqual(['i18n-keys.mjs']);
+    expect([...staticGraph('internal/i18n-keys.mjs')]).toEqual(['internal/i18n-keys.mjs']);
   });
 
   it('should cost what its keys cost and little more', async () => {
     const { SIGIL_KEYS, SIGIL_PLURAL_KEYS } = (await import(
-      pathToFileURL(join(dist, 'i18n-keys.mjs')).href
+      pathToFileURL(join(dist, 'internal/i18n-keys.mjs')).href
     )) as { SIGIL_KEYS: string[]; SIGIL_PLURAL_KEYS: string[] };
     const strings = [...SIGIL_KEYS, ...SIGIL_PLURAL_KEYS];
     const text = strings.reduce((n, key) => n + Buffer.byteLength(key), 0);
@@ -1440,7 +1444,7 @@ describe('the i18n-keys entry', () => {
     // for escapes and not for a second module's worth of code
     const expected = text + strings.length * 3;
 
-    expect(graphBytes(staticGraph('i18n-keys.mjs'))).toBeLessThan(expected + 512);
+    expect(graphBytes(staticGraph('internal/i18n-keys.mjs'))).toBeLessThan(expected + 512);
   });
 });
 
@@ -1898,4 +1902,256 @@ console.log(JSON.stringify(exporting));
       expect(JSON.parse(stdout)).toEqual([]);
     }
   );
+});
+
+/**
+ * One copy of the locale's state, once its plumbing is out of the public entry
+ * (SIG-1221).
+ *
+ * `saveLocale()` and `mountContext()` read the state in `src/i18n/engine.ts`, and
+ * they are no longer exported from `@ttylabs/sigil/i18n`, so the file that holds
+ * the state is no longer the entry. What keeps it one copy is the bundler putting
+ * `engine.ts` in a chunk of its own that every entry imports, and a build that
+ * inlined it twice would still pass every test over `src/`, which has no entries.
+ * So this writes the state through one built entry and reads it through another,
+ * in a spawned `node` with no bundler or transform of the test runner in between:
+ *
+ * - `main()` is the root entry's, and it loads the catalog (`loadCatalog()`); the
+ *   command reads it back through `@ttylabs/sigil/i18n`.
+ * - A nested `main()` puts the outer locale back by `saveLocale()`, which only the
+ *   root entry's chunk calls; the i18n entry sees it restored.
+ * - A mounted extension is called with `mountContext()`, which the extensions
+ *   chunk calls, and imports `@ttylabs/sigil/i18n` itself -- which is the shape of
+ *   an extension that shares its host's runtime, where `loadMountedCatalog()` must
+ *   find the host's `copy` equal to its own and leave the catalog alone (SIG-1013,
+ *   SIG-1116). If the two entries held a copy each the extension's German would
+ *   replace the host's.
+ *
+ * The extension built end to end, from a real `sigil build`, is
+ * `extension-locales.test.ts` in `packages/cli`.
+ */
+describe('the locale state across built entries', { timeout: ENTRIES_TEST }, () => {
+  let cached: Record<string, unknown> | undefined;
+
+  /** What the script wrote, by key, from one run shared by the tests below. */
+  function probe(): Record<string, unknown> {
+    if (cached) {
+      return cached;
+    }
+
+    const dir = tempDir('sigil-locale-entries-');
+    const index = pathToFileURL(join(dist, 'index.mjs')).href;
+    const i18n = pathToFileURL(join(dist, 'i18n.mjs')).href;
+    mkdirSync(join(dir, 'ext'));
+    writeFileSync(
+      join(dir, 'ext', 'package.json'),
+      JSON.stringify({
+        name: '@acme/ext',
+        sigil: { extension: './extension.mjs' },
+        version: '1.0.0',
+      })
+    );
+    writeFileSync(
+      join(dir, 'ext', 'extension.mjs'),
+      `import { __, loadMountedCatalog, locale } from ${JSON.stringify(i18n)};
+export default async (context) => {
+  const seen = (globalThis.seen ??= {});
+  seen.context = { copy: typeof context.copy, locale: context.locale };
+  await loadMountedCatalog(context, { de: async () => ({ Hello: 'Hallo from the extension' }) });
+  seen.mounted = [locale(), __\`Hello\`];
+  return { commands: { go: { run() {} } }, desc: 'An extension' };
+};
+`
+    );
+    writeFileSync(
+      join(dir, 'probe.mjs'),
+      `import { main } from ${JSON.stringify(index)};
+import { __, locale } from ${JSON.stringify(i18n)};
+
+const seen = (globalThis.seen ??= {});
+const inner = {
+  locales: { fr: async () => ({ Hello: 'Salut' }) },
+  name: 'inner',
+  run() {
+    seen.inner = [locale(), __\`Hello\`];
+  },
+};
+const outer = {
+  commands: {
+    nested: {
+      async run() {
+        seen.before = [locale(), __\`Hello\`];
+        await main({ argv: [], locale: 'fr', schema: inner });
+        seen.after = [locale(), __\`Hello\`];
+      },
+    },
+  },
+  extensions: { ext: ${JSON.stringify(join(dir, 'ext'))} },
+  locales: { de: async () => ({ Hello: 'Hallo' }) },
+  name: 'outer',
+};
+await main({ argv: ['nested'], locale: 'de', schema: outer });
+await main({ argv: ['ext', 'go'], locale: 'de', schema: outer });
+console.log(JSON.stringify(seen));
+`
+    );
+
+    cached = JSON.parse(
+      execFileSync(process.execPath, [join(dir, 'probe.mjs')], { encoding: 'utf8' })
+    ) as Record<string, unknown>;
+    return cached;
+  }
+
+  it('should read through the i18n entry what main() loaded through the root entry', () => {
+    const seen = probe();
+
+    expect(seen.before).toEqual(['de', 'Hallo']);
+    expect(seen.inner).toEqual(['fr', 'Salut']);
+  });
+
+  it('should read through the i18n entry what a nested main() put back by saveLocale()', () => {
+    expect(probe().after).toEqual(['de', 'Hallo']);
+  });
+
+  it('should leave the host catalog alone for an extension that shares its runtime', () => {
+    const seen = probe();
+
+    expect(seen.context).toEqual({ copy: 'symbol', locale: 'de' });
+    expect(seen.mounted).toEqual(['de', 'Hallo']);
+  });
+});
+
+/** The plumbing of `main()` and the locale, which no public entry exports (SIG-1221). */
+const PLUMBING = [
+  'effectCrashLine',
+  'mountContext',
+  'runCrashes',
+  'runStream',
+  'saveLocale',
+  'setRunExitCode',
+];
+
+/** What `@ttylabs/cli` imports and an app does not, which is on `./internal/toolchain` alone (SIG-1222). */
+const TOOLCHAIN = [
+  'commandSlotIsOptional',
+  'descriptionLine',
+  'inEnglish',
+  'splitDiagnostic',
+  'usageTakesOptions',
+];
+
+const packageManifest = JSON.parse(
+  readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'package.json'), 'utf8')
+) as { exports: Record<string, { default?: string } | string> };
+
+let entriesProbe: Promise<{ count: number; where: Record<string, string[]> }> | undefined;
+
+/**
+ * Which built entries export each of `PLUMBING` and `TOOLCHAIN`, read once for every test
+ * that asks.
+ *
+ * Importing all 130 entries through the test runner, which transforms every chunk it
+ * loads, passed vitest's 10 s default on a cold macOS runner (CI, node 26: SIG-1221's
+ * plumbing test, then this file's toolchain test). One plain `node` that imports them is
+ * the cheaper read -- 72 ms against 196 ms warm -- and the budget is still named, since a
+ * spawn can be slow cold. **One definition of the pass**, because two copies of it are two
+ * passes over 130 modules and two ways to read the manifest.
+ *
+ * @returns The number of entries read, and for each name the subpaths that export it.
+ */
+function entriesExporting(): Promise<{ count: number; where: Record<string, string[]> }> {
+  entriesProbe ??= (async () => {
+    const entries: Record<string, string> = {};
+
+    for (const [subpath, target] of Object.entries(packageManifest.exports)) {
+      const file = typeof target === 'string' ? target : target.default;
+      if (file?.endsWith('.mjs')) {
+        entries[subpath] = pathToFileURL(join(dist, '..', file)).href;
+      }
+    }
+
+    const script = join(tempDir('sigil-entries-probe-'), 'probe.mjs');
+    writeFileSync(
+      script,
+      `const entries = ${JSON.stringify(entries)};
+const names = ${JSON.stringify([...PLUMBING, ...TOOLCHAIN])};
+const where = Object.fromEntries(names.map((name) => [name, []]));
+
+for (const [subpath, url] of Object.entries(entries)) {
+  const loaded = await import(url);
+
+  for (const name of names) {
+    if (name in loaded) {
+      where[name].push(subpath);
+    }
+  }
+}
+
+console.log(JSON.stringify(where));
+`
+    );
+
+    const { stdout } = await execFileAsync(process.execPath, [script], {
+      encoding: 'utf8',
+      timeout: ENTRIES_TEST,
+    });
+
+    return { count: Object.keys(entries).length, where: JSON.parse(stdout) };
+  })();
+
+  return entriesProbe;
+}
+
+/**
+ * The plumbing `main()` and the extension mount use, and no public entry exports
+ * (SIG-1221).
+ *
+ * They were exported because the file holding each one was also its subpath's entry
+ * and the state they read is private to it. Nothing outside the package called
+ * them, and a name on an entry is semver after 1.0. The entry that names what it
+ * publishes is what keeps them off, and this reads every built entry rather than
+ * the one a name was last seen on.
+ */
+describe('the names no entry exports', () => {
+  it(
+    'should not export the plumbing of main() and the locale from any subpath',
+    { timeout: ENTRIES_TEST },
+    async () => {
+      const { count, where } = await entriesExporting();
+
+      expect(count).toBeGreaterThan(100);
+      expect(Object.fromEntries(PLUMBING.map((name) => [name, where[name]]))).toEqual(
+        Object.fromEntries(PLUMBING.map((name) => [name, []]))
+      );
+    }
+  );
+});
+
+/**
+ * What `@ttylabs/cli` imports and an app does not, which is on one subpath and no other
+ * (SIG-1222).
+ *
+ * Each of these was on a public subpath only because the toolchain imports it. A
+ * name on a public entry is semver after 1.0, and these are not promised to an app,
+ * so `./internal/toolchain` is the only entry that carries them -- and the
+ * `./i18n-keys` subpath it replaced is `./internal/i18n-keys`, with no alias left.
+ * This reads every built entry rather than the one a name was last seen on.
+ */
+describe('the toolchain’s names', () => {
+  it(
+    'should export each name from ./internal/toolchain and from no other subpath',
+    { timeout: ENTRIES_TEST },
+    async () => {
+      const { where } = await entriesExporting();
+
+      expect(Object.fromEntries(TOOLCHAIN.map((name) => [name, where[name]]))).toEqual(
+        Object.fromEntries(TOOLCHAIN.map((name) => [name, ['./internal/toolchain']]))
+      );
+    }
+  );
+
+  it('should publish the key table under ./internal/i18n-keys and not under ./i18n-keys', () => {
+    expect(Object.keys(packageManifest.exports)).toContain('./internal/i18n-keys');
+    expect(Object.keys(packageManifest.exports)).not.toContain('./i18n-keys');
+  });
 });

@@ -347,7 +347,7 @@ function entryMap() {
   const block = source.slice(source.indexOf('entry: {'), source.indexOf('format:'));
   const found = {};
 
-  for (const [, name, path] of block.matchAll(/([\w'-]+):\s*'([^']+)'/g)) {
+  for (const [, name, path] of block.matchAll(/([\w'/-]+):\s*'([^']+)'/g)) {
     found[name.replaceAll("'", '')] = path;
   }
 

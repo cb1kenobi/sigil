@@ -2,7 +2,7 @@ import * as canvas from '../src/canvas/index.js';
 import * as element from '../src/element/index.js';
 import * as style from '../src/style/index.js';
 import { tempDir } from './temp.js';
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -21,10 +21,22 @@ const src = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'src');
 const LAYERS = ['canvas', 'style', 'layout', 'element'] as const;
 
 /**
- * What every layer may build on: modules that import no layer themselves, which the last test
- * holds them to. Measured, not guessed: these are exactly the ones the layers import today.
+ * What every layer may build on. Measured, not guessed: these are the modules the layers load
+ * at run time today, directly or through one another. A layer may import them, and what it
+ * loads through them is held to the same list, file by file -- `util` is a folder of unrelated
+ * helpers, and one of them reaching `types.ts` and the parser does not put the parser under a
+ * layer that never loads that helper.
  */
-const FOUNDATION = ['ansi', 'png', 'signals', 'terminal', 'util', 'width', 'wrap'] as const;
+const FOUNDATION = [
+  'ansi',
+  'output',
+  'png',
+  'signals',
+  'terminal',
+  'util',
+  'width',
+  'wrap',
+] as const;
 
 /**
  * An import a layer makes of a module that is not below it, which is tolerated only as
@@ -33,66 +45,137 @@ const FOUNDATION = ['ansi', 'png', 'signals', 'terminal', 'util', 'width', 'wrap
  */
 const TYPE_ONLY: Readonly<Record<string, readonly string[]>> = { element: ['input'] };
 
-/** One relative import: the file it is in, what it resolves to under `src/`, and whether it erases. */
-interface Import {
-  readonly file: string;
-  readonly target: string;
+/** One relative import: the specifier as written, and whether it erases. */
+interface Specifier {
+  readonly specifier: string;
   readonly typeOnly: boolean;
 }
 
 /**
- * Every relative import in a directory's source, however deep the file and however many
- * levels its specifier climbs: static imports, re-exports, side-effect imports and dynamic
- * imports alike, in either quote. Each is resolved against the importing file's folder and
- * named by the first folder, or file, under `root` it lands in.
+ * The relative imports of one file: static imports, re-exports, side-effect imports and
+ * dynamic imports alike, in either quote. Comments are taken out first, so an import a
+ * docblock shows as an example is not read as one.
  *
- * @param root - The `src` directory the targets are named under.
- * @param dir - The directory to read, under `root`.
- * @returns The imports.
+ * @param file - The source file.
+ * @returns The specifiers.
  */
-function importsUnder(root: string, dir: string): Import[] {
-  const found: Import[] = [];
-  for (const entry of readdirSync(join(root, dir), { recursive: true })) {
-    const name = String(entry);
-    if (!/\.[cm]?tsx?$/.test(name)) {
-      continue;
-    }
-    const file = join(root, dir, name);
-    const source = readFileSync(file, 'utf-8');
-    const pattern =
-      /\b(import\s+type\b[^'"]*?\bfrom|export\s+type\b[^'"]*?\bfrom|from|import\s*\(?)\s*['"](\.{1,2}\/[^'"]+)['"]/g;
-    for (const match of source.matchAll(pattern)) {
-      const target = relative(root, resolve(dirname(file), match[2]!)).split(sep)[0]!;
-      found.push({
-        file: relative(root, file),
-        target: target.replace(/\.[cm]?[jt]sx?$/, ''),
-        typeOnly: /^(?:import|export)\s+type\b/.test(match[1]!),
-      });
-    }
-  }
-  return found;
+function specifiersOf(file: string): Specifier[] {
+  const code = readFileSync(file, 'utf-8')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/(^|[^:'"])\/\/.*$/gm, '$1');
+  const pattern =
+    /\b(import\s+type\b[^'"]*?\bfrom|export\s+type\b[^'"]*?\bfrom|from|import\s*\(?)\s*['"](\.{1,2}\/[^'"]+)['"]/g;
+  return [...code.matchAll(pattern)].map((match) => ({
+    specifier: match[2]!,
+    typeOnly: /^(?:import|export)\s+type\b/.test(match[1]!),
+  }));
 }
 
 /**
- * What a layer imports that it may not.
+ * The first folder, or file without its extension, under `root` that a path lands in.
+ *
+ * @param root - The `src` directory.
+ * @param path - An absolute path under it.
+ * @returns The module's name.
+ */
+function moduleOf(root: string, path: string): string {
+  return relative(root, path)
+    .split(sep)[0]!
+    .replace(/\.[cm]?[jt]sx?$/, '');
+}
+
+/**
+ * A relative specifier as the file it names: a `.js` written for a `.ts`, or a folder's index.
+ *
+ * @param from - The importing file.
+ * @param specifier - What it imports.
+ * @returns The file, or `undefined` when nothing on disk matches.
+ */
+function fileOf(from: string, specifier: string): string | undefined {
+  const path = resolve(dirname(from), specifier);
+  const candidates = [
+    path.replace(/\.js$/, '.ts'),
+    path.replace(/\.js$/, '.tsx'),
+    path,
+    `${path}.ts`,
+    join(path, 'index.ts'),
+  ];
+  return candidates.find((candidate) => existsSync(candidate) && statSync(candidate).isFile());
+}
+
+/** Every source file under a directory, at any depth. */
+function sourcesUnder(root: string, dir: string): string[] {
+  return readdirSync(join(root, dir), { recursive: true })
+    .map(String)
+    .filter((name) => /\.[cm]?tsx?$/.test(name))
+    .map((name) => join(root, dir, name));
+}
+
+/** What a layer may load: itself, the layers below it and the foundation. */
+function allowedFor(layer: string): Set<string> {
+  const index = LAYERS.indexOf(layer as (typeof LAYERS)[number]);
+  return new Set<string>([...LAYERS.slice(0, index + 1), ...FOUNDATION]);
+}
+
+/**
+ * What a layer imports that it may not, by its own imports.
  *
  * @param root - The `src` directory.
  * @param layer - The layer.
  * @returns One line per offending import.
  */
 function reachesUp(root: string, layer: string): string[] {
-  const index = LAYERS.indexOf(layer as (typeof LAYERS)[number]);
-  const allowed = new Set<string>([...LAYERS.slice(0, index + 1), ...FOUNDATION]);
-  return importsUnder(root, layer)
-    .filter(({ target, typeOnly }) => {
-      if (allowed.has(target)) {
-        return false;
+  const allowed = allowedFor(layer);
+  const found: string[] = [];
+  for (const file of sourcesUnder(root, layer)) {
+    for (const { specifier, typeOnly } of specifiersOf(file)) {
+      const target = moduleOf(root, resolve(dirname(file), specifier));
+      if (allowed.has(target) || (typeOnly && TYPE_ONLY[layer]?.includes(target))) {
+        continue;
       }
-      return !(typeOnly && TYPE_ONLY[layer]?.includes(target));
-    })
-    .map(
-      ({ file, target, typeOnly }) => `${file} imports ${typeOnly ? 'a type from ' : ''}${target}`
-    );
+      found.push(`${relative(root, file)} imports ${typeOnly ? 'a type from ' : ''}${target}`);
+    }
+  }
+  return found;
+}
+
+/**
+ * What a layer loads at run time that it may not, through anything it builds on: every value
+ * import followed from the layer's files, file by file, with the chain that reached each.
+ *
+ * @param root - The `src` directory.
+ * @param layer - The layer.
+ * @returns One chain per file reached outside the allowed modules.
+ */
+function loadsUp(root: string, layer: string): string[] {
+  const allowed = allowedFor(layer);
+  const via = new Map<string, string | undefined>();
+  const queue = sourcesUnder(root, layer);
+  for (const file of queue) {
+    via.set(file, undefined);
+  }
+  for (let i = 0; i < queue.length; i++) {
+    const file = queue[i]!;
+    for (const { specifier, typeOnly } of specifiersOf(file)) {
+      const target = typeOnly ? undefined : fileOf(file, specifier);
+      if (target !== undefined && !via.has(target)) {
+        via.set(target, file);
+        queue.push(target);
+      }
+    }
+  }
+  const found: string[] = [];
+  for (const file of via.keys()) {
+    if (allowed.has(moduleOf(root, file))) {
+      continue;
+    }
+    const chain: string[] = [];
+    for (let at: string | undefined = file; at !== undefined; at = via.get(at)) {
+      chain.unshift(relative(root, at));
+    }
+    found.push(chain.join(' -> '));
+  }
+  return found;
 }
 
 describe('the layers', () => {
@@ -102,17 +185,14 @@ describe('the layers', () => {
     }
   });
 
-  it('should build the layers on modules that import no layer', () => {
-    for (const module of FOUNDATION) {
-      const reached = importsUnder(src, module)
-        .filter(({ target }) => (LAYERS as readonly string[]).includes(target))
-        .map(({ file, target }) => `${file} imports ${target}`);
-      expect(reached, `${module} is not below the layers`).toEqual([]);
+  it('should load nothing above a layer through the modules it builds on', () => {
+    for (const layer of LAYERS) {
+      expect(loadsUp(src, layer), `${layer} loads something above itself`).toEqual([]);
     }
   });
 
   it('should find an import in a nested folder, up any number of levels, of a module nobody listed', () => {
-    // the reader is what the two tests above trust, so it is asked directly about the shapes a
+    // the reader is what the tests above trust, so it is asked directly about the shapes a
     // shallow read would miss: a file in a subfolder, a `../../`, and a module outside every list
     const root = tempDir('sigil-layers-');
     mkdirSync(join(root, 'canvas', 'deep'), { recursive: true });
@@ -125,6 +205,8 @@ describe('the layers', () => {
         "const z = await import('../../element/index.js');",
         "import { w } from '../../util/w.js';",
         "import { v } from '../b.js';",
+        "/** import { u } from '../../theme/index.js'; */",
+        "// import { t } from '../../help/index.js';",
       ].join('\n')
     );
     expect(reachesUp(root, 'canvas')).toEqual([
@@ -143,6 +225,27 @@ describe('the layers', () => {
       "import type { K } from '../input/index.js';\nimport { focus } from '../input/focus.js';\n"
     );
     expect(reachesUp(root, 'element')).toEqual([`element${sep}a.ts imports input`]);
+  });
+
+  it('should follow a layer through the foundation, and not through a type', () => {
+    // canvas -> util -> renderer is a layer loading what is above it with no import of its own
+    // naming it, which a check of direct imports cannot see; a type import loads nothing
+    const root = tempDir('sigil-layers-');
+    for (const dir of ['canvas', 'util', 'renderer', 'form']) {
+      mkdirSync(join(root, dir), { recursive: true });
+    }
+    writeFileSync(join(root, 'canvas', 'a.ts'), "import { h } from '../util/h.js';\n");
+    writeFileSync(
+      join(root, 'util', 'h.ts'),
+      "import { r } from '../renderer/index.js';\nimport type { F } from '../form/index.js';\n"
+    );
+    writeFileSync(join(root, 'util', 'unused.ts'), "import { f } from '../form/index.js';\n");
+    writeFileSync(join(root, 'renderer', 'index.ts'), 'export const r = 1;\n');
+    writeFileSync(join(root, 'form', 'index.ts'), 'export const f = 1;\n');
+    expect(reachesUp(root, 'canvas')).toEqual([]);
+    expect(loadsUp(root, 'canvas')).toEqual([
+      [`canvas${sep}a.ts`, `util${sep}h.ts`, `renderer${sep}index.ts`].join(' -> '),
+    ]);
   });
 
   it('should not export what the frame loop calls between layers', () => {

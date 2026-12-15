@@ -1,5 +1,5 @@
 import { resolveHelp } from '../../src/help/index.js';
-import main from '../../src/index.js';
+import { main } from '../../src/index.js';
 import { CommandRegistry } from '../../src/parser/command/command-registry.js';
 import { initOption } from '../../src/parser/option/init-option.js';
 import { OptionRegistry } from '../../src/parser/option/option-registry.js';

@@ -453,17 +453,21 @@
       "types": "./dist/i18n.d.mts",
       "default": "./dist/i18n.mjs"
     },
-    "./i18n-keys": {
-      "types": "./dist/i18n-keys.d.mts",
-      "default": "./dist/i18n-keys.mjs"
-    },
     "./input": {
       "types": "./dist/input.d.mts",
       "default": "./dist/input.mjs"
     },
+    "./internal/i18n-keys": {
+      "types": "./dist/internal/i18n-keys.d.mts",
+      "default": "./dist/internal/i18n-keys.mjs"
+    },
     "./internal/routes": {
       "types": "./dist/internal/routes.d.mts",
       "default": "./dist/internal/routes.mjs"
+    },
+    "./internal/toolchain": {
+      "types": "./dist/internal/toolchain.d.mts",
+      "default": "./dist/internal/toolchain.mjs"
     },
     "./jsx-dev-runtime": {
       "types": "./dist/jsx-dev-runtime.d.mts",
@@ -525,9 +529,9 @@
       "types": "./dist/theme.d.mts",
       "default": "./dist/theme.mjs"
     },
-    "./themes": {
-      "types": "./dist/themes.d.mts",
-      "default": "./dist/themes.mjs"
+    "./theme/presets": {
+      "types": "./dist/theme/presets.d.mts",
+      "default": "./dist/theme/presets.mjs"
     },
     "./trash": {
       "types": "./dist/trash.d.mts",

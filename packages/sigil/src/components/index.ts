@@ -1,5 +1,4 @@
-// `@ttylabs/sigil/components`: the union of the component subpaths, and the
-// theme the components are drawn with.
+// `@ttylabs/sigil/components`: the union of the component subpaths, and nothing else.
 //
 // What each subpath exports is written once, in `subpaths/<name>.ts`, and is
 // what the barrel exports from that module -- no more, since a module's other
@@ -48,7 +47,9 @@ export * from './subpaths/multi-progress.js';
 export * from './subpaths/log.js';
 export * from './subpaths/spinner.js';
 export * from './subpaths/tasks.js';
-export * from './subpaths/keys.js';
+// `isAbort` is on `./components/keys` because copied menus and modals import it from there, and is
+// `./input`'s; the barrel is not a third place for it (SIG-1226)
+export { decodeKeys, type Key, pendingLength } from './subpaths/keys.js';
 export * from './subpaths/owned-hooks.js';
 export * from './subpaths/control-character.js';
 export * from './subpaths/qrcode.js';
@@ -101,11 +102,3 @@ export * from './subpaths/radio-set.js';
 export * from './subpaths/slider.js';
 export * from './subpaths/switch.js';
 export * from './subpaths/terminal-view.js';
-export {
-  FRAMEWORK_CSS,
-  frameworkSheet,
-  parseTheme,
-  type StyledOptions,
-  type ThemeOptions,
-  themedCascade,
-} from '../theme/index.js';

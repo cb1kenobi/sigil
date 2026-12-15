@@ -21,7 +21,6 @@ export {
   type Catalog,
   type ConfirmKeys,
   confirmKeys,
-  inEnglish,
   type LocaleLoader,
   type Locales,
   loadCatalog,

@@ -1352,7 +1352,7 @@ copied. A `--verbose` on the schema is the `--verbose` every subcommand reaches.
 set belongs in more than one place:
 
 ```js
-import main, { options } from '@ttylabs/sigil';
+import { main, options } from '@ttylabs/sigil';
 
 const global = options({
   '-v, --verbose': 'Say more',
@@ -1384,7 +1384,7 @@ up.
 `command()` derives what `run()` sees from what the command declared:
 
 ```js
-import main, { command, options } from '@ttylabs/sigil';
+import { main, command, options } from '@ttylabs/sigil';
 
 const global = options({ '-v, --verbose': 'Say more' });
 

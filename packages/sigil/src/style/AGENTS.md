@@ -2872,14 +2872,22 @@ layers" says what each layer is and how they stack; this is how a name was sorte
   relative import under `canvas`, `style`, `layout` and `element`, in a file at any depth and
   up any number of levels, resolves it against the importing file and takes the first folder
   under `src/` it lands in. It is an **allowlist**: a layer may import itself, a layer below it
-  and `FOUNDATION` (`ansi`, `png`, `signals`, `terminal`, `util`, `width`, `wrap`), and anything
+  and `FOUNDATION` (`ansi`, `output`, `png`, `signals`, `terminal`, `util`, `width`, `wrap`), and anything
   else fails, so a module nobody listed as above cannot be reached quietly. The first version
   listed what was above instead, read one folder deep and matched one `../`, so a nested file,
-  a `../../` or an `element` import of `form` all passed; review found it. `FOUNDATION` is
-  held to importing no layer. The one exception is `TYPE_ONLY`: `element/index.ts` imports the
+  a `../../` or an `element` import of `form` all passed; review found it. What a layer **loads** is held to the same list too: every value import is followed
+  from the layer's files, file by file and through the foundation, and a file reached outside
+  the list fails with the chain that reached it. Held to it file by file rather than by folder,
+  because `util` is a folder of unrelated helpers and one of them reaching `types.ts` and the
+  parser does not put the parser under a layer that never loads that helper; a type import is
+  not followed, since it loads nothing. The second review found the first version of this
+  check, which only asked a foundation module not to import a layer directly, so
+  `canvas -> signals -> renderer` passed. `output` joined `FOUNDATION`, measured: `terminal`
+  loads it. Comments are taken out before imports are read, so a docblock example is not one. The one exception is `TYPE_ONLY`: `element/index.ts` imports the
   handler _types_ from `input`, which builds on element, so the edge is tolerated as `import
   type` and a value import there fails. The reader is tested on a fixture tree, and sabotaged
-  on the real one with a `style/zz/x.ts` importing `../../form`.
+  on the real one with a `style/zz/x.ts` importing `../../form`, and with `width/index.ts`
+  importing `../form`, which the load check names for every layer that loads `width`.
 - **`StyleError` is documented, and `code` is not in its type.** It is what
   `parseStylesheet()`, `declare()`, every value parser and the selector and media-query
   readers throw, and an app that takes a stylesheet from a user plausibly catches it. The

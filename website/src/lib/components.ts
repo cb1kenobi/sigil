@@ -901,9 +901,7 @@ export const COMPONENTS: readonly ComponentEntry[] = [
  */
 export const HELPERS: Readonly<Record<string, readonly string[]>> = {
   'The engine and the parts a prompt of your own is built from': [
-    'ESCAPE_TIMEOUT',
     'PROMPT_SYMBOLS',
-    'TOKEN_ROLE',
     'askRemotely',
     'checkMenuEntries',
     'checkMenuInitial',
@@ -973,13 +971,7 @@ export const HELPERS: Readonly<Record<string, readonly string[]>> = {
     'describeControls',
     'refuseUnheldFunction',
   ],
-  'What a prompt answers with or rejects with': [
-    'PromptBack',
-    'PromptError',
-    'isAbort',
-    'isBack',
-    'isCancel',
-  ],
+  'What a prompt answers with or rejects with': ['PromptBack', 'PromptError', 'isBack', 'isCancel'],
   'Editing a line of text, and reading keys': [
     'boundary',
     'decodeKeys',
@@ -1095,7 +1087,6 @@ export const HELPERS: Readonly<Record<string, readonly string[]>> = {
     'resolveBarWidth',
     'revealSteps',
     'rowWindow',
-    'seeded',
     'spinnerFrames',
     'tableCell',
     'tableCells',
@@ -1125,12 +1116,6 @@ export const HELPERS: Readonly<Record<string, readonly string[]>> = {
     'SPARK_ASCII',
     'SPARK_BLOCKS',
     'TREE_FIXED',
-  ],
-  'The theme every component is drawn through': [
-    'FRAMEWORK_CSS',
-    'frameworkSheet',
-    'parseTheme',
-    'themedCascade',
   ],
 };
 

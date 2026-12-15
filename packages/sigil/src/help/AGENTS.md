@@ -517,7 +517,7 @@ the entry it belongs to.
   (SIG-1054).** The page cannot see a hook and printed none while help counted a contributed
   section's options, so the two disagreed about the same line. The section is still printed -- it is
   the command's own words -- and what the line promises is decided by `usageTakesOptions()`,
-  exported from this module and called by both: own options always count, and what a command
+  in `help/command-slot.ts`, published to the toolchain by `@ttylabs/sigil/internal/toolchain` (SIG-1222) and called by both: own options always count, and what a command
   inherits or a hook contributes counts only for a command that does not claim the rest of argv.
   A passthrough command cannot declare options of its own (that is refused), so in practice the
   line carries none. Covered by `helping` in `test/parser/passthrough.test.ts`.
@@ -540,8 +540,8 @@ the entry it belongs to.
   `main()` runs whichever command argv matched with one, so the rule is not about the root:
   `mycli db` with a `run` and subcommands runs `db` and its line reads `mycli db [command]`,
   while a namespace with no `run` stays `<command>` because it lists and exits. The two halves are
-  `commandSlotIsOptional({ defaultChild, runnable })` in `src/help/command-slot.ts`, exported
-  from this module, and **three places call it**: the help screen, the markdown reference
+  `commandSlotIsOptional({ defaultChild, runnable })` in `src/help/command-slot.ts`, published
+  to the toolchain by `@ttylabs/sigil/internal/toolchain` and no longer exported from this module (SIG-1222), and **three places call it**: the help screen, the markdown reference
   (which reads `runnable` off the surface, where the root's own `run` is recorded
   faithfully) and the REPL's usage hint in `completion/command-line.ts`, which imports the
   leaf directly so the completion entry does not pull the screen's element tree and theme into its

@@ -945,7 +945,7 @@ const ASK_AT = 100;
  * @returns The question.
  */
 function askToList(count: number, listed: readonly string[]): PromptLineKeyQuery {
-  const keys = confirmKeys(__`y/n`, false);
+  const keys = confirmKeys(__`y/n`, { fallback: false });
   return {
     ask: promptLineQuestion(
       __n(count, 'Display {0} possibility?', 'Display all {0} possibilities?'),

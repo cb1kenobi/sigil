@@ -28,14 +28,6 @@ export {
   type ClipboardTarget,
   copyToClipboard,
 } from './clipboard.js';
-/**
- * Whether an error from writing to a stream is the reader having gone away.
- *
- * Defined in `../output.ts`, which `main()` reads too and which must not pull the
- * terminal in; re-exported here because this is where the terminal's own listener
- * and every program that guards its own output have always found it.
- */
-export { isStreamGone };
 export { createLiveRegion, frameHeight, type LiveRegion, type LiveRegionOptions } from './live.js';
 export {
   CURSOR_HOME,
@@ -874,5 +866,3 @@ export function createTerminal(opts: TerminalOptions = {}): Terminal {
  * installs no handler until something asks it to.
  */
 export const terminal: Terminal = createTerminal();
-
-export default terminal;

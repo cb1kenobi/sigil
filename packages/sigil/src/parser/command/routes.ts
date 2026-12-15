@@ -34,7 +34,7 @@
  */
 
 import { parseJsonc } from '../../config/jsonc.js';
-import { inEnglish } from '../../i18n/index.js';
+import { inEnglish } from '../../i18n/engine.js';
 import { byCodeUnit } from '../../util/by-code-unit.js';
 import { isCLIError } from '../../util/cli-error.js';
 import { errorMessage } from '../../util/error-message.js';

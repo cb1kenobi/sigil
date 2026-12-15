@@ -1,5 +1,5 @@
 import { hosted } from '../completion/hosted.js';
-import main from '../index.js';
+import { main } from '../index.js';
 import type { AppOptions, ParseState, RunResult, Schema } from '../types.js';
 import { refusedHooks } from '../util/refused-hooks.js';
 

@@ -1,0 +1,25 @@
+/**
+ * `@ttylabs/sigil/internal/toolchain`: what `@ttylabs/cli` imports and an app does not
+ * (SIG-1222).
+ *
+ * Each name here is a rule the runtime and the toolchain have to state **once**, so
+ * the toolchain reads the runtime's rather than keeping a copy of it -- and none is
+ * something an app wants. The `internal/` segment is what says so: this subpath is
+ * outside the semver `@ttylabs/sigil` promises an app, it has no README entry, and
+ * no component copied by `sigil add` may import it, because copied code is the
+ * app's own and an app is not promised this. `@ttylabs/cli` pins the exact version
+ * of `@ttylabs/sigil` it was built against, which is what makes that safe for it.
+ *
+ * What belongs here is a name that was on a public subpath **only** because the
+ * toolchain imports it. A name a copied component imports stays public and gets
+ * documented instead; `byCodeUnit()` and `escapeRegExp()` on `./reference` are the
+ * two the toolchain also uses, and stay.
+ *
+ * A name added here is not public until it is added to this file, and a new one
+ * argues for itself in the ticket that adds it.
+ */
+
+export { inEnglish } from '../i18n/engine.js';
+export { commandSlotIsOptional, usageTakesOptions } from '../help/command-slot.js';
+export { descriptionLine } from '../util/description-line.js';
+export { type DiagnosticParts, splitDiagnostic } from '../util/diagnostic.js';

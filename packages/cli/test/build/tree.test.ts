@@ -7,7 +7,7 @@ import {
 import { resolveCommandTree, walkTree, type ResolvedCommand } from '../../src/build/tree.js';
 import { tempDir } from '../temp.js';
 import { Internal, main, type AnyCommand } from '@ttylabs/sigil';
-import { splitDiagnostic } from '@ttylabs/sigil/error-handler';
+import { splitDiagnostic } from '@ttylabs/sigil/internal/toolchain';
 import { runCommand } from '@ttylabs/sigil/testing';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve as resolvePath } from 'node:path';

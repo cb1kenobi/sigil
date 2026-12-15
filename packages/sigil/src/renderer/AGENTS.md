@@ -2874,8 +2874,8 @@ looks like a choice and is a constraint.
   `GUIDE_LINE` in `compile-templates.ts`, the `sentence()` test helper and an inline
   copy in `emitters.test.ts` -- and a reader that knew only the guide line left the
   owner path in the middle of a sentence. The layout is now defined once, beside the
-  writer in `util/diagnostic.ts`, and published from `@ttylabs/sigil/error-handler`
-  (where `escapeControls()` already is, and the toolchain already imports from);
+  writer in `util/diagnostic.ts`, and published to the toolchain from `@ttylabs/sigil/internal/toolchain`
+  (it was on `@ttylabs/sigil/error-handler` until SIG-1222);
   all four use it, and `sentence()` and the emitters test lost their patterns.
   It reads from the end and by shape, so a sentence whose last line begins `in `
   is left whole, and answers `undefined` for what is not a coded message (an
