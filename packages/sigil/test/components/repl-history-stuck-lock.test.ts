@@ -1,6 +1,6 @@
 import { createHistory } from '../../src/components/repl-history.js';
 import { tempDir } from '../temp.js';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -16,7 +16,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  * giving up by the report a waiter that gave up makes.
  *
  * The clock is faked and `sleepSync()` advances it, so seconds of waiting cost nothing
- * and the assertions are about the clock and not about how loaded the machine is.
+ * and the assertions are about the clock and not about how loaded the machine is. A
+ * waiter reads the lock's age as that clock minus the file's mtime, and the file system
+ * stamps the mtime from the real clock, so a test that waits on the age sets the stamp
+ * itself (SIG-1173).
  */
 
 const held = vi.hoisted(() => ({
@@ -65,6 +68,55 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+/**
+ * How far ahead of a frozen clock a loaded runner was measured to leave a lock
+ * (SIG-1144). 700 ms of real time, and the takeover moved from 3,600 to 4,000.
+ */
+const STALL = 700;
+
+/** Three seconds, then one look, plus the slack that bound already carried. */
+const TAKEOVER = 3000 + 500 + 100;
+
+/**
+ * Stamps `lock` with `when` and returns the mtime the file system kept.
+ *
+ * `when` is a time on the fake clock. Reading it back is the mtime the waiter
+ * subtracts, so a file system that rounds the stamp is the same number on both sides.
+ */
+function stamp(lock: string, when: number): number {
+  const at = new Date(when);
+
+  utimesSync(lock, at, at);
+
+  return statSync(lock).mtimeMs;
+}
+
+/**
+ * Leaves a lock standing, as a holder whose unlink was refused, stamps it at
+ * `ahead` milliseconds past the fake now, and returns how old that stamp was
+ * when a second history deleted the lock.
+ */
+function takeoverAge(ahead: number): number {
+  const file = join(tempDir('sigil-history-live-'), 'history');
+  const lock = `${file}.lock`;
+  const holder = createHistory({ file });
+
+  holder.add('one');
+  // a holder that is alive and not finished: the lock is there and nothing removes it
+  held.until = Number.MAX_SAFE_INTEGER;
+  holder.add('two');
+  held.until = 0;
+  held.deleted = [];
+
+  const made = stamp(lock, Date.now() + ahead);
+
+  createHistory({ file }).add('three');
+
+  expect(readFileSync(file, 'utf8')).toBe('"one"\n"two"\n"three"\n');
+
+  return (held.deleted[0] ?? Number.NaN) - made;
+}
+
 describe('a lock whose unlink keeps failing', () => {
   it('should be taken over by a second process within the five seconds it waits', () => {
     const file = join(tempDir('sigil-history-stuck-'), 'history');
@@ -80,6 +132,9 @@ describe('a lock whose unlink keeps failing', () => {
     // the holder gave up on deleting it, and what it left is the lock
     expect(held.unlinks).toBeGreaterThan(0);
     expect(existsSync(lock)).toBe(true);
+    // the age the waiter reads is the fake clock minus the real mtime. Stamp it
+    // so a stall while Date is frozen cannot push the takeover past the wait.
+    stamp(lock, Date.now());
 
     const started = Date.now();
     second.add('two');
@@ -94,25 +149,23 @@ describe('a lock whose unlink keeps failing', () => {
   });
 
   it('should leave a lock alone for the three seconds its holder may still be working in it', () => {
-    const file = join(tempDir('sigil-history-live-'), 'history');
-    const holder = createHistory({ file });
-    holder.add('one');
-    // a holder that is alive and not finished: the lock is there and nothing removes it
-    held.until = Number.MAX_SAFE_INTEGER;
-    const made = Date.now();
-    holder.add('two');
-    held.until = 0;
-    held.deleted = [];
+    // counted from the stamp, which is when the lock was left. Not before the three
+    // seconds a live holder is promised, and by the next look after them, which is
+    // what keeps it inside the five a waiter waits
+    const age = takeoverAge(0);
 
-    createHistory({ file }).add('three');
-
-    // the first delete is the waiter's takeover, counted from when the lock was made. Not
-    // before the three seconds, which is what a live holder is promised, and by the next
-    // look after them, which is what keeps it inside the five a waiter waits
-    const age = (held.deleted[0] ?? Number.NaN) - made;
     expect(age).toBeGreaterThanOrEqual(3000);
-    expect(age).toBeLessThanOrEqual(3000 + 500 + 100);
-    expect(readFileSync(file, 'utf8')).toBe('"one"\n"two"\n"three"\n');
+    expect(age).toBeLessThanOrEqual(TAKEOVER);
+  });
+
+  it(`should take over a lock stamped ${STALL} ms ahead within one look of three seconds`, () => {
+    // the stall SIG-1144 measured: real time moved 700 ms while the clock was frozen,
+    // the lock's own mtime sat that far ahead, and the old bound (counted from when
+    // the file happened to be written) read 4,000 against 3,600. The age is the stamp.
+    const age = takeoverAge(STALL);
+
+    expect(age).toBeGreaterThanOrEqual(3000);
+    expect(age).toBeLessThanOrEqual(TAKEOVER);
   });
 
   it('should be given up on by its holder after a second', () => {

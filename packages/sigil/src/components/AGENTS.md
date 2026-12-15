@@ -14264,10 +14264,13 @@ there is the bars, which are drawn on every line.
   - **A fake clock**: `repl-history-stuck-lock.test.ts` and
     `repl-history-takeover.test.ts` fake `Date` and advance it from `sleepSync()`, so
     their 3,000 and 1,000 to 1,500 are the clock's and not the machine's. The
-    stuck-lock test's `<= 3,600` is only partly: the lock's age is the fake `Date` less
-    the file's real mtime, so a real stall of over about 500 ms between `beforeEach` and
-    the takeover moves the takeover onto the next look (4,000 against 3,600, reproduced
-    with a 700 ms busy-wait, passing at 0 and 300). The gap is a few milliseconds.
+    stuck-lock test's `<= 3,600` used to be only partly that: the lock's age is the fake
+    `Date` less the file's mtime, and the file system stamps the mtime from the real
+    clock, so a stall of over about 500 ms between `beforeEach` and the takeover moved
+    the takeover onto the next look (4,000 against 3,600, reproduced with a 700 ms
+    busy-wait, passing at 0 and 300). The test now sets that stamp with `utimesSync`
+    to a time on the fake clock, the 700 ms included, and reads the mtime back, so the
+    bound is the age it chose (SIG-1173).
     `frame-timer.test.ts` injects its clock, and `website/test/highlight.test.ts`
     jumps `Date.now()` on purpose.
   - **A timestamp compared with a timestamp a minute away**: `trash.test.ts`'s
@@ -19229,6 +19232,8 @@ is where a schema meets it.
   test can mock) advance it: a second history gets the lock inside five seconds and reports
   nothing, where a waiter that gave up reports `Could not lock`; and a second test holds
   the lock and shows the takeover comes at three seconds and the look after, not before.
+  The age is the lock's mtime, which that test sets with `utimesSync` (SIG-1173), because
+  the clock it counts is fake and the stamp the file system writes is not.
   Sabotaged: ten seconds fails both, one second fails the live-holder test, and the touch
   put back fails the first; `RELEASE_WAIT` back at two seconds fails neither of those two,
   and fails the one SIG-756 added for it.
