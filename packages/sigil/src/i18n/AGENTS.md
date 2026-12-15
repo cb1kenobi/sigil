@@ -385,8 +385,8 @@ and the check, and `src/i18n/keys.ts` is generated.
   state across built entries` in `test/dist.test.ts` loads the catalog through the root
   entry's `main()` and reads it through `@ttylabs/sigil/i18n`, restores it through a nested
   `main()`, and mounts an extension that imports the i18n entry and so shares the host's
-  runtime (SIG-1013, SIG-1116). Sabotaged with a second copy of the engine behind the entry:
-  the last two fail. `loadCatalog()` was the precedent the old comment cited and stays
+  runtime (SIG-1013, SIG-1116). Sabotaged with a second copy of the engine behind the entry
+  while the root entry kept the first, all three fail. `loadCatalog()` was the precedent the old comment cited and stays
   public, because an app calls it (a test clears a locale with it). `inEnglish()` is not on
   the entry: SIG-1222 moved it to `@ttylabs/sigil/internal/toolchain`. Pinned in
   `test/i18n.test.ts` under `a nested main() leaves the outer app`s locale alone`,
