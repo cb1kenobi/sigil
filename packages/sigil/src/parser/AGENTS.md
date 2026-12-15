@@ -4293,8 +4293,10 @@ written into the name), and each completion rule dropped (the walk, the spec).
   shows `Command<{ ... }, readonly ["<entry>"]>` with no wrapper. **A `command()` that
   declares neither options nor args is no longer assignable to a `Command`-typed slot**,
   as `const c: Command = command({ run() {} })` was: it used to take the wide parameters
-  from the return context, which is the mechanism removed, and it is not assignable now
-  because `Command` is invariant in `A`, so `Command<{}, []>` is not `Command<wide, wide>`.
+  from the return context, which is the mechanism removed, and it was not assignable
+  after that, because `Command` is invariant in `A`, so `Command<{}, []>` is not
+  `Command<wide, wide>`. The return type below assigns it again without giving the
+  context back (SIG-1171).
   The two public places that took one -- `CommandRegistry.add()` and what `initCommand()`
   reads -- take `AnyCommand`, which is what its docblock says it is for, and a variable
   that holds a command whatever it declared is annotated `AnyCommand`. A command with
@@ -4433,31 +4435,46 @@ written into the name), and each completion rule dropped (the walk, the spec).
   became `any`. The fix is the return type, below (SIG-1171). A slot that holds a
   command whatever it declared is still `AnyCommand`.
 
-  **A `command()` that declares nothing is `Command`, so it assigns to a `Command`
-  slot (SIG-1171).** `command({ run() {} })` infers `O = {}` and `A = []`. Those are
-  not the wide parameters `Command` names when it is written with none, and because
-  `Command` is invariant in `A` the empty list is not assignable to the wide one -- the
-  error names it, the wide list is `readonly` and cannot be assigned to the mutable
-  `[]`. Making `Command` covariant in `A` would also make a command that declared an
-  argument assignable to that slot, and `run` would then be called with the wide `argv`
-  a `Command` promises; SIG-1151 declined that as a bigger change, and it is still
-  declined. The empty call is a different case. It declared nothing, so `InferArgv<{},
-  []>` is already `Record<string, unknown>`, the same `argv` the wide `Command` has.
-  `command()` returns that `Command` when `O` is an object with no keys that `{}`
-  extends and `A` is an empty tuple, and returns `Command<O, A>` otherwise. The check
-  is on the return type, outside the parameter, so it is not an inference site: under
+  **A `command()` that declares nothing is assignable to both `Command` and
+  `Command<{}, []>` (SIG-1171).** `command({ run() {} })` infers `O = {}` and `A = []`.
+  Those are not the wide parameters `Command` names when it is written with none, and
+  because `Command` is invariant in `A` neither instantiation is assignable to the
+  other: the wide list is `readonly` and cannot be assigned to the mutable `[]`, and
+  the empty list is not the wide one. Making `Command` covariant in `A` would also make
+  a command that declared an argument assignable to a `Command` slot, and `run` would
+  then be called with the wide `argv` a `Command` promises; SIG-1151 declined that, and
+  it is still declined. The empty call declared nothing, so `InferArgv<{}, []>` is
+  already `Record<string, unknown>`, the same `argv` the wide `Command` has. The result
+  is `Command & Command<O, A>` when `O` is an object with no keys that `{}` extends and
+  `A` is an empty tuple, and `Command<O, A>` otherwise. The intersection is what assigns
+  to both slots. Returning the wide `Command` alone does not: a deferred conditional is
+  checked at both branches, and `Command` is not assignable to `Command<O, A>` while `O`
+  or `A` is still a type parameter, so
+  `function g<const O extends OptionDeclarations>(options: O): Command<O, []>` could not
+  `return command({ options })`. `Command & Command<O, A>` is assignable to
+  `Command<O, A>`, including for that parameter. `Uninferred` wraps the whole
+  conditional rather than `O` and `A` inside it. A branch
+  `Command & Command<Uninferred<O>, A>` does not assign to `Command<O, A>`: the wide
+  `options` intersected with the deferred `Uninferred` conditional leaves
+  `OptionDeclarations`, which is not `O`. Naked parameters inside the branches do
+  assign, and the wrapper outside is still not an inference site, so under
   `Schema.commands` a declared `--port <n>` of type `int` is still `number`. `any` is
   excluded first, because `any extends readonly []` takes both branches and would turn
-  `command<O, any>(...)` into the wide `Command`. A union of two option objects has
+  `command<O, any>(...)` into the intersection. A union of two option objects has
   `keyof` `never` too -- the keys of a union are the intersection -- and `{}` does not
   extend that union, which is what keeps the key check from widening it.
 
-  Pinned in `test/infer.test.ts`: the bare call is exactly `Command` and assigns to a
-  `Command` variable, its `argv` is `unknown`, and a call that declares `--port` or
-  `<entry>` is not `Command`. Annotating that `--port` call as `Command` is still an
-  error, and `argv.port` inside it is still `number` -- so the annotation is not an
-  inference site. Sabotaged by returning `Command<Uninferred<O>, Uninferred<A>>` again:
-  the bare assignment is TS2322, the wide list not assignable to `[]`.
+  Pinned in `test/infer.test.ts`: the bare call is exactly `Command & Command<{}, []>`
+  and assigns to a `Command` variable and to a `Command<{}, []>` variable, and so does
+  a call that wrote `options: {}` and `args: []`. Its `argv` is `unknown`. A call that
+  declares `--port` or `<entry>` is not that intersection. A generic wrapper whose
+  return type is written `Command<O, []>` or `Command<{}, A>` typechecks, and calling
+  it is the same type as the direct call. Annotating the `--port` call as `Command` is
+  still an error, and `argv.port` inside it is still `number`. Sabotaged by returning
+  `EmptyAsCommand<Uninferred<O>, Uninferred<A>>` with the empty branch `Command` again:
+  the wrapper is TS2322, that conditional is not assignable to `Command<O, []>` (and
+  the args wrapper is not assignable to `Command<{}, A>`), and the bare call is
+  TS2322 as well, the wide list `readonly` and not assignable to `[]`.
 
 - **`Schema.hooks` is the root command's hooks, and declares the ones the
   root fires (SIG-1118).** The schema is initialized into the root command, so

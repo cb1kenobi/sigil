@@ -60,6 +60,9 @@ type Uninferred<T> = [T][T extends unknown ? 0 : never];
  * `Schema.commands` has `AnyCommand` as its contextual return type, TypeScript reads
  * that as an inference site, and a parameter nothing else constrains -- `A` in a
  * command with no `args` -- took `any` from it, which widens the whole `argv`.
+ * It wraps the whole result, not `O` and `A` inside it: a branch that intersects
+ * `Command` with `Command<Uninferred<O>, A>` is not assignable to `Command<O, A>`,
+ * which is what a generic wrapper writes for its return type (SIG-1171).
  * `Command.args` takes the wide list beside `A` so that an `args` entry holding an
  * unannotated `transform` has a contextual type before `A` has a candidate.
  *
@@ -79,13 +82,12 @@ type Uninferred<T> = [T][T extends unknown ? 0 : never];
  * message, and a `command` passed as a value is no longer instantiated per call.
  *
  * A call that declares neither options nor args leaves `O` and `A` at `{}` and `[]`.
- * `Command` is invariant in `A`, so `Command<{}, []>` is not assignable to a slot
- * typed `Command` (SIG-1171). Nothing was declared, so `argv` is already the wide
- * record `Command` names when it is written with no parameters, and the return type
- * is that `Command` for that one result. A call that declared options or args stays
- * `Command<O, A>`: widening it is what made `argv` wide under `Schema.commands`
- * (SIG-1151). `any` is not an empty object and not an empty list, so an explicit
- * `any` stays as inferred.
+ * `Command` is invariant in `A`, so `Command<{}, []>` and the wide `Command` are not
+ * assignable to each other (SIG-1171). Nothing was declared, so `argv` is already the
+ * wide record, and the result is `Command & Command<O, A>`: assignable to both slots.
+ * A call that declared options or args stays `Command<O, A>`. Widening that one is
+ * what made `argv` wide under `Schema.commands` (SIG-1151). `any` is not an empty
+ * object and not an empty list, so an explicit `any` stays as inferred.
  *
  * @param decl - The command declaration.
  * @returns The same object.
@@ -106,21 +108,29 @@ export function command<
     | (CommandDeclaration<O, A, readonly (string | Argument)[]> & {
         options?: OptionDeclarations;
       })
-): EmptyAsCommand<Uninferred<O>, Uninferred<A>> {
-  return decl as EmptyAsCommand<Uninferred<O>, Uninferred<A>>;
+): Uninferred<EmptyAsCommand<O, A>> {
+  return decl as Uninferred<EmptyAsCommand<O, A>>;
 }
 
 /**
- * `Command` when the declaration has neither options nor args, and `Command<O, A>`
- * otherwise (SIG-1171).
+ * `Command & Command<O, A>` when the declaration has neither options nor args, and
+ * `Command<O, A>` otherwise (SIG-1171).
+ *
+ * `Command<{}, []>` is not assignable to the wide `Command`, and the wide `Command`
+ * is not assignable to `Command<{}, []>`: `A` is invariant, so each list fails the
+ * other direction. The intersection is assignable to both. A bare `Command` in that
+ * branch is not enough on its own. While `O` or `A` is still a type parameter the
+ * conditional stays deferred, both branches are checked, and `Command` is not
+ * assignable to the `Command<O, A>` a wrapper names as its return type. The
+ * intersection is.
  *
  * `{}` extends an options object only when that object requires no keys, and `keyof`
  * of that object is `never` only when it declares none. A union of two different
  * option objects also has `keyof` `never` -- the keys are an intersection -- and `{}`
  * does not extend the union, which is what keeps the check from widening it. `any`
  * is answered first: `any extends readonly []` is both branches, and collapsing it
- * would turn an explicit `any` into the wide `Command`. The tuple around `A` stops a
- * union of lists distributing into `Command | Command<O, A>`.
+ * would turn an explicit `any` into the intersection. The tuple around `A` stops a
+ * union of lists distributing.
  */
 type EmptyAsCommand<
   O extends OptionDeclarations,
@@ -132,7 +142,7 @@ type EmptyAsCommand<
     : {} extends O
       ? [keyof O] extends [never]
         ? [A] extends [readonly []]
-          ? Command
+          ? Command & Command<O, A>
           : Command<O, A>
         : Command<O, A>
       : Command<O, A>;
