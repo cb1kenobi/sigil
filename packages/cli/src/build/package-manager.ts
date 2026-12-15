@@ -26,12 +26,16 @@
  * and its lockfile is at that root: the walk goes on to the workspace root and stops there. It
  * does not read the workspace's member globs to ask whether the repository is one of them, so a
  * clone the workspace does not list is still read as a member. It never goes above the user's home directory, and
- * reads that directory only when the app is in it, where it ends the walk too. That is not how node resolves the
- * runtime, which goes to the file system root and is another walk (`ancestorsOf()`): a
- * lockfile or `.pnp.cjs` in a home directory is a stray one, and it named the manager of every
- * app below it that had none of its own (SIG-1150). What the boundary cannot see is an app with
- * no repository and no workspace outside a home directory -- `/srv/app` with a `/package-lock.json`
- * at the root is read, and the limit is recorded rather than guessed around.
+ * reads that directory only when the app is in it, where it ends the walk too. On Windows that
+ * directory is the kernel's path (`realpathSync.native`): an 8.3 short name and a difference
+ * only in case are the same home, which `realpathSync` does not say (SIG-1178). That is not how
+ * node resolves the runtime, which goes to the file system root and is another walk
+ * (`ancestorsOf()`): a lockfile or `.pnp.cjs` in a home directory is a stray one, and it named
+ * the manager of every app below it that had none of its own (SIG-1150). An app with no
+ * repository and no workspace outside a home directory stops at the file system root and does
+ * not read it, so a lockfile there cannot name its manager. The directories between the app and
+ * the root are still read, because a workspace can sit in any of them. A home path that differs
+ * only in case on macOS is still not the home directory: the comparison there is exact.
  *
  * Within one directory the answer is, in order: `devEngines.packageManager` (what npm and pnpm
  * read to refuse a different manager, so the app's most explicit statement), the
@@ -57,7 +61,7 @@ import { ancestorsOf } from './bundled-extensions.ts';
 import type { DiscoveredApp } from './discover.ts';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 /** The package managers an install line is written for. */
 export const INSTALLERS = ['bun', 'npm', 'pnpm', 'vlt', 'yarn'] as const;
@@ -155,16 +159,39 @@ function homeDirectory(): string | undefined {
   }
 }
 
-/** Whether two real paths are one directory: Windows paths are not case sensitive. */
+/**
+ * The directory Windows calls `path`. `realpathSync` leaves an 8.3 short name unexpanded
+ * (`RUNNER~1`, which is how a junction stores a target) and can keep the casing it was asked
+ * in. `realpathSync.native` is the kernel's path: the long name, in the casing on disk
+ * (SIG-1178). A path it cannot resolve is returned as it was given.
+ */
+function windowsPath(path: string): string {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return path;
+  }
+}
+
+/**
+ * Whether two real paths are one directory. Off Windows the strings are the answer. On
+ * Windows the kernel's path is asked first, and what it cannot resolve is folded, since the
+ * volume is not case sensitive.
+ */
 function same(a: string, b: string): boolean {
-  return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+  if (process.platform !== 'win32') {
+    return a === b;
+  }
+
+  return windowsPath(a).toLowerCase() === windowsPath(b).toLowerCase();
 }
 
 /**
  * The directories an app's package manager is read from: the app's own, then each one above it
  * up to a boundary (inclusive) or short of the home directory, whichever is nearer -- except that
  * an app in the home directory reads it and stops there. A workspace root is a boundary, and so
- * is a `.git` with no workspace root above it short of the home directory.
+ * is a `.git` with no workspace root above it short of the home directory. The file system root
+ * is never read unless it is the app's own directory.
  *
  * @param app - The app.
  * @returns Each directory with its manifest, which the boundary check had to read anyway.
@@ -174,9 +201,14 @@ function* managedDirectories(
 ): Generator<{ dir: string; manifest: Record<string, unknown> | undefined }> {
   const home = homeDirectory();
   const dirs = [...ancestorsOf(app)];
+  // the file system root is not a project: a lockfile there named every app outside home
+  // that had no nearer boundary. The app's own directory is still read when it is the root
+  const last = dirs.at(-1);
+  const capped =
+    last !== undefined && dirs.length > 1 && dirname(last) === last ? dirs.slice(0, -1) : dirs;
   // the home directory, by its index, which only the app's own directory may be and be read
-  const end = home === undefined ? -1 : dirs.findIndex((dir) => same(dir, home));
-  const within = end === -1 ? dirs : dirs.slice(0, Math.max(end, 1));
+  const end = home === undefined ? -1 : capped.findIndex((dir) => same(dir, home));
+  const within = end === -1 ? capped : capped.slice(0, Math.max(end, 1));
 
   for (const [index, dir] of within.entries()) {
     const manifest = manifestOf(dir);
