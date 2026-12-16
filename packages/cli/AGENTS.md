@@ -7761,21 +7761,48 @@ about what a valid app is would be the worse half of the feature.
   record and an executable into an entry: this retries the creation of an empty directory, so
   nothing in it needs the entry's record put down again, and the two do not share a helper -- they
   guard different steps, and the only line they share is "once". Nothing unverified is used either
-  way. **Windows, measured (SIG-1197):** a directory removed while another process holds it does
-  **not** answer `EPERM` to a make inside it, so `scratch()` retries `ENOENT` alone, as it did. The
-  worry was a "delete pending" directory that lingers and refuses a new entry; on all three Windows
-  jobs (node 22, 24 and 26, `windows-latest`) the same answers came back for every step. A
-  process whose working directory it is refuses the removal itself, `EBUSY` from `rmdir`, and the
-  directory stays and is usable. A process that holds it with `fs.opendirSync()` or `fs.watch()`
-  does not refuse: `rmdir` succeeds, `stat` and `existsSync()` say it is gone at once, `mkdir` and
-  `mkdtemp` inside it answer `ENOENT`, and `mkdir` with `recursive` makes the directory again
-  while the old one is still held, after which `mkdtemp` inside it works -- which is exactly what
-  `scratch()` does. Node removes a directory with POSIX delete semantics where the file system
-  has them, which is what takes the name away at once; a remover that does not (an older Windows,
-  or another program) is not measured and not claimed, and nothing here retries `EPERM` for it.
-  `runtimes-held-directory.test.ts` holds the measurement, on Windows only, with real child
-  processes and nothing mocked; a cache directory is never touched, since every path in it is the
-  file's own temporary directory. Nor does the second rule hold on a file system that does not move a directory's
+  way. **Windows, measured (SIG-1197): a make answers `EPERM` while the removal is in progress, and
+  `scratch()` waits it out.** The worry recorded here was a directory removed while another
+  process holds it lingering as delete-pending and refusing a new entry with `EPERM`. Two probes on
+  the three Windows jobs (node 22, 24, 26, `windows-latest`) split it in two, and the first answer
+  alone was the wrong one to stop at. **Finished:** one process holds the directory and another
+  removes it, and only then something is made inside. A process whose working directory it is
+  refuses the removal, `EBUSY` from `rmdir`, and the directory stays usable. A process that holds it
+  with `fs.opendirSync()` or `fs.watch()` does not refuse: `rmdir` succeeds, `stat` and
+  `existsSync()` say it is gone at once, `mkdir` and `mkdtemp` inside it answer `ENOENT`, and
+  `mkdir` with `recursive` makes it again while the old one is still held -- which is what
+  `scratch()` already did, so `ENOENT` is not the problem. **In progress:** one process loops
+  `mkdir -p` and `rmdir` of a directory (optionally holding it with `opendirSync()`) for eight
+  seconds while another loops `mkdtemp` inside it, scratch()'s own retry included, and a tally of
+  every code the second saw has `EPERM` in it on every node and both holders: 0.4 to 3.7 percent of
+  the first `mkdtemp`s (node 22: 214 of 5,829 with no holder and 29 of 6,782 with one; node 24:
+  260 of 9,016 and 165 of 13,590; node 26: 34 of 4,478 and 34 of 5,585), and the `mkdir -p` of the
+  directory itself answered it too (136, 156 and 46 times without a holder). It is the window
+  between a remover asking for the removal and closing its handle, in which Windows reports the
+  directory delete-pending; the repl-history lock records the same answer for a name another
+  process had just unlinked (`contended()`, in `packages/sigil/src/components/AGENTS.md`). It
+  needs a loop of thousands of removals to see, which is why nothing before this saw it, and the
+  dormancy rule is what keeps a real build from meeting it more than rarely.
+
+  So `scratch()` makes both the cache directory and the scratch directory through
+  `whileBeingRemoved()`: an `EPERM` **on Windows only** is tried again after 10, 20, 40, 80 and 160
+  ms, the last attempt's own error is thrown if it persists, and every other code goes straight
+  through to the `ENOENT` rule above. On every other platform `EPERM` is a permission the user
+  lacks and waiting changes nothing; on Windows it can be that too, and costs 310 ms before the
+  same error. The wait is `sleepSync()`, which the toolchain imports from
+  `@ttylabs/sigil/internal/toolchain` rather than writing a fourth `Atomics.wait` (SIG-741 is why
+  there is one). `renameWithRetrySync()`'s set of three codes and 1,000 ms schedule were not reused: a
+  rename is held by a scanner for as long as it likes, and this is a window of microseconds, so
+  `EBUSY` and `EACCES` stay unretried here. A remover that does not use POSIX delete semantics
+  (an older Windows, a volume that is not NTFS, another program) is not measured. Tested in
+  `runtimes-triples.test.ts` with the platform set to `win32` and the `node:fs` seam throwing
+  `EPERM`, and sabotaged two ways: the platform check turned off (three failures) and turned on
+  everywhere (the "anywhere else" test fails). The real race is not pinned: it is a loop
+  that sees the answer in a few percent of its tries and a test must not depend on that.
+  `runtimes-held-directory.test.ts` pins the finished half with real holders, on Windows only, and
+  touches no cache: every path in it is the file's own temporary directory.
+
+  Nor does the second rule hold on a file system that does not move a directory's
   modification time when an entry is made or removed (FAT, some network mounts): there the sweep that
   empties a triple removes it in the same pass, which is still safe, because of the first and third
   rules, and only costs the build the retry. `node/` and `bun/` are never removed: they are not triples and each is the cache

@@ -23,3 +23,4 @@ export { inEnglish } from '../i18n/engine.js';
 export { commandSlotIsOptional, usageTakesOptions } from '../help/command-slot.js';
 export { descriptionLine } from '../util/description-line.js';
 export { type DiagnosticParts, splitDiagnostic } from '../util/diagnostic.js';
+export { sleepSync } from '../util/sleep-sync.js';

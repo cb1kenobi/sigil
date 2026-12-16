@@ -69,6 +69,7 @@ import {
   removeScratch,
   timedFetch,
 } from '@ttylabs/sigil/extensions/install';
+import { sleepSync } from '@ttylabs/sigil/internal/toolchain';
 import { cache, isInside } from '@ttylabs/sigil/paths';
 import { isFreshStamp } from '@ttylabs/sigil/updates';
 import { whichSync } from '@ttylabs/sigil/which';
@@ -1253,9 +1254,8 @@ export function removeHint(path: string): string {
  * a sweep that reads it afresh would not take it for dormant; a second loss is a third build that
  * had read the old directory's age before the first removal, and is an error that says so rather
  * than a loop. Nothing unverified is used either way: what is retried is the
- * creation of an empty directory. Only `ENOENT` is retried, and that is measured rather than
- * assumed for Windows (SIG-1197): a directory removed while another process holds it open is gone
- * at once and answers `ENOENT`, not `EPERM`.
+ * creation of an empty directory. A make that answers `EPERM` on Windows while the other build's
+ * removal is still in progress is waited out first, by `whileBeingRemoved()` (SIG-1197).
  *
  * @param runtime - Which runtime, for the message.
  * @param version - The version, for the message.
@@ -1265,20 +1265,25 @@ export function removeHint(path: string): string {
  * @throws If the cache directory was removed twice while it was being filled.
  */
 function scratch(runtime: Runtime, version: string, root: string, prefix: string): string {
-  mkdirSync(root, { recursive: true });
+  const makeRoot = (): void => {
+    whileBeingRemoved(() => mkdirSync(root, { recursive: true }));
+  };
+  const makeScratch = (): string => whileBeingRemoved(() => mkdtempSync(prefix));
+
+  makeRoot();
 
   try {
-    return mkdtempSync(prefix);
+    return makeScratch();
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
       throw error;
     }
   }
 
-  mkdirSync(root, { recursive: true });
+  makeRoot();
 
   try {
-    return mkdtempSync(prefix);
+    return makeScratch();
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
       throw error;
@@ -1287,6 +1292,50 @@ function scratch(runtime: Runtime, version: string, root: string, prefix: string
     throw new CLIError(
       `Could not cache ${runtime} ${version}: another build removed its cache directory twice while this one was making it.\n  Nothing was downloaded. Run it again.`
     );
+  }
+}
+
+/**
+ * How long `whileBeingRemoved()` waits before each retry, in milliseconds. Its length is the
+ * number of retries and its sum, 310, is the bound.
+ */
+const REMOVAL_BACKOFF_MS: readonly number[] = [10, 20, 40, 80, 160];
+
+/**
+ * Makes something inside a directory another build may be removing, and tries again for as long as
+ * Windows says the removal is in progress (SIG-1197).
+ *
+ * A directory whose removal has finished answers `ENOENT` to a make inside it, which `scratch()`
+ * handles by making the directory again. While the removal is **in progress** -- the remover has
+ * asked for it and not yet closed its handle -- Windows answers `EPERM` to the make instead, to
+ * the make of the directory itself as well, and the answer is gone once the handle is closed. Two
+ * processes in a tight loop, one making and removing a directory and the other making inside it,
+ * got it on 0.4 to 3.7 percent of the makes on node 22, 24 and 26; see `packages/cli/AGENTS.md`. Only `EPERM`
+ * and only on `win32`, read per call so the half that runs there can be tested elsewhere: on
+ * every other platform `EPERM` is a permission the user lacks, which waiting does not change. On
+ * Windows it can be that too, and then it costs the 310 ms before the same error is thrown.
+ *
+ * @param make - The make, which may be called again.
+ * @returns What `make` returned.
+ * @throws What `make` raised on its last attempt, as Node said it.
+ */
+function whileBeingRemoved<T>(make: () => T): T {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return make();
+    } catch (error) {
+      const wait = REMOVAL_BACKOFF_MS[attempt];
+
+      if (
+        wait === undefined ||
+        process.platform !== 'win32' ||
+        (error as NodeJS.ErrnoException).code !== 'EPERM'
+      ) {
+        throw error;
+      }
+
+      sleepSync(wait);
+    }
   }
 }
 
