@@ -1420,6 +1420,10 @@ self-hosted rules the matrix job follows. `should run pnpm test:leaks in a job
 that fails the workflow on a leak` in `packages/cli/test/cli.test.ts` holds
 the job to that: the command, both platforms, and no `continue-on-error`.
 
+- **The job is red for a failing test as well as a leak.** The script exits 1
+  when a project leaks or its run fails, since a failed run's count cannot be
+  trusted, and the log says which: `the run failed` against `N left behind`. So
+  it is two more runs of the suite that a timing test can fail under load.
 - **Cost, measured on the PR's own runs.** The job takes 8.3 to 10.2 minutes on
   Linux and 9.5 to 9.8 on Windows, against 8.8 to 9.8 and 11.0 to 11.1 for a
   matrix job on the same two platforms, and about 19 runner-minutes together on

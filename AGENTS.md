@@ -91,7 +91,7 @@ name, so they need `pnpm build` first, and a workspace member so that the name
 resolves), `examples/` (complete full-screen apps, one workspace member each, in JSX
 and the `ui` tag -- see [examples/AGENTS.md](examples/AGENTS.md)), `website/` (the
 Next.js site), `scripts/` (checks that span every
-package, run by hand: `temp-leaks.mjs` is `pnpm test:leaks`), `turbo.json`,
+package: `temp-leaks.mjs` is `pnpm test:leaks`, which the `leaks` job in `test.yml` runs), `turbo.json`,
 `tsconfig.base.json`, and the shared oxlint and oxfmt configs. Each package extends the base tsconfig and
 sets its own `outDir`.
 
