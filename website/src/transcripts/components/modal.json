@@ -50,6 +50,12 @@
         "type": "number | \"body\" | Element"
       },
       {
+        "description": "A cap on the panel's height, in rows, for a body that can shrink to it. Nothing by default: the panel is as tall as what is in it, which the screen then holds.",
+        "name": "maxHeight",
+        "optional": true,
+        "type": "ModalSize"
+      },
+      {
         "description": "The panel's own props: a margin, a class. Geometry only, never a colour.",
         "name": "props",
         "optional": true,
@@ -66,7 +72,7 @@
         "default": "50",
         "name": "width",
         "optional": true,
-        "type": "number"
+        "type": "ModalSize"
       }
     ],
     "shared": [],

@@ -693,19 +693,21 @@ scripts it will not run are something a caller has to be told; they arrive as
     `<bin>/npm.exe` (`npm` off Windows) and preloads a file through `NODE_OPTIONS` that makes
     it the stub when it was started the way a manager is -- a word where a script would be --
     and plain `node` when it was started with a script, which is what the child the stub
-    starts is. Two tests use it, on every platform and not only Windows: one that the install
+    starts is. Three tests use it, the third on Windows only (SIG-1084): one that the install
     runs and the stub's `process.execPath` is that executable, and the timeout test over both
     kinds of manager, asserting the manager **and** the child holding its pipes are gone by pid.
     On Windows that is `taskkill /T /F` against a process node started without a shell. What it
     cannot show is how a particular real manager behaves under `taskkill` (a launcher that starts the
-    real one, say): that is the stand-in's limit, and so is a first argument that is not a word
+    real one, say): that is the stand-in's limit -- and a child it starts without `detached` is ended
+    by the stand-in's own job object whether or not `/T` ran (SIG-1084), so only the detached case
+    is the stand-in telling the two apart -- and so is a first argument that is not a word
     (`--version`, which node answers itself, or an option): only `install` and `config`
     are asked of it, and a package holding a file of that name would be run instead. On POSIX it
     adds nothing the shell shim does not cover, since both are started directly in a group of
     their own: it is there so the helper is exercised wherever the suite runs.
     Sabotaged on POSIX by dropping
-    `detached`, which fails both timeout cases; the Windows half is proven only by the
-    Windows jobs' log.
+    `detached`, which fails both timeout cases; the Windows half was sabotaged on a Windows runner
+    in SIG-1084, by removing `/T`, which fails the detached cases and the shim case.
     **The real one is `should stop a real bun that takes too long, and the git it started, and
     say so`**, on every job (`bun-version` is the workflow's, which is the pin; a job with no
     `bun` or no `git` fails it on CI rather than skipping it, as `bunPty()` does for the pty
@@ -716,17 +718,21 @@ scripts it will not run are something a caller has to be told; they arrive as
     socket that accepts and never answers: bun starts `git clone`, which starts
     `git remote-http`, so there is bun and at least that git, waiting on nothing. The tree is read
     from the process table when the server sees the request (`ps -axo` off Windows,
-    `Get-CimInstance Win32_Process` through PowerShell on it, since `tasklist` has no parent),
+    a Bun program that reads it through `kernel32` on it since SIG-1166, and `Get-CimInstance
+    Win32_Process` through PowerShell where there is no bun, since `tasklist` has no parent),
     because after the timeout it is gone and would prove nothing; a git has to be in it, every pid
     in it must then be gone, and the message must not say something "did not end". Sabotaged on
     POSIX by dropping `detached`: bun's `git` outlives it and the test fails on that pid
     (measured). **Limits:** the timeout is 8 s off Windows and 30 s on it, sized so that the
     request has arrived and the table has been read first -- a runner too slow for that fails
     ("bun was not in the process table", "git was not under bun") rather than passing. What
-    Windows shows is that the tree is gone and the message is right, **not that `/T` was
-    necessary**: libuv may put a child in a job object that ends with its parent, so killing bun
-    alone could end git too, and only the POSIX sabotage proves the tree kill is what does it. It
-    is one manager, one version, and `git` is the one child it was shown to start.
+    Windows showed at first was that the tree is gone and the message is right, **not that `/T`
+    was necessary**: libuv may put a child in a job object that ends with its parent, so killing
+    bun alone could end git too. SIG-1084 measured it, and the answer is that `/T` is necessary
+    and this test shows it: removing `/T` fails it on Windows, naming `git.exe` and
+    `git-remote-http.exe` (see "What the real-manager tests did not show" below). It is one
+    manager, one version, and `git` is the one child it was shown to start; the other managers
+    are in the same entry.
     **The tree is walked by creation time on Windows, and a pid in use is not a process still
     running (SIG-1087).** One run failed with `a process bun started:  (6356) is still running`:
     a row with an empty path, in the tree read before the stop, with bun and git both gone.
@@ -887,7 +893,7 @@ scripts it will not run are something a caller has to be told; they arrive as
       Each read has a deadline of its own, `LISTING_DEADLINE` (SIG-1126's 40 s; 20 s for a while,
       which a cold first read on node 22 failed; 40 s again in SIG-1127; set again in SIG-1213),
       and the case makes several slow steps in a row --
-      the first read, the install with its stop (30 s on Windows), the reads that wait for bun and
+      the first read, the install with its stop (`INSTALL_WINDOWS`, 30 s in SIG-1128), the reads that wait for bun and
       git to show up, and the wait and read that check the tree is gone -- each with a limit of its
       own and none counted against the others. A run in which each was slow and one read hung
       reached vitest's timeout (90 s then) first, and that failure says only that the test timed out, which is
@@ -1046,20 +1052,96 @@ scripts it will not run are something a caller has to be told; they arrive as
     a stub manager open it and write the errno down: `ENXIO`. That is macOS and, in CI, Linux --
     Windows has no pty of this kind and skips it, and has no `/dev/tty` to ask about. Sabotaged
     by dropping `detached`, after a build (the host loads `dist/`): the manager answers
-    `opened`. Not measured: a real `ssh` against a server. What a user does is what they already do for a non-interactive
+    `opened`. SIG-1084 then ran it against a real `sshd` and a key with a passphrase (Linux; see "What the
+    real-manager tests did not show" below): the answer holds, and the one way a prompt is still
+    reachable is `SSH_ASKPASS`, which ssh reads only with `SSH_ASKPASS_REQUIRE=force` or a `DISPLAY`.
+    What a user does is what they already do for a non-interactive
     git: put the key in `ssh-agent` (`SSH_AUTH_SOCK` is passed on, since the manager's
-    environment is the user's) or use an unencrypted deploy key. `SSH_ASKPASS` is passed on
-    too and is a way to a prompt, but ssh uses it only with `SSH_ASKPASS_REQUIRE` set or a `DISPLAY`,
-    which is ssh's rule and not measured here. Not fixed, because giving the manager
+    environment is the user's) or use an unencrypted deploy key. Not fixed, because giving the manager
     the terminal means not putting it in a group of its own, which is what the timeout's
     "stopped means the whole tree" depends on; the two cannot both hold for a manager
     that wants `/dev/tty`.
+- **What the real-manager tests did not show, measured on the hosted runners (SIG-1084).**
+  SIG-1071 ran one real Bun and named four things it left open. Each was measured with
+  temporary jobs on this ticket's branch (a workflow and probe tests, removed before the pull
+  request was ready; the commits are in the history and not in the diff) that started a manager
+  the way `run()` does, read the process table once git was under it, stopped it, and read the
+  table again: `windows-latest` (node 24.23), `ubuntu-latest` (node 24.22) and `macos-latest`
+  (arm64, node 24.23). The managers were npm 11.19 to 11.21, pnpm 12.29.0 (the npm package, whose
+  `.cmd` shim runs `pnpm.exe`, and the standalone build from the release page), Yarn 1.22.22 and Bun
+  1.4.4, each given one git dependency on a server that accepts a connection and never answers.
+  - **1. `/T` is necessary on Windows, for every real manager measured, and a stand-in that is
+    node could not say so.** Where the manager is node, the job object the question guessed at
+    is what was seen at work (libuv puts a node process in a job that ends what is in it when the
+    process ends; what was measured is the ending, not the job): a node "manager" killed alone (`child.kill()`) took its non-detached child with it
+    -- whether that child was node or `ping`, with inherited or piped stdio -- and so did the
+    host being killed. Every case the installer meets that is not that was left running: a child
+    started `detached` (which is libuv's breakaway) survived the manager being killed, and the host
+    exiting, and was ended only by `taskkill /T` (exit 0, all three processes named); a child
+    started through `cmd.exe`, which is every `.cmd` shim, survived the manager being killed. The
+    real managers, killed alone with `child.kill()`: npm, the pnpm shim and Yarn each left the
+    program `cmd.exe` started and all three of git's processes (4 of 5 rows of the tree), Bun left
+    `git remote-http` and its child (2 of 4) and standalone pnpm left git and its two (3 of 4). Stopped
+    by the installer, **all five left nothing, on all three platforms**. Sabotaged on Windows by
+    removing `/T` from `endTree()`: `should stop a real bun ...` fails naming `conhost.exe`, `git.exe`
+    and `git-remote-http.exe` as still running, the `.cmd` shim case of the stop test fails with
+    "something it started did not end", and the stop test over a program of its own, whose child
+    is not detached, **still passes** -- which is the ticket's point and why there are now two more
+    tests: `should end what a package manager that is %s started detached, which only a tree kill
+    reaches`, Windows only, run over both kinds of stand-in with a child started detached; both
+    fail without `/T` and pass with it. They are skipped elsewhere because a detached child
+    (`setsid`) is out of the process group's reach too, which is the existing "survivor" case.
+    **Limit, measured:** a launcher that starts the real manager detached and leaves is not
+    reached by `/T` either (`taskkill` answers `exit 128: ERROR: The process "<pid>" not found.`
+    and the child kept running), and nothing in the five trees did it.
+  - **2. PowerShell's cold start was real, and SIG-1166 is the answer, so nothing is done here.**
+    The measurement and the change are SIG-1166's, and the Windows read in the tests is Bun's now
+    ("The listing is read with Bun on Windows", below). What it measured: nine cold first reads on three nodes were 3.3 to 10.2 s with
+    PowerShell and `Get-CimInstance`, against 0.4 to 1.26 s for the later ones, and the same read
+    through Bun's FFI over `kernel32` is 32 to 53 ms in the real-bun test and 0.12 to 0.34 s over 336
+    samples. Starting PowerShell before the install and having it wait for a trigger was the
+    ticket's alternative, and it is not needed once the read is not PowerShell: every CI job has a
+    `bun`, so there is no PowerShell start inside the window. This ticket's own probes read the
+    table with PowerShell, tolerated 25 s on the Windows job, and were not used to time it.
+  - **3. The kill path does not vary by manager, and it is not Bun's alone.** The tree each one
+    has when git is under it is the same shape: the manager (behind `cmd.exe` for npm, the pnpm
+    shim and Yarn), then `git ls-remote` (`git clone` for Bun, `git ls-remote -t` over https for
+    Yarn), then `git remote-http`, then `git-remote-http`. The installer's stop left no process of
+    any of them, 15 s timeout off Windows and 25 s on it, on Windows, Linux and macOS. Not
+    measured: any child but git (a lifecycle script's shell, node-gyp), because the first install
+    passes `--ignore-scripts` and the second, with scripts, is SIG-1075's; a pnpm that is not 12.29
+    or a Yarn that is not 1.22.22; npm older than 11.
+  - **4. A real `ssh`, on Linux, and what it answers.** OpenSSH 10.2p1 `sshd` as the runner user on
+    `127.0.0.1:2222` (`UsePAM no`, `PerSourcePenalties no`, which 10.x otherwise answers by refusing
+    the second failed connection from one address), an ed25519 key with a passphrase, git 2.56.1,
+    a bare repository holding one package. A git started as a manager starts it (`detached`, no
+    terminal): with nothing set it fails in under half a second with `read_passphrase: can't open /dev/tty:
+    No such device or address` and `Permission denied (publickey)`. `SSH_ASKPASS` alone
+    is **not used**; with `DISPLAY` set, or with `SSH_ASKPASS_REQUIRE=force`, ssh runs it and the
+    clone succeeds (the program is asked `Enter passphrase for key '...'`). `prefer` without a
+    `DISPLAY` and `never` with one are not used either, and `-o BatchMode=yes` refuses even with
+    `force`. Under a pty from `Bun.spawn({ terminal })`, git in the host's session prints the
+    prompt, takes the passphrase typed to it and succeeds, and the same git under `setsid -w`
+    cannot open `/dev/tty` and fails -- which is the `ENXIO` above, now seen from a real ssh. Through
+    the installer, with the manager started as `run()` starts it and the user's environment passed on:
+    npm, pnpm (shim and standalone), Yarn and Bun each failed in under half a second with no way to a prompt, and
+    each **succeeded** with `SSH_ASKPASS` and either `DISPLAY` or `SSH_ASKPASS_REQUIRE=force` (the
+    program called 1 to 8 times, depending on how many git commands the manager runs). pnpm names
+    the cause itself: `Make sure ssh-agent has a key for that host loaded: ssh-add -l`.
+    **A limit, not a fix**: nothing here sets `SSH_ASKPASS`, since the program that answers a
+    passphrase is the user's, and `SSH_ASKPASS_REQUIRE` is theirs to set; the environment is passed on,
+    which is what makes the `SSH_ASKPASS` with `DISPLAY` or `SSH_ASKPASS_REQUIRE=force` case work. **Not measured:** macOS and Windows OpenSSH, `ssh-agent`,
+    a host key that is not yet known (the probe turned its check off), and a password prompt.
+  - **What stays on CI as a test** is item 1's two cases. Items 3 and 4 were measured and are
+    recorded here and not kept running: a test would install four managers and an `sshd` on every job
+    for a result that is the managers' and OpenSSH's, and the ssh half would need a server that a
+    developer's machine may not be allowed to run.
 - **Yarn 2 and later is refused, not supported (SIG-1046).** The flags are the classic
   CLI's -- `--production` and `--non-interactive` mean nothing to Berry, which also
   links packages by default with Plug'n'Play rather than writing `node_modules`, which
   this step and the loader both read. A Berry install would be a different set of flags
   (`--mode=skip-build`, `nodeLinker: node-modules`, a workspaces plugin for production
-  only) that nothing here could run, because no yarn is installed in the repository's CI or
+  only) that nothing here could run, because no Yarn 2 or later is installed in the repository's CI or
   on this machine, so it is a `CLIError` instead. When `yarn` is the manager found --
   which is only when npm, pnpm and bun are all absent -- it is asked `--version` first,
   in the package's directory with the project configuration already deleted, which is
@@ -1199,7 +1281,7 @@ scripts it will not run are something a caller has to be told; they arrive as
   A package the scan could only name by its path has no name to trust and is not run under
   bun. All three were run for real, offline, against a tarball whose `postinstall` writes a
   file (`the real package managers, with the scripts opted into`), asking and not asking;
-  Yarn 1 is the stub's and no yarn was run. What a script leaves is checked again: the
+  Yarn 1 is run for real as well since SIG-1075, with the user's own `.yarnrc` and environment saying never. What a script leaves is checked again: the
   containment walk and the dependency check run after the second install too.
 - **What the second install can run that the line did not name (found in review of SIG-1045,
   closed by SIG-1058 and SIG-1059).** Dropped from the second manifest as well as `scripts`:
@@ -1261,7 +1343,7 @@ scripts it will not run are something a caller has to be told; they arrive as
   nothing. A limit is reported only when something was left unread -- an empty
   `node_modules` at the depth limit is not one. `DependencyOptions.scanLimits` narrows
   both for a test, and nothing else sets it.
-- **A user's own `ignore-scripts` is overridden for npm, pnpm and bun, and asked about for yarn
+- **A user's own `ignore-scripts` is overridden for npm, pnpm, bun and yarn
   (SIG-1059).** The second install must not be a copy of the first because of a setting the
   user made years ago. Each was run for real (npm 11.16, pnpm 12.23, bun 1.4.4) with the
   setting in every place that manager reads it, against a tarball whose `postinstall` writes a
@@ -1275,7 +1357,7 @@ scripts it will not run are something a caller has to be told; they arrive as
     beats both of those that it does read; `--ignore-scripts=false` and `--no-ignore-scripts`
     did too, and the `--config.` spelling is the one its other flags here use. A pnpm
     before 10 reads `.npmrc` for it and the command line is the more specific thing there as well,
-    but it was not run.
+    which SIG-1075 measured, below.
   - **bun:** reads `ignoreScripts` from `[install]` in a `bunfig.toml` (the user's is
     `$XDG_CONFIG_HOME/.bunfig.toml`, or `~/.bunfig.toml`), from `ignore-scripts` in the file
     `npm_config_userconfig` names, and from `npm_config_ignore_scripts` and its upper-case
@@ -1289,24 +1371,53 @@ scripts it will not run are something a caller has to be told; they arrive as
     `npm_config_ignore_scripts`, matched without regard to case, replaced by `false`
     (`given.env`). Neither alone is enough, which is measured, and a real run with all three
     channels true is the test.
-  - **yarn 1: not measured, because no Yarn 1 was available** (installing one was refused by the
-    harness, and the only yarn on the machine is Berry, which is refused anyway). What is
-    known of it is from its documentation and memory, which is the same as not knowing: it reads
-    `ignore-scripts` from `.yarnrc`, `.npmrc` and the environment, and its command line has a
-    flag to ignore scripts and, as far as is recalled, none to turn them on. So no override is
-    guessed at -- a flag Yarn 1 rejects would fail every yarn install -- and what the second
-    install does instead is **ask**: `yarn config get ignore-scripts`, run in the package's
-    directory like the install, and `true` is the answer that says it will be ignored. Then
-    the second install is **not made**, `onScripts` is not told, and the warning is that the scripts
-    were not run and why, naming what declares one. An answer that is anything else, or a yarn that
-    cannot be asked, is the install as before: no override was claimed, so there is nothing to
-    lose, and the stub test is what proves that the asking is wired in, which says nothing
-    about what a real yarn answers. **A follow-up on a machine with Yarn 1**: run the same
-    experiment, and replace the asking with an override if there is one. The asking may also
-    miss the usual spelling of the setting: a `.yarnrc` line `--ignore-scripts true` is a default
-    for the command line, which `yarn config get ignore-scripts` may not report.
-    `childEnv()` replaces rather than appends, so the first install's environment is the user's
-    untouched.
+  - **pnpm 7, 8 and 9 (SIG-1075, run on CI: 7.33.7, 8.15.9, 9.15.9):** read `ignore-scripts` from
+    the user's and the project's `.npmrc` and from `npm_config_ignore_scripts`, and **not** from
+    `pnpm_config_ignore_scripts`, which is a pnpm 12 spelling and did nothing. `--config.ignore-scripts=false`
+    beat every one of those, alone and with all of them set at once, exactly as it does on pnpm 12;
+    `--ignore-scripts=false` and `--no-ignore-scripts` did too. The installer's own pnpm arguments,
+    `--config.dangerously-allow-all-builds=true` among them, are accepted and ignored by all three
+    (exit 0, the script ran). So the override written for pnpm 12 is the right one for the older
+    pnpm as well, and no code changed for it.
+  - **yarn 1 (SIG-1075, run on CI: 1.22.19 and 1.22.22, identical; the tests also run it for real on
+    ubuntu and macOS, where it is preinstalled):** reads `ignore-scripts` from a `.yarnrc`, in
+    **three spellings** -- `ignore-scripts true`, which is a config key, and `--ignore-scripts true` and
+    `--install.ignore-scripts true`, which are defaults for the command line -- in the home directory's
+    and in the project's, and from `yarn_ignore_scripts` in the environment. **It does not read
+    `ignore-scripts` from a `.npmrc` or `npm_config_ignore_scripts` at all** (the script ran with both
+    set), which the first version of this entry said it did. It has **no flag that turns scripts on**:
+    `--ignore-scripts=false` and `--ignore-scripts false` are `yarn install` of a package called
+    `false` (exit 1), `--no-ignore-scripts` and `--install.ignore-scripts=false` are accepted and beat
+    nothing that Yarn reads. What the first version guessed, asking `yarn config get ignore-scripts`, was
+    **wrong for two of the three spellings**: it printed `true` for `ignore-scripts true` and for
+    `yarn_ignore_scripts=true`, and `false` for both command-line defaults, which did stop the script.
+    So asking would have installed again and run nothing, silently. It is gone, with the `noOverride()`
+    warning that spoke for it.
+
+    There **is** an override, and it takes two things. `yarn_ignore_scripts=false` in the environment
+    beats a `.yarnrc` `ignore-scripts true`, the user's or the project's, and the environment's own `true`,
+    and does **nothing** to the command-line spellings. `--use-yarnrc <file>` is additive -- the user's
+    files are still read, so their registry, proxy and credentials survive, which `--no-default-rc` would
+    drop (measured: `registry` went back to `registry.yarnpkg.com`) -- and it is read after the home
+    directory's and the project's, so a line in it wins. A file naming only one spelling beats that
+    spelling and no other, and a `--install.ignore-scripts true` is beaten by nothing but its own spelling
+    in that file, so the file says all three: `ignore-scripts false`, `--ignore-scripts false` and
+    `--install.ignore-scripts false`. With the environment and that file, the script ran against every
+    one of the ten sources: each spelling alone, in the home directory and in the project, all three
+    together, all three with the environment's `true` as well, `.npmrc` and `npm_config_`. Neither half
+    alone is enough, measured both ways. The file is `.sigil-scripts-yarnrc`, written beside the manifest
+    by `run()`'s `given.files` and taken away with the manifest's restore, like bun's `bunfig.toml`; the
+    environment goes through `given.env` and is matched without regard to case. `the real package
+    managers, with the scripts opted into` runs yarn too, with the home directory's `.yarnrc` in all
+    three spellings and `yarn_ignore_scripts=true`, and is skipped where `yarn` is not a Yarn 1 (Berry
+    is refused). With the environment's half sabotaged out it fails on CI, and the stub tests pin the
+    arguments, the file's text, the environment and that the file is taken away even when the install
+    fails. `childEnv()` replaces rather than appends, so the first install's environment is the user's
+    untouched. The file's name is in `PROJECT_CONFIG` with `bunfig.toml`, so a package that ships one
+    of that name has it removed rather than overwritten and then lost. **Which Yarn 1:** only 1.22.19
+    and 1.22.22 were run. `--use-yarnrc` was added during the 1.x line, and a Yarn 1 older than that
+    would reject it as an unknown option and fail the second install loudly, where the asking this
+    replaced would have gone on; no older one was tried.
 - **The warning says how to turn it on:** `install scripts were not run, and ... Install it
   again with --allow-scripts to run it.` The flag's name and not the command's, since an app
   mounts `extensionsCommand()` under any name.
@@ -1328,7 +1439,7 @@ scripts it will not run are something a caller has to be told; they arrive as
   to stop passes that on to the manager's group and then stops; a yarn whose version
   cannot be read is let through. SIG-1058's: `--allow-scripts` is refused for a git or URL
   dependency rather than naming its `prepare` chain; a scan that was cut short still installs
-  again, and says so. SIG-1059's: Yarn 1 is asked, not overridden, and was not run.
+  again, and says so. SIG-1059's: Yarn 1 was asked, not overridden, and was not run -- SIG-1075 ran it and overrides it instead.
 - **The stubs the tests run are written by `writeExecutable()`, which is one
   definition (SIG-1046).** `writeStub()` here was a copy of it, because
   `packages/cli/test/executable.ts` could not be imported from a package whose tsconfig
@@ -2748,10 +2859,59 @@ asserted by reading the record and the mount's directory back.
       that handle after `spawn()` returns, so the first run saw the removal succeed on node 26: every
       holder writes `HOLD_READY` and its starter waits for it. PowerShell started detached with no
       output of its own wrote nothing on any of the three jobs, with `-Command` and `-File` both, and
-      started not detached with its output in a file it worked on all three (why is not known); it
+      started not detached with its output in a file it worked on all three (the cause is recorded
+      below, SIG-1162: it was `detached`, and the output file was never the difference); it
       is started by a small node program of its own so that `taskkill /T` ends the pair, which
       `releaseHolders()` does before the directory is removed.
-      **A PowerShell that reports nothing is named and ended (SIG-1131, SIG-1162).** On PR #1086's
+
+      **A PowerShell started detached ends with status 0 before it runs a line, whatever its
+      streams are (SIG-1162).** `detached: true` is `DETACHED_PROCESS` on Windows, a process with no
+      console, and Windows PowerShell 5.1 (`5.1.26100.34029`) and PowerShell 7 both exit `0` 59 to
+      151 ms after they start and run **nothing**: not the script, not a `-Command` that writes a
+      file, not `-Command 'exit 7'` (which exits `0`, so the command was never evaluated), and not
+      `-?`, which prints nothing. Nothing reaches an error stream, so a holder written that way
+      holds nothing and says nothing, which is what the ticket saw. Measured on `windows-latest`
+      (`windows-2025-vs2026`) with temporary probes on PR #1169. The first run was cancelled by the next push on two of its three
+      jobs, so the rows down to `windowsHide` off (detached or not, the four `stdio` shapes, the
+      controls) were measured on node 22, 24 and 26 and agree, and `-WindowStyle`, `-Command`, `pwsh.exe`, the cmdlet, the minimal
+      environment and the child of a detached node on node 26 only; nothing measured disagrees:
+
+      | how PowerShell was started (`powershell.exe -NoProfile -NonInteractive -File`)                  | answer                                     |
+      | ----------------------------------------------------------------------------------------------- | ------------------------------------------ |
+      | not detached, `stdio: 'ignore'`, `'file'` or `'pipe'`                                           | script ran, mark written in 130 to 310 ms  |
+      | **detached**, `stdio: 'ignore'`, a file, a pipe or inherited                                    | exit 0 in 59 to 139 ms, mark never written |
+      | detached, `windowsHide` off, `-WindowStyle Hidden`, `-Command`, a cmdlet, a minimal environment | the same                                   |
+      | detached, `pwsh.exe` (PowerShell 7)                                                             | the same, exit 0 in 112 ms                 |
+      | **not detached, but a child of a detached node with no streams**                                | script ran                                 |
+      | the controls, detached: `node -e` and `cmd /c`                                                  | ran                                        |
+
+      Which flag it is was isolated by calling `CreateProcess` from a PowerShell (itself attached) with
+      each creation flag, once with its standard handles opened on `nul` and inherited and once with none: `0`,
+      `CREATE_NO_WINDOW`, `CREATE_NEW_PROCESS_GROUP`, `CREATE_NEW_CONSOLE` and
+      `CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP` all ran the script and were still running when
+      the probe ended them at 4 s; `DETACHED_PROCESS` and `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP`
+      each exited `0` in 104 to 151 ms with no mark, with handles to `nul` and with none. So it is the
+      missing console and nothing else, and that is what `stdio` could never change. **Why**
+      PowerShell ends quietly rather than failing is PowerShell's and was not measured: no exit code
+      other than `0`, no output and no event-log probe says. Runs: 49724535296 (jobs 153175880285,
+      153175880177, 153175880327: the table above), 49728765401 (job 153191014886: `exit 7` and
+      `-?`) and 49734565412 (jobs 153208885883, 153208885824: the flags).
+
+      **What follows, and what does not.** The locker is the answer and was already the right shape:
+      a detached node that starts PowerShell **not** detached with `windowsHide`, which is
+      `CREATE_NO_WINDOW` and so a hidden console of its own. `PS_FLAGS` in `locker.ts` says so where
+      the arguments are, and the file the locker gives PowerShell for its output is for reading what it
+      printed, and not what makes it run (it was thought to be). The workaround is kept because it
+      **is** the thing a holder needs: `detached` is the only way node has to ask for a process that
+      outlives its parent without being its child, and for PowerShell it does not work.
+      `should end a PowerShell started detached before it runs a line, and run one that is not` in
+      `real-busy.test.ts` asserts the table's two halves on every Windows job, so a PowerShell or an
+      image that changes the answer is a failure that says which half moved, and not a holder that
+      holds nothing in silence. It **does not explain the stalls** below: a PowerShell that stalls is a
+      running one that says nothing for 15 s, seen once in twelve jobs, with a console; the cause of that is
+      still not known and this finding is not it.
+
+      **A PowerShell that reports nothing is named and ended (SIG-1131).** On PR #1086's
       first attempt (run 49206822455, node 22) the premise "should refuse the write to a file opened
       with no sharing" waited its 60 s and read an empty `locked` file and an empty log: no `locked`,
       no `failed:`, no exit, no spawn `error`, on a runner that ran 217 other tests at their usual
@@ -2780,9 +2940,10 @@ asserted by reading the record and the mount's directory back.
       line (a hung one, as far as anything outside can tell), with a `wait` of 8 s, and asserts two
       were spawned, only the second `began`, the locker saw the first go and the write is refused. The
       locker's logic was also run on macOS against a stand-in that stalls, to see it end the first and
-      give up after the second. **The cause is not known** and nothing here claims one: the first
-      time a CI log carries `spawned` with no `began` it is PowerShell not reaching its script, and
-      `began` with no `said` is the open itself (SIG-1162 is the open question). A holder of a
+      give up after the second. **The cause of the stall is not known** and nothing here claims one (a detached PowerShell, SIG-1162
+      above, ends rather than stalls and is not it): the first time a CI log carries `spawned` with no
+      `began` it is PowerShell not reaching its script, and `began` with no `said` is the open
+      itself. A holder of a
       directory that never writes `HOLD_READY` is named the same way: the wrapper and the compile
       preload stop with `the holder never started` and exit 5 rather than go on with nothing held,
       which would have failed later on an assertion about a leftover that was never there.
@@ -2849,23 +3010,90 @@ asserted by reading the record and the mount's directory back.
       ended. `worstCase(stall, attempts)` is `attempts x (stall + END_WAIT)`, and `lockWait()` and the
       listing's deadline are both built from it.
 
-      **The listing's numbers.** `LISTING_STALL` is 20 s and `LISTING_ATTEMPTS` 2, so
-      `LISTING_DEADLINE` is 2 x (20 + 5) = 50 s, and it is not 15 s as the locker's `PS_WAIT` is:
-      that was set from twelve measured starts of 0.5 to 1.8 s, while a **listing's** cold first read
-      has been measured at 17.2 s on a slow machine (SIG-1127), which a window of 15 s would end for
-      being slow. A retry of that read waits on the same machine, so what the second attempt is worth
-      to the listing is **not known**; it is known only for the locker, whose retry took the lock in
-      the job where the first had said nothing. `TEST_TIMEOUT` went from 120 s to 130 s with the
-      deadline (40 s to 50 s), as it went from 90 s to 120 s in SIG-1127, so that the steps' sum
-      (10 + 5 + 50 + 30 + 10 = 105 s) keeps the 10 s it had under `BUDGET`; `should leave the install
-      its time...` holds each figure. The attempt count is printed when a read took more than one
+      **The listing's numbers.** `LISTING_STALL` is 10 s and `LISTING_ATTEMPTS` 2, so
+      `LISTING_DEADLINE` is 2 x (10 + 5) = 30 s (it was 20 s and 50 s in SIG-1213, while the listing was
+      PowerShell's; SIG-1166 below). It is not 15 s as the locker's `PS_WAIT` is: that was set from
+      twelve measured starts of 0.5 to 1.8 s, while a PowerShell **listing's** cold first read had
+      been measured at 17.2 s on a slow machine (SIG-1127), and a Bun listing's slowest sample is
+      0.34 s, 30 times under the window it has. A retry of a slow read waits on the same machine, so
+      what the second attempt is worth to the listing is **not known**; it is known only for the
+      locker, whose retry took the lock in the job where the first had said nothing.
+      `TEST_TIMEOUT` went from 120 s to 130 s with the deadline (40 s to 50 s in SIG-1213), as it went
+      from 90 s to 120 s in SIG-1127, and **stayed 130 s** when the deadline came down, so that the
+      steps' sum (10 + 5 + 30 + 30 + 10 = 85 s) has 30 s under `BUDGET` where it had 10 s: the
+      timeout bounds a failing test, costs a passing one nothing, and its lowering was not what
+      SIG-1166 asked; `should leave the install its time...` holds each figure. The attempt count is printed when a read took more than one
       and is in the failure of one that did not answer. **Proved:** the helper has stand-ins that
       stall on the first attempt and answer on the second (`retry-stalled.test.ts`, on every
       platform, a real `taskkill` on Windows), the locker has the same over a shell script
       (`locker.test.ts`, POSIX only, since node cannot spawn a `.cmd` without a shell), and on
       Windows the real listing is made to stall by `LISTING_STALL`, the listing's own `HOLD_STALL`:
-      the first PowerShell sleeps before it reads, the second reads, and `readTable()` says it took
-      two.
+      the first listing sleeps before it reads, the second reads, and `readTable()` says it took
+      two (for Bun's and for PowerShell's, SIG-1166).
+
+      **The listing is read with Bun on Windows, and the slow first reads were not node 22's
+      (SIG-1166).** SIG-1127's seven cold first reads had two that took 17.2 s and more than 20 s,
+      both on node 22, and nobody knew what the machine was doing. Measured on `windows-latest`
+      through this PR's own CI (runs 49729527475, 49735076543, 49739478965 and 49743467690, image
+      20261207.335.1 but for one node 26 job on 20261213.340.1, the Storage Service already
+      stopped by `test.yml` as SIG-1219 says, so the burst that entry describes was not there to
+      be measured), three ways:
+
+      1. **The first read with nothing before it, nine times.** Three jobs read it as the real-bun test
+         does (a copy of bun and a listening server before it) and six as the first or second program a
+         temporary sampler started at the beginning of the job (the first test file's setup), in
+         the two orders there are of PowerShell and Bun first. PowerShell's cold
+         `Get-CimInstance` took **3.9 s (node 24), 3.9 s (22), 4.2 s (26); 4.3 s (24), 4.1 s (22),
+         10.2 s (26); 3.3 s (24), 4.3 s (22), 7.2 s (26)**: 3.3 to 10.2 s, the same on node 22 as on 24
+         and slower on 26 twice, with the second read of a job taking 0.65 to 1.1 s and every later
+         one 0.40 to 1.26 s (336 samples, once in 15 s for 14 minutes, six jobs). It is a cold start,
+         which a PowerShell started first pays whatever else the job is starting, and not a property
+         of node 22.
+      2. **A cheaper listing, as the first program and as the third.** `tasklist` has no parent
+         (0.19 to 0.37 s) and `wmic` is not on the image (`ENOENT`), so the one that is cheaper
+         and has the parent is Bun's own FFI: `CreateToolhelp32Snapshot` for the pids, parents and
+         names, and a limited handle for each path and creation time, which is every column
+         `Get-CimInstance` gave and no WMI. It took **0.20 to 0.30 s as the first or the third program
+         of a job, 32, 36 and 53 ms as the real-bun test's first read, and 0.12 to 0.34 s in every
+         one of 336 samples**, in the same jobs as the PowerShell samples above (0.40 to 1.26 s), and
+         a start of an empty `node` took about the same as it. The program is
+         `test/fixtures/process-table.mjs`, and `systemListing()` uses it where a `bun` is on
+         `PATH` and PowerShell where there is none, which is a developer's machine and never CI,
+         where a missing bun fails the real-bun test.
+      3. **The four slow reads, one by one, from the logs the earlier runs left.** Each was
+         **9.5 to 12.9 minutes after its job's log began**, and each job had files that were slow in
+         the same minutes, which the other two Windows jobs of its run did not: run 49103947300 (node
+         22, 17.2 s, read at 9.6 minutes) had `completion-install.test.ts` take 27.8 s against 0.9 s and
+         0.8 s and `git.test.ts` 20.9 s against 13.2 s and 12.9 s; run 49095445702 (node 22, past
+         20 s, 12.9 minutes) had `git.test.ts` take 31.4 s against 11.5 s and 16.1 s; run 49147245628
+         (node 22, silent for 40 s, 11.6 minutes), 72.8 s against 15.5 s and 11.8 s; run
+         49150401552 (**node 24**, silent for 40 s, 9.5 minutes), 51.8 s against 36.7 s (node 22) and
+         33.8 s. Those are SIG-1219's victim files in SIG-1219's window, and two of the four start inside
+         the 3 to 11 minutes that entry found for a stall; the other two are later than any it
+         found and are **unattributed**, like its longer windows. One of the four was on node 24, and
+         SIG-1219 counted stalls in 3.7%, 5.5% and 4.3% of 1,019 jobs on 22, 24 and 26.
+
+      **Explained, as far as it goes:** a cold PowerShell first read is 3 to 10 s on a healthy
+      runner, and the 17 s and more were reads inside a window in which the whole VM was slow, which
+      is not node 22's. **Not shown:** what the VM was doing in the two windows that do not fit
+      SIG-1219's, and whether Bun's listing is as much slower than its 0.34 s as PowerShell's was
+      than its 0.5 s when the VM is in one -- none of the nine jobs measured here had a slow
+      window (no sample was over 1.3 s), because the Storage Service is stopped now, so Bun's is
+      measured warm and cold and not under the conditions that made the first one slow. That is what
+      the window of 10 s is for: 30 times Bun's slowest sample and a little over half the
+      slowest PowerShell read, with `LISTING_DEADLINE` of 30 s in place of 50 s, and the retry
+      still there for a listing that says nothing. The sampler is not kept: it was a second reader
+      of the same table, started by `setup.ts` in the first worker of a Windows job and read by a
+      test at the end, and every figure above is from the log of that run. **Pinned by**
+      `should read this process out of the real table`, which on Windows asks the row of its own
+      process for the name, the path it was started as, a creation time and a parent -- each of
+      which the real-bun test's matching and its pid-reuse check read, and the second of which
+      `Get-CimInstance` gave for free -- and by the Windows case that ends a stalled listing, which
+      now runs for Bun's and for PowerShell's. A table does not hold the listing's own row
+      (`readTable()` drops the pid of every listing it started, one that was ended included): bun is named `bun.exe` on both
+      sides, and the box's bun is found by name when its path is not matched. Sabotaged: the
+      window put back to 20 s fails `should leave the install its time...`, and the filter taken
+      out fails `should leave the listing's own row out of the table`.
 
       **What PR #1111's failed attempt was, and it was not this.** Run 49238053891, node 22 Windows,
       attempt 1: one test hit its 10 s timeout (`npm.EXE` had run 0.1 s of the 10), and two

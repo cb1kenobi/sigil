@@ -3,7 +3,7 @@ import { PromptError } from '../../src/components/prompt.js';
 import { loadCatalog } from '../../src/i18n/index.js';
 import { createInput as createRouter } from '../../src/input/index.js';
 import { HIDE_CURSOR, SHOW_CURSOR } from '../../src/terminal/index.js';
-import { type ScreenHarness, screenSetup, tick } from './helpers.js';
+import { type ScreenHarness, screenSetup, tick, until } from './helpers.js';
 import {
   chmodSync,
   existsSync,
@@ -318,9 +318,7 @@ describe('editor()', () => {
     ui.stdin.send(ENTER);
     await ed.started(1);
     // the editor exits, the answer is checked, and the question comes back
-    for (let i = 0; i < 100 && !rows(ui).includes('  Write a real message'); i++) {
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
+    await until(() => expect(rows(ui)).toContain('  Write a real message'));
     expect(rows(ui)).toEqual([
       '? Commit message Press Enter to open your editor',
       '  Write a real message',

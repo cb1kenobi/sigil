@@ -9,6 +9,12 @@
         "type": "(line: string, index: number) => boolean"
       },
       {
+        "description": "A cursor: one line the reader has chosen, drawn reversed, which the arrows and `j` and `k` move and the app can read -- for an app that opens, copies or inspects the line under it. Off by default, and a pager without one is the pager it always was.",
+        "name": "cursor",
+        "optional": true,
+        "type": "boolean | State<number | undefined>"
+      },
+      {
         "description": "Milliseconds between frames. Defaults to the renderer's thirty a second.",
         "default": "the renderer's thirty a second",
         "name": "frameMs",

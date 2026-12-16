@@ -131,6 +131,31 @@ export interface PagerOptions {
    */
   content: string | readonly string[];
   /**
+   * A cursor: one line the reader has chosen, drawn reversed, which the arrows and `j` and
+   * `k` move and the app can read -- for an app that opens, copies or inspects the line
+   * under it. Off by default, and a pager without one is the pager it always was.
+   *
+   * `true` makes the pager's own `State`; a `State` you pass is that one, written as
+   * the reader moves it and heard when you write it, the way `tail` is. Its value is
+   * the line's place in the document, counted from the first line **ever** added -- the
+   * `index` that `lineClass` and `accept` are given, and the gutter's number less one
+   * -- so it does not move when `maxLines` drops the oldest, and `undefined` is a
+   * document with no line shown. `pager.lineAt()` reads the text.
+   *
+   * With a cursor the arrows, `j` and `k` move it a line and the window follows it, and
+   * Enter is **not** claimed, so it is the app's to act on the line. `g`, `G`, Home and End
+   * put it on the first and the last line shown; the paging keys and the wheel move the
+   * window, and the cursor stays on screen. A search and a mark put it on the line they
+   * land on. A cursor is a line of the document, so an append, a filter and a refold
+   * leave it where it was, a line a filter hides hands it to the next one shown, and a
+   * line `maxLines` dropped hands it to the oldest one held.
+   *
+   * **While the pager is following, the cursor is the newest line shown**, and a cursor
+   * moved off the newest line pauses the follow, as scrolling up does; `j` back onto it
+   * and `G` resume it. The status line says `line 40 of 500`.
+   */
+  cursor?: boolean | State<number | undefined>;
+  /**
    * A class for a whole line, which is how a line is drawn in a colour: a role
    * such as `sigil-error`, so a theme recolours it, rather than the colour the
    * input carried -- that is what {@link PagerOptions.content} says is stripped.
@@ -238,6 +263,13 @@ export interface Pager {
    *   still open, the first line added closes it as it stands.
    */
   append(lines: string | readonly string[]): void;
+  /**
+   * The line the cursor is on, as its place in the document: counted from the first line
+   * **ever** added, so it is what `lineClass` and `accept` were given for it and the
+   * gutter's number less one, and it does not move when `maxLines` drops the oldest.
+   * `undefined` without the `cursor` option, and while no line is shown.
+   */
+  readonly cursor: number | undefined;
   /** Which match is current, zero-based, or `undefined` before a search lands on one. */
   readonly current: number | undefined;
   /**
@@ -280,6 +312,15 @@ export interface Pager {
   readonly filterQuery: string | undefined;
   /** Whether the pager is following the newest line. Always `false` without `tail`. */
   readonly following: boolean;
+  /**
+   * The text of a line, as it is drawn: escape sequences stripped and tabs expanded.
+   *
+   * What an app acts on once `cursor` says which line: `pager.lineAt(pager.cursor)`.
+   *
+   * @param index - The line's place in the document, as `cursor` counts it.
+   * @returns The line, or `undefined` for one `maxLines` dropped or that was never added.
+   */
+  lineAt(index: number): string | undefined;
   /** How many lines the pager holds, shown or not. */
   readonly lineCount: number;
   /** How many matches the last search found. */
@@ -370,6 +411,9 @@ function* upFrom(start: number, end: number): Generator<number> {
     yield i;
   }
 }
+
+/** What a row of the cursor's line carries, beside what `lineClass` gave it. */
+const CURSOR = ['sigil-pager-cursor', 'is-current', 'sigil-focus'];
 
 /** A tab stop, which is what a terminal draws a tab to. */
 const TAB = 8;
@@ -765,6 +809,25 @@ export function createPager(opts: PagerOptions): Pager {
     opts.tail === true ? new State(true) : opts.tail instanceof State ? opts.tail : undefined;
   /** Whether the pager is following, read without making the reader a dependency. */
   const following = (): boolean => tailState !== undefined && untrack(() => tailState.get());
+  if (
+    opts.cursor !== undefined &&
+    typeof opts.cursor !== 'boolean' &&
+    !(opts.cursor instanceof State)
+  ) {
+    throw new TypeError('Expected pager cursor to be a boolean or a State');
+  }
+  const cursorState =
+    opts.cursor === true
+      ? new State<number | undefined>(undefined)
+      : opts.cursor instanceof State
+        ? opts.cursor
+        : undefined;
+  /**
+   * The cursor's line, as its place in the document: counted from the first line ever
+   * added, like a mark and `lineClass`'s index, so a trim that leaves the line leaves it.
+   * Always what `cursorState` holds, which is written only through `publish()`.
+   */
+  let cursorDoc: number | undefined;
 
   // -- the document -----------------------------------------------------------
   /** Every line held, oldest first. Indexes here are relative to what is held. */
@@ -836,6 +899,8 @@ export function createPager(opts: PagerOptions): Pager {
   let textWidth: number | undefined;
   /** The viewport's width, from which the text's is the gutter less. */
   let viewWidth: number | undefined;
+  /** The window's height at the last resize, which the next one compares against. */
+  let laidHeight = 0;
   /** How far the view is shifted right, for `wrap: false`. */
   let column = 0;
 
@@ -1012,6 +1077,10 @@ export function createPager(opts: PagerOptions): Pager {
     const line = rows[index]?.line;
     const named = line === undefined ? undefined : classes[line];
     const want = named === undefined ? [] : named.split(/\s+/u).filter(Boolean);
+    if (line !== undefined && cursorDoc !== undefined && line === cursorDoc - dropped) {
+      // the focus role, as a list's current row is: a reversal a theme restyles with the focus
+      want.push(...CURSOR);
+    }
     const had = dressed.get(row) ?? [];
     if (want.length === had.length && want.every((name, i) => name === had[i])) {
       return;
@@ -1208,6 +1277,207 @@ export function createPager(opts: PagerOptions): Pager {
     return next === undefined ? Math.max(0, rows.length - 1) : (firstRow[next] ?? 0);
   };
 
+  // -- the cursor ------------------------------------------------------------
+  /** The line shown at a place in the list of lines shown. */
+  const shownAt = (at: number): number => (visible ? (visible[at] as number) : at);
+
+  /** The place in the list of lines shown of the first line at or after `line`. */
+  const shownFrom = (line: number): number =>
+    visible ? lowerBound(visible, line, (v) => v) : line;
+
+  /** Redraws the rows on screen for where the cursor is: a class each, and no text. */
+  const paintCursor = (): void => {
+    for (const [index, row] of live) {
+      dress(row, index);
+    }
+  };
+
+  /** Says where the cursor is: the mirror and the `State`, which are never allowed to differ. */
+  const publish = (line: number | undefined): void => {
+    cursorDoc = line;
+    if (cursorState !== undefined && untrack(() => cursorState.get()) !== line) {
+      cursorState.set(line);
+    }
+  };
+
+  /**
+   * Puts the cursor on a line that is shown.
+   *
+   * Where it was already on one it stays, and where its line is hidden or was dropped it
+   * is the next line shown (the last one if none follows), which is where a reader whose
+   * place a filter took is put. While the pager is following it is the newest line shown:
+   * the pager's follow and the cursor are one thing, so an append moves the cursor and a
+   * reader who wants it to stay moves it off the end, which pauses the follow.
+   */
+  const settleCursor = (): void => {
+    if (cursorState === undefined) {
+      return;
+    }
+    const count = shown();
+    if (count === 0) {
+      publish(undefined);
+    } else if (following()) {
+      publish(dropped + shownAt(count - 1));
+    } else {
+      const at = Math.min(shownFrom(Math.max(0, (cursorDoc ?? 0) - dropped)), count - 1);
+      publish(dropped + shownAt(at));
+    }
+  };
+
+  /**
+   * Brings a cursor the window has left back into it, on the nearest line that starts
+   * in the window.
+   *
+   * What the paging keys, the wheel and the thumb do: they move the window and not the
+   * cursor, and a cursor out of sight is one the next key would move from nowhere. A line
+   * counts as in the window when its first row is; a window with no line start in it, which
+   * is one line folded across more rows than the window has, leaves the cursor where it is.
+   */
+  const clampCursor = (): void => {
+    const height = view();
+    if (cursorDoc === undefined || height === 0) {
+      return;
+    }
+    const first = firstRow[cursorDoc - dropped] ?? -1;
+    const from = top();
+    const to = Math.min(rows.length, from + height);
+    if (first < 0 || (first >= from && first < to)) {
+      return;
+    }
+    const starts = (at: number): boolean => firstRow[(rows[at] as Row).line] === at;
+    if (first < from) {
+      for (let at = from; at < to; at++) {
+        if (starts(at)) {
+          publish(dropped + (rows[at] as Row).line);
+          return;
+        }
+      }
+    } else {
+      for (let at = to - 1; at >= from; at--) {
+        if (starts(at)) {
+          publish(dropped + (rows[at] as Row).line);
+          return;
+        }
+      }
+    }
+  };
+
+  /** Every change to what the cursor can be on or where the window is ends here. */
+  const syncCursor = (): void => {
+    if (cursorState === undefined) {
+      return;
+    }
+    settleCursor();
+    if (!following()) {
+      clampCursor();
+    }
+    paintCursor();
+  };
+
+  /**
+   * What to keep the reader on while the rows are laid out again: the cursor's line, and how far
+   * down the window it was, or the line the window starts on where there is no cursor to keep.
+   *
+   * With a cursor the reader's place is the line they chose and not the one at the top of the
+   * window -- a filter cleared or widened, or a fold at a new width, puts rows above the cursor,
+   * and anchoring on the top would leave the cursor to be clamped onto some other line.
+   *
+   * Only while the cursor's line starts in the window. A window inside a line taller than it has
+   * no line start to clamp the cursor onto, so the cursor stays where it was, out of sight -- on
+   * that line, or on one the reader paged away from -- and holding it would take the reader back.
+   *
+   * The first layout is the exception: there is no window yet for the reader to have a place
+   * in, and a cursor the app put on a line before it is the line to open on.
+   *
+   * @param height - The window's height, which a resize reads from before it changed.
+   * @param opening - Whether this is the first layout, which holds the cursor wherever it is.
+   */
+  const holdPlace = (
+    height = view(),
+    opening = false
+  ): { anchor: { line: number; start: number }; lead: number } | undefined => {
+    const line = cursorDoc === undefined ? -1 : cursorDoc - dropped;
+    const first = firstRow[line] ?? -1;
+    if (first >= 0 && height > 0 && (opening || cursorInWindow(height))) {
+      return { anchor: { line, start: 0 }, lead: Math.max(0, Math.min(height - 1, first - top())) };
+    }
+    const at = place();
+    return at === undefined ? undefined : { anchor: at, lead: 0 };
+  };
+
+  /** Whether the cursor's line starts in a window of `height` rows from where the window is. */
+  const cursorInWindow = (height: number): boolean => {
+    const first = cursorDoc === undefined ? -1 : (firstRow[cursorDoc - dropped] ?? -1);
+    return first >= 0 && first >= top() && first < top() + height;
+  };
+
+  /** Scrolls the window the least that shows the cursor's line, and its rows if they fit. */
+  const revealCursor = (go: (y: number) => void = goTo): void => {
+    const height = view();
+    const line = cursorDoc === undefined ? -1 : cursorDoc - dropped;
+    const first = firstRow[line] ?? -1;
+    if (height === 0 || first < 0) {
+      return;
+    }
+    let size = 1;
+    while (rows[first + size]?.line === line) {
+      size++;
+    }
+    const from = top();
+    if (first < from) {
+      go(first);
+    } else if (first + size > from + height) {
+      go(Math.min(first, first + size - height));
+    }
+  };
+
+  /**
+   * The reader's own move of the cursor, to a place in the list of lines shown.
+   *
+   * Moving off the newest line pauses a follow, and arriving on it by a key resumes one
+   * (`resume`): a search or a mark that lands there does not, because those are not the
+   * reader asking to follow. The follow is written before the window moves, so the box hears
+   * a move that agrees with it.
+   */
+  const moveCursor = (at: number, resume: boolean): void => {
+    const count = shown();
+    if (count === 0) {
+      return;
+    }
+    const was = following();
+    const target = Math.max(0, Math.min(count - 1, at));
+    const line = shownAt(target);
+    const onNewest = target === count - 1;
+    if (tailState !== undefined) {
+      if (!onNewest) {
+        tailState.set(false);
+      } else if (resume && cursorDoc !== dropped + line) {
+        tailState.set(true);
+      }
+    }
+    publish(dropped + line);
+    revealCursor();
+    if (tailState !== undefined && !onNewest && following()) {
+      // the box judges the end against the last layout's range, which does not know what was
+      // appended since, so a reveal that lands on that stale end resumes the follow and has the
+      // cursor put on the newest line. The reader asked for this line: put it and the pause back
+      tailState.set(false);
+    } else if (tailState !== undefined && onNewest && !resume && !was && following()) {
+      // landing on the newest line by a search, a mark or the app's write is not asking to follow
+      tailState.set(false);
+    }
+    publish(dropped + line);
+    paintCursor();
+    drawStatus();
+  };
+
+  /** A search or a mark landed on a line: the cursor goes there. */
+  const cursorToLine = (line: number): void => {
+    if (cursorState !== undefined && (firstRow[line] ?? -1) >= 0) {
+      moveCursor(shownFrom(line), false);
+    }
+  };
+
   const drawStatus = (): void => {
     empty(left);
     const say = (value: string, cls: string): void => {
@@ -1265,7 +1535,9 @@ export function createPager(opts: PagerOptions): Pager {
         ? 100
         : Math.min(100, Math.round(((top() + height) / rows.length) * 100));
     const label = tailState === undefined ? '' : `${following() ? __`following` : __`paused`}  `;
-    right.setText(height === 0 ? '' : `${label}${percent}%`);
+    const at =
+      cursorDoc === undefined ? '' : `${__`line ${cursorDoc + 1} of ${dropped + lines.length}`}  `;
+    right.setText(height === 0 ? '' : `${at}${label}${percent}%`);
   };
 
   /** Puts a match on screen, moving only where it is not already. */
@@ -1337,6 +1609,7 @@ export function createPager(opts: PagerOptions): Pager {
     }
     current = next;
     reveal(next);
+    cursorToLine((found.matches[next] as PagerMatch).line);
     refresh();
     drawStatus();
     return true;
@@ -1356,6 +1629,7 @@ export function createPager(opts: PagerOptions): Pager {
       const first = found.matches.findIndex((m) => rowOf(m) >= at);
       current = first === -1 ? 0 : first;
       reveal(current);
+      cursorToLine((found.matches[current] as PagerMatch).line);
     }
     refresh();
     drawStatus();
@@ -1384,9 +1658,15 @@ export function createPager(opts: PagerOptions): Pager {
    */
   const reanchor = (to: number): void => {
     const was = following();
+    const at = cursorDoc;
     goTo(to);
     if (tailState !== undefined && following() !== was) {
       tailState.set(was);
+      // the box heard the end and called `scrolled()`, which put a cursor on the newest line
+      // for a follow that has just been taken back: the reader's line is where it was
+      if (cursorState !== undefined) {
+        publish(at);
+      }
     }
   };
 
@@ -1398,32 +1678,33 @@ export function createPager(opts: PagerOptions): Pager {
    * once it has laid the new count out, and writing the old end's place in the
    * meantime is a scroll the box would hear as the reader leaving it.
    */
-  const reflow = (width: number): void => {
-    const anchor = place();
+  const reflow = (width: number, height = view(), opening = false): void => {
+    const held = holdPlace(height, opening);
     const stay = following();
     textWidth = width;
     if (wrap) {
       layoutRows();
     }
     refresh();
-    if (anchor && !stay) {
-      reanchor(rowNear(anchor));
+    if (held && !stay) {
+      reanchor(rowNear(held.anchor) - held.lead);
     }
   };
 
   /** What changed which lines are shown: the rows are laid out again, and the reader stays put. */
   const refilter = (): void => {
-    const anchor = place();
+    const held = holdPlace();
     const stay = following();
     rebuildVisible();
     layoutRows();
     recollect();
     refresh();
-    if (anchor && !stay) {
-      reanchor(rowNear(anchor));
+    if (held && !stay) {
+      reanchor(rowNear(held.anchor) - held.lead);
     }
     control.resync();
     prune();
+    syncCursor();
     drawStatus();
   };
 
@@ -1432,6 +1713,8 @@ export function createPager(opts: PagerOptions): Pager {
     // so what it took out is known, which is the one moment the map can be pruned
     // without being told which rows went
     prune();
+    // the window moved under the cursor, or the box carried a follow to the end
+    syncCursor();
     drawStatus();
   };
 
@@ -1448,18 +1731,32 @@ export function createPager(opts: PagerOptions): Pager {
     const size = viewport.content ?? viewport.box;
     viewWidth = size?.width ?? 0;
     const width = Math.max(0, viewWidth - gutter);
+    // what the reader was looking at is judged by the window they were looking at
+    const opening = laidHeight === 0;
+    const was = opening ? view() : laidHeight;
+    laidHeight = view();
     let changed = false;
     if (width !== textWidth) {
-      reflow(width);
+      reflow(width, was, opening);
       changed = true;
-    } else if (top() > maxTop()) {
-      goTo(maxTop());
+    } else {
+      const seen = opening || cursorInWindow(was);
+      if (top() > maxTop()) {
+        goTo(maxTop());
+      }
+      if (cursorState !== undefined && !following() && seen) {
+        // a window made shorter is under the reader's feet: the least scroll that keeps their
+        // line. Not a cursor that was already out of sight, which a line taller than the window
+        // leaves behind and which would take the reader back to it
+        revealCursor(reanchor);
+      }
     }
     // asked even where the re-anchor scrolled, which re-windowed already: a
     // re-anchor that lands on the row the window was on writes no offset, and the
     // spacer below would go on measuring the old fold
     const synced = scrollBox.resync();
     prune();
+    syncCursor();
     drawStatus();
     return changed || synced;
   };
@@ -1649,6 +1946,7 @@ export function createPager(opts: PagerOptions): Pager {
     refresh();
     control.resync();
     prune();
+    syncCursor();
     drawStatus();
   };
 
@@ -1740,9 +2038,16 @@ export function createPager(opts: PagerOptions): Pager {
     return shown();
   };
 
-  /** `m` and a letter: saves the place the window starts on. */
+  /** `m` and a letter: saves the cursor's line, or the place the window starts on without one. */
   const setMark = (letter: string): void => {
-    const at = place();
+    // with a cursor a mark is the line the reader chose and not the one the window starts
+    // on, since that is what they are looking at; a folded line is returned to at its start
+    const at =
+      cursorDoc === undefined
+        ? place()
+        : (firstRow[cursorDoc - dropped] ?? -1) < 0
+          ? undefined
+          : { line: cursorDoc - dropped, start: 0 };
     if (at === undefined) {
       drawStatus();
       return;
@@ -1776,6 +2081,7 @@ export function createPager(opts: PagerOptions): Pager {
       } else {
         reanchor(to);
       }
+      cursorToLine(mark.line - dropped);
     }
     drawStatus();
   };
@@ -1847,6 +2153,55 @@ export function createPager(opts: PagerOptions): Pager {
 
     if (!plain) {
       return;
+    }
+
+    if (cursorState !== undefined) {
+      // a cursor takes the keys that moved the window a line at a time, and Enter, which is
+      // the app's to act on the line with. The paging keys, `d` and `u` still scroll
+      const count = shown();
+      const at = cursorDoc === undefined ? 0 : shownFrom(Math.max(0, cursorDoc - dropped));
+      switch (key.name) {
+        case 'enter': {
+          return;
+        }
+        case 'down':
+        case 'j':
+        case 'up':
+        case 'k': {
+          if (count === 0) {
+            return;
+          }
+          moveCursor(at + (key.name === 'down' || key.name === 'j' ? 1 : -1), true);
+          event.stop();
+          return;
+        }
+        case 'g':
+        case 'home':
+        case '<': {
+          if (count === 0) {
+            return;
+          }
+          moveCursor(0, true);
+          goTo(0);
+          event.stop();
+          return;
+        }
+        case 'G':
+        case 'end':
+        case '>': {
+          if (count === 0) {
+            return;
+          }
+          tailState?.set(true);
+          moveCursor(count - 1, true);
+          goTo(maxTop());
+          event.stop();
+          return;
+        }
+        default: {
+          break;
+        }
+      }
     }
 
     let by: number | undefined;
@@ -1933,6 +2288,8 @@ export function createPager(opts: PagerOptions): Pager {
           return;
         }
         tailState.set(!following());
+        // a follow resumed puts the cursor on the newest line, though no offset moved to say so
+        syncCursor();
         drawStatus();
         event.stop();
         return;
@@ -1988,8 +2345,36 @@ export function createPager(opts: PagerOptions): Pager {
   if (opts.tail instanceof State) {
     createEffect(() => {
       (opts.tail as State<boolean>).get();
-      untrack(drawStatus);
+      untrack(() => {
+        syncCursor();
+        drawStatus();
+      });
     });
+  }
+
+  if (cursorState !== undefined) {
+    // a `State` an app handed over is the way it moves the cursor, and heard like `tail`: what it
+    // writes is put on the nearest line shown, and the value is written back where that differs
+    const wanted = untrack(() => cursorState.get());
+    cursorDoc = Number.isInteger(wanted) ? wanted : undefined;
+    settleCursor();
+    if (opts.cursor instanceof State) {
+      createEffect(() => {
+        const want = cursorState.get();
+        untrack(() => {
+          if (want === cursorDoc) {
+            return;
+          }
+          if (shown() === 0) {
+            publish(undefined);
+          } else if (want === undefined || !Number.isInteger(want)) {
+            publish(cursorDoc);
+          } else {
+            moveCursor(shownFrom(Math.max(0, want - dropped)), false);
+          }
+        });
+      });
+    }
   }
 
   drawStatus();
@@ -2005,11 +2390,15 @@ export function createPager(opts: PagerOptions): Pager {
       return current;
     },
 
+    get cursor() {
+      return cursorDoc;
+    },
+
     describe(router: InputRouter, help: { group?: string } = {}): () => void {
       const group = help.group;
       const list: Array<[string, string, number]> = [
-        ['up', __`scroll`, 0],
-        ['down', __`scroll`, 0],
+        ['up', cursorState === undefined ? __`scroll` : __`previous line`, 0],
+        ['down', cursorState === undefined ? __`scroll` : __`next line`, 0],
         ['space', __`page down`, 1],
         ['b', __`page up`, 1],
         ['d', __`half page down`, 0],
@@ -2060,6 +2449,10 @@ export function createPager(opts: PagerOptions): Pager {
 
     get following() {
       return following();
+    },
+
+    lineAt(index: number): string | undefined {
+      return Number.isInteger(index) ? lines[index - dropped] : undefined;
     },
 
     get lineCount() {

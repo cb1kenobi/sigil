@@ -1,7 +1,7 @@
 import { strip } from '../../src/ansi/index.js';
 import { CellBuffer, DEFAULT_COLOR, Painter, palette, StyleTable } from '../../src/canvas/index.js';
 import { confirmModal, type ModalOptions, openModal } from '../../src/components/modal.js';
-import { ScrollBox } from '../../src/components/scroll-box.js';
+import { ScrollBox, scrollControl } from '../../src/components/scroll-box.js';
 import { TextArea } from '../../src/components/text-area.js';
 import { TextField } from '../../src/components/text-field.js';
 import { hitTest } from '../../src/element/hit.js';
@@ -12,6 +12,7 @@ import {
   paint,
   renderToLines,
   resolveStyles,
+  scrollBy,
   text,
 } from '../../src/element/index.js';
 import { createInput, type MouseEvent } from '../../src/input/index.js';
@@ -2104,5 +2105,224 @@ describe('a dialog around a capped scroll box (SIG-891)', () => {
     const lines = await withBox(2, { 'max-height': 4, 'min-height': 0 });
 
     expect(panel(lines)).to.equal(2 + 5);
+  });
+});
+
+describe('a size that follows a signal', () => {
+  /** The column the panel's right border is in, and its width, read off the picture. */
+  const panelOf = (root: Element): { left: number; right: number; rows: number } => {
+    const lines = picture(root);
+    const top = lines.findIndex((line) => line.includes('╭'));
+    const bottom = lines.findLastIndex((line) => line.includes('╰'));
+    const line = lines[top] as string;
+    return { left: line.indexOf('╭'), right: line.lastIndexOf('╮'), rows: bottom - top + 1 };
+  };
+
+  it('should lay the panel out again when its width is a State that moves', async () => {
+    const s = scene();
+    const width = new State(20);
+    modalOn(s, { ascii: false, body: 'x', title: 'T', width });
+    await settle();
+    const first = panelOf(s.root);
+    expect(first.right - first.left + 1).to.equal(20);
+
+    width.set(30);
+    await settle();
+    const second = panelOf(s.root);
+    expect(second.right - second.left + 1).to.equal(30);
+  });
+
+  it('should keep the dialog open, the body and the focus where they were, through a resize', async () => {
+    const s = scene();
+    const width = new State(20);
+    const field = TextField({ props: { class: 'field' } });
+    const handle = modalOn(s, { ascii: false, body: field, initial: 'body', title: 'T', width });
+    await settle();
+    expect(s.input.focus.current.get()).to.equal(field);
+
+    width.set(34);
+    await settle();
+    expect(handle.open).to.equal(true);
+    expect(s.input.focus.current.get()).to.equal(field);
+    expect(field.parent).to.not.equal(undefined);
+  });
+});
+
+describe('a height cap that follows a signal', () => {
+  const lines30 = (): Element =>
+    ScrollBox({
+      children: () =>
+        box(
+          { 'flex-direction': 'column' },
+          ...Array.from({ length: 30 }, (_, i) => text(`line ${i}`, { 'white-space': 'nowrap' }))
+        ),
+      props: { 'min-height': 0 },
+    });
+  const rowsOf = (root: Element): number => {
+    const lines = picture(root);
+    const top = lines.findIndex((line) => line.includes('╭'));
+    const bottom = lines.findLastIndex((line) => line.includes('╰'));
+    return bottom - top + 1;
+  };
+
+  it('should cap the panel at a State, with a body that gives way shrinking inside it', async () => {
+    const s = scene();
+    const cap = new State(9);
+    modalOn(s, { ascii: false, body: lines30, maxHeight: cap, title: 'T', width: 20 });
+    await settle();
+    expect(rowsOf(s.root)).to.equal(9);
+
+    cap.set(11);
+    await settle();
+    expect(rowsOf(s.root)).to.equal(11);
+    cap.set(7);
+    await settle();
+    expect(rowsOf(s.root)).to.equal(7);
+  });
+
+  it('should keep the scroll position and the focus through a change of the cap', async () => {
+    const s = scene();
+    const cap = new State(9);
+    let scroller: Element | undefined;
+    const handle = modalOn(s, {
+      ascii: false,
+      body: () => (scroller = lines30()),
+      initial: 'body',
+      maxHeight: cap,
+      title: 'T',
+      width: 20,
+    });
+    await settle();
+    const viewport = (scrollControl(scroller as Element) as { viewport: Element }).viewport;
+    // laid out first: a scroll is clamped to a range that only a layout knows
+    picture(s.root);
+    scrollBy(viewport, 0, 6);
+    await settle();
+    const scrolled = screen(s.root);
+    expect(scrolled).to.include('line 6');
+    expect(scrolled).to.not.include('line 0');
+    const focused = s.input.focus.current.get();
+    expect(focused).to.not.equal(undefined);
+
+    cap.set(11);
+    await settle();
+    expect(handle.open).to.equal(true);
+    expect(s.input.focus.current.get()).to.equal(focused);
+    expect(viewport.scroll?.y).to.equal(6);
+    expect(screen(s.root)).to.include('line 6');
+    expect(screen(s.root)).to.not.include('line 0');
+  });
+
+  it('should draw a body that cannot shrink at its own height, past the cap', async () => {
+    const s = scene();
+    modalOn(s, {
+      ascii: false,
+      body: 'one\ntwo\nthree\nfour\nfive\nsix',
+      maxHeight: 5,
+      title: 'T',
+      width: 20,
+    });
+    await settle();
+    // the six lines, and the border, title, gap and buttons around them: a cap is only as good as
+    // what is inside can shrink
+    expect(rowsOf(s.root)).to.equal(6 + 5);
+  });
+
+  it('should not cap a panel that was given no maxHeight', async () => {
+    const s = scene();
+    modalOn(s, { ascii: false, body: 'one\ntwo\nthree', title: 'T', width: 20 });
+    await settle();
+    expect(rowsOf(s.root)).to.equal(1 + 1 + 3 + 1 + 1 + 1);
+  });
+});
+
+describe('the sizes a dialog is given', () => {
+  const widthOf = (root: Element): number => {
+    const top = picture(root).find((line) => line.includes('╭')) as string;
+    return top.lastIndexOf('╮') - top.indexOf('╭') + 1;
+  };
+
+  it('should follow a Computed and a function of a State as it does a State', async () => {
+    const s = scene();
+    const base = new State(16);
+    const wide = new Computed(() => base.get() + 4);
+    modalOn(s, { ascii: false, body: 'x', width: wide });
+    await settle();
+    expect(widthOf(s.root)).to.equal(20);
+    base.set(26);
+    await settle();
+    expect(widthOf(s.root)).to.equal(30);
+
+    const s2 = scene();
+    const columns = new State(24);
+    modalOn(s2, { ascii: false, body: 'x', width: () => columns.get() - 4 });
+    await settle();
+    expect(widthOf(s2.root)).to.equal(20);
+    columns.set(34);
+    await settle();
+    expect(widthOf(s2.root)).to.equal(30);
+  });
+
+  it('should still take a plain number, and floor it and keep it at least four wide', async () => {
+    const s = scene();
+    modalOn(s, { ascii: false, body: 'x', width: 22.9 });
+    await settle();
+    expect(widthOf(s.root)).to.equal(22);
+    const s2 = scene();
+    modalOn(s2, { ascii: false, body: 'x', width: 1 });
+    await settle();
+    expect(widthOf(s2.root)).to.equal(4);
+  });
+
+  it('should stop reading the size once the dialog is closed', async () => {
+    const s = scene();
+    const width = new State(20);
+    let reads = 0;
+    const handle = modalOn(s, {
+      body: 'x',
+      width: () => {
+        reads++;
+        return width.get();
+      },
+    });
+    await settle();
+    const before = reads;
+    width.set(24);
+    await settle();
+    expect(reads).to.be.greaterThan(before);
+
+    handle.close();
+    const after = reads;
+    width.set(28);
+    await settle();
+    expect(reads).to.equal(after);
+  });
+
+  it('should refuse a size that is not a number of cells, and leave nothing built', () => {
+    const s = scene();
+    let built = 0;
+    const body = (): Element => {
+      built++;
+      return text('x');
+    };
+    expect(() => openModal(s.root, { body, input: s.input, width: '20' as never })).to.throw(
+      TypeError,
+      'width'
+    );
+    expect(() => openModal(s.root, { body, input: s.input, maxHeight: 'tall' as never })).to.throw(
+      TypeError,
+      'maxHeight'
+    );
+    expect(() => openModal(s.root, { body, input: s.input, width: () => Number.NaN })).to.throw(
+      TypeError,
+      'finite'
+    );
+    expect(() => openModal(s.root, { body, input: s.input, width: new State(Infinity) })).to.throw(
+      TypeError,
+      'finite'
+    );
+    expect(built).to.equal(0);
+    expect(s.root.children.length).to.equal(2);
+    s.input.stop();
   });
 });

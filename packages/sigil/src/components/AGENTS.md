@@ -2174,6 +2174,26 @@ decided once, for all of them. The runs and the sabotage passes are in
   lost the same names, because `website/test/components.test.ts` holds it to the
   barrel exactly.
 
+- **A component's types are written in the README section about that component, and
+  a type no public signature reaches is not exported (SIG-1238, autocomplete to
+  log-stream).** `PENDING_TYPES` in `packages/cli/test/api-surface-types.ts` held 138
+  types of these components, each twice, on its own subpath and on the barrel. They
+  are settled once: a section about a component imports its leaf subpath, so a span
+  in it documents the name for that subpath and, through the heading, for
+  `./components` -- there is nothing to write for the barrel. A subpath with no section
+  of its own (`border-label`, `control`, `editing`, `fuzzy`, `log-stream`) is documented
+  by a block that names it in a span, which is where its functions already were. What
+  is written is what each type _is_ -- what a function takes, what it returns, what a
+  hook is handed -- and not a restatement of the declaration. Five were unexported
+  instead, for the reason SIG-1229 gave for their functions, which this check is what
+  said was left over: `DecryptPlan` and `DecryptCell` (the plan `decryptPlan()` builds
+  and `decryptFrameAt()` reads), `FitColumn` (`fitColumns()`), `KeyHelpEntry`
+  (`keyHelpEntries()`) and `FilePickerFlavour` (`parentOf()` and `entryPath()`, which
+  take a test's stand-in for `node:path`). Each is still exported from its own module,
+  which is what the suite imports. A type that **is** reachable stays and is
+  documented even when its function is not: `DecryptFrame` and `DecryptFrameCell` are
+  `DecryptState['frame']`, which an app that builds its own tree reads.
+
 ### The built-in components
 
 - **Importing `@ttylabs/sigil` loads no component, and that is now pinned rather
@@ -6396,8 +6416,9 @@ owns its own edge. `paneControl(host)` is its handle.
   found the first; the second turned up writing its test.
 
 - **A double-click is two clicks of the edge inside 400 ms, counted here.** The router
-  reports `click` and has no count, and a count is not worth adding to every event for
-  one component. The click that ends a drag is not a click on anything -- the edge moved
+  reported `click` and had no count, and a count was not worth adding to every event for
+  one component; it counts presses now (`MouseEvent.clicks`, SIG-1242) and the pane still
+  counts its own. The click that ends a drag is not a click on anything -- the edge moved
   under the pointer and came back to it, so the release lands on the edge -- and is
   discarded. Enter and Space do the same from the keyboard.
 - **The handle is `paneControl(host)`, which is how `scrollControl()` and `tabsActive()`
@@ -8320,7 +8341,8 @@ questions were settled as below. The sabotage runs are in
   from 447 to between 11 and 35 (17 on the last frame the benchmark prints), which
   is the claim, and the frame fell 2 to 3% at p50 because
   that was a small part of it: the rest is the cascade, layout and paint, and
-  `layoutInto()` still walks the whole tree for any text that changed (SIG-771). A
+  `layoutInto()` still walks the whole tree for any text that changed (SIG-771; since
+  made incremental, see "Incremental layout" in `src/layout/AGENTS.md`). A
   `raw` would save the text measure and the restyle of the texts and nothing of
   that walk, for a colour model the sheet cannot reach.
 
@@ -10440,14 +10462,14 @@ does.
   when the numbers outgrow it (99 to 100) and everything refolds for the room it took;
   it never narrows, since a gutter that moved back would move every line.
 
-  **The example's `ListView` log had a cursor, and a pager has none.** `n` and `N` moved
-  a selected line and the status said `line 40 of 500, 12 lines match`; the pager moves
-  the window and says `match 3 of 12`, and highlights the matches. That is a different
-  and less precise thing -- nothing is selected to copy or to act on -- and it is what
-  moving the log to a pager costs. It is also the pager's own rule everywhere else, and
-  an app whose rows are _acted on_ wants the list and not the pager: that is the line
-  between them, and the ticket's "or records why one does not belong" is this sentence
-  for the cursor. The README and the example's entry say so.
+  **The example's `ListView` log had a cursor, and a pager has none by default.** `n` and
+  `N` moved a selected line and the status said `line 40 of 500, 12 lines match`; the pager
+  moves the window and says `match 3 of 12`, and highlights the matches. That is a
+  different and less precise thing -- nothing is selected to copy or to act on -- and it is
+  what moving the log to a pager cost. It is still the pager's rule everywhere a caller
+  does not ask for more: an app whose rows are _acted on_ and have a selection of their own
+  wants the list, and an app that wants one line to open, copy or inspect passes `cursor`
+  (SIG-806, below).
 
   **A half line is `write()`'s, and `append()` stays whole lines (SIG-805).** The "whole
   lines only" decision above held a partial line out of the pager because it would have
@@ -10508,12 +10530,142 @@ does.
   `content`, because `content` is whole lines and a file read mid-line would then start
   a second line with the rest. Nothing was held in the feed that the pager does not now.
 
-  **SIG-806, a cursor, was not built.** Its ticket says to wait for a caller, and none
-  exists: the log browser is the only app on the pager, and it says in its README that it
-  has no cursor and acts on no line; the dashboard's `pager` is pagination and the
-  file manager's preview is its own element. The decision above stands -- an app whose
-  rows are acted on wants `ListView` -- and a caller that wants to copy or open the line
-  under a cursor is the thing that would change it.
+  **A cursor is an option, and the log browser is the caller that asked (SIG-806).** The
+  ticket said to wait for a caller and the answer above said the same, and what changed was
+  the call that 1.0 ships the backlog: the log browser, which gave its selected row up when
+  it moved to the pager, is the caller, and `y` copies the line under the cursor. `cursor:
+  true` is one highlighted line that the arrows and `j` and `k` move, with the window
+  following it; without the option nothing in the pager changed, and every test that
+  predates it passes untouched.
+
+  **It is a line of the document, named as `lineClass` and a mark name one.** `pager.cursor`
+  counts from the first line ever added, so a trim that leaves the line leaves the number,
+  and `lineAt(index)` is the text -- the drawn text, with escapes stripped, which is what
+  the pager holds. Not a row, which a fold changes, and not a number among the lines
+  shown, which a filter changes. A `State` can be passed instead of `true`, for the reason
+  `tail` takes one: the app reads it in an effect for a label of its own and writes it to
+  move the cursor. The pager mirrors it in `cursorDoc` and writes it only through
+  `publish()`, and what the app writes is put on the nearest line shown and written back
+  where that differs. It is heard by an effect, so it lands on the next flush and not
+  inside the `set()`.
+
+  **While the pager is following, the cursor is the newest line, and that is one rule rather
+  than two.** The follow is the window at the end and the cursor is a line, and a pager
+  that followed with the cursor left behind would show the reader a highlighted line scrolling
+  off the top. So `settleCursor()` puts it on the last line shown whenever `tail` says following,
+  and a key move off that line writes `tail` false **before** the window moves, so the box hears
+  a scroll that agrees with it. Arriving back on the newest line by `j` resumes the follow,
+  as `G` does, **but only if the cursor was somewhere else**: a reader paused with `F` who sits
+  on the newest line and presses `j` has asked for nothing, and `should not resume on a
+  cursor that is already on the newest line of a paused pager` is the guard. A search and a
+  mark landing on the newest line do not resume either (`moveCursor(…, false)`), because
+  neither is the reader asking to follow; one that lands elsewhere pauses a follow, as it
+  would have if the cursor had been moved there by hand.
+
+  **The paging keys and the wheel move the window, and the cursor is carried back into
+  it.** `space`, `b`, `d`, `u` and the wheel scroll as they always did, and `clampCursor()`
+  puts a cursor they left behind on the nearest line that **starts** in the window -- the
+  first one for a window moved past it, the last for one moved before it. Done where the
+  box tells the pager the offset changed (`scrolled()`), so the wheel and the thumb are
+  covered by one place and not one per key. A window with no line start in it,
+  one line folded across more rows than the window has, leaves the cursor where it is.
+  `syncCursor()` is the whole of it: settle onto a line that is shown, clamp unless
+  following, redraw the classes. It runs at the end of `add()`, `refilter()`,
+  `resized()` and `scrolled()`, and after `F` and a write to an app's `tail`, which are every
+  way the lines shown, the window or the follow can change.
+
+  **Enter is not claimed with a cursor, because it is the app's.** Without one Enter
+  scrolls a row, as it does in `less`; with one, a row-scroll is what `j` already is, and the
+  key that most naturally means "act on this line" is left to reach the app's `onKey`.
+  `should leave Enter to the app` holds it. The other keys that moved a line at a time
+  (`j`, `k`, the arrows) move the cursor, are claimed where the move is zero as `g` at the
+  top is, and are claimed in a document that fits, which the scrolling keys are not:
+  there is somewhere for a cursor to go that a window has not. `g` and `G` put it on the first and
+  last line **shown**, so a filtered pager goes to its own ends.
+
+  **A refilter and a refold hold the cursor's line, and not the line at the top of the window
+  (found in review).** The pager re-anchors a reader who is not following after either, and
+  it did so on the line the window started on. With a cursor that is the wrong line: clearing
+  a filter or widening `accept()` puts rows above the cursor, the window kept its top, and
+  `clampCursor()` then carried the cursor onto whatever line now started in the window --
+  picked as `line 35` under a filter, `line 9` after clearing it. `holdPlace()` is the
+  anchor now: the cursor's line and how far down the window it was, falling back to the top
+  line where there is no cursor, and only where the cursor's line **starts** in the window. A
+  window inside a line taller than it has no line start for `clampCursor()` to carry the cursor
+  onto, so the cursor stays out of sight -- on that line, or on one the reader paged away from --
+  and anchoring on it would take the reader back up to it (a third round found the second
+  case; the first fix only looked at the cursor's own line). The first layout is the exception,
+  since a cursor the app set before it is the line to open on. `reanchor()` puts the cursor
+  back as well as the follow: with a `tail` the new row is usually past the old range's end,
+  the box hears the end, resumes the follow and puts the cursor on the newest line, and the
+  follow was restored while the cursor stayed there and was then clamped to another line (a
+  second round found it; the first round's tests had no `tail`, which the log browser has). A
+  window made shorter with its width unchanged takes the least scroll that keeps the cursor's
+  line, since a terminal resized is under the reader's feet. Only a cursor the old window showed: one a tall
+  line had already left out of sight stays there, for the same reason. A move that lands on the newest
+  line by a search, a mark or the app writing the `State` does not resume a follow; only the
+  key moves that ask to do. `clampCursor()` is for the paging keys, the wheel and the
+  thumb, which move the window by intent and not under a reader's feet. The same anchor is why
+  a `State` that already holds a line opens on it: the first layout is a refold. Three
+  smaller things came with it. `F` and an app writing `true` to its `tail` put the cursor
+  on the newest line, because turning a follow on with the window already at the end moves no
+  offset for the box to report. `moveCursor()` writes the pause and the line again after
+  its reveal, because lines appended since the last layout make the box read the reveal as
+  reaching the end and resume the follow, which put the cursor on the newest line instead of
+  the next one. And a `State` written while no line is shown is written back as
+  `undefined`, so it never disagrees with `pager.cursor`.
+
+  **A mark with a cursor is the cursor's line, and the cursor goes to a mark.** `m` saves
+  the line the window starts on, which is `less`'s rule and the wrong one for a reader
+  who has put a cursor on a line and is looking at it; with a cursor it saves that line, and
+  `'` puts the cursor back. The mark's place is still a document line, so it survives
+  everything a mark survives.
+
+  **It is drawn with the focus role, always, and not only while the pager has the focus.**
+  `.sigil-pager-cursor`, `is-current` and `sigil-focus` on every row of the line, the last
+  two being what a `ListView`'s current row carries. The list adds `sigil-focus` only
+  while it is focused, from its own `onFocusChange`; the pager cannot, because `props` is
+  the app's and `page()`'s documentation names `onFocusChange` as one of the hooks the app
+  owns (SIG-428), so owning it would break callers that were right. A cursor drawn
+  whether or not anything has the focus is the caret's own reasoning, and the cost is a
+  pager that is on screen but not focused still shows where its cursor is, which is also
+  what a reader looking back at it wants. No theme rule was added: the role is the
+  existing reversal, so the declared exceptions in `theme/index.ts` stay as they were, and
+  `.sigil-pager-cursor` is listed there as the narrower hook. A match on the cursor's line
+  is inverse inside an inverse row, so the matches there read as the line does and the
+  current match, which adds `.sigil-accent`, is the one that still stands out; that is
+  the price of reusing the role and is left, not worked around.
+
+  **The status line says `line 40 of 500` and counts as the gutter does.** Left of
+  `following` and the percentage, so a narrow window gives the message way and not
+  the place. The total is the last line's number, counting the ones `maxLines` dropped,
+  which is the number the gutter would print for it; a filter does not change either, since
+  the gutter keeps the lines' own numbers.
+
+  **Not done.** A click to put the cursor on a line (the pager takes no mouse of its own;
+  `ScrollBox` hears the wheel and the thumb), a second cursor or a selection of many lines
+  (that is `ListView`), and moving the cursor by a count (`5j`). `page()` takes the option
+  and has only a `State` to report through, since it returns when the reader leaves.
+
+  **Twenty-six sabotages of the cursor, twenty-two caught the first time.** The second review's four
+  (the cursor not put back by `reanchor()`, the height-only reveal, a cursor held inside a tall line, a
+  landing on the newest line resuming) are in that, and the height one survived until its test
+  changed the height and not only the width. Of the first twenty-two,
+  nineteen caught the first time. One survived and
+  was fixed (a search's first match, below), and two were the same dead code. Six of them are the
+  review's fixes above, each caught by its own test (the anchor on the window top for the
+  refilter and for the refold, `F`, the `tail` `State`, the pause after the reveal, the empty write).
+  The two that failed nothing were a reveal owed to the first layout, written for a `State` that
+  opens on a line: the first layout is a refold, `holdPlace()` already anchors it, and the owed
+  reveal was deleted. The first fourteen:
+  Each was broken against the code and failed the named tests: the follow pinning
+  the cursor, the follow pausing on a move off the newest line, Enter claimed, the
+  window not carrying the cursor, `n` not moving it, the `State` not written, a held index
+  where a document one belongs, resuming from the newest line, a mark taking the window's top,
+  the cursor not drawn, the `State` not heard, a filter not settling it, and the reveal. The
+  survivor was a search's first match: the test searched for a line the window moved to,
+  and the clamp then put the cursor on it by accident, so the search's own move was dead
+  code until the test searched for a line already on screen first.
 
   **Fourteen sabotages, ten caught the first time and the other four told something.** Not
   taking the open line back out at all; leaving its matches in; leaving it in the shown
@@ -12403,6 +12555,44 @@ tooltip were split off as SIG-213 and SIG-214 and are not here.
   effect and run twice (the `show` change and nothing more), so the loop is the
   modal's alone. Covered by `an effect that opens a modal` in
   `test/components/modal.test.ts`, which fails without the `untrack()`.
+
+- **A dialog's size is read live, so a resize is a write to the panel and not a new
+  dialog (SIG-892).** `width` and the new `maxHeight` take a `ModalSize`: a number, anything
+  with a `get()` -- a `State` or a `Computed` -- or a function, the shape a tab's label
+  (`TabsLive`) already takes, and `Pane.size` takes a `State` of. Each is read in an effect
+  built **under the dialog's owner**, with the body function and the buttons, so it follows what
+  it reads for as long as the dialog is open and stops at `close()`; `sizePanel()` runs first
+  inside that owner, so a size that is not a finite number throws with nothing built and the
+  owner disposed, the way a body that throws does. The panel is built before the owner for it,
+  with no `width` of its own, and the effect is what sets it -- a plain number is the same
+  path, floored and kept at least four wide as before, so there is one way a size reaches the
+  panel and not a number path beside a signal path. What is refused is what is not a number,
+  a signal or a function, and a reading that is not finite: `NaN` and `Infinity` used to reach
+  the layout as a width, a numeric string went through `Math.floor()`, and `null` was read as
+  "not given" (`?? WIDTH`). All three throw now, and `undefined` is still the default 50.
+  **A signal or a function over signals, and not a function of the terminal size.** The ticket
+  said "a signal (or a function of the terminal size)", and the second is not something an
+  effect can follow: the terminal's size is a getter and an `onResize()` event, not a signal,
+  so a function that reads `terminal.width` is asked once and never again -- which is what
+  `KeyHelpOptions.width` already says of itself, "not on a resize unless it reads a signal the
+  resize writes". The modal holds a router and no terminal, so it could not subscribe on the
+  caller's behalf without growing an option for one. The app keeps the size in a `State`
+  written from `terminal.onResize()`, as the chat example's `columns` is, and reads that. The
+  cloud shell does exactly that, once for its lifetime. **`maxHeight`, not `height`:** the panel
+  has always been as tall as its content, so what an app can want is a cap, and `max-height` on
+  the panel with a body that gives way (`min-height: 0` on a `ScrollBox`) is the layout's own
+  answer. **It holds only as far as the body can shrink:** a string body is drawn at its own
+  height past the cap (six lines under `maxHeight: 5` is a panel of 11 rows), and the border,
+  title and buttons are never shrunk -- recorded rather than accidental, and pinned by
+  `should draw a body that cannot shrink at its own height`; a fixed `height` would have been a second sizing model for a panel that has none.
+  Nothing else is rebuilt: the body, the focus, a scroll box's offset and the handle are the
+  ones the dialog opened with, which is the whole of what the ticket asks. A body that was
+  built **for** a width -- `helpView()`, `codeView()` -- is still the caller's to draw again,
+  and the cloud shell does it with an effect inside its body function. Covered by `a size
+  that follows a signal`, `a height cap that follows a signal` and `the sizes a dialog is
+  given` in `test/components/modal.test.ts`, which fail when the effect reads untracked, and
+  by the resize tests under `the help behind F1` in `examples/cloud-shell/test/app.test.ts`,
+  which fail the same way once `@ttylabs/sigil` is rebuilt (an example imports `dist/`).
 
 - **Not done:** a dimmed scrim behind the dialog (no `opacity`, and a transparent
   box is what keeps the app visible); resizing the panel to its content (it has a
@@ -14592,7 +14782,8 @@ there is the bars, which are drawn on every line.
 A scrolling pane over a document that builds the pieces in view and two spacers for
 the rest. It came from the editor example (SIG-296), whose preview of a 51 kB file
 cost 145 ms a key there (105 ms when measured again on a quiet machine), because `markdownView()` builds the whole document and a frame
-lays out the whole tree again whenever any text in it changes. Measurements are
+lays out the whole tree again whenever any text in it changes (before SIG-771's incremental
+layout, which makes that a layout of what the edit reaches). Measurements are
 under "A text editor with a Markdown preview" in `examples/AGENTS.md`.
 
 - **A component beside `markdownView()`, and `markdownView()` is unchanged.** The
@@ -15759,9 +15950,9 @@ How each question was settled, the probes and the sabotage pass are in
 
   **Where it belongs: the mechanism in `ListView`, the cells in `DataTable`'s hook.**
   The ticket's second question. The list is the only layer that knows a row is kept,
-  moved or built again, so the _when_ has to be there -- and the tree list view can
-  pass a hook of its own, which it has not, because its rows draw guides and a twisty
-  from state and a replaced row there is the rare case. What a row **is** is whatever
+  moved or built again, so the _when_ has to be there -- and the tree list view's rows
+  draw guides and a twisty from state, which is why it has a hook of its own and does
+  not pass the list's (SIG-816, below). What a row **is** is whatever
   `row` returned, so the _how_ cannot be: `updateRow(item, key, content)` is handed
   that element and rewrites it. A generic in-place update with no hook was not
   possible, and one for string rows alone would have been a second rule for the one
@@ -15802,21 +15993,65 @@ How each question was settled, the probes and the sabotage pass are in
   `DataTable`'s own `measure()` of every row it has not seen, which is about 15% and is
   the cost of a column that grows on a reading rather than one that declares its
   `width`. A string row and a row with a view in it are built again. The tree list
-  view does not pass a hook.
+  view's hook is the entry below.
 
-  **The tree list view still passes no hook, because no caller's tree changes on a
-  timer (SIG-816).** The ticket said to wait for one and the examples were read for it
-  on 2026-12-04. `disk-usage` makes a choice once per node and never changes it
-  (`model.ts`): a rescan that lands builds a new tree, and a delete rebuilds only along
-  the deleted path and calls `reloadAll()`, which reuses every other row's choice --
-  both on a key the user pressed. `editor`'s file tree reloads on a command, with the
-  old rows on screen until the new read lands, and does not change in between.
-  `file-manager` is Miller columns over `ListView`, and `system-monitor` has no tree
-  at all: its process list is a flat table. What would justify the hook is a tree
-  whose nodes' own values change on a timer -- a process tree sampled once a second,
-  a directory tree with sizes that grow under a running scan -- and the hook then
-  writes the label and leaves the guides and twisty alone, answering `false` for a row
-  whose depth, expansion or place in the tree moved.
+  **The tree list view takes an `updateRow`, and keeps its rows by value, not by
+  place (SIG-816).** The ticket said to wait for a caller whose tree changes on a
+  timer, and the examples were read for one on 2026-12-04: `disk-usage` makes a
+  choice once per node and a rescan lands as one new tree on a key the user pressed,
+  `editor`'s file tree reloads on a command, `file-manager` is Miller columns over
+  `ListView`, and `system-monitor`'s process list is a flat table. Read again on
+  2026-12-16, with the owner's decision that 1.0 ships the backlog, none is a tree
+  whose nodes change on a tick, and giving one that shape would distort it -- a
+  process tree in the monitor is a different screen, and a scan that paints its
+  partial tree is a different scanner. So the evidence is
+  `packages/sigil/scripts/benchmark-tree-list-view.mjs`: a process tree sampled once
+  a second, every node replaced by a new object with the same value and a new figure
+  in its text, over a tree all open and 24 rows tall. A reading cost **1.06 ms**
+  with 100 nodes, 1.20 with 400 and 1.74 with 1,600, building the 24 rows in view,
+  and **0.39, 0.49 and 0.87 ms** with a hook, building none; 192 elements changed
+  and 195 restyled per frame without one, and 0 and 0 with. What is left at 1,600
+  is the floor the table has: layout is O(tree) on a frame that changes a text
+  (SIG-771).
+
+  The mechanism is not `ListView`'s. The ticket asked for the list's `updateRow`
+  to be passed, and passing it would have been the wrong tree: that hook makes the
+  list keep rows **by place**, and a tree's rows move by place whenever a branch
+  opens or closes -- every row below it would be handed another node, a guide and a
+  twisty the hook is not to write, and be built again, where a tree keyed by value
+  moves nothing. So `TreeListView` has an `updateRow(node, info, content)` of its
+  own and the list underneath is told nothing. The walk already keeps a row as the
+  same object when it draws what it drew (`sameRow()`, SIG-471) and hands it the guide
+  as a state; a node replaced by another with the same value is that row too when
+  it is the **same shape** (`sameShape()`: guide or none, branch or leaf, depth,
+  open, status and message) and the hook rewrote what it drew. The row object then
+  takes the new node (`item` and `parts`, which `onActivate`, `disabled`, find
+  and the next `drawRow` read), and being the same object, the list neither keys
+  it again nor builds it, so `current`, the ticks and the scroll are untouched.
+  `content` is the element the row drew where the text goes, recorded in
+  `drawRow()` and let go with the row's owner: the text node for a string `row`,
+  which a tree has where a list's string row is built again, because the default row
+  is a string and a tree whose labels are its nodes' text is the likely caller.
+
+  Four decisions, each a limit and not an oversight. **A row that is not on screen
+  is not asked**: it has no element, it takes the node, and the row built for it
+  later is drawn from the new one. **`disabled` is asked of the old node and the
+  new**, and a flip builds the row again, because the list took it from the node
+  when it was handed the rows and is not handed them again for a row that was kept.
+  **A hook that throws is the walk's throw**, reported by the tree's effect as a
+  `row` that throws is, and costs nothing else: rows it had updated are the new
+  nodes and rows it had not reached are the old ones, and a node is checked against
+  the row's own, so the next reading takes up where it stopped. **A re-sort is not
+  made cheaper**: siblings whose order changed are still matched by value and moved
+  by the list, which touches the parent and restyles the window -- the 4.05 ms the
+  table's first version measured. A live process tree sorted by CPU is the one case
+  this does not buy, and the answer for it is the table's, rows by place, which a
+  tree cannot give without owning what the guide and the twisty show. Covered by
+  `should write a replaced node into the row it has, building nothing` and the
+  rest of `TreeListView() with an updateRow (SIG-816)` in `test/components/tree-list-view.test.ts`, sabotaged one at a time
+  (the shape check, the `disabled` check, the release of `content`, taking the
+  node into the row, and the whole of `refresh()`), each failing the test named for
+  it.
 
 **The contract a table and a tree build on.** Either of two layers, and
 `ListView` itself is built on the lower one, which is the evidence it is enough:
@@ -19054,8 +19289,8 @@ A list calls its `onActivate` on Enter and on a double click; the map's double
 click was two single clicks, so it picked the tile twice and activated nothing.
 
 - **Counted against `DOUBLE_CLICK_MS`, by the map, as a list counts its own.** The
-  router reports a `click` and no count, and "There is no double-click event" in
-  `src/input` is why: one number, each component counting. A second left click on
+  router counts presses (`MouseEvent.clicks`, SIG-1242) and "There is no double-click event" in
+  `src/input` is why a component still counts its own clicks: one number, each component counting. A second left click on
   the tile the first one picked -- the same key, so anywhere on the tile -- within
   that time, with `onActivate` given, is the double click. A third starts again,
   so it picks, as a list's does.

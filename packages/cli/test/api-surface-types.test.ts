@@ -170,6 +170,11 @@ describe('the types of the frame loop steps', () => {
     expect(declared.get('./canvas')).not.toContain('Selectable');
     expect(declared.get('./canvas')).not.toContain('SelectionRun');
     expect(declared.get('./element')).not.toContain('Selectable');
+    // and the escape-sequence parser's four, after SIG-1229 unexported `createParser()`: the emulator
+    // holds its parser in a private field, so no public signature reaches one
+    for (const name of ['CsiSequence', 'Param', 'Parser', 'ParserHandler']) {
+      expect(declared.get('./vt'), name).not.toContain(name);
+    }
     // the canvas's selection that is API stays: `createSelection()` builds one and a renderer takes it
     expect(declared.get('./canvas')).toContain('Selection');
   });

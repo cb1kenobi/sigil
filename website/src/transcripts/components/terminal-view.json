@@ -9,6 +9,12 @@
         "type": "Emulator"
       },
       {
+        "description": "Copy mode: whether the mouse and the keys are the view's and not the child's.",
+        "name": "copyMode",
+        "optional": true,
+        "type": "boolean | State<boolean>"
+      },
+      {
         "description": "What the person's keys, pastes and mouse turned into, as bytes for the child.",
         "name": "onInput",
         "optional": true,

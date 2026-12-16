@@ -297,10 +297,8 @@ reads up to 20,000 packages, 12 `node_modules` deep, and when it stops it says `
 incomplete` on the line (and on the warning, when the scripts are off) rather than going quiet
 about the rest.
 
-Your own `ignore-scripts` setting does not undo the flag for npm, pnpm or bun: the second
-install overrides it. **Yarn 1** has no override this installer knows of, so it is asked
-(`yarn config get ignore-scripts`), and if the answer is `true` the scripts are not run
-and the warning says so.
+Your own `ignore-scripts` setting does not undo the flag, whichever manager runs: the second
+install overrides it for npm, pnpm, bun and Yarn 1.
 
 A `.npmrc`, `.pnpmfile.cjs`, `.pnpmfile.mjs`, `.yarnrc`, `.yarnrc.yml`, `bunfig.toml` or
 `pnpm-workspace.yaml` inside the package is removed before the manager runs: it is the publisher's configuration,

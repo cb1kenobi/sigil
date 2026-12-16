@@ -18,7 +18,7 @@
  */
 
 import type { Emulator } from './emulator.js';
-import { BLANK, WIDE_TAIL } from './line.js';
+import { BLANK, type Line, WIDE_TAIL } from './line.js';
 
 /** One cell of the stream: a stream row and a column. */
 export interface StreamPoint {
@@ -35,6 +35,24 @@ export interface StreamSelection {
 /** The oldest stream row the emulator still holds. */
 export function firstRow(emulator: Emulator): number {
   return emulator.scrolled - emulator.scrollbackLength;
+}
+
+/**
+ * The rows a word or a line that includes one row may reach: first and last, inclusive.
+ *
+ * All of them, but on the alternate screen the program's rows and the main screen's history are
+ * two things that happen to be adjacent -- `Emulator.line(-1)` is still the main screen's newest
+ * row there, and a view that was scrolled back keeps showing it -- so a walk stays on the side of
+ * `emulator.scrolled` its row is on. Otherwise a wrapped newest history row would join the
+ * program's first row, and `onSelect` would be handed text that is not on the screen.
+ */
+function reach(emulator: Emulator, row: number): [number, number] {
+  const first = firstRow(emulator);
+  const last = lastRow(emulator);
+  if (!emulator.altScreen) {
+    return [first, last];
+  }
+  return row >= emulator.scrolled ? [emulator.scrolled, last] : [first, emulator.scrolled - 1];
 }
 
 /** The last stream row, which is the bottom of the screen. */
@@ -150,4 +168,163 @@ export function selectedText(emulator: Emulator, selection: StreamSelection): st
     }
   }
   return text;
+}
+
+/** What kind of cell a column is, for finding the edges of a word. */
+type CellClass = 'blank' | 'other' | 'word';
+
+/**
+ * The punctuation a word may hold, which is what kitty's `select_by_word_characters` defaults to.
+ *
+ * A path, a URL and an option are what a person double-clicks in a terminal, and `/`, `.`, `-`,
+ * `~`, `?`, `&`, `=`, `%`, `+`, `#` and `@` are what is in them. Letters, digits and marks are
+ * words whatever the language; everything else is a run of its own, so a bracket or a quote
+ * ends the word it follows.
+ */
+const WORD_PUNCTUATION = '@-./_~?&=%+#';
+
+/** The class of one cell's text. */
+function classOf(text: string): CellClass {
+  const first = text.codePointAt(0);
+  if (first === undefined) {
+    return 'blank';
+  }
+  const char = String.fromCodePoint(first);
+  if (/^\s$/u.test(char)) {
+    return 'blank';
+  }
+  return /^[\p{L}\p{M}\p{N}]$/u.test(char) || WORD_PUNCTUATION.includes(char) ? 'word' : 'other';
+}
+
+/**
+ * The first column of the character a column belongs to: the second column of a wide
+ * character is nothing, and is read as the first.
+ */
+function leadOf(chars: readonly string[], col: number): number {
+  return col > 0 && chars[col] === WIDE_TAIL ? col - 1 : col;
+}
+
+/**
+ * How many columns of a row are text: all of them, bar the column a wide character did not fit in,
+ * which the emulator left blank at the end of a wrapped row and a copy skips as well.
+ */
+function textWidth(line: Line): number {
+  return line.padded && line.wrapped ? line.width - 1 : line.width;
+}
+
+/**
+ * The cell before one, in the stream, which is the last cell of the row above where that row
+ * wrapped into this one -- a word does not stop at the end of a row the text carried on from.
+ */
+function before(emulator: Emulator, at: StreamPoint): StreamPoint | undefined {
+  if (at.col > 0) {
+    return {
+      col: leadOf(emulator.line(at.row - emulator.scrolled)?.chars ?? [], at.col - 1),
+      row: at.row,
+    };
+  }
+  const above = emulator.line(at.row - 1 - emulator.scrolled);
+  return above?.wrapped === true && at.row - 1 >= reach(emulator, at.row)[0]
+    ? { col: leadOf(above.chars, textWidth(above) - 1), row: at.row - 1 }
+    : undefined;
+}
+
+/** The cell after one, mirroring `before()`: the next row only where this one wrapped into it. */
+function after(emulator: Emulator, at: StreamPoint): StreamPoint | undefined {
+  const line = emulator.line(at.row - emulator.scrolled);
+  if (line === undefined) {
+    return undefined;
+  }
+  let col = at.col + 1;
+  const width = textWidth(line);
+  while (col < width && line.chars[col] === WIDE_TAIL) {
+    col++;
+  }
+  if (col < width) {
+    return { col, row: at.row };
+  }
+  return line.wrapped && at.row + 1 <= reach(emulator, at.row)[1]
+    ? { col: 0, row: at.row + 1 }
+    : undefined;
+}
+
+/**
+ * The word at a cell: the run of cells of the same kind around it, as a double-click selects.
+ *
+ * Three kinds -- a word (letters, digits, marks and `WORD_PUNCTUATION`), a blank, and any other
+ * character -- and a run is as far as the same kind goes in each direction, so a double-click on
+ * a space selects the spaces and one on a bracket selects the brackets. A row that wrapped is
+ * the same line as the next, so a path that broke across the edge is one word. The second
+ * column of a wide character is the character, and a range ends on its second column so the
+ * highlight covers it whole.
+ *
+ * @param emulator - The emulator the rows belong to.
+ * @param point - The cell that was clicked.
+ * @returns The first and last cell, inclusive, or `undefined` for a row the emulator no longer holds.
+ */
+export function wordAt(
+  emulator: Emulator,
+  point: StreamPoint
+): [StreamPoint, StreamPoint] | undefined {
+  const line = emulator.line(point.row - emulator.scrolled);
+  if (line === undefined || point.row < reach(emulator, point.row)[0]) {
+    return undefined;
+  }
+  const kind = (at: StreamPoint): CellClass =>
+    classOf(emulator.line(at.row - emulator.scrolled)?.chars[at.col] ?? '');
+  const start = { col: leadOf(line.chars, Math.min(point.col, line.width - 1)), row: point.row };
+  const wanted = kind(start);
+
+  let first = start;
+  for (let at = before(emulator, first); at !== undefined && kind(at) === wanted;) {
+    first = at;
+    at = before(emulator, first);
+  }
+  let last = start;
+  for (let at = after(emulator, last); at !== undefined && kind(at) === wanted;) {
+    last = at;
+    at = after(emulator, last);
+  }
+  return [first, endOf(emulator, last)];
+}
+
+/** A cell, moved to the second column of the wide character that begins there, if one does. */
+function endOf(emulator: Emulator, at: StreamPoint): StreamPoint {
+  const line = emulator.line(at.row - emulator.scrolled);
+  return line !== undefined && at.col + 1 < line.width && line.chars[at.col + 1] === WIDE_TAIL
+    ? { col: at.col + 1, row: at.row }
+    : at;
+}
+
+/**
+ * The line a cell is on, as a triple-click selects it: every row of it, where it wrapped.
+ *
+ * A line the program printed is one line however many rows it took, which is how a copy already
+ * reads it (`Line.wrapped`), so this begins at the first row of the run and ends at the last
+ * column of the last. What the last row holds past its text is blank, and a copy cuts it.
+ *
+ * @param emulator - The emulator the rows belong to.
+ * @param point - The cell that was clicked.
+ * @returns The first and last cell, inclusive, or `undefined` for a row the emulator no longer holds.
+ */
+export function lineAt(
+  emulator: Emulator,
+  point: StreamPoint
+): [StreamPoint, StreamPoint] | undefined {
+  const [top, bottom] = reach(emulator, point.row);
+  if (emulator.line(point.row - emulator.scrolled) === undefined || point.row < top) {
+    return undefined;
+  }
+  let first = point.row;
+  while (first - 1 >= top && emulator.line(first - 1 - emulator.scrolled)?.wrapped) {
+    first--;
+  }
+  let last = point.row;
+  while (last + 1 <= bottom && emulator.line(last - emulator.scrolled)?.wrapped) {
+    last++;
+  }
+  return [
+    { col: 0, row: first },
+    { col: emulator.cols - 1, row: last },
+  ];
 }

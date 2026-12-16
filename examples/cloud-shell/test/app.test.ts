@@ -491,6 +491,60 @@ for (const [syntax, root] of [
           expect(shell.screen()).not.toContain('Usage: cloud compute instances create');
         });
 
+        it('should be the same dialog after a resize, not one closed and drawn again (SIG-892)', async () => {
+          const shell = await open(80, 24);
+          const dialog = (): Element | undefined =>
+            shell.app.view.root.children.find((child) =>
+              child.classes.includes('sigil-modal-backdrop')
+            );
+          const before = dialog();
+          expect(before).toBeDefined();
+          shell.term.resize(70, 18);
+          await shell.until((s) => dialogHeight(s.split('\n')) === 18, 'the dialog to shrink');
+          shell.term.resize(60, 30);
+          await shell.until((s) => dialogWidth(s.split('\n')) === 60, 'the dialog to narrow');
+
+          // the very backdrop it opened with: a dialog closed and opened again is another element
+          expect(dialog()).toBe(before);
+        });
+
+        it('should keep the keys where they were: the help still scrolls after a resize', async () => {
+          const shell = await open(80, 16);
+          shell.term.resize(80, 18);
+          await shell.until((s) => dialogHeight(s.split('\n')) === 18, 'the dialog to grow');
+
+          await shell.press(KEYS.pageDown, KEYS.pageDown);
+          expect(shell.screen()).not.toContain('Usage: cloud compute instances create');
+        });
+
+        it('should wrap the help to the width it was resized to', async () => {
+          /**
+           * The help's words in order, read between the dialog's title and its bottom border:
+           * wrapping again moves where a line breaks and nothing else, while a help left at its
+           * old width is cut at the dialog's edge and loses the words past it.
+           */
+          const words = (rows: readonly string[]): string[] => {
+            const title = rows.findIndex((row) => row.includes('help: compute'));
+            const bottom = rows.findIndex((row, i) => i > title && /[╰+][─-]*[╯+]/.test(row));
+            return rows
+              .slice(title + 1, bottom)
+              .join(' ')
+              .replaceAll(/[│|█]/g, ' ')
+              .split(/\s+/)
+              .filter(Boolean);
+          };
+          // tall enough that the whole help is on screen at both widths, with nothing to scroll
+          const shell = await open(80, 40);
+          const wide = shell.rows();
+          shell.term.resize(44, 40);
+          await shell.until((s) => dialogWidth(s.split('\n')) === 44, 'the dialog to narrow');
+          const narrow = shell.rows();
+
+          expect(words(narrow)).toStrictEqual(words(wide));
+          // and it really did wrap: the 54-cell usage line does not fit in 44 columns
+          expect(dialogHeight(narrow)).toBeGreaterThan(dialogHeight(wide));
+        });
+
         it('should not come back after it is closed', async () => {
           const shell = await open(80, 24);
           await shell.press(KEYS.escape);

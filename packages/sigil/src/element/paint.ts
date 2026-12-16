@@ -14,6 +14,8 @@
 
 import { intersect } from '../canvas/buffer.js';
 import { ATTR, DEFAULT_COLOR, type Painter, type Style as CellStyle } from '../canvas/index.js';
+import { layoutTreeInto, type Reuse } from '../layout/flex.js';
+import { LayoutState, relayoutTree } from '../layout/incremental.js';
 import {
   borderCells,
   type Box,
@@ -28,6 +30,7 @@ import { truncate } from '../wrap/index.js';
 // paint order lives in `hit.js` rather than here, though this is its primary
 // reader: the hit test walks the same list backwards, and that module is the one
 // that has to stay clear of the drawing stack, since the input router imports it
+import { handlerEpoch } from './handler-epoch.js';
 import { paintOrder } from './hit.js';
 import type { Element } from './index.js';
 // the clip predicate and the overlap test live in `scroll.js`, which imports
@@ -232,8 +235,49 @@ export function arrange(
   shifted?: Map<Element, Placed>
 ): LayoutResult {
   const result = layoutTree(root, opts);
+  walker(resized, shifted)(root, result, undefined);
+  return result;
+}
 
+/**
+ * The walk that writes a layout back onto the elements it is of.
+ *
+ * What `arrange()` does with the result, apart from asking for it, so that a layout that was
+ * only of part of the tree can write that part back with the same code and not a second copy
+ * of it (SIG-771).
+ *
+ * @param resized - As `arrange()` takes it.
+ * @param shifted - As `arrange()` takes it.
+ * @param found - Collects every element that carries `onLayout` or `onResize`, which is what
+ *   an incremental layout remembers in place of finding them again.
+ * @returns The walk: an element, what the layout made of it, and the clip it is under; it answers
+ *   the element's extent.
+ */
+function walker(
+  resized: Set<Element> | undefined,
+  shifted: Map<Element, Placed> | undefined,
+  found?: Set<Element>,
+  skip?: Reuse
+): (element: Element, node: LayoutResult, clip: Box | undefined) => Box {
   const walk = (element: Element, node: LayoutResult, clip: Box | undefined): Box => {
+    // a subtree the layout handed back as it was, under the same clip, was written onto these
+    // elements by the walk that last passed it: what is in it is what it was. The hooks in it are
+    // the registry's to answer for, since the walk is what found them
+    if (
+      skip &&
+      skip.reused.has(node) &&
+      !skip.moved.has(node) &&
+      element.box === node.box &&
+      element.content === node.content &&
+      element.extent !== undefined &&
+      element.children.length === node.children.length &&
+      (element.clip === clip || (element.clip && clip && sameBox(element.clip, clip)))
+    ) {
+      return element.extent;
+    }
+    if (found && (element.onLayout || element.onResize)) {
+      found.add(element);
+    }
     // an `onLayout` is asked after every layout, so it is collected whatever moved:
     // what it depends on is another element's box, which this walk cannot compare
     if (resized && element.onLayout) {
@@ -312,8 +356,192 @@ export function arrange(
     return extent;
   };
 
-  walk(root, result, undefined);
-  return result;
+  return walk;
+}
+
+/**
+ * What an arrange keeps between frames so that the next one can be a part of the tree (SIG-771).
+ *
+ * The layout engine's own state, and the elements carrying a layout hook that the last walk found,
+ * because a walk of part of the tree finds only the hooks in that part.
+ */
+export class Arrangement {
+  /** The elements with an `onLayout` or an `onResize`, as of the last walk of the part they are in. */
+  handlers: Set<Element> = new Set<Element>();
+  /** `handlerEpoch()` when `handlers` was last made whole: a hook assigned since is not in it. */
+  seen = -1;
+  readonly state: LayoutState = new LayoutState();
+}
+
+/**
+ * The most changed elements an incremental layout is attempted for.
+ *
+ * Each costs a walk up the ancestors and a measure at every one of them it climbs, so many of
+ * them together cost more than the whole layout they were meant to avoid, and a screen that
+ * changed that much is not one a part of can serve.
+ */
+const MOST_CHANGES = 64;
+
+/**
+ * Lays a tree out, and lays out again only the part of it that a change reached (SIG-771).
+ *
+ * `arrange()` for a caller that keeps an `Arrangement` between frames. Given what changed since
+ * the last call, it lays out the nodes that change can have reached and writes those back, which
+ * is nearly always far less than the tree -- and what it answers is the layout of the whole tree
+ * all the same, the one a layout from nothing would have made. Given nothing, or anything it
+ * cannot answer for, it **is** `arrange()`: whole, and from nothing, so that what it is not sure
+ * of costs time and never a wrong box.
+ *
+ * @param arrangement - What the last call kept.
+ * @param root - The root element.
+ * @param opts - The space available.
+ * @param resized - As `arrange()` takes it.
+ * @param shifted - As `arrange()` takes it.
+ * @param changes - Each element whose layout changed since the last call, and whether it was its
+ *   own style, as opposed to what is inside it. `undefined` says nothing is known.
+ * @returns The laid-out tree, and whether only a part of it was laid out.
+ */
+export function arrangeChanged(
+  arrangement: Arrangement,
+  root: Element,
+  opts: LayoutOptions,
+  resized: Set<Element> | undefined,
+  shifted: Map<Element, Placed> | undefined,
+  changes: ReadonlyMap<Element, boolean> | undefined
+): { partial: boolean; result: LayoutResult } {
+  const { handlers, state } = arrangement;
+  state.reuse = undefined;
+  const relaid =
+    changes &&
+    changes.size <= MOST_CHANGES &&
+    arrangement.seen === handlerEpoch() &&
+    relayoutTree(state, root, opts, changes, (node) => (node as Element).parent);
+
+  if (!relaid || (relaid.starts.length === 1 && relaid.starts[0] === relaid.result)) {
+    // the whole tree: from nothing where nothing is known, or from the root where that is what
+    // the change reached -- the walk is the same either way, and so is what it finds
+    const result = relaid ? relaid.result : layoutTreeInto(root, opts, state);
+    // a walk that skips what was reused finds only the hooks in what it walked, so the registry
+    // that was is kept and added to; a walk of all of it finds them all again
+    const skip = relaid ? relaid.reuse : undefined;
+    const found = skip ? handlers : new Set<Element>();
+    walker(resized, shifted, found, skip)(root, result, undefined);
+    arrangement.handlers = found;
+    arrangement.seen = handlerEpoch();
+    if (skip) {
+      callHooks(root, found, resized);
+    }
+    return { partial: false, result };
+  }
+
+  const walk = walker(resized, shifted, handlers, relaid.reuse);
+  for (const start of relaid.starts) {
+    const element = start.node as Element;
+    const was = element.extent;
+    walk(element, start, element.clip);
+    if (!sameBox(was, element.extent)) {
+      reachUp(state, element);
+    }
+  }
+
+  // what a part of the tree cannot be asked about is asked here: a hook was found by the walk
+  // that last passed it, and an `onLayout` is owed a call by **every** layout, so each one
+  // that is still there is collected whether or not this one reached it
+  callHooks(root, handlers, resized);
+  return { partial: true, result: relaid.result };
+}
+
+/**
+ * Collects what the elements in the registry are owed a call for, and forgets the ones that no
+ * longer have a hook or are no longer in the tree.
+ *
+ * @param root - The root element.
+ * @param handlers - The registry.
+ * @param resized - As `arrange()` takes it.
+ */
+function callHooks(root: Element, handlers: Set<Element>, resized: Set<Element> | undefined): void {
+  for (const element of handlers) {
+    if (!(element.onLayout || element.onResize) || !within(root, element)) {
+      handlers.delete(element);
+    } else if (hidden(element)) {
+      // a whole layout does not go beneath a `display: none` box, so it calls nothing there and
+      // its box is the one from before it was hidden. Kept, because showing it is a style change
+      // and walks it
+      continue;
+    } else if (resized && element.box) {
+      if (element.onLayout) {
+        resized.add(element);
+      } else if (untold(element, element.content ?? element.box)) {
+        resized.add(element);
+      }
+    }
+  }
+}
+
+/**
+ * Whether a `display: none` element is above this one, which is where a layout does not go.
+ *
+ * Above it and not at it: a whole layout gives a hidden box a zero box and walks it, so its own
+ * `onLayout` is called every layout, and only what is beneath it is skipped. Starting at the
+ * element would make an incremental frame call less than a whole one does.
+ */
+function hidden(element: Element): boolean {
+  for (let at = element.parent; at; at = at.parent) {
+    if (at.style.display === 'none') {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Whether an element is in the tree under `root`. */
+function within(root: Element, element: Element): boolean {
+  for (let at: Element | undefined = element; at; at = at.parent) {
+    if (at === root) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Takes the extent and the scrollable region of every ancestor of an element up to date, for as
+ * far as the change in its extent goes.
+ *
+ * A walk of part of the tree writes the part, and what a box above it reaches is a union over its
+ * children's, which only that box can say. Stops at the first ancestor whose extent came out as
+ * it was: one that clips reports its own box whatever is inside, so a scroll box ends the climb,
+ * after it has taken its scrollable region from what changed.
+ *
+ * @param state - The layout state, for the result each ancestor was placed as.
+ * @param from - The element whose extent changed.
+ */
+function reachUp(state: LayoutState, from: Element): void {
+  for (let element = from.parent; element; element = element.parent) {
+    const node = state.resultOf(element);
+    if (!node) {
+      return;
+    }
+    const clipping = clipsContent(element.style);
+    let extent = node.box;
+    let reach: Box | undefined;
+    for (const child of element.children) {
+      const reached = child.extent ?? child.box;
+      if (!reached) {
+        continue;
+      }
+      reach = reach ? union(reach, reached) : reached;
+      if (!clipping) {
+        extent = union(extent, reached);
+      }
+    }
+    const was = element.extent;
+    element.extent = extent;
+    element.scrollable = clipping ? scrollableRegion(node, element.scroll, reach) : undefined;
+    if (sameBox(was, extent)) {
+      return;
+    }
+  }
 }
 
 /**

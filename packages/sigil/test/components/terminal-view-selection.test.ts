@@ -3,7 +3,7 @@ import { TerminalView, type TerminalViewProps } from '../../src/components/termi
 import { arrange, box, type Element, paint, resolveStyles } from '../../src/element/index.js';
 import type { MouseEvent } from '../../src/input/index.js';
 import { createRoot } from '../../src/renderer/index.js';
-import { flush } from '../../src/signals/index.js';
+import { flush, State } from '../../src/signals/index.js';
 import { Restyler } from '../../src/style/index.js';
 import { themedCascade } from '../../src/theme/index.js';
 import { createEmulator, type Emulator } from '../../src/vt/emulator.js';
@@ -37,6 +37,7 @@ interface Mods {
 function mount(
   opts: {
     cols?: number;
+    copyMode?: boolean | State<boolean>;
     onInput?: boolean;
     onSelect?: boolean;
     rows?: number;
@@ -55,6 +56,7 @@ function mount(
   let root!: Element;
   const props: TerminalViewProps = {
     emulator: vt,
+    ...(opts.copyMode === undefined ? {} : { copyMode: opts.copyMode }),
     ...(opts.onSelect === false ? {} : { onSelect: (text: string) => selected.push(text) }),
     props: {
       height: rows,
@@ -79,10 +81,12 @@ function mount(
     x: number,
     y: number,
     button: MouseEvent['button'],
-    mods: Mods = {}
+    mods: Mods = {},
+    clicks?: number
   ): MouseEvent =>
     ({
       button,
+      clicks,
       ctrl: mods.ctrl ?? false,
       current: view,
       kind,
@@ -145,8 +149,41 @@ function mount(
       } as never);
       flush();
     },
-    press(x: number, y: number, mods: Mods = {}): void {
-      view.onMouse?.(event('mousedown', x, y, 'left', mods));
+    press(x: number, y: number, mods: Mods = {}, clicks?: number): void {
+      view.onMouse?.(event('mousedown', x, y, 'left', mods, clicks));
+      flush();
+    },
+    /** A press with another button, and its release. */
+    other(button: 'middle' | 'right', x: number, y: number, kind: 'mousedown' | 'mouseup'): void {
+      view.onMouse?.(event(kind, x, y, button));
+      flush();
+    },
+    /** A key as the router would hand it to the focused view, and whether the view stopped it. */
+    key(name: string, mods: Mods = {}): boolean {
+      let stoppedIt = false;
+      view.onKey?.({
+        current: view,
+        key: {
+          ctrl: mods.ctrl ?? false,
+          meta: mods.meta ?? false,
+          name,
+          sequence: '',
+          shift: mods.shift ?? false,
+        },
+        paste: false,
+        stop() {
+          stoppedIt = true;
+        },
+        stopped: false,
+        target: view,
+      } as never);
+      flush();
+      return stoppedIt;
+    },
+    /** A click of a given count: the press, then the release over the same cell. */
+    click(x: number, y: number, clicks: number, mods: Mods = {}): void {
+      view.onMouse?.(event('mousedown', x, y, 'left', mods, clicks));
+      view.onMouse?.(event('mouseup', x, y, 'left', mods, clicks));
       flush();
     },
     move(x: number, y: number, button: MouseEvent['button'] = 'left', mods: Mods = {}): void {
@@ -605,5 +642,437 @@ describe('a selection that the view can no longer read', () => {
     m.drag([0, 0], [[2, 1]]);
 
     expect(m.selected).toEqual(['one\ntwo']);
+  });
+});
+
+describe('selecting by word and by line', () => {
+  it('should select the word under a double-click', () => {
+    const m = mount({ cols: 20 });
+    m.vt.write('one two-three four');
+    m.click(5, 0, 1);
+    m.click(5, 0, 2);
+
+    expect(m.selected).toEqual(['two-three']);
+    expect(m.drawn().lines[0]).toBe('....#########.......');
+  });
+
+  it('should select the line under a triple-click, as one line where it wrapped', () => {
+    const m = mount({ cols: 10 });
+    m.vt.write('abcdefghijklmno\r\nnext');
+    m.click(2, 1, 3);
+
+    expect(m.selected).toEqual(['abcdefghijklmno']);
+    expect(m.drawn().lines).toEqual(['##########', '##########', '..........']);
+  });
+
+  it('should select a run of blanks, and a run of punctuation, as the word under the click', () => {
+    const m = mount({ cols: 20 });
+    m.vt.write('a   ((b))');
+    m.press(2, 0, {}, 2);
+    // the spaces are the selection, though a row's trailing blanks are not copied
+    expect(m.drawn().lines[0]).toBe('.###................');
+    m.release(2, 0);
+    m.click(5, 0, 1);
+    m.click(5, 0, 2);
+
+    expect(m.selected).toEqual(['((']);
+  });
+
+  it('should not break a word at the edge of a row it wrapped across', () => {
+    const m = mount({ cols: 10 });
+    m.vt.write('xx abcdefghijklmn yy');
+    // the word begins on the first row and ends on the second
+    m.click(8, 0, 2);
+
+    expect(m.selected).toEqual(['abcdefghijklmn']);
+  });
+
+  it('should find the start of a word on the row above when the click is on the row it wrapped onto', () => {
+    const m = mount({ cols: 10 });
+    m.vt.write('xx abcdefghijklmn yy');
+    m.click(2, 1, 2);
+
+    expect(m.selected).toEqual(['abcdefghijklmn']);
+  });
+
+  it('should not reach into the main screen from the alternate one, for a word or a line', () => {
+    const m = mount({ cols: 5 });
+    // the newest row of history wrapped into what was the screen's first row, then a full-screen
+    // program began: its first row is not a continuation of that
+    m.vt.write('x\r\ny\r\nSECRETtail\r\nlast\r\n');
+    m.vt.write('\u001b[?1049h\u001b[H\u001b[2Jvim');
+    m.click(1, 0, 2);
+    m.click(1, 0, 3);
+
+    expect(m.selected).toEqual(['vim', 'vim']);
+  });
+
+  it('should still select words and lines of history a view shows when a program takes the alternate screen', () => {
+    const m = mount({ cols: 10 });
+    m.vt.write('h1 aa\r\nh2 bb\r\nh3 cc\r\nh4 dd\r\nh5 ee\r\n');
+    m.wheel('up');
+    m.vt.write('\u001b[?1049h\u001b[H\u001b[2Jvim file');
+    m.click(4, 0, 2);
+    m.click(4, 0, 3);
+
+    expect(m.selected).toEqual(['aa', 'h1 aa']);
+  });
+
+  it('should not join the newest history row to the alternate screen from the history side either', () => {
+    const m = mount({ cols: 5 });
+    m.vt.write('x\r\ny\r\nSECRETtail\r\nlast\r\n');
+    // the view is reading the history when the program takes the alternate screen, and the last
+    // row it shows is the newest of the history: SECRE, which wrapped
+    m.wheel('up');
+    m.vt.write('\u001b[?1049h\u001b[H\u001b[2Jvim');
+    m.click(1, 2, 2);
+    m.click(1, 2, 3);
+
+    expect(m.selected).toEqual(['SECRE', 'SECRE']);
+  });
+
+  it('should join a word across the padding a wide character left at the end of a wrapped row', () => {
+    const m = mount({ cols: 5 });
+    m.vt.write('ab\u4e2d\u6587\u5b57x');
+    m.click(0, 0, 2);
+
+    expect(m.selected).toEqual(['ab\u4e2d\u6587\u5b57x']);
+  });
+
+  it('should select a wide character whole', () => {
+    const m = mount({ cols: 10 });
+    m.vt.write('ab \u4e2d\u6587 cd');
+    m.click(3, 0, 2);
+
+    expect(m.selected).toEqual(['\u4e2d\u6587']);
+    expect(m.drawn().lines[0]).toBe('...####...');
+  });
+
+  it('should cycle back to a plain press on the fourth click', () => {
+    const m = mount({ cols: 20 });
+    m.vt.write('one two');
+    m.click(5, 0, 4);
+
+    expect(m.selected).toEqual([]);
+  });
+
+  it('should grow by whole words as a drag goes on from a double-click', () => {
+    const m = mount({ cols: 30 });
+    m.vt.write('alpha beta gamma delta');
+    m.press(7, 0, {}, 2);
+    m.move(14, 0);
+    m.release(14, 0);
+    m.press(7, 0, {}, 2);
+    m.move(1, 0);
+    m.release(1, 0);
+
+    // forward to the end of the word under the pointer, and back to the start of it
+    expect(m.selected).toEqual(['beta gamma', 'alpha beta']);
+  });
+
+  it('should grow by whole lines as a drag goes on from a triple-click', () => {
+    const m = mount();
+    m.vt.write('one\r\ntwo\r\nthree');
+    m.press(1, 0, {}, 3);
+    m.move(1, 1);
+    m.release(1, 1);
+
+    expect(m.selected).toEqual(['one\ntwo']);
+  });
+
+  it('should select a word from the history', () => {
+    const m = filled();
+    m.pageUp();
+    m.click(2, 0, 2);
+
+    expect(m.selected).toEqual(['line4']);
+  });
+
+  it('should take a double-click over a child that tracks the mouse only with Shift, and send the child the rest', () => {
+    const m = mount({ cols: 20 });
+    m.vt.write('\u001b[?1000h\u001b[?1006hone two');
+    m.click(5, 0, 2);
+    expect(m.selected).toEqual([]);
+    expect(m.sent.length).toBe(2);
+
+    m.sent.length = 0;
+    m.click(5, 0, 2, { shift: true });
+    expect(m.selected).toEqual(['two']);
+    expect(m.sent).toEqual([]);
+  });
+});
+
+describe('extending a selection', () => {
+  it('should extend the end of the selection a Shift click is past', () => {
+    const m = mount({ cols: 20 });
+    m.vt.write('abcdefghijklmnop');
+    m.drag([2, 0], [[4, 0]]);
+    m.click(9, 0, 1, { shift: true });
+
+    expect(m.selected).toEqual(['cde', 'cdefghij']);
+    expect(m.drawn().lines[0]).toBe('..########..........');
+  });
+
+  it('should extend the start of the selection a Shift click is before', () => {
+    const m = mount({ cols: 20 });
+    m.vt.write('abcdefghijklmnop');
+    m.drag([5, 0], [[7, 0]]);
+    m.click(1, 0, 1, { shift: true });
+
+    expect(m.selected.at(-1)).toBe('bcdefgh');
+  });
+
+  it('should move whichever end a Shift click inside the selection is nearer', () => {
+    const m = mount({ cols: 20 });
+    m.vt.write('abcdefghijklmnop');
+    m.drag([2, 0], [[11, 0]]);
+    m.click(4, 0, 1, { shift: true });
+    m.click(10, 0, 1, { shift: true });
+
+    // the first moved the start in to e, the second the end back to k
+    expect(m.selected.slice(1)).toEqual(['efghijkl', 'efghijk']);
+  });
+
+  it('should begin another selection, and not extend, when the Shift press is dragged', () => {
+    const m = mount({ cols: 20 });
+    m.vt.write('abcdefghijklmnop');
+    m.drag([2, 0], [[4, 0]]);
+    m.drag([8, 0], [[10, 0]], { shift: true });
+
+    expect(m.selected).toEqual(['cde', 'ijk']);
+  });
+
+  it('should treat a move report from the cell the Shift press was on as still a click', () => {
+    const m = mount({ cols: 20 });
+    m.vt.write('abcdefghijklmnop');
+    m.drag([2, 0], [[4, 0]]);
+    m.press(9, 0, { shift: true });
+    m.move(9, 0);
+    m.release(9, 0);
+
+    expect(m.selected).toEqual(['cde', 'cdefghij']);
+  });
+
+  it('should leave the selection standing while a Shift press has not yet moved', () => {
+    const m = mount({ cols: 20 });
+    m.vt.write('abcdefghijklmnop');
+    m.drag([2, 0], [[4, 0]]);
+    m.press(9, 0, { shift: true });
+
+    expect(m.drawn().lines[0]).toBe('..###...............');
+  });
+
+  it('should start a selection with a Shift click where none stands, which selects nothing', () => {
+    const m = mount({ cols: 20 });
+    m.vt.write('abcdefghijklmnop');
+    m.click(9, 0, 1, { shift: true });
+
+    expect(m.selected).toEqual([]);
+  });
+
+  it('should extend with a right click where the view has the mouse', () => {
+    const m = mount({ cols: 20 });
+    m.vt.write('abcdefghijklmnop');
+    m.drag([2, 0], [[4, 0]]);
+    m.other('right', 9, 0, 'mousedown');
+    m.other('right', 9, 0, 'mouseup');
+
+    expect(m.selected).toEqual(['cde', 'cdefghij']);
+    expect(m.sent).toEqual([]);
+  });
+
+  it('should send a right click to a child that has the mouse, and not extend', () => {
+    const m = mount({ cols: 20 });
+    m.vt.write('\u001b[?1000h\u001b[?1006habcdefghijklmnop');
+    m.other('right', 9, 0, 'mousedown');
+
+    expect(m.selected).toEqual([]);
+    expect(m.sent.length).toBe(1);
+  });
+});
+
+describe('copy mode', () => {
+  const track = '\u001b[?1000h\u001b[?1006h';
+
+  it('should select with a plain drag over a child that has the mouse, and send the child nothing', () => {
+    const mode = new State(true);
+    const m = mount({ cols: 20, copyMode: mode });
+    m.vt.write(`${track}hello world`);
+    m.drag([0, 0], [[4, 0]]);
+
+    expect(m.selected).toEqual(['hello']);
+    expect(m.sent).toEqual([]);
+  });
+
+  it('should leave the mouse to the child while it is off, which is the default', () => {
+    const mode = new State(false);
+    const m = mount({ cols: 20, copyMode: mode });
+    m.vt.write(`${track}hello world`);
+    m.drag([0, 0], [[4, 0]]);
+
+    expect(m.selected).toEqual([]);
+    expect(m.sent.length).toBeGreaterThan(0);
+  });
+
+  it('should follow the State both ways', () => {
+    const mode = new State(false);
+    const m = mount({ cols: 20, copyMode: mode });
+    m.vt.write(`${track}hello world`);
+    mode.set(true);
+    m.drag([0, 0], [[4, 0]]);
+    mode.set(false);
+    m.sent.length = 0;
+    m.drag([0, 0], [[4, 0]]);
+
+    expect(m.selected).toEqual(['hello']);
+    expect(m.sent.length).toBeGreaterThan(0);
+  });
+
+  it('should select a word with a double-click over a child that has the mouse', () => {
+    const m = mount({ cols: 20, copyMode: true });
+    m.vt.write(`${track}hello world`);
+    m.click(7, 0, 2);
+
+    expect(m.selected).toEqual(['world']);
+    expect(m.sent).toEqual([]);
+  });
+
+  it('should read the history with the wheel', () => {
+    const m = filled({ copyMode: true });
+    m.vt.write(track);
+    m.wheel('up');
+
+    expect(m.drawn().text.map((l) => l.trimEnd())).toEqual(['line2', 'line3', 'line4']);
+    expect(m.sent).toEqual([]);
+  });
+
+  it('should select from the history of a child that has the mouse', () => {
+    const m = filled({ copyMode: true });
+    m.vt.write(track);
+    m.wheel('up');
+    m.drag([0, 0], [[4, 1]]);
+
+    expect(m.selected).toEqual(['line2\nline3']);
+  });
+
+  it('should keep every key from the child, and say it took them', () => {
+    const m = mount({ copyMode: true });
+
+    expect(m.key('a')).toBe(true);
+    expect(m.key('enter')).toBe(true);
+    expect(m.sent).toEqual([]);
+  });
+
+  it('should keep a paste from the child', () => {
+    const m = mount({ copyMode: true });
+    let stoppedIt = false;
+    m.view.onPaste?.({
+      current: m.view,
+      stop() {
+        stoppedIt = true;
+      },
+      stopped: false,
+      target: m.view,
+      text: 'pasted',
+    } as never);
+
+    expect(stoppedIt).toBe(true);
+    expect(m.sent).toEqual([]);
+  });
+
+  it('should move through the history with the keys', () => {
+    const m = filled({ copyMode: true });
+    const lines = () => m.drawn().text.map((l) => l.trimEnd());
+
+    m.key('k');
+    expect(lines()).toEqual(['line4', 'line5', 'line6']);
+    m.key('up');
+    expect(lines()).toEqual(['line3', 'line4', 'line5']);
+    m.key('j');
+    expect(lines()).toEqual(['line4', 'line5', 'line6']);
+    m.key('g');
+    expect(lines()).toEqual(['line0', 'line1', 'line2']);
+    m.key('pagedown');
+    expect(lines()).toEqual(['line1', 'line2', 'line3']);
+    m.key('pageup');
+    expect(lines()).toEqual(['line0', 'line1', 'line2']);
+    m.key('G');
+    expect(lines()).toEqual(['line5', 'line6', 'line7']);
+    m.key('home');
+    m.key('end');
+    expect(lines()).toEqual(['line5', 'line6', 'line7']);
+  });
+
+  it('should leave with Escape, taking the selection and the scroll with it', () => {
+    const mode = new State(true);
+    const m = filled({ copyMode: mode });
+    m.key('up');
+    m.drag([0, 0], [[3, 1]]);
+    expect(m.drawn().lines.join('')).toContain('#');
+
+    expect(m.key('escape')).toBe(true);
+
+    expect(mode.get()).toBe(false);
+    expect(m.drawn().lines).toEqual(['..........', '..........', '..........']);
+    expect(m.drawn().text.map((l) => l.trimEnd())).toEqual(['line5', 'line6', 'line7']);
+  });
+
+  it('should keep a held drag from the child when Escape leaves copy mode in the middle of it', () => {
+    const mode = new State(true);
+    const m = mount({ cols: 20, copyMode: mode });
+    m.vt.write(`${track}hello world`);
+    m.press(0, 0);
+    m.move(3, 0);
+    m.key('escape');
+    m.move(4, 0);
+    m.release(4, 0);
+
+    expect(mode.get()).toBe(false);
+    expect(m.sent).toEqual([]);
+  });
+
+  it('should not let another button end a held drag, or send it to the child', () => {
+    const m = mount({ cols: 20, copyMode: true });
+    m.vt.write(`${track}hello world`);
+    m.press(0, 0);
+    m.move(3, 0);
+    m.other('right', 8, 0, 'mousedown');
+    m.other('right', 8, 0, 'mouseup');
+    m.move(4, 0);
+    m.release(4, 0);
+
+    expect(m.selected).toEqual(['hello']);
+    expect(m.sent).toEqual([]);
+  });
+
+  it('should leave with q, and send the next key to the child', () => {
+    const mode = new State(true);
+    const m = mount({ copyMode: mode });
+    m.key('q');
+    m.key('a');
+
+    expect(mode.get()).toBe(false);
+    expect(m.sent).toEqual(['a']);
+  });
+
+  it('should leave the wheel on the alternate screen to nobody, rather than send the child arrows', () => {
+    const m = mount({ copyMode: true });
+    m.vt.write('\u001b[?1049h');
+    m.wheel('up');
+
+    expect(m.sent).toEqual([]);
+  });
+
+  it('should carry the class an app styles it by while it is on', () => {
+    const mode = new State(false);
+    const m = mount({ copyMode: mode });
+    expect(m.view.classes).not.toContain('is-copying');
+    mode.set(true);
+    flush();
+    expect(m.view.classes).toContain('is-copying');
+  });
+
+  it('should refuse a copyMode that is not a boolean or a State', () => {
+    expect(() => mount({ copyMode: 'yes' as never })).toThrow(TypeError);
   });
 });

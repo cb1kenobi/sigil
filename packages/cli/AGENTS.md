@@ -7072,6 +7072,50 @@ export became API by default and was found at the release that had to keep it.
   same spelling -- while `import type * as ns` is a namespace of types and settles
   nothing. And `default` is never a type. `PENDING_TYPES` is grouped by what one
   follow-up would take on rather than by owner.
+- **The root entry's 58 undecided types were settled by how an app meets each one
+  (SIG-1237).** Fifty-six are documented and two are no longer exported.
+  A type an app writes is shown beside what takes it, in the section about that
+  declaration: `AppOptions` under `main()`, the error handler's three and
+  `CLIErrorOptions` with the handler and the error, the hook types and
+  `subcommandLoaded` under Hooks, `HelpRenderer`, `HelpRenderContext` and `HelpRequest`
+  under Help, `Split`, `Word`, `WordAt`, `WordQuote` and `Unfinished` under the typed line,
+  the `Parsed*` entries of `state.$` in `docs/parser.md` under "Parse state", and the three
+  `Internal*Base` types where the README reads a command's registry. The rest are a
+  table, "The declaration types, from `@ttylabs/sigil`", whose heading is what makes the
+  section about the root. `CommandDeclaration` is the parameter of `command()` and was exported "because a declaration
+  file names it", which a probe did not bear out: the declarations emitted for a `command()`
+  call, plain, empty and `command<any, any>()`, name `Command` and never it, and a type error on
+  the call does not either. It moved to `src/command-declaration.ts`, which `index.ts` does not
+  re-export, so `Command` extends it from outside. `ParseOptions` is the argument of `parse()`, which the
+  root does not export, so nothing outside could use it and it moved from `types.ts`, which
+  `index.ts` re-exports whole, to `parser/parse.ts`; neither is on `ALLOWED_TYPES`, which is empty again. Two mechanics of "documented" cost an
+  attempt each and are worth knowing. A `type` import does not make a section about its
+  subpath, so a section that needs the root has to import a value from it, as the Hooks and Help
+  examples now do (`import { main } from '@ttylabs/sigil'`, and `command` for Output formats), or name it in a
+  span of the same block or of a heading. And the reverse: a section that imports **two**
+  subpaths documents every span in it for both, so the first draft of the extension types,
+  written under the mounting section beside `import { installedExtensions } from
+  '@ttylabs/sigil/extensions'`, documented `ExtensionDeclaration`, `ExtensionKind` and
+  `SkippedExtension` for `./extensions` as well and made three of SIG-1240's pending entries
+  stale. They are in the table instead, which imports nothing.
+- **A component's types are documented in the section about the component, and the
+  few that are only a function's return or argument type are allowed (SIG-1238).** The
+  components half of `PENDING_TYPES` held the same names on the barrel and on each
+  subpath. For the components from `markdown` to `typewriter`, 154 of the 162 distinct names
+  are written as code in the README section of their component -- one paragraph at the end
+  of each, naming the leaf subpath exactly, which settles the leaf and the barrel together,
+  since a section under `sigil/components` documents for `./components` as well. The other
+  eight are on `ALLOWED_TYPES`, which SIG-1237 had left empty, each with a reason: `EntryCache` and `ProgressTracker`, the return
+  types of `entryCache()` and `trackProgress()`, and the six types of the line-prompt engine
+  (`PromptAnswerSlot`, `PromptHandlers`, `PromptLineChoice`, `PromptLineKeyAt`,
+  `PromptLineKeyDone`, `PromptLineRead`). The functions are public because copied
+  components call them, so the types that name what they take and return are public with
+  them, and a paragraph describing an engine's internals would document nothing an app can
+  use. `PromptBuiltRows` is the one such type that is described, in the bullet about
+  `promptBuiltRows()`, because the README already says what that function gives back.
+  The components from `autocomplete` to `log-stream` were the other half, and their entry
+  is in `packages/sigil/src/components/AGENTS.md`. With both merged the components group is
+  gone from `PENDING_TYPES`.
 - **"Documented" is an identifier in a code span or a code block of the section
   about that subpath (SIG-1230).** `codeIdentifiers()` still reads a fenced block
   whole and a backtick span anywhere else, and **never prose**, one block at a time
@@ -7183,7 +7227,7 @@ SIG-1225, 5 for SIG-1226 and 139 for no ticket. Once SIG-1221, SIG-1223 and SIG-
 merged it was 234: 1 for SIG-1222, 89 for SIG-1224 (`diffCells`, SIG-1225's rename of the
 canvas `diff`, joined it, since the old name passed only because the components' `diff()`
 is documented), 5 for SIG-1226 and 139 for no ticket. With SIG-1222 and SIG-1226 merged
-too it was 228: 89 for SIG-1224 and 139 for no ticket. With SIG-1224 merged it was the 139 with no ticket, and every ticketed group is gone. SIG-1230 documented `decrypt()` and took that name off `./components` and `./components/decrypt`, leaving 137. A second pass put `jsx` on that list beside `Fragment`, `jsxDEV` and `jsxs`, the one export whose only evidence was the spelling of `./jsx-runtime`, and took `createDecrypt` off `./components` and `./components/decrypt` because the README now has a `createDecrypt(options)` entry of its own under `sigil/components`, beside `decrypt(text)`. Being named as the caller in the `decryptReveal()` sentence would not have been enough. That left 136. Sabotaged each way: an export appended to
+too it was 228: 89 for SIG-1224 and 139 for no ticket. With SIG-1224 merged it was the 139 with no ticket, and every ticketed group is gone. SIG-1230 documented `decrypt()` and took that name off `./components` and `./components/decrypt`, leaving 137. A second pass put `jsx` on that list beside `Fragment`, `jsxDEV` and `jsxs`, the one export whose only evidence was the spelling of `./jsx-runtime`, and took `createDecrypt` off `./components` and `./components/decrypt` because the README now has a `createDecrypt(options)` entry of its own under `sigil/components`, beside `decrypt(text)`. Being named as the caller in the `decryptReveal()` sentence would not have been enough. That left 136, and SIG-1229 settled them in two PRs, one for the components and one for the other subpaths, so the group is empty. Sabotaged each way: an export appended to
 `dist/ansi.mjs` fails the decided check and the declarations check; a name taken out of
 `dist/ansi.d.mts`'s export list fails the declarations check; an `internal/routes` import added to
 a registry file fails the copied-component check; a name taken off `PENDING` fails the decided
@@ -7192,6 +7236,62 @@ documented under another fails `should not count a name documented under one sub
 documented under another`, and a name put on `DROPPED_BY_EMITTER` fails the
 emitter-drop check unless it is on `PENDING` and the declarations check while it is still
 declared (`./which` `candidates`, which is both).
+
+**The non-component half of the no-ticket group is settled, and the three answers are
+not interchangeable (SIG-1229).** Forty names across fifteen subpaths, and `./components`
+and its per-component subpaths were the other builder's. Each went the way the evidence
+said and not the way that was least work:
+
+- **Documented, 22 entries, where something outside the package already calls the name or
+  it is the only way to do a thing the README already describes.** `ansiMatcher()` and
+  `isSgr()` are `sigil build`'s and the website's (the toolchain finds sequences with the
+  first and asks the second which of them to keep), `createSgrState()` is the website's, and
+  `tokenize()` and `ASCII_ELLIPSIS` come with `truncate()` and `wrap()`, which they are made
+  of. `Emulator` is `@ttylabs/pty`'s parameter type, `FRAMEWORK_CSS` and `frameworkSheet()` are
+  what two demos build a cascade from, and `candidates()` is the order both `which` walks try,
+  which four toolchain tests assert on. `Fragment`, `jsx`, `jsxs` and `jsxDEV` cannot be
+  unexported at all: `jsxImportSource` is a module name and TypeScript imports exactly those,
+  so they got the one section the subpath never had, and `Fragment` is described as what it
+  is, a function that throws. `sinkCount()` and `unowned()` are the leak test's and the keyed
+  list's, `introspectSinks` was in the table as half of a slash, `MAX_PIXELS` is the default
+  the README already quoted, `JSON_SCHEMA_DIALECT` is the `$schema` of every document
+  `inputSchemas()` writes, `INTEGRITY_ALGORITHMS` is the default of `parseIntegrity()`'s
+  second argument, and `charWidth()` is what a terminal emulator asks for each character.
+- **Unexported, 13, where nothing outside `src/` and its own tests imports the name.**
+  `codes` (the styler's table: the styler is the API), `createSections()`, `definitions()`,
+  `hanging()`, `labelLines()` and `section()` (help's layout, which `renderHelp()` and
+  `helpView()` already are the public face of), `isNewer()` and `versionFrom()` (the update
+  check's internals, which `check()` is the face of), `createParser()` and `MAX_OSC` (the
+  emulator's input parser, which `write()` is the face of), `wideRanges` (the generated table
+  `charWidth()` searches), the emulator's `Line` class as a value (its type stays, since `vt.line()`
+  returns one), whose mutators are the emulator's, and `isHost()`, which was exported from `./template` and
+  called by nothing at all since the commit that added it, so it is deleted. A test that
+  reached one through the barrel imports the module that defines it now. Their **types**
+  are left where they were -- `Definition`, `ListOptions`, `Parser`, `CsiSequence` and the
+  rest -- because this test asks about values and a type check is its own follow-up (SIG-1231).
+  SIG-1239 settled them: `Parser`, `ParserHandler`, `CsiSequence` and `Param` went with `createParser()`.
+- **Moved to `@ttylabs/sigil/internal/toolchain`, 5, where the toolchain is the only caller.**
+  `Expr`, `emit()`, `templateDiagnostic()`, `templateError()` and `textValue()`: the ticket
+  named them, and `packages/cli/src/template/` and `build/compile-templates.ts` plus two test
+  files are all that import them. **This is not free, and it overturns a figure SIG-1222
+  recorded:** they live in `template/ir.ts`, which is built on the renderer, so the entry's
+  graph went from 7,242 B over eight files to 215,348 B over forty-three. SIG-1222 refused to
+  re-export `usageTakesOptions()` for the same reason, 201,390 B against 7,242. It is accepted
+  here because the cost is paid by nobody it was protecting: `@ttylabs/cli` loads
+  `@ttylabs/sigil/template` in the same process and gets that graph anyway, and no app or
+  copied component imports this entry. The alternative, an `internal/template` entry of its
+  own, was not taken for five names in one subsystem for the reason SIG-1222 gives against
+  one entry per subsystem; if a name that really is light joins the toolchain entry later,
+  that is the moment to split it. The ceiling in `dist.test.ts` is `[420, 215_348]` and says
+  why, and `TOOLCHAIN` there lists the five so that `the toolchain's names` asks that they
+  are on this entry and on no other.
+
+The no-ticket group in `PENDING` is empty now: the components half merged before this one did.
+Sabotaged both ways. The documentation: a rename of the `charWidth()` paragraph's span fails
+`should document, allowlist, or list as pending ...` naming `./width exports charWidth`. The
+unexporting: `codes` put back on `./ansi` fails the decided check, and `emit` put back on
+`./template` fails it and `the toolchain's names` in `dist.test.ts`, which is the guard that a
+moved name does not come back through a barrel.
 
 ### `sigil package`: a binary, and which runtime is inside it
 

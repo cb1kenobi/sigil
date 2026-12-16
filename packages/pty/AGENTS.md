@@ -72,9 +72,9 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   there -- and every chunk restarts that second, so a caller that keeps resizing, which
   makes ConPTY redraw, puts the exit off for as long as it keeps doing it. Bun
   leaves the terminal open after the child exits, so it is closed then, which is
-  also what hangs up anything the child left running on it. That was measured on
-  macOS and with Node 24 and 26; **Node 22 on Linux lost the end of the output**
-  (SIG-1203), which is the next entry.
+  also what hangs up anything the child left running on it. That was measured on macOS
+  and with Node 24 and 26, for a host that was reading; **Node 22 on Linux lost the end of the output** (SIG-1203), and **macOS lost all of a small
+  output to a host that was not reading** (SIG-1243). Those are the next two entries.
 - **Under Node 22 on Linux the terminal is held open until the output has been read, and
   the exit is reported 200 ms after the child's (SIG-1203).** `flood.mjs` failed on CI,
   node 22 on `ubuntu-latest`, with 298,981 of 300,003 bytes delivered when `exited`
@@ -124,9 +124,10 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   (`xxxxxxxxxxENDzz\r\nzz\r\n...`, on Node 22 on `ubuntu-latest`, found by review and
   confirmed on CI by `should not give back as output what is written to a child that has
   just ended`). `write()` therefore asks `kill(pid, 0)` first and drops the write for a
-  child that has gone, only where the terminal is held; a write in the moment between the
-  child's end and that question is still echoed, as it would be to a terminal whose child
-  is alive. The question is `processIsGone()` from `@ttylabs/sigil/which`, the one definition the
+  child that has gone -- only where the terminal is held at first, and on every Node since
+  SIG-1245 (the entry that begins "A write to a child that has ended"); a write in the
+  moment between the child's end and that question is still echoed, as it would be to a terminal whose child is alive. The
+  question is `processIsGone()` from `@ttylabs/sigil/which`, the one definition the
   extension installer's lock also asks. It began in that lock and was copied here as
   `gone()` at first, because it was exported from no published entry; it moved to
   `./which`, an existing subpath that is already about programs, rather than being
@@ -142,6 +143,63 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   what the hold costs is the 200 ms, which is node-pty's `DESTROY_SOCKET_TIMEOUT_MS`
   and was seen on CI as `spawn.test.ts` taking 5,965 ms on Node 22 against 1,079 and
   1,066 ms on Node 24 and 26, over the same twenty-odd exits.
+
+- **On macOS the terminal is held open too, because the kernel throws away what nobody has read
+  (SIG-1243).** A child that writes 1 KB or less and exits while the host's event loop is
+  blocked for about a second delivered **none** of it to `onData`, and `exited` resolved:
+  `n=10 block=1000ms bytes=0 of 13`, found by the review of SIG-1203. Measured on macOS with
+  node-pty directly, on Node 22.23.5 (libuv 1.51.0), 24.18.0 and 26.14.0 (libuv 1.52.1), which
+  gave the same answer on every row: a block of 0, 300 and 600 ms delivered everything and one
+  of 700 ms or more delivered nothing, at 10, 500 and 1,000 bytes; 1,100 bytes and up were all
+  delivered at 1,500 ms. It is **not libuv's**, which is what SIG-1203 was and the reason this
+  is a different entry: with the host blocked and then reading the master with `fs.readSync()`,
+  before the event loop or libuv had been asked for anything, the answer was end of file with
+  nothing read. The loss is in the kernel. It happens about **650 ms after the
+  child calls `exit`** and not after the host started waiting: a child that wrote `hello` and stayed alive for 1,000
+  ms was read whole by a host blocked until 1,600 ms and read as empty by one blocked until
+  1,650 ms, and a child that exited at once was read whole at 600 ms and empty at 650. Until
+  then the master answers `EAGAIN` after the bytes, so the terminal is still open, and after
+  it, end of file; what the child wrote went with it. Why 1,100 bytes survives is the
+  terminal's size and not a second rule: a macOS pty holds about 1 KB, so a child that wrote
+  more is still blocked in its `write()` when the host looks, and the child ends only once the
+  host has been reading. That is also why SIG-1203's busy-host test, whose child writes 6,000
+  bytes, could not see this on macOS.
+
+  What stops it is the hold SIG-1203 took for Linux: `holdSlave()` opens the slave in this
+  process right after the spawn, so the terminal's last slave never closes while the host is
+  waiting, and the kernel has nothing to discard. With it, the same probe read all 13 bytes
+  at a block of 0, 1,000, 2,000 and 5,000 ms, and read directly, 5 of 5 after 1,500 ms
+  where without it there were none. `discardsUnreadOutput()` is the gate, and it is the
+  platform alone: unlike `endsReadAtHangup()` there is no version of anything to ask, since
+  nothing here is a library's. What differs from Linux is that the exit is not
+  late: `exited` was reported at 29 ms with and without the hold, where Linux waits out
+  node-pty's 200 ms.
+
+  What the hold does cost is a longer window for an echo, found by review. A child whose
+  output is unread is not gone: it sits in the kernel's exit path (`ps` shows `E`, "trying to
+  exit") for as long as the hold is taken, and is reaped once the host reads, which is why
+  `exited` is prompt. `kill(pid, 0)` succeeds in that state, so `write()`'s
+  `processIsGone()` guard does not drop a write to it, and its line discipline is still
+  there: after a host blocked for one to three seconds, `write('zz\r')` came back through
+  `onData` as `xxxxxxxxxxENDzz\r\n`, as though the child had written it. A host that was
+  reading echoed nothing in 30 runs of the Linux echo test's loop (write only once `kill(pid,
+  0)` fails), with or without the hold. Without the hold the window was the same 650 ms and
+  then the output was lost altogether, so the hold turns a short window into one as long as
+  the block, in exchange for the output. It is recorded and not closed: `kill()` cannot tell
+  "exiting" from "running", and a key typed while the host was blocked for seconds is not
+  the case a terminal program meets. A child that is `bash` (3.2) or `sh -c 'printf ...; exit'`
+  did not lose its output without the hold in the probe, while `node`, `perl`, `cat`, `echo`
+  and `dash -c` did, so a probe with a shell proves nothing about the loss.
+
+  What is not promised: a hold that could not be taken (a `ptsName` that is not a string,
+  or a device that will not open) leaves the loss as it was, which is the same
+  best-effort as on Linux. `should hand over a small output the host was too busy to read for a
+  second (SIG-1243)` is the test: the child writes 500 bytes and the host waits 1.5 s
+  synchronously before it reads. With the hold taken out, it delivered **0 of 503 bytes** on
+  Node 22.23.5, 24.18.0 and 26.14.0 on macOS; with it, all of them. It runs on every platform
+  but Windows, where it is a 1.5 s wait that nothing was at risk from; `discardsUnreadOutput()`
+  has its own table. Windows and Bun were not measured here: Bun does not go through
+  `holdSlave()`, and its own behavior on macOS under a blocked host was not asked about.
 
 - **A command that cannot start is refused before anything starts.** node-pty
   reports a command that is not there as an exit of `1` with nothing written, and
@@ -221,6 +279,52 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   above 65,535 is 65,535, which is what the kernel's `winsize` holds: node-pty wrapped
   70,000 columns round to 4,464 and Bun ignored the size whole. On Windows it is 32,767,
   because ConPTY's `COORD` is signed.
+- **A write to a child that has ended is dropped on every Node on Linux, because the
+  terminal outlives the child until the host has read the hangup (SIG-1245).** The test
+  `should not give back as output what is written to a child that has just ended`
+  failed three times on 2026-12-16, on Node 24 and `ubuntu-latest`, with
+  `xxxxxxxxxxENDzz\r\n` for `xxxxxxxxxxEND`. SIG-1203's guard in `write()` was written
+  for the held terminal and gated on it (`release !== undefined`), which on Linux is
+  Node 22 alone, so Node 24 and 26 there had none -- and they needed it as much. What
+  was measured is that the slave side keeps its line discipline for as long as the
+  **master** is open, not only until the child's last descriptor to it closes, and the
+  host closes the master only when it has read the hangup, which is a turn of the event
+  loop after node-pty has reaped the child on its thread and `kill(pid, 0)` has begun to
+  say `ESRCH`. A child that left the terminal cooked still has echo in that window, and
+  what is written to the master comes back out of it as output. Measured on
+  `ubuntu-latest` with node-pty directly: with the loop blocked from the reap until after
+  a write, **98 to 100 of 100** writes were echoed, at 0 to 10 ms after the pid went and
+  74 at 50 ms; with one loop turn between the reap and the write, **0 to 2 of 100**,
+  idle -- and 9 to 31 of 100 at either under eight busy loops, which is the window being
+  wide enough to hit when the host is slow. A user typing as a program ends is the
+  ordinary way into it: their key was given back to them as the program's last words.
+
+  The package was the gap and the assertion was right, so the guard is not gated any
+  more: `write()` asks `processIsGone()` first on every platform but Windows, where
+  there is no line discipline to echo and node-pty's own failure is already dropped. It
+  is what the test's own check had always been, so a write the test makes when its
+  `alive()` says no is now one `write()` has already refused. What is still echoed is
+  the write that lands between the child's end and the question, as before -- on macOS
+  for as long as the host did not read (SIG-1243) -- and the child's zombie, which
+  `kill(pid, 0)` still answers for and a `/proc` read would not, is not asked about:
+  that is the microseconds between the kernel closing the child's descriptors and
+  `waitpid` returning in node-pty's thread, nothing a typing user reaches, and a second
+  mechanism per write for it was refused.
+
+  What pins it is `should drop a write to a child that has ended before this process was
+  told, on every Node`, which holds the window open instead of waiting to fall into it:
+  the loop is blocked synchronously until `kill(pid, 0)` fails, the write is made, and
+  the loop stays blocked for 100 ms more so that node-pty's thread-pool write has landed
+  before the hangup is read. On a runner too busy to run the write in that time it
+  passes having asked nothing, which is the one way it can be quiet and wrong. Without
+  the fix it failed **30 of 30** on Node 24.22.3 and on 26.13.1 and passed on 22.23.5,
+  where the held terminal had the guard already; with it, **30 of 30** passed on each of
+  22, 24 and 26. The race the polling test has always run was measured on a probe
+  workflow (removed before review) at 600 runs, with eight busy loops and eight vitest
+  processes at a time: without the fix **1 in 200** on 26, and **2 in 600** on 24 and
+  **4 in 600** on 26 with the load raised; with it, **0 in 600** on each of 22, 24 and
+  26, and 0 in 1,200 more on 24 and 26 before the test was changed.
+
 - **A write as the child exits can print `Unhandled pty write error` under Node, and
   that is node-pty's.** Its writer is `fs.write()` on the terminal's descriptor, and an
   error other than `EAGAIN` is `console.error()`ed from inside it, where nothing outside
