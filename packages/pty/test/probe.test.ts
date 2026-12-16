@@ -2,24 +2,19 @@
 import { fixture } from './helpers.js';
 import { spawn as ptySpawn } from '@lydell/node-pty';
 import { spawn as nodeSpawn } from 'node:child_process';
-import { createRequire } from 'node:module';
 import { it } from 'vitest';
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+const N = Number(process.env.PROBE_N ?? 150);
 
-interface Result {
-  bytes: number;
-  atExit: number;
-  destroyedBy: string;
-  destroyAt: number;
-  errCode: string;
-  exitAt: number;
-  closeAt: number;
-  dataAfterDestroy: number;
-  loopStall: number;
+interface Sock {
+  destroyed: boolean;
+  readableLength: number;
+  readableFlowing: boolean | null;
+  readable: boolean;
 }
 
-async function once(): Promise<Result> {
+async function raw(): Promise<string | undefined> {
   const child = ptySpawn(process.execPath, [fixture('flood.mjs'), '300000'], {
     cols: 80,
     rows: 24,
@@ -29,121 +24,85 @@ async function once(): Promise<Result> {
   } as never) as never as {
     onData(l: (d: Uint8Array) => void): void;
     onExit(l: () => void): void;
-    _socket: {
-      destroy: (...a: unknown[]) => unknown;
-      on(e: string, l: (...a: unknown[]) => void): void;
-      destroyed: boolean;
-    };
+    _socket: Sock;
+    _boundClose: boolean;
+    _emittedClose: boolean;
   };
   const t0 = performance.now();
-  const r: Result = {
-    bytes: 0,
-    atExit: -1,
-    destroyedBy: 'none',
-    destroyAt: -1,
-    errCode: '',
-    exitAt: -1,
-    closeAt: -1,
-    dataAfterDestroy: 0,
-    loopStall: 0,
-  };
-  const socket = child._socket;
-  const destroy = socket.destroy.bind(socket);
-  socket.destroy = (...a: unknown[]) => {
-    if (r.destroyAt < 0) {
-      r.destroyAt = performance.now() - t0;
-      r.destroyedBy = (new Error().stack ?? '')
-        .split('\n')
-        .slice(2, 4)
-        .join('|')
-        .replace(/\s+/g, ' ');
-    }
-    return destroy(...a);
-  };
-  socket.on('error', (e) => {
-    r.errCode = String((e as { code?: string }).code);
-  });
-  socket.on('close', () => {
-    r.closeAt = performance.now() - t0;
-  });
-  let last = performance.now();
-  const stall = setInterval(() => {
-    const now = performance.now();
-    r.loopStall = Math.max(r.loopStall, now - last - 5);
-    last = now;
-  }, 5);
+  let bytes = 0;
+  let atExit = -1;
+  let late = 0;
+  let lastData = 0;
+  let exitAt = -1;
+  let sock = '';
   child.onData((d) => {
-    r.bytes += d.length;
-    if (r.destroyAt >= 0) {
-      r.dataAfterDestroy += d.length;
+    bytes += d.length;
+    lastData = performance.now() - t0;
+    if (atExit >= 0) {
+      late += d.length;
     }
   });
   await new Promise<void>((resolve) => {
     child.onExit(() => {
-      r.atExit = r.bytes;
-      r.exitAt = performance.now() - t0;
+      atExit = bytes;
+      exitAt = performance.now() - t0;
+      const s = child._socket;
+      sock = `destroyed=${s.destroyed} len=${s.readableLength} flowing=${s.readableFlowing} readable=${s.readable} bound=${child._boundClose} emitted=${child._emittedClose}`;
       resolve();
     });
   });
   await sleep(300);
-  clearInterval(stall);
-  return r;
+  if (atExit !== 300003) {
+    return JSON.stringify({ atExit, final: bytes, late, exitAt, lastData, sock });
+  }
+  return undefined;
 }
 
-async function loop(label: string, n: number): Promise<void> {
+async function viaSpawn(): Promise<string | undefined> {
+  const { spawn } = await import('../src/index.js');
+  const pty = spawn(process.execPath, [fixture('flood.mjs'), '300000']);
+  let bytes = 0;
+  let atExit = -1;
+  pty.onData((d) => (bytes += d.length));
+  await pty.exited.then(() => {
+    atExit = bytes;
+  });
+  await sleep(300);
+  return atExit === 300003 ? undefined : JSON.stringify({ atExit, final: bytes });
+}
+
+async function loop(label: string, f: () => Promise<string | undefined>): Promise<void> {
   const lines: string[] = [];
-  let lost = 0;
-  for (let i = 0; i < n; i++) {
-    const r = await once();
-    if (r.atExit !== 300003 || r.bytes !== 300003) {
-      lost++;
-      lines.push(JSON.stringify(r));
+  for (let i = 0; i < N; i++) {
+    const r = await f();
+    if (r !== undefined) {
+      lines.push(r);
     }
   }
-  console.log(`PROBE ${label}: ${lost}/${n} lost`, process.platform, process.version);
-  for (const l of lines.slice(0, 8)) {
+  console.log(`PROBE ${label}: ${lines.length}/${N} lost`, process.platform, process.version);
+  for (const l of lines.slice(0, 10)) {
     console.log('PROBE   ', l);
   }
 }
 
-it('probe: idle', async () => {
-  await loop('idle', 60);
-}, 120_000);
-
-it('probe: loaded', async () => {
-  const burners = Array.from({ length: 6 }, () =>
-    nodeSpawn(process.execPath, ['-e', 'for(;;){}'], { stdio: 'ignore' })
-  );
-  try {
-    await loop('loaded', 60);
-  } finally {
-    for (const b of burners) {
-      b.kill('SIGKILL');
-    }
-  }
-}, 240_000);
-
-it('probe: through spawn()', async () => {
-  const { spawn } = await import('../src/index.js');
-  let lost = 0;
-  const burners = Array.from({ length: 6 }, () =>
-    nodeSpawn(process.execPath, ['-e', 'for(;;){}'], { stdio: 'ignore' })
-  );
-  try {
-    for (let i = 0; i < 60; i++) {
-      const pty = spawn(process.execPath, [fixture('flood.mjs'), '300000']);
-      let bytes = 0;
-      pty.onData((d) => (bytes += d.length));
-      await pty.exited;
-      if (bytes !== 300003) {
-        lost++;
+for (const [label, f] of [
+  ['raw', raw],
+  ['spawn', viaSpawn],
+] as const) {
+  for (const loaded of [false, true]) {
+    it(`probe: ${label} ${loaded ? 'loaded' : 'idle'}`, async () => {
+      const burners = loaded
+        ? Array.from({ length: 6 }, () =>
+            nodeSpawn(process.execPath, ['-e', 'for(;;){}'], { stdio: 'ignore' })
+          )
+        : [];
+      try {
+        await loop(`${label} ${loaded ? 'loaded' : 'idle'}`, f);
+      } finally {
+        for (const b of burners) {
+          b.kill('SIGKILL');
+        }
       }
-    }
-  } finally {
-    for (const b of burners) {
-      b.kill('SIGKILL');
-    }
+    }, 300_000);
   }
-  console.log(`PROBE spawn(): ${lost}/60 lost`);
-}, 240_000);
-void createRequire;
+}
