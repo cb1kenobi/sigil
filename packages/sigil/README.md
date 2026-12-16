@@ -4375,6 +4375,19 @@ build.then(() => controller.abort());
 await select({ message: 'Target', choices, signal: controller.signal });
 ```
 
+`TextOptions`, `ConfirmOptions`, `SelectOptions<T>`, `MultiselectOptions<T>` and
+`MultilineOptions`, from `@ttylabs/sigil/components/prompt`, are what `text()`, `confirm()`,
+`select()`, `multiselect()` and `multiline()` take, for an app that builds an options object
+apart from the call. For `askRemotely()` the asker is a `RemoteAsker`: it is handed a
+`RemoteQuestion` -- `{ kind, message, choices?, default?, min?, max? }`, each choice as
+`{ label, value }` -- and answers with a `RemoteAnswer`, `{ answered: false }` for a person who
+declined or `{ answered: true, value }`, or with `undefined` for a question it cannot ask.
+
+`PaletteOptions` and `PaletteResult`, from `@ttylabs/sigil/components/palette`, are
+`commandPalette()`'s: the options are the catalog's -- `namespaces` and `env` -- with `message`, `rows` and
+`prompt`, which asks for the values the chosen command needs, and the result is `{ entry, argv,
+values }`, the command, the argv a person would have typed and what each of its slots was answered with.
+
 #### Accessible mode: prompts as plain lines
 
 A prompt that redraws a region is unusable with a screen reader, which reads what
@@ -4691,6 +4704,12 @@ choice's `value`, or its label when it has none, and the log keeps its `short` i
 it has one. It rejects with `PromptError` where there is no terminal, like the
 others.
 
+`KeyChoice`, `KeyChoiceEntry` and `SelectKeyOptions<T>`, from
+`@ttylabs/sigil/components/select-key`, are what `selectKey()` takes: a choice is a `select()`
+choice without `description` and `selected`, with a `key` of one character, and an entry is a
+`KeyChoice`, a separator or a string. `numbered` gives each choice with no `key` its place in the
+list as one, and `expand` shows `(y/n/a/d/h)` until `h` or `?` opens the list.
+
 #### A multiline answer
 
 ```js
@@ -4773,6 +4792,9 @@ Where two spans overlap the later wins.
 | `charLimit`   | The most characters the answer may hold, counted as clusters                  |
 | `highlight`   | `(value, lang) => [{ start, end, token }]`, called whenever the value changes |
 | `lang`        | The value's language, handed to `highlight`                                   |
+
+`SubmitKey`, from `@ttylabs/sigil/components/prompt`, is `submit`: `{ name, ctrl?, meta? }`, the
+key's name as `decodeKeys()` gives it and the modifiers held with it.
 
 #### An answer written in the editor
 
@@ -4882,6 +4904,9 @@ the choices on offer, `min` and `max`). A `password()` is never asked remotely. 
 is how [`@ttylabs/mcp`](https://github.com/cb1kenobi/sigil/tree/main/packages/mcp) turns a prompt into an MCP elicitation.
 
 `askRemotely` and `password` both come from `@ttylabs/sigil/components/prompt`.
+
+`NumberOptions`, from `@ttylabs/sigil/components/number`, is what `number()` takes: `min`, `max`,
+`step`, `float`, `default`, `initial`, `value`, `placeholder` and `validate`.
 
 #### Prompts as one flow
 
@@ -5223,6 +5248,18 @@ a stdin that is not a terminal, and no history is kept. This is the one place it
 from the prompts, which refuse a stdin that is not a terminal: a prompt would read the
 pipe as its answers, and a REPL over a pipe is the point.
 
+From `@ttylabs/sigil/components/repl`, `ReplOptions` is what `repl()` takes: the props of `Repl()`
+-- `ReplProps` -- without the ones the runner owns, and `onSubmit`, `stdin`, `signal`, `historyFile`
+and `historySize` on top. `onSubmit(line, context)` is handed a `ReplContext`: `exit()` ends the REPL
+once the line returns and `signal` is aborted when the REPL is given up. `onExit` is told why it
+ended, a `ReplExit`: `'eof'` for Ctrl-D on an empty line and `'interrupt'` for a second Ctrl-C. `footer` returns
+a `ReplFooter`, which is a string, an element or `undefined` for no line. `createRepl(props)` returns a
+`ReplController`: `element`, `line`, `history`, `settle()`, and `takeTypeAhead()` with
+`typeAhead(items)`, which carry what was typed after a line ended over to the next line's prompt.
+From `@ttylabs/sigil/components/repl-history`, `HistoryOptions` -- `file`, `max` and an `onError` told
+what a read or a write of the file threw -- is what `createHistory()` takes, and
+`ReplHistoryFileOptions` -- `file` and `env` -- is the second argument of `replHistoryFile()`.
+
 #### A REPL over the app's own commands
 
 ```js
@@ -5507,6 +5544,10 @@ slots, and `+1 555` in `+1 ###` is not taken to start with a `1`. `applyMask(tem
 text, slots?)` is that rule on its own, returning `{ complete, dropped, raw, value }`
 for a value that did not come from a prompt.
 
+`MaskedTextOptions`, from `@ttylabs/sigil/components/masked-text`, is what `maskedText()` takes, and is
+the table above. A `MaskSlot` is a `RegExp` or `{ match, transform? }`, and `applyMask()` returns an
+`Applied`: `{ complete, dropped, raw, value }`.
+
 #### A path
 
 ```js
@@ -5548,6 +5589,8 @@ Each directory is read once per prompt and cached, and a directory that cannot b
 read -- missing, not a directory, no permission -- simply has no candidates.
 
 This is the field. The picker that browses the tree is the next section.
+
+`PathOptions`, from `@ttylabs/sigil/components/path`, is what `path()` takes, and is the table above.
 
 #### A file picker
 
@@ -5634,6 +5677,9 @@ The rows are numbered, and a list longer than the screen is windowed to follow
 the highlight. It rejects with `PromptError` where there is no terminal, like the
 others.
 
+`SortOptions<T>`, from `@ttylabs/sigil/components/sort`, is what `sort()` takes: `choices`,
+`initial`, `loop`, `rows` and `value`.
+
 #### Toggle
 
 ```js
@@ -5671,6 +5717,9 @@ A name that is blank or holds a line break, two states with the same name and an
 is drawn. Where the question and both states do not fit on one line the states
 go on a line of their own under it. It rejects with `PromptError` where there is
 no terminal, like the others.
+
+`ToggleOptions`, from `@ttylabs/sigil/components/toggle`, is what `toggle()` takes: `active` and
+`inactive` name the two states, and `initial` or `value` is the one it opens in.
 
 #### Spinner
 
@@ -5722,6 +5771,9 @@ emoji is two columns on a terminal that knows it is one and one on a terminal th
 does not. More sets -- dots variants, a star, a triangle, sand, a toggle -- are
 data in the registry rather than code in the package, so they cost nothing until
 `sigil add spinner-frames` copies them in.
+
+`Spinner`, from `@ttylabs/sigil/components/spinner`, is what `createSpinner()` returns: `start()`,
+`stop()`, `succeed()`, `fail()`, `warn()`, `info()`, `write()`, `text` and `spinning`.
 
 #### Progress
 
@@ -5809,6 +5861,15 @@ react 50%
 typescript 50%
 react installed 100%
 ```
+
+`Progress` and `ProgressOptions`, from `@ttylabs/sigil/components/progress`, are what
+`createProgress()` returns and takes: `tick()`, `done()`, `stop()`, `write()`, `current`, `total` and
+`text`. `RateEstimator` is what `createRateEstimator(options)` returns -- `update(value)`, `rate()`,
+`eta(remaining)` and `reset()` -- and `RateEstimatorOptions` is its `window` and a `now` clock. From
+`@ttylabs/sigil/components/multi-progress`, `MultiProgress` and `MultiProgressOptions` are what
+`createMultiProgress()` returns and takes, and `add(options)` returns a `MultiProgressBar` -- the members of a
+`Progress` but `write()`, which is the group's, and with `finished` -- from `MultiProgressBarOptions`:
+`text`, `total` and `unit`.
 
 #### Stopwatch and timer
 
@@ -6113,6 +6174,15 @@ a child's `stdout` is one — joining a line that arrives split across chunks.
 Piped, there is no window to repaint, so the title is written once, each line as
 it arrives, and a settled line at the end. A quiet run writes nothing.
 
+From `@ttylabs/sigil/components/tasks`, `Task` is `{ title, task(context), enabled?, retry? }`, a
+`TaskRetry` is `{ tries, delay? }`, and `TaskListOptions` is `tasks()`'s `concurrency` and
+`failFast`, which `TasksOptions` adds to a spinner's options. `task()` is handed a `TaskContext`:
+`message()`, `log()`, `signal`, and `tasks()` for subtasks, which resolves with a `TaskOutcome[]` --
+each `{ title, outcome: 'skip' | 'success', reason? }`. What a task returns is a `TaskResultValue`:
+nothing, the text to settle on, a `Skip` from `skip()` or its subtasks' outcomes. `taskLog()` takes
+`TaskLogOptions` -- `title`, `limit` and `retain` -- and returns a `TaskLog`: `message()`, `stream()`,
+`success()`, `error()` and `settled`.
+
 #### Table
 
 ```js
@@ -6149,6 +6219,10 @@ its own styling -- a [badge](#badge) -- is a `TableCellView` instead, the
 `width`, the tree is aligned by `align`, and it is cut at `maxWidth`. A view is
 built at whatever colour level it was asked for, so pass the same `colorLevel`
 to it and to the table if you override either.
+
+`TableOptions`, from `@ttylabs/sigil/components/table`, is what `table()` takes: `columns`, `gap`,
+`indent`, `head`, and the styled options. A column's `align` is an `Align`, `'left'`, `'right'` or
+`'center'`.
 
 #### Select a row
 
@@ -6217,6 +6291,9 @@ sort on does not move the columns; widths are measured over every row, so they d
 not move as the window does either. It rejects with `PromptError` where there is
 no terminal and for an empty `rows`, like the others.
 
+`SelectRowOptions<R>`, from `@ttylabs/sigil/components/select-row`, is what `selectRow()` takes:
+`rows`, `columns`, `gap`, `head`, `height`, `initial`, `loop`, `short` and `value`.
+
 #### Note
 
 ```js
@@ -6270,6 +6347,10 @@ Like `table()` it returns a string and the caller does the writing, which also
 puts it on the result side of `--quiet`. `noteView()` is the element tree behind
 it, for an app that wants one inside its own tree. There is no live form: a note
 is static, so `console.log(note(...))` already is one.
+
+`NoteOptions`, from `@ttylabs/sigil/components/note`, is what `note()` and `noteView()` take:
+`title`, `titleAlign` -- a `NoteTitleAlign`, `'left'`, `'center'` or `'right'` -- `variant`, `border`,
+`indent` and `width`.
 
 #### Badge
 
@@ -6381,6 +6462,11 @@ Like `note()` it returns a string and the caller does the writing, which puts it
 on the result side of `--quiet`. `ruleView()` is the element tree behind it, for
 an app that wants one inside its own tree; its width is fixed when it is built,
 so a layout that resizes builds it again.
+
+From `@ttylabs/sigil/components/rule`, `RuleOptions` is what `rule()` takes: `width`, `label`, `align`
+-- a `RuleAlign`, `'left'`, `'center'` or `'right'` -- `line`, a `RuleLine` (`'single'`, `'double'`,
+`'bold'` or `'ascii'`), and `role`, a `RuleRole` (`'accent'`, `'error'`, `'info'`, `'muted'`,
+`'none'`, `'success'` or `'warn'`). `ruleView()` returns a `RuleView`: `{ element, width }`.
 
 #### Diff
 
@@ -6753,6 +6839,11 @@ without its formatting, except that a strikethrough keeps its tildes.
 `text()` from `@ttylabs/sigil/element` takes an `href` for the same OSC 8 link on
 anything else.
 
+`MarkdownOptions`, from `@ttylabs/sigil/components/markdown`, is the table above, and
+`markdownView()` returns a `MarkdownView`: `{ element, width }`, the tree and the width it was
+built for. `MarkdownFootnote`, from `@ttylabs/sigil/components/markdown-parse`, is one note of a
+`footnotes` block: its `label`, its `index` and its `children`.
+
 #### Markdown viewer
 
 ```js
@@ -6797,6 +6888,10 @@ and each piece `.sigil-markdown-unit`, which also carries `.sigil-markdown-list`
 item of one. `markdownView()` is unchanged and is
 still the whole document at once: it returns a tree for a width, which `markdown()`
 renders to a string, and a tree is not something a window can be cut from.
+
+`MarkdownViewerProps`, from `@ttylabs/sigil/components/markdown-viewer`, is what `MarkdownViewer()`
+takes: `source`, `scrollbar`, `props` and `tail`, and the options of `markdown()` but `stream` and
+`width`.
 
 #### Syntax highlighting
 
@@ -6998,6 +7093,13 @@ run writes nothing. That write is a document, so where the process's own output 
 took only part of it, `done()` throws `The output was cut off`, as `page()`'s
 promise rejects.
 
+From `@ttylabs/sigil/components/outline`, `OutlineOptions` is what `outline()` takes, and is the table
+above. `createOutline()` returns an `Outline`: `update(items)`, `done()` and `stop()`. An
+`enumerator` name is an `OutlineStyle` -- `'arabic'`, `'alpha'`, `'ALPHA'`, `'roman'`, `'ROMAN'`,
+`'bullet'`, `'dash'`, `'asterisk'` or `'none'` -- and a function is handed an `OutlineMarkerInfo`:
+`{ index, count, depth, item }`. `outlineMarkers()` takes `OutlineMarkerOptions`, which are the
+`enumerator` and `start` of `OutlineOptions` and `ascii`.
+
 #### Tree
 
 ```js
@@ -7077,6 +7179,12 @@ read the first time it opens. That root node is `directoryRoot()`, published so 
 `hidden` and `root`, decided by the same function, and answers with an absolute
 path. Enter opens a directory and answers a file; with `directory`, files are not
 listed and Enter answers the directory, the root included.
+
+From `@ttylabs/sigil/components/tree`, `TreeOptions` is what `tree()` takes, and is the first table above.
+`SelectTreeOptions<T>` is what `selectTree()` takes, and is the second, and `DirectoryTreeOptions` is what
+`directoryTree()` takes: `SelectTreeOptions<string>` with `root`, `directory`, `extensions`, `hidden` and
+`value` in place of `items`, `leaves`, `short`, `enumerator` and `start`. `DirectoryRootOptions` is those five on their own, `directoryRoot()`'s. A `TreeRoot` is
+one node, which is what `items` may be in place of a list.
 
 #### Charts
 
@@ -7452,6 +7560,10 @@ so neighbours meet with no gap and no overlap.
   `|` and `-`, meeting in `+`, the outline is `+`, `-` and `|`, and a name cut
   short ends in `...`. Your names are drawn as you give them.
 
+`TreemapProps<T, K>`, from `@ttylabs/sigil/components/treemap`, is what `Treemap()` takes, and is the
+list above. `TreemapDescriber` is what `describeTreemap()` asks of its first argument: anything with a
+`describe(keys, options)`, which an input router is.
+
 #### A terminal view
 
 Another program's screen, drawn in a box: a task runner that shows each job as it
@@ -7551,6 +7663,10 @@ const view = TerminalView({
   input.bind('ctrl+]', () => copyMode.set(true));
   ```
 
+`TerminalViewProps`, from `@ttylabs/sigil/components/terminal-view`, is what `TerminalView()` takes:
+`emulator`, `copyMode`, `onInput`, `onResize`, `onSelect` and `props`. `onResize` is handed a `TerminalSize`,
+`{ cols, rows }`, to tell the child.
+
 #### A paginator
 
 ```js
@@ -7604,6 +7720,12 @@ the static one behind the string. The current dot is `.sigil-accent` and the res
 `.sigil-muted`, with `.sigil-paginator`, `-active`, `-inactive` and `-numeric` as
 the theme hooks. Nothing is bound to a key: a paginator is state, and which keys
 turn the page is the app's.
+
+From `@ttylabs/sigil/components/paginator`, `PaginatorOptions` is `createPaginator()`'s `page`,
+`perPage` and `total`, and `PaginatorState` is `pager.state`: those three as `State<number>`.
+`PageIndicatorOptions` is what `pageIndicator()` takes -- `style`, `maxDots`, `format`, `active`,
+`inactive` and `ascii` -- and its `style` is a `PageIndicatorStyle`: `'dots'`, `'numeric'` or
+`'both'`.
 
 #### A collapsible
 
@@ -7723,6 +7845,13 @@ inverse by the framework sheet. `.sigil-tabs` (the host), `-row`, `-labels`,
 `is-active`) are the theme hooks, and `props` goes on the host.
 `describeTabs(input, ...tabs)` describes Left, Right, Home and End scoped to the
 row and returns a function that takes them off again.
+
+From `@ttylabs/sigil/components/tabs`, `TabsProps` is what `Tabs()` takes: `tabs`, `active`, `ascii`
+and `props`. A `Tab` is `{ label, children? }`, and `tabs` and `label` may each be read live, a
+`TabsLive<T>`: anything with a `get()`, or a function. `TabRowProps` is what `tabRowView()` takes, the
+row on its own, whose `labels` are `TabLabels`, a list of strings or one read live.
+`TabsDescriber` is what `describeTabs()` asks of its first argument: anything with a
+`describe(keys, options)`, which an input router is.
 
 #### A list view
 
@@ -7970,6 +8099,12 @@ update and takes the node. A tree keeps its rows by value, as it always has, so 
 branch moves no row, and siblings a reading re-sorts keep theirs and are asked; the list
 moves them, which restyles the window, so a re-sort is not made cheaper.
 
+From `@ttylabs/sigil/components/tree-list-view`, `TreeListViewProps<T>` is what `TreeListView()`
+takes. `items` is a `TreeListItems<T>`, which is `selectTree()`'s: a list of nodes, or one root.
+`row(node, info)` is handed a `TreeRowInfo`: `{ depth, branch, expanded, status, text }`, and a
+branch's `status` is a `TreeLoadStatus`: `'idle'`, `'loading'`, `'loaded'` or `'failed'`.
+`treeListControl(tree)` returns a `TreeListControl<T>`, the handle above.
+
 #### A data table
 
 ```js
@@ -8153,6 +8288,10 @@ the app's sheet or a theme: `.sigil-panel:focus-within { border-color: green }`.
 is lit whichever control inside it has the focus, and the framework sheet sets no
 colour for it.
 
+`PanelProps`, from `@ttylabs/sigil/components/panel`, is what `Panel()` takes: `title`,
+`titleAlign`, `annotation`, `footer`, `footerAnnotation`, `border`, `ascii`, `class`, `children` and `props`. A
+label is a `PanelLabel`: a string, or a function that returns one, read live.
+
 #### A pane
 
 ```js
@@ -8218,6 +8357,11 @@ input.bind('ctrl+r', () => resize(size.get() + 4)); // asks for 4 more cells
 `resize(n)` clamps like a drag and answers the cells it took; `size` and `collapsed`
 are the states, and `edge` is the element that holds the focus. `.sigil-pane`,
 `-body` and `-edge` are the theme hooks.
+
+`PaneProps`, from `@ttylabs/sigil/components/pane`, is what `Pane()` takes: `size`, `min`, `max`,
+`edge`, `collapsible`, `collapsed`, `ascii`, `class`, `children` and `props`. `edge` is a `PaneEdge`: `'start'` or
+`'end'`, the side of the pane the edge is on. `paneControl(pane)` returns a `PaneControl`:
+`size` and `collapsed` as states, `edge`, `resize(size)`, `collapse()`, `expand()` and `toggle()`.
 
 #### Building an app's chrome
 
@@ -8399,6 +8543,13 @@ which is what keeps Ctrl-C working; one made after it does not see them, and
 neither does a key sequence. A `mousedown` on the panel still bubbles, so that a
 button can take the focus.
 
+From `@ttylabs/sigil/components/modal`, `ModalOptions<T>` is what `openModal()` takes: `title`, `body`,
+`actions`, `input`, `initial`, `dismissible`, `closeOnClickOutside`, `width`, `ascii` and `props`. An
+action is a `ModalAction<T>`: `{ label, value?, onPress?, disabled?, default? }`, and `openModal()` returns
+a `ModalHandle<T>`: `result`, `close(value?)`, `dispose()`, `element` and `open`.
+`ConfirmModalOptions` is what `confirmModal()` takes: `title`, `message`, `yes`, `no`, `initial`, which is
+`'yes'` or `'no'`, and the options of a modal but `actions`, `body` and `initial`.
+
 #### A text field
 
 ```js
@@ -8467,6 +8618,9 @@ are the form's or the caller's, not the field's. `.sigil-text-field`, `-before`,
 background, and the caret of a focused field carries `.sigil-focus`, the role a
 control puts on the part that shows its focus -- `sigil/theme/presets` below says which
 controls do.
+
+`TextFieldProps`, from `@ttylabs/sigil/components/text-field`, is what `TextField()` takes: `value`,
+`width`, `placeholder`, `mask`, `disabled`, `onChange`, `onSubmit` and `props`.
 
 #### A text area
 
@@ -8567,6 +8721,11 @@ submit key: an app binds its own, and a binding runs ahead of the focused elemen
 carries `.sigil-focus`. There is no background: an area is a region, framed by
 whatever holds it, and `.sigil-text-area { background-color: gray }` gives it the
 text field's.
+
+`TextAreaProps`, from `@ttylabs/sigil/components/text-area`, is what `TextArea()` takes. `caret` is
+a `TextAreaCaret`, `{ line, col }` with `col` an offset in UTF-16 code units, or a `State` of one, and
+`TextAreaSelection` is `{ anchor, caret }`, two of them: the place the selection began and the end
+the caret is at.
 
 #### Form controls
 
@@ -8693,6 +8852,12 @@ describes -- `keys`, `description` and `priority` -- which `describeControls()` 
 and a `LiveFlag` is anything with a boolean `get()`: a `State`, a `Computed` or anything
 else that has one.
 
+`RadioSetProps<T>`, from `@ttylabs/sigil/components/radio-set`, is what `RadioSet()` takes:
+`options`, `value`, `direction`, `disabled`, `onChange` and `props`, and an option is a
+string or a `RadioOption<T>`: the `label`, `value`, `hint` and `disabled` of a `select()` choice.
+`SwitchProps`, from `@ttylabs/sigil/components/switch`, is what `Switch()` takes: `value`, `label`,
+`active`, `inactive`, `disabled`, `onChange` and `props`.
+
 #### A slider
 
 ```js
@@ -8748,6 +8913,11 @@ of the track `.sigil-muted`; `.sigil-slider`, `-track`, `-fill`, `-thumb`, `-res
 and `-value` are the theme hooks. `describeSlider(input, ...sliders)` describes the
 six keys scoped to each slider, for `keyHelp()`.
 
+`SliderProps`, from `@ttylabs/sigil/components/slider`, is what `Slider()` takes: `value`, `min`,
+`max`, `step`, `page`, `format`, `disabled`, `onChange`, `ascii`, `width` and `props`.
+`SliderDescriber` is what `describeSlider()` asks of its first argument: anything with a
+`describe(keys, options)`, which an input router is.
+
 #### A toast
 
 ```js
@@ -8797,6 +8967,13 @@ The toast is opaque without a colour, as the modal is, and it is drawn above a m
 and below the debug overlay. `.sigil-toast`, `-stack`, `-fill`, `-title`,
 `-message` and one class per variant (`.sigil-toast-success` and so on) are the
 theme hooks.
+
+From `@ttylabs/sigil/components/toast`, `ToastOptions` is what `showToast()` takes: `message`, `title`,
+`timeout`, `variant`, `width`, `position`, `max`, `onClose`, `quiet`, `terminal`, `ascii` and `props`, and `position` is a
+`ToastPosition`: `'top-left'`, `'top-right'`, `'bottom-left'` or `'bottom-right'`. `onClose` is told why,
+a `ToastCloseReason`: `'timeout'`, `'dismiss'`, `'overflow'` or `'quiet'`. `showToast()` returns a
+`ToastHandle`: `dismiss()`, `dispose()`, `element` and `open`, over a `ToastHost`, which is the
+renderer or any element that is the root of the screen.
 
 #### A tooltip
 
@@ -8862,6 +9039,9 @@ alone. A tooltip is chrome rather than content, so **`--quiet` hides it**;
 `handle.hide()` is Escape, and `handle.dispose()` takes it off -- which happens by
 itself, timer and all, when the component it was attached inside unmounts.
 `.sigil-tooltip`, `-fill` and `-text` are the theme hooks.
+
+`TooltipPlacement`, from `@ttylabs/sigil/components/tooltip`, is what `placeTooltip()` answers:
+`{ side, x, y }`, the side of the anchor the bubble went on and its top left cell.
 
 #### Menus: a dropdown select, a context menu and a menubar
 
@@ -9032,6 +9212,18 @@ background meant to fill the menu goes there as well as on the box.
 `DropdownProps<T>` is what `Dropdown` takes: `options`, `value`, `onChange`,
 `placeholder`, `width`, `disabled`, `menuClass`, `ascii`, `input` and `props`.
 
+From `@ttylabs/sigil/components/menu`, `MenuOptions<T>` is what `openMenu()` takes: `at`, `items`,
+`input`, `side`, `minWidth`, `initial`, `menuClass`, `ascii` and `onSelect`. `at` is a `MenuAnchor`, an
+element or a cell `{ x, y }`, and `check` and `radio` take a `MenuMark`: a boolean, anything with a
+`get()`, or a function. `openMenu()` returns a `MenuHandle<T>`: `result`, `close()`, `dispose()`,
+`element` and `open`, over a `MenuHost`, which is what `openModal()` takes too.
+`ContextMenuOptions<T>` is `attachContextMenu()`'s, and `attachContextMenu()` returns a
+`ContextMenuHandle<T>`: `dispose()`, and the `menu` that is open, if one is. `MenuSessionOptions<T>` is
+what `openMenuSession()` takes: `host`, `input`, `onClose`, `bar`, `menuClass` and `ascii`. From
+`@ttylabs/sigil/components/menubar`, `MenubarProps<T>` is what `Menubar()` takes, `menus` are
+`MenubarMenu<T>` -- `{ label, items, initial?, disabled? }` -- and `menubarControl()` returns a
+`MenubarControl`: `open(index?)`, `close()`, `dispose()` and `openIndex`.
+
 #### A key-help footer
 
 ```js
@@ -9192,6 +9384,14 @@ If a handler you passed in `props` throws, `page()` gives the screen back and
 rejects with what it threw. A value that is not an `Error` is wrapped in one,
 with the value as its `cause`.
 
+`PagerOptions`, from `@ttylabs/sigil/components/pager`, is what `createPager()` takes, and
+`PageOptions` is `page()`'s: the same without `content` and `onQuit`, with `stdin`, `terminal`,
+`mouse` and `frameMs`. `createPager()` returns a `Pager`: `search()`, `next()`, `previous()`,
+`filter()`, `append()`, `accept()`, `describe()`, `element`, and what it found -- `query`,
+`matchCount`, `current`. `search` is a `PagerSearchMode`, `'literal'` or `'regex'`; a match is a
+`PagerMatch`, `{ line, start, end }`; and `searchLines(lines, query, mode)` answers a `PagerSearchResult`:
+`matches`, whether the list was `truncated`, and the pattern's `error`. `pager.search()` answers the count.
+
 #### Building on a scroll box
 
 The pager is a component built on `ScrollBox`, and what it uses to hear one is
@@ -9267,6 +9467,11 @@ the imperative facade. Cutting a line to a width is
 `truncate()` in [`sigil/wrap`](#sigilwrap); padding one is a declared width and
 `text-align` on a `text` element.
 
+`ScrollBoxProps`, from `@ttylabs/sigil/components/scroll-box`, is what `ScrollBox()` takes: `axis`,
+`children` or `rows`, `onScroll` and `onResize`. `axis` is a `ScrollAxis`: `'vertical'`,
+`'horizontal'` or `'both'`. `rows` is a `ScrollRows` -- `{ count, height, row(index), key?, width? }` --
+and `rowWindow()` answers a `RowWindow`: `{ first, length }`, the rows to build.
+
 #### The pieces the built-ins share
 
 A component you eject with `sigil add` imports each sibling from that
@@ -9311,7 +9516,11 @@ there for a component you write yourself too:
   per-router list of
   overlays holding the keys, of which only the top one answers. The modal, the
   toast, the tooltip and the menus all use them, and an overlay of your own that
-  holds the input through `holdInput()` is one a modal stands aside for.
+  holds the input through `holdInput()` is one a modal stands aside for. `layer` is an
+  `InputLayer`, `{ element, trap }`, where `trap` says whether the focus lives inside it, which a
+  dialog's does and a menu's does not; `holdInput()` returns an `InputHold` -- `release()`,
+  `isTop()`, `nearestTrap()` and `describe(keys, help)` -- and `topLayer()` answers the
+  `InputLayer` on top.
 - `openMenuSession()`, `parseMnemonic()`, `labelParts()`, `checkMenuEntries()`,
   `menuClasses()`, `checkMenuInitial()` and `menuInitial()`, from
   `@ttylabs/sigil/components/menu`, are the session the menubar and the dropdown
@@ -9337,7 +9546,8 @@ there for a component you write yourself too:
   it; `draw(start, room, paint)` takes out the rows that left the window, builds
   the ones that entered it, and hands every row on screen to `paint(row, i)`, so
   a key costs the height of the screen rather than the length of the list.
-  `start` is what `listWindow()` answers. `select()`, `multiselect()` and
+  `start` is what `listWindow()` answers. `promptBuiltRows()` returns a `PromptBuiltRows`: `list`, the
+  box the rows are in, and `draw()`. `select()`, `multiselect()` and
   `groupMultiselect()` draw through it, and a theme's `:first-child` or `+` over
   their rows matches among the rows on screen.
 - `clampProgress(value, total)`, `progressTotal(total, fallback)`,
@@ -9403,12 +9613,31 @@ there for a component you write yourself too:
   timer, rescheduled per tick, and none once nothing is hidden. The timer is
   unref'd unless `hold` says otherwise.
 
+#### A typewriter
+
+The typewriter itself is described with the element form of a component, below; its types are these.
+
+`TypewriterOptions`, from `@ttylabs/sigil/components/typewriter`, is what `createTypewriter()` takes:
+`text`, `cursor`, `chunk` -- a `Chunker`, `(value) => readonly string[]`, which `byWord` and `byLine`
+are -- and `pace`, a `Pace`, `(chunk, index) => milliseconds`, or the flat `interval`. It returns a
+`Typewriter`: `start()`, `append()`, `skip()`, `done()`, `stop()`, `write()`, `text`, `revealed` and
+`revealing`. The three halves are `typewriterState()`, which makes a `TypewriterState` -- `text` and
+`revealed` as signals -- `typewriterView(state, options)`, whose options are a
+`TypewriterViewOptions`, the `cursor`, and `typewriterReveal(state, options)`, whose options are
+`TypewriterRevealOptions`: `chunk`, `pace`, `interval` and `animate`, a function that says whether the
+reveal is gradual. `revealSteps()` lays it out as `RevealStep`s, `{ chunk, end }`, with `end` how much
+of the text is shown once the chunk has been taken.
+
 #### Called on their own
 
 These five are called on their own, rather than being a helper another built-in imports:
 
-- `qrcode(value)`, from `@ttylabs/sigil/components/qrcode`, draws a QR code as
-  text: the tree is painted onto a grid of its own and read back as lines.
+- `qrcode(value, options)`, from `@ttylabs/sigil/components/qrcode`, draws a QR code as
+  text: the tree is painted onto a grid of its own and read back as lines. Its options
+  are `QrcodeOptions`, which is `QrViewOptions` -- `QrEncodeOptions`, the `ecc` (a `QrEcc`: `'L'`,
+  `'M'`, `'Q'` or `'H'`), `mask` and `version` of `encodeQr()`, and `QrLinesOptions`, the `form` (a
+  `QrForm`: `'compact'` or `'large'`), `quietZone` and `invert` of `qrLines()`. A `QrMode` is how a
+  payload was encoded: `'numeric'`, `'alphanumeric'` or `'byte'`.
 - `enableDebugOverlay(view, options)`, from `@ttylabs/sigil/components/debug-overlay`,
   mounts a debug pane over a running renderer, appended to the root and out of flow.
   `DebugOverlayOptions` is what it takes -- `visible`, `height`, `follow`, `stats`,
