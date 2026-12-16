@@ -7415,7 +7415,8 @@ const view = TerminalView({
   wheel does too. A child that has taken the mouse is sent the drag; **Shift** with
   the press selects instead, where the host terminal passes a shifted press on to
   the app (iTerm2 and Terminal.app do; xterm, kitty, WezTerm and Windows Terminal keep
-  Shift for their own selection, which is of the screen and has no history). A row the program wrapped is joined to the next with no break, so a long
+  Shift for their own selection, which is of the screen and has no history) -- and
+  **copy mode**, below, is the way in that works in every host. A row the program wrapped is joined to the next with no break, so a long
   command copies as one line. `onSelect(text)` is called when the button is let go,
   which is where the app copies it -- `copyToClipboard(app.terminal, text)`. There is
   no key for copying, because every key the focused view has is the child's; bind
@@ -7425,6 +7426,34 @@ const view = TerminalView({
   under it, as it did. A plain Alt or Ctrl drag over a view whose child has not taken the
   mouse is also left to `enableSelection()`, and `selectable: false` turns the view's
   own selection off.
+- **A double-click selects a word and a triple-click a line**, and dragging on from
+  either grows the selection by whole words or whole lines. A word is letters, digits
+  and the punctuation of a path or a URL (`@-./_~?&=%+#`); a run of spaces, or of any
+  other punctuation, is a word of its own, and a word that wrapped onto the next row
+  is still one word. The fourth click starts again at a plain press. The router counts
+  the presses: `MouseEvent.clicks` is `1`, `2`, `3` on a `mousedown`, a `mouseup` and a
+  `click`, for presses of one button on one cell within `DOUBLE_CLICK_MS`.
+  `enableSelection()` does not read it yet, so a double-click over the rest of the canvas
+  selects what a click and no drag does, which is nothing.
+- **Shift-click extends a selection**, moving the end nearer the click as xterm does,
+  and Shift-drag starts another one. **Right-click extends** it too, wherever the view
+  has the mouse (as xterm and kitty do), which is a way to extend that does not need
+  the host to pass Shift on. Each calls `onSelect` when the button is let go.
+- **Copy mode selects from a child that has taken the mouse, in every host.**
+  `copyMode` is a boolean or a `State<boolean>`, and while it is on the mouse and the
+  keys are the view's and the child is sent none of them: a plain drag selects, the
+  wheel reads the history, and `j`/`k`, the arrow keys, the page keys, `g` and `G`
+  move through it. Escape or `q` leaves, drops the selection and returns to the live
+  screen. It is tmux's copy mode without its keyboard cursor. The key that turns it
+  on is yours, like the key that copies -- every key the focused view has is the
+  child's, so it is a binding, consulted before the view -- and the element has the
+  class `is-copying` while it is on, for the app to say so.
+
+  ```js
+  const copyMode = new State(false);
+  const view = TerminalView({ copyMode, emulator: vt, onInput, onSelect: copy });
+  input.bind('ctrl+]', () => copyMode.set(true));
+  ```
 
 #### A paginator
 
@@ -9861,15 +9890,15 @@ Each of these is a number of milliseconds or of code units, exported so that a
 program that reads stdin the router's way can use the router's figures, and so
 that a test can wait exactly as long as one does.
 
-| Constant           | Value  | What it bounds                                                                                                                                        |
-| ------------------ | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ESCAPE_TIMEOUT`   | 50     | how long a partial escape sequence waits for the rest of itself, so a lone Escape is a key                                                            |
-| `SEQUENCE_TIMEOUT` | 500    | how long a key that is both a binding and a prefix waits for the next one; `createInput({ sequenceTimeout })` overrides it                            |
-| `PASTE_TIMEOUT`    | 1000   | how long a bracketed paste may go quiet before what was held is handed over as the paste and keys are read again                                      |
-| `PASTE_LIMIT`      | 32 MiB | how much of a paste whose end marker has not come is held, in UTF-16 code units, before it is handed over                                             |
-| `HELD_LIMIT`       | 16 KiB | how much of an unfinished escape sequence is held before it is read as it would have been on a timeout, which bounds garbage on stdin                 |
-| `QUERY_TIMEOUT`    | 250    | how long a [capability probe](#asking-the-terminal-what-it-is) waits for a terminal that answers nothing                                              |
-| `DOUBLE_CLICK_MS`  | 400    | two clicks on one thing this close together are a double-click; the router reports a `click` and no count, so a component counts its own against this |
+| Constant           | Value  | What it bounds                                                                                                                                                        |
+| ------------------ | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ESCAPE_TIMEOUT`   | 50     | how long a partial escape sequence waits for the rest of itself, so a lone Escape is a key                                                                            |
+| `SEQUENCE_TIMEOUT` | 500    | how long a key that is both a binding and a prefix waits for the next one; `createInput({ sequenceTimeout })` overrides it                                            |
+| `PASTE_TIMEOUT`    | 1000   | how long a bracketed paste may go quiet before what was held is handed over as the paste and keys are read again                                                      |
+| `PASTE_LIMIT`      | 32 MiB | how much of a paste whose end marker has not come is held, in UTF-16 code units, before it is handed over                                                             |
+| `HELD_LIMIT`       | 16 KiB | how much of an unfinished escape sequence is held before it is read as it would have been on a timeout, which bounds garbage on stdin                                 |
+| `QUERY_TIMEOUT`    | 250    | how long a [capability probe](#asking-the-terminal-what-it-is) waits for a terminal that answers nothing                                                              |
+| `DOUBLE_CLICK_MS`  | 400    | two presses on one cell this close together are a double-click, which is what `MouseEvent.clicks` counts against; a component that counts its own clicks reads it too |
 
 #### The mouse
 
@@ -9891,9 +9920,15 @@ input.onMouse((event) => {
   event.target; // the element hit, if any
   event.origin; // on a click, the element the press landed on
   event.paired; // on a mouseup, false when the router saw no press behind it
+  event.clicks; // on a mousedown, mouseup and click: 1, 2, 3... presses in a row
   event.stop(); // a stopped mousedown suppresses click-to-focus
 });
 ```
+
+`event.clicks` counts presses of one button on one cell, each within `DOUBLE_CLICK_MS` of the
+last, measured press to press: `2` is a double-click and `3` a triple-click, and a release and
+the click it ends carry the count of their press. A press on another cell, or after a pause,
+is `1` again.
 
 `event.stop({ router: true })` ends the walk of the tree and still runs these handlers, for an element that
 keeps the event from everything above it but not from a handler that reads the gesture, such as a

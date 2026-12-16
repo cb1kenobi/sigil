@@ -314,7 +314,7 @@ and `TextDecoder`, which is what the zero-dependency rule asks of it.
   Windows Terminal Shift-drag is then the host's selection and the report never arrives (see
   "Selection and the clipboard" in `src/input/AGENTS.md`); it reaches the view where the host
   passes it on, iTerm2 and Terminal.app. Selecting a tracking child's history from the others
-  needs a way in that does not depend on the host, which is a ticket of its own.
+  is copy mode, below (SIG-1242).
 
   **Who gets a press is decided once, at the press, and the drag stays with it.** The view
   takes none without `onSelect`: its text has nowhere to go, and a view that took the drag
@@ -371,15 +371,80 @@ and `TextDecoder`, which is what the zero-dependency rule asks of it.
   before the oldest row as nothing. A program redrawing a row in place under it does not
   drop it -- the rule for any text that changes in place -- and neither does typing.
 
-  **Left for later.** Double-click for a word and triple-click for a line need a click
-  count the router does not carry (`MouseEvent` has none, and a timer here would be a second
-  definition of "double"); a block selection and Shift-click to extend are in every
-  terminal and in no ticket; and a router selection overlapping the view's toggles the
-  highlight twice where they meet. Pinned by
+  **A word, a line, and extending (SIG-1242).** A press the router counted as the second of a run
+  (`MouseEvent.clicks`, see "There is no double-click event" in `src/input/AGENTS.md`) selects the
+  word under it, the third the line, and the fourth is a plain press again: a count that keeps going
+  cycles, as kitty and WezTerm do, because a fourth click that stayed on the line would make a word
+  unreachable without waiting out the interval. A drag that goes on from either grows by whole words or
+  lines, from the unit that was clicked: before it, back to the start of the unit under the pointer, and
+  past it to the end. A **word** (`wordAt()`, in `selection.ts`) is the run of cells of one of three
+  kinds around the click -- letters, digits and marks plus kitty's default `select_by_word_characters`
+  (`@-./_~?&=%+#`), a blank, or any other character -- so a double-click on a path or a URL takes the
+  path or the URL, on a space takes the spaces, and on a bracket the brackets. It is not configurable:
+  a setting is a second definition of a word, and kitty's list is the one a terminal user already has.
+  A run does not stop at the end of a row that wrapped into the next, for the reason a copy joins them, and
+  the second column of a wide character is its first; the blank a wide character left at the end of a wrapped
+  row (`Line.padded`) is not a cell of the word, so a word steps over it as a copy does. **Neither crosses between history and the
+  alternate screen** (`reach()`): `Emulator.line(-1)` is still the main screen's newest history row there, and a
+  wrapped one would otherwise join the program's first row and hand `onSelect` text that is not on the screen. A
+  walk stays on the side of `emulator.scrolled` its row is on, so a view still scrolled back over history when a
+  program takes the alternate screen selects words and lines of that history as before. A **line** (`lineAt()`) is every row of a wrapped
+  run, to the last column of the last, which a copy cuts at its last written cell. A run of blanks selected
+  in the middle of a row copies as nothing, as any selection of only blanks does: a copy cuts the blanks off
+  the end of what it holds, and `onSelect` is not called for an empty text.
+
+  **Shift-click extends, and a Shift press that moves does not.** A Shift press over a selection that
+  stands leaves it standing, and is a click until the pointer moves: let go on its cell it moves the end of
+  the selection that is nearer the cell, as xterm does (a cell before it takes the start, one after the end,
+  and one inside whichever is closer); moved, it is the drag it always was and begins another selection. That is
+  what keeps a second Shift-drag over a tracking child selecting something new, where extending on the press
+  would have made every selection after the first an extension of it -- and the plain click that used to clear
+  it is the child's, so it cannot be relied on to. **Right-click extends too, wherever the view has the mouse**
+  (not over a child that has taken it, which is sent the press, and with no selection it does nothing), as
+  xterm's third button and kitty's right-click do. It is the way to extend in a host that keeps Shift for
+  itself, which is the hosts copy mode is for. Extending is by cell: a selection made by word or by line is
+  extended to the cell clicked and not to the edge of the word under it.
+
+  **Copy mode is the host-independent way to select a tracking child's history (SIG-1242).** `copyMode` is
+  a boolean or a `State<boolean>`, like `Collapsible`'s `open`, and while it is on the child hears nothing:
+  a plain press and drag select as they do over a child that has not taken the mouse, the wheel reads the
+  history, a double-click and a triple-click select, and every key and paste is the view's. It needs
+  nothing of the host but the mouse reports the app already has on, which is why it works in xterm, kitty,
+  WezTerm and Windows Terminal where Shift-drag never arrives. Modelled on tmux's copy mode and screen's
+  (`prefix [`), zellij's scroll mode and WezTerm's `CopyMode`: a modal state with its own keys that leaves the
+  child alone, with kitty's and WezTerm's Shift bypass kept beside it. **Escape and `q` leave**, and leaving
+  drops the selection and goes back to the live screen, which is tmux's `cancel`; the arrow keys, `j` and
+  `k`, the page keys, `g`/`Home` and `G`/`End` move through the history, and any other key is swallowed
+  rather than sent, as tmux does with one it has no binding for. Not Ctrl or Alt chords, which are swallowed
+  too -- an app that wants one has bound it, and bindings come first. **The key that turns it on is the app's
+  binding**, for the reason there is no key for copy: every key a focused view has is the child's, so a key
+  the view claimed would be one the child could never have, and which one is the app's to choose
+  (tmux's `prefix [` is a prefix the view has no business inventing). That is also why the mode is a
+  `State` and not a method: the binding is `copyMode.set(true)` from anywhere, and the view writes it back
+  off when the person leaves, so an app showing a status line reads the one value. The element has the
+  class `is-copying` while it is on, which is how an app draws a border or a badge for it. **What it leaves
+  out is tmux's keyboard cursor**: `v`, `Space`, `hjkl` moving a selection by cell, search -- a selection
+  made without the mouse is a second model of where the pointer is, and the mouse reaches every cell. It
+  is a follow-up if somebody needs a copy mode over an ssh session with no mouse. On the alternate screen
+  there is no history, so the movement keys do nothing there and leaving is what is left; the wheel there
+  is nobody's in copy mode, where it is the arrow keys to a program that has not taken the mouse otherwise.
+  **A press is decided once, in copy mode as anywhere**: leaving with Escape mid-drag ends the mode and not
+  the press, which is swallowed to its release (`clearSelection(false)`), so the child is never sent the end of a
+  drag it did not see begin. The mirror -- an app writing `copyMode.set(true)` while the child holds a button it
+  was sent the press of -- swallows the release the child is waiting for, and is the app's to avoid: it turned
+  the mode on in the middle of a gesture.
+  Pinned by `copy mode`, `selecting by word and by line` and `extending a selection` in
+  `test/components/terminal-view-selection.test.ts` and, with the router counting for real,
+  `should select a word with a double-click` in `test/renderer/mouse.test.ts`.
+
+  **Left for later.** A block selection is in every terminal and in no ticket, and a router selection
+  overlapping the view's toggles the highlight twice where they meet. `enableSelection()` does not read
+  `clicks`: a line is cheap there (a row of the grid) but a word needs the cells' text, which the
+  selection model does not read, and a driver that selected lines and not words would be a feature that
+  half works. Pinned by
   `test/components/terminal-view-selection.test.ts`, two wire tests in
   `terminal-view.test.ts`, and `selection over a terminal view` in
-  `test/renderer/mouse.test.ts`, which fails if the view stops taking the moves from the
-  router.
+  `test/renderer/mouse.test.ts`, which fails if the view stops taking the moves from the router.
 
 ### The Kitty keyboard protocol, as the child's side of it (SIG-829, SIG-867)
 
@@ -1084,5 +1149,5 @@ interface rather than inventing one. They are written for the surface
 - **The Kitty keyboard protocol's event types and alternate keys (flags 2 and 4)**, which
   need a router that decodes a release and a `Key` that carries the shifted and base-layout
   keys. See "The Kitty keyboard protocol" above.
-- **Selecting by word and by line**, a block selection and Shift-click to extend, which
-  SIG-826 left out: see "A drag selects in the view" above.
+- **A block selection, and a keyboard cursor in copy mode**, which SIG-826 and SIG-1242 left out: see
+  "A drag selects in the view" above.
