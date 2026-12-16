@@ -20,6 +20,11 @@ import { attachCount, type LayoutNode, type LayoutResult } from './node.js';
 
 // -- incremental layout (SIG-771) -------------------------------------------------------------
 
+/** Records that describe no layout yet. */
+function newRecords(): Records {
+  return { ambiguous: false, cold: false, most: 0, nodes: 0, pass: 0, table: new WeakMap() };
+}
+
 /**
  * What a layout keeps for the next one: the measurements, and where every node was placed.
  *
@@ -45,13 +50,13 @@ export class LayoutState {
   root: LayoutNode | undefined;
 
   constructor() {
-    this.records = { ambiguous: false, cold: false, most: 0, pass: 0, table: new WeakMap() };
+    this.records = newRecords();
     this.cache = newCache(this.records);
   }
 
   /** Forgets everything: the next layout is the whole tree, from nothing. */
   reset(): void {
-    this.records = { ambiguous: false, cold: false, most: 0, pass: 0, table: new WeakMap() };
+    this.records = newRecords();
     this.cache = newCache(this.records);
     this.opts = undefined;
     this.result = undefined;
@@ -397,6 +402,8 @@ function relayout(
   const reuse: Reuse = {
     count: 0,
     dirty,
+    dx: 0,
+    dy: 0,
     moved: new WeakSet(),
     reused: new WeakSet(),
   };
@@ -448,9 +455,16 @@ function laidAgain(
     const dy = at.result.box.y - at.y;
     // read before the layout, which writes over this record
     const { index } = at;
+    // and what is beneath it that was handed back stands where those scrolls put it already, so
+    // the layout is told how far that is: a result is handed back where it stands there, and is
+    // then not moved again (SIG-1253)
+    reuse.dx = dx;
+    reuse.dy = dy;
     const next = layoutNode(node, at.width, at.height, at.x, at.y, cache, at.frames, at.limit);
+    reuse.dx = 0;
+    reuse.dy = 0;
     if (dx !== 0 || dy !== 0) {
-      shift(next, dx, dy, true);
+      shift(next, dx, dy, true, reuse.reused);
       reuse.moved.add(next);
     }
     const fresh = records.table.get(node);

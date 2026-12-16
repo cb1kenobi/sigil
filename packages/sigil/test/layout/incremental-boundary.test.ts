@@ -191,4 +191,107 @@ describe('an incremental layout', () => {
     const relaid = relayoutTree(state, root, SIZE, new Map([[leaf, false]]), parents(root));
     expect(relaid?.starts[0]?.node).toBe(leaf);
   });
+
+  describe('beneath a box that is scrolled (SIG-1253)', () => {
+    /** A message: a column of lines, which a word wider than the box makes a different width. */
+    const message = (i: number): Spec => ({
+      children: Array.from({ length: 4 }, (_, line) => ({
+        children: [],
+        declarations: {},
+        text: `m${i} line ${line} says hello`,
+      })),
+      declarations: { 'flex-direction': 'column', 'flex-shrink': '0' },
+    });
+    const MESSAGES = 120;
+    const WIDER = 'an-unbreakable-word-wider-than-the-rest-of-the-line 1';
+
+    /** A column of messages in a box that clips and is scrolled to `scroll` rows. */
+    function scrolled(scroll: number, inner?: Spec) {
+      const spec: Spec = {
+        children: [
+          { children: [], declarations: { 'flex-shrink': '0' }, text: 'a banner above the list' },
+          { children: [], declarations: { 'flex-shrink': '0' }, text: 'and another one' },
+          {
+            children: [
+              ...(inner ? [inner] : []),
+              ...Array.from({ length: MESSAGES }, (_, i) => message(i)),
+            ],
+            declarations: { 'flex-direction': 'column', 'flex-shrink': '0' },
+          },
+        ],
+        declarations: { 'flex-direction': 'column', height: '40', overflow: 'hidden', width: '40' },
+      };
+      const root = editable(spec);
+      root.scroll = { x: 0, y: scroll };
+      const state = new LayoutState();
+      layoutTreeInto(root, SIZE, state);
+      const [banner, other, list] = root.children as [Editable, Editable, Editable];
+      return { banner, list, other, root, state };
+    }
+
+    it('should hand back every message when an edit climbs above them, as it does with no scroll', () => {
+      // a wider word is a different minimum, so the climb leaves the message -- and the column
+      // above it, and with it every other message, is asked for again at the box it had. What a
+      // scroll above them did to those results was the reason they were laid out again
+      const handed: number[] = [];
+      for (const scroll of [0, 30, 500]) {
+        const { banner, list, other, root, state } = scrolled(scroll);
+        const leaf = ((list.children as Editable[])[MESSAGES - 1] as Editable)
+          .children?.[1] as Editable;
+        setContent(leaf, WIDER);
+        const relaid = relayoutTree(state, root, SIZE, new Map([[leaf, false]]), parents(root));
+        expect(relaid, `scroll ${scroll}`).toBeDefined();
+        expect(
+          differ(relaid?.result as never, layoutTree(root, SIZE)),
+          `scroll ${scroll}`
+        ).toBeUndefined();
+        handed.push(state.reuse?.count ?? 0);
+        // and what was handed back is not moved again, which would have the walk that writes it
+        // onto the elements go through it for nothing
+        for (const one of [
+          banner,
+          other,
+          ...(list.children as Editable[]).slice(0, MESSAGES - 1),
+        ]) {
+          const result = state.resultOf(one) as never;
+          expect(state.reuse?.reused.has(result), `scroll ${scroll}`).toBe(true);
+          expect(state.reuse?.moved.has(result), `scroll ${scroll}`).toBe(false);
+        }
+      }
+      expect(handed[0]).toBeGreaterThanOrEqual(MESSAGES - 2 + 2);
+      expect(handed).toEqual([handed[0], handed[0], handed[0]]);
+    });
+
+    it('should hand back what is beneath a box that scrolls inside the one being laid out again', () => {
+      // a pane scrolled by six rows, in a column scrolled by thirty: what is inside it was moved
+      // by both, once, and is where both put it when it is handed back
+      const pane: Spec = {
+        children: Array.from({ length: 30 }, (_, i) => message(i)),
+        declarations: {
+          'flex-direction': 'column',
+          height: '10',
+          overflow: 'hidden',
+          'flex-shrink': '0',
+        },
+      };
+      const { list, root, state } = scrolled(30, pane);
+      const holder = (list.children as Editable[])[0] as Editable;
+      holder.scroll = { x: 0, y: 6 };
+      layoutTreeInto(root, SIZE, state);
+      const leaf = ((list.children as Editable[]).at(-1) as Editable).children?.[0] as Editable;
+      setContent(leaf, WIDER);
+      const relaid = relayoutTree(state, root, SIZE, new Map([[leaf, false]]), parents(root));
+      expect(relaid).toBeDefined();
+      expect(differ(relaid?.result as never, layoutTree(root, SIZE))).toBeUndefined();
+      expect(state.reuse?.count ?? 0).toBeGreaterThanOrEqual(MESSAGES - 1);
+
+      // and an edit inside the pane, which is laid out again with its rows handed back
+      const inside = ((holder.children as Editable[]).at(-1) as Editable).children?.[2] as Editable;
+      setContent(inside, WIDER);
+      const again = relayoutTree(state, root, SIZE, new Map([[inside, false]]), parents(root));
+      expect(again).toBeDefined();
+      expect(differ(again?.result as never, layoutTree(root, SIZE))).toBeUndefined();
+      expect(state.reuse?.count ?? 0).toBeGreaterThanOrEqual(28);
+    });
+  });
 });

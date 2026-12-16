@@ -374,13 +374,27 @@ export class Arrangement {
 }
 
 /**
- * The most changed elements an incremental layout is attempted for.
+ * The fewest changed elements an incremental layout is attempted for, whatever the tree.
  *
  * Each costs a walk up the ancestors and a measure at every one of them it climbs, so many of
  * them together cost more than the whole layout they were meant to avoid, and a screen that
  * changed that much is not one a part of can serve.
  */
 const MOST_CHANGES = 64;
+
+/**
+ * How many times fewer than the tree's nodes the changes have to be for an incremental layout
+ * to be attempted, where that is more than `MOST_CHANGES` (SIG-1253).
+ *
+ * A fixed bound is the wrong one for a large tree. A streamed reply is rebuilt as new elements
+ * under one changed parent, each of them marked, so a bubble of seventy elements was a layout of
+ * the whole of a tree of twenty-eight thousand -- 37 ms against 1.4 ms -- and so was every piece
+ * after it. What a change costs is the walk up from it, about 6.8 microseconds for a text edited
+ * among thousands, and what a layout from nothing costs is about 4.6 microseconds a node, so the
+ * two cross near two changes in three of a tree's nodes. An eighth is well inside that, for a
+ * change that climbs further than a text does (SIG-1253 in `layout/AGENTS.md` has the numbers).
+ */
+const CHANGED_SHARE = 8;
 
 /**
  * Lays a tree out, and lays out again only the part of it that a change reached (SIG-771).
@@ -413,7 +427,7 @@ export function arrangeChanged(
   state.reuse = undefined;
   const relaid =
     changes &&
-    changes.size <= MOST_CHANGES &&
+    changes.size <= Math.max(MOST_CHANGES, state.records.nodes / CHANGED_SHARE) &&
     arrangement.seen === handlerEpoch() &&
     relayoutTree(state, root, opts, changes, (node) => (node as Element).parent);
 

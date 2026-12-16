@@ -3519,7 +3519,7 @@ the entry it belongs to.
   -- compared by value -- is the object it was, and a walk that writes a layout back
   onto elements skips it when its elements already hold that box, content and
   clip. A node is never handed back that is a change, an ancestor of one, one that
-  an ancestor's scroll offset moved (its box is no longer where it was asked for),
+  stands anywhere but where the scrolls above it put what it is asked for (SIG-1253, below),
   or one that was out of the tree or somewhere else in it when it last was placed:
   an element edited while detached records no mark, so what was measured of it
   cannot be believed. Where it was is not enough to tell: an element taken out, edited and put back
@@ -3540,7 +3540,8 @@ the entry it belongs to.
   size depends on it). Fully cold, as before this entry: the first frame and any
   `full` layout (a media change), a canvas of another size, an auto-height or
   auto-width canvas (inline mode, which sizes the canvas from the layout and so
-  lays out more than once), more than 64 changes in a frame, an `onLayout` or
+  lays out more than once), more changes in a frame than the greater of 64 and an eighth of
+  the tree (SIG-1253, below), an `onLayout` or
   `onResize` assigned to an element that was already laid out, a node placed twice
   in one layout (so one record cannot say where it is), and a change to an element
   that is out of the tree with no way up to the root.
@@ -3587,6 +3588,81 @@ the entry it belongs to.
   growing, for the same reason. What is left in the first is the paint's cull of the root's
   children, not layout. The second and third are the next piece of work, and what they would
   need is an index over the root's children rather than a re-placement of them.
+- **A change set is judged against the tree it is in, and a scroll above a node is no reason to place
+  it again (SIG-1253).** A reply streaming into the chat example before SIG-857 windowed it -- 300
+  earlier replies, 28,376 elements, `examples/chat/scripts/benchmark.js` run over the transcript
+  as it was at #1214's parent, since the switch is gone -- cost one of two things a piece: 1.5 ms,
+  or 30 to 60, and **53% of the pieces were over a frame**. Each frame was instrumented for the path
+  `arrangeChanged()` took, for the time of each phase of it, and for how many nodes
+  `layoutNode()` placed and handed back and `shift()` moved. Of 300 pieces: **47%** stopped at the
+  edit (1.4 ms, 39 nodes placed); **41%** were told of more than 64 changes and laid the whole tree
+  out from nothing (38 ms, 28,304 nodes placed, none handed back); **6%** climbed to the transcript's
+  column because the message's minimum width grew, **5%** because the transcript grew a line, and
+  **1%** because the prompt's footer changed width -- 27, 55 and 126 ms, and in each of those
+  28,215 to 56,422 nodes placed and none handed back, though nothing but the end of the column
+  had changed. The Markdown view being built again was not it: that is an effect in the frame's
+  flush at 0.1 to 0.25 ms, the restyle 0.1 to 0.2 ms, and a piece let through 0.02 ms. It was
+  all layout, for two reasons.
+
+  **The bound counted new elements.** A reply built again is some elements taken out and some put
+  in, and each of the new ones is a change of its own because its first style marks it, so a bubble
+  of seventy elements was seventy changes under **one** parent -- over `MOST_CHANGES`, 64, which
+  was written for scattered edits and is a count, not a cost. Every piece after the bubble passed
+  seventy was a layout from nothing. The bound is now the greater of 64 and an eighth of the nodes
+  the last layout from nothing placed (`records.nodes`, counted there and nowhere else, so it is
+  what the tree was and not a running figure that new elements would inflate). The eighth is
+  inside where the two costs cross, measured in a tree of 27,002 nodes in 3,000 rows, under
+  `vitest`: 1,024 scattered texts edited took 8.0 ms and 4,096 of them 27.7 ms, against 124 ms for a
+  layout from nothing, so about 6.8 microseconds a change against 4.6 a node; and with every
+  change climbing to the root through a word wider than the rest, 3,375 of them (an eighth) took
+  57 ms, still under the whole layout. A small tree keeps 64, so a screen of a few dozen elements
+  lays out whole as it did.
+
+  **A scroll above a node made it unreusable.** A result is placed at the position it was asked
+  for and then moved by every scroll above it, so a result the last layout placed and a scroll
+  moved is not at the position it is asked for now, and `layoutNode()` compared the two and laid
+  it out again -- every node beneath a scrolled box, whenever any node above them was laid out
+  again, which for a transcript scrolled to its tail is always. A climb that stopped at the
+  transcript's column placed all 28,215 nodes of it and then moved all of them. `Reuse.dx` and
+  `dy` hold how far the scrolls above the node being placed will move it -- the start's own
+  displacement to begin with, and each scrolling box's offset for the children it places -- and a
+  result is handed back where it stands there. A result handed back is then moved by neither
+  `placeNode()`'s scroll nor `laidAgain()`'s shift: `shift()` leaves alone, and does not descend
+  into, what was handed back, and the walk that writes the layout onto elements still sees it as
+  the object it was. A scroll offset that **changed** still places and moves every node beneath it:
+  the box is marked, and the displacement expected differs from the one stored.
+
+  Before and after, the chat example's transcript with the windowing of #1214 undone, 300 pieces
+  after 30 to warm up, 100x40 (milliseconds a piece):
+
+  | earlier replies | p50 before | p50 after | p95 before | p95 after | over 16.7 ms before | after |
+  | --------------: | ---------: | --------: | ---------: | --------: | ------------------: | ----: |
+  |              30 |       0.64 |      0.63 |        6.1 |       3.6 |                  0% |    0% |
+  |             300 |       28.7 |      1.47 |       63.3 |      29.7 |                 53% |   10% |
+  |           1,000 |      112.1 |      3.82 |      242.0 |     107.4 |                 53% |   10% |
+
+  The bimodal split at 300 was 136 pieces under 3 ms and 158 over 16.7 (6 between); it is 263
+  under 3 ms and 31 over 16.7 now. What is left is the piece that makes the transcript a line
+  taller: the viewport follows the tail, the offset moves a row, and every box beneath it is
+  somewhere else -- 28 ms of the 31 at 300 replies, 100 ms or more at 1,000 -- because a box
+  holds an absolute position. That is the representation and not a fallback: nothing can be
+  handed back where nothing stayed put, and removing it is boxes relative to a parent (or the
+  offset applied at paint), which is a change to every reader of `box`. An app that streams into
+  a tree that large avoids it by keeping the tree small, which is what SIG-857 did for the chat
+  (it builds the messages near the view), or by not following the tail while it streams.
+
+  Pinned by `should hand back every message when an edit climbs above them, as it does with no
+  scroll` and `should hand back what is beneath a box that scrolls inside the one being laid out
+  again` in `incremental-boundary.test.ts`, and `should lay out only what a reply reached when
+  the changes are a small share of a large tree` with its small-tree twin in
+  `test/renderer/incremental-layout.test.ts`. Each was sabotaged: the bound back to 64, the
+  position check back to the asked one, a `shift()` that does not leave what was handed back,
+  and a scroll loop that moves it anyway each fail one of them. The random differential catches a
+  `shift()` that does not leave what was handed back in the five seeds `layout-stress` keeps, and
+  a displacement that is not taken back once the children are placed in a sweep of 300 seeds
+  (27,000 edit sequences); a position check that compares the asked position alone is slower and
+  not wrong, so only the boundary tests see it.
+
 - **The driver is its own module, and that is the bundle's decision.** `layoutNode()`'s
   reuse check and the records it writes are in `flex.ts`, where the hot path is;
   `LayoutState`, `relayoutTree()` and the climb are in `incremental.ts`, imported
