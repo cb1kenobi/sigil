@@ -14265,9 +14265,9 @@ there is the bars, which are drawn on every line.
   Shapes 0 through 19 in order reproduce it in a bare script, and the same file under
   `vitest` read 22.9, 22.0 and 20.1 on node 22 in three runs (each of those is the
   ratio `growthOf()` returned for a limit of 24 and all three passed; whether any
-  sample was taken past the seventh run was not logged). So the check is at a median of
-  23 against 24 on node 22 on the CPU clock, over it in 7 of 20 first looks, and it
-  passes on what `growthOf()` does past the seventh run. Nothing here was measured on
+  sample was taken past the seventh run was not logged). So, before the limit below,
+  the check was at a median of 23 against 24 on node 22 on the CPU clock, over it in 7
+  of 20 first looks, and it passed on what `growthOf()` does past the seventh run. Nothing here was measured on
   an idle machine.
 
   **On the wall clock node 22 is also worse everywhere else, by less.** Without that
@@ -14300,13 +14300,28 @@ there is the bars, which are drawn on every line.
   read, it is every one. Which structure the highlighter keeps alive, and why
   scavenging it is more than linear, was not traced further.
 
-  **Not changed, and why.** A harness-wide `--max-semi-space-size` would hide this by
-  giving every worker a young generation that no user's process has, and the bound of
-  24 is what tells a quadratic (64) from a linear read, so a wider one for one shape
-  is the owner's call. What is left is the check above, at 23 of 24 on node 22 on the
-  CPU clock, and over it on a loaded wall clock (10 of 20 first looks over 24, which
-  is why it reads as flaky there). The probe is not kept: it needs a built `dist/` and
-  reads a bound that is a number in a test.
+  **Decided: that one shape is allowed 40, and every other keeps 24.** A fourth element
+  of the shape's entry in `PATHOLOGICAL` is the limit, `3 * factor` where it is absent,
+  and `['sh', repeat('(\n'), 8, 40]` is the only one that gives it, with the reason
+  beside it. The owner chose that over a harness-wide `--max-semi-space-size`, which
+  would hide this by giving every worker a young generation that no user's process has
+  (and moved three other shapes over 14 in the two runs above). 40 is above everything
+  the CPU clock read for the shape (29.6 at most on node 22, 25.9 on 26, 0 of 60 first
+  looks over 40) and well under a quadratic, which is 64 and read **61.3** here with the
+  shell lexer's paren stack walked in full every 64th push (`pushParen()`, sabotaged
+  and restored: `sh: (\n...: expected 61.26 to be less than 40`; a walk on every push
+  was quadratic as well and too slow to wait for). It is not above a loaded wall clock's
+  first look, which read over 40 in 2 of 20 on node 22 and 1 of 20 on 26 (72.8 and 80.2
+  at most), and that is what the extra samples past the seventh run and the second look
+  on a tick clock are for, as they are for every shape.
+
+  **What it costs.** A read of that shape that grows as `n^p` is `8^p` at eight times the
+  size, so 24 caught `p` over 1.53 and 40 catches `p` over 1.77: growth between `n^1.5`
+  and `n^1.77` on this shape no longer fails, where on every other shape it still does.
+  That is the price of not being able to tell a heap's growth from the lexer's with a
+  ratio, and a quadratic or worse, which is what the check exists for, is caught as
+  before. The probe is not kept: it needs a built `dist/` and reads a bound that is a
+  number in a test.
 
 - **The timing checks outside `growthOf()` were listed again against SIG-1140's load,
   and one needed changing (SIG-1144).** SIG-1140 measured a read waiting two to
