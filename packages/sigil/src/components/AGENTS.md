@@ -14570,6 +14570,103 @@ there is the bars, which are drawn on every line.
   before. The probe is not kept: it needs a built `dist/` and reads a bound that is a
   number in a test.
 
+- **A sample is the same work on both sides, because a runner that cuts a long sample
+  and not a short one cannot be sampled out of it (SIG-1251).** The highlighter's
+  linear-time checks failed on GitHub's Windows runners twice in six days, each by a
+  little and each passing on a rerun: `> a` repeated read 26.64 against 24 on `main`
+  (node 24), and `- a` repeated 25.84 on a pull request (node 26). Both are the
+  markdown line shapes, both spent the whole of SIG-681's extra two seconds
+  (`should read markdown 50` took 2201 ms, where the test takes about a second) and
+  still read over the bound. The Test runs of 2026-12-10 to 12-16 are 449 that finished,
+  about 1,300 Windows jobs, and the logs of every Windows job that failed in them hold
+  one such failure, the one on `main` (the other was a pull request's rerun, whose
+  log was kept by hand): so about two in 1,300, no other shape, and none before, which
+  is what SIG-1140 said and is still true of every shape but these two.
+
+  **Which clock, and whether the extra sampling is on.** `cpuStep()` reads **15.5 to
+  15.7 ms** on the three Windows jobs, on node 22, 24 and 26, so `now` is the wall
+  clock, `ticked` is false (it is over `TICK`), and there is **no second look**:
+  `growthOf()` gives the wall clock the two extra seconds instead, which is what these
+  failures spent. SIG-1140's remark that Windows "has never failed" held until the
+  checks that read slowest there were measured by something other than a rerun.
+
+  **What differs on Windows is how long a read is.** The same file reads `> a` in
+  0.73 ms on a Mac and **4.3 to 4.4 ms** on a hosted Windows runner (4.7 to 5.1 for
+  `- a`, 1.8 to 2.2 for `# a`, 7.6 to 8.5 for `x\n`), a hosted machine of four cores
+  that the suite loads with its other workers. A small read of 4 ms fills `SPAN` in
+  **one** read, so `largeReadsFor()` rounds the large side up to one too, and then a
+  sample of the large side is a read of eight times the text, **34 to 36 ms**, against a
+  sample of the small side of 4. SIG-681 found this -- "where a small read fills the
+  span in fewer reads than the factor and the large side's count is rounded up to
+  one" -- and answered it with more samples, which cannot answer it: a scheduler hands
+  a thread a slice of 15.6 ms or so, and when there is more work than cores a sample
+  shorter than a slice fits between two cuts and one longer than it does not. The best
+  of any number of small samples is a clean one; the best of any number of large ones
+  is cut, every time, for as long as the load lasts. That is not noise a minimum
+  removes, because noise adds to a sample at random and this adds to one side by its
+  length. The ratio is then `(34 + the waits) / 4`, and it read 26.64 and 25.84 with
+  two cuts of a slice each.
+
+  **It reproduces, on the runner and by hand.** On each of the three Windows jobs, in
+  a test of its own, six busy `worker_threads` on the four cores, and `> a` and `- a`
+  read by the old `growthOf()` and the new one, alternately, five times each: the old
+  read **16.4, 24.8** (node 24), **89.0, 49.7, 46.3** (node 26) and **62.0, 70.3, 36.9,
+  37.0** for `> a` and **80.4** for `- a` (node 22) -- nine of 23 over 24, after the same
+  two extra seconds -- and the new read none of them over **12.8** (node 24 max 11.3,
+  node 26 12.8, node 22 12.5). With two busy threads both read 7.2 to 9.9, so a
+  machine that is not oversubscribed does not show it, which is why it passes nearly
+  always and fails when another job's workers are on the same cores. And in the real
+  order of `highlight.test.ts` (a temporary diagnostic printed every shape's ratio) the
+  first looks of the 61 shapes with the usual limit were 5.4 to 13.9 across the three
+  jobs, with no pattern in the heap or in the garbage collections during the call
+  (almost all of them scavenges of under a millisecond), so it is not the young
+  generation of SIG-1143.
+
+  **The change is in `growthOf()` and `growthOfAsync()` and nowhere else.** The small
+  side is read `samplesOf()` times to a sample: at least `factor`, so that a sample of
+  the large side is never longer than a sample of the small one. Where a small read
+  fills the span in `factor` reads or more nothing changes -- 8 reads of a read under
+  about 0.4 ms is what `SPAN` already was -- and where it fills it in fewer, as `> a`
+  does on a Windows runner, the sample is 8 reads (35 ms) and the large side's one read
+  is 35 ms, so a cut is equally likely on both and the ratio is the work's. It costs
+  the checks whose small read is over about 0.4 ms up to eight times the small side
+  per sample, and `> a` took 386 to 591 ms in the real order on the three jobs, where it took
+  988 ms in a passing job before and 2201 ms in the failing one. A quadratic is still sixty-four:
+  its large read is the same read it was and its small sample is a longer one.
+
+  **Proved.** `on a runner that cuts every sample that is longer than a scheduler
+  slice` in `growth.test.ts` makes the scheduler by hand, as SIG-874 made the stall:
+  a fake clock a read advances by what it costs, which also advances by a wait of 40
+  ms whenever the work done crosses a multiple of a 15 ms slice, for a small read of
+  4.3 ms and a large one of 34.4. The old `growth.ts` reads that **26.60** against 24
+  in the sync and the awaited form after the same two extra seconds -- close to what
+  the runner read, 26.64, though the numbers were not fitted to it: the small and the
+  large read are the measured 4.3 ms and eight times that, the slice is Windows' 15.6
+  ms rounded down, and the 40 ms wait is a round number -- and the new reads it near
+  8 in both. A
+  quadratic under the same scheduler is over 24. Sabotaged: with `samplesOf()` taking
+  the span's count as it was, both linear tests fail at 26.60 and the quadratic one
+  passes, which is what it should.
+
+  **A quadratic is still caught, on Windows as on a Mac.** A loop over `out.base`
+  planted in the quote path of the markdown line lexer, every 32nd offset, which makes
+  that shape's read quadratic in the number of its lines (a temporary commit on the
+  pull request, since removed), failed `should read markdown 50` on each of the three
+  Windows jobs with the new `growthOf()` in place: **47.3** (node 24), **68.4**
+  (node 26) and **67.8** (node 22) against 24, and 42.2 on a Mac, and no other
+  ratio failed on it (one other test, `js 22`, timed out at ten seconds on node 22,
+  from the diagnostic's own extra reads under six busy threads). The check does not
+  stop failing because it measures a longer sample.
+
+  **What was not done.** The bound of 24 and the sizes are unchanged: the ratio does
+  not need widening where the work on both sides is the same. **A second look on the
+  CPU clock** is not available, because Windows bills in 15.6 ms ticks and a span of
+  ten ticks is 156 ms a sample, SIG-1140's reason, which still holds; a sample that is
+  a slice or two long is the cost here and no more. **Fewer workers** is the owner's
+  to decide, as it was there. `markdown-malformed.test.ts` and `highlight-shell.test.ts`
+  read through the same function and take the same change; across the ten files that call
+  it on a Mac, the four checks that slowed down did so by 200 to 260 ms each.
+
 - **The timing checks outside `growthOf()` were listed again against SIG-1140's load,
   and one needed changing (SIG-1144).** SIG-1140 measured a read waiting two to
   seven times its CPU time on an oversubscribed runner, which `growthOf()` copes

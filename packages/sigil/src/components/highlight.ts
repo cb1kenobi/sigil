@@ -2014,14 +2014,6 @@ function lexMarkdownLine(
     while (text[at] === ' ' || text[at] === '>') {
       at++;
     }
-    // SIG-1251 TEMPORARY PLANT: a quadratic in the quote path, on only while a test says so
-    if (text[0] === '>' && (globalThis as unknown as { __PLANT?: boolean }).__PLANT === true) {
-      let sink = 0;
-      for (let k = 0; k < out.base; k += 32) {
-        sink += k;
-      }
-      (globalThis as unknown as { __SINK?: number }).__SINK = sink;
-    }
     const list = MD_LIST.exec(text.slice(at));
     if (list) {
       at += list[0].length;
