@@ -199,8 +199,9 @@ export interface EmulatorChild {
    * it, as closing a pty would. A platform with no signals ends the process the one
    * way it can, which is the child alone: Windows has no group to signal, so what a
    * child started there may outlive it: a grandchild a node child starts without
-   * `detached` is ended with it there, and one that is `detached`, or that a shell
-   * started, is not (SIG-833).
+   * `detached` is ended with it there, and one that is `detached` is not (SIG-833). One
+   * that a shell or a native program started is expected to outlive it too, which was
+   * not measured.
    */
   kill(): void;
   /**
