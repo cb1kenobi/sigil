@@ -7068,8 +7068,7 @@ export became API by default and was found at the release that had to keep it.
   them in `types`, apart from `names` so a type import never settles a value of the
   same spelling -- while `import type * as ns` is a namespace of types and settles
   nothing. And `default` is never a type. `PENDING_TYPES` is grouped by what one
-  follow-up would take on rather than by owner, and none of its groups has a ticket yet: the four are filed as follow-ups
-  after this lands, and each group's `ticket` is written in then.
+  follow-up would take on rather than by owner.
 - **"Documented" is an identifier in a code span or a code block of the section
   about that subpath (SIG-1230).** `codeIdentifiers()` still reads a fenced block
   whole and a backtick span anywhere else, and **never prose**, one block at a time
