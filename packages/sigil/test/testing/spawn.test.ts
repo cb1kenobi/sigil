@@ -1,5 +1,6 @@
-import { runOnTerminal } from '../../src/testing/spawn.js';
+import { runOnTerminal as runOnTerminalWith } from '../../src/testing/spawn.js';
 import { alt, ctrl, KEYS } from '../../src/testing/terminal.js';
+import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,6 +19,41 @@ import { describe, expect, it } from 'vitest';
  * The sources import nothing, so none of this needs a build: what is under test
  * is the environment the child is given, not anything the package does with it.
  */
+
+/**
+ * What a test of `runOnTerminal()` is given on a Windows runner that has stalled (SIG-1235).
+ *
+ * Each case spawns a node, which is 49 to 90 ms at the median for the cases that do nothing else
+ * (284 Windows jobs of the 31 runs that kept their durations, read with
+ * `scripts/test-durations.mjs` on 2026-12-15) and took 10.1 to 16.4 s in the four that failed, in
+ * three PRs the same day. Three more passed at 6.0, 8.3 and 8.6 s. The four had nothing in common
+ * but the spawn, so the budget is on every block that makes one, and not on the cases that failed.
+ *
+ * `SPAWN_TEST_TIMEOUT` is a test's, 90 s, as `GIT_TEST_TIMEOUT` is for a `git` (SIG-1167): about
+ * five times the slowest, and above a stall that lasts as long as the Storage Service burst
+ * does (22 to 56 s, SIG-1219). `SPAWN_RUN_TIMEOUT` is what the child and a wait on its screen are
+ * given where a case is not about the length of either, 60 s, so that a child that never answers
+ * is reported by its own message (`did not finish within 60000ms`) before vitest's takes it
+ * over; `runOnTerminal()` kills a run after 30 s and a wait gives up after 5 s, both below a
+ * stall. A case about a default, or about a timeout, passes its own and keeps it: the default of
+ * 30 s is 1.8 times the slowest answer, which is what those few cases are left with.
+ */
+const SPAWN_TEST_TIMEOUT = 90_000;
+const SPAWN_RUN_TIMEOUT = 60_000;
+
+/**
+ * `runOnTerminal()`, with the run's watchdog at `SPAWN_RUN_TIMEOUT` unless the case gives its own.
+ * The cases that are about the default pass a `timeout` and so reach the real default, which is
+ * the one they say they take.
+ */
+function runOnTerminal(
+  opts: Parameters<typeof runOnTerminalWith>[0]
+): ReturnType<typeof runOnTerminalWith> {
+  return runOnTerminalWith({ timeout: SPAWN_RUN_TIMEOUT, ...opts });
+}
+
+/** A wait for output a child is about to write, given what the run is given. */
+const SHOWN = { timeout: SPAWN_RUN_TIMEOUT };
 
 /** What the child reports about itself, printed as JSON for one read. */
 const REPORT = `
@@ -54,7 +90,7 @@ async function report(opts: Parameters<typeof runOnTerminal>[0] = {}): Promise<R
   return JSON.parse(ran.out) as Report;
 }
 
-describe('runOnTerminal()', () => {
+describe('runOnTerminal()', { timeout: SPAWN_TEST_TIMEOUT }, () => {
   it('should make both streams answer the way a terminal does', async () => {
     const seen = await report({ columns: 120, rows: 40 });
 
@@ -408,7 +444,7 @@ process.stdin.on('data', (data) => {
 });
 `;
 
-describe('runOnTerminal() with a terminal on stdin', () => {
+describe('runOnTerminal() with a terminal on stdin', { timeout: SPAWN_TEST_TIMEOUT }, () => {
   it('should make stdin answer the way a terminal does, and record raw mode', async () => {
     const run = runOnTerminal({
       source: `
@@ -460,7 +496,7 @@ describe('runOnTerminal() with a terminal on stdin', () => {
       `,
       stdin: true,
     });
-    await run.waitFor('ready');
+    await run.waitFor('ready', SHOWN);
 
     await run.press('a', KEYS.up, ctrl('c'));
     await run.press(alt('x'), KEYS.enter, 'q');
@@ -489,7 +525,7 @@ describe('runOnTerminal() with a terminal on stdin', () => {
 
   it('should replay the child as a screen, which is what a diff of frames needs', async () => {
     const run = runOnTerminal({ columns: 40, rows: 6, source: FULLSCREEN, stdin: true });
-    await run.waitFor('ready');
+    await run.waitFor('ready', SHOWN);
 
     expect(run.screen.alternate).toBe(true);
     expect(run.screen.cursorHidden).toBe(true);
@@ -498,7 +534,7 @@ describe('runOnTerminal() with a terminal on stdin', () => {
     expect(run.viewport).toHaveLength(6);
 
     await run.press('z');
-    await run.waitFor('got "z"');
+    await run.waitFor('got "z"', SHOWN);
     expect(run.viewport[1]).toBe('got "z"');
 
     await run.press('q');
@@ -523,7 +559,7 @@ describe('runOnTerminal() with a terminal on stdin', () => {
       stdin: true,
     });
     try {
-      await run.waitFor('ready');
+      await run.waitFor('ready', SHOWN);
       expect(run.screen.mouse).toEqual({ buttons: false, motion: true, sgr: true });
 
       await run.press('q');
@@ -536,7 +572,7 @@ describe('runOnTerminal() with a terminal on stdin', () => {
 
   it('should read the screen with a pattern as well as with text', async () => {
     const run = runOnTerminal({ source: FULLSCREEN, stdin: true });
-    await run.waitFor(/^re+ady$/m);
+    await run.waitFor(/^re+ady$/m, SHOWN);
     run.kill();
     await run;
   });
@@ -552,7 +588,7 @@ describe('runOnTerminal() with a terminal on stdin', () => {
       `,
     });
 
-    await run.waitFor('new line');
+    await run.waitFor('new line', SHOWN);
     // gone from the screen, so the wait cannot succeed -- whether the program
     // has exited by now or the timeout comes first, it says what it was after
     await expect(run.waitFor('old line', { timeout: 100 })).rejects.toThrow(/"old line"/);
@@ -599,7 +635,7 @@ describe('runOnTerminal() with a terminal on stdin', () => {
         process.stdout.write(ESC + '[>q' + ESC + '[c' + ESC + '[?2026$p' + ESC + '[14t' + ESC + '[6n' + 'drawn');
       `,
     });
-    await run.waitFor('drawn');
+    await run.waitFor('drawn', SHOWN);
     expect(run.viewport[0]).toBe('drawn');
     await run;
   });
@@ -612,7 +648,7 @@ describe('runOnTerminal() with a terminal on stdin', () => {
         setTimeout(() => process.stdout.write(bytes.subarray(2)), 50);
       `,
     });
-    await run.waitFor('日本');
+    await run.waitFor('日本', SHOWN);
     expect(run.viewport[0]).toBe('日本');
     await run;
   });
@@ -770,5 +806,30 @@ describe('runOnTerminal() with a terminal on stdin', () => {
 
       await expect(run).rejects.toThrow(/exactly one/);
     });
+  });
+});
+
+/**
+ * Every block of this file that spawns is given the budget, so a block added later is not the
+ * next ticket (SIG-1235). It reads this file, like `git-budget.test.ts` reads the ones beside it,
+ * and it sees the top-level `describe()` and what it is given, not which case inside one spawns.
+ */
+describe('the budget of the cases above (SIG-1235)', () => {
+  const source = readFileSync(fileURLToPath(import.meta.url), 'utf8');
+  const blocks = [...source.matchAll(/^describe\(([\s\S]*?) => \{$/gm)]
+    .map((match) => match[1]!)
+    .filter((head) => !head.includes('SIG-1235'));
+
+  it('should find the blocks it checks, or the check below says nothing', () => {
+    expect(blocks.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('should give every top-level describe SPAWN_TEST_TIMEOUT', () => {
+    expect(blocks.filter((head) => !/\btimeout:\s*SPAWN_TEST_TIMEOUT\b/.test(head))).toEqual([]);
+  });
+
+  it('should hold the watchdog of a run below the budget of the case that waits for it', () => {
+    expect(SPAWN_RUN_TIMEOUT).toBeLessThan(SPAWN_TEST_TIMEOUT);
+    expect(SPAWN_RUN_TIMEOUT).toBeGreaterThan(30_000);
   });
 });

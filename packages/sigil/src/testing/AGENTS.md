@@ -1848,6 +1848,32 @@ All figures are as of 2026-12-14.
   beside two detected windows, though a second at 13.4 minutes was not
   explained). SIG-1162, SIG-1212 and SIG-1213 were not shown to be this: their
   timing fits, and no probe reproduced those symptoms.
+- **A test that spawns a node is given the same kind of budget as one that spawns
+  `git` (SIG-1235).** `spawn.test.ts` (`runOnTerminal()`) and the
+  `closed-pipe.test.ts` of `@ttylabs/cli` kept vitest's 10 s, and five cases of them
+  failed in three PRs on 2026-12-15, 6 to 13 minutes into a Windows job: four in
+  `spawn.test.ts` after 10.1, 14.5, 15.0 and 16.4 s, and the registry listing of
+  `closed-pipe.test.ts` after 13.1 s. Their median is 49 ms to 0.5 s (284 jobs of the
+  31 runs whose durations CI kept, read with `scripts/test-durations.mjs`), and others
+  passed at 4.7 to 8.6 s, so a failure is where a stall landed on a case and not a
+  bad case. Every top-level `describe()` of both files is given 90 s, which is
+  about five times the slowest and above the 22 to 56 s burst. Two time limits sat
+  inside those cases below it and would have failed first: `runOnTerminal()` kills a
+  run after 30 s, and `waitFor()` gives up after 5 s, so a child that took 8 s to
+  print `ready` would still fail a case whose budget was raised. The cases give the run and the
+  wait 60 s (a local `runOnTerminal()` in `spawn.test.ts` supplies the first, and `SHOWN`
+  the second), and the watchdog of `closed-pipe.test.ts` is 60 s, so that a child that
+  never answers is reported by its own message before vitest's. A case that is about
+  the default (`timeout: NaN`) or a timeout passes its own and keeps it, which leaves the
+  default cases with 30 s, 1.8 times the slowest answer. The numbers are written in
+  each file beside the constant, not shared, because each says where it came from and
+  neither file is the other's. `the budget of the
+  cases above` in `spawn.test.ts` fails a top-level `describe()` with no
+  `timeout: SPAWN_TEST_TIMEOUT`, and was sabotaged by taking it off one. Setting the
+  constants to 1 ms made 55 cases fail with `Test timed out in 1ms`, in `describe.each`
+  and `it.each` as well, so the option reaches them. Other `runOnTerminal()` users
+  (`packages/cli/test/quiet-forms.test.ts`, `hung-up-terminal.test.ts` and others) were
+  not measured and are not changed.
 
 ### What each entry loads at import, and what it only asks for (SIG-328)
 
