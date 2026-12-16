@@ -106,6 +106,10 @@ const ENTRIES = [
     name: 'autocomplete',
   },
   {
+    desc: 'A grid of checkboxes: columns across the top, rows down the side, and a pair for every cell',
+    name: 'grid-multiselect',
+  },
+  {
     desc: 'A multiselect with its choices under named groups, where a group ticks its children',
     name: 'group-multiselect',
   },

@@ -16,6 +16,7 @@ export * from './subpaths/color-level.js';
 export * from './subpaths/date.js';
 export * from './subpaths/editor.js';
 export * from './subpaths/group.js';
+export * from './subpaths/grid-multiselect.js';
 export * from './subpaths/group-multiselect.js';
 export * from './subpaths/list.js';
 export * from './subpaths/masked-text.js';

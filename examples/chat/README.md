@@ -112,5 +112,9 @@ the conversation in, pieces of text out, a stop when its `signal` is aborted. No
 else knows the answer is canned. `src/chat.ts` is the state and the glue -- the commands,
 the queue of messages waiting for an answer, the keys -- around `createRepl()`, which is
 the same editor `Repl()` places, and `src/body.ts` draws a reply with `markdownView()`.
-`src/root.tsx` and `src/root.ui.ts` are the same markup in the two syntaxes.
+`src/transcript.ts` builds only the messages near the view -- a reply is about a hundred
+elements once its Markdown is drawn, and three hundred of them made about half of the streamed
+pieces take longer than a frame -- and `scripts/benchmark.js` is what measures it: `pnpm build && node
+examples/chat/scripts/benchmark.js`. `src/root.tsx` and `src/root.ui.ts` are the same markup in the two
+syntaxes.
 `examples/AGENTS.md` records the decisions.

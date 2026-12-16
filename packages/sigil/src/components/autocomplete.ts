@@ -44,6 +44,7 @@ import {
   promptAnswerSlot,
   promptAsLines,
   promptChoice,
+  promptCountBounds,
   promptCountComplaint,
   promptFooter,
   promptHeadLine,
@@ -308,20 +309,11 @@ export function autocomplete<T = string>(opts: AutocompleteOptions<T>): Promise<
 export function autocompleteMultiselect<T = string>(
   opts: AutocompleteMultiselectOptions<T>
 ): Promise<T[]> {
-  const min = opts.min ?? (opts.required ? 1 : 0);
-  const max = opts.max ?? Number.POSITIVE_INFINITY;
-
-  // asked rather than compared, for `multiselect()`'s reason: every comparison
-  // with `NaN` is false, so a `max` of `NaN` would accept any number and say
-  // nothing about it
-  if (!Number.isInteger(min) || min < 0 || (max !== Infinity && !Number.isInteger(max))) {
-    return Promise.reject(
-      new PromptError(`"${opts.message}" has a min or max that is not a whole number`)
-    );
+  const bounds = promptCountBounds(opts);
+  if (bounds instanceof PromptError) {
+    return Promise.reject(bounds);
   }
-  if (min > max) {
-    return Promise.reject(new PromptError(`"${opts.message}" has a min greater than its max`));
-  }
+  const { max, min } = bounds;
 
   return search<T>(opts as SearchOptions<T>, { max, min }) as Promise<T[]>;
 }

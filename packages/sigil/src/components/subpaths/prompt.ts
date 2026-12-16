@@ -45,6 +45,7 @@ export {
   promptHeadLine,
   promptHeadWidths,
   promptChoice,
+  promptCountBounds,
   promptCountComplaint,
   promptFooter,
   type PromptKeyHelp,

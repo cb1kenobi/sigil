@@ -151,6 +151,18 @@ function offline(): void {
   vi.stubGlobal('fetch', () => Promise.reject(new Error('the cache should have answered')));
 }
 
+/**
+ * Uses a cached entry again with marking allowed, which is what makes the runtime forget a mark it
+ * was refused (SIG-1196). That is remembered for the life of the process and these tests share one
+ * path, so a test that refuses a mark ends with this.
+ */
+async function forgetRefusedMark(version: string): Promise<void> {
+  refuse.marking = false;
+  offline();
+  // what failed before this is the report, not the entry being gone
+  await resolve('node', version, TARGET).catch(() => undefined);
+}
+
 describe('a runtime nothing has used for thirty days (SIG-1134)', () => {
   beforeEach(() => {
     rmSync(join(box, 'cache'), { force: true, recursive: true });
@@ -245,7 +257,11 @@ describe('a runtime nothing has used for thirty days (SIG-1134)', () => {
       offline();
       refuse.marking = true;
 
-      expect(await resolve('node', '9.9.1', TARGET)).toBe(join(at, EXE));
+      try {
+        expect(await resolve('node', '9.9.1', TARGET)).toBe(join(at, EXE));
+      } finally {
+        await forgetRefusedMark('9.9.1');
+      }
     });
   });
 
@@ -432,6 +448,58 @@ describe('a runtime nothing has used for thirty days (SIG-1134)', () => {
 
       expect(existsSync(old)).toBe(false);
       expect(existsSync(recent)).toBe(true);
+    });
+
+    it(
+      'should keep an entry whose use this build was refused a mark for (SIG-1196)',
+      COLD,
+      async () => {
+        expect(box.startsWith(tmpdir())).toBe(true);
+
+        // a cache shared between users: the owner of the marker is somebody else, so this
+        // build's use of the entry cannot be recorded, and the marker says it is ninety days old
+        const used = entry('9.9.1', { used: 90 });
+        const unused = entry('9.9.2', { used: 90 });
+        offline();
+        refuse.marking = true;
+
+        try {
+          expect(await resolve('node', '9.9.1', TARGET)).toBe(join(used, EXE));
+
+          // the same build then downloads a Bun cross target's runtime, which sweeps `node/` too
+          refuse.marking = false;
+          bunOrigin();
+
+          expect(existsSync(await bunTargetRuntime(VERSION, TARGET))).toBe(true);
+
+          expect(existsSync(unused)).toBe(false);
+          expect(existsSync(used)).toBe(true);
+        } finally {
+          await forgetRefusedMark('9.9.1');
+        }
+      }
+    );
+
+    it('should sweep an entry again once a mark of it succeeds (SIG-1196)', COLD, async () => {
+      expect(box.startsWith(tmpdir())).toBe(true);
+
+      const at = entry('9.9.1', { used: 90 });
+      offline();
+      refuse.marking = true;
+      await resolve('node', '9.9.1', TARGET);
+
+      // the next use is marked, which forgets the refusal; the marker is then backdated, so the
+      // entry is what a sweep would remove if it were not being remembered
+      refuse.marking = false;
+      await resolve('node', '9.9.1', TARGET);
+      const when = new Date(Date.now() - 90 * DAY);
+      utimesSync(join(at, MARKER), when, when);
+      utimesSync(at, when, when);
+      nodeOrigin();
+
+      await resolve('node', VERSION, TARGET);
+
+      expect(existsSync(at)).toBe(false);
     });
 
     // `rmdirSync()` of a link is `ENOTDIR` off Windows and removes the junction on it, so only

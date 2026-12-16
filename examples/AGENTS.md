@@ -2984,8 +2984,86 @@ example's, which is the claim SIG-712 makes and `cloud-shell` already made once.
   `enableSelection()` call dropped fails the first two in each syntax, the `selectable` props
   fail the third, and the `enableSelection()` line dropped from an entry fails its test.
 
-- **Not done:** a windowed Markdown view, which is SIG-468's; a reply that is rendered as it
-  is cut rather than rebuilt; and a `newline` key on `Repl`.
+- **The transcript builds only the messages in view, because measured, 45% of the pieces at
+  three hundred replies took longer than a frame (SIG-857).** The ticket asked whether a long conversation
+  needs windowing by bubble, a `MarkdownViewer` per reply, or nothing, and said to measure
+  first, since SIG-771's incremental layout was thought to be the real cost. It had
+  landed, and it was not enough. `examples/chat/scripts/benchmark.js` runs the chat itself (`root.ui.ts`, over
+  `runApp()` and a terminal that only counts, 100 by 40) with N earlier replies behind
+  it, then streams replies in and times each piece that lands: the piece let through, and the
+  frame that shows it, over 300 pieces unless `--pieces` says more. N is typed through the line editor and answered by the real
+  `streamReply()`, the canned Markdown cycled (code, shell, JSON, a table, a list, a quote), so
+  every bubble is built as a live one is. The harness is the system monitor's `measureFrames()`,
+  which gained a `ready` hook and `countingTerminal()` its `stdin` for this, and nothing else
+  of it changed. A piece arrives when the loop says: the assistant's `pace` is a number
+  (7777 ms) no other timer asks for, and a timer of exactly that is the benchmark's -- fired
+  at once while the conversation is built, so 1,000 replies take seconds, and held until
+  `step()` lets it through while measuring. Taken on node 26.14.0 on an Apple M5 Pro, three runs
+  each, at a load average of 4 to 16 from other agents' work, so ranges and not points:
+
+  | earlier replies | elements before | piece p50 before |   p95 before |   max before | elements after |    p50 after |    p95 after |    max after |
+  | --------------- | --------------: | ---------------: | -----------: | -----------: | -------------: | -----------: | -----------: | -----------: |
+  | 0               |             364 |     0.66 to 0.68 | 1.28 to 1.41 | 2.70 to 3.59 |            365 |         0.67 | 1.31 to 1.34 | 2.50 to 3.25 |
+  | 30              |           3,241 |             0.60 | 5.25 to 5.81 | 12.7 to 13.9 |            375 |         0.54 | 1.51 to 1.59 | 2.48 to 2.59 |
+  | 300             |          28,376 |     26.5 to 32.5 |     61 to 76 |   123 to 148 |            374 | 0.67 to 0.69 | 1.39 to 1.45 | 2.29 to 2.43 |
+  | 1,000           |          93,676 |       100 to 151 |   232 to 300 |   484 to 547 |            374 | 0.67 to 0.70 | 1.48 to 1.63 | 2.64 to 4.28 |
+
+  **The cost is two populations, and a median says which one it landed in.** The "before"
+  p50 above is over the script's default 300 pieces, which fall mostly inside one expensive
+  reply; over 900 pieces the p50 at 300 replies is 3.0 ms and **45% of the pieces are over
+  16.7 ms** (the script prints that share), with a p95 of 76 ms, and at 1,000 replies it is the
+  same 45% with a p95 of 278 ms. Measured in chunks of fifty pieces with the windowing off, the
+  medians alternate between about 1.5 ms and 40 to 60 ms over the same 28,000-element tree, so
+  the layout is incremental for some pieces and not for the others; which kind is the second was
+  not isolated here. Letting a piece through is 0.02 ms and 47 to 55 elements change a piece in
+  both populations, so the frame is all of it. A frame at 60 a second is 16.7 ms and the real
+  assistant's `pace` is 25 ms between pieces, so half the pieces taking a frame or more, with a
+  p95 of several frames, is a reply that stutters while the prompt is typed into the same loop.
+  After the change the same run is 0% over a frame at 300 and at 1,000 replies, with a p50 of
+  0.54 to 0.55 and a p95 of 1.5. The full-screen entry in
+  `packages/sigil/src/renderer/AGENTS.md` holds the system monitor to 3 ms a frame, and the
+  decision here is **window by bubble**: `src/transcript.ts`.
+  `MarkdownViewer` per reply was never the answer -- a reply is one or two pieces, which is
+  SIG-468's own note -- and "nothing" is what the table above measured.
+
+- **A message is built when it is within a page of the view, and its height is the
+  layout's.** `Messages()` is a column of two spacers round a `For` of the messages built,
+  which both roots place and neither writes (a `row` function is what differs between the
+  twins). `ScrollBox`'s `rows` would have been the thing to reuse and holds a **fixed** height
+  on purpose (its own entry says an estimate is a scrollbar that lies), and a bubble is not
+  one height. `MarkdownViewer` has the shape needed, prefix sums and a window of unequal
+  pieces, and is written for the pieces of a Markdown document; a general windowed column is a
+  component of its own and is not what this ticket is. So the chat has its own, small, in the
+  example: a message's rows are measured by the layout's `onLayout` on the column the first
+  time it is built and kept by `id`, and until then they are `estimateRows()`, the source's
+  lines at the bubble's width plus the chrome (exact for plain text, a few rows out for a
+  table or a code block). The window is the messages that meet `offset - view` to `offset +
+  2 * view`, which is a page of them each way, so a page or a wheel notch lands on messages that
+  are built. The spacers and the `For` are written from one `State` in effects of the same
+  flush, so the two are never of two windows. A reply whose message is outside the window is
+  not built, and its stream costs no Markdown: it is appended to a `State` nothing is watching.
+- **A message above the view that turns out another height moves the offset by the
+  difference, and a width that changed puts the view back on its message once the layout is
+  of the new window.** The browser's scroll anchoring, for the reason `MarkdownViewer`'s is:
+  scrolling up builds a message that was a guess, and without the move everything the
+  reader was looking at slides by the error. Not while following, where the scroll box owns the
+  end. A new width forgets every height, because each was for another width, and writes the
+  anchor -- the message at the top and how far into it -- to be applied by the first
+  `onLayout` whose spacers are the window's own heights. Written at once it is clamped: the
+  offset is a number in the new heights and the layout still has the old content, whose end is
+  nearer, and an offset at the end is following again -- found by a test that scrolled up one
+  page of a long conversation and narrowed the window, which came back to the end.
+  Pinned by `should build only the messages near the view, and not the whole conversation`
+  and `should read back to the first message, and build the ones it reaches` (windowing off
+  fails both), `should not move what the reader sees when a message above it is built and
+  measured` (scrolling up three rows at a time through code and table replies with every
+  height unknown; the shift taken out fails it at step 23) and `should stay on the message
+  the reader was on when a long conversation is made narrower` (the anchor applied at once
+  fails it), and `test/transcript.test.ts` for the arithmetic.
+- **Not done:** a general windowed column component for `@ttylabs/sigil`, which this would
+  be the first caller of; a reply that is rendered as it is cut rather than rebuilt (which is
+  also what would make a piece cheaper inside the window, where it is now 0.6 ms); and a
+  `newline` key on `Repl`.
 
 ### Recordings of the examples, for the website gallery (SIG-298)
 
@@ -3192,3 +3270,46 @@ throwing `Error` for everything and leaving the class to the one place it matter
   both entries -- the built `bin` and `src/ui.ts` -- with a file that is not there and reads stderr:
   the message, no stack, no generic line, exit `1`. Both fail when the class is wrong: the built one
   for the missing message and the generic line, the source one for the stack under it.
+
+### A command-line example, with a native addon inside its binary (SIG-1246)
+
+`examples/xxhash` is the first example that is not a full-screen app: a command
+that hashes files and standard input with `@node-rs/xxhash`, a napi-rs package
+that is JavaScript around a prebuilt `.node` file. It exists to prove that
+`sigil package` can make a working binary of an app that depends on one, and
+the proof is what the example is for, so it is not a TUI and is kept out of
+everything that assumes one.
+
+- **A manifest says so: `"sigil": { "screen": false }`.** The contract above
+  (an `App`, a `stylesheet`, a `ui` entry, a `test/` of frames) and everything
+  built on it -- `examples.test.ts`'s per-example loop, the recordings for the
+  website gallery, the gallery page -- describe a full-screen app, and an
+  example with no screen has none of it. `hasNoScreen()` in
+  `packages/cli/test/recordings/examples.ts` reads the field, and the three
+  consumers (`examples.test.ts`, `recordings.test.ts`, `website/test/gallery.test.ts`)
+  skip such an example from the screen checks. It is **a field the example
+  declares** and not a list in a test, so the next command-line example joins
+  by saying what it is, and `examples.test.ts` checks it against a contract of
+  its own: private, ESM, the workspace's `@ttylabs/sigil`, `src/index.ts`
+  exporting the schema, one `bin` named for the example, a `dev` script that
+  runs it from source, and `package:node` and `package:bun` scripts.
+- **It has no `build` script, and that is deliberate.** `sigil build` cannot
+  make this app: the addon is a `.node` file and `sigil build` writes a
+  directory of modules with nowhere to put one (`UNLOADABLE_DEPENDENCY`, with
+  a hint that says `sigil package`). The scripts that run the example are
+  `package:node` and `package:bun`. Having no `build` is also what keeps it out
+  of the two `--filter` lists in the root manifest, which name exactly the
+  packages and examples that have one, so nothing in the root changed to add it.
+- **Its dependency is pinned exactly** (`@node-rs/xxhash` `1.7.8`), like every
+  dependency in the workspace, and for a stronger reason than most: it is the
+  addon installed on the machine that packages the app that ships in the
+  binary. `1.7.8` and not a later major because it is the napi-rs loader shape
+  the ticket named -- a `require()` of `./xxhash.<platform>.node`, then of
+  `@node-rs/xxhash-<platform>`, each in a `try` -- which is the case the
+  unresolved-import gate has to be left on for.
+- **The tests run the app, and `packages/cli/test/package-addon.test.ts` runs
+  the binary.** `test/app.test.ts` calls the schema through `main()` with a
+  file of `hello` and checks the three digests, so the example is correct
+  before it is packaged; the binary's tests are in the toolchain's package
+  because they need `sigil package` and a compiler, and say what they prove
+  there.

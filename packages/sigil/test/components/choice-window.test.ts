@@ -1,3 +1,4 @@
+import { gridMultiselect } from '../../src/components/grid-multiselect.js';
 import { groupMultiselect } from '../../src/components/group-multiselect.js';
 import { multiselect, select, separator } from '../../src/components/prompt.js';
 import { Element } from '../../src/element/index.js';
@@ -472,5 +473,71 @@ describe('groupMultiselect() rows built as the window moves', () => {
 
     await type(ui.stdin, ENTER);
     expect(await answer).to.deep.equal(['item 2']);
+  });
+});
+
+/**
+ * SIG-1252: `gridMultiselect()` draws its rows through the same window, with a built
+ * row holding every column, so a grid of any number of rows costs what a screenful
+ * does -- and a heading's box is read off a count kept as cells change, not by
+ * walking the line it heads.
+ */
+async function gridCost(rows: number, keys: string[]): Promise<{ build: number; keys: number }> {
+  const ui = screenSetup({ columns: 40, rows: 10 });
+  let answer: Promise<unknown> = Promise.resolve();
+
+  const build = await writes(async () => {
+    answer = gridMultiselect({
+      ansi: ui.ansi,
+      columns: ['linux', 'macos', 'windows'],
+      message: 'Pick',
+      rows: Array.from({ length: rows }, (_, i) => `row ${i}`),
+      terminal: ui.terminal,
+    }).catch(() => undefined);
+    await tick();
+  });
+  const pressed = await writes(() => type(ui.stdin, ...keys));
+
+  await type(ui.stdin, CTRL_C);
+  await answer;
+  return { build, keys: pressed };
+}
+
+describe('gridMultiselect() builds only the rows on screen', () => {
+  const LEFT = '\u001b[D';
+  const RIGHT = '\u001b[C';
+
+  it('should build at fifty rows what it builds at five thousand', async () => {
+    const small = await gridCost(50, []);
+    const large = await gridCost(5000, []);
+
+    expect(large.build).to.be.greaterThan(0);
+    expect(large.build).to.equal(small.build);
+  });
+
+  it('should write as much per key at five thousand rows as at fifty', async () => {
+    // past the bottom of the window and back, a cell, a row and a column ticked and
+    // cleared, every cell ticked and flipped, and the jump from either end
+    const keys = [
+      ...Array(14).fill(DOWN),
+      ...Array(14).fill(UP),
+      SPACE,
+      LEFT,
+      SPACE,
+      UP,
+      RIGHT,
+      SPACE,
+      SPACE,
+      'a',
+      'i',
+      END,
+      HOME,
+      UP,
+    ];
+    const small = await gridCost(50, keys);
+    const large = await gridCost(5000, keys);
+
+    expect(large.keys).to.be.greaterThan(0);
+    expect(large.keys).to.equal(small.keys);
   });
 });

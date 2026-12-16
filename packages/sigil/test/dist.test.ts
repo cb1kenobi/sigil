@@ -1259,6 +1259,8 @@ const CEILINGS: Record<string, [kib: number, measured: number]> = {
   'components/field-layout': [241, 122_875],
   'components/file-picker': [544, 278_258],
   'components/fuzzy': [12, 5_734],
+  // added by SIG-1252: the grid's module and the prompt stack it is drawn with
+  'components/grid-multiselect': [640, 327_447],
   // SIG-774: `PromptBack` came out of the prompt module; was 285,593 B with it
   'components/group': [437, 223_724],
   'components/group-multiselect': [526, 269_187],
@@ -1381,6 +1383,9 @@ const CEILINGS: Record<string, [kib: number, measured: number]> = {
   // generated" in `src/i18n/AGENTS.md`. `the internal/i18n-keys entry` below is what
   // says the figure is the key table and not something pulled in beside it
   'internal/i18n-keys': [18, 8_197],
+  // SIG-1246: what a packaged binary runs to load an addon it carries, 4,557 B over four modules --
+  // the cache path, the `CLIError` brand and `escapeControls()`, and `node:` builtins
+  'internal/addon': [10, 4_557],
   // SIG-324: a `commands.json` is read with the config module's JSONC reader,
   // which brings `__` and the debug logger with it -- 2,604 B over two before
   'internal/routes': [32, 16_234],

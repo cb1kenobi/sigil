@@ -49,8 +49,18 @@ export {
   type Severity,
 } from './diagnostic.ts';
 export {
+  addonName,
+  addonPlugin,
+  assertAddonsFit,
+  binaryKind,
+  strayAddons,
+  type Addon,
+  type BinaryKind,
+} from './addons.ts';
+export {
   bundleApp,
   hash,
+  inlinedDirectories,
   WORK_DIR,
   type BuiltChunk,
   type ChunkLoads,

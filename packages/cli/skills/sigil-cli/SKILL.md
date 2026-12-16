@@ -310,6 +310,13 @@ it embeds is staged under `node_modules/.sigil/`. Run `sigil build` as well if
   - `--runtime node` for an app that inlines a package whose manifest names
     `node` in `"sigil": { "external" }`, such as `@ttylabs/pty` (`--runtime bun`
     takes it);
+  - a `--target` that none of the addons a native package reaches is for:
+    nothing is downloaded. A package that is the only `optionalDependencies`
+    entry of every package importing it (`fsevents` under chokidar), or a `.node`
+    file the bundle does not reach, is a warning and the importer copes or the
+    package's own fallback runs. An addon that a
+    literal `require` or `import` reaches is carried in the binary and written
+    to the user's cache on first run, so leave it out of `external`;
   - an app that imports `@ttylabs/sigil/updates` without an `updateCheck` in
     `sigil.json` (use `"type": "none"` to say it checks nothing);
   - `--runtime node` for an app with top-level `await` in its own modules.

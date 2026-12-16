@@ -15,9 +15,9 @@
 
 import { AssistantBody } from './body.ts';
 import { type Chat, linesOf, type Message, useChat, whoLabel } from './chat.ts';
+import { Messages } from './transcript.ts';
 import { ScrollBox } from '@ttylabs/sigil/components';
 import type { Element } from '@ttylabs/sigil/element';
-import { For } from '@ttylabs/sigil/renderer';
 
 export { stylesheet } from './common.ts';
 
@@ -64,15 +64,17 @@ export function App(): Element {
   const chat: Chat = useChat();
 
   const messages = (
-    <For each={() => chat.messages.get()} props={{ class: 'messages' }}>
-      {(message: Message) => <MessageView chat={chat} message={message} />}
-    </For>
+    <Messages
+      row={(message: Message) => <MessageView chat={chat} message={message} />}
+      transcript={chat.transcript}
+    />
   );
   const transcript = (
     <ScrollBox
       props={{ class: 'transcript' }}
       children={() => messages}
       onResize={chat.onResize}
+      onScroll={chat.onScroll}
       tail={chat.following}
     />
   );

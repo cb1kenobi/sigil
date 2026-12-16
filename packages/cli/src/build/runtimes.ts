@@ -1837,7 +1837,23 @@ const STALE_ENTRY = 30 * 24 * 60 * 60 * 1000;
 const USED = '.sigil-used';
 
 /**
- * Records that a build is using a cache entry now: one `utimes` of `USED` inside it.
+ * The entries this process tried to mark as used and could not (SIG-1196), which its sweeps leave
+ * alone.
+ *
+ * In a cache shared between users, `utimes` with an explicit time is the file's owner's to do, so
+ * a build by another user cannot make its use count: the entry looks as old as its owner's last
+ * use. A sweep that then removed it would remove a runtime this very process resolved a moment
+ * earlier -- `sigil package` resolves the `bun` it bundles with, then downloads a cross target's
+ * runtime, which sweeps `bun/`. What a build is using is what it has just marked, so a mark that
+ * failed is the one thing that says "in use" here and the sweep honors it. Per process, since the
+ * claim is about this build and the entry's own marker can say nothing more.
+ */
+const unmarked = new Set<string>();
+
+/**
+ * Records that a build is using a cache entry now: one `utimes` of `USED` inside it. A mark that
+ * fails is remembered in `unmarked` (SIG-1196), which also takes an entry `sweepUnused()` could not
+ * start a clock for: harmless, since the sweep keeps a markerless entry anyway.
  *
  * Best effort and silent, like every step of a sweep: an entry that cannot be marked is only one
  * whose clock does not restart, and a failed mark must never fail the build that is using it. A
@@ -1856,15 +1872,22 @@ function markUsed(entry: string): void {
     if (lstatSync(marker).isFile()) {
       utimesSync(marker, now, now);
     }
+
+    unmarked.delete(entry);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
       try {
         // `wx`, which does not follow a link either: a dangling one is `EEXIST` rather than a new file
         // made where it points
         writeFileSync(marker, '', { flag: 'wx' });
+        unmarked.delete(entry);
       } catch {
         // the entry is gone, or cannot be written to
+        unmarked.add(entry);
       }
+    } else {
+      // a mark this process was refused: it is using the entry and cannot say so (SIG-1196)
+      unmarked.add(entry);
     }
   }
 }
@@ -1884,7 +1907,8 @@ function markUsed(entry: string): void {
  * A version directory is removed once it has gone thirty days without a build using it, which is
  * the later of its `USED` marker's modification time and the directory's own -- so an entry
  * somebody is writing into is as recent as that write. An entry with no marker is given one and
- * kept, since it is either from before the marker existed or has just been made. Best effort and silent, and **per
+ * kept, since it is either from before the marker existed or has just been made. An entry this process
+ * was refused a mark for is left alone too (SIG-1196). Best effort and silent, and **per
  * entry**: one that cannot be examined or removed, a dangling symlink or a directory that cannot
  * be deleted, must not stop the rest being tidied.
  *
@@ -1924,6 +1948,9 @@ function sweep(root: string): void {
  * is left as it is -- not marked, not removed through, not read. A marker that is a dangling link
  * would otherwise have `markUsed()` create its target.
  *
+ * An entry this process was refused a mark for is left alone (SIG-1196): it is in use here, and the
+ * marker's age is another user's.
+ *
  * @param at - The version directory.
  * @throws Whatever the file system throws, for `sweep()`'s per-entry catch.
  */
@@ -1933,6 +1960,11 @@ function sweepUnused(at: string): void {
   const own = lstatSync(at);
 
   if (!own.isDirectory()) {
+    return;
+  }
+
+  // this process is using it and could not say so: the marker's age is not the entry's (SIG-1196)
+  if (unmarked.has(at)) {
     return;
   }
 

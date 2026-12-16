@@ -441,6 +441,13 @@ export const BUN_COMPILES_FROM = '1.2.21';
 
 /** What `compile()` was asked to do. */
 export interface CompileOptions {
+  /**
+   * Files the binary carries beside the bundle, by the name the bundle reads each under:
+   * `node:sea`'s `getRawAsset()` takes it. For Node, whose single executable has nowhere else to
+   * put a native addon (SIG-1246). Bun has no use for it -- it embeds what the bundle imports --
+   * and ignores it.
+   */
+  readonly assets?: Readonly<Record<string, string>>;
   /** The bundle to embed -- ESM for Bun, the flat `.cjs` for Node. */
   readonly entry: string;
   /** Where the binary goes, including any `.exe`. */
@@ -893,6 +900,8 @@ function seaConfig(dir: string, options: CompileOptions): string {
     config,
     `${JSON.stringify(
       {
+        // only when there are some: a config with an empty `assets` is a different config
+        ...(options.assets && Object.keys(options.assets).length && { assets: options.assets }),
         disableExperimentalSEAWarning: true,
         main: options.entry,
         output: options.out,

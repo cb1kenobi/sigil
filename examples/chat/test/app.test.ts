@@ -14,7 +14,8 @@ import {
 import * as jsx from '../src/root.tsx';
 import * as tag from '../src/root.ui.ts';
 import { type App, runApp } from '@ttylabs/sigil/app';
-import type { Element } from '@ttylabs/sigil/element';
+import { scrollControl } from '@ttylabs/sigil/components';
+import { type Element, scrollBy } from '@ttylabs/sigil/element';
 import { enableSelection, provideContext } from '@ttylabs/sigil/renderer';
 import { createTestTerminal, ctrl, frame, KEYS, type TestTerminal } from '@ttylabs/sigil/testing';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -179,6 +180,31 @@ function drag(from: { x: number; y: number }, to: { x: number; y: number }): str
     `${ESC}[<32;${to.x + 1};${to.y + 1}M`,
     `${ESC}[<0;${to.x + 1};${to.y + 1}m`,
   ];
+}
+
+/** The first element in a tree with a class. */
+function findByClass(root: Element, name: string): Element {
+  const stack: Element[] = [root];
+  for (let at = stack.pop(); at !== undefined; at = stack.pop()) {
+    if (at.classes.includes(name)) {
+      return at;
+    }
+    stack.push(...at.children);
+  }
+  throw new Error(`No element has the class ${name}`);
+}
+
+/** How many messages are built: the boxes of a bubble or of a note, wherever they are in the tree. */
+function builtMessages(app: App): number {
+  let count = 0;
+  const stack: Element[] = [app.view.root];
+  for (let at = stack.pop(); at !== undefined; at = stack.pop()) {
+    if (at.classes.includes('message') || at.classes.includes('note')) {
+      count++;
+    }
+    stack.push(...at.children);
+  }
+  return count;
 }
 
 /** A bubble as the screen shows it: where its border is, and what is inside. */
@@ -630,6 +656,189 @@ for (const [syntax, root] of [
         expect(reply?.lines.length).toBeGreaterThan(wide);
         // and nothing was lost to the fold
         expect((reply?.lines ?? []).join('')).toContain('timer');
+      });
+    });
+
+    describe('a long conversation (SIG-857)', () => {
+      /**
+       * A conversation of `replies` messages and the short model's answers to them, each
+       * message its own words so that a bubble on screen says which it is.
+       */
+      async function converse(chat: Mounted, replies: number): Promise<void> {
+        await chat.type('/model sigil-mini');
+        await chat.press(KEYS.enter);
+        for (let i = 0; i < replies; i++) {
+          await chat.say(`message ${i}`);
+        }
+      }
+
+      it('should build only the messages near the view, and not the whole conversation', async () => {
+        const chat = await mount(root, { rows: 24 });
+        await converse(chat, 40);
+
+        // a note, and a message and its reply forty times over
+        const everything = 1 + 2 * 40 + 1;
+        expect(builtMessages(chat.app)).toBeGreaterThan(0);
+        expect(builtMessages(chat.app), 'messages built').toBeLessThan(everything / 3);
+        // and the end of it is what is on screen
+        expect(chat.screen()).toContain('message 39');
+        expect(newest(chat.rows())).toMatch(/good question|better answer/);
+      });
+
+      it('should read back to the first message, and build the ones it reaches', async () => {
+        const chat = await mount(root, { rows: 24 });
+        await converse(chat, 30);
+
+        for (let i = 0; i < 60 && !chat.screen().includes('message 0'); i++) {
+          await chat.press(KEYS.pageUp);
+        }
+        const top = chat.screen();
+        expect(top, 'the first message is reachable').toContain('message 0');
+        expect(top).toContain('scrolled up: PageDown follows');
+        // and what is not near the top is not built
+        expect(builtMessages(chat.app), 'messages built').toBeLessThan(25);
+        expect(top).not.toContain('message 29');
+
+        for (let i = 0; i < 80 && chat.rows()[0]?.includes('scrolled up'); i++) {
+          await chat.press(KEYS.pageDown);
+        }
+        expect(chat.rows()[0]).not.toContain('scrolled up');
+        expect(chat.screen()).toContain('message 29');
+      });
+
+      it('should scroll through a long conversation leaving no message out and no bubble cut', async () => {
+        const chat = await mount(root, { rows: 24 });
+        await converse(chat, 30);
+
+        const seen = new Set<number>();
+        const note = (): void => {
+          for (const found of bubbles(chat.rows())) {
+            expect(found.cut, 'rows with a side missing').toBe(0);
+          }
+          for (const row of chat.rows()) {
+            for (const word of row.matchAll(/message (\d+)/g)) {
+              seen.add(Number(word[1]));
+            }
+          }
+        };
+        note();
+        for (let i = 0; i < 80 && !seen.has(0); i++) {
+          await chat.press(KEYS.pageUp);
+          note();
+        }
+        // every message was on screen at some page of the way up: nothing was left a gap
+        expect([...seen].sort((x, y) => x - y)).toEqual(Array.from({ length: 30 }, (_, i) => i));
+      });
+
+      it('should finish a reply that is out of the window, and show it whole when it is reached', async () => {
+        const chat = await mount(root, { pace: 4, rows: 24 });
+        await converse(chat, 14);
+        await chat.type('one more');
+        await chat.press(KEYS.enter);
+        // read back a long way, so the reply arriving at the end is not built
+        for (let i = 0; i < 12; i++) {
+          await chat.press(KEYS.pageUp);
+        }
+        const before = chat.rows();
+        expect(before[0]).toContain('scrolled up');
+        await chat.idle();
+        expect(chat.rows().slice(1, 6).map(said), 'the reader stays where they were').toEqual(
+          before.slice(1, 6).map(said)
+        );
+
+        for (let i = 0; i < 80 && chat.rows()[0]?.includes('scrolled up'); i++) {
+          await chat.press(KEYS.pageDown);
+        }
+        const reached = chat.rows();
+        expect(reached[0]).not.toContain('scrolled up');
+        expect(newest(reached)).toMatch(/answer to it\.|screen is doing:/);
+        expect(chat.screen()).toContain('one more');
+      });
+
+      it('should build nothing of a conversation that was cleared', async () => {
+        const chat = await mount(root, { rows: 24 });
+        await converse(chat, 20);
+        await chat.say('/clear');
+
+        expect(chat.screen()).toContain('The conversation is cleared.');
+        expect(chat.screen()).not.toContain('message 19');
+        expect(builtMessages(chat.app)).toBe(1);
+        // and the next message starts from the top of what is left
+        await chat.say('message again');
+        expect(chat.screen()).toContain('message again');
+        expect(builtMessages(chat.app)).toBe(3);
+      });
+
+      it('should stay on the message the reader was on when a long conversation is made narrower', async () => {
+        const chat = await mount(root, { columns: 90, rows: 24 });
+        await converse(chat, 30);
+        await chat.press(KEYS.pageUp);
+        const asked = /message \d+/.exec(chat.rows().slice(1).join('\n'))?.[0];
+        expect(asked, 'a message on screen').toBeDefined();
+
+        // every reply is taller by the fold, so the end is further off than the old content
+        // says: an offset written before the layout has the new heights is clamped to the old
+        // end, which is following again
+        chat.term.resize(50, 24);
+        await chat.until((s) => s.includes(asked as string), 'the same message');
+        await chat.settle();
+        expect(chat.rows()[0], 'still reading back').toContain('scrolled up');
+      });
+
+      it('should not move what the reader sees when a message above it is built and measured', async () => {
+        // replies of code and tables, whose height is not what their source says
+        const chat = await mount(root, { columns: 90, rows: 24 });
+        for (let i = 0; i < 10; i++) {
+          await chat.say(i % 2 === 0 ? `show me code ${i}` : `compare table ${i}`);
+        }
+        await chat.press(KEYS.pageUp);
+        // every height kept was for the old width, so the messages that scrolling up builds
+        // are guessed at until the layout has seen them
+        chat.term.resize(50, 24);
+        await chat.until((s) => s.includes('scrolled up'), 'the narrow window');
+        await chat.settle();
+
+        const viewport = scrollControl(findByClass(chat.app.view.root, 'transcript'))?.viewport;
+        expect(viewport, 'the scroll box').toBeDefined();
+        // three rows at a time, a long way: up through messages nothing has measured
+        for (let step = 0; step < 100 && (viewport?.scroll?.y ?? 0) > 0; step++) {
+          const before = chat.rows().slice(1, 10).map(said);
+          const was = viewport?.scroll?.y ?? 0;
+          if (viewport) {
+            scrollBy(viewport, 0, -3);
+          }
+          await chat.settle();
+          // what was at the top is three rows down, whatever was built above meanwhile: the
+          // offset moves by more than that when a message above turned out another height,
+          // and the screen does not
+          const moved = Math.min(3, was);
+          expect(
+            chat
+              .rows()
+              .slice(1 + moved, 10)
+              .map(said),
+            `step ${step}`
+          ).toEqual(before.slice(0, 9 - moved));
+        }
+        expect(chat.screen(), 'read up to the first message').toContain('show me code 0');
+      });
+
+      it('should keep the reader where they are when the window is made narrower', async () => {
+        const chat = await mount(root, { columns: 90, rows: 24 });
+        await converse(chat, 30);
+        for (let i = 0; i < 10; i++) {
+          await chat.press(KEYS.pageUp);
+        }
+        const before = bubbles(chat.rows()).find((b) => /^message \d+/.test(b.lines.join(' ')));
+        const which = /^message \d+/.exec(before?.lines.join(' ') ?? '')?.[0];
+        expect(which, 'a message to hold on to').toBeDefined();
+
+        chat.term.resize(50, 24);
+        await chat.until((s) => s.includes(which as string), 'the message the reader was on');
+        expect(chat.rows()[0]).toContain('scrolled up');
+        for (const found of bubbles(chat.rows())) {
+          expect(found.cut, 'rows with a side missing').toBe(0);
+        }
       });
     });
 

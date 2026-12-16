@@ -24,6 +24,11 @@ import { getHeapStatistics } from 'node:v8';
  * @property {() => import('@ttylabs/sigil/element').Element} App - The root, taking no props.
  * @property {() => void | Promise<void>} step - Moves the data on by one reading.
  * @property {readonly (string)[]} [sheets] - Its stylesheets.
+ * @property {(handle: { app: import('@ttylabs/sigil/app').App, stdin: import('node:stream').PassThrough }) => void | Promise<void>} [ready] -
+ *   Called once the app has mounted, before the first frame is measured, with what a
+ *   workload needs to be driven from outside: the app, and the stdin a key is typed into.
+ *   A workload that has to be brought to a state first -- a conversation that is long
+ *   before the measuring starts -- does it here.
  */
 
 /**
@@ -40,7 +45,8 @@ import { getHeapStatistics } from 'node:v8';
  * A terminal of a given size whose output is counted and dropped.
  *
  * @param {{ columns: number, rows: number, colorLevel?: 0 | 1 | 2 | 3 }} size
- * @returns {{ terminal: import('@ttylabs/sigil/terminal').Terminal, readonly bytes: number }}
+ * @returns {{ terminal: import('@ttylabs/sigil/terminal').Terminal, readonly bytes: number,
+ *   stdin: import('node:stream').PassThrough }}
  */
 export function countingTerminal({ columns, rows, colorLevel = 3 }) {
   let bytes = 0;
@@ -77,6 +83,7 @@ export function countingTerminal({ columns, rows, colorLevel = 3 }) {
     get bytes() {
       return bytes;
     },
+    stdin,
     terminal,
   };
 }
@@ -158,6 +165,7 @@ export async function measureFrames(workload, opts = {}) {
   };
 
   try {
+    await workload.ready?.({ app, stdin: sink.stdin });
     const first = await once();
     for (let i = 0; i < warmup; i++) {
       await once();

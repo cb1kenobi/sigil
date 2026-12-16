@@ -7,6 +7,13 @@
  */
 
 /**
+ * The rows between one message and the next, which the stylesheet gives each message as
+ * a bottom margin and the transcript adds to a message's height to place the ones that are
+ * not built (SIG-857).
+ */
+export const MESSAGE_GAP = 1;
+
+/**
  * The layout, and the colour of a bubble.
  *
  * A cell grid has no rounded corner with a tail, so a bubble says who spoke two ways
@@ -30,17 +37,18 @@
  * out past its edge. The transcript is a `ScrollBox`, and it now lets its content be as
  * narrow as the viewport (SIG-853), so the bubble keeps its width and breaks the word.
  */
-export const stylesheet = `
+export const stylesheet: string = `
   .app { flex-direction: column; flex-grow: 1 }
   .header { flex-direction: row; height: 1; padding: 0 1; column-gap: 2 }
   .header text { white-space: nowrap; flex-shrink: 0 }
   .brand { font-weight: bold }
   .transcript { flex-grow: 1; min-height: 0 }
   .messages { flex-direction: column; flex-grow: 1; padding: 1 1 0 1 }
-  .message { flex-direction: column; margin-bottom: 1 }
+  .window { flex-direction: column }
+  .message { flex-direction: column; margin-bottom: ${MESSAGE_GAP} }
   .message-user { align-items: flex-end }
   .message-assistant { align-items: flex-start }
-  .note { flex-direction: column; margin-bottom: 1 }
+  .note { flex-direction: column; margin-bottom: ${MESSAGE_GAP} }
   .bubble { flex-direction: column; max-width: 80%; border: round; padding: 0 1 }
   .who-user { color: cyan }
   .bubble-user { border-color: cyan }
