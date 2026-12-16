@@ -1103,6 +1103,65 @@ interface rather than inventing one. They are written for the surface
   destroyed -- so a grandchild holding a pipe the host has destroyed does not hold the
   child's `close` up. The Bun test has no Windows job, because `bunPty()` skips there.
 
+  **On Windows nothing takes a flooding grandchild down but the pipes, so the real-clock test ends
+  them itself** (SIG-1247). `should report the exit and then close although the pipes never go quiet,
+  on a real clock` timed out at its 20 s on three Windows PRs on 2026-12-16, each with its `afterEach`
+  timing out at 30 s as well, all three in the temp-leak job (node 26, with no coverage). The host was
+  not slow and `exited` was not late: **the child's `close` never came**, because a grandchild still
+  held the pipes and nothing was going to end it. The wait for the report ends in one of two ways, and
+  which is a race. A read that finds the cap 500 ms past gives up and **destroys both pipes**, so the
+  grandchild's next write fails and ends it, and `close` follows. The timer at the cap gives up and
+  **leaves the pipes flowing**, which is the design (what the grandchild writes after the give-up still
+  reaches the screen). On POSIX the test's `kill()` then sends `SIGHUP` to the child's group and the
+  flood dies with it; on Windows `kill()` is the child alone, the grandchild is `detached` (SIG-833)
+  and has no group to be in, and it floods for as long as somebody reads, so `close` waits for a flood
+  that has no end. The test body waited for that `close` and so did the hook, which is the 20 s and the
+  30 s.
+
+  Measured on a `windows-latest` runner (node 26, two busy loops beside it, a throwaway workflow on
+  the branch): a copy of the test that wrote a trace saw `exited` after **2.07, 2.33 and 2.42 s** in
+  the three of 210 iterations that hung -- every one of the 207 that closed waited 2.499 s or more, the
+  cap plus `STARVED_MS`, which is the read's give-up -- with 20,000 to 36,000 writes read by 15 s and
+  the grandchild's `node -e "process.stdin.on('end', ...` still running with a parent that had gone.
+  The real file, run 90 times three at a time, failed in 4 with exactly the CI message. With the fix,
+  **450 runs in 450** over the same load, in five jobs. Nothing is slow, so this is **not** a stall
+  (SIG-1219) and the budget of SIG-1235 is not the answer: a larger limit would have waited longer
+  for a flood that never ends.
+
+  The fix is `endPipes()` in `spawn.test.ts`, which destroys the host's end of both pipes, and the
+  real-clock test calls it **on Windows only**, when the read's give-up has not already done so
+  (`stdout.destroyed`). So the one way out keeps its check, on Windows as before: when the read gave
+  up, `close` has to come on its own, and that is what `await closes.get(child)` asserts. The other
+  way out, the timer's give-up, leaves the pipes open by design and ending them is the caller's,
+  which is what the test now does there. It is not done on POSIX because there the `close` after
+  `kill()` is itself a check: it comes only if `SIGHUP` reached the grandchild through the group, so
+  ending the pipes would let the test pass with the group kill broken -- a process-group regression,
+  or a grandchild that started a session of its own. `afterEach` is **not** given the same call: it waits for the `close` of a quiet
+  grandchild that lives `CHATTER_MS` (the SIG-833 entry), and ending the pipes would stop it waiting,
+  so a Windows grandchild would outlive the hook. The test body's call covers the one case that
+  floods, and the hook's 30 s is still for the other.
+
+  **`kill()` is not changed to end the pipes on Windows, and that is argued and not only
+  inherited.** The hang was after a `kill()`, so the question is fair: a Windows app whose child
+  has gone, whose grandchild keeps writing and that calls `kill()` gets the output for ever and no
+  `close`. It stays because `kill()` there is the child alone by decision (the entry above:
+  `taskkill /T` is not taken, and a grandchild is not the child's to end), and ending the pipes in
+  it would lose what the child had written that the host had not yet read -- on POSIX `SIGHUP`
+  gives a child time to write its last words and this would not. What the caller needs is to say it
+  is done with the output, and that is two `destroy()` calls on streams it already owns, which the
+  `kill()` JSDoc says now. If an app turns out to want it as one call, that is a method for it to
+  ask for and not a change to what `kill()` promises.
+
+  **Not changed: `spawn.ts`'s give-up**, because leaving the pipes flowing after the timer's
+  give-up is what keeps a late line on the screen. The probe measured one more thing and left it
+  alone: `exited` reported 3.8, 3.9 and 5.3 s after the exit in 3 of the 207 that closed, past the
+  test's `toBeLessThan(5000)` once, with every one of them closing. That probe ran before the fix,
+  and each of the three hung iterations had left a flooding grandchild running for the rest of the
+  job, so the 5.3 s may be theirs and not the load's; the 450 runs after it passed the bound but
+  did not record `waited`. It is the bound on a hang the comment beside it says it is: a run that
+  reaches it is a loaded runner and not a defect found, and if it recurs it is a ticket of its own
+  with a post-fix trace.
+
   **A Bun host does not hear a child exit once a pipe it reads is flooded, and the cap test
   holds the flood back until it has** (SIG-1202). SIG-1144 made the parent of the never-quiet
   grandchild wait for the grandchild's `r` on stderr before it exited, so that the exit could
