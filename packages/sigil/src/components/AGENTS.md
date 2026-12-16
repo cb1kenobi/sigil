@@ -10440,14 +10440,14 @@ does.
   when the numbers outgrow it (99 to 100) and everything refolds for the room it took;
   it never narrows, since a gutter that moved back would move every line.
 
-  **The example's `ListView` log had a cursor, and a pager has none.** `n` and `N` moved
-  a selected line and the status said `line 40 of 500, 12 lines match`; the pager moves
-  the window and says `match 3 of 12`, and highlights the matches. That is a different
-  and less precise thing -- nothing is selected to copy or to act on -- and it is what
-  moving the log to a pager costs. It is also the pager's own rule everywhere else, and
-  an app whose rows are _acted on_ wants the list and not the pager: that is the line
-  between them, and the ticket's "or records why one does not belong" is this sentence
-  for the cursor. The README and the example's entry say so.
+  **The example's `ListView` log had a cursor, and a pager has none by default.** `n` and
+  `N` moved a selected line and the status said `line 40 of 500, 12 lines match`; the pager
+  moves the window and says `match 3 of 12`, and highlights the matches. That is a
+  different and less precise thing -- nothing is selected to copy or to act on -- and it is
+  what moving the log to a pager cost. It is still the pager's rule everywhere a caller
+  does not ask for more: an app whose rows are _acted on_ and have a selection of their own
+  wants the list, and an app that wants one line to open, copy or inspect passes `cursor`
+  (SIG-806, below).
 
   **A half line is `write()`'s, and `append()` stays whole lines (SIG-805).** The "whole
   lines only" decision above held a partial line out of the pager because it would have
@@ -10508,12 +10508,100 @@ does.
   `content`, because `content` is whole lines and a file read mid-line would then start
   a second line with the rest. Nothing was held in the feed that the pager does not now.
 
-  **SIG-806, a cursor, was not built.** Its ticket says to wait for a caller, and none
-  exists: the log browser is the only app on the pager, and it says in its README that it
-  has no cursor and acts on no line; the dashboard's `pager` is pagination and the
-  file manager's preview is its own element. The decision above stands -- an app whose
-  rows are acted on wants `ListView` -- and a caller that wants to copy or open the line
-  under a cursor is the thing that would change it.
+  **A cursor is an option, and the log browser is the caller that asked (SIG-806).** The
+  ticket said to wait for a caller and the answer above said the same, and what changed was
+  the call that 1.0 ships the backlog: the log browser, which gave its selected row up when
+  it moved to the pager, is the caller, and `y` copies the line under the cursor. `cursor:
+  true` is one highlighted line that the arrows and `j` and `k` move, with the window
+  following it; without the option nothing in the pager changed, and every test that
+  predates it passes untouched.
+
+  **It is a line of the document, named as `lineClass` and a mark name one.** `pager.cursor`
+  counts from the first line ever added, so a trim that leaves the line leaves the number,
+  and `lineAt(index)` is the text -- the drawn text, with escapes stripped, which is what
+  the pager holds. Not a row, which a fold changes, and not a number among the lines
+  shown, which a filter changes. A `State` can be passed instead of `true`, for the reason
+  `tail` takes one: the app reads it in an effect for a label of its own and writes it to
+  move the cursor. The pager mirrors it in `cursorDoc` and writes it only through
+  `publish()`, and what the app writes is put on the nearest line shown and written back
+  where that differs. It is heard by an effect, so it lands on the next flush and not
+  inside the `set()`.
+
+  **While the pager is following, the cursor is the newest line, and that is one rule rather
+  than two.** The follow is the window at the end and the cursor is a line, and a pager
+  that followed with the cursor left behind would show the reader a highlighted line scrolling
+  off the top. So `settleCursor()` puts it on the last line shown whenever `tail` says following,
+  and a key move off that line writes `tail` false **before** the window moves, so the box hears
+  a scroll that agrees with it. Arriving back on the newest line by `j` resumes the follow,
+  as `G` does, **but only if the cursor was somewhere else**: a reader paused with `F` who sits
+  on the newest line and presses `j` has asked for nothing, and `should not resume on a
+  cursor that is already on the newest line of a paused pager` is the guard. A search and a
+  mark landing on the newest line do not resume either (`moveCursor(…, false)`), because
+  neither is the reader asking to follow; one that lands elsewhere pauses a follow, as it
+  would have if the cursor had been moved there by hand.
+
+  **The paging keys and the wheel move the window, and the cursor is carried back into
+  it.** `space`, `b`, `d`, `u` and the wheel scroll as they always did, and `clampCursor()`
+  puts a cursor they left behind on the nearest line that **starts** in the window -- the
+  first one for a window moved past it, the last for one moved before it. Done where the
+  box tells the pager the offset changed (`scrolled()`), so the wheel, the thumb and a
+  refold are covered by one place and not one per key. A window with no line start in it,
+  one line folded across more rows than the window has, leaves the cursor where it is.
+  `syncCursor()` is the whole of it: settle onto a line that is shown, clamp unless
+  following, redraw the classes. It runs at the end of `add()`, `refilter()`,
+  `resized()` and `scrolled()`, which are every way the lines shown or the window can
+  move.
+
+  **Enter is not claimed with a cursor, because it is the app's.** Without one Enter
+  scrolls a row, as it does in `less`; with one, a row-scroll is what `j` already is, and the
+  key that most naturally means "act on this line" is left to reach the app's `onKey`.
+  `should leave Enter to the app` holds it. The other keys that moved a line at a time
+  (`j`, `k`, the arrows) move the cursor, are claimed where the move is zero as `g` at the
+  top is, and are claimed in a document that fits, which the scrolling keys are not:
+  there is somewhere for a cursor to go that a window has not. `g` and `G` put it on the first and
+  last line **shown**, so a filtered pager goes to its own ends.
+
+  **A mark with a cursor is the cursor's line, and the cursor goes to a mark.** `m` saves
+  the line the window starts on, which is `less`'s rule and the wrong one for a reader
+  who has put a cursor on a line and is looking at it; with a cursor it saves that line, and
+  `'` puts the cursor back. The mark's place is still a document line, so it survives
+  everything a mark survives.
+
+  **It is drawn with the focus role, always, and not only while the pager has the focus.**
+  `.sigil-pager-cursor`, `is-current` and `sigil-focus` on every row of the line, the last
+  two being what a `ListView`'s current row carries. The list adds `sigil-focus` only
+  while it is focused, from its own `onFocusChange`; the pager cannot, because `props` is
+  the app's and `page()`'s documentation names `onFocusChange` as one of the hooks the app
+  owns (SIG-428), so owning it would break callers that were right. A cursor drawn
+  whether or not anything has the focus is the caret's own reasoning, and the cost is a
+  pager that is on screen but not focused still shows where its cursor is, which is also
+  what a reader looking back at it wants. No theme rule was added: the role is the
+  existing reversal, so the declared exceptions in `theme/index.ts` stay as they were, and
+  `.sigil-pager-cursor` is listed there as the narrower hook. A match on the cursor's line
+  is inverse inside an inverse row, so the matches there read as the line does and the
+  current match, which adds `.sigil-accent`, is the one that still stands out; that is
+  the price of reusing the role and is left, not worked around.
+
+  **The status line says `line 40 of 500` and counts as the gutter does.** Left of
+  `following` and the percentage, so a narrow window gives the message way and not
+  the place. The total is the last line's number, counting the ones `maxLines` dropped,
+  which is the number the gutter would print for it; a filter does not change either, since
+  the gutter keeps the lines' own numbers.
+
+  **Not done.** A click to put the cursor on a line (the pager takes no mouse of its own;
+  `ScrollBox` hears the wheel and the thumb), a second cursor or a selection of many lines
+  (that is `ListView`), and moving the cursor by a count (`5j`). `page()` takes the option
+  and has only a `State` to report through, since it returns when the reader leaves.
+
+  **Fourteen sabotages of the cursor, thirteen caught the first time and one that survived.**
+  Each was broken against the code and failed the named tests: the follow pinning
+  the cursor, the follow pausing on a move off the newest line, Enter claimed, the
+  window not carrying the cursor, `n` not moving it, the `State` not written, a held index
+  where a document one belongs, resuming from the newest line, a mark taking the window's top,
+  the cursor not drawn, the `State` not heard, a filter not settling it, and the reveal. The
+  survivor was a search's first match: the test searched for a line the window moved to,
+  and the clamp then put the cursor on it by accident, so the search's own move was dead
+  code until the test searched for a line already on screen first.
 
   **Fourteen sabotages, ten caught the first time and the other four told something.** Not
   taking the open line back out at all; leaving its matches in; leaving it in the shown

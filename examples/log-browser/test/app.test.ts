@@ -391,6 +391,53 @@ describe.each([
     expect(logLines(it)).toStrictEqual(reading);
   });
 
+  it('should keep a cursor on the newest line while following, and say which line it is', async () => {
+    const it = await mount(root);
+    await it.press(':', 'l', 'o', 'g', 's', KEYS.enter);
+    expect(it.screen()).toMatch(/line 500 of 500 {2}following/);
+    await it.tick(2);
+    // the cursor rides with the log, and the one reversed row is the newest
+    const lit = (): Element[] =>
+      walk(it.app.view.root).filter((el) => el.classes.includes('sigil-pager-cursor'));
+    const text = (row: Element): string => row.children.map((run) => run.text).join('');
+    expect(lit()).toHaveLength(1);
+    expect(text(lit()[0] as Element)).toBe(
+      (logLines(it).at(-1) as string).replace(/^[│ ]+/, '').trimEnd()
+    );
+    expect(it.screen()).toMatch(/line 5\d\d of 5\d\d {2}following/);
+
+    // up moves it a line and pauses the follow, and the lines then arrive under it
+    await it.press(KEYS.up);
+    const paused = /line (\d+) of (\d+) {2}paused/.exec(it.screen());
+    expect(Number(paused?.[1])).toBe(Number(paused?.[2]) - 1);
+    const reading = logLines(it);
+    await it.tick(3);
+    expect(logLines(it)).toStrictEqual(reading);
+    expect(lit()).toHaveLength(1);
+    // and G is the newest line, following again
+    await it.press('G');
+    expect(it.screen()).toMatch(/line (\d+) of \1 {2}following/);
+  });
+
+  it('should copy the line under the cursor on y, as OSC 52', async () => {
+    const it = await mount(root);
+    await it.press(':', 'l', 'o', 'g', 's', KEYS.enter);
+    await it.press(KEYS.up, KEYS.up);
+    const line =
+      it.app.view.root &&
+      (walk(it.app.view.root)
+        .filter((el) => el.classes.includes('sigil-pager-cursor'))
+        .map((row) => row.children.map((run) => run.text).join(''))[0] as string);
+    expect(line).toMatch(/^\d\d:\d\d:\d\d\.\d{3} /);
+    await it.press('y');
+    expect(it.term.output).toContain(`]52;c;${Buffer.from(line.trimEnd()).toString('base64')}`);
+    expect(it.screen()).toMatch(/copied line 498/);
+    // Enter is left alone, for an app that wants to open the line
+    const before = it.term.output.length;
+    await it.press(KEYS.enter);
+    expect(it.term.output.slice(before)).not.toContain(']52;');
+  });
+
   it('should search with /, step with n and N, and filter with &', async () => {
     const it = await mount(root);
     await it.press(':', 'l', 'o', 'g', 's', KEYS.enter);
@@ -492,8 +539,12 @@ describe.each([
     for (const row of rows()) {
       const level = / (DEBUG|INFO|WARN|ERROR) /.exec(text(row))?.[1] as string;
       const role = roles[level as keyof typeof roles];
+      // the one line under the cursor also carries the cursor's own classes, which the
+      // test below is about
       const own = row.classes.filter(
-        (name) => name.startsWith('sigil-') && name !== 'sigil-pager-line'
+        (name) =>
+          name.startsWith('sigil-') &&
+          !['sigil-focus', 'sigil-pager-cursor', 'sigil-pager-line'].includes(name)
       );
       if (role === undefined) {
         expect(own).toStrictEqual([]);

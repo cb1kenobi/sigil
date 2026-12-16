@@ -42,6 +42,7 @@ import {
   useContext,
 } from '@ttylabs/sigil/renderer';
 import { Computed, State, untrack } from '@ttylabs/sigil/signals';
+import { copyToClipboard } from '@ttylabs/sigil/terminal';
 import { accessSync, constants } from 'node:fs';
 import { resolve } from 'node:path';
 
@@ -346,6 +347,8 @@ export function useBrowser(): Browser {
   // so that a file read mid-line goes on from where it stopped
   const log = createPager({
     content: feed === undefined ? cluster.backlog(env.backlog).map((l) => l.text) : [],
+    // a line the reader can act on, which `y` copies: the newest while following
+    cursor: true,
     // a role rather than a colour, so a theme recolours it; an `info` line has none
     lineClass: (text) => LEVEL_ROLE[levelOf(text)] || undefined,
     maxLines: env.maxLines,
@@ -609,6 +612,22 @@ export function useBrowser(): Browser {
         status.set(next === 'debug' ? 'showing every level' : `showing ${next} and worse`);
         return;
       }
+      case 'y': {
+        // the line under the pager's cursor, as it is drawn: what `lineAt()` is for. Copied
+        // through OSC 52, which is the terminal's to honor, so what is said is what was sent
+        const at = log.cursor;
+        const line = at === undefined ? undefined : log.lineAt(at);
+        if (line !== undefined) {
+          event.stop();
+          const sent = copyToClipboard(app.terminal, line);
+          status.set(
+            sent.written
+              ? `copied line ${(at as number) + 1}`
+              : 'nothing copied: the terminal did not take it'
+          );
+        }
+        return;
+      }
       case 'escape': {
         // the pager takes Escape while it has a search or a filter to clear, and
         // lets it through when it has none
@@ -676,6 +695,7 @@ export function useBrowser(): Browser {
     }
     say('l', 'logs', views.pods, 3);
     say('L', 'level', views.logs);
+    say('y', 'copy line', views.logs);
     say('escape', 'back', views.describe, 3);
     for (const v of ['services', 'deployments', 'logs'] as const) {
       say('escape', 'back', views[v], 0);

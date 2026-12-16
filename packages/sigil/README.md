@@ -8765,8 +8765,19 @@ and `pager.accept(test)` changes it. `lineClass(line, index)` names a class for 
 whole line, once, when it arrives -- a role such as `sigil-error`, so a theme
 recolours it, since the escape sequences in the input are still stripped. `maxLines`
 drops the oldest lines past it, and a line's `index` goes on counting from the first
-one ever added. There is no cursor: a pager moves the window, and a list whose rows
-are acted on is `ListView`.
+one ever added.
+
+A pager moves the window and selects nothing, which is all a reader needs and not what
+an app that opens or copies a line can use. `cursor: true` adds one line the reader has
+chosen, drawn in the focus role, that the arrows and `j` and `k` move and the window
+follows. `pager.cursor` is its line, counted as `lineClass` and `accept` count -- from the
+first line ever added -- and `pager.lineAt(pager.cursor)` is the text to act on. Pass a
+`State` instead of `true` to read it reactively or to move it, the way `tail` takes one.
+Enter is not claimed, so it is yours; the paging keys and the wheel move the window and the
+cursor stays on screen; and while the pager is following the cursor is the newest line, a
+cursor moved off it pauses the follow and `j` or `G` back onto it resumes. The status line
+says `line 40 of 500`. A list whose rows have a selection of their own, marks and a
+`selection.current` to read, is still `ListView`.
 
 `page()` takes the alternate screen and gives it back on `q` or Ctrl-C. Where the
 output or the input is not a terminal it writes the document out as it was given
