@@ -165,6 +165,10 @@
       "types": "./dist/components/fuzzy.d.mts",
       "default": "./dist/components/fuzzy.mjs"
     },
+    "./components/grid-multiselect": {
+      "types": "./dist/components/grid-multiselect.d.mts",
+      "default": "./dist/components/grid-multiselect.mjs"
+    },
     "./components/group": {
       "types": "./dist/components/group.d.mts",
       "default": "./dist/components/group.mjs"

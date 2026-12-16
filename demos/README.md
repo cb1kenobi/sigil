@@ -442,6 +442,7 @@ says what to pass, exactly as a run without a terminal gets.
 | [`components/68-repl.js`](components/68-repl.js)                                         | A REPL over a word list: history, a completion popup, a suggestion and a footer     |
 | [`components/69-command-repl.js`](components/69-command-repl.js)                         | An app's own commands as a REPL: completed from the parser, the usage in the footer |
 | [`components/70-terminal-view.js`](components/70-terminal-view.js)                       | A program's screen in a box: a child that redraws in place, typed to and read back  |
+| [`components/71-grid-multiselect.js`](components/71-grid-multiselect.js)                 | A grid of checkboxes: columns across, rows down, a heading that ticks its line      |
 
 `20-key-help.js` is a footer that is `router.bindings()` rather than a string
 somebody typed: each key is described where it is bound, the footer follows the
@@ -893,6 +894,14 @@ runs over pipes, which is all Node has, so it is a program that draws without a
 terminal; `pty/01-terminal.js` runs one that does not, under a pty. Piped, the keys are played through
 `createTestTerminal()`, and the screen is printed once the child has drawn what each
 step should produce.
+
+`71-grid-multiselect.js` is a prompt too, so piped it plays its own keys through the
+testing terminal. The thing to watch is the heading: the cursor can stand on the name of a
+row or a column, and Space there ticks every cell in it that is on offer -- the cell
+whose pair does not exist is drawn `-`, skipped, and left alone -- or clears them when
+they are all ticked, with the heading's box `◐` while only some are. The second prompt is
+`selectableHeadings: false`, where the labels are only labels and the cursor stays on
+the cells, and a column's `hint` is the line under the grid.
 
 ### Try them without a terminal
 

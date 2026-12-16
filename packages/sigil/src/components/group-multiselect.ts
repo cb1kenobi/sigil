@@ -32,6 +32,7 @@ import {
   promptAnswerSlot,
   promptAsLines,
   promptChoice,
+  promptCountBounds,
   promptCountComplaint,
   promptFooter,
   promptHeadLine,
@@ -261,17 +262,11 @@ export function groupMultiselect<T = string>(opts: GroupMultiselectOptions<T>): 
     return Promise.reject(new PromptError(`"${opts.message}" has no choices to offer`));
   }
 
-  const min = opts.min ?? (opts.required ? 1 : 0);
-  const max = opts.max ?? Number.POSITIVE_INFINITY;
-
-  if (!Number.isInteger(min) || min < 0 || (max !== Infinity && !Number.isInteger(max))) {
-    return Promise.reject(
-      new PromptError(`"${opts.message}" has a min or max that is not a whole number`)
-    );
+  const bounds = promptCountBounds(opts);
+  if (bounds instanceof PromptError) {
+    return Promise.reject(bounds);
   }
-  if (min > max) {
-    return Promise.reject(new PromptError(`"${opts.message}" has a min greater than its max`));
-  }
+  const { max, min } = bounds;
 
   if (promptAsLines(opts)) {
     return multiselect<T>({ ...opts, accessible: true, choices: headed(groups) });

@@ -6,6 +6,7 @@ import {
   directoryTree,
   editor,
   filePicker,
+  gridMultiselect,
   groupMultiselect,
   list,
   maskedText,
@@ -116,6 +117,15 @@ const prompts = {
       ansi: ui.ansi,
       message: 'Q?',
       root: join(import.meta.dirname, '..', 'debug'),
+      signal,
+      terminal: ui.terminal,
+    }),
+  gridMultiselect: (ui, signal) =>
+    gridMultiselect({
+      ansi: ui.ansi,
+      columns: ['a', 'b'],
+      message: 'Q?',
+      rows: ['c'],
       signal,
       terminal: ui.terminal,
     }),

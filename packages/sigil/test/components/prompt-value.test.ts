@@ -3,6 +3,7 @@ import { pickDate } from '../../src/components/calendar.js';
 import { date } from '../../src/components/date.js';
 import { editor } from '../../src/components/editor.js';
 import { filePicker } from '../../src/components/file-picker.js';
+import { gridMultiselect } from '../../src/components/grid-multiselect.js';
 import { groupMultiselect } from '../../src/components/group-multiselect.js';
 import { list } from '../../src/components/list.js';
 import { maskedText } from '../../src/components/masked-text.js';
@@ -161,6 +162,21 @@ const cases: [string, Case][] = [
           choices: { g: [{ label: 'a', selected: true }, 'b'], h: ['c'] },
           message: 'Q?',
           value: ['c'],
+        }),
+    },
+  ],
+  [
+    'gridMultiselect',
+    {
+      answer: () => [{ column: 'y', row: 'b' }],
+      ask: (b) =>
+        gridMultiselect({
+          ...b,
+          columns: ['x', 'y'],
+          message: 'Q?',
+          rows: ['a', 'b'],
+          selected: [{ column: 'x', row: 'a' }],
+          value: [{ column: 'y', row: 'b' }],
         }),
     },
   ],
@@ -344,6 +360,19 @@ describe('a prompt given a value it cannot show', () => {
           choices: { g: [{ disabled: true, label: 'a' }, 'b'] },
           message: 'Q?',
           value: ['a'],
+        }),
+      [],
+    ],
+    [
+      'gridMultiselect, for a pair only a disabled cell holds',
+      (b) =>
+        gridMultiselect({
+          ...b,
+          columns: ['x', 'y'],
+          disabled: [{ column: 'x', row: 'a' }],
+          message: 'Q?',
+          rows: ['a'],
+          value: [{ column: 'x', row: 'a' }],
         }),
       [],
     ],

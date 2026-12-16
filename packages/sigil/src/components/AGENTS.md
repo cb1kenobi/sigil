@@ -7798,6 +7798,150 @@ What is deliberately not done: nesting groups in groups; an `initial` row (the
 cursor starts on the first row on offer); descriptions on a group; a group-level
 `selected`; and a type that keys the answer by group.
 
+### A grid of checkboxes: `gridMultiselect()` (SIG-1252)
+
+`src/components/grid-multiselect.ts` is `multiselect()` over a cross product: one
+set of values across the top, another down the side, a box at each crossing, and
+an answer that is the ticked pairs. Asked for to pick build targets, platforms
+across and architectures down. It is its own module built on the exports at the
+bottom of `prompt.ts` the way `groupMultiselect()` is, and takes its rows through
+`promptBuiltRows()`, its judgment of `min` and `max` from `promptCountComplaint()`,
+its footer from `promptFooter()` and its keys from `promptKeys()` -- the same five
+lines for the same five gestures, so the two prompts cannot describe one gesture
+differently. **The name, the `{ row, column }` answer and `count` were chosen by
+whoever filed the ticket and not by the owner**, and the PR says so; renaming any
+of them is a search and replace and no decision here depends on one.
+
+- **The cursor starts on the first cell on offer, never on a heading.** Space and
+  Enter then do the thing the person came for on the first key, and a heading is
+  something the cursor goes to on purpose. Reading order, so a grid whose first
+  row is all disabled opens on the second.
+- **A heading is a place the cursor can stand, and a corner is not.** A row's
+  heading is column `-1` of its row and a column's is row `-1` of its column, so
+  Left from the first cell is the row's heading, Up from the first row is the
+  column's, and the cell where the two would meet is nowhere: there is no "all"
+  heading, since `a` is that. Arrow keys walk along one line, a row or a column,
+  stepping over whatever may not hold the cursor -- a disabled cell, a heading
+  with nothing on offer under it, the corner -- for at most one lap, so a line
+  with nowhere to go leaves the cursor where it was. A row's lap includes its
+  heading, which is why Right from the last cell, with `loop`, is the row's
+  heading and not the first cell. Home and End are the ends of the row, which
+  are its heading and its last cell; they are not listed, for the arrows' reason.
+- **`loop` wraps along a line, as its siblings' does, and `false` stops at the
+  ends of it.** The default is `true`. Wrapping across to the next row would make
+  Right a different key in a grid than in a list.
+- **A disabled cell is drawn `-`, muted, and nothing else.** Not `◯` dimmed, which
+  reads as an unticked box the cursor has chosen not to visit; and ASCII, so there
+  is no glyph for a font or a charset to be missing. A cell has no room for the
+  reason that `groupMultiselect()` puts beside a disabled choice, so a `reason` is
+  said by the numbered list and not by the drawn grid. The cursor never lands on it,
+  a heading's Space and `a` leave it alone, `selected` and a starting `value`
+  cannot tick it, and it is not counted in a heading's box -- all `multiselect()`'s
+  rule for a disabled choice. A row or column whose own choice is `disabled` is
+  every cell in it, off.
+- **A heading's box is `◯`, `◐` or `◉` from counts kept as cells change.** Each row
+  and column holds how many of its cells are on offer and how many of those are
+  ticked, and every tick goes through one function that updates both, so a box is
+  read in one step and cannot disagree with its cells -- `groupMultiselect()`'s
+  rule that a group's box is derived and never stored, kept without walking the
+  line on every draw. What it is for is the cost of a key: `choice-window.test.ts`
+  holds a grid of five thousand rows to what a grid of fifty writes per key, which
+  a box worked out from the cells fails -- a column heading reads every row.
+- **The answer is the ticked pairs in row-major order.** Not the order they were
+  ticked in, for `multiselect()`'s reason; and not keyed by row or by column, since
+  a grid is a way of picking pairs and the caller who wants one grouping has the
+  list. `{ row, column }` rather than a tuple because a tuple's two halves can be
+  the same type and a call site then cannot say which is which. A row or column is
+  named in `disabled`, `selected` and `value` by its `value`, compared the way a
+  `Map` compares keys, so two rows or two columns may not share one -- refused when
+  the prompt is asked, which is also what a pair naming a row or column that is not
+  there is, in `disabled` and `selected`: a typo that did nothing and said nothing is
+  worse than the refusal. A `value` with such a pair drops it, as every sibling's
+  does. An empty `rows` or `columns` is `has no cells to offer`, the same refusal as
+  a grid with every cell disabled.
+- **Space on a heading ticks every cell on offer in its line, and clears them when
+  all are ticked -- and a partial line ticks.** `groupMultiselect()`'s toggle,
+  for its reason. `selectableHeadings: false` is `selectableGroups: false`: the
+  cursor never lands on one, and it is drawn without a box.
+- **A heading's `hint` and `description` are one line under the grid, not beside
+  the label.** A hint beside a column's label would widen the column, and beside a
+  row's would widen every row, so what a heading says about itself goes where
+  `multiselect()` puts a choice's description: a row under the cursor, naming the
+  heading it is about -- `x64: Intel and AMD  linux: glibc 2.31 or later` for a cell
+  in both, one half on a heading. It is reserved when any row or column has one, so
+  showing it does not move the grid. A row or column's `selected` ticks every cell
+  on offer in it, `short` is what the settled answer says, and `disabled` is above:
+  every property of a choice means something here, none is accepted and ignored.
+- **A heading with no box is aligned to the boxes under it.** A column's label,
+  with no box of its own, starts where its cells' boxes do, two columns in from the
+  edge of its region; with a box, the heading's box is the one over its cells' and
+  the label follows it. A row's label with no box starts at the left edge, where the
+  pointer would be.
+- **A grid wider than the terminal shows the columns that fit and follows the
+  cursor, and a grid taller than it scrolls by rows.** The columns are windowed the
+  way a list is: the first column drawn is the smallest move that keeps the
+  cursor's column on screen, a `‹` stands where columns are hidden before and a `›`
+  after, and the cursor walking onto a hidden column scrolls to it rather than
+  being refused. Two limits keep the grid a grid down to about thirteen columns, and
+  neither is measured in what the data wants; below that the floors (a row label of
+  three, a column of three) add up to more than the line, and the cells are
+  clipped though Space still ticks them. **A row label is held to two fifths of the line**
+  -- one long label otherwise leaves room for one column, which is worse than losing
+  its tail -- and cut with `truncate()`'s ellipsis; and **a column is at most the
+  room the row headings leave, less its gap and the marker**, so a label longer than the line is cut and is never
+  wider than the screen. Rows are windowed by `promptBuiltRows()`, which builds only
+  the rows on screen; a built row holds a slot for every column, so a key costs the
+  rows on screen times the columns, which is the width of the data and is not what
+  a thousand rows adds. The head's width is read when the prompt opens, as every
+  prompt's is, so a terminal resized while it is open is not re-laid out until the
+  next key. Pinned by `gridMultiselect() in a terminal that is too small`, which
+  asserts the frame at 40, 30 and 24 columns and that no line is wider than the
+  terminal.
+- **The count line is `3 selected`, or `3 of 4 selected` when there is a `max`,
+  and is one line with `count: true`.** The ticket's wording was "`3 selected` or
+  `3 of 6`", which reads as either of and a proposal, so it is the second half that
+  is a decision: the limit is the number that changes what a person does next, and
+  the total number of cells is on screen. Both strings go through `__n()`, since
+  English has one form for them and another language may not. Reserved whether or
+  not there is anything to say, so it never moves the grid.
+- **`a` and `i` are `multiselect()`'s.** Not in the ticket, and here because a
+  prompt that is `multiselect()` over cells and lacked its select-all would be the
+  one place a reader's hand does nothing. Ctrl-A is `a`, unlisted.
+- **Accessible mode is `multiselect()` over the cells, a row at a time under a
+  heading that names its numbers, `x64 (1-3)`.** `groupMultiselect()`'s shape,
+  asked of it: a row is a range and ticking a row is one reply, `1-3`, with no
+  gesture to learn. A column is not a run of numbers, so it has no heading. A cell
+  reads `x64 / linux`, a disabled one is listed with no number and its `reason`.
+  `count`, `selectableHeadings` and `loop` have no line form. `value` is turned into
+  the cells that start ticked rather than handed on, since `multiselect()`'s `value`
+  would otherwise compare each pair by identity against objects built a moment ago.
+  The non-TTY refusal is `runPrompt()`'s for the drawn form and `runLine()`'s for
+  this, the same message, and `SIGIL_ACCESSIBLE` and `accessible` pick between them.
+- **There is no ASCII fallback for the boxes, and none was added.** `PROMPT_SYMBOLS`
+  is one frozen object every prompt draws with and none degrades it, so a grid that
+  did would be the one prompt whose boxes change with `TERM=dumb`. What the grid
+  adds is `◐`, local to the module for `groupMultiselect()`'s reason, and `‹` and `›`
+  for the hidden columns. The disabled mark is `-` because it needs no fallback.
+  Both test files pass with `TERM=dumb` set.
+- **Min and max are read by `promptCountBounds()`, which this prompt shares with
+  every prompt that ticks several.** The whole-number guard -- `required` as a
+  `min` of 1, a fraction or a `NaN` refused, a `min` over the `max` refused -- was
+  written out in `multiselect()`, `groupMultiselect()` and both forms of
+  `autocompleteMultiselect()`, and this prompt would have been a fourth copy: it
+  is one function in `prompt.ts` now, published from the `prompt` subpath beside
+  `promptCountComplaint()`, which says what is wrong with a count and is asked
+  with what this returns. The messages and the rejection are what they were.
+  `shared-helpers.test.ts` holds the function, and each prompt's own test still
+  holds its refusal.
+
+What is deliberately not done: a cell with its own `description`; a row or column
+that groups others; a corner heading that ticks everything; reordering; and a
+horizontal scroll bar -- the markers say there is more and the cursor says where.
+`gridMultiselect()`'s tests are `test/components/grid-multiselect.test.ts`, with
+the window counts in `choice-window.test.ts`, a row in each of the three tables of
+every prompt -- `prompt-signal.test.ts`, `prompt-answer.test.ts` and
+`prompt-value.test.ts` -- and the demo `demos/components/71-grid-multiselect.js`.
+
 ### A sort prompt: pick a row up, carry it, put it down
 
 SIG-173. `src/components/sort.ts` is `sort(opts): Promise<T[]>`, for an answer that

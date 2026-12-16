@@ -315,6 +315,14 @@ export const COMPONENTS: readonly ComponentEntry[] = [
     },
   },
   {
+    slug: 'grid-multiselect',
+    name: 'gridMultiselect()',
+    family: 'prompts',
+    exports: ['gridMultiselect'],
+    registry: 'grid-multiselect',
+    example: { steps: ['space', 'right', 'down', 'space', 'up', 'up', 'space'] },
+  },
+  {
     slug: 'group-multiselect',
     name: 'groupMultiselect()',
     family: 'prompts',
@@ -926,6 +934,7 @@ export const HELPERS: Readonly<Record<string, readonly string[]>> = {
     'promptAsLines',
     'promptBuiltRows',
     'promptChoice',
+    'promptCountBounds',
     'promptCountComplaint',
     'promptFooter',
     'promptHeadLine',

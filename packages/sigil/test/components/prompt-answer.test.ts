@@ -1,6 +1,7 @@
 import {
   autocomplete,
   autocompleteMultiselect,
+  gridMultiselect,
   groupMultiselect,
   list,
   maskedText,
@@ -95,6 +96,18 @@ const prompts = {
       return commandPalette(state, { ansi: ui.ansi, message, terminal: ui.terminal });
     },
     keys: [ENTER],
+  },
+  gridMultiselect: {
+    answer: 'Show/diff',
+    ask: (ui, message) =>
+      gridMultiselect({
+        ansi: ui.ansi,
+        columns: ['diff'],
+        message,
+        rows: ['Show'],
+        terminal: ui.terminal,
+      }),
+    keys: [SPACE, ENTER],
   },
   groupMultiselect: {
     answer: 'Show the diff',

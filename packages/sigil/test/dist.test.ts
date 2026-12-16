@@ -1259,6 +1259,8 @@ const CEILINGS: Record<string, [kib: number, measured: number]> = {
   'components/field-layout': [241, 122_875],
   'components/file-picker': [544, 278_258],
   'components/fuzzy': [12, 5_734],
+  // added by SIG-1252: the grid's module and the prompt stack it is drawn with
+  'components/grid-multiselect': [640, 327_447],
   // SIG-774: `PromptBack` came out of the prompt module; was 285,593 B with it
   'components/group': [437, 223_724],
   'components/group-multiselect': [526, 269_187],
