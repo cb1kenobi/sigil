@@ -39,7 +39,6 @@ function track(child: EmulatorChild): void {
 }
 
 afterEach(async () => {
-  const began = performance.now();
   const children = running.splice(0);
   for (const child of children) {
     child.kill();
@@ -51,12 +50,9 @@ afterEach(async () => {
   for (const child of children) {
     closes.delete(child);
   }
-  if (children.length > 0) {
-    process.stderr.write(
-      `PROBE ${process.platform} afterEach waited ${Math.round(performance.now() - began)}ms for close\n`
-    );
-  }
-}, 40_000);
+  // a Windows grandchild is not in a group `kill()` signals, since there is none there, so it runs to
+  // the end of its own life, which is `CHATTER_MS` for the longest, and `close` waits for it (SIG-833)
+}, 30_000);
 
 /** How long `bun-quiet-host.ts` is given: it takes about 2.6 s, and a host that never finishes is a hang. */
 const QUIET_HOST_MS = 20_000;
@@ -576,14 +572,16 @@ describe('spawnInEmulator', () => {
       // rest, has found the pipe full with nothing having read it since: that is `full`.
       //
       // It does not start writing until its parent has gone, which is when `process.ppid` is no
-      // longer `outer`, the pid the parent gives it. A pipe's blocking mode belongs to the open
+      // longer `outer`, the pid the parent gives it -- or, on Windows, where a process keeps the pid
+      // of a parent that has gone, when `process.kill(outer, 0)` finds nobody there (SIG-833). A pipe's blocking mode belongs to the open
       // file the two processes share, and a node that exits puts back the mode it started with:
       // the parent's exit, landing after this process opened its stdout, made it block, and a
       // process blocked in `write()` on a full pipe ticks no more -- so it could never say so.
       // It is already so when the parent was quick, and the wait is then no wait at all.
       const chatter = [
         `const fs = require('node:fs');`,
-        `while (process.ppid === outer) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1);`,
+        `const parentHere = () => { if (process.platform !== 'win32') return process.ppid === outer; try { process.kill(outer, 0); return true; } catch { return false; } };`,
+        `while (parentHere()) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1);`,
         `const b = 'x'.repeat(4096); const go = () => { while (process.stdout.write(b)); };`,
         `process.stdout.on('drain', go); go();`,
         `let stuck = 0;`,
