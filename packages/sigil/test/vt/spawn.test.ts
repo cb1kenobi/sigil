@@ -488,10 +488,11 @@ describe('spawnInEmulator', () => {
     // which of the two ends the wait is a race. A read that finds the cap 500 ms past closes the
     // pipes itself, and that is left to bring the `close` on its own. The timer at the cap gives up and
     // leaves them flowing, as it is meant to: on POSIX `kill()` then takes the flood down with its
-    // group, and on Windows nothing does, so the test ends the pipes. 3 of 210 runs at a load of two
-    // busy loops beside three of these, and 4 of 90 of this test itself, waited for a `close` that
-    // never came (SIG-1247)
-    if (!child.process.stdout?.destroyed) {
+    // group, and on Windows nothing does, so the test ends the pipes there. 3 of 210 runs at a load of
+    // two busy loops beside three of these, and 4 of 90 of this test itself, waited for a `close` that
+    // never came (SIG-1247). Only there: on POSIX the `close` after `kill()` is the check that the
+    // group kill still reaches the grandchild, and ending the pipes here would pass without it
+    if (process.platform === 'win32' && !child.process.stdout?.destroyed) {
       endPipes(child);
     }
 

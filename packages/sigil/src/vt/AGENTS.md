@@ -1126,11 +1126,14 @@ interface rather than inventing one. They are written for the surface
   for a flood that never ends.
 
   The fix is `endPipes()` in `spawn.test.ts`, which destroys the host's end of both pipes, and the
-  real-clock test calls it when the read's give-up has not already done so (`stdout.destroyed`). So
-  the one way out keeps its check, on Windows as before: when the read gave up, `close` has to come
-  on its own, and that is what `await closes.get(child)` asserts. The other way out, the timer's
-  give-up, leaves the pipes open by design and ending them is the caller's, which is what the test
-  now does. `afterEach` is **not** given the same call: it waits for the `close` of a quiet
+  real-clock test calls it **on Windows only**, when the read's give-up has not already done so
+  (`stdout.destroyed`). So the one way out keeps its check, on Windows as before: when the read gave
+  up, `close` has to come on its own, and that is what `await closes.get(child)` asserts. The other
+  way out, the timer's give-up, leaves the pipes open by design and ending them is the caller's,
+  which is what the test now does there. It is not done on POSIX because there the `close` after
+  `kill()` is itself a check: it comes only if `SIGHUP` reached the grandchild through the group, so
+  ending the pipes would let the test pass with the group kill broken -- a process-group regression,
+  or a grandchild that started a session of its own. `afterEach` is **not** given the same call: it waits for the `close` of a quiet
   grandchild that lives `CHATTER_MS` (the SIG-833 entry), and ending the pipes would stop it waiting,
   so a Windows grandchild would outlive the hook. The test body's call covers the one case that
   floods, and the hook's 30 s is still for the other.
