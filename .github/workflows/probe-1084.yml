@@ -1,0 +1,88 @@
+name: Probe 1084
+on:
+  push:
+    branches: [sig-1084]
+permissions:
+  contents: read
+jobs:
+  item1:
+    name: item 1 on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+      - run: node probe-1084/item1.mjs
+        shell: bash
+
+  managers:
+    name: managers on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Stop the Windows Storage Service
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          sc.exe config StorSvc start= disabled
+          Stop-Service -Name StorSvc -Force
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+        with:
+          dest: ${{ runner.temp }}/setup-pnpm
+      - run: pnpm install
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.4
+      - run: node probe-1084/setup.mjs
+        shell: bash
+      - name: probe
+        shell: bash
+        env:
+          PROBE_OUT: ${{ runner.temp }}/probe-out.txt
+        run: |
+          pnpm vitest run packages/sigil/test/extensions/install/probe-1084-managers.test.ts --reporter=default || true
+          echo ---- ; cat "$PROBE_OUT" || true
+
+  ssh:
+    name: ssh on ubuntu
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+        with:
+          dest: ${{ runner.temp }}/setup-pnpm
+      - run: pnpm install
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.4
+      - run: node probe-1084/setup.mjs
+      - name: sshd and raw git
+        env:
+          PROBE_SSH_DIR: ${{ runner.temp }}/ssh
+        run: |
+          command -v sshd || ls /usr/sbin/sshd || sudo apt-get install -y openssh-server
+          node probe-1084/ssh.mjs
+          echo "PROBE_SSH_ENV=$PROBE_SSH_DIR/env.json" >> "$GITHUB_ENV"
+      - name: under a pty
+        run: bun probe-1084/pty.mjs
+      - name: managers over ssh
+        env:
+          PROBE_OUT: ${{ runner.temp }}/probe-out.txt
+        run: |
+          pnpm vitest run packages/sigil/test/extensions/install/probe-1084-ssh.test.ts || true
+          echo ---- ; cat "$PROBE_OUT" || true
