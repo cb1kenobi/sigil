@@ -890,11 +890,4 @@ export const ALLOWED_TYPES: readonly {
   readonly name: string;
   readonly reason: string;
   readonly subpath: string;
-}[] = [
-  {
-    name: 'CommandDeclaration',
-    reason:
-      "the parameter type of `command()`, which a declaration file has to be able to name: the declarations an app's own build emits for a `command()` call spell it out. It is not for an app to write, and `Command` is the type to annotate with (SIG-1168, SIG-1237).",
-    subpath: '.',
-  },
-];
+}[] = [];

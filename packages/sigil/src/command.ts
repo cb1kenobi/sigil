@@ -1,4 +1,5 @@
-import type { Argument, Command, CommandDeclaration, OptionDeclarations } from './types.js';
+import type { CommandDeclaration } from './command-declaration.js';
+import type { Argument, Command, OptionDeclarations } from './types.js';
 
 /**
  * `T`, read by no inference. It is `NoInfer<T>` written out: the built-in is TypeScript

@@ -255,10 +255,10 @@ try {
 
 A `settings.errorHandler` is an `ErrorHandler`, `(err, ctx) => void | Promise<void>`, and
 owns both the output and the exit code. `errorHandler(err, options)` takes an
-`ErrorHandlerOptions`: the `ErrorContext` a handler is given, plus `stderr`, where the text
-goes, and `render`, an `ErrorRenderer` -- `(err, ctx) => string` -- to use in place of
-`renderError()`. A handler that wants other text and nothing else is
-`errorHandler(err, { ...ctx, render })`.
+`ErrorHandlerOptions`: the `state` and `crashes` of the `ErrorContext` a handler is given, the
+`stderr` stream to write to, and `render`, an `ErrorRenderer` -- `(err, ctx) => string` -- to use
+in place of `renderError()`. A handler that wants other text and nothing else is
+`errorHandler(err, { state: ctx.state, crashes: ctx.crashes, render })`.
 
 ### `CLIError` and `UsageError`
 
@@ -808,22 +808,22 @@ A declaration is plain data and needs no type, and `command()` and `options()` g
 inline one its types. These are for the function or the constant that is written apart from
 the declaration, where it has to say what it is:
 
-| Type                   | What it is                                                                                                                                                |
-| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `CommandRunHandler`    | a `run`: `(state: ParseState<Argv>) => unknown`, which may return a promise                                                                               |
-| `CommandLoader`        | a `load`: `() => Promise<unknown>`, whose result is read for a `default` as an imported module is                                                         |
-| `CommandExample`       | one entry of `examples`, `{ label, text }`                                                                                                                |
-| `OptionDeclarations`   | what `options` holds: format strings, each with a description, a thunk, an `Option` or `null`                                                             |
-| `ArgDataType`          | an argument's `type`, the same names as `DataType`                                                                                                        |
-| `Transformer`          | a `transform`: `(value, state) => unknown`, run before type coercion                                                                                      |
-| `DescThunk`            | a `desc` written as a function, `() => string`, which is resolved once the catalog is loaded                                                              |
-| `AnyCommand`           | a `Command` of any instantiation, for what holds one without caring what it declared, as `commands` does                                                  |
-| `CompleteSource`       | a `complete`; it is handed a `CompleteContext` and returns `CompleteEntry`s, a string or `{ value, description }`                                         |
-| `TopicSeparator`       | `topicSeparator`: `' '` or `':'`, and nothing else                                                                                                        |
-| `ExtensionDeclaration` | one value of `extensions`: a path or a package name, or `{ path, desc, alias, hidden }`                                                                   |
-| `ExtensionKind`        | what a mounted one turned out to be: `'sigil'`, `'node'` or `'executable'`                                                                                |
-| `MountedExtension`     | `{ kind, path }`, which a command that was mounted keeps under `Internal`                                                                                 |
-| `SkippedExtension`     | an extension that was declared and not mounted: its `name`, the `path` as declared, any `alias`es and the `reason`; `skippedExtensions(state)` lists them |
+| Type                   | What it is                                                                                                         |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `CommandRunHandler`    | a `run`: `(state: ParseState<Argv>) => unknown`, which may return a promise                                        |
+| `CommandLoader`        | a `load`: `() => Promise<unknown>`, whose result is read for a `default` as an imported module is                  |
+| `CommandExample`       | one entry of `examples`, `{ label, text }`                                                                         |
+| `OptionDeclarations`   | what `options` holds: format strings, each with a description, a thunk, an `Option` or `null`                      |
+| `ArgDataType`          | an argument's `type`, the same names as `DataType`                                                                 |
+| `Transformer`          | a `transform`: `(value, state) => unknown`, run before type coercion                                               |
+| `DescThunk`            | a `desc` written as a function, `() => string`, which is resolved once the catalog is loaded                       |
+| `AnyCommand`           | a `Command` of any instantiation, for what holds one without caring what it declared, as `commands` does           |
+| `CompleteSource`       | a `complete`; it is handed a `CompleteContext` and returns `CompleteEntry`s, a string or `{ value, description }`  |
+| `TopicSeparator`       | `topicSeparator`: `' '` or `':'`, and nothing else                                                                 |
+| `ExtensionDeclaration` | one value of `extensions`: a path or a package name, or `{ path, desc, alias, hidden }`                            |
+| `ExtensionKind`        | what a mounted one turned out to be: `'sigil'`, `'node'` or `'executable'`                                         |
+| `MountedExtension`     | `{ kind, path }`, which a command that was mounted keeps under `Internal`                                          |
+| `SkippedExtension`     | an extension that was declared and not mounted: its `name`, the `path` as declared, any `alias`es and the `reason` |
 
 ### A command that claims the rest of argv
 
@@ -1713,12 +1713,6 @@ hooks: {
 > answers what `build` needs instead of complaining it was not given. An
 > **invalid** value still throws.
 
-The two forms of the second are a `HelpRenderer`: it is handed a `HelpRenderContext`, the
-`cmd`, the `generated` screen and the `state`, and returns a string to replace the screen or
-anything else to leave it alone. A parse that was asked for help sets `state.help` to a
-`HelpRequest`, which holds the `contexts` it describes and `via`, how help was reached:
-`'option'`, `'command'` or `'empty'`.
-
 Writing your own screen for one command:
 
 ```js
@@ -1732,6 +1726,11 @@ Writing your own screen for one command:
   help: ({ generated }) => `${generated}\n\nDocs: https://example.com/docs`,
 }
 ```
+
+The function is a `HelpRenderer`. It is handed a `HelpRenderContext` -- the `cmd`, the `generated`
+screen and the `state` -- and returns a string to replace the screen, or anything else to leave
+it alone. A parse that was asked for help sets `state.help` to a `HelpRequest`, which holds the
+`contexts` it describes and `via`, how help was reached: `'option'`, `'command'` or `'empty'`.
 
 ---
 
