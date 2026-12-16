@@ -28,15 +28,19 @@ import { afterAll, describe, expect, it } from 'vitest';
 const here = dirname(fileURLToPath(import.meta.url));
 const cli = resolve(here, 'fixtures/live-completion/cli.mjs');
 const harness = resolve(here, 'fixtures/live-completion/interrupt.mjs');
-const dir = mkdtempSync(join(tmpdir(), 'sigil-live-interrupt-test-'));
-
-afterAll(() => {
-  rmSync(dir, { force: true, recursive: true });
-});
-
 const bun = process.platform === 'win32' ? undefined : whichSync('bun');
 const available = bun !== undefined;
 const mustRun = process.platform !== 'win32' && process.env.CI !== undefined;
+
+// not made where nothing runs: a file whose tests are all skipped runs none of its
+// hooks either, so the directory this made on Windows was never removed (SIG-1164)
+const dir = available || mustRun ? mkdtempSync(join(tmpdir(), 'sigil-live-interrupt-test-')) : '';
+
+afterAll(() => {
+  if (dir) {
+    rmSync(dir, { force: true, recursive: true });
+  }
+});
 
 /** What the harness reports. */
 interface Interrupted {

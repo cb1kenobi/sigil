@@ -1441,9 +1441,9 @@ tsdown through it.
   `npm --version` from 51 to 54 ms, across the dozen or so such spawns in a
   run.
 - **`compile-cache.test.ts` in each of the two packages is the regression
-  test, and it reads the config rather than trusting a child.** CI does not
-  run `test:leaks`, so without it the config line could go missing with
-  nothing failing. CI runs `pnpm coverage`, where vitest disables the cache on
+  test, and it reads the config rather than trusting a child.** The `leaks`
+  job runs `test:leaks` now (SIG-1164), but this test is the one that names the
+  config line, so it stays. CI's matrix runs `pnpm coverage`, where vitest disables the cache on
   its own, so a child reports `DISABLED` whether or not the config says so. The
   first version of the test only spawned a child, and review round 1 found it
   could not fail in CI. So the first case imports the package's own
