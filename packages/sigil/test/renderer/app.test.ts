@@ -11,6 +11,7 @@ import { State } from '../../src/signals/index.js';
 import { Cascade, parseStylesheet } from '../../src/style/index.js';
 import { createTestTerminal, ctrl, KEYS, tick } from '../../src/testing/index.js';
 import { parseTheme } from '../../src/theme/index.js';
+import { until } from '../until.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -1686,7 +1687,9 @@ describe('runApp()', () => {
       apps.push(app);
       await tick();
       await term.press(...REPLY);
-      await new Promise((resolve) => setTimeout(resolve, 60));
+      // the reply is read on a later turn, and what it taught shows on the label once the frame it
+      // asked for has run -- both tests below expect the background to have been learned
+      await until(() => expect(label?.style.backgroundColor).toBe(4));
       return label as Element;
     }
 
@@ -1832,7 +1835,11 @@ describe('the README example', () => {
 });
 
 describe('app.setTheme()', () => {
-  /** Waits out the frames a swap asked for on its own: nobody here calls `frame()`. */
+  /**
+   * Waits out the frames a swap asked for on its own: nobody here calls `frame()`. Only for a test
+   * that says the swap changed **nothing**, which has nothing to wait for; a test that says it
+   * changed something waits for that with `until()`.
+   */
   const frames = () => new Promise((resolve) => setTimeout(resolve, 40));
 
   /** An accent that only the theme colours, and an info line the app colours too. */
@@ -1857,8 +1864,7 @@ describe('app.setTheme()', () => {
     app.setTheme('.sigil-accent { color: magenta }');
     // not yet: a frame is asked for, and it arrives by the clock
     expect(accent.style.color).toBe(2);
-    await frames();
-    expect(accent.style.color).toBe(5);
+    await until(() => expect(accent.style.color).toBe(5));
   });
 
   it('should leave nothing of the old theme behind, with no reset sheet', async () => {
@@ -1868,17 +1874,15 @@ describe('app.setTheme()', () => {
     expect(accent.style.italic).toBe(true);
 
     app.setTheme('.sigil-accent { color: magenta }');
-    await frames();
-    expect(accent.style.color).toBe(5);
+    await until(() => expect(accent.style.color).toBe(5));
     expect(accent.style.italic).toBe(false);
   });
 
   it('should go back to the framework defaults for undefined', async () => {
     const { accent, app } = two({ theme: '.sigil-accent { color: green; italic: true }' });
     app.setTheme(undefined);
-    await frames();
     // the framework's accent is cyan
-    expect(accent.style.color).toBe(6);
+    await until(() => expect(accent.style.color).toBe(6));
     expect(accent.style.italic).toBe(false);
     expect(app.cascade.sheets.map((sheet) => sheet.origin)).toEqual(['framework', 'app', 'app']);
   });
@@ -1891,16 +1895,14 @@ describe('app.setTheme()', () => {
     expect(accent.style.color).toBe(6);
 
     app.setTheme('.sigil-accent, .sigil-info { color: green }');
-    await frames();
-    expect(accent.style.color).toBe(2);
+    await until(() => expect(accent.style.color).toBe(2));
     expect(info.style.color).toBe(1);
   });
 
   it('should take a parsed sheet as well as source', async () => {
     const { accent, app } = two();
     app.setTheme(parseTheme('.sigil-accent { color: yellow }'));
-    await frames();
-    expect(accent.style.color).toBe(3);
+    await until(() => expect(accent.style.color).toBe(3));
   });
 
   it('should keep the old theme on screen when the new one does not parse', async () => {
@@ -1913,8 +1915,7 @@ describe('app.setTheme()', () => {
     expect(accent.style.color).toBe(2);
     // and the app can still swap afterwards
     app.setTheme('.sigil-accent { color: blue }');
-    await frames();
-    expect(accent.style.color).toBe(4);
+    await until(() => expect(accent.style.color).toBe(4));
   });
 
   it('should refuse a stylesheet that is not at origin theme, whatever the app already has', () => {
@@ -1960,8 +1961,7 @@ describe('app.setTheme()', () => {
     // jump over it, where `replace()` leaves it winning
     const { accent, app } = two({ theme: '.sigil-accent { color: green }' });
     app.cascade.add(parseTheme('.sigil-accent { color: red }'));
-    await frames();
-    expect(accent.style.color).toBe(1);
+    await until(() => expect(accent.style.color).toBe(1));
 
     app.setTheme('.sigil-accent { color: blue }');
     await frames();
@@ -1979,16 +1979,13 @@ describe('app.setTheme()', () => {
     const theme = parseTheme('.sigil-accent { color: green }');
     const { accent, app } = two({ theme });
     app.cascade.remove(theme);
-    await frames();
-    expect(accent.style.color).toBe(6);
+    await until(() => expect(accent.style.color).toBe(6));
 
     // `setTheme()` owns the sheet it set, and that one is gone: this is an add
     app.setTheme('.sigil-accent { color: blue }');
-    await frames();
-    expect(accent.style.color).toBe(4);
+    await until(() => expect(accent.style.color).toBe(4));
     app.setTheme(undefined);
-    await frames();
-    expect(accent.style.color).toBe(6);
+    await until(() => expect(accent.style.color).toBe(6));
   });
 
   it('should leave a sheet the app swapped in itself to the app', async () => {
@@ -2005,7 +2002,7 @@ describe('app.setTheme()', () => {
     await frames();
     expect(app.cascade.sheets).toContain(mine);
     expect(app.cascade.sheets.filter((sheet) => sheet.origin === 'theme')).toEqual([mine]);
-    expect(accent.style.color).toBe(5);
+    await until(() => expect(accent.style.color).toBe(5));
   });
 
   it('should refuse one stylesheet as both the theme and an app sheet', () => {
@@ -2070,8 +2067,7 @@ describe('app.setTheme()', () => {
     expect(accent?.style.color).toBe(2);
 
     app.cascade.replace(old, parseTheme('.sigil-accent { color: blue }'));
-    await frames();
-    expect(accent?.style.color).toBe(4);
+    await until(() => expect(accent?.style.color).toBe(4));
   });
 
   it('should expose the cascade while the body runs, through useApp() too', () => {

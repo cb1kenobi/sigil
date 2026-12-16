@@ -47,6 +47,7 @@ import { Screen, screenStream } from '../../src/testing/screen.js';
 import { seeded } from '../../src/util/random.js';
 import { setup } from '../components/helpers.js';
 import { runsOf } from '../runs-of.js';
+import { until } from '../until.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -3830,8 +3831,7 @@ describe('refining what the terminal is', () => {
 
     // and the frame the reply asked for arrives on its own, which is the half
     // that silently does nothing when it is not wired up
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    expect(root?.style.color, 'the reply was read and then dropped').toBe(6);
+    await until(() => expect(root?.style.color, 'the reply was read and then dropped').toBe(6));
     expect(h.painted, 'nothing repainted').toBeGreaterThan(painted);
     view.dispose();
   });
@@ -3856,8 +3856,7 @@ describe('refining what the terminal is', () => {
 
     const { router } = answering([`\u001bP>|kitty 0.32.2\u001b\\`, `\u001b[?62;c`]);
     await view.detect(router);
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    expect(root?.style.color).toBe(6);
+    await until(() => expect(root?.style.color).toBe(6));
 
     // `readMedia()` rebuilds the whole context from scratch, so a level the
     // terminal told us about has to survive that or the refinement lasts exactly
@@ -3919,7 +3918,10 @@ describe('refining what the terminal is', () => {
       );
       const { router } = answering([`\u001bP>|Ghostty 1.0.1\u001b\\`, `\u001b[?62;c`]);
       await view.detect(router);
-      await new Promise((resolve) => setTimeout(resolve, 5));
+      // a pinned level is the one that must stay, so there is nothing to wait for and a
+      // short wait is the point; the other is raised when the frame the reply asked for runs
+      if (pinColorLevel) await new Promise((resolve) => setTimeout(resolve, 5));
+      else await until(() => expect(root?.style.color).toBe(6));
       colors[String(pinColorLevel)] = root?.style.color;
       view.dispose();
     }
@@ -3947,8 +3949,7 @@ describe('refining what the terminal is', () => {
     );
     const { router } = answering([`\u001bP>|Ghostty 1.0.1\u001b\\`, `\u001b[?62;c`]);
     await view.detect(router);
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    expect(root?.style.color).toBe(6);
+    await until(() => expect(root?.style.color).toBe(6));
     view.dispose();
   });
 
@@ -4082,8 +4083,9 @@ describe('learning the background', () => {
     });
     expect(caps.colorScheme).to.equal(m.other);
 
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    expect(m.root()?.style.color, 'the reply was read and then dropped').toBe(COLOR[m.other]);
+    await until(() =>
+      expect(m.root()?.style.color, 'the reply was read and then dropped').toBe(COLOR[m.other])
+    );
     expect(m.h.painted, 'nothing repainted').toBeGreaterThan(painted);
     m.view.dispose();
   });
@@ -4113,8 +4115,7 @@ describe('learning the background', () => {
     await m.view.detect(answering([`\u001b]11;${m.opposite}\u0007`, `\u001b[?62;c`]), {
       background: true,
     });
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    expect(m.root()?.style.color).toBe(COLOR[m.other]);
+    await until(() => expect(m.root()?.style.color).toBe(COLOR[m.other]));
 
     m.h.resize(40, 24);
     m.view.frame();
