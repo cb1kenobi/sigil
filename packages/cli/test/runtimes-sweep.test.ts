@@ -159,7 +159,8 @@ function offline(): void {
 async function forgetRefusedMark(version: string): Promise<void> {
   refuse.marking = false;
   offline();
-  await resolve('node', version, TARGET);
+  // what failed before this is the report, not the entry being gone
+  await resolve('node', version, TARGET).catch(() => undefined);
 }
 
 describe('a runtime nothing has used for thirty days (SIG-1134)', () => {
@@ -478,6 +479,28 @@ describe('a runtime nothing has used for thirty days (SIG-1134)', () => {
         }
       }
     );
+
+    it('should sweep an entry again once a mark of it succeeds (SIG-1196)', COLD, async () => {
+      expect(box.startsWith(tmpdir())).toBe(true);
+
+      const at = entry('9.9.1', { used: 90 });
+      offline();
+      refuse.marking = true;
+      await resolve('node', '9.9.1', TARGET);
+
+      // the next use is marked, which forgets the refusal; the marker is then backdated, so the
+      // entry is what a sweep would remove if it were not being remembered
+      refuse.marking = false;
+      await resolve('node', '9.9.1', TARGET);
+      const when = new Date(Date.now() - 90 * DAY);
+      utimesSync(join(at, MARKER), when, when);
+      utimesSync(at, when, when);
+      nodeOrigin();
+
+      await resolve('node', VERSION, TARGET);
+
+      expect(existsSync(at)).toBe(false);
+    });
 
     // `rmdirSync()` of a link is `ENOTDIR` off Windows and removes the junction on it, so only
     // the call itself can say the guard is there

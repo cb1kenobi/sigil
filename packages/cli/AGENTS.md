@@ -7848,7 +7848,7 @@ about what a valid app is would be the worse half of the feature.
   users is a supported setup, so `markUsed()` now remembers, for the life of the process, every entry whose mark it tried and failed to write
   (`unmarked`), and `sweepUnused()` leaves such an entry alone, however old its marker says it is: the marker's age is
   the other user's, and what this build is using is the one thing it can say. It is per process and not on disk, because a second
-  marker would be exactly what the first could not be written; a mark that later succeeds forgets it, and an entry a different
+  marker would be exactly what the first could not be written; a mark that later succeeds forgets it (a markerless entry the sweep itself could not mark joins the set too, which changes nothing, since the sweep keeps an unmarked entry anyway), and an entry a different
   process was refused a mark for is swept as before, thirty days after its owner's last use. A build that finds its runtime cached still
   sweeps nothing. The refused-mark guard is tested in `runtimes-sweep.test.ts` ("should keep an entry whose use this build was refused a mark for", the cross-target schedule above; sabotaged by making the check in `sweepUnused()` never true). Tested in `runtimes-sweep-hosts.test.ts` both ways, sabotaged by removing the
   call and, for the link, by `lstatSync()` (SIG-1200 reversed what the test asserts: the linked directory is swept through the link); the SIG-1134 test "should sweep only the runtime it is
@@ -8094,14 +8094,15 @@ about what a valid app is would be the worse half of the feature.
   where the first fetch is before it, so a refetch that fails (offline) fails over an emptied directory;
   before this the same schedule failed with `ENOENT` at the same point. SIG-1190 moved the first look before `clean()` (below).
 
-  **The refetch stays once per use, and a use holding two runtimes that both go is the case that is accepted (SIG-1189).** The
-  budget above is one per `holding()` call and shared by the leases in it, so when a use holds two cached runtimes and both are
-  removed during that one use, the second is reported removed instead of fetched. A budget per lease was considered and left. It
-  needs two entries deleted in the same moment, on top of the one deletion the budget already covers; the error names what
-  happened and what to do ("The node 25.6.0 runtime was removed from sigil's runtime cache while it was in use ... Run this again.");
-  and a rerun fixes it, since the first run's refetch left one of the two cached and the rerun's own look at its leases fetches the
-  other. A second refetch would also give a build that is losing runtimes over and over more of the thing that is
-  doing it, which is the reason the budget is not a loop.
+  **The refetch stays once per use, and a second runtime lost after the first was fetched again is the case that is accepted
+  (SIG-1189).** The budget above is one per `holding()` call and shared by every lease in it, and the alternative the owner
+  declined is a budget per build (or per lease), which would fetch again after each loss. Two runtimes found gone at one look are both
+  fetched, since `refetch()` takes every lease that is gone in a round (`runtimes-lost.test.ts`, "should fetch every lease that is
+  gone in one round"). What is reported removed is a use holding two runtimes where one goes and is fetched again, and then the other goes
+  later in the same call: two separate deletions inside one compile. That is rare, the error names what happened and what to do ("The node
+  25.6.0 runtime was removed from sigil's runtime cache while it was in use ... Run this again."), and a rerun fixes it, because
+  `resolve()` and `bunTargetRuntime()` fetch whichever runtime is missing before any lease exists. A build that is losing
+  runtimes over and over is losing them to something that keeps doing it, which is why the budget is not a loop.
 
   **A runtime is looked at once more before `--out` is emptied (SIG-1190).** The paragraph above ends on
   a refetch that fails over an emptied `--out`, and that was the larger half of it: the runtimes are

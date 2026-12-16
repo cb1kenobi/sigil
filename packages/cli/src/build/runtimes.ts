@@ -1850,7 +1850,9 @@ const USED = '.sigil-used';
 const unmarked = new Set<string>();
 
 /**
- * Records that a build is using a cache entry now: one `utimes` of `USED` inside it.
+ * Records that a build is using a cache entry now: one `utimes` of `USED` inside it. A mark that
+ * fails is remembered in `unmarked` (SIG-1196), which also takes an entry `sweepUnused()` could not
+ * start a clock for: harmless, since the sweep keeps a markerless entry anyway.
  *
  * Best effort and silent, like every step of a sweep: an entry that cannot be marked is only one
  * whose clock does not restart, and a failed mark must never fail the build that is using it. A
