@@ -140,6 +140,26 @@ export interface TreeListViewProps<T = string> {
    * view and again when the node, its depth, or whether it is open changes.
    */
   row?: (node: TreeChoice<T>, info: TreeRowInfo) => Element | string;
+  /**
+   * Brings a row that is on screen up to date when its node was **replaced** by
+   * another with the same value -- a tree read again, as a live one is, hands over a
+   * new object for every node. Handed the new node, what `row` is handed for it and
+   * the element the row drew in its text's place (the text node, for a string
+   * `row`), it rewrites that element and returns whether it did. `true` keeps the
+   * row, its guide and its twisty, and builds nothing; `false` builds the row
+   * again, which is what a tree with no `updateRow` does for every replaced node.
+   *
+   * It is asked only where the node is the same shape as the row built for it: the
+   * same depth, open or closed, branch or leaf, read the same way, with a guide or
+   * none, and disabled the same way. A row of another shape is built again without
+   * asking, since the hook is for the text and a guide and a twisty are not its to
+   * write. Order is not shape: siblings re-sorted, or a node under another parent at
+   * the same depth, keep their rows and are asked, and the list moves them. A row that is not on screen has nothing to update and takes the
+   * node. So the hook must rewrite **everything** the element shows, and a `row`
+   * whose own effects close over its first node is the app's to avoid. A hook that
+   * throws is the walk's throw, as `row`'s is.
+   */
+  updateRow?: (node: TreeChoice<T>, info: TreeRowInfo, content: Element) => boolean;
   /** Whether to draw a scrollbar. Defaults to `true`. */
   scrollbar?: boolean;
   /** The ticked nodes, for a `multiple` tree, as `ListView`'s `selected`. */
@@ -245,8 +265,11 @@ type Held<L extends { guide: string }> = Omit<L, 'guide'> & {
   readonly guide: State<string>;
 };
 
-/** A node's row. */
-type NodeRow<T> = Held<NodeLine<T>>;
+/**
+ * A node's row. `content` is the element it drew where the node's text goes, while
+ * it is on screen: what `updateRow` is handed.
+ */
+type NodeRow<T> = Held<NodeLine<T>> & { content?: Element };
 
 type Row<T> = NodeRow<T> | Held<NoteLine>;
 
@@ -322,15 +345,25 @@ function sameRow<T>(a: Row<T>, b: Line<T>): boolean {
     return false;
   }
   if (a.kind === 'node' && b.kind === 'node') {
-    return (
-      a.item === b.item &&
-      a.depth === b.depth &&
-      a.open === b.open &&
-      a.status === b.status &&
-      a.message === b.message
-    );
+    return a.item === b.item && sameShape(a, b);
   }
   return (a as Held<NoteLine>).text === (b as NoteLine).text;
+}
+
+/**
+ * Whether two nodes are drawn alike but for their text: where they stand, whether they
+ * are open and what their read says. A node that is the same shape as the row built
+ * for it can be handed to `updateRow` rather than built again.
+ */
+function sameShape<T>(a: NodeRow<T>, b: NodeLine<T>): boolean {
+  return (
+    a.bare === (b.guide === '') &&
+    a.parts.branch === b.parts.branch &&
+    a.depth === b.depth &&
+    a.open === b.open &&
+    a.status === b.status &&
+    a.message === b.message
+  );
 }
 
 /**
@@ -367,7 +400,7 @@ export function TreeListView<T = string>(props: TreeListViewProps<T>): Element {
   ) {
     throw new TypeError(`Expected tree items to be an array, a root node, a State or a Computed`);
   }
-  for (const name of ['disabled', 'onActivate', 'row'] as const) {
+  for (const name of ['disabled', 'onActivate', 'row', 'updateRow'] as const) {
     if (props[name] !== undefined && typeof props[name] !== 'function') {
       throw new TypeError(`Expected tree ${name} to be a function`);
     }
@@ -894,6 +927,50 @@ export function TreeListView<T = string>(props: TreeListViewProps<T>): Element {
     }
   };
 
+  /** What `row` and `updateRow` are told about a node, beside the node. */
+  const infoOf = (row: NodeLine<T> | NodeRow<T>): TreeRowInfo => ({
+    branch: row.parts.branch,
+    depth: row.depth,
+    expanded: row.open,
+    status: row.status,
+    text: row.parts.text,
+  });
+
+  /**
+   * Takes a replaced node into the row built for its value, when `updateRow` can: the
+   * node is the same shape, disabled the same way, and either the row is not on screen
+   * or the hook rewrote what it drew. The row then keeps its element, its guide and
+   * its twisty, and the list is never told anything changed (SIG-816).
+   */
+  const refresh = (was: Row<T>, line: Line<T>): boolean => {
+    const update = props.updateRow;
+    if (
+      update === undefined ||
+      was.kind !== 'node' ||
+      line.kind !== 'node' ||
+      !sameShape(was, line)
+    ) {
+      return false;
+    }
+    // the list took `disabled` from the node when it was handed the rows, and is not
+    // handed them again for a row that was kept
+    if (
+      (props.disabled?.(was.parts.choice) === true) !==
+      (props.disabled?.(line.parts.choice) === true)
+    ) {
+      return false;
+    }
+    if (
+      was.content !== undefined &&
+      update(line.parts.choice, infoOf(line), was.content) !== true
+    ) {
+      return false;
+    }
+    was.item = line.item;
+    was.parts = line.parts;
+    return true;
+  };
+
   /**
    * Walks the rows the list is handed, where what they are walked from moved since
    * the last walk: a new reading of the tree, the open set, a landed read, or a read
@@ -978,7 +1055,7 @@ export function TreeListView<T = string>(props: TreeListViewProps<T>): Element {
         row = { ...line, bare: line.guide === '', guide: new State(line.guide) } as Row<T>;
         added.push(row);
       } else {
-        if (sameRow(was, line)) {
+        if (sameRow(was, line) || refresh(was, line)) {
           was.guide.set(line.guide);
           row = was;
         } else {
@@ -1113,19 +1190,21 @@ export function TreeListView<T = string>(props: TreeListViewProps<T>): Element {
         toggle(row.key);
       };
     }
-    const drawn = props.row
-      ? props.row(parts.choice, {
-          branch: parts.branch,
-          depth: row.depth,
-          expanded: row.open,
-          status: row.status,
-          text: parts.text,
-        })
-      : parts.text;
+    const drawn = props.row ? props.row(parts.choice, infoOf(row)) : parts.text;
     const label =
       typeof drawn === 'string'
         ? textNode(drawn, { class: 'sigil-tree-label', 'white-space': 'nowrap' })
         : drawn;
+    if (props.updateRow) {
+      // held while the row is on screen, and let go with its owner: an element a
+      // row left is not one to write to
+      row.content = label;
+      onCleanup(() => {
+        if (row.content === label) {
+          row.content = undefined;
+        }
+      });
+    }
     const node = box(
       { class: 'sigil-tree-node', 'flex-direction': 'row' },
       ...guide,

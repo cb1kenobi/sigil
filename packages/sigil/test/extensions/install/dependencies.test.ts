@@ -116,6 +116,10 @@ interface Run {
   nodeDefault?: string;
   /** Every spelling of `npm_config_ignore_scripts` the manager's environment held, with its value. */
   scriptEnv: [string, string][];
+  /** Every spelling of `yarn_ignore_scripts` the manager's environment held, with its value. */
+  yarnEnv: [string, string][];
+  /** What the file named by `--use-yarnrc` held when the manager started, or `null`. */
+  yarnrc: string | null;
   registry: Record<string, string>;
 }
 
@@ -430,8 +434,8 @@ function bunIn(
  * millisecond, and a retry of that waits on the same thing, which is why the window is above it.
  * `ps` on macOS answered in 154 ms at the median and 221 ms at the worst of 120 reads at a load of
  * 4.5. A 20 s silence cannot be told from here to be a stall or a slow machine, and nothing claims
- * it: the attempt count is printed and is in the failure (SIG-1162 is the open question of why a
- * PowerShell says nothing).
+ * it: the attempt count is printed and is in the failure (why a PowerShell that is running says
+ * nothing for that long is not known: SIG-1131).
  */
 const LISTING_STALL = 20_000;
 
@@ -1279,6 +1283,7 @@ describe('a package whose dependencies are not inside it', () => {
       '.yarnrc.yml',
       'bunfig.toml',
       'pnpm-workspace.yaml',
+      '.sigil-scripts-yarnrc',
     ];
 
     await installExtension(
@@ -2633,63 +2638,66 @@ describe('--allow-scripts over a user’s own ignore-scripts', () => {
     expect(existsSync(join(at, 'bunfig.toml'))).toBe(false);
   });
 
-  it('should not run yarn a second time when its configuration says to ignore scripts, and say so', async () => {
-    onPath(manager('yarn', { ...SCRIPT, STUB_CONFIG: 'true' }));
-
-    const named: string[][] = [];
-    const installed = await installExtension(pack(), {
-      allowScripts: true,
-      dir,
-      onScripts: (packages) => named.push([...packages]),
-    });
-
-    expect(asked().map(({ argv }) => argv)).toEqual([['config', 'get', 'ignore-scripts']]);
-    expect(runs()).toHaveLength(1);
-    expect(named).toEqual([]);
-    expect(installed.warnings).toEqual([
-      'install scripts were not run: yarn is set to ignore them (ignore-scripts, in a .yarnrc, a .npmrc or the environment), and --allow-scripts has no way to turn that off for yarn. Remove the setting for this install, or use npm, pnpm or bun. These declare one: left@1.0.0.',
-    ]);
-  });
-
-  it('should say a cut-short scan is not the whole list when yarn will not run them either', async () => {
-    onPath(manager('yarn', { ...SCRIPT, STUB_CONFIG: 'true', STUB_DEEP: '13' }));
+  it('should give yarn a .yarnrc and an environment that say scripts are on, for the second install only (SIG-1075)', async () => {
+    // the user's own: Yarn 1 reads `yarn_ignore_scripts`, in any case, and not npm's
+    onPath(manager('yarn', { ...SCRIPT, YARN_IGNORE_SCRIPTS: 'true' }));
+    vi.stubEnv('yarn_ignore_scripts', 'true');
 
     const installed = await installExtension(pack(), { allowScripts: true, dir });
 
-    expect(installed.warnings?.[0]).toMatch(
-      /These declare one: left@1\.0\.0\. The list is incomplete: packages more than 12 levels deep were not read\.$/u
-    );
-  });
-
-  it('should go on as before when yarn cannot say whether it ignores scripts', async () => {
-    onPath(manager('yarn', { ...SCRIPT, STUB_CONFIG: 'fail' }));
-
-    await installExtension(pack(), { allowScripts: true, dir });
-
-    expect(asked()).toHaveLength(1);
     expect(runs()).toHaveLength(2);
+    // the first install is the user's environment untouched, and points at no file of ours
+    expect(runs()[0]?.argv).not.toContain('--use-yarnrc');
+    expect(runs()[0]?.yarnrc).toBeNull();
+    expect(runs()[0]?.yarnEnv.map(([, value]) => value)).toContain('true');
+    // the second is pointed at one that turns every spelling a .yarnrc has off, and its
+    // environment has one entry for the name, whatever the case, and it says false
+    expect(runs()[1]?.argv).toEqual([
+      'install',
+      '--production',
+      '--no-lockfile',
+      '--non-interactive',
+      '--use-yarnrc',
+      '.sigil-scripts-yarnrc',
+    ]);
+    expect(runs()[1]?.yarnrc).toBe(
+      'ignore-scripts false\n--ignore-scripts false\n--install.ignore-scripts false\n'
+    );
+    expect(runs()[1]?.yarnEnv).toHaveLength(1);
+    expect(runs()[1]?.yarnEnv[0]?.[1]).toBe('false');
+    // and the file is not part of what was installed
+    expect(existsSync(join(installed.dir, '.sigil-scripts-yarnrc'))).toBe(false);
+    expect(leftovers()).toEqual([]);
   });
 
-  it('should install yarn again when its configuration does not say so', async () => {
+  it('should take its own .yarnrc away even when the second yarn install fails', async () => {
+    onPath(manager('yarn', SCRIPT));
+
+    const at = bare({ dependencies: { left: '1' } });
+
+    await installDependencies(
+      at,
+      { dependencies: { left: '1' } },
+      {
+        allowScripts: true,
+        onScripts: () => {
+          vi.stubEnv('STUB_EXIT', '3');
+        },
+      }
+    ).catch(() => undefined);
+
+    expect(runs()).toHaveLength(2);
+    expect(runs()[1]?.yarnrc).not.toBeNull();
+    expect(existsSync(join(at, '.sigil-scripts-yarnrc'))).toBe(false);
+  });
+
+  it('should never ask yarn about its configuration, since it is overridden and not asked', async () => {
     onPath(manager('yarn', SCRIPT));
 
     await installExtension(pack(), { allowScripts: true, dir });
 
-    expect(asked()).toHaveLength(1);
+    expect(asked()).toEqual([]);
     expect(runs().map(({ argv }) => argv.includes('--ignore-scripts'))).toEqual([true, false]);
-  });
-
-  it('should not ask a manager that can be overridden, or one that has nothing to run', async () => {
-    onPath(manager('npm', SCRIPT));
-    await installExtension(pack(), { allowScripts: true, dir });
-
-    expect(asked()).toEqual([]);
-
-    vi.unstubAllEnvs();
-    onPath(manager('yarn'));
-    await installExtension(pack({ version: '1.0.1' }), { allowScripts: true, dir });
-
-    expect(asked()).toEqual([]);
   });
 });
 
@@ -3179,9 +3187,31 @@ function scriptRan(installed: string): boolean {
   return at('left/ran') || at(`.pnpm/left@file+vendor+left-1.2.3.tgz/node_modules/left/ran`);
 }
 
+/** A temporary directory for the yarn that is asked its version, removed with the file's others. */
+let yarnTempDir: string | undefined;
+function yarnTemp(): string {
+  return (yarnTempDir ??= tempDir('sigil-ext-deps-yarn-'));
+}
+
+/** Whether this is Yarn 1, which the installer accepts: a Berry on `PATH` is refused, and is not what is measured. */
+function classicYarn(path: string | undefined): boolean {
+  return (
+    path !== undefined &&
+    String(
+      // its bundled v8-compile-cache writes a directory into the temporary one and leaves it, and
+      // this runs while the file is collected, before any test has stubbed TMPDIR
+      spawnSync(path, ['--version'], {
+        encoding: 'utf-8',
+        env: { ...process.env, TMPDIR: yarnTemp(), TEMP: yarnTemp(), TMP: yarnTemp() },
+        timeout: 30_000,
+      }).stdout
+    ).startsWith('1.')
+  );
+}
+
 describe('the real package managers, with the scripts opted into', () => {
   /** What every real manager is given of its own, so nothing reaches the machine's. */
-  function isolate(): void {
+  function isolate(name: string): void {
     const scratch = join(box, 'real');
 
     mkdirSync(scratch, { recursive: true });
@@ -3209,16 +3239,44 @@ describe('the real package managers, with the scripts opted into', () => {
     vi.stubEnv('XDG_CACHE_HOME', join(scratch, 'xdg-cache'));
     vi.stubEnv('XDG_DATA_HOME', join(scratch, 'xdg-data'));
     vi.stubEnv('XDG_STATE_HOME', join(scratch, 'xdg-state'));
+
+    if (name === 'yarn') {
+      // Yarn 1 reads `ignore-scripts` from a `.yarnrc` in the home directory -- in each of the three
+      // spellings -- and from `yarn_ignore_scripts`, and from nothing npm reads (measured, SIG-1075)
+      const home = join(scratch, 'home');
+
+      mkdirSync(home, { recursive: true });
+      writeFileSync(
+        join(home, '.yarnrc'),
+        'ignore-scripts true\n--ignore-scripts true\n--install.ignore-scripts true\n'
+      );
+      vi.stubEnv('HOME', home);
+      vi.stubEnv('yarn_ignore_scripts', 'true');
+      vi.stubEnv('YARN_CACHE_FOLDER', join(scratch, 'yarn-cache'));
+      // Yarn 1 writes a `yarn--<time>-<n>` directory of shims and its bundled v8-compile-cache a
+      // `v8-compile-cache-<uid>` into the temporary directory and leaves both, which is what
+      // `pnpm test:leaks` found on ubuntu: so it is handed one inside the box, removed with it
+      const temp = join(scratch, 'tmp');
+
+      mkdirSync(temp, { recursive: true });
+      vi.stubEnv('TMPDIR', temp);
+      vi.stubEnv('TMP', temp);
+      vi.stubEnv('TEMP', temp);
+    }
   }
 
   // a shell script stands in front of each, and a script is run by `sh`
-  for (const name of ['npm', 'pnpm', 'bun']) {
-    it.skipIf(process.platform === 'win32' || whichSync(name) === undefined)(
+  for (const name of ['npm', 'pnpm', 'bun', 'yarn']) {
+    it.skipIf(
+      process.platform === 'win32' ||
+        whichSync(name) === undefined ||
+        (name === 'yarn' && !classicYarn(whichSync(name)))
+    )(
       `should run a dependency’s install script with ${name} only when asked to`,
       async () => {
         const real = whichSync(name)!;
 
-        isolate();
+        isolate(name);
         // the manager is the first on `PATH` in its own order, so the others are taken off it:
         // this directory holds only the one being tried, then node and what a script needs
         const only = join(box, 'only');

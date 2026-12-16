@@ -3201,6 +3201,14 @@ declarations and its runtime exports disagree, or when a copied component import
 `internal/*`. A new export therefore costs a line of documentation, or a decision not to
 export it.
 
+**Types are covered the same way.** Renaming or removing an exported interface or type alias
+breaks an app's type check as surely as removing a function breaks its run, so
+`packages/cli/test/api-surface-types.test.ts` reads each entry's published `.d.mts` and asks
+of every name it declares as a type what the test above asks of a value: documented for that
+subpath, imported by a copied component (as a type, which is how a component imports one),
+on a list of exceptions with the reason, or on a list of types still to be decided, which
+only shrinks. A name that is both a type and a value is a value, and is asked about once.
+
 ---
 
 ## Subpath modules
@@ -7603,6 +7611,18 @@ too. `describeTreeListView(input, ...trees)` describes the list's keys and the
 tree's, scoped to each, and takes the same options as `describeListView()` after
 the trees.
 
+A tree read again on a timer -- a process tree sampled once a second -- hands over a new
+object for every node, and each replaced node is a row built again. `updateRow(node, info,
+content)` is the list's hook for a tree: it is handed the new node, what `row` is told of
+it and the element the row drew in the text's place (the text node, for a string `row`),
+and rewrites that element. It is asked only for a node that is the same shape as the row
+built for it -- the same depth, open or closed, branch or leaf, guide and disabled -- so
+the guide and the twisty are never its to write; a node of another shape, or one the
+hook declines with `false`, is built again. A row that is not on screen has nothing to
+update and takes the node. A tree keeps its rows by value, as it always has, so opening a
+branch moves no row, and siblings a reading re-sorts keep theirs and are asked; the list
+moves them, which restyles the window, so a re-sort is not made cheaper.
+
 #### A data table
 
 ```js
@@ -11623,8 +11643,8 @@ because it was not built and the extension may not load. `allowScripts: true` (t
 command's `--allow-scripts`) runs them: the package manager is run twice, the first
 time with scripts off, then `onScripts(packages)` is told which packages declare one --
 that is where the line naming them is written -- and then it installs again with scripts
-on, over an `ignore-scripts` of the user's own for npm, pnpm and bun (Yarn 1 is asked, and
-the scripts are not run when it says it ignores them). `onScripts`'s second argument says,
+on, over an `ignore-scripts` of the user's own for npm, pnpm, bun and
+Yarn 1. `onScripts`'s second argument says,
 when the scan of the installed packages was cut short, what it did not read. A package
 whose tree holds a git or URL dependency is refused `allowScripts`: its `prepare` runs
 and cannot be named first. `progress: true` draws a spinner on stderr while it installs, when stderr is a
