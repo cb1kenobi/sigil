@@ -50,6 +50,7 @@ const g = (...a) => execFileSync('git', ['-C', work, '-c', 'user.name=p', '-c', 
 g('add', '.');
 g('commit', '-q', '-m', 'x');
 g('push', '-q', bare, 'HEAD:refs/heads/main');
+run('git', ['--git-dir', bare, 'symbolic-ref', 'HEAD', 'refs/heads/main']);
 const url = `ssh://${user}@127.0.0.1:${port}${bare}`;
 
 const askpass = join(root, 'askpass.sh');
