@@ -6568,8 +6568,7 @@ that ends in the state it ended in before, so the cost is the lines changed plus
 however far a state's change reaches -- a `/*` that closes ten lines down is eleven
 lines, however long the file. The function is still there for every other seam and
 for the languages `start()` answers `undefined` for. `highlightCode.lines` reads
-JavaScript, TypeScript, JSON, the shell, YAML and a diff this way; Markdown is
-read whole.
+JavaScript, TypeScript, JSON, the shell, YAML, a diff and Markdown this way.
 
 It is a lexer and not a grammar: one pass that knows what a comment, a string, a
 number, a keyword, a key and a command look like, and that guesses where every
@@ -8115,7 +8114,7 @@ sheet. `TextArea({ highlight: highlightCode, lang: 'ts' })` is an editor for
 TypeScript; see [Syntax highlighting](#syntax-highlighting). A highlighter that
 carries `lines` is asked a line at a time instead, so an edit lexes the lines it
 changed and not the whole value -- `highlightCode()` does for JavaScript,
-TypeScript, JSON, the shell, YAML and a diff, and a keystroke in a 50,000-line file costs the
+TypeScript, JSON, the shell, YAML, a diff and Markdown, and a keystroke in a 50,000-line file costs the
 same as one with no highlighter.
 
 The keys are the prompt's: Enter is a newline, Left and Right move by a character
