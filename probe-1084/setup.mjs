@@ -30,7 +30,7 @@ if (bun) {
 }
 
 try {
-  const asset = win ? 'pnpm-win32-x64.zip' : 'pnpm-linux-x64.tar.gz';
+  const asset = win ? 'pnpm-win32-x64.zip' : process.platform === 'darwin' ? `pnpm-darwin-${process.arch === 'arm64' ? 'arm64' : 'x64'}.tar.gz` : 'pnpm-linux-x64.tar.gz';
   const res = await fetch(`https://github.com/pnpm/pnpm/releases/download/v12.29.0/${asset}`);
   if (!res.ok) throw new Error(`${res.status}`);
   const file = join(root, asset);

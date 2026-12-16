@@ -1318,78 +1318,98 @@ describe('a package whose dependencies are not inside it', () => {
     expect(existsSync(join(installed.dir, 'node_modules', 'left', 'package.json'))).toBe(true);
   });
 
+  /**
+   * Installs with a manager that holds a child and never finishes, stops it at the timeout, and
+   * asks that nothing it started is left. `escapes` is a child the manager started detached.
+   */
+  async function stopsWithEverything(native: boolean, escapes = false): Promise<void> {
+    // the stub starts a child that holds its pipes and waits 30 s for a file that never
+    // comes. Windows ends the tree with `taskkill` and everywhere else it is the process
+    // group, and both are asked the same thing: that nothing is left running when the
+    // install says it was stopped (SIG-1046). The deadline is parked until both pids exist,
+    // so the configured timeout is running time after the tree is up: a slow start is not an
+    // install that took too long, and the message's "was stopped." is what says the kill was
+    // waited for. A kill of the manager alone gives up only after ten seconds more, and that
+    // message has a comma where this one has a period (SIG-1198)
+    const timeout = process.platform === 'win32' ? 6000 : 3000;
+    const pids = join(box, 'pids');
+    const child = join(box, 'child.cjs');
+
+    mkdirSync(pids);
+    writeFileSync(child, CHILD);
+    onPath(
+      manager(
+        'npm',
+        {
+          STUB_CHILD: child,
+          STUB_CHILD_ESCAPES: escapes ? '1' : '',
+          STUB_PIDS: pids,
+          STUB_SAY: 'npm warn still going',
+          STUB_WAIT: join(box, 'never'),
+        },
+        native
+      )
+    );
+    mkdirSync(join(box, 'slow'));
+    writeFileSync(join(box, 'slow', 'package.json'), '{}');
+
+    const held = holdDeadline(timeout);
+    let why: string | undefined;
+
+    try {
+      const installing = installDependencies(
+        join(box, 'slow'),
+        { dependencies: { left: '1' } },
+        { timeout }
+      ).then(
+        () => new Error('the install finished'),
+        (error: Error) => {
+          why = error.message;
+
+          return error;
+        }
+      );
+
+      await pidOf(pids, 'manager', () => why);
+      await pidOf(pids, 'grandchild', () => why);
+      held.release();
+
+      const error = await installing;
+
+      expect(error.message).toMatch(
+        new RegExp(
+          `npm took longer than ${timeout / 1000} seconds to install the package's dependencies and was stopped\\.\\n[\\s\\S]*npm warn still going[\\s\\S]*Nothing was installed`
+        )
+      );
+
+      for (const name of ['manager', 'grandchild']) {
+        await expectGone(await pidOf(pids, name, () => undefined), name);
+      }
+    } finally {
+      held.restore();
+    }
+  }
+
   it.each([
     ['a script or a shim', false],
     ['a program of its own', true],
   ])(
     'should stop a package manager that is %s and takes too long, and everything it started, and say so, with what it printed',
-    async (_kind, native) => {
-      // the stub starts a child that holds its pipes and waits 30 s for a file that never
-      // comes. Windows ends the tree with `taskkill` and everywhere else it is the process
-      // group, and both are asked the same thing: that nothing is left running when the
-      // install says it was stopped (SIG-1046). The deadline is parked until both pids exist,
-      // so the configured timeout is running time after the tree is up: a slow start is not an
-      // install that took too long, and the message's "was stopped." is what says the kill was
-      // waited for. A kill of the manager alone gives up only after ten seconds more, and that
-      // message has a comma where this one has a period (SIG-1198)
-      const timeout = process.platform === 'win32' ? 6000 : 3000;
-      const pids = join(box, 'pids');
-      const child = join(box, 'child.cjs');
-
-      mkdirSync(pids);
-      writeFileSync(child, CHILD);
-      onPath(
-        manager(
-          'npm',
-          {
-            STUB_CHILD: child,
-            STUB_PIDS: pids,
-            STUB_SAY: 'npm warn still going',
-            STUB_WAIT: join(box, 'never'),
-          },
-          native
-        )
-      );
-      mkdirSync(join(box, 'slow'));
-      writeFileSync(join(box, 'slow', 'package.json'), '{}');
-
-      const held = holdDeadline(timeout);
-      let why: string | undefined;
-
-      try {
-        const installing = installDependencies(
-          join(box, 'slow'),
-          { dependencies: { left: '1' } },
-          { timeout }
-        ).then(
-          () => new Error('the install finished'),
-          (error: Error) => {
-            why = error.message;
-
-            return error;
-          }
-        );
-
-        await pidOf(pids, 'manager', () => why);
-        await pidOf(pids, 'grandchild', () => why);
-        held.release();
-
-        const error = await installing;
-
-        expect(error.message).toMatch(
-          new RegExp(
-            `npm took longer than ${timeout / 1000} seconds to install the package's dependencies and was stopped\\.\\n[\\s\\S]*npm warn still going[\\s\\S]*Nothing was installed`
-          )
-        );
-
-        for (const name of ['manager', 'grandchild']) {
-          await expectGone(await pidOf(pids, name, () => undefined), name);
-        }
-      } finally {
-        held.restore();
-      }
-    },
+    (_kind, native) => stopsWithEverything(native),
     // a copy of node.exe is written and started twice, which a scanner looks at first
+    60_000
+  );
+
+  // Windows has no group, so a child that is out of the manager's reach is a child `taskkill /T` has to
+  // walk to: SIG-1084 measured on the hosted runners that ending a manager alone leaves such a child
+  // running, for a `.cmd` shim and for a program of its own, and that `/T` ends it. A child that is
+  // not detached did not tell the two apart, since a node manager's own job object ends it either way
+  it.skipIf(process.platform !== 'win32').each([
+    ['a script or a shim', false],
+    ['a program of its own', true],
+  ])(
+    'should end what a package manager that is %s started detached, which only a tree kill reaches',
+    (_kind, native) => stopsWithEverything(native, true),
     60_000
   );
 

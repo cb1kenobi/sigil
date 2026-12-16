@@ -26,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        os: [windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Stop the Windows Storage Service
@@ -86,3 +86,34 @@ jobs:
         run: |
           pnpm vitest run packages/sigil/test/extensions/install/probe-1084-ssh.test.ts || true
           echo ---- ; cat "$PROBE_OUT" || true
+
+  tree:
+    name: tree tests on windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Stop the Windows Storage Service
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          sc.exe config StorSvc start= disabled
+          Stop-Service -Name StorSvc -Force
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+        with:
+          dest: ${{ runner.temp }}/setup-pnpm
+      - run: pnpm install
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.4
+      - name: as written
+        shell: bash
+        run: pnpm vitest run packages/sigil/test/extensions/install/dependencies.test.ts -t "started detached|package manager that is|real bun that takes" || true
+      - name: without the tree kill
+        shell: bash
+        run: |
+          sed -i "s#'/pid', String(pid), '/T', '/F'#'/pid', String(pid), '/F'#" packages/sigil/src/extensions/install/dependencies.ts
+          git diff --stat
+          pnpm vitest run packages/sigil/test/extensions/install/dependencies.test.ts -t "started detached|package manager that is|real bun that takes" || true
