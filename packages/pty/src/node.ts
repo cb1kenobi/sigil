@@ -99,10 +99,9 @@ export function endsReadAtHangup(uv: string | undefined, platform: string): bool
 
 /**
  * Whether the kernel throws away what a child wrote and nobody has read, a moment after
- * the child ends.
+ * the child calls `exit`.
  *
- * macOS does, about 650 ms after the last process holding the terminal's other end has
- * gone: a child that wrote a kilobyte or less and exited while the host was not reading,
+ * macOS does, about 650 ms after: a child that wrote a kilobyte or less and exited while the host was not reading,
  * for that long, lost all of it -- measured with the master read directly, so it is gone
  * before libuv could have been asked. A longer write was not at risk because a macOS
  * terminal holds about a kilobyte, so the child is still waiting for the host to read when
@@ -117,8 +116,9 @@ export function discardsUnreadOutput(platform: string): boolean {
  * terminal up when the child ends nor discards what is unread. See `endsReadAtHangup()`
  * and `discardsUnreadOutput()`: with it held, the output is read to its end. On Linux
  * node-pty then reports the exit once its own 200 ms wait for the hangup is over, instead
- * of at the hangup; on macOS the reader still meets the end of the terminal as the child
- * ends, so the exit is as prompt as it was.
+ * of at the hangup; on macOS the exit is as prompt as it was, because a child with unread
+ * output is reaped once the host reads. Until then it is still in the kernel's exit path,
+ * and a write to it is echoed, as `write()` says.
  *
  * The device is reached through node-pty's `ptsName`, which is not in its types. A name
  * it does not give, or a device that cannot be opened, leaves things as they were.
@@ -258,10 +258,11 @@ export function spawnNode(launch: Launch, deliver: (data: Uint8Array) => void): 
     },
     write(data) {
       // with the terminal held open after the child has gone, its line discipline is still
-      // there, and echoes what is written to it back as though the child had written it
-      // (on Linux: macOS ends the terminal as the child ends and echoed nothing, in a probe):
+      // there, and echoes what is written to it back as though the child had written it:
       // a key typed as the child ends has nowhere to go. The child is asked about only
-      // then, and a write in the moment between its end and this question is echoed
+      // then, and a write in the moment between its end and this question is echoed. On
+      // macOS that moment lasts as long as the host did not read, since a child with unread
+      // output is still in the kernel's exit path and `kill(pid, 0)` succeeds
       if (release !== undefined && processIsGone(child.pid)) {
         return;
       }

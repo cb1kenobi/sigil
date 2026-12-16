@@ -72,8 +72,8 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   there -- and every chunk restarts that second, so a caller that keeps resizing, which
   makes ConPTY redraw, puts the exit off for as long as it keeps doing it. Bun
   leaves the terminal open after the child exits, so it is closed then, which is
-  also what hangs up anything the child left running on it. That was measured on macOS and with Node 24 and 26, for a host that was reading;
-  **Node 22 on Linux lost the end of the output** (SIG-1203), and **macOS lost all of a small
+  also what hangs up anything the child left running on it. That was measured on macOS
+  and with Node 24 and 26, for a host that was reading; **Node 22 on Linux lost the end of the output** (SIG-1203), and **macOS lost all of a small
   output to a host that was not reading** (SIG-1243). Those are the next two entries.
 - **Under Node 22 on Linux the terminal is held open until the output has been read, and
   the exit is reported 200 ms after the child's (SIG-1203).** `flood.mjs` failed on CI,
@@ -153,8 +153,8 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   delivered at 1,500 ms. It is **not libuv's**, which is what SIG-1203 was and the reason this
   is a different entry: with the host blocked and then reading the master with `fs.readSync()`,
   before the event loop or libuv had been asked for anything, the answer was end of file with
-  nothing read. The loss is in the kernel. It happens about **650 ms after the child ends**
-  and not after the host started waiting: a child that wrote `hello` and stayed alive for 1,000
+  nothing read. The loss is in the kernel. It happens about **650 ms after the
+  child calls `exit`** and not after the host started waiting: a child that wrote `hello` and stayed alive for 1,000
   ms was read whole by a host blocked until 1,600 ms and read as empty by one blocked until
   1,650 ms, and a child that exited at once was read whole at 600 ms and empty at 650. Until
   then the master answers `EAGAIN` after the bytes, so the terminal is still open, and after
@@ -170,13 +170,25 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   at a block of 0, 1,000, 2,000 and 5,000 ms, and read directly, 5 of 5 after 1,500 ms
   where without it there were none. `discardsUnreadOutput()` is the gate, and it is the
   platform alone: unlike `endsReadAtHangup()` there is no version of anything to ask, since
-  nothing here is a library's. What differs from Linux is what the hold costs, which is
-  nothing: the reader still meets the end of the terminal as the child ends (`exited` was
-  reported at 29 ms with and without the hold, where Linux waits out node-pty's 200 ms),
-  so the exit is as prompt as it was, and a write after the child has ended is not echoed
-  back as output -- a held terminal on macOS echoed nothing in a probe that wrote to a
-  child that had just ended. `write()`'s guard still asks `processIsGone()` wherever a hold
-  was taken, since it costs one `kill(pid, 0)`.
+  nothing here is a library's. What differs from Linux is that the exit is not
+  late: `exited` was reported at 29 ms with and without the hold, where Linux waits out
+  node-pty's 200 ms.
+
+  What the hold does cost is a longer window for an echo, found by review. A child whose
+  output is unread is not gone: it sits in the kernel's exit path (`ps` shows `E`, "trying to
+  exit") for as long as the hold is taken, and is reaped once the host reads, which is why
+  `exited` is prompt. `kill(pid, 0)` succeeds in that state, so `write()`'s
+  `processIsGone()` guard does not drop a write to it, and its line discipline is still
+  there: after a host blocked for one to three seconds, `write('zz\r')` came back through
+  `onData` as `xxxxxxxxxxENDzz\r\n`, as though the child had written it. A host that was
+  reading echoed nothing in 30 runs of the Linux echo test's loop (write only once `kill(pid,
+  0)` fails), with or without the hold. Without the hold the window was the same 650 ms and
+  then the output was lost altogether, so the hold turns a short window into one as long as
+  the block, in exchange for the output. It is recorded and not closed: `kill()` cannot tell
+  "exiting" from "running", and a key typed while the host was blocked for seconds is not
+  the case a terminal program meets. A child that is `bash` (3.2) or `sh -c 'printf ...; exit'`
+  did not lose its output without the hold in the probe, while `node`, `perl`, `cat`, `echo`
+  and `dash -c` did, so a probe with a shell proves nothing about the loss.
 
   What is not promised: a hold that could not be taken (a `ptsName` that is not a string,
   or a device that will not open) leaves the loss as it was, which is the same
