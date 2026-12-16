@@ -7732,11 +7732,26 @@ about what a valid app is would be the worse half of the feature.
   is skipped: not marked, not removed, not read -- so an entry whose marker is a directory or a link is kept for ever, which a marker that is not a file has no business being. `markUsed()` follows no link either: it `lstat`s the marker before `utimes`, and creates a missing one with `wx`, which fails on a dangling link instead of making its target, because the use path (`resolve()`, `bunTargetRuntime()`, and a download filling an entry) would otherwise do what the sweep no longer does. The directory a sweep is _given_ is still followed: a download writes into it anyway. Measured before the change, on macOS: `utimes` followed a link and
   put a `.sigil-used` into the directory it pointed at, and a marker that was a dangling link had
   `markUsed()` create its target through `writeFileSync()`; the thirty-day removal was _not_ a hole,
-  since `rmSync()` removes a link and never what it points at (Windows unmeasured), so the ticket's "target removed" is the
+  since `rmSync()` removes a link and never what it points at (Windows measured since, below), so the ticket's "target removed" is the
   one half that did not reproduce -- the link itself was removed, which a skipped link no longer is. A
   stale `.partial-*` is read with `lstatSync()` too: a link is aged by its own time rather than its target's, and removed as a link, never through it. Tested in `runtimes-sweep-links.test.ts` with a
   junction, so Windows makes one without privilege; the dangling file link is skipped on Windows,
   where a file symlink needs one. Sabotaged by putting `statSync()` back.
+
+  **`rmSync()` on a junction removes the junction and nothing it points at, on Windows as on macOS
+  (SIG-1199).** SIG-1182 left the Windows half unmeasured, and the two `rmSync(at, { force: true,
+  recursive: true })` calls on a cache entry in `runtimes.ts` -- a stale `.partial-*` and a stale
+  version directory -- are the ones it would have mattered for. Measured on the three Windows CI jobs
+  (node 22, 24 and 26, `windows-latest`, one PR), all with the same answer: a junction to a directory
+  outside a scratch cache, holding a file and a nested one, is removed by `rmSync()` and the
+  directory, the file and the nested file all survive; a junction whose target had been removed
+  first is removed without throwing; and `lstatSync()` reports a junction as a symbolic link with
+  `isDirectory()` false, which is what `sweepUnused()`'s skip reads. So no junction check was added
+  before either `rmSync()`: there is nothing it would prevent, and `sweepUnused()` skips a link
+  before it reaches the call in any case. `runtimes-junction-rm.test.ts` keeps the measurement as three tests that run
+  on every platform (a junction is an ordinary symlink off Windows), and its first assertion is that
+  the directory it removes in is under `os.tmpdir()`. Sabotaged by removing the target instead of the
+  link, which fails the first test.
 
   **An empty `bun-targets/<triple>` directory is removed once it has been dormant, and a build whose
   directory vanishes makes it again (SIG-1183).** SIG-1158 left the directory of a target the sweep
