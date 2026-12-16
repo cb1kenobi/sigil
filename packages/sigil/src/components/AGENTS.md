@@ -20028,7 +20028,7 @@ is where a schema meets it.
   each a `sync()`, the lock cycle and the write -- and the trim beside it. Node 22: append
   median 1.14 ms, p95 6.58 ms, max 31.1 ms; trim of 1,500 entries median 8.5 ms, max 13.0 ms.
   Node 24: append 2.09 / 5.23 / 16.3 ms; trim 12.0 / 93.3 ms. Node 26: append 2.44 / 17.3 /
-  35.2 ms; trim 14.2 / 41.3 ms. Against macOS on APFS, about 0.75 ms median per append, that is
+  35.2 ms; trim 14.2 / 41.3 ms. Against macOS on APFS, about 0.4 ms median per append, that is
   three to six times the median and a worst case of 35 ms, which is a hundredth of
   `STALE_LOCK` and not the margin to watch. The trim's worst case, 93 ms, is three percent of it.
   One run of each, on shared runners: the shape of the cost and not a benchmark. The test
