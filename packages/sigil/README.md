@@ -134,6 +134,10 @@ await main({
 });
 ```
 
+The argument is an `AppOptions`, and `(opts: AppOptions) => main({ ...opts, schema })` is
+how a helper that builds the call for a test or a host types it. `locale` is on it too, and is
+what [Which locale](#which-locale) describes.
+
 Resolves with a `RunResult`, so a caller knows whether the run failed without
 reading `process.exitCode`, which every concurrent call shares:
 
@@ -249,6 +253,13 @@ try {
 }
 ```
 
+A `settings.errorHandler` is an `ErrorHandler`, `(err, ctx) => void | Promise<void>`, and
+owns both the output and the exit code. `errorHandler(err, options)` takes an
+`ErrorHandlerOptions`: the `state` and `crashes` of the `ErrorContext` a handler is given, the
+`stderr` stream to write to, and `render`, an `ErrorRenderer` -- `(err, ctx) => string` -- to use
+in place of `renderError()`. A handler that wants other text and nothing else is
+`errorHandler(err, { state: ctx.state, crashes: ctx.crashes, render })`.
+
 ### `CLIError` and `UsageError`
 
 Three things go wrong and they are not the same. The user ran the program
@@ -270,7 +281,8 @@ class NoSuchProject extends CLIError {
 throw new CLIError('The deploy key has expired', { exitCode: 3 });
 ```
 
-A `CLIError` exits with **1**, or with the `exitCode` it was given. Its optional
+The second argument is a `CLIErrorOptions`: `code`, `exitCode` and a `cause` for the
+error this one wraps. A `CLIError` exits with **1**, or with the `exitCode` it was given. Its optional
 `code` is a string of your own choosing, not translated, which a script reads off
 the serialized error (`{ "error": { "code": "no-such-project", ... } }`) where the
 message may be in another language. An app subclasses it for its own deliberate
@@ -790,6 +802,29 @@ none of them. They reach [`schema`](#describing-the-app-to-an-agent) as MCP's
 for the command. Declare them in the command's module: `sigil build` carries
 the module, and warns about one declared on a placeholder in the schema.
 
+### The declaration types, from `@ttylabs/sigil`
+
+A declaration is plain data and needs no type, and `command()` and `options()` give an
+inline one its types. These are for the function or the constant that is written apart from
+the declaration, where it has to say what it is:
+
+| Type                   | What it is                                                                                                         |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `CommandRunHandler`    | a `run`: `(state: ParseState<Argv>) => unknown`, which may return a promise                                        |
+| `CommandLoader`        | a `load`: `() => Promise<unknown>`, whose result is read for a `default` as an imported module is                  |
+| `CommandExample`       | one entry of `examples`, `{ label, text }`                                                                         |
+| `OptionDeclarations`   | what `options` holds: format strings, each with a description, a thunk, an `Option` or `null`                      |
+| `ArgDataType`          | an argument's `type`, the same names as `DataType`                                                                 |
+| `Transformer`          | a `transform`: `(value, state) => unknown`, run before type coercion                                               |
+| `DescThunk`            | a `desc` written as a function, `() => string`, which is resolved once the catalog is loaded                       |
+| `AnyCommand`           | a `Command` of any instantiation, for what holds one without caring what it declared, as `commands` does           |
+| `CompleteSource`       | a `complete`; it is handed a `CompleteContext` and returns `CompleteEntry`s, a string or `{ value, description }`  |
+| `TopicSeparator`       | `topicSeparator`: `' '` or `':'`, and nothing else                                                                 |
+| `ExtensionDeclaration` | one value of `extensions`: a path or a package name, or `{ path, desc, alias, hidden }`                            |
+| `ExtensionKind`        | what a mounted one turned out to be: `'sigil'`, `'node'` or `'executable'`                                         |
+| `MountedExtension`     | `{ kind, path }`, which a command that was mounted keeps under `Internal`                                          |
+| `SkippedExtension`     | an extension that was declared and not mounted: its `name`, the `path` as declared, any `alias`es and the `reason` |
+
 ### A command that claims the rest of argv
 
 A command that is a different program -- a script, an executable, another CLI
@@ -1040,6 +1075,12 @@ registry.get('b'); // → undefined; the raw `Map.get`
 registry.default; // the `default` command, if one is declared
 ```
 
+A command in `state.contexts` is an `InternalCommand`, as `state.cmd` is, and a helper that
+takes one types it so. What it keeps under `Internal` is an `InternalCommandBase`: its
+`aliases`, its built `args` and its registries. The same key on an option holds an
+`InternalOptionBase` and on an argument an `InternalArgumentBase`, each with the `dest` its
+value is written to.
+
 `values()` yields the commands themselves and `keys()` their canonical names, so
 iterating needs no lookup at all. For a lookup, use **`find()`** for a name
 anybody typed or wrote, and `get()` only for one already known to be canonical —
@@ -1143,6 +1184,8 @@ Set `suggestions: false` where something other than a person parses the output.
 ## Hooks
 
 ```js
+import { main } from '@ttylabs/sigil';
+
 await main({
   schema: {
     hooks: {
@@ -1183,6 +1226,23 @@ A hook changes a command through the registries it is handed —
 `await options.add({ format: '--x [v]' })`, `args.push('[entry]')`,
 `await commands.add({ name: 'go', run() {} })` — each takes a declaration, and
 builds it. They take effect immediately.
+
+Each hook has a type, which is what to annotate a function of your own with. The object
+under `hooks` on a command is `CommandHooks`. `init` and `parse` are a `CommandHook`, handed
+a `CommandHookData`: the command's `InternalCommandBase`, with the `cmd` it is about beside it.
+`help` is a `HelpHook`, handed `HelpHookData` -- the `sections` to add to, the command's
+registries, the `cmd` and the `state` -- and `sections.add()` takes a `HelpSection`, a `title`
+with the `options` and `args` under it, on a `HelpSections`. `afterRun` is an `AfterRunHook`
+handed an `AfterRunHookData`, and `beforeError` a `BeforeErrorHook`. `beforeParse` and
+`afterParse`, which only the schema has, are a `SchemaHook`: no argument, or the `ParseState`.
+
+### `subcommandLoaded`
+
+A `SubcommandLoadedHook` fires on the command that declared a subcommand, once that subcommand
+has loaded, and is handed a `SubcommandLoadedHookData`: the `cmd` that loaded and the `parent`
+that declared it. Returning nothing leaves the loaded command alone, which is how an edit in
+place works; returning a command replaces it, the way `beforeError` replaces an error.
+[docs/parser.md](docs/parser.md#the-subcommandloaded-hook) has the rest.
 
 ### `afterRun`
 
@@ -1304,6 +1364,8 @@ command branches on whether JSON was asked for, which is the one thing a
 drift apart.
 
 ```js
+import { command } from '@ttylabs/sigil';
+
 command({
   format: true,
   run: () => ({ items: ['a', 'b'] }),
@@ -1586,6 +1648,8 @@ subcommands has nothing to do without one. An app with a root `run` or a
 `schema.version` does the same for `-v, --version`:
 
 ```js
+import { main } from '@ttylabs/sigil';
+
 await main({
   schema: {
     name: 'mycli',
@@ -1662,6 +1726,11 @@ Writing your own screen for one command:
   help: ({ generated }) => `${generated}\n\nDocs: https://example.com/docs`,
 }
 ```
+
+The function is a `HelpRenderer`. It is handed a `HelpRenderContext` -- the `cmd`, the `generated`
+screen and the `state` -- and returns a string to replace the screen, or anything else to leave
+it alone. A parse that was asked for help sets `state.help` to a `HelpRequest`, which holds the
+`contexts` it describes and `via`, how help was reached: `'option'`, `'command'` or `'empty'`.
 
 ---
 
@@ -2014,11 +2083,12 @@ open; // undefined: nothing is left open
 splitWords('deploy "rel').open; // '"': the line ends inside a double quote
 ```
 
-`splitWords(line)` returns `{ words, open }`. Each word carries `value`, which is
+`splitWords(line)` returns a `Split`, `{ words, open }`, and `wordAt()` a `WordAt`. Each
+word is a `Word` and carries `value`, which is
 what a program would be handed, the `start` and `end` it was read from in the
 line, and `quote`, the quote it opened with (`'`, `"` or `$'`), or `undefined`
-for a bare word. `open` is the quote the line ends inside, or `\` for a backslash
-with nothing after it, and the last word holds what was typed of it. What to do
+for a bare word: a `WordQuote`, the type of the three. `open` is an `Unfinished` -- a
+`WordQuote` the line ends inside, or `\` for a backslash with nothing after it -- and the last word holds what was typed of it. What to do
 with an unfinished line is the caller's decision: an error, or a continuation
 line. A plain argv is `words.map((w) => w.value)`.
 
