@@ -2278,15 +2278,20 @@ layout places as well -- and it held without a change to `Repl`.
   `helpView()` wraps what it says to that. The limit is `HELP_MAX_WIDTH`, 100, because a
   line of help is something to read and a terminal of 200 columns is not a reason to make
   one 200 cells long; on a 160-column terminal the dialog is 100 and centered. It was read
-  once and not followed, and SIG-879 followed it: the `Modal` takes numbers, so a terminal
-  resized under an open dialog is the dialog drawn again at the new size and put back where
-  it was scrolled to -- `showHelp()` closes the old one and opens the next with the same
-  rules F1 uses, and a `terminal.onResize()` subscription that lives exactly as long as the
-  dialog does is what asks. A shrink is what it is for: the dialog kept its old size and its
-  Close button went off the screen. Closing it and drawing it again happens in one turn, so it is one frame,
-  and the focus goes back to the line and into the new dialog the
-  way F1 does it. The alternative, a framework change so that `Modal` reads its size from
-  a signal, was refused as a change to a component for one example. Below about 30 columns
+  once and not followed, and SIG-879 followed it by closing the dialog and opening the next at
+  the new size with the offset carried across by hand, because the `Modal` took numbers.
+  **SIG-892 gave it a size that is a signal, and the close-and-reopen is gone:** the shell
+  keeps the terminal's size in two `State`s, `columns` and `rows`, written by one
+  `terminal.onResize()` subscription that lives as long as the shell does, and the dialog is
+  opened once with `width: () => widths.get().dialog` and
+  `maxHeight: () => helpHeight(rows.get()) + HELP_CHROME_ROWS`. The terminal's size is not a
+  signal, so a function that read `app.terminal.width` would have been asked once; the two
+  `State`s are what the functions follow. The help itself is wrapped to a width, so it is
+  drawn again inside the scroll box by an effect over the body width, in the body function so
+  that the dialog owns it -- the scroll box, its viewport, the focus and the offset are not
+  touched, and a height-only resize does not rebuild the help at all, because the width is a
+  `Computed` that has not moved. `should be the same dialog after a resize` holds the
+  backdrop element it opened with across a shrink and a narrowing. Below about 30 columns
   `helpView()` cuts a line rather than wrapping it, which is its behaviour at a width that
   small and not this example's.
   **The height is the same rule (SIG-877, SIG-878, SIG-879).** It was a scroll box of 12 rows
@@ -2299,8 +2304,10 @@ layout places as well -- and it held without a change to `Repl`.
   ceiling and not the height (SIG-878):** the scroll box is as tall as the help is, up to it,
   so a short help is a short dialog and not a screen of blank rows over the transcript -- at
   24 rows `compute` used to cover the whole screen and is 15 now. The ceiling is
-  a `max-height` on the `ScrollBox` with `min-height: 0`, and nothing else: the box is as
-  tall as its help up to the cap, and the `Modal`'s panel is as tall as the box. It was
+  the `Modal`'s own `maxHeight` (the cap plus the five rows) over a `ScrollBox` with
+  `min-height: 0`, which the layout shrinks inside the panel: the box is as tall as its help up
+  to the cap, and the panel is as tall as the box. Before SIG-892 the cap was a `max-height` on the
+  `ScrollBox` itself, which is the same height by another road. It was
   asked of `renderHelp()` instead, which draws the same tree as text at the same width, for
   as long as a column measured a child's automatic minimum as its content even when the
   child declared `min-height: 0` and a `max-height` (measured: a panel of 22 rows around a

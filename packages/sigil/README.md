@@ -8336,6 +8336,22 @@ disposed when the dialog closes, the way `Show` owns what it mounts.
 `handle.close(value)` and `handle.dispose()` close it from outside, and closing
 twice does nothing.
 
+**A dialog can follow the terminal.** `width` and `maxHeight` (a cap on the panel's
+height, which a body that can shrink, such as a `ScrollBox` with `min-height: 0`, gives way
+to) take a `ModalSize`: a number, which is that many cells for good, or a `State`, a `Computed` or a function, read inside an
+effect that belongs to the dialog. When what they read changes the panel is laid
+out again, with the dialog still open, its body untouched and the focus and a
+scroll box's offset where they were. The terminal's size is not a signal, so a
+function that reads `terminal.width` is asked once: keep the size in a `State` written
+from `terminal.onResize()` and read that.
+
+```js
+const columns = new State(terminal.width);
+terminal.onResize((size) => columns.set(size.width));
+
+openModal(view, { input, width: () => Math.min(100, columns.get()) });
+```
+
 **A dialog can be a form.** An action takes `disabled`, which is what a control's
 `disabled` takes -- a boolean, a `State`, a `Computed` or a function, read live --
 so Sign in can wait for the form to be valid. `onPress` replaces the `value`:

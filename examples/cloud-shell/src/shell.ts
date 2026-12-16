@@ -30,11 +30,17 @@ import {
   ScrollBox,
   scrollControl,
 } from '@ttylabs/sigil/components';
-import { type Element, scrollBy } from '@ttylabs/sigil/element';
+import { box, type Element, scrollBy } from '@ttylabs/sigil/element';
 import { helpView } from '@ttylabs/sigil/help';
 import type { InputRouter } from '@ttylabs/sigil/input';
-import { type Context, createContext, onCleanup, useContext } from '@ttylabs/sigil/renderer';
-import { State } from '@ttylabs/sigil/signals';
+import {
+  type Context,
+  createContext,
+  createEffect,
+  onCleanup,
+  useContext,
+} from '@ttylabs/sigil/renderer';
+import { Computed, State } from '@ttylabs/sigil/signals';
 
 /** What the shell reads the world through. `provideContext()` it with a fake in a test. */
 export interface Environment {
@@ -335,74 +341,57 @@ export function useShell(): Shell {
   // process when it finishes -- whether or not it fails first
   void app.exited.then((code) => reader?.end(code));
 
-  /** The help dialog that is drawn now, and how far its body is scrolled. */
-  let shown: { handle: ModalHandle; scrolled(): number } | undefined;
-  /** Stops following the terminal's size, for as long as a help dialog is open. */
-  let offResize: (() => void) | undefined;
+  // the terminal's size as signals, because a dialog that is drawn for a size has to be told when
+  // it changes: the size is not a signal on its own, so these are written from its resize event,
+  // for as long as the shell is up. A help dialog reads them (SIG-892), and is laid out again
+  // where it is rather than closed and drawn at the new size
+  const columns = new State(app.terminal.width);
+  const rows = new State(app.terminal.height);
+  const offResize = app.terminal.onResize((size) => {
+    columns.set(size.width);
+    rows.set(size.height);
+  });
 
-  /**
-   * Draws the help dialog for the terminal as it is now.
-   *
-   * @param place - Where the line was when F1 was pressed, which the help is about.
-   * @param offset - How far the help was scrolled, for a dialog drawn again at a new size.
-   */
-  const showHelp = (place: CommandLinePlace, offset: number): void => {
-    const names = [...place.contexts]
-      .reverse()
-      .slice(1)
-      .map((c) => c.name);
-    const width = helpWidths(app.terminal.width);
-    const target = { contexts: [...place.contexts] };
-    // as tall as the help is, up to what the terminal leaves: a cap on the scroll box that it may
-    // shrink under, rather than a count of the help's rows -- the dialog around it is as tall as
-    // the box is, which a column once could not know (SIG-891)
-    const height = helpHeight(app.terminal.height);
-    let scroller: Element | undefined;
-    const handle = openModal(app.view, {
-      actions: [{ default: true, label: 'Close' }],
-      body: () => {
-        scroller = ScrollBox({
-          children: () => helpView(target, { name: 'cloud', width: width.body }),
-          props: { 'max-height': height, 'min-height': 0 },
-        });
-        return scroller;
-      },
-      initial: 'body',
-      input,
-      title: names.length > 0 ? `help: ${names.join(' ')}` : 'help',
-      width: width.dialog,
-    });
-    const viewport = scroller === undefined ? undefined : scrollControl(scroller)?.viewport;
-    if (offset > 0) {
-      viewport?.scrollTo(0, offset);
-    }
-    const entry = { handle, scrolled: () => viewport?.scroll?.y ?? 0 };
-    shown = entry;
-    void handle.result.then(() => {
-      // a dialog drawn again has been replaced by the time this settles, and is not the end of the help
-      if (shown === entry) {
-        shown = undefined;
-        offResize?.();
-        offResize = undefined;
-      }
-    });
-  };
+  /** The help dialog that is open, if one is. */
+  let shown: ModalHandle | undefined;
 
   const openHelp = (): void => {
     const place = last;
     if (place === undefined || shown !== undefined) {
       return;
     }
-    showHelp(place, 0);
-    // a `Modal` takes numbers, so a terminal resized under the dialog is the dialog drawn again at
-    // the new size, with the help scrolled to where it was (SIG-879)
-    offResize = app.terminal.onResize(() => {
-      if (shown !== undefined) {
-        const { handle, scrolled } = shown;
-        const at = scrolled();
-        handle.dispose();
-        showHelp(place, at);
-      }
+    const names = [...place.contexts]
+      .reverse()
+      .slice(1)
+      .map((c) => c.name);
+    const target = { contexts: [...place.contexts] };
+    const widths = new Computed(() => helpWidths(columns.get()));
+    const handle = openModal(app.view, {
+      actions: [{ default: true, label: 'Close' }],
+      body: () => {
+        // wrapped to the width it is told, so it is drawn again when that moves. The scroll box
+        // and its viewport stay, which is what keeps the offset and the focus where they were
+        const help = box({ 'flex-direction': 'column' });
+        createEffect(() => {
+          const view = helpView(target, { name: 'cloud', width: widths.get().body });
+          while (help.children[0]) {
+            help.children[0].remove();
+          }
+          help.append(view);
+        });
+        // as tall as the help is, up to what the dialog's `maxHeight` leaves: the box gives way
+        // to the panel rather than being counted a size of its own (SIG-891)
+        return ScrollBox({ children: () => help, props: { 'min-height': 0 } });
+      },
+      initial: 'body',
+      input,
+      maxHeight: () => helpHeight(rows.get()) + HELP_CHROME_ROWS,
+      title: names.length > 0 ? `help: ${names.join(' ')}` : 'help',
+      width: () => widths.get().dialog,
+    });
+    shown = handle;
+    void handle.result.then(() => {
+      shown = undefined;
     });
   };
 
@@ -422,7 +411,7 @@ export function useShell(): Shell {
     input.fallback('pagedown', () => scroll(1), { description: 'scroll down', priority: 2 }),
   ];
   onCleanup(() => {
-    offResize?.();
+    offResize();
     for (const fn of off) {
       fn();
     }

@@ -12426,6 +12426,44 @@ tooltip were split off as SIG-213 and SIG-214 and are not here.
   modal's alone. Covered by `an effect that opens a modal` in
   `test/components/modal.test.ts`, which fails without the `untrack()`.
 
+- **A dialog's size is read live, so a resize is a write to the panel and not a new
+  dialog (SIG-892).** `width` and the new `maxHeight` take a `ModalSize`: a number, anything
+  with a `get()` -- a `State` or a `Computed` -- or a function, the shape a tab's label
+  (`TabsLive`) already takes, and `Pane.size` takes a `State` of. Each is read in an effect
+  built **under the dialog's owner**, with the body function and the buttons, so it follows what
+  it reads for as long as the dialog is open and stops at `close()`; `sizePanel()` runs first
+  inside that owner, so a size that is not a finite number throws with nothing built and the
+  owner disposed, the way a body that throws does. The panel is built before the owner for it,
+  with no `width` of its own, and the effect is what sets it -- a plain number is the same
+  path, floored and kept at least four wide as before, so there is one way a size reaches the
+  panel and not a number path beside a signal path. What is refused is what is not a number,
+  a signal or a function, and a reading that is not finite: `NaN` and `Infinity` used to reach
+  the layout as a width, a numeric string went through `Math.floor()`, and `null` was read as
+  "not given" (`?? WIDTH`). All three throw now, and `undefined` is still the default 50.
+  **A signal or a function over signals, and not a function of the terminal size.** The ticket
+  said "a signal (or a function of the terminal size)", and the second is not something an
+  effect can follow: the terminal's size is a getter and an `onResize()` event, not a signal,
+  so a function that reads `terminal.width` is asked once and never again -- which is what
+  `KeyHelpOptions.width` already says of itself, "not on a resize unless it reads a signal the
+  resize writes". The modal holds a router and no terminal, so it could not subscribe on the
+  caller's behalf without growing an option for one. The app keeps the size in a `State`
+  written from `terminal.onResize()`, as the chat example's `columns` is, and reads that. The
+  cloud shell does exactly that, once for its lifetime. **`maxHeight`, not `height`:** the panel
+  has always been as tall as its content, so what an app can want is a cap, and `max-height` on
+  the panel with a body that gives way (`min-height: 0` on a `ScrollBox`) is the layout's own
+  answer. **It holds only as far as the body can shrink:** a string body is drawn at its own
+  height past the cap (six lines under `maxHeight: 5` is a panel of 11 rows), and the border,
+  title and buttons are never shrunk -- recorded rather than accidental, and pinned by
+  `should draw a body that cannot shrink at its own height`; a fixed `height` would have been a second sizing model for a panel that has none.
+  Nothing else is rebuilt: the body, the focus, a scroll box's offset and the handle are the
+  ones the dialog opened with, which is the whole of what the ticket asks. A body that was
+  built **for** a width -- `helpView()`, `codeView()` -- is still the caller's to draw again,
+  and the cloud shell does it with an effect inside its body function. Covered by `a size
+  that follows a signal`, `a height cap that follows a signal` and `the sizes a dialog is
+  given` in `test/components/modal.test.ts`, which fail when the effect reads untracked, and
+  by the resize tests under `the help behind F1` in `examples/cloud-shell/test/app.test.ts`,
+  which fail the same way once `@ttylabs/sigil` is rebuilt (an example imports `dist/`).
+
 - **Not done:** a dimmed scrim behind the dialog (no `opacity`, and a transparent
   box is what keeps the app visible); resizing the panel to its content (it has a
   declared `width`, capped at the screen, and grows in height); announcing a
