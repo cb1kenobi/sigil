@@ -1,6 +1,7 @@
 import { ALLOWED_TYPES, PENDING_TYPES } from './api-surface-types.ts';
 import {
   declaredExports,
+  declaredOrigins,
   declaredTypes,
   documentedBySubpath,
   entries,
@@ -31,8 +32,10 @@ import { afterAll, describe, expect, it } from 'vitest';
  *
  * - **A name that is a type and a value is a value.** `declaredExports()` reads it so, and
  *   the value check already asks about it.
- * - **A type is decided by a component's import across subpaths**, by `import type`
- *   or a `type` specifier, and by a whole-namespace import of its subpath, as a value is.
+ * - **A type is decided by a component's import of the same binding**, from whichever
+ *   subpath re-exports it, by `import type` or a `type` specifier, and by a
+ *   whole-namespace import of its subpath. A value is matched by spelling; a type is
+ *   not, because unrelated types share names (`isTypeDecided()` names them).
  * - **`default` is not a type.** An entry whose default export is an interface would
  *   have to be asked about by hand.
  */
@@ -42,6 +45,9 @@ describe('the published types', () => {
   const documented = documentedBySubpath();
   const registry = registryImports();
   const declared = new Map(published.map((entry) => [entry.subpath, declaredTypes(entry)]));
+  const origins = new Map(
+    published.map((entry) => [entry.subpath, declaredOrigins(entry.declarations)])
+  );
 
   it('should have found the types it checks', () => {
     // a map that came back empty makes every assertion below vacuous
@@ -52,6 +58,16 @@ describe('the published types', () => {
     // a value is not a type, whatever else is declared beside it
     expect(declared.get('./components/button')).not.toContain('Button');
     expect(registry.types.size).toBeGreaterThan(10);
+    // a barrel and the subpath it re-exports name one binding, and two declarations of one
+    // spelling name two: if either stopped holding, a type import would settle too much or
+    // nothing across subpaths
+    expect(origins.get('./components')?.get('ButtonProps')).toBe(
+      origins.get('./components/button')?.get('ButtonProps')
+    );
+    const diffOptions = new Set(
+      [...origins.values()].map((names) => names.get('DiffOptions')).filter((o) => o !== undefined)
+    );
+    expect(diffOptions.size).toBeGreaterThan(1);
     // `default` is not asked about, so an entry whose default export is a type would go
     // undecided without a word: it has to be read by hand, and this is what says so
     expect(
@@ -78,7 +94,7 @@ describe('the published types', () => {
         }
         for (const name of names) {
           if (
-            !isTypeDecided(registry, documented, subpath, name) &&
+            !isTypeDecided(registry, documented, origins, subpath, name) &&
             !pending.has(key(subpath, name)) &&
             !allowed.has(key(subpath, name))
           ) {
@@ -109,7 +125,7 @@ describe('the published types', () => {
               stale.push(`${where} is no longer exported as a type: take it off`);
             } else if (documented.get(subpath)?.has(name)) {
               stale.push(`${where} is documented now: take it off`);
-            } else if (isTypeDecided(registry, documented, subpath, name)) {
+            } else if (isTypeDecided(registry, documented, origins, subpath, name)) {
               stale.push(`${where} is imported by a copied component now: take it off`);
             } else if (allowed.has(key(subpath, name))) {
               // a type allowed on purpose has been decided, so it is not pending as well
@@ -134,7 +150,7 @@ describe('the published types', () => {
           stale.push(`${where} has no reason`);
         } else if (declared.get(subpath)?.includes(name) !== true) {
           stale.push(`${where} is no longer exported as a type: take it off`);
-        } else if (isTypeDecided(registry, documented, subpath, name)) {
+        } else if (isTypeDecided(registry, documented, origins, subpath, name)) {
           stale.push(`${where} is documented or imported by a component now: take it off`);
         }
       }
@@ -182,20 +198,32 @@ describe('isTypeDecided()', () => {
     types: new Map([['./components/button', new Set(['ButtonProps'])]]),
   };
   const documented = new Map([['./style', new Set(['StyleNode'])]]);
+  const origins = new Map([
+    ['./components', new Map([['ButtonProps', 'button.d.mts#ButtonProps']])],
+    ['./components/button', new Map([['ButtonProps', 'button.d.mts#ButtonProps']])],
+    // the same spelling, declared on its own: an import of the button's says nothing about it
+    ['./forms', new Map([['ButtonProps', 'forms.d.mts#ButtonProps']])],
+  ]);
+  const decided = (subpath: string, name: string): boolean =>
+    isTypeDecided(registry, documented, origins, subpath, name);
 
-  it('should decide a type a component imports on every subpath, since the barrels re-export it', () => {
-    expect(isTypeDecided(registry, documented, './components', 'ButtonProps')).toBe(true);
-    expect(isTypeDecided(registry, documented, './components/button', 'ButtonProps')).toBe(true);
-    expect(isTypeDecided(registry, documented, './components', 'SpinnerProps')).toBe(false);
+  it('should decide a type a component imports on every subpath that re-exports that binding', () => {
+    expect(decided('./components', 'ButtonProps')).toBe(true);
+    expect(decided('./components/button', 'ButtonProps')).toBe(true);
+    expect(decided('./components', 'SpinnerProps')).toBe(false);
+  });
+
+  it('should not decide an unrelated type of the same spelling on another subpath', () => {
+    expect(decided('./forms', 'ButtonProps')).toBe(false);
   });
 
   it('should decide a type for the subpath that documents it and no other', () => {
-    expect(isTypeDecided(registry, documented, './style', 'StyleNode')).toBe(true);
-    expect(isTypeDecided(registry, documented, './layout', 'StyleNode')).toBe(false);
+    expect(decided('./style', 'StyleNode')).toBe(true);
+    expect(decided('./layout', 'StyleNode')).toBe(false);
   });
 
   it('should decide every type of a subpath a component imports a namespace of', () => {
-    expect(isTypeDecided(registry, documented, './canvas', 'Anything')).toBe(true);
-    expect(isTypeDecided(registry, documented, './element', 'Anything')).toBe(false);
+    expect(decided('./canvas', 'Anything')).toBe(true);
+    expect(decided('./element', 'Anything')).toBe(false);
   });
 });

@@ -160,8 +160,19 @@ function nameOf(name: ModuleExportName): string {
   return name.type === 'Identifier' ? name.name : name.value;
 }
 
-/** A declaration file's exports, by name, as the kind each one is. */
-const cache = new Map<string, Map<string, Kind>>();
+/** What one declaration file exports: each name's kind, and the binding it names. */
+interface Declarations {
+  readonly kinds: Map<string, Kind>;
+  /**
+   * Each exported name, with where it is declared: the declaration file and the local
+   * name there, or the package specifier and name for one that came from outside.
+   * Two subpaths whose export of one spelling has one origin export one binding.
+   */
+  readonly origins: Map<string, string>;
+}
+
+/** A declaration file's exports, by file. */
+const cache = new Map<string, Declarations>();
 
 /** The files being read now, so a cycle of re-exports is named rather than recursed into. */
 const reading = new Set<string>();
@@ -187,6 +198,23 @@ function target(from: string, source: string): string {
  * @returns The exports.
  */
 export function declaredExports(file: string): Map<string, Kind> {
+  return declarations(file).kinds;
+}
+
+/**
+ * Where each name a declaration file exports is declared, following re-exports through
+ * the chunks to the declaration itself, so two barrels that re-export one binding give
+ * it one origin and two unrelated declarations of one spelling give two.
+ *
+ * @param file - A `.d.mts`, absolute.
+ * @returns Each exported name's origin.
+ */
+export function declaredOrigins(file: string): Map<string, string> {
+  return declarations(file).origins;
+}
+
+/** A declaration file's exports, read once and cached. */
+function declarations(file: string): Declarations {
   const cached = cache.get(file);
   if (cached) {
     return cached;
@@ -212,7 +240,7 @@ export function declaredExports(file: string): Map<string, Kind> {
  * @param file - The `.d.mts` file.
  * @returns Each exported name, and whether it is a value or a type.
  */
-function readDeclarations(file: string): Map<string, Kind> {
+function readDeclarations(file: string): Declarations {
   const { errors, program } = parseSync(file, readFileSync(file, 'utf-8'), { lang: 'dts' });
   if (errors.length > 0) {
     throw new Error(`${file} does not parse: ${errors[0]!.message}`);
@@ -221,12 +249,29 @@ function readDeclarations(file: string): Map<string, Kind> {
   const locals = new Map<string, Set<Kind>>();
   const imported = new Map<string, { kind: Kind; name: string; source: string }>();
   const found = new Map<string, Kind>();
+  const origins = new Map<string, string>();
 
-  const add = (name: string, kind: Kind): void => {
+  const add = (name: string, kind: Kind, origin: string): void => {
     // a value beats a type of the same name
     if (found.get(name) !== 'value') {
       found.set(name, kind);
+      origins.set(name, origin);
     }
+  };
+
+  /** Where a name another file exports is declared. */
+  const originIn = (source: string, name: string): string =>
+    source.startsWith('.')
+      ? (declaredOrigins(target(file, source)).get(name) ?? `${source}#${name}`)
+      : `${source}#${name}`;
+
+  /** Where a name this file declares or imports is declared. */
+  const originOf = (name: string): string => {
+    if (locals.has(name)) {
+      return `${file}#${name}`;
+    }
+    const via = imported.get(name);
+    return via ? originIn(via.source, via.name) : `${file}#${name}`;
   };
   const declare = (statement: Statement): void => {
     const declared = declaredKinds(statement);
@@ -259,7 +304,7 @@ function readDeclarations(file: string): Map<string, Kind> {
       declare(statement.declaration);
       const declared = declaredKinds(statement.declaration);
       for (const name of declared?.names ?? []) {
-        add(name, declared!.kind);
+        add(name, declared!.kind, `${file}#${name}`);
       }
     } else {
       declare(statement);
@@ -298,22 +343,28 @@ function readDeclarations(file: string): Map<string, Kind> {
               `${file} re-exports ${local} from ${statement.source.value}, which does not export it`
             );
           }
-          add(nameOf(specifier.exported), asType ? 'type' : kind);
+          add(
+            nameOf(specifier.exported),
+            asType ? 'type' : kind,
+            originIn(statement.source.value, local)
+          );
         } else {
-          add(nameOf(specifier.exported), asType ? 'type' : resolveLocal(local));
+          add(nameOf(specifier.exported), asType ? 'type' : resolveLocal(local), originOf(local));
         }
       }
     } else if (statement.type === 'ExportAllDeclaration') {
-      const from = declaredExports(target(file, statement.source.value));
+      const source = target(file, statement.source.value);
+      const from = declaredExports(source);
       // `export type *` brings every name in as a type, a value included, and so does the
       // namespace of `export type * as ns`: a TypeScript app cannot use either as a value
       const asType = statement.exportKind === 'type';
       if (statement.exported) {
-        add(nameOf(statement.exported), asType ? 'type' : 'value');
+        add(nameOf(statement.exported), asType ? 'type' : 'value', `${source}#*`);
       } else {
+        const fromOrigins = declaredOrigins(source);
         for (const [name, kind] of from) {
           if (name !== 'default') {
-            add(name, asType ? 'type' : kind);
+            add(name, asType ? 'type' : kind, fromOrigins.get(name)!);
           }
         }
       }
@@ -328,13 +379,17 @@ function readDeclarations(file: string): Map<string, Kind> {
     } else if (statement.type === 'ExportDefaultDeclaration') {
       const declaration = statement.declaration;
       if (declaration.type === 'Identifier') {
-        add('default', resolveLocal(declaration.name));
+        add('default', resolveLocal(declaration.name), originOf(declaration.name));
       } else {
-        add('default', declaration.type === 'TSInterfaceDeclaration' ? 'type' : 'value');
+        add(
+          'default',
+          declaration.type === 'TSInterfaceDeclaration' ? 'type' : 'value',
+          `${file}#default`
+        );
       }
     }
   }
-  return found;
+  return { kinds: found, origins };
 }
 
 /** The names an entry's declarations export as values. */
@@ -1177,13 +1232,20 @@ export function isDecided(
 }
 
 /**
- * Whether a type is settled without the pending list or the allowlist, by the rule
- * `isDecided()` applies to a value: it is documented for this subpath, or a copied
- * component imports it -- as a type, which is how a component imports one -- from any
- * subpath, or imports a whole namespace of this one.
+ * Whether a type is settled without the pending list or the allowlist: it is documented
+ * for this subpath, a copied component imports a whole namespace of this subpath, or one
+ * imports **this binding** from any subpath -- as a type, which is how a component imports
+ * one, or as a value.
+ *
+ * "This binding" is where `isDecided()` matches a value by spelling alone. Type names are
+ * more generic than function names, and four pending ones are spelled alike on subpaths
+ * that declare them separately (`DiffOptions`, `Layer`, `ListOptions`, `Selectable`),
+ * so a component's import of one would settle the other without anybody deciding it. A
+ * barrel and the subpath it re-exports name one declaration, so they still agree.
  *
  * @param registry - What the copied components import.
  * @param documented - The names each subpath's own documentation shows as code.
+ * @param origins - Each subpath's exports, with where each is declared (`declaredOrigins()`).
  * @param subpath - The subpath that exports the type.
  * @param name - The type.
  * @returns Whether it is decided.
@@ -1191,15 +1253,20 @@ export function isDecided(
 export function isTypeDecided(
   registry: RegistryImports,
   documented: ReadonlyMap<string, ReadonlySet<string>>,
+  origins: ReadonlyMap<string, ReadonlyMap<string, string>>,
   subpath: string,
   name: string
 ): boolean {
   if (documented.get(subpath)?.has(name) || registry.namespaces.has(subpath)) {
     return true;
   }
+  const origin = origins.get(subpath)?.get(name);
   for (const imported of [registry.names, registry.types]) {
-    for (const names of imported.values()) {
-      if (names.has(name)) {
+    for (const [from, names] of imported) {
+      if (
+        names.has(name) &&
+        (from === subpath || (origin !== undefined && origins.get(from)?.get(name) === origin))
+      ) {
         return true;
       }
     }

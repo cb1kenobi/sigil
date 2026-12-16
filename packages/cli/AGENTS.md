@@ -7061,10 +7061,13 @@ export became API by default and was found at the release that had to keep it.
   once the type is documented, imported by a component, no longer exported as a type, or
   listed twice. Three details are not the value check's. A name that is **both** a type
   and a value is a value, as `declaredExports()` reads it, and the value check asks about
-  it. A component's import decides a type **by spelling, on every subpath**, as it
-  does a value, because the barrels re-export one binding; a type name is more generic than a
-  function's, so two unrelated types of one spelling would be settled by the other's import,
-  and none is today. A component's `import type` and `{ type X }` count -- `registryImports()` records
+  it. A component's import decides a type **on every subpath that re-exports the same
+  binding**, and not by spelling as it does a value. A type name is more generic than a
+  function's, and `DiffOptions`, `Layer`, `ListOptions` and `Selectable` are each declared
+  separately on more than one subpath, so matching by spelling would let a component's import
+  of one settle the other with nobody having decided it. `declaredOrigins()` follows each
+  export through the chunks to the declaration it names, so a barrel and the subpath it
+  re-exports agree and two declarations of one spelling do not. A component's `import type` and `{ type X }` count -- `registryImports()` records
   them in `types`, apart from `names` so a type import never settles a value of the
   same spelling -- while `import type * as ns` is a namespace of types and settles
   nothing. And `default` is never a type. `PENDING_TYPES` is grouped by what one
