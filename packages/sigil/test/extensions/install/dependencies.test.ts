@@ -3988,23 +3988,26 @@ describe('the process tree a test reads from the table', () => {
     }, 30_000);
 
     // the real thing, which only a Windows runner can say anything about: the first listing
-    // sleeps before it reads the table, as a hung one does, and the second reads it. Late in the
-    // describe so that the first read of the job, which is the slow one, was another test's
+    // sleeps before it reads the table, as a hung one does, and the second reads it. Each listing
+    // has a window of its own. Bun's is the tests' 10 s, thirty times the slowest Bun read
+    // measured. PowerShell's second attempt is a **cold** WMI read: every other read in this file
+    // goes through Bun, so nothing earlier in the job has warmed it, and the first attempt sleeps
+    // before it asks. Cold first reads were measured at 3.3 to 10.2 s here and 17.2 s once
+    // (SIG-1127), so it has 25 s, and a deadline and a timeout to hold two such windows
     it.skipIf(process.platform !== 'win32').each([
-      ['the listing the tests use', () => systemListing()],
-      ['PowerShell', () => powershellListing()],
+      ['the listing the tests use', () => systemListing(), 10_000],
+      ['PowerShell', () => powershellListing(), 25_000],
     ])(
       'should end %s when it says nothing and read the table with a second',
-      async (_, listing) => {
+      async (_, listing, window) => {
         vi.stubEnv('LISTING_STALL', '1');
 
-        // ten seconds is more than the slowest warm start measured (0.64 s) a dozen times over
-        const read = await readTable(listing(), 45_000, 10_000, 2);
+        const read = await readTable(listing(), 75_000, window, 2);
 
         expect(read.attempts).toBe(2);
         expect(read.table.some((one) => one.pid === process.pid)).toBe(true);
       },
-      60_000
+      90_000
     );
   });
 
