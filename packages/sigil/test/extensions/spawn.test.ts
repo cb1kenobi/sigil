@@ -2,6 +2,7 @@ import { readExtension } from '../../src/extensions/manifest.js';
 import { runProgram } from '../../src/extensions/spawn.js';
 import { main } from '../../src/index.js';
 import { isCLIError } from '../../src/util/cli-error.js';
+import { until } from '../until.js';
 import { tree } from './fixtures.js';
 import { chmodSync, existsSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -171,11 +172,13 @@ describe('an executable', () => {
 });
 
 describe('the signals around a child', () => {
-  /** Waits for a file, which is how a test hears from a child without a stream. */
+  /**
+   * Waits for a file, which is how a test hears from a child without a stream. It was 400 looks 25 ms
+   * apart, a count that load stretches past, and it went on to the assertions when the count ran out
+   * and not with the file's name (SIG-1241).
+   */
   async function exists(file: string): Promise<void> {
-    for (let i = 0; i < 400 && !existsSync(file); i++) {
-      await new Promise((done) => setTimeout(done, 25));
-    }
+    await until(() => expect(existsSync(file), `${file} was never written`).toBe(true));
   }
 
   const PARKED = `
@@ -184,6 +187,8 @@ describe('the signals around a child', () => {
     process.on('SIGTERM', () => { writeFileSync(dir + '/term', 'x'); process.exit(0); });
     writeFileSync(dir + '/ready', 'x');
     const timer = setInterval(() => existsSync(dir + '/go') && process.exit(0), 10);
+    // a test that failed before it said go leaves no child behind to keep the runner alive
+    setTimeout(() => process.exit(0), 30000);
   `;
 
   it('should ignore SIGINT, and forward SIGTERM and SIGHUP, only while the child runs', async () => {

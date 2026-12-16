@@ -2131,8 +2131,45 @@ thing; and a handful wait for something nothing reports -- `upgrade.test.ts`'s
 150 ms "into the lock's wait", `base-checkout.test.ts`'s 200 ms for a process to
 exist, `settle-keys.test.ts`'s sleep past a late escape, `mouse-echo.test.ts`'s
 drain, the `ts-repl` pipe and no-exit waits -- which need a seam in the code and
-not a smarter test. The files other tickets own were not touched and are listed
-in the PR for a follow-up.
+not a smarter test. The files other tickets own were not touched and were left for a follow-up,
+which is SIG-1241, below, and which found `base-checkout.test.ts` needed no seam.
+
+**The files other tickets owned, sorted, and the waits said to need a seam (SIG-1241).**
+Nearly every site in them was already the right kind of wait, and four were not
+(the four converted below). No source file changed: none of the waits said to
+need a seam did, and the reasons are the entry.
+
+- **Converted.** `testing/spawn.test.ts`'s two waits for a run killed for time
+  (450 and 350 ms past a 300 and a 200 ms timeout) are `until()` on the unhandled
+  rejection the kill raises -- `unhandledDuring()` hands its body the list as it
+  fills, and its trailing 100 ms stays, since that is the absence of a second one.
+  `vt/grandchild.test.ts`'s flood test, which waited a second, waits for the loop's
+  tick on POSIX, where it is expected, and keeps the second on Windows, where it
+  is expected **not** to come. `extensions/spawn.test.ts`'s `exists()` was 400
+  looks 25 ms apart that fell through to the assertions when the count ran out.
+  `scripts/base-checkout.test.ts`'s 200 ms `for a process to exist` is a marker
+  file the stopped program writes as its first act: the fixture says it is there,
+  which is the seam a program the test writes itself can have for nothing.
+- **A fixed wait, and the reason.** `upgrade.test.ts`'s 150 ms is into a lock's wait,
+  and nothing reports that a caller is waiting for one; the only seam that could
+  is an option on `upgradeExtension()`, which no app has a use for and which would
+  be a public API decided to serve a test. Too short a wait there is a **vacuous
+  pass**, not a flake, because the first check refuses a removed record in the same
+  words. `settle-keys.test.ts`'s sleep past a late escape is the thing shown not
+  to work against a router whose timer is made six times late, so it is the point.
+- **Already right, not changed**: every wait in `packages/pty/test/` is a poll with a
+  deadline, a synchronous `Atomics.wait` that blocks the host on purpose, or a
+  window for what must **not** arrive after the exit (`sleep(250)`); the install
+  `dependencies.test.ts`'s are budgets spent for real, a stop that outlasts a
+  timeout, a stand-in install that takes time, and a `later(800)` that a manager
+  is not killed; `runtimes*.test.ts`, `executable.ts`, `git-client`'s `settle()`,
+  `timeout-report.ts` and `closed-pipe.test.ts` are polls or watchdogs. The
+  layout, markdown, scroll-box and terminal-view tests hold no wait at all.
+  `pty/test/emulator.test.ts` has its own 10 ms poll with a deadline, where the
+  rest of the repository has `until()`: `@ttylabs/pty` depends on `@ttylabs/sigil`
+  and cannot import a helper out of its `test/`.
+- **Left to the tickets that own them**: `vt/spawn.test.ts` (SIG-1247) and
+  `examples/ts-repl/test/entry.test.ts` (SIG-1248).
 
 ### What each entry loads at import, and what it only asks for (SIG-328)
 

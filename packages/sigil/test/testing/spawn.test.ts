@@ -1,5 +1,6 @@
 import { runOnTerminal as runOnTerminalWith } from '../../src/testing/spawn.js';
 import { alt, ctrl, KEYS } from '../../src/testing/terminal.js';
+import { until } from '../until.js';
 import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -704,8 +705,16 @@ describe('runOnTerminal() with a terminal on stdin', { timeout: SPAWN_TEST_TIMEO
   });
 
   describe('when the run fails', () => {
-    /** Every unhandled rejection that reaches the process while `body` runs and settles. */
-    async function unhandledDuring(body: () => Promise<void>, settleMs = 100): Promise<unknown[]> {
+    /**
+     * Every unhandled rejection that reaches the process while `body` runs and settles.
+     *
+     * `body` is handed the list as it fills, to wait for one that is going to arrive. What `settleMs`
+     * waits out afterwards is one that must not, which is why it is a fixed time (SIG-1241).
+     */
+    async function unhandledDuring(
+      body: (seen: readonly unknown[]) => Promise<void>,
+      settleMs = 100
+    ): Promise<unknown[]> {
       const seen: unknown[] = [];
       const listener = (reason: unknown): void => void seen.push(reason);
       // the runner's own listeners are set aside while this one is the only one,
@@ -715,7 +724,7 @@ describe('runOnTerminal() with a terminal on stdin', { timeout: SPAWN_TEST_TIMEO
       process.removeAllListeners('unhandledRejection');
       process.on('unhandledRejection', listener);
       try {
-        await body();
+        await body(seen);
         await new Promise((resolve) => setTimeout(resolve, settleMs));
       } finally {
         process.off('unhandledRejection', listener);
@@ -748,14 +757,15 @@ describe('runOnTerminal() with a terminal on stdin', { timeout: SPAWN_TEST_TIMEO
       // That kill is the run's own failure and nothing delivered it, so it is
       // reported -- marking the whole run handled because *a* method rejected hid
       // exactly the leak this guards
-      const seen = await unhandledDuring(async () => {
+      const seen = await unhandledDuring(async (heard) => {
         const run = runOnTerminal({
           source: 'setInterval(() => {}, 1000);',
           stdin: true,
           timeout: 300,
         });
         await run.waitFor('never', { timeout: 50 }).catch(() => {});
-        await new Promise((resolve) => setTimeout(resolve, 450));
+        // the kill for time is what is waited for, and it is reported when it comes
+        await until(() => expect(heard).toHaveLength(1));
         // told the cause when asked, though it is too late to have been the first to hear
         await expect(run.press('a')).rejects.toThrow(/did not finish within 300ms/);
       }, 100);
@@ -767,10 +777,10 @@ describe('runOnTerminal() with a terminal on stdin', { timeout: SPAWN_TEST_TIMEO
     it('should still report the run timing out after a key refused for its own reason', async () => {
       // `press()` rejects here because the run has no terminal on stdin, which
       // says nothing about whether the run finishes
-      const seen = await unhandledDuring(async () => {
+      const seen = await unhandledDuring(async (heard) => {
         const run = runOnTerminal({ source: 'setInterval(() => {}, 1000);', timeout: 200 });
         await expect(run.press('a')).rejects.toThrow(/stdin: true/);
-        await new Promise((resolve) => setTimeout(resolve, 350));
+        await until(() => expect(heard).toHaveLength(1));
       }, 100);
 
       expect(seen).toHaveLength(1);
