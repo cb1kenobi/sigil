@@ -365,6 +365,25 @@ describe('a wide character', () => {
 });
 
 describe('a wrapped line', () => {
+  it('should end where the program erased it, as a shell does when it redraws a shorter command', () => {
+    const m = mount({ cols: 10, rows: 4 });
+    m.vt.write('% echo aaaaaaaaaaaa');
+    m.vt.write('\x1b[A\r% ls\x1b[J');
+    m.vt.write('\r\nfile1\r\n% ');
+    m.drag([0, 0], [[3, 2]]);
+
+    expect(m.selected).toEqual(['% ls\nfile1\n%']);
+  });
+
+  it('should keep a space the program wrote over padding it replaced', () => {
+    const m = mount({ cols: 5, rows: 3 });
+    m.vt.write('abcd\u6f22');
+    m.vt.write('\x1b[Hwxyz q');
+    m.drag([0, 0], [[4, 1]]);
+
+    expect(m.selected).toEqual(['wxyz q']);
+  });
+
   it('should leave out the column a wide character did not fit in', () => {
     const m = mount({ cols: 5, rows: 3 });
     m.vt.write('abcd\u6f22\u5b57');

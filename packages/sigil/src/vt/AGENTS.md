@@ -335,7 +335,7 @@ and `TextDecoder`, which is what the zero-dependency rule asks of it.
   says anything, turns the view's selection off for the reason it turns the router's off.
 
   **What a copy holds.** A row that ended in a break is followed by a newline and a row that
-  **wrapped** (`Line.wrapped`, which the emulator has always kept for this) is not, so a
+  **wrapped** (`Line.wrapped`, which the emulator kept and nothing read until this) is not, so a
   line a program printed copies as one line however many rows it took, history included.
   The cells at the end of a wrapped row are text -- a space the wrap fell after was written
   by the program, bar the one column a wide character did not fit in, which the emulator
@@ -347,6 +347,13 @@ and `TextDecoder`, which is what the zero-dependency rule asks of it.
   the reason `copy()` refuses one: an OSC 52 of nothing clears a clipboard. **There is no
   key for copy**, for the reason `enableSelection()` has none and a sharper one: every key
   a focused view has is the child's.
+
+  The flag is cleared where a row stops running on: an erase that reaches the last column
+  does it, as xterm's `ClearRight()` does, so a shell that redraws a shorter command copies as
+  the new text and not as the old row with its blanks; a cell written to the last column clears
+  `padded`, so a space the program wrote over padding is kept. Nothing reflows, so a wrapped row
+  that is on the screen when the view is widened keeps its old margin in a copy
+  (`abcde   fgh`) and loses `padded`; rows already in the history keep their own width.
 
   **Dragging past an edge reads the history.** A move above the view goes back one row, and
   a timer (60 ms) goes on doing it while the pointer is held there (moves along the edge
