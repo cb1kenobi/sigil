@@ -1372,6 +1372,25 @@ export function createPager(opts: PagerOptions): Pager {
     paintCursor();
   };
 
+  /**
+   * What to keep the reader on while the rows are laid out again: the cursor's line, and how far
+   * down the window it was, or the line the window starts on where there is no cursor to keep.
+   *
+   * With a cursor the reader's place is the line they chose and not the one at the top of the
+   * window -- a filter cleared or widened, or a fold at a new width, puts rows above the cursor,
+   * and anchoring on the top would leave the cursor to be clamped onto some other line.
+   */
+  const holdPlace = (): { anchor: { line: number; start: number }; lead: number } | undefined => {
+    const line = cursorDoc === undefined ? -1 : cursorDoc - dropped;
+    const first = firstRow[line] ?? -1;
+    const height = view();
+    if (first >= 0 && height > 0) {
+      return { anchor: { line, start: 0 }, lead: Math.max(0, Math.min(height - 1, first - top())) };
+    }
+    const at = place();
+    return at === undefined ? undefined : { anchor: at, lead: 0 };
+  };
+
   /** Scrolls the window the least that shows the cursor's line, and its rows if they fit. */
   const revealCursor = (): void => {
     const height = view();
@@ -1417,6 +1436,13 @@ export function createPager(opts: PagerOptions): Pager {
     }
     publish(dropped + line);
     revealCursor();
+    if (tailState !== undefined && !onNewest && following()) {
+      // the box judges the end against the last layout's range, which does not know what was
+      // appended since, so a reveal that lands on that stale end resumes the follow and has the
+      // cursor put on the newest line. The reader asked for this line: put it and the pause back
+      tailState.set(false);
+    }
+    publish(dropped + line);
     paintCursor();
     drawStatus();
   };
@@ -1623,28 +1649,28 @@ export function createPager(opts: PagerOptions): Pager {
    * meantime is a scroll the box would hear as the reader leaving it.
    */
   const reflow = (width: number): void => {
-    const anchor = place();
+    const held = holdPlace();
     const stay = following();
     textWidth = width;
     if (wrap) {
       layoutRows();
     }
     refresh();
-    if (anchor && !stay) {
-      reanchor(rowNear(anchor));
+    if (held && !stay) {
+      reanchor(rowNear(held.anchor) - held.lead);
     }
   };
 
   /** What changed which lines are shown: the rows are laid out again, and the reader stays put. */
   const refilter = (): void => {
-    const anchor = place();
+    const held = holdPlace();
     const stay = following();
     rebuildVisible();
     layoutRows();
     recollect();
     refresh();
-    if (anchor && !stay) {
-      reanchor(rowNear(anchor));
+    if (held && !stay) {
+      reanchor(rowNear(held.anchor) - held.lead);
     }
     control.resync();
     prune();
@@ -1969,7 +1995,7 @@ export function createPager(opts: PagerOptions): Pager {
     return shown();
   };
 
-  /** `m` and a letter: saves the place the window starts on. */
+  /** `m` and a letter: saves the cursor's line, or the place the window starts on without one. */
   const setMark = (letter: string): void => {
     // with a cursor a mark is the line the reader chose and not the one the window starts
     // on, since that is what they are looking at; a folded line is returned to at its start
@@ -2219,6 +2245,8 @@ export function createPager(opts: PagerOptions): Pager {
           return;
         }
         tailState.set(!following());
+        // a follow resumed puts the cursor on the newest line, though no offset moved to say so
+        syncCursor();
         drawStatus();
         event.stop();
         return;
@@ -2274,7 +2302,10 @@ export function createPager(opts: PagerOptions): Pager {
   if (opts.tail instanceof State) {
     createEffect(() => {
       (opts.tail as State<boolean>).get();
-      untrack(drawStatus);
+      untrack(() => {
+        syncCursor();
+        drawStatus();
+      });
     });
   }
 
@@ -2291,7 +2322,9 @@ export function createPager(opts: PagerOptions): Pager {
           if (want === cursorDoc) {
             return;
           }
-          if (want === undefined || !Number.isInteger(want)) {
+          if (shown() === 0) {
+            publish(undefined);
+          } else if (want === undefined || !Number.isInteger(want)) {
             publish(cursorDoc);
           } else {
             moveCursor(shownFrom(Math.max(0, want - dropped)), false);

@@ -2357,6 +2357,99 @@ describe('a pager with a cursor (SIG-806)', () => {
     });
   });
 
+  describe('keeping the reader on their line (review of SIG-806)', () => {
+    it('should stay on its line when a filter is cleared and the rows above it grow', () => {
+      const { pager, key } = growing({ cursor: true }, 200);
+      pager.filter('5');
+      for (let i = 0; i < 3; i++) {
+        key('j');
+      }
+      const was = pager.lineAt(pager.cursor as number);
+      pager.filter('');
+      expect(pager.lineAt(pager.cursor as number)).to.equal(was);
+    });
+
+    it('should stay on its line when accept() is widened, which is the log browser’s L', () => {
+      const { pager, key } = growing({ accept: (l) => l.endsWith('0'), cursor: true }, 200);
+      for (let i = 0; i < 3; i++) {
+        key('j');
+      }
+      const was = pager.lineAt(pager.cursor as number);
+      pager.accept(undefined);
+      expect(pager.lineAt(pager.cursor as number)).to.equal(was);
+    });
+
+    it('should stay on its line when a fold at a new width puts rows above it', () => {
+      const content = Array.from({ length: 30 }, (_, i) => `line ${i + 1} ${'x'.repeat(30)}`);
+      const { pager, key, draw } = growing({ content, cursor: true, wrap: true }, 30, {
+        height: 8,
+        width: 60,
+      });
+      for (let i = 0; i < 6; i++) {
+        key('j');
+      }
+      const was = pager.lineAt(pager.cursor as number);
+      draw(14);
+      expect(pager.lineAt(pager.cursor as number)).to.equal(was);
+    });
+
+    it('should open on the line a State already holds, and on one written before a layout', async () => {
+      const held = growing({ cursor: new State<number | undefined>(15) }, 20);
+      expect(held.pager.cursor).to.equal(15);
+      expect(held.rows()).to.include('line 16');
+      const at = new State<number | undefined>(undefined);
+      const early = createPager({ content: DOC, cursor: at, props: { height: 6 } });
+      at.set(12);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      renderToLines(early.element, { cascade: themedCascade(), height: 6, width: 24 });
+      expect(early.cursor).to.equal(12);
+    });
+
+    it('should put the cursor on the newest line when F resumes a follow from the end', () => {
+      const { pager, key } = growing({ cursor: true, tail: true }, 20);
+      key('k');
+      key('k');
+      expect(pager.cursor).to.equal(17);
+      key('F');
+      expect(pager.following).to.equal(true);
+      expect(pager.cursor).to.equal(19);
+    });
+
+    it('should do the same when the app writes true to a tail it handed over', async () => {
+      const tail = new State(true);
+      const { pager, key } = growing({ cursor: true, tail }, 20);
+      key('k');
+      key('k');
+      tail.set(true);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(pager.following).to.equal(true);
+      expect(pager.cursor).to.equal(19);
+    });
+
+    it('should keep a paused cursor on the line it was moved to when lines arrived since the last layout', () => {
+      const { pager, key } = growing({ cursor: true, tail: true }, 20);
+      key('k');
+      const press = (name: string): void => {
+        pager.element.onKey?.(keyEvent(name));
+      };
+      pager.append(['a', 'b', 'c']);
+      press('j');
+      pager.append(['d', 'e', 'f']);
+      press('j');
+      expect(pager.cursor).to.equal(20);
+      expect(pager.following).to.equal(false);
+    });
+
+    it('should leave a State written while no line is shown reading as no cursor', async () => {
+      const at = new State<number | undefined>(undefined);
+      const { pager } = growing({ content: [], cursor: at }, 0);
+      at.set(5);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(pager.cursor).to.equal(undefined);
+      expect(at.get()).to.equal(undefined);
+    });
+  });
+
   describe('search and marks', () => {
     it('should put the cursor on the line a search lands on, and on each n', () => {
       const { pager, key } = growing({ cursor: true }, 30);

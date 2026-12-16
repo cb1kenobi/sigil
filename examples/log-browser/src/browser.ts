@@ -617,15 +617,14 @@ export function useBrowser(): Browser {
         // through OSC 52, which is the terminal's to honor, so what is said is what was sent
         const at = log.cursor;
         const line = at === undefined ? undefined : log.lineAt(at);
-        if (line !== undefined) {
-          event.stop();
-          const sent = copyToClipboard(app.terminal, line);
-          status.set(
-            sent.written
-              ? `copied line ${(at as number) + 1}`
-              : 'nothing copied: the terminal did not take it'
-          );
+        if (at === undefined || line === undefined) {
+          return;
         }
+        event.stop();
+        const sent = copyToClipboard(app.terminal, line);
+        status.set(
+          sent.written ? `copied line ${at + 1}` : 'nothing copied: the terminal did not take it'
+        );
         return;
       }
       case 'escape': {

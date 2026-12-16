@@ -10561,6 +10561,24 @@ does.
   there is somewhere for a cursor to go that a window has not. `g` and `G` put it on the first and
   last line **shown**, so a filtered pager goes to its own ends.
 
+  **A refilter and a refold hold the cursor's line, and not the line at the top of the window
+  (found in review).** The pager re-anchors a reader who is not following after either, and
+  it did so on the line the window started on. With a cursor that is the wrong line: clearing
+  a filter or widening `accept()` puts rows above the cursor, the window kept its top, and
+  `clampCursor()` then carried the cursor onto whatever line now started in the window --
+  picked as `line 35` under a filter, `line 9` after clearing it. `holdPlace()` is the
+  anchor now: the cursor's line and how far down the window it was, falling back to the top
+  line where there is no cursor. `clampCursor()` is for the paging keys, the wheel and the
+  thumb, which move the window by intent and not under a reader's feet. The same anchor is why
+  a `State` that already holds a line opens on it: the first layout is a refold. Three
+  smaller things came with it. `F` and an app writing `true` to its `tail` put the cursor
+  on the newest line, because turning a follow on with the window already at the end moves no
+  offset for the box to report. `moveCursor()` writes the pause and the line again after
+  its reveal, because lines appended since the last layout make the box read the reveal as
+  reaching the end and resume the follow, which put the cursor on the newest line instead of
+  the next one. And a `State` written while no line is shown is written back as
+  `undefined`, so it never disagrees with `pager.cursor`.
+
   **A mark with a cursor is the cursor's line, and the cursor goes to a mark.** `m` saves
   the line the window starts on, which is `less`'s rule and the wrong one for a reader
   who has put a cursor on a line and is looking at it; with a cursor it saves that line, and
@@ -10593,7 +10611,13 @@ does.
   (that is `ListView`), and moving the cursor by a count (`5j`). `page()` takes the option
   and has only a `State` to report through, since it returns when the reader leaves.
 
-  **Fourteen sabotages of the cursor, thirteen caught the first time and one that survived.**
+  **Twenty-two sabotages of the cursor, nineteen caught the first time.** One survived and
+  was fixed (a search's first match, below), and two were the same dead code. Six of them are the
+  review's fixes above, each caught by its own test (the anchor on the window top for the
+  refilter and for the refold, `F`, the `tail` `State`, the pause after the reveal, the empty write).
+  The two that failed nothing were a reveal owed to the first layout, written for a `State` that
+  opens on a line: the first layout is a refold, `holdPlace()` already anchors it, and the owed
+  reveal was deleted. The first fourteen:
   Each was broken against the code and failed the named tests: the follow pinning
   the cursor, the follow pausing on a move off the newest line, Enter claimed, the
   window not carrying the cursor, `n` not moving it, the `State` not written, a held index
