@@ -18,6 +18,7 @@ import { State } from '../../src/signals/index.js';
 import { createTestTerminal, ctrl, KEYS } from '../../src/testing/index.js';
 import { themedCascade } from '../../src/theme/index.js';
 import { stringWidth } from '../../src/width/index.js';
+import { until } from '../until.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -2035,9 +2036,6 @@ describe('a pager over a document that grows', () => {
 });
 
 describe('page()', () => {
-  /** Long enough for the frame timer to have fired, at `frameMs: 0`. */
-  const frame = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 15));
-
   it('should write the document as given and resolve where there is no terminal', async () => {
     const ui = createTestTerminal({ isTTY: false });
     await page(`${ESC}[31mred${ESC}[0m\nplain`, { terminal: ui.terminal });
@@ -2059,17 +2057,14 @@ describe('page()', () => {
       lineNumbers: true,
       terminal: ui.terminal,
     });
-    await frame();
+    await until(() => expect(ui.viewport[0]).to.match(/^ 1 line 1 alpha/));
     expect(ui.screen.alternate).to.equal(true);
-    expect(ui.viewport[0]).to.match(/^ 1 line 1 alpha/);
 
     await ui.press(' ');
-    await frame();
-    expect(ui.viewport[0]).not.to.match(/^ 1 line 1/);
+    await until(() => expect(ui.viewport[0]).not.to.match(/^ 1 line 1/));
 
     await ui.press('/', 'gamma', KEYS.enter);
-    await frame();
-    expect(ui.viewport.at(-1)).to.match(/match \d+ of 10/);
+    await until(() => expect(ui.viewport.at(-1)).to.match(/match \d+ of 10/));
 
     await ui.press('q');
     await done;
@@ -2083,19 +2078,21 @@ describe('page()', () => {
       frameMs: 0,
       terminal: ui.terminal,
     });
-    await frame();
+    await until(() => expect(ui.viewport[0]).to.match(/^one/));
     await ui.press('&', 'one', KEYS.enter);
-    await frame();
-    expect(ui.viewport.filter((line) => /^(one|two|three)/.test(line))).to.have.length(1);
+    await until(() =>
+      expect(ui.viewport.filter((line) => /^(one|two|three)/.test(line))).to.have.length(1)
+    );
     await ui.press('&', KEYS.enter);
-    await frame();
-    expect(ui.viewport.slice(0, 5).map((line) => line.replace(/\s*[█│]$/, ''))).to.deep.equal([
-      'one',
-      'two',
-      'three',
-      'four',
-      'five',
-    ]);
+    await until(() =>
+      expect(ui.viewport.slice(0, 5).map((line) => line.replace(/\s*[█│]$/, ''))).to.deep.equal([
+        'one',
+        'two',
+        'three',
+        'four',
+        'five',
+      ])
+    );
     await ui.press('q');
     await done;
   });
@@ -2103,7 +2100,7 @@ describe('page()', () => {
   it('should give the screen back on Ctrl-C too', async () => {
     const ui = createTestTerminal({ columns: 30, rows: 8 });
     const done = page(DOC, { frameMs: 0, terminal: ui.terminal });
-    await frame();
+    await until(() => expect(ui.screen.alternate).to.equal(true));
     await ui.press(ctrl('c'));
     await done;
     expect(ui.screen.alternate).to.equal(false);
@@ -2112,26 +2109,38 @@ describe('page()', () => {
   it('should fold again when the window is resized', async () => {
     const ui = createTestTerminal({ columns: 24, rows: 8 });
     const done = page(DOC, { frameMs: 0, terminal: ui.terminal });
-    await frame();
     // 24 columns less the bar is 23, which `line 1 alpha beta gamma` fills
-    expect(ui.viewport[1]).to.match(/^ delta/);
+    await until(() => expect(ui.viewport[1]).to.match(/^ delta/));
     ui.resize(60, 8);
-    await frame();
-    expect(ui.viewport[0]).to.match(/^line 1 alpha beta gamma delta/);
+    await until(() => expect(ui.viewport[0]).to.match(/^line 1 alpha beta gamma delta/));
     expect(ui.viewport[1]).to.match(/^line 2/);
     await ui.press('q');
     await done;
   });
 
-  /** How `page()` settled, or `'hung'` if it had not by the time a frame or two had. */
-  const settled = (pending: Promise<void>): Promise<unknown> =>
-    Promise.race([
-      pending.then(
-        () => 'resolved',
-        (error: unknown) => ({ rejected: error })
-      ),
-      new Promise((resolve) => setTimeout(() => resolve('hung'), 200)),
-    ]);
+  /**
+   * How `page()` settled, or `'hung'` if it had not by the time the guard ran out.
+   *
+   * The guard was 200 ms, which a loaded runner can spend before the first frame runs, and a
+   * page that did not hang was reported as one (SIG-1172). It is only ever waited out when
+   * `page()` really hangs, so a long one costs nothing in a passing run.
+   */
+  const settled = async (pending: Promise<void>): Promise<unknown> => {
+    let guard: NodeJS.Timeout | undefined;
+    try {
+      return await Promise.race([
+        pending.then(
+          () => 'resolved',
+          (error: unknown) => ({ rejected: error })
+        ),
+        new Promise((resolve) => {
+          guard = setTimeout(() => resolve('hung'), 5000);
+        }),
+      ]);
+    } finally {
+      clearTimeout(guard);
+    }
+  };
 
   it('should reject with what a handler threw during the first frame', async () => {
     // SIG-428: the renderer reports it while `render()` is still running, before
@@ -2181,7 +2190,7 @@ describe('page()', () => {
   it('should resolve when stdin ends, since nobody is left to read', async () => {
     const ui = createTestTerminal({ columns: 30, rows: 8 });
     const pending = settled(page(DOC, { frameMs: 0, terminal: ui.terminal }));
-    await frame();
+    await until(() => expect(ui.screen.alternate).to.equal(true));
     ui.stdin.end();
     expect(await pending).to.equal('resolved');
     expect(ui.screen.alternate).to.equal(false);
@@ -2228,7 +2237,7 @@ describe('page()', () => {
         terminal: ui.terminal,
       })
     );
-    await frame();
+    await until(() => expect(ui.screen.alternate).to.equal(true));
     ui.resize(40, 8);
     const outcome = (await pending) as { rejected: Error };
     expect(outcome.rejected).toBeInstanceOf(Error);

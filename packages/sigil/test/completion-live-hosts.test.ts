@@ -45,12 +45,18 @@ function spy() {
   return { exit, written };
 }
 
-/** Whatever `body` came to, or this symbol where it did not come back in time. */
+/**
+ * Whatever `body` came to, or this symbol where it did not come back in time.
+ *
+ * Five seconds and not one: a run that comes back does so in milliseconds, so the bound is only ever
+ * waited out by the hang this guards against, and a short one reported a slow runner as that hang
+ * (SIG-1172).
+ */
 const timedOut = Symbol('timed out');
 async function within<T>(body: Promise<T>): Promise<T | typeof timedOut> {
   return Promise.race([
     body,
-    new Promise<symbol>((resolve) => setTimeout(resolve, 1000, timedOut)),
+    new Promise<symbol>((resolve) => setTimeout(resolve, 5000, timedOut).unref()),
   ]) as Promise<T | typeof timedOut>;
 }
 

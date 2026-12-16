@@ -822,11 +822,13 @@ describe('commandLine()', () => {
     const out = sink();
     const err = sink();
     // the unfixed query awaits a promise that never settles once it has written, so
-    // a run that does not come back is the defect rather than a slow test
+    // a run that does not come back is the defect rather than a slow test. Five seconds, which a
+    // run that comes back does in milliseconds: a bound of one second reported a loaded runner
+    // as the defect (SIG-1172)
     const timedOut = Symbol('timed out');
     const result = await Promise.race([
       line.run('completion --live="deploy "', { stderr: err, stdout: out }),
-      new Promise<symbol>((resolve) => setTimeout(resolve, 1000, timedOut)),
+      new Promise<symbol>((resolve) => setTimeout(resolve, 5000, timedOut).unref()),
     ]);
 
     expect(result).not.toBe(timedOut);
