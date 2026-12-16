@@ -3,7 +3,7 @@ import { endsReadAtHangup, nodeExit } from '../src/node.js';
 import { events, fixture, read } from './helpers.js';
 import { strip } from '@ttylabs/sigil/ansi';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -19,6 +19,20 @@ function alive(pid: number): boolean {
     return true;
   } catch (e: unknown) {
     return (e as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+/**
+ * Whether a process has ended, though nobody has been told: a zombie, which a process is
+ * until node-pty's reaping reaches this process's event loop, and `alive()` cannot tell
+ * from a running one. Only Linux can be asked, through `/proc`; elsewhere it is never so.
+ */
+function ended(pid: number): boolean {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+    return stat.slice(stat.lastIndexOf(')') + 2, stat.lastIndexOf(')') + 3) === 'Z';
+  } catch (e: unknown) {
+    return process.platform === 'linux' && (e as NodeJS.ErrnoException).code === 'ENOENT';
   }
 }
 
@@ -171,18 +185,25 @@ describe('spawn() under Node', () => {
   it.skipIf(windows)(
     'should hand over what the child wrote while the host was too busy to read it (SIG-1203)',
     async () => {
-      // the child writes more than the terminal hands over in one read, and has gone before
-      // this process gets to read any of it: libuv 1.51, in Node 22, took the hangup that
-      // came with the first read as the end of the output and dropped the rest, on Linux.
-      // The wait is synchronous, so that nothing is read until the child has ended
-      const pty = spawn(process.execPath, [fixture('flood.mjs'), '20000']);
+      // the child writes more than the terminal hands over in one read -- 4,095 bytes -- and
+      // is gone before this process has read any of it: libuv 1.51, in Node 22, took the
+      // hangup that came with the first read as the end of the output and dropped the rest,
+      // on Linux. Nothing is read until the child has ended, because the wait is synchronous.
+      // 6,000 bytes fit in what a pty holds, which is about 12 KB, so the child is not left
+      // waiting for a reader; more, and it would only end once the host was reading again
+      const pty = spawn(process.execPath, [fixture('flood.mjs'), '6000']);
       let bytes = 0;
       pty.onData((data) => {
         bytes += data.length;
       });
-      const until = Date.now() + 10_000;
+      // where the child cannot be asked, a second is far longer than a node takes to start
       const pause = new Int32Array(new SharedArrayBuffer(4));
-      while (alive(pty.pid) && Date.now() < until) {
+      const start = Date.now();
+      while (
+        process.platform === 'linux'
+          ? !ended(pty.pid) && Date.now() < start + 10_000
+          : Date.now() < start + 1000
+      ) {
         Atomics.wait(pause, 0, 0, 5);
       }
       let atExit = -1;
@@ -192,7 +213,7 @@ describe('spawn() under Node', () => {
       });
 
       expect(exit).toStrictEqual({ code: 3, signal: null });
-      expect(atExit).toBe(20003);
+      expect(atExit).toBe(6003);
     }
   );
 
