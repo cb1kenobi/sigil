@@ -2035,6 +2035,560 @@ describe('a pager over a document that grows', () => {
   });
 });
 
+describe('a pager with a cursor (SIG-806)', () => {
+  /** The text of the row the cursor is drawn on, which is what an app would act on. */
+  const cursorRow = (pager: ReturnType<typeof createPager>): string | undefined => {
+    const row = pagerRows(pager.element).find((r) => r.classes.includes('is-current'));
+    return row?.children.map((run) => run.text).join('');
+  };
+
+  /** Lets an effect the app's write woke run. */
+  const settle = async (): Promise<void> => {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  };
+
+  it('should draw no cursor, and scroll a row on j, without the option', () => {
+    const { pager, key, rows } = growing({}, 20);
+    expect(pager.cursor).to.equal(undefined);
+    expect(pagerRows(pager.element).some((r) => r.classes.includes('sigil-pager-cursor'))).to.equal(
+      false
+    );
+    key('j');
+    expect(rows()[0]).to.equal('line 2');
+    expect(key('enter')).to.equal(true);
+    expect(rows()[0]).to.equal('line 3');
+    expect(pager.lineAt(0)).to.equal('line 1');
+  });
+
+  it('should start on the first line, and move a line on j, k and the arrows', () => {
+    const { pager, key, rows } = growing({ cursor: true }, 20);
+    expect(pager.cursor).to.equal(0);
+    expect(cursorRow(pager)).to.equal('line 1');
+    expect(key('j')).to.equal(true);
+    expect(key('down')).to.equal(true);
+    expect(pager.cursor).to.equal(2);
+    expect(cursorRow(pager)).to.equal('line 3');
+    key('k');
+    key('up');
+    key('up');
+    expect(pager.cursor).to.equal(0);
+    // a line is a line, so the window has not moved for any of it
+    expect(rows()[0]).to.equal('line 1');
+  });
+
+  it('should scroll the window the least that keeps the cursor in it', () => {
+    const { pager, key, rows } = growing({ cursor: true }, 20);
+    // five rows: the cursor walks down the window and then takes it along
+    for (let i = 0; i < 4; i++) {
+      key('j');
+    }
+    expect(rows()[0]).to.equal('line 1');
+    key('j');
+    expect(pager.cursor).to.equal(5);
+    expect(rows()[0]).to.equal('line 2');
+    expect(cursorRow(pager)).to.equal('line 6');
+    for (let i = 0; i < 5; i++) {
+      key('k');
+    }
+    expect(pager.cursor).to.equal(0);
+    expect(rows()[0]).to.equal('line 1');
+  });
+
+  it('should leave Enter to the app, and claim the keys that move it even where it cannot', () => {
+    const { pager, key } = growing({ cursor: true }, 20);
+    expect(key('enter')).to.equal(false);
+    // at the top and at the bottom, the move is zero and the key is still the pager's
+    expect(key('k')).to.equal(true);
+    key('G');
+    expect(pager.cursor).to.equal(19);
+    expect(key('j')).to.equal(true);
+    expect(pager.cursor).to.equal(19);
+  });
+
+  it('should move the cursor in a document that fits the window, where nothing scrolls', () => {
+    const { pager, key } = growing({ cursor: true }, 3);
+    expect(key('j')).to.equal(true);
+    expect(pager.cursor).to.equal(1);
+    expect(key('space')).to.equal(false);
+  });
+
+  it('should go to the first and last line on g and G, and say where it is', () => {
+    const { pager, key, rows, draw } = growing({ cursor: true }, 20);
+    key('G');
+    expect(pager.cursor).to.equal(19);
+    expect(rows().at(-1)).to.equal('line 20');
+    expect(draw().at(-1)).to.match(/line 20 of 20/);
+    key('g');
+    expect(pager.cursor).to.equal(0);
+    expect(rows()[0]).to.equal('line 1');
+    expect(draw().at(-1)).to.match(/line 1 of 20/);
+  });
+
+  it('should keep the cursor on screen when the window pages away from it', () => {
+    const { pager, key, top } = growing({ cursor: true }, 40);
+    key('space');
+    expect(top()).to.equal(4);
+    // the cursor was on the first line, which left: it takes the first one in view
+    expect(pager.cursor).to.equal(4);
+    key('b');
+    expect(top()).to.equal(0);
+    // on line 5, which is in view again, so it stays
+    expect(pager.cursor).to.equal(4);
+    key('G');
+    key('b');
+    expect(pager.cursor).to.be.within(top(), top() + 4);
+  });
+
+  it('should hand the text of the line it is on to the app, through lineAt()', () => {
+    const { pager, key } = growing({ cursor: true }, 20);
+    key('j');
+    key('j');
+    expect(pager.lineAt(pager.cursor as number)).to.equal('line 3');
+    expect(pager.lineAt(-1)).to.equal(undefined);
+    expect(pager.lineAt(20)).to.equal(undefined);
+    expect(pager.lineAt(0.5)).to.equal(undefined);
+  });
+
+  it('should draw the cursor as the focus does, on every row of a folded line', () => {
+    const { pager, key } = growing({ cursor: true, wrap: true }, 4, { width: 12, height: 8 });
+    pager.append('abcdefghijklmnopqrstuvwxyz');
+    for (let i = 0; i < 4; i++) {
+      key('j');
+    }
+    const lit = pagerRows(pager.element).filter((r) => r.classes.includes('sigil-pager-cursor'));
+    expect(lit.map((r) => r.children.map((run) => run.text).join(''))).to.deep.equal([
+      'abcdefghijk',
+      'lmnopqrstuv',
+      'wxyz',
+    ]);
+    for (const row of lit) {
+      expect(row.classes).to.include.members(['is-current', 'sigil-focus']);
+    }
+  });
+
+  it('should show a folded line whole where it fits, rather than from its last row', () => {
+    const { pager, key, rows } = growing({ cursor: true, wrap: true }, 6, { width: 12, height: 5 });
+    pager.append('abcdefghijklmnopqrstuvwxyz');
+    for (let i = 0; i < 6; i++) {
+      key('j');
+    }
+    expect(pager.cursor).to.equal(6);
+    expect(rows().slice(-3)).to.deep.equal(['abcdefghijk', 'lmnopqrstuv', 'wxyz']);
+  });
+
+  it('should be the app’s State when it hands one over, written as the cursor moves', () => {
+    const at = new State<number | undefined>(undefined);
+    const { pager, key } = growing({ cursor: at }, 20);
+    expect(at.get()).to.equal(0);
+    key('j');
+    key('j');
+    expect(at.get()).to.equal(2);
+    expect(pager.cursor).to.equal(2);
+  });
+
+  it('should hear the app write the State: the nearest line shown, with the window on it', async () => {
+    const at = new State<number | undefined>(undefined);
+    const { pager, rows, draw } = growing({ cursor: at }, 20);
+    at.set(12);
+    await settle();
+    draw();
+    expect(pager.cursor).to.equal(12);
+    expect(rows()).to.include('line 13');
+    // a line there is not is put on the last one, and the State says so
+    at.set(99);
+    await settle();
+    expect(pager.cursor).to.equal(19);
+    expect(at.get()).to.equal(19);
+    // and a value that is no line at all leaves the cursor where it was
+    at.set(undefined);
+    await settle();
+    expect(pager.cursor).to.equal(19);
+    expect(at.get()).to.equal(19);
+  });
+
+  it('should refuse a cursor that is neither a boolean nor a State', () => {
+    expect(() => createPager({ content: 'a', cursor: 3 as unknown as boolean })).to.throw(
+      TypeError,
+      /cursor/
+    );
+    expect(createPager({ content: 'a', cursor: false }).cursor).to.equal(undefined);
+  });
+
+  it('should have no cursor in an empty document, and put one on the first line that arrives', () => {
+    const { pager, key } = growing({ cursor: true, content: [] }, 0);
+    expect(pager.cursor).to.equal(undefined);
+    expect(key('j')).to.equal(false);
+    pager.append(['a', 'b']);
+    expect(pager.cursor).to.equal(0);
+  });
+
+  it('should keep the cursor on screen when something other than a key moves the window', () => {
+    const { pager, viewport, top, draw } = growing({ cursor: true }, 40);
+    viewport.scrollTo(0, 20);
+    draw();
+    expect(top()).to.equal(20);
+    expect(pager.cursor).to.equal(20);
+    viewport.scrollTo(0, 3);
+    draw();
+    expect(pager.cursor).to.equal(7);
+  });
+
+  it('should pause a follow when the wheel scrolls up, and take the cursor along', () => {
+    const { pager, viewport, top, draw } = growing({ cursor: true, tail: true }, 40);
+    expect(pager.cursor).to.equal(39);
+    viewport.scrollTo(0, 10);
+    draw();
+    expect(pager.following).to.equal(false);
+    expect(pager.cursor).to.be.within(top(), top() + 4);
+    // and the wheel back to the end is a follow again, with the cursor on the newest line
+    viewport.scrollTo(0, 35);
+    draw();
+    expect(pager.following).to.equal(true);
+    expect(pager.cursor).to.equal(39);
+  });
+
+  describe('following', () => {
+    it('should be the newest line while the pager follows, and move with each append', () => {
+      const { pager, draw } = growing({ cursor: true, tail: true }, 20);
+      expect(pager.cursor).to.equal(19);
+      pager.append(['line 21', 'line 22']);
+      expect(pager.cursor).to.equal(21);
+      draw();
+      expect(cursorRow(pager)).to.equal('line 22');
+    });
+
+    it('should pause the follow when the cursor leaves the newest line, and stay put', () => {
+      const { pager, key, rows } = growing({ cursor: true, tail: true }, 20);
+      key('k');
+      expect(pager.following).to.equal(false);
+      expect(pager.cursor).to.equal(18);
+      // the window has not moved, since the line is in it, and an append moves nothing
+      const before = rows();
+      pager.append(['line 21']);
+      expect(rows()).to.deep.equal(before);
+      expect(pager.cursor).to.equal(18);
+      expect(pager.following).to.equal(false);
+    });
+
+    it('should resume the follow when j brings the cursor back to the newest line', () => {
+      const { pager, key, rows } = growing({ cursor: true, tail: true }, 20);
+      key('k');
+      key('k');
+      pager.append(['line 21']);
+      key('G');
+      expect(pager.following).to.equal(true);
+      key('k');
+      key('j');
+      expect(pager.cursor).to.equal(20);
+      expect(pager.following).to.equal(true);
+      pager.append(['line 22']);
+      expect(pager.cursor).to.equal(21);
+      expect(rows().at(-1)).to.equal('line 22');
+    });
+
+    it('should not resume on a cursor that is already on the newest line of a paused pager', () => {
+      const { pager, key } = growing({ cursor: true, tail: true }, 20);
+      key('F');
+      expect(pager.following).to.equal(false);
+      expect(pager.cursor).to.equal(19);
+      key('j');
+      expect(pager.following).to.equal(false);
+    });
+
+    it('should leave the cursor where a paused reader had it, and on the line the oldest left', () => {
+      const { pager, key } = growing({ cursor: true, tail: true, maxLines: 20 }, 20);
+      key('k');
+      key('k');
+      // line 18 is index 17, and five lines go from the front: it is still index 17
+      pager.append(['a', 'b', 'c', 'd', 'e']);
+      expect(pager.cursor).to.equal(17);
+      expect(pager.lineAt(17)).to.equal('line 18');
+    });
+  });
+
+  describe('a view of the document', () => {
+    it('should stay on its line through an append, a filter and a trim', () => {
+      const { pager, key } = growing({ cursor: true, maxLines: 25 }, 20);
+      for (let i = 0; i < 4; i++) {
+        key('j');
+      }
+      pager.append(['x 21', 'x 22']);
+      expect(pager.cursor).to.equal(4);
+      pager.filter('line');
+      expect(pager.cursor).to.equal(4);
+      pager.filter('');
+      pager.append(['x 23', 'x 24', 'x 25', 'x 26', 'x 27', 'x 28']);
+      // three came off the front, and the cursor's line is the one it was
+      expect(pager.cursor).to.equal(4);
+      expect(pager.lineAt(4)).to.equal('line 5');
+    });
+
+    it('should go to the next line shown where its own is hidden, and to the oldest one dropped', () => {
+      const { pager, key } = growing({ cursor: true, maxLines: 22 }, 20);
+      for (let i = 0; i < 4; i++) {
+        key('j');
+      }
+      expect(pager.lineAt(pager.cursor as number)).to.equal('line 5');
+      pager.filter('!line 5');
+      expect(pager.lineAt(pager.cursor as number)).to.equal('line 6');
+      pager.filter('');
+      // its line is gone from the front: the oldest held is the cursor's now
+      pager.append(Array.from({ length: 10 }, (_, i) => `y ${i}`));
+      expect(pager.cursor).to.equal(8);
+      expect(pager.lineAt(8)).to.equal('line 9');
+    });
+
+    it('should have no cursor where a filter shows nothing, and one again when it does', () => {
+      const { pager } = growing({ cursor: true }, 20);
+      pager.filter('nothing like this');
+      expect(pager.cursor).to.equal(undefined);
+      pager.filter('');
+      expect(pager.cursor).to.equal(0);
+    });
+
+    it('should move among the lines shown and not the lines held', () => {
+      const { pager, key } = growing({ cursor: true }, 20);
+      pager.filter('line 1');
+      // line 1, 10 to 19
+      expect(pager.shownCount).to.equal(11);
+      key('j');
+      expect(pager.lineAt(pager.cursor as number)).to.equal('line 10');
+      key('G');
+      expect(pager.lineAt(pager.cursor as number)).to.equal('line 19');
+    });
+  });
+
+  describe('keeping the reader on their line (review of SIG-806)', () => {
+    it('should stay on its line when a filter is cleared and the rows above it grow', () => {
+      const { pager, key } = growing({ cursor: true }, 200);
+      pager.filter('5');
+      for (let i = 0; i < 3; i++) {
+        key('j');
+      }
+      const was = pager.lineAt(pager.cursor as number);
+      pager.filter('');
+      expect(pager.lineAt(pager.cursor as number)).to.equal(was);
+    });
+
+    it('should stay on its line when accept() is widened, which is the log browser’s L', () => {
+      const { pager, key } = growing({ accept: (l) => l.endsWith('0'), cursor: true }, 200);
+      for (let i = 0; i < 3; i++) {
+        key('j');
+      }
+      const was = pager.lineAt(pager.cursor as number);
+      pager.accept(undefined);
+      expect(pager.lineAt(pager.cursor as number)).to.equal(was);
+    });
+
+    it('should stay on its line when a fold at a new width puts rows above it', () => {
+      const content = Array.from({ length: 30 }, (_, i) => `line ${i + 1} ${'x'.repeat(30)}`);
+      const { pager, key, draw } = growing({ content, cursor: true, wrap: true }, 30, {
+        height: 8,
+        width: 60,
+      });
+      for (let i = 0; i < 6; i++) {
+        key('j');
+      }
+      const was = pager.lineAt(pager.cursor as number);
+      draw(14);
+      expect(pager.lineAt(pager.cursor as number)).to.equal(was);
+    });
+
+    it('should keep a paused reader on their line through a filter cleared or widened, with a tail', () => {
+      const widened = growing({ accept: (l) => l.endsWith('0'), cursor: true, tail: true }, 200);
+      widened.key('g');
+      for (let i = 0; i < 3; i++) {
+        widened.key('j');
+      }
+      const was = widened.pager.lineAt(widened.pager.cursor as number);
+      widened.pager.accept(undefined);
+      expect(widened.pager.lineAt(widened.pager.cursor as number)).to.equal(was);
+      expect(widened.pager.following).to.equal(false);
+
+      const cleared = growing({ cursor: true, tail: true }, 200);
+      cleared.pager.filter('7');
+      cleared.draw();
+      for (let i = 0; i < 3; i++) {
+        cleared.key('k');
+      }
+      const picked = cleared.pager.lineAt(cleared.pager.cursor as number);
+      cleared.pager.filter('');
+      expect(cleared.pager.lineAt(cleared.pager.cursor as number)).to.equal(picked);
+      expect(cleared.pager.following).to.equal(false);
+    });
+
+    it('should stay on its line when the window is made shorter and nothing else changes', () => {
+      const { pager, key } = growing({ cursor: true }, 100, { height: 12 });
+      for (let i = 0; i < 9; i++) {
+        key('j');
+      }
+      expect(pager.cursor).to.equal(9);
+      // the same width, so only the height moves
+      pager.element.setProps({ height: 6 });
+      renderToLines(pager.element, { cascade: themedCascade(), height: 6, width: 30 });
+      expect(pager.cursor).to.equal(9);
+    });
+
+    it('should not hold the cursor as the place while the reader is inside a line taller than the window', () => {
+      const content = ['a', 'b', 'c', 'x'.repeat(120), 'e', 'f', 'g'];
+      const { pager, key, top } = growing({ content, cursor: true, wrap: true }, 7, {
+        height: 5,
+        width: 14,
+      });
+      key('j');
+      key('space');
+      key('space');
+      const before = top();
+      pager.accept((l) => l !== 'g');
+      expect(top()).to.equal(before);
+    });
+
+    it('should not pull the window back to a cursor left above it by a line taller than the window', () => {
+      // the reader pages past `d`, which takes the cursor with it, and on into the folded line
+      // below, where no line starts in the window: the cursor stays on `d`, off screen, and is
+      // not the place to keep
+      const content = ['a', 'b', 'c', 'd', 'x'.repeat(120), 'e'];
+      const at = (): ReturnType<typeof laid> => {
+        const made = laid({ content, cursor: true, wrap: true }, { height: 5, width: 14 });
+        made.key('space');
+        made.key('space');
+        expect(made.pager.cursor).to.equal(3);
+        expect(made.draw().join('\n')).not.toContain('d');
+        return made;
+      };
+
+      const filtered = at();
+      const before = filtered.top();
+      filtered.pager.accept(undefined);
+      expect(filtered.top()).to.equal(before);
+
+      // a height-only resize, which reveals a cursor the shorter window has put below it
+      const shorter = at();
+      const was = shorter.top();
+      shorter.pager.element.setProps({ height: 4 });
+      renderToLines(shorter.pager.element, { cascade: themedCascade(), height: 4, width: 14 });
+      expect(shorter.top()).to.equal(was);
+
+      // a refold, which keeps the place in the folded line rather than going back to `d`
+      const wider = at();
+      expect(wider.draw(16).join('\n')).not.toContain('d');
+    });
+
+    it('should not resume a follow when the app writes the State to the newest line', async () => {
+      const at = new State<number | undefined>(undefined);
+      const { pager, key } = growing({ cursor: at, tail: true }, 40);
+      key('g');
+      expect(pager.following).to.equal(false);
+      at.set(39);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(pager.cursor).to.equal(39);
+      expect(pager.following).to.equal(false);
+    });
+
+    it('should open on the line a State already holds, and on one written before a layout', async () => {
+      const held = growing({ cursor: new State<number | undefined>(15) }, 20);
+      expect(held.pager.cursor).to.equal(15);
+      expect(held.rows()).to.include('line 16');
+      const at = new State<number | undefined>(undefined);
+      const early = createPager({ content: DOC, cursor: at, props: { height: 6 } });
+      at.set(12);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      renderToLines(early.element, { cascade: themedCascade(), height: 6, width: 24 });
+      expect(early.cursor).to.equal(12);
+    });
+
+    it('should put the cursor on the newest line when F resumes a follow from the end', () => {
+      const { pager, key } = growing({ cursor: true, tail: true }, 20);
+      key('k');
+      key('k');
+      expect(pager.cursor).to.equal(17);
+      key('F');
+      expect(pager.following).to.equal(true);
+      expect(pager.cursor).to.equal(19);
+    });
+
+    it('should do the same when the app writes true to a tail it handed over', async () => {
+      const tail = new State(true);
+      const { pager, key } = growing({ cursor: true, tail }, 20);
+      key('k');
+      key('k');
+      tail.set(true);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(pager.following).to.equal(true);
+      expect(pager.cursor).to.equal(19);
+    });
+
+    it('should keep a paused cursor on the line it was moved to when lines arrived since the last layout', () => {
+      const { pager, key } = growing({ cursor: true, tail: true }, 20);
+      key('k');
+      const press = (name: string): void => {
+        pager.element.onKey?.(keyEvent(name));
+      };
+      pager.append(['a', 'b', 'c']);
+      press('j');
+      pager.append(['d', 'e', 'f']);
+      press('j');
+      expect(pager.cursor).to.equal(20);
+      expect(pager.following).to.equal(false);
+    });
+
+    it('should leave a State written while no line is shown reading as no cursor', async () => {
+      const at = new State<number | undefined>(undefined);
+      const { pager } = growing({ content: [], cursor: at }, 0);
+      at.set(5);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(pager.cursor).to.equal(undefined);
+      expect(at.get()).to.equal(undefined);
+    });
+  });
+
+  describe('search and marks', () => {
+    it('should put the cursor on the line a search lands on, and on each n', () => {
+      const { pager, key } = growing({ cursor: true }, 30);
+      type(key, 'line 1');
+      expect(pager.lineAt(pager.cursor as number)).to.equal('line 1');
+      key('n');
+      expect(pager.lineAt(pager.cursor as number)).to.equal('line 10');
+      key('N');
+      expect(pager.lineAt(pager.cursor as number)).to.equal('line 1');
+    });
+
+    it('should put the cursor on the first match a search finds, in view or not', () => {
+      // line 4 is on screen already, so the window does not move and nothing else could carry it
+      const { pager, key } = growing({ cursor: true }, 30);
+      type(key, 'line 4');
+      expect(pager.lineAt(pager.cursor as number)).to.equal('line 4');
+      type(key, 'line 17');
+      expect(pager.lineAt(pager.cursor as number)).to.equal('line 17');
+    });
+
+    it('should mark the line the cursor is on, and put the cursor back on it', () => {
+      const { pager, key } = growing({ cursor: true }, 30);
+      for (let i = 0; i < 3; i++) {
+        key('j');
+      }
+      key('m');
+      key('a');
+      key('G');
+      key("'");
+      key('a');
+      expect(pager.lineAt(pager.cursor as number)).to.equal('line 4');
+    });
+  });
+
+  it('should list its keys as a cursor does, and not as a scroll', () => {
+    const ui = createTestTerminal();
+    const pager = createPager({ content: DOC, cursor: true });
+    const input = createInput({ root: pager.element, terminal: ui.terminal });
+    pager.describe(input);
+    input.focus.focus(pager.element);
+    const described = input.bindings().map((b) => b.description);
+    expect(described).to.include.members(['next line', 'previous line']);
+    expect(described).not.to.include('scroll');
+    input.stop();
+  });
+});
+
 describe('page()', () => {
   it('should write the document as given and resolve where there is no terminal', async () => {
     const ui = createTestTerminal({ isTTY: false });

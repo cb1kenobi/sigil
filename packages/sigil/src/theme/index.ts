@@ -161,7 +161,7 @@ export const FRAMEWORK_CSS = `
  *   .sigil-tabs-panels  .sigil-tabs-panel
  *   .sigil-pager  .sigil-pager-line  .sigil-pager-number  .sigil-pager-text
  *   .sigil-pager-status  .sigil-pager-message  .sigil-pager-query
- *   .sigil-pager-count  .sigil-pager-error  .sigil-pager-position
+ *   .sigil-pager-count  .sigil-pager-error  .sigil-pager-position  .sigil-pager-cursor
  *   .sigil-typewriter  .sigil-typewriter-text
  *   .sigil-large-text  .sigil-large-text-body
  *   .sigil-decrypt  .sigil-decrypt-plain  .sigil-decrypt-cipher

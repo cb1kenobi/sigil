@@ -1011,12 +1011,20 @@ screen of code.
   hands the roots its `element`, because what it is configured with -- `lineClass`,
   `accept`, `maxLines`, `tail` -- is behaviour both twins share, and a root only
   places it.
-- **What the port gave up, stated so nobody finds it later.** A `ListView` has a
-  cursor and a pager does not. `n` and `N` used to move a selected line and say
-  `line 40 of 500, 12 lines match`; they move the window and say `match 3 of 12`.
-  Nothing in the log can be selected now, so a line cannot be picked to act on --
-  the browser never acted on one, which is why this is a trade and not a loss, and
-  an app that does wants a list. The title no longer says `N of M lines` for a
+- **What the port gave up, stated so nobody finds it later, and what gave it back
+  (SIG-806).** A `ListView` has a cursor and a pager did not. `n` and `N` used to move a
+  selected line and say `line 40 of 500, 12 lines match`; they move the window and say
+  `match 3 of 12`. The browser never acted on a line, which is why that was a trade
+  and not a loss, and SIG-806 added the pager's opt-in `cursor` for the first app that
+  would: the log passes `cursor: true`, the status line says `line 40 of 500` again, and `y`
+  copies the line under it through OSC 52 with `pager.lineAt(pager.cursor)`. While the log
+  follows the cursor is the newest line, so the log looks as it did except for one reversed
+  row at the bottom; up pauses the follow and `j` back onto the newest line resumes it. `n`
+  puts the cursor on the match's line, and `m` marks the cursor's line. Enter is left
+  unbound. The decisions are under "A cursor is an option" in
+  `packages/sigil/src/components/AGENTS.md`; `should keep a cursor on the newest line while
+  following` and `should copy the line under the cursor on y` in `test/app.test.ts` pin
+  it, for both twins. The title no longer says `N of M lines` for a
   narrowed view, since the pager's own counts are not signals and `&` is typed inside
   it: `L` and `l` narrow through `accept()`, and the status line under the log says
   `showing N of M` for `&`. The footer names the level only. Also gone: the
@@ -1131,7 +1139,8 @@ screen of code.
   CPU, ticks until the pod has moved, and asserts the cursor is still on it.
   Dropping `follow` from either twin fails it for that twin.
 
-- **Not done:** a real cluster; a cursor in the log, which a pager does not have.
+- **Not done:** a real cluster; a click that places the cursor in the log, and an action on
+  the line beyond `y` -- opening the line's pod would be the next one.
 
 ### A file manager in Miller columns, with a preview (SIG-294)
 

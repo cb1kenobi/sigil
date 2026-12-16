@@ -8,7 +8,7 @@
 /**
  * Every message the framework itself can print, keyed on its English.
  *
- * 343 keys, which is what a catalog has to carry to translate sigil's own
+ * 346 keys, which is what a catalog has to carry to translate sigil's own
  * output whole. `sigil check` reads this to say which of them an app's
  * catalogs are missing -- and the other way round, so a reworded English
  * sentence shows up as one missing key and one orphan rather than as silence.
@@ -267,6 +267,7 @@ export const SIGIL_KEYS: readonly string[] = [
   'last',
   'last tab',
   'less',
+  'line {0} of {1}',
   "macOS lets a program read the Trash only with Full Disk Access, and even then keeps where each item came from in Finder's own records, which are not read here",
   'mark:',
   'match {0} of {1}',
@@ -281,6 +282,7 @@ export const SIGIL_KEYS: readonly string[] = [
   'newest',
   'next',
   'next hunk',
+  'next line',
   'next match',
   'next tab',
   'no',
@@ -303,6 +305,7 @@ export const SIGIL_KEYS: readonly string[] = [
   'press',
   'previous',
   'previous hunk',
+  'previous line',
   'previous match',
   'previous tab',
   'quit',
