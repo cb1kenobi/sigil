@@ -476,21 +476,21 @@ describe('@ttylabs/cli', () => {
     });
 
     it('should keep the lowest TypeScript a dev-only alias, pinned to the floor of the peer range', () => {
-      // `typescript-5.0.test.ts` compiles with it (SIG-1169). It is installed so a
+      // `typescript-5.4.test.ts` compiles with it (SIG-1169). It is installed so a
       // type-level regression on the floor fails a test, and it is in no `dependencies`
       // because nothing that ships needs it. `ncu` and Dependabot are told to leave it
       // alone, since either would otherwise move the floor to whatever is newest
       const cli = manifests.find(({ path }) => path === 'packages/cli/package.json')?.json;
-      expect(cli?.devDependencies?.['typescript-5.0']).toBe('npm:typescript@5.0.4');
-      expect(cli?.dependencies?.['typescript-5.0']).toBeUndefined();
-      expect(pkg.peerDependencies.typescript).toBe('>=5.0.0');
-      expect(pkg.scripts.ncu).toContain('-x typescript-5.0');
+      expect(cli?.devDependencies?.['typescript-5.4']).toBe('npm:typescript@5.4.5');
+      expect(cli?.dependencies?.['typescript-5.4']).toBeUndefined();
+      expect(pkg.peerDependencies.typescript).toBe('>=5.4.0');
+      expect(pkg.scripts.ncu).toContain('-x typescript-5.4');
       // and so is Dependabot, the other thing that moves a version
       expect(readFileSync(resolve(root, '../../.github/dependabot.yml'), 'utf-8')).toMatch(
-        /^\s+- dependency-name: 'typescript-5\.0'$/m
+        /^\s+- dependency-name: 'typescript-5\.4'$/m
       );
       for (const { json, path } of manifests) {
-        expect(json.dependencies?.['typescript-5.0'], path).toBeUndefined();
+        expect(json.dependencies?.['typescript-5.4'], path).toBeUndefined();
       }
     });
 

@@ -87,20 +87,15 @@ type FormatHint<S extends string> = S extends `${string}<${string}>`
     : 'none';
 
 /**
- * Whether the option is a flag.
+ * Whether the option is a flag: its format carries no hint.
  *
- * A hint makes it valued, whether the format carried one or the declaration wrote
- * one out, and so does a `choices` array or a `complete` source: `initOption()` gives an option with
- * either an implied hint of `value`. That is the rule most easily missed, because
- * `'--mode': { choices: [...] }` looks like a flag and is not one.
+ * The format is the only place an option says it takes a value (SIG-1154).
+ * `initOption()` refuses `choices`, `hint` and `complete` on an option whose format has no
+ * `<value>` or `[value]`, so a declaration cannot make a flag valued, and nothing here has
+ * to read the declaration for it: `'--mode': { choices: [...] }` is an error rather than
+ * an option, which it used to be, and the most easily missed one.
  */
-type IsFlag<K extends string, D> = D extends { hint: string }
-  ? false
-  : FormatHint<FormatOf<K, D>> extends 'none'
-    ? D extends { choices: readonly unknown[] } | { complete: (...args: never[]) => unknown }
-      ? false
-      : true
-    : false;
+type IsFlag<K extends string, D> = FormatHint<FormatOf<K, D>> extends 'none' ? true : false;
 
 /**
  * `no-color` gives `color`: a negated flag shares its twin's destination.
@@ -256,6 +251,33 @@ type ArgScalar<D> = D extends { choices: readonly unknown[] }
     : string;
 
 type ArgValue<S extends string, D> = ArgVariadic<S, D> extends true ? ArgScalar<D>[] : ArgScalar<D>;
+
+/**
+ * What an argument's `transform` is handed: the value argv wrote, before type coercion
+ * (SIG-1154). A string, or the whole array of strings for a variadic argument -- the dots
+ * in its name, or `multiple` written out, which is the rule `ArgVariadic` reads for the
+ * type of the destination. `choices` and `type` do not enter into it: a transform runs before
+ * either is applied.
+ *
+ * `N` is the declared name and `M` the declared `multiple`, each read off the one entry by
+ * `command()` (an absent `multiple` is `unknown`). A name that widened to `string` is
+ * `string | string[]`: nothing says whether it has dots, so it is both, which is what a
+ * transform on an argument that no call infers is handed too. A `multiple` that is `boolean`
+ * distributes, and is `string | string[]` for the same reason.
+ */
+export type ArgInput<N, M = unknown> = N extends string
+  ? string extends N
+    ? string | string[]
+    : N extends `${string}...${string}`
+      ? string[]
+      : unknown extends M
+        ? string
+        : M extends true
+          ? string[]
+          : M extends false | undefined
+            ? string
+            : string | string[]
+  : string | string[];
 
 // ---------------------------------------------------------------- the argv type
 

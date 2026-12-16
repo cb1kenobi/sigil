@@ -483,21 +483,21 @@ The format string carries the name, the aliases, and whether a value is taken:
 
 ### Option properties
 
-| Property                          | Purpose                                                                                                 |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `type`                            | `'string'` (default), `'bool'`, `'int'`, `'number'`, `'date'`, `'json'`, `'count'`, `'yesno'`, `'auto'` |
-| `default`                         | fills the destination when argv and `env` did not; strings are coerced to `type`                        |
-| `env`                             | environment variable(s) to fall back to, before `default`                                               |
-| `choices`                         | allowed values; also gives a flag an implied hint, making it valued                                     |
-| `complete`                        | suggests values for completion; see [Values from live data](#values-from-live-data)                     |
-| `multiple`                        | repeated uses collect into an array                                                                     |
-| `required`                        | written out, wins over what `<>`/`[]` implied                                                           |
-| `transform`                       | `(value, state) => newValue`, run before type coercion, argv values only                                |
-| `desc`                            | what help prints; a function for a translated one, see [Translating](#translating)                      |
-| `group`                           | puts the option under its own `<group> options:` heading in help                                        |
-| `hidden`                          | keep it out of help; it still parses                                                                    |
-| `negate`                          | `false` opts a `no-`-named option out of being read as negation                                         |
-| `alias`, `format`, `name`, `hint` | override what the format string implied                                                                 |
+| Property                          | Purpose                                                                                                                       |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `type`                            | `'string'` (default), `'bool'`, `'int'`, `'number'`, `'date'`, `'json'`, `'count'`, `'yesno'`, `'auto'`                       |
+| `default`                         | fills the destination when argv and `env` did not; strings are coerced to `type`                                              |
+| `env`                             | environment variable(s) to fall back to, before `default`                                                                     |
+| `choices`                         | allowed values; the format has to carry `<value>` or `[value]`, or it is refused                                              |
+| `complete`                        | suggests values for completion, on an option whose format carries a hint; see [Values from live data](#values-from-live-data) |
+| `multiple`                        | repeated uses collect into an array                                                                                           |
+| `required`                        | written out, wins over what `<>`/`[]` implied                                                                                 |
+| `transform`                       | `(value, state) => newValue`, run on the raw argv value before type coercion; argv only                                       |
+| `desc`                            | what help prints; a function for a translated one, see [Translating](#translating)                                            |
+| `group`                           | puts the option under its own `<group> options:` heading in help                                                              |
+| `hidden`                          | keep it out of help; it still parses                                                                                          |
+| `negate`                          | `false` opts a `no-`-named option out of being read as negation                                                               |
+| `alias`, `format`, `name`, `hint` | override what the format string implied; `hint` renames the one it carries and cannot add one                                 |
 
 Precedence for every option and argument is **argv → `env` → `default`**.
 An `env` on a negated flag is read through the negation, as `--no-color=1` is:
@@ -816,7 +816,7 @@ the declaration, where it has to say what it is:
 | `CommandExample`       | one entry of `examples`, `{ label, text }`                                                                         |
 | `OptionDeclarations`   | what `options` holds: format strings, each with a description, a thunk, an `Option` or `null`                      |
 | `ArgDataType`          | an argument's `type`, the same names as `DataType`                                                                 |
-| `Transformer`          | a `transform`: `(value, state) => unknown`, run before type coercion                                               |
+| `Transformer`          | a `transform`: `(value, state) => unknown`; `Transformer<In>` types `value`, `any` by default                      |
 | `DescThunk`            | a `desc` written as a function, `() => string`, which is resolved once the catalog is loaded                       |
 | `AnyCommand`           | a `Command` of any instantiation, for what holds one without caring what it declared, as `commands` does           |
 | `CompleteSource`       | a `complete`; it is handed a `CompleteContext` and returns `CompleteEntry`s, a string or `{ value, description }`  |
@@ -1903,9 +1903,9 @@ Everything the schema already said, at every level of the tree:
 `COMPREPLY` is a list of words and nothing else, so a description reaches the
 screen in one of the two shells and is read off the same schema either way.
 
-That `--yes` row is a `bool` that **takes a value** -- `'--yes [v]'` or a
-`choices` list, which implies one. A bare flag takes nothing, so there is no
-value after it to complete and the next tab offers the next thing on the line.
+That `--yes` row is a `bool` that **takes a value** -- `'--yes [v]'`. A bare flag
+takes nothing, so there is no value after it to complete and the next tab offers
+the next thing on the line.
 
 An **alias** in the name string is offered beside the name it belongs to, and
 typing one still completes the right subtree: `remove, rm` means
@@ -1983,7 +1983,7 @@ complete: async () => [
 It **suggests and never validates**. A value it did not suggest is accepted as
 usual, and a value outside `choices` is refused whatever it said. With both, what
 the source says is narrowed to the choices, and when it fails the choices are
-offered as they were before. Like `choices`, it makes an option take a value.
+offered as they were before. Like `choices`, it belongs on an option whose format carries a hint, and `'--zone': { complete }` is refused.
 
 A source that throws, rejects, returns something that is not an array or takes
 longer than a second offers nothing, and the prompt carries on: the cause is

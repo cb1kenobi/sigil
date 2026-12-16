@@ -1,5 +1,5 @@
 import type { CommandDeclaration } from '../src/command-declaration.js';
-import { command } from '../src/command.js';
+import { command, type ArgumentUntyped, type ArgumentsOf } from '../src/command.js';
 import { options } from '../src/options.js';
 import type { CommandRegistry } from '../src/parser/command/command-registry.js';
 import { initCommand } from '../src/parser/command/init-command.js';
@@ -246,30 +246,29 @@ describe('rules that are easy to get wrong', () => {
     return state.argv;
   }
 
-  // `initOption()` gives an option with choices an implied hint, so it is valued
-  // rather than a flag -- which is the rule most easily missed, because
-  // `'--mode': { choices: [...] }` looks like a flag
-  it('should read choices as making an option valued', async () => {
+  // `choices` belongs on a format that carries a hint; `'--mode': { choices: [...] }` looks like
+  // a valued option and is refused by `initOption()` (SIG-1154)
+  it('should read choices through a valued option, whose format says it takes one', async () => {
     command({
-      options: { '--mode': { choices: ['a', 'b'] } },
+      options: { '--mode [m]': { choices: ['a', 'b'] } },
       run: ({ argv }) => expectType<'a' | 'b' | undefined>()<typeof argv.mode>(true),
     });
-    expect(await argvOf({ options: { '--mode': { choices: ['a', 'b'] } } }, [])).toEqual({});
+    expect(await argvOf({ options: { '--mode [m]': { choices: ['a', 'b'] } } }, [])).toEqual({});
     expect(
-      await argvOf({ options: { '--mode': { choices: ['a', 'b'] } } }, ['--mode', 'a'])
+      await argvOf({ options: { '--mode [m]': { choices: ['a', 'b'] } } }, ['--mode', 'a'])
     ).toEqual({ mode: 'a' });
   });
 
-  // a source says the option has a value to suggest, the way choices does, so
-  // `'--name': { complete }` is valued rather than a flag (SIG-753)
-  it('should read a complete source as making an option valued', async () => {
+  // a source suggests a value, so it belongs on an option whose format says it has one (SIG-753,
+  // SIG-1154)
+  it('should read a complete source through a valued option', async () => {
     const complete = (): string[] => ['a', 'b'];
     command({
-      options: { '--name': { complete } },
+      options: { '--name [n]': { complete } },
       run: ({ argv }) => expectType<string | undefined>()<typeof argv.name>(true),
     });
-    expect(await argvOf({ options: { '--name': { complete } } }, [])).toEqual({});
-    expect(await argvOf({ options: { '--name': { complete } } }, ['--name', 'zzz'])).toEqual({
+    expect(await argvOf({ options: { '--name [n]': { complete } } }, [])).toEqual({});
+    expect(await argvOf({ options: { '--name [n]': { complete } } }, ['--name', 'zzz'])).toEqual({
       name: 'zzz',
     });
   });
@@ -278,11 +277,11 @@ describe('rules that are easy to get wrong', () => {
   // every value is checked against the list and the list has nothing in it
   it('should read an empty choices list as never', async () => {
     command({
-      options: { '--mode': { choices: [] } },
+      options: { '--mode [m]': { choices: [] } },
       run: ({ argv }) => expectType<never | undefined>()<typeof argv.mode>(true),
     });
     await expect(
-      argvOf({ options: { '--mode': { choices: [] } } }, ['--mode', 'x'])
+      argvOf({ options: { '--mode [m]': { choices: [] } } }, ['--mode', 'x'])
     ).rejects.toThrow('Invalid value "x" for option --mode');
   });
 
@@ -400,7 +399,7 @@ describe('rules that are easy to get wrong', () => {
   it('should read a declared format, name, and hint', async () => {
     command({
       options: {
-        '--port': { hint: 'n' },
+        '--port [p]': { hint: 'n' },
         '--verbose': { name: 'loud' },
         ignored: { format: '--actual [n]', type: 'int' },
       },
@@ -410,7 +409,7 @@ describe('rules that are easy to get wrong', () => {
         expectType<number | undefined>()<typeof argv.actual>(true);
       },
     });
-    expect(await argvOf({ options: { '--port': { hint: 'n' } } }, ['--port', '80'])).toEqual({
+    expect(await argvOf({ options: { '--port [p]': { hint: 'n' } } }, ['--port', '80'])).toEqual({
       port: '80',
     });
     expect(await argvOf({ options: { '--verbose': { name: 'loud' } } }, [])).toEqual({
@@ -783,8 +782,8 @@ type CommandParameter<
   O extends OptionDeclarations,
   A extends readonly (string | Argument)[] = [],
 > = (
-  | CommandDeclaration<O, A, A | readonly (string | Argument)[], O>
-  | (CommandDeclaration<O, A, readonly (string | Argument)[]> & {
+  | CommandDeclaration<O, A, A | readonly (string | ArgumentUntyped)[], O>
+  | (CommandDeclaration<O, A, ArgumentsOf<readonly unknown[], readonly unknown[]>> & {
       options?: OptionDeclarations;
     })
 ) &
@@ -802,7 +801,12 @@ describe('the args list command() infers', () => {
     function parameter<const A extends readonly (string | Argument)[]>(
       decl: Parameters<typeof command<{}, A>>[0]
     ): void {
-      expectType<A | readonly (string | Argument)[] | undefined>()<(typeof decl)['args']>(true);
+      expectType<
+        | A
+        | readonly (string | ArgumentUntyped)[]
+        | ArgumentsOf<readonly unknown[], readonly unknown[]>
+        | undefined
+      >()<(typeof decl)['args']>(true);
     }
     expect(parameter).toBeTypeOf('function');
   });

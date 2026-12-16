@@ -543,8 +543,8 @@ export function optionsOf(chain: readonly InternalCommand[]): CompletionOption[]
         spellings,
         takesValue,
         // only where a value is taken: a flag's `choices` would be a list
-        // nothing can be typed into, since `initOption()` makes an option
-        // with `choices` take a value in the first place
+        // nothing can be typed into, since `initOption()` refuses `choices`
+        // on an option whose format has no value in the first place
         ...(takesValue ? { values: valuesFor(opt.type, opt.choices) } : {}),
         ...(takesValue && hasSource(opt) ? { live: true } : {}),
       });

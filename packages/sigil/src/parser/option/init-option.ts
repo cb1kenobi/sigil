@@ -49,7 +49,9 @@ export async function initOption(it: Option | InternalOption): Promise<InternalO
 
   const long = new Set<string>();
   const short = new Set<string>();
-  let isFlag = !opt.hint && !Array.isArray(opt.choices) && opt.complete === undefined;
+  // whether the format carries a value hint, `<value>` or `[value]`: the one thing that makes an
+  // option take a value. A declaration cannot add one the format lacks (SIG-1154)
+  let isFlag = true;
 
   if (opt.format !== undefined) {
     const parts =
@@ -107,6 +109,13 @@ export async function initOption(it: Option | InternalOption): Promise<InternalO
     }
 
     opt.name ??= short[Symbol.iterator]().next().value?.slice(1);
+    // a format that is only a hint, `<v>`, says what the value is and spells nothing, so the
+    // name is the spelling, as it is with no format at all. It is how an option declared by
+    // `name` takes a value, now that `hint` on a flag is refused (SIG-1154); without it the
+    // option had no spelling, so argv could not reach it and its label was empty
+    if (opt.name && long.size === 0 && short.size === 0) {
+      long.add(`--${opt.name}`);
+    }
   } else if (opt.name) {
     long.add(`--${opt.name}`);
   }
@@ -117,6 +126,28 @@ export async function initOption(it: Option | InternalOption): Promise<InternalO
       'SIGIL_OPTION_FORMAT_INVALID',
       'Expected option name to be a non-empty string'
     );
+  }
+
+  if (isFlag) {
+    // `choices`, `hint` and `complete` each say what the option's value is, and a flag has none.
+    // They used to turn a flag into a valued option with an implied hint, which no type can see
+    // while the declaration is being typed, so the format is where an option says it takes one
+    const stray = (['choices', 'hint', 'complete'] as const).filter((k) => opt[k] !== undefined);
+    if (stray.length > 0) {
+      const name = escapeControls(opt.name);
+      // the example is the format the author wrote with a hint on the end, and a hint that
+      // would be refused next, or is empty, is not the one to suggest
+      const declared = opt.hint && !opt.hint.endsWith('...') ? opt.hint : 'value';
+      const hint = escapeControls(declared);
+      const written = escapeControls(
+        typeof opt.format === 'string' && opt.format ? opt.format : `--${opt.name}`
+      );
+      throw diagnostic(
+        TypeError,
+        'SIGIL_CONTRADICTORY_DECLARATION',
+        `Option "${name}" declares ${stray.map((k) => `\`${k}\``).join(' and ')} but its format has no value: put <${hint}> or [${hint}] in the format, as in \`${written} <${hint}>\``
+      );
+    }
   }
 
   if (opt.hint?.endsWith('...')) {
@@ -248,10 +279,9 @@ export async function initOption(it: Option | InternalOption): Promise<InternalO
         'Expected option choices to be an array'
       );
     }
-    opt.hint ??= 'value';
   }
 
-  // like `choices`, a source says the option has a value to suggest
+  // a source suggests a value, which only an option that takes one has
   if (opt.complete !== undefined) {
     if (typeof opt.complete !== 'function') {
       throw diagnostic(
@@ -260,7 +290,6 @@ export async function initOption(it: Option | InternalOption): Promise<InternalO
         'Expected option complete to be a function'
       );
     }
-    opt.hint ??= 'value';
   }
 
   if (opt.transform && typeof opt.transform !== 'function') {

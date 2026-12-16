@@ -7,10 +7,10 @@ version: 2
 updates:
   - package-ecosystem: 'npm'
     directory: '/'
-    # `typescript-5.0` in packages/cli is the lowest TypeScript the peer range accepts,
+    # `typescript-5.4` in packages/cli is the lowest TypeScript the peer range accepts,
     # pinned on purpose (SIG-1169): moving it to the newest would test nothing
     ignore:
-      - dependency-name: 'typescript-5.0'
+      - dependency-name: 'typescript-5.4'
     labels:
       - 'automerge'
       - 'dependencies'

@@ -171,7 +171,7 @@ const sites: Record<string, Site> = {
   },
   'a hint that is variadic': {
     frame: (e) => `Option "x${e}" hint cannot be variadic`,
-    throws: (raw) => initOption({ hint: 'v...', name: `x${raw}` }),
+    throws: (raw) => initOption({ format: '[v]', hint: 'v...', name: `x${raw}` }),
   },
   'a counter that collects': {
     frame: (e) => `Option "x${e}" cannot be a counter and collect`,
@@ -398,15 +398,16 @@ describe('a name `\\s` lets through and a name nothing validates', () => {
     expect(message).toContain('Expected desc for the "[a]\\u{2028}" argument');
   });
 
-  // an option declared by `name` alone is never read against `\\w[\\w-]*`, which
-  // only a `format` is, so its label can hold anything -- reached through the
-  // registry a hook is handed
+  // an option's `name` is never read against `\\w[\\w-]*`, which only a `format` is, so the
+  // label of a required option can hold anything -- reached through the registry a hook is
+  // handed. A bare `<v>` format makes it valued, which `hint` alone did until it was refused
+  // on a flag (SIG-1154)
   for (const { escaped, kind, raw } of HOSTILE) {
-    it(`should escape ${kind} in the label of a required option declared by name alone`, async () => {
+    it(`should escape ${kind} in the label of a required option named by name`, async () => {
       const schema: Schema = {
         hooks: {
           init: async ({ options }: CommandHookData) => {
-            await options.add({ hint: 'v', name: `x${raw}`, required: true });
+            await options.add({ format: '<v>', name: `x${raw}`, required: true });
           },
         },
         name: 'mycli',

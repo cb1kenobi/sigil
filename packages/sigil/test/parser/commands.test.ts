@@ -815,9 +815,9 @@ describe('commands', () => {
                   }
                 },
                 parse: async ({ options }) => {
-                  options.add({
-                    name: 'shape',
+                  await options.add({
                     choices: ['circle', 'square', 'triangle'],
+                    format: '--shape [shape]',
                   });
                 },
               },
