@@ -182,10 +182,9 @@ export function spawnNode(launch: Launch, deliver: (data: Uint8Array) => void): 
   }
   // opened before anything is read, which is before the hangup of a child that has already
   // ended can be seen: the kernel asks whether the terminal is hung up when it is polled
-  const release =
-    (false as boolean) && endsReadAtHangup(process.versions.uv, process.platform)
-      ? holdSlave(child)
-      : () => {};
+  const release = endsReadAtHangup(process.versions.uv, process.platform)
+    ? holdSlave(child)
+    : () => {};
   const encoder = new TextEncoder();
   child.onData((data) => {
     deliver(typeof data === 'string' ? encoder.encode(data) : data);

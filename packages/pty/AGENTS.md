@@ -72,7 +72,56 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   there -- and every chunk restarts that second, so a caller that keeps resizing, which
   makes ConPTY redraw, puts the exit off for as long as it keeps doing it. Bun
   leaves the terminal open after the child exits, so it is closed then, which is
-  also what hangs up anything the child left running on it.
+  also what hangs up anything the child left running on it. That was measured on
+  macOS and with Node 24 and 26; **Node 22 on Linux lost the end of the output**
+  (SIG-1203), which is the next entry.
+- **Under Node 22 on Linux the terminal is held open until the output has been read, and
+  the exit is reported 200 ms after the child's (SIG-1203).** `flood.mjs` failed on CI,
+  node 22 on `ubuntu-latest`, with 298,981 of 300,003 bytes delivered when `exited`
+  resolved. Probed on CI with node-pty directly and through `spawn()`, over 150 floods
+  at a time idle and under six busy loops: Node 22.23.5 lost 1 to 6 in 150 and the
+  missing part was 1 to 7 KB, while Node 24.22.3 and 26.13.1 lost none in 300 each. The
+  socket was already destroyed, and `exited` reported within 3 ms of the last byte, so
+  the data had never been read: nothing late, and nothing a drain after the exit could
+  have found. The cause is libuv. Node 22 ships 1.51.0, whose `uv__stream_io()` answers
+  a `POLLHUP` that arrives after a partial read by ending the stream at once, and every
+  read from a pty is partial -- the line discipline hands over at most 4,095 bytes at a
+  time -- so a child that wrote more than that and exited before it had all been read
+  lost the rest. libuv 1.52.0, which Node 24 ships, makes that answer only when there is
+  no `POLLIN` with it, and says why in the comment: PTYs produce partial reads while
+  more data is there. The loss is therefore a race the host loses by being busy for a
+  moment, which is why it was seen in a full suite. `should hand over what the child
+  wrote while the host was too busy to read it` makes it certain: a pty holds about
+  12 KB (a flip buffer limited to 8 KB, and the line discipline's 4 KB), so the child
+  writes 6,000 bytes, which fit, and the host waits synchronously until the child is a
+  zombie (`/proc/<pid>/stat`, since `kill(pid, 0)` succeeds for one and node-pty
+  reaps it only on the host's event loop) before it reads anything. With the hold taken
+  out, Node 22.23.5 on `ubuntu-latest` delivered **4,095 of 6,003 bytes** -- exactly
+  one read -- and Node 24.22.3 and 26.13.1 delivered all of them. A flood of 20,000
+  does not do it, because the child is then still waiting for a reader when the host
+  starts reading, and the hangup comes only once the backlog is small.
+
+  What stops it is not letting the kernel send the hangup, since the hangup is the whole
+  problem. `spawnNode()` opens the terminal's slave in this process (`ptsName`, which
+  node-pty has and does not type, with `O_NOCTTY`) right after the spawn, which is
+  before anything has been polled and so before a child that has already ended could be
+  seen to have; the kernel hangs a terminal up only when its last slave closes, so the
+  master reads on to the end of what the child wrote and then waits. The exit is then
+  node-pty's own timer, which destroys the socket 200 ms after the child ended because
+  it is written for the macOS that never closes one, and the descriptor is closed when
+  that is reported. That is the cost: **`exited` is 200 ms late under Node 22 on Linux**
+  where it was immediate, and it is paid on every exit rather than only the ones that
+  would have lost something, since nothing can tell those apart beforehand. It is gated
+  by `endsReadAtHangup()` on the platform and the libuv version, so Node 24 and 26 keep
+  the immediate exit; a name from node-pty that is not a string, or a device that will
+  not open, leaves things as they were. The alternatives were a poll of the pid to hand
+  the descriptor back sooner, which is a timer per child for a latency nobody has asked
+  for, and writing the limit down and asserting less, which leaves `exited`'s promise
+  false for a child that writes a screenful and exits. Whether it holds is measured
+  where it can be: the test above on a Node 22 runner, which failed there with the hold
+  taken out and passes with it. The size of the loss without the hold is measured above;
+  what the hold costs is the 200 ms, measured nowhere because it is node-pty's constant.
+
 - **A command that cannot start is refused before anything starts.** node-pty
   reports a command that is not there as an exit of `1` with nothing written, and
   Bun throws an `ENOENT` of its own shape, so `spawn()` asks `whichSync()` first,
@@ -161,7 +210,12 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   the exit, so the alternative is writing around node-pty through its private members,
   which an exact pin would make stable and an upgrade would break silently. It stays
   as node-pty's, and the test for that window quietens the console rather than
-  asserting on it.
+  asserting on it. What was missing was the end of that quiet (SIG-1203): the write is
+  in the pool when the exit is reported, so its failure came back to the event loop
+  after the test had put the console back and was printed outside any test, once on
+  every Linux job. The test now stays quiet for a quarter of a second after the last
+  exit and asserts what was printed was this message and nothing else, with `EBADF` or
+  `EIO` as the code.
 - **`spawnInEmulator()` is the pipes version's four methods with nothing faked.** No line
   feed mapping, since the line discipline does it; one byte stream, so stdout and
   stderr arrive in the order they were written; and no hooks on the host's `exit`
