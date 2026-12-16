@@ -2,7 +2,7 @@ import { strip } from '../ansi/strip.js';
 import { wideRanges } from './east-asian-width.js';
 import { segment } from './segment.js';
 
-export { unicodeVersion, wideRanges } from './east-asian-width.js';
+export { unicodeVersion } from './east-asian-width.js';
 
 // the widest of a list of measurements without spreading it, which a long enough
 // list cannot survive -- published here so that an ejected component measures

@@ -154,7 +154,7 @@ export const MODULES: readonly ModuleEntry[] = [
     subpaths: ['template', 'jsx-runtime', 'jsx-dev-runtime'],
     description:
       'The ui tag, and the JSX runtimes: two syntaxes for one template, with no build step needed.',
-    readme: ['`sigil/template`'],
+    readme: ['`sigil/template`', '`sigil/jsx-runtime` and `sigil/jsx-dev-runtime`'],
   },
   {
     slug: 'style',
@@ -171,7 +171,7 @@ export const MODULES: readonly ModuleEntry[] = [
     group: 'drawing',
     subpaths: ['theme', 'theme/presets'],
     description: 'The framework stylesheet, what a theme is, and the themes sigil ships.',
-    readme: ['`sigil/theme/presets`'],
+    readme: ['`sigil/theme`', '`sigil/theme/presets`'],
   },
   {
     slug: 'layout',
@@ -411,7 +411,7 @@ export const NOT_MODULES: Readonly<Record<string, string>> = {
   'internal/routes':
     "the route rules `sigil build` shares with the runtime, published so the toolchain can import them: not an app's API",
   'internal/toolchain':
-    "the few rules the runtime and `@ttylabs/cli` state once, published so the toolchain can import them: not an app's API",
+    "the few rules the runtime and `@ttylabs/cli` state once, and the runtime template emitter and `Expr`, published so the toolchain can import them: not an app's API",
   'package.json': 'the manifest, exported so that tools can read the version',
 };
 

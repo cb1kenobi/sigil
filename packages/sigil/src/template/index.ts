@@ -1,10 +1,10 @@
 /**
  * Templates: one IR, two frontends, two emitters.
  *
- * `@ttylabs/sigil/template` is the zero-build frontend --
- * the `ui` tag -- plus the IR both frontends build and the emitter both hand it
- * to. The JSX frontend is the sibling entry `@ttylabs/sigil/jsx-runtime`, which
- * is a module name rather than a choice: it is what `jsxImportSource` resolves.
+ * `@ttylabs/sigil/template` is the zero-build frontend -- the `ui` tag -- plus the
+ * IR both frontends build. The JSX frontend is the sibling entry
+ * `@ttylabs/sigil/jsx-runtime`, which is a module name rather than a choice: it is
+ * what `jsxImportSource` resolves.
  *
  * What is also here, and reads oddly until you know why, is the handful of
  * functions `emit()` uses for its leaves: `applyProp()`,
@@ -15,10 +15,12 @@
  * emitters share every leaf decision rather than agreeing about it, which is
  * what makes SIG-72's differential test an invariant instead of a hope.
  *
- * `parse()` and `Expr` are the other half of that seam: a compiler reads a
- * template out of a file with this parser, putting an `Expr` where a value
- * would be at runtime. Nothing at runtime ever makes one, and every helper
- * above refuses one by name.
+ * `parse()` is the other half of that seam: a compiler reads a template out of a
+ * file with this parser, putting an `Expr` where a value would be at runtime.
+ * Nothing at runtime ever makes one, and every helper above refuses one by name.
+ * `Expr` itself, the runtime emitter `emit()`, and the helpers that build and
+ * message a template error are the toolchain's alone, so they are exported from
+ * `@ttylabs/sigil/internal/toolchain` and not from here (SIG-1229).
  */
 
 export {
@@ -28,14 +30,11 @@ export {
   applyText,
   type ComponentRef,
   componentChildren,
-  emit,
-  Expr,
   type IRElement,
   type IRNode,
   type IRProp,
   type IRSlot,
   type IRText,
-  isHost,
   rawElement,
   rawParts,
   refuseHandlerName,
@@ -43,10 +42,7 @@ export {
   rootElement,
   type SourceLocation,
   splitRefs,
-  templateDiagnostic,
-  templateError,
   textPart,
-  textValue,
   trackedFlag,
 } from './ir.js';
 export { runComponent } from '../renderer/owner.js';

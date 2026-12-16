@@ -2063,6 +2063,77 @@ The pull request changed TypeScript types only and the rerun passed. All figures
   now, and the three tests' own messages are left as they were: `spawn.test.ts` is
   SIG-1203's, and a message that only says "empty" is accurate.
 
+### A wait is for what will happen, and a fixed one is for what must not (SIG-1172)
+
+**A test that waits for something to happen waits for the thing, and a test that
+says something does not happen waits a fixed time, because there is nothing to
+wait for.** SIG-1144 counted about 200 tests that sleep a real time and then
+assert, and left the count there. This is the sorting it asked for, and the rule
+that sorts them.
+
+A fixed delay before an assertion that something **has** happened is a guess at
+how long a runner takes, and a loaded one is free to overrun it -- the delay
+passes on the author's machine and on nine CI combinations, and fails on the
+tenth. `until()` in `test/until.ts` is the replacement: `vi.waitFor()` at a 5 ms
+interval, bounded at 8,000 ms so that it ends under `testTimeout` and a check
+that never holds fails with the assertion last seen. It is the one definition;
+`components/helpers.ts` re-exports it in place of its own 2,000 ms copy, so every earlier
+caller got the wider bound. The examples cannot import from `packages/sigil/test`
+and say the same thing with `vi.waitFor()` in their own file.
+
+What stays fixed, and is meant to:
+
+- **Asserting that something did not happen**: a stale lookup that is not drawn,
+  a held lock that a second holder does not take, a theme swap that changes
+  nothing, a process that does not exit. A frame or a delay that **might** have
+  produced it is what gives the absence a meaning, so those keep their wait and
+  say so (the `frames()` and `frame()` helpers in `app.test.ts` and
+  `autocomplete.test.ts` now say it in their doc comments).
+- **A wait for ordering rather than time**, `setTimeout(resolve, 0)` and the 5 ms
+  yield after a `frameMs: 0` frame: timers run in order of expiry, so a timer set
+  after the one under test cannot fire before it.
+- **A guard against a hang**, which is only ever waited out by the defect. These
+  were one second (`completion-live-hosts`, `command-line`) and 200 ms (`pager`'s
+  `settled()`), and are five seconds, with the timer `unref()`'d in the first two and
+  cleared in the third: a run that comes back does so in
+  milliseconds, so the longer bound costs a passing run nothing and stops a slow
+  runner being reported as a hang.
+
+What was converted instead of waited for, by what it was really about:
+
+- **A frame the renderer paces**: wait for what is on the screen
+  (`app.setTheme()`, `page()`, the autocomplete prompts, the colour level and
+  scheme a reply teaches).
+- **Two timers whose order the test depends on**: a gate by hand. `i18n.test.ts`
+  held overlapping `main()` calls open with 80 ms, 40 ms and 30 ms delays and
+  started the other one after 20; each is a deferred now, released once the other
+  has said it is running. `resource.test.ts` answers its two loaders by hand in the
+  order that matters, and `fr` in the overlapping `setLocale()` case lands after
+  `setLocale('de')` has settled, and not after a longer delay.
+- **A holder that must be in first**: the lock file says so (`taken()` in
+  `lock.test.ts`, which was `sleep(30)`).
+- **An event that arrives after a turn of the loop**: the thing reporting it
+  (`terminal.closed` in `terminal/signals.test.ts`, a marker file in the `.load`
+  loop of `examples/ts-repl`).
+
+**Checked by making the thing waited for slow, not by hoping the runner is.** The
+frame timer in `app.test.ts`'s `two()` and in the `page()` tests was set to 150 ms
+(it is 1 ms and 0): the old files failed 13 tests, 10 of the `setTheme()` ones and
+3 of `page()`, and the converted files passed all of them. The sabotage is an
+edit to the test's own options and not to a source file, since what is under test
+is the wait.
+
+Left as they were, and why, for the next reader of the list: lower-bound
+comparisons over a real sleep (`after-run*.test.ts`, `sleep-sync.test.ts`) cannot
+fail in the direction load pushes; polling loops with their own deadline
+(`watch-real`, the examples' `until`, `lock-processes`) already wait for the
+thing; and a handful wait for something nothing reports -- `upgrade.test.ts`'s
+150 ms "into the lock's wait", `base-checkout.test.ts`'s 200 ms for a process to
+exist, `settle-keys.test.ts`'s sleep past a late escape, `mouse-echo.test.ts`'s
+drain, the `ts-repl` pipe and no-exit waits -- which need a seam in the code and
+not a smarter test. The files other tickets own were not touched and are listed
+in the PR for a follow-up.
+
 ### What each entry loads at import, and what it only asks for (SIG-328)
 
 SIG-326 put the PNG codec, and `node:zlib` with it, on `@ttylabs/sigil/components`
