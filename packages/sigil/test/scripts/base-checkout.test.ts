@@ -287,12 +287,19 @@ describe('withBaseCheckout()', () => {
         child.on('close', () => fail(new Error(`it ended before it was waiting:\n${text}`)));
       });
       // the step or the work is running once it has written its file, and that process is what is stopped
-      await Promise.race([
-        until(() => expect(existsSync(there), 'the process to stop never started').toBe(true)),
-        ended.then(() => {
-          throw new Error(`it ended before the process to stop was running:\n${text}`);
-        }),
-      ]);
+      try {
+        await Promise.race([
+          until(() => expect(existsSync(there), 'the process to stop never started').toBe(true)),
+          ended.then(() => {
+            throw new Error(`it ended before the process to stop was running:\n${text}`);
+          }),
+        ]);
+      } catch (error) {
+        // a program that is still running is stopped, so that a failure leaves no process and no checkout behind
+        child.kill('SIGTERM');
+        await ended;
+        throw error;
+      }
       child.kill(signal);
       const result = await ended;
       return { after: leftover(repo), before, errors, ...result, text };

@@ -2131,13 +2131,13 @@ thing; and a handful wait for something nothing reports -- `upgrade.test.ts`'s
 150 ms "into the lock's wait", `base-checkout.test.ts`'s 200 ms for a process to
 exist, `settle-keys.test.ts`'s sleep past a late escape, `mouse-echo.test.ts`'s
 drain, the `ts-repl` pipe and no-exit waits -- which need a seam in the code and
-not a smarter test. The files other tickets own were not touched and are listed
-in the PR for a follow-up.
+not a smarter test. The files other tickets own were not touched and were left for a follow-up,
+which is SIG-1241, below, and which found `base-checkout.test.ts` needed no seam.
 
-**The files other tickets owned, sorted, and the four that needed a seam (SIG-1241).**
-Nearly every site in them was already the right kind of wait, and four were not.
-No source file changed: not one of the four needed a seam in `src/`, and the
-reasons are the entry.
+**The files other tickets owned, sorted, and the waits said to need a seam (SIG-1241).**
+Nearly every site in them was already the right kind of wait, and four were not
+(the four converted below). No source file changed: none of the waits said to
+need a seam did, and the reasons are the entry.
 
 - **Converted.** `testing/spawn.test.ts`'s two waits for a run killed for time
   (450 and 350 ms past a 300 and a 200 ms timeout) are `until()` on the unhandled

@@ -123,6 +123,7 @@ describe('a flood into a pipe nobody reads', () => {
 
       // a stdout pipe is written with blocking writes on Windows, so the first `write()` that finds
       // the pipe full never returns and the timer is never reached; elsewhere it returns `false`
+      // on POSIX the wait above has asserted it already, so this one is what Windows is held to
       expect(existsSync(beat)).toBe(process.platform !== 'win32');
     } finally {
       child.kill();
