@@ -2,9 +2,9 @@
 
 /**
  * Runs a program, and if it says nothing within a window, ends it and its tree and starts it
- * again (SIG-1213). This is the one definition of that, for the two places a test starts a
- * PowerShell that may stall: the process-table listing in `dependencies.test.ts` and the locker in
- * `locker.ts`. `retry-stalled.d.cts` has the types.
+ * again (SIG-1213). This is the one definition of that, for the places a test starts a
+ * PowerShell that may stall: the process-table listing in `dependencies.test.ts`, the locker in
+ * `locker.ts` and `startedBy()` in `real-busy.test.ts`. `retry-stalled.d.cts` has the types.
  *
  * It is a plain CommonJS file and not a TypeScript module because the locker is a program of its
  * own, started by node with no transform, and it has to be able to `require()` the same file the
@@ -20,8 +20,9 @@
  * answering, if only with a failure, and a second run of a script that failed would fail the same
  * way (`trash()` makes the other choice, with a reason of its own: see SIG-1213 in AGENTS.md).
  *
- * **What it does not decide.** Why a PowerShell stalls: nobody knows (SIG-1162), and nothing here
- * says. A stall is silence for `stall` ms and nothing more.
+ * **What it does not decide.** Why a PowerShell stalls: nobody knows (SIG-1131), and nothing here
+ * says. A stall is silence for `stall` ms and nothing more. A PowerShell started `detached` does not
+ * stall, it ends at once without running a line, and that is explained (SIG-1162, `locker.ts`).
  */
 
 const { spawn } = require('node:child_process');
