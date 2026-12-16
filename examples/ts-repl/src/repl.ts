@@ -37,6 +37,9 @@ export interface TsReplOptions extends Partial<Omit<ReplOptions, 'onSubmit'>> {
   cwd?: string;
 }
 
+/** What `.load` says when `SIGINT` arrived between two of its lines and not inside one. */
+const INTERRUPTED_LOAD = 'Interrupted by SIGINT: the rest of the file is not loaded.';
+
 /** What a line that was abandoned rejects with. */
 class Interrupted extends Error {}
 
@@ -226,24 +229,51 @@ export async function startRepl(options: TsReplOptions = {}): Promise<void> {
       writeErr(`Cannot load ${name}: ${error instanceof Error ? error.message : String(error)}`);
       return;
     }
-    let held: string[] = [];
-    for (const row of text.replace(/\r\n?/g, '\n').split('\n')) {
-      const line = [...held, row].join('\n');
-      if (line.trim() === '') {
+    // A line listens for `SIGINT` only while it runs, and between two lines of a file the
+    // terminal is cooked and nothing is listening: a signal there has no handler and ends the
+    // process, `Ctrl-C` ending the whole REPL and not the load (SIG-1248). So the load listens
+    // for the whole of it, and what it hears between lines it takes at the next one. While a
+    // synchronous script runs `breakOnSigint` disables this listener and stops the script itself.
+    let interrupted = false;
+    const off = typing
+      ? interrupts(() => {
+          interrupted = true;
+        })
+      : () => {};
+    try {
+      let held: string[] = [];
+      for (const row of text.replace(/\r\n?/g, '\n').split('\n')) {
+        const line = [...held, row].join('\n');
+        if (line.trim() === '') {
+          held = [];
+          continue;
+        }
+        if (isContinued(line)) {
+          held = [...held, row];
+          continue;
+        }
         held = [];
-        continue;
+        // a signal is heard on a turn of the event loop, and a file of lines that print at once
+        // is microtasks from the first to the last: without this it is heard when the load is over
+        await new Promise<void>((done) => setImmediate(done));
+        if (interrupted) {
+          writeErr(INTERRUPTED_LOAD);
+          return;
+        }
+        if (await run(line)) {
+          return;
+        }
       }
-      if (isContinued(line)) {
-        held = [...held, row];
-        continue;
+      if (held.length > 0) {
+        await new Promise<void>((done) => setImmediate(done));
+        if (interrupted) {
+          writeErr(INTERRUPTED_LOAD);
+          return;
+        }
+        await run(held.join('\n'));
       }
-      held = [];
-      if (await run(line)) {
-        return;
-      }
-    }
-    if (held.length > 0) {
-      await run(held.join('\n'));
+    } finally {
+      off();
     }
   }
 

@@ -116,11 +116,13 @@ describe('the entry with Ctrl-C reaching a line that is running', () => {
     async () => {
       const home = mkdtempSync(join(state, 'loop-'));
       // the file says when it is looping, which is what the signal is waiting for: a fixed delay
-      // was a guess at when a loaded runner would have loaded it (SIG-1172)
+      // was a guess at when a loaded runner would have loaded it (SIG-1172). It says so from the
+      // line that loops, and not from the one before it: a load runs a line at a time, and a
+      // signal between two of them lands where no script is running to stop (SIG-1248)
       const started = join(home, 'started');
       writeFileSync(
         join(home, 'loop.ts'),
-        `process.getBuiltinModule('node:fs').writeFileSync(${JSON.stringify(started)}, '');\nfor (;;) {}\nconsole.log("AFTER-LOOP")\n`
+        `process.getBuiltinModule('node:fs').writeFileSync(${JSON.stringify(started)}, ''); for (;;) {}\nconsole.log("AFTER-LOOP")\n`
       );
       const running = runOnTerminal({
         columns: 100,
@@ -143,7 +145,7 @@ describe('the entry with Ctrl-C reaching a line that is running', () => {
 
         await running.press(ctrl('d'));
         const ran = await running;
-        expect(ran.err).toMatch(/SIGINT/);
+        expect(ran.err).toMatch(/Script execution was interrupted by `SIGINT`/);
         expect(ran.out).not.toContain('AFTER-LOOP');
       } finally {
         running.kill();

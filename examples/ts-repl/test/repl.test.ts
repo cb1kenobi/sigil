@@ -451,7 +451,8 @@ describe('.save and .load', () => {
     });
 
     await run.term.press(...'.load in.ts', KEYS.enter);
-    await vi.waitFor(() => expect(listeners.size).toBe(1));
+    // the load's own, and the line's that it is waiting on
+    await vi.waitFor(() => expect(listeners.size).toBe(2));
     for (const listener of listeners) {
       listener();
     }
@@ -459,6 +460,70 @@ describe('.save and .load', () => {
     await line(run, 'typeof after');
 
     expect(run.out).toEqual(["'undefined'"]);
+    expect(listeners.size, 'the load gave its listener back').toBe(0);
+  });
+
+  it('should stop a load that is interrupted between two lines, and still be a prompt (SIG-1248)', async () => {
+    const cwd = folder();
+    writeFileSync(join(cwd, 'in.ts'), 'const before = 1\nconst after = 2\n');
+    const listeners = new Set<() => void>();
+    const run = await start({
+      banner: false,
+      cwd,
+      interrupts(listener) {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+          // a line has just ended and the next has not begun: the one moment that only the
+          // load is listening, and where a signal with nobody to hear it ends the process
+          if (listeners.size === 1) {
+            for (const other of listeners) {
+              other();
+            }
+          }
+        };
+      },
+    });
+
+    await line(run, '.load in.ts');
+    await line(run, 'typeof before + typeof after');
+
+    expect(run.errors).toEqual(['Interrupted by SIGINT: the rest of the file is not loaded.']);
+    expect(run.out).toEqual(['undefined', "'numberundefined'"]);
+    expect(listeners.size, 'the load gave its listener back').toBe(0);
+  });
+
+  it('should hear a signal on the turn it arrives, however quick the lines of a load are (SIG-1248)', async () => {
+    const cwd = folder();
+    writeFileSync(join(cwd, 'in.ts'), 'const a = 1\nconst b = 2\nconst c = 3\nconst d = 4\n');
+    const listeners = new Set<() => void>();
+    let delivered = false;
+    const run = await start({
+      banner: false,
+      cwd,
+      interrupts(listener) {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+          // a signal is an event on a turn of the loop and not a call: it arrives after the
+          // first line, and a load of quick lines is microtasks until something yields
+          if (!delivered && listeners.size === 1) {
+            delivered = true;
+            setImmediate(() => {
+              for (const other of listeners) {
+                other();
+              }
+            });
+          }
+        };
+      },
+    });
+
+    await line(run, '.load in.ts');
+    await line(run, 'typeof a + typeof b + typeof c + typeof d');
+
+    expect(run.errors).toEqual(['Interrupted by SIGINT: the rest of the file is not loaded.']);
+    expect(run.out[run.out.length - 1]).toBe("'numberundefinedundefinedundefined'");
   });
 
   it('should say what is wrong with a name rather than throw', async () => {
