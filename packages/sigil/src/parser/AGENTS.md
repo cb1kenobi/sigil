@@ -4607,7 +4607,7 @@ written into the name), and each completion rule dropped (the walk, the spec).
 
 - **A `transform`'s value is typed from the raw input where the declaration lets a type
   read it, and is `any` where it does not (SIG-1154).** The owner decided on 2026-12-16 to
-  type it before 1.0 rather than after, because afterwards it breaks apps: `string` for an
+  type it before 1.0 rather than after, because afterward it breaks apps: `string` for an
   option that takes a value, `boolean` for a flag, `number` for a counter, an array under
   `multiple`, and arguments likewise. **Never from the declared `type`** (SIG-1136): a
   transform runs before coercion, so an `int` option's is handed `'8080'`. What a parse
@@ -4637,7 +4637,7 @@ written into the name), and each completion rule dropped (the walk, the spec).
   command alike. An annotation that contradicts it is TS2322: `(v: number)` on
   `'--port <n>'`, `(v: boolean)` on a `bool` option, `(v: string[])` on a `multiple` one;
   `(v: string)`, `any` and `unknown` are not. A wide `Record<string, Option>` is still
-  assignable, since `any` is assignable to `string`. An argument is read by `ArgInput` in
+  assignable, since `any` is assignable to `string` (see the break below for one that is not). An argument is read by `ArgInput` in
   `infer.ts` -- the dots in the name, then `multiple` written out, the rule `ArgVariadic`
   already says for the destination -- over two type parameters of `command()`, `N` and `M`,
   the tuples of the entries' `name` and `multiple`. A mapped tuple is the one place
@@ -4670,8 +4670,9 @@ written into the name), and each completion rule dropped (the walk, the spec).
   are not identical. **A parameter typed as what it could be** (`string | boolean |
   number`) is the only honest type left, and it rejects `(v) => v.toUpperCase()` on a
   `choices` option, which is correct at run time: a loss for the author that `any` does not
-  have. So these stay `any`, as does a flag whose `format` overrides its key (typed a
-  string by the key, wrongly; rare enough to write down and not worth a type).
+  have. So these stay `any`. The one case typed wrongly rather than loosely is a key with a
+  hint whose `format` overrides it into a flag: `{ '--x <n>': { format: '--x' } }` is handed
+  `true` and typed a string. Rare enough to write down and not worth a type.
   `test/transform-types.test.ts` pins the `any`, so the day a type can read it is a decision
   with the lines to change. One extra type parameter per property, as `N` and `M` are for an
   argument, was sketched and not built: five more parameters on `command()` and on
@@ -4691,7 +4692,13 @@ written into the name), and each completion rule dropped (the walk, the spec).
   `(v: number)` on `'<n>'` compiles. The type is for the author who does not annotate. An
   option is refused, because its key's pattern is in the constraint `O` is checked against.
 
-  **A breaking change, accepted.** A transform on a key with a hint that calls a number's or
+  **A breaking change, accepted.** A map with non-literal keys is checked against both
+  patterns whatever its keys turn out to be, so a `Record<string, Option<boolean>>`, a record
+  of flags annotated `(v: boolean)`, or a computed key whose transform is annotated as
+  something other than a string no longer assigns to `OptionDeclarations` (`Record<string,
+  Option>` still does); the same literal no-hint keys still compile. Pinned both ways in
+  `transform-types.test.ts`. A `multiple` that is `boolean` rather than a literal reads as
+  `string | string[]`, which is honest. A transform on a key with a hint that calls a number's or
   a boolean's method on its value (`(v) => v.toFixed()`), or annotates its parameter as
   something a string is not, no longer compiles; and an unannotated transform on an argument
   has `v: string` or `string[]` where it had `any`. Nothing in the repository wrote one:

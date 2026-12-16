@@ -815,7 +815,7 @@ the declaration, where it has to say what it is:
 | `CommandExample`       | one entry of `examples`, `{ label, text }`                                                                         |
 | `OptionDeclarations`   | what `options` holds: format strings, each with a description, a thunk, an `Option` or `null`                      |
 | `ArgDataType`          | an argument's `type`, the same names as `DataType`                                                                 |
-| `Transformer`          | a `transform`: `(value, state) => unknown`, run before type coercion on the raw argv value                         |
+| `Transformer`          | a `transform`: `(value, state) => unknown`; `Transformer<In>` types `value`, `any` by default                      |
 | `DescThunk`            | a `desc` written as a function, `() => string`, which is resolved once the catalog is loaded                       |
 | `AnyCommand`           | a `Command` of any instantiation, for what holds one without caring what it declared, as `commands` does           |
 | `CompleteSource`       | a `complete`; it is handed a `CompleteContext` and returns `CompleteEntry`s, a string or `{ value, description }`  |

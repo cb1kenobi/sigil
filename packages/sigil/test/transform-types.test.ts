@@ -783,3 +783,34 @@ describe('the value a transform is typed with', () => {
     expect(true).toBe(true);
   });
 });
+
+describe('a map whose keys are not literals', () => {
+  // checked against both hint patterns, whatever its keys turn out to be (SIG-1154)
+  it('should refuse a transform annotated as something other than a string, and take `any`', () => {
+    const wide: Record<string, Option> = {};
+    const ok: OptionDeclarations = wide;
+    const flags: Record<string, Option<boolean>> = {};
+    // @ts-expect-error -- a record of flags is checked against the patterns for a value too
+    const refused: OptionDeclarations = flags;
+    // a literal key with no hint is a flag, and the same annotation compiles there
+    const literal: OptionDeclarations = { '--force': { transform: (v: boolean) => !v } };
+    expect([ok, refused, literal]).toHaveLength(3);
+  });
+
+  it('should read a multiple that is only a boolean as a string or an array of them', () => {
+    const maybe = Math.random() > 2;
+    command({
+      args: [
+        {
+          name: 'c',
+          multiple: maybe,
+          transform: (v) => {
+            expectType<string | string[]>()<typeof v>(true);
+            return v;
+          },
+        },
+      ],
+    });
+    expect(true).toBe(true);
+  });
+});

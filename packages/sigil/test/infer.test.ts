@@ -802,9 +802,12 @@ describe('the args list command() infers', () => {
     function parameter<const A extends readonly (string | Argument)[]>(
       decl: Parameters<typeof command<{}, A>>[0]
     ): void {
-      // `A` itself is a member, not a conditional that has to be resolved to see it
-      const held: NonNullable<(typeof decl)['args']> = null as unknown as A;
-      void held;
+      expectType<
+        | A
+        | readonly (string | ArgumentUntyped)[]
+        | ArgumentsOf<readonly unknown[], readonly unknown[]>
+        | undefined
+      >()<(typeof decl)['args']>(true);
     }
     expect(parameter).toBeTypeOf('function');
   });

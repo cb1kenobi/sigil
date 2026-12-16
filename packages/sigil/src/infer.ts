@@ -265,9 +265,9 @@ type ArgValue<S extends string, D> = ArgVariadic<S, D> extends true ? ArgScalar<
  * either is applied.
  *
  * `N` is the declared name and `M` the declared `multiple`, each read off the one entry by
- * `command()` (an absent `multiple` is `unknown`). Anything that is not a literal --
- * a name that widened to `string`, a `multiple` that is `boolean` -- is `any`, which is what a
- * transform was handed before and the only answer that is not a guess.
+ * `command()` (an absent `multiple` is `unknown`). A name that widened to `string` is `any`,
+ * which is what a transform was handed before and the only answer that is not a guess; a
+ * `multiple` that is `boolean` distributes, and is `string | string[]`.
  */
 export type ArgInput<N, M = unknown> = N extends string
   ? string extends N
