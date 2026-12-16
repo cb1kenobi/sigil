@@ -1059,7 +1059,7 @@ scripts it will not run are something a caller has to be told; they arrive as
   links packages by default with Plug'n'Play rather than writing `node_modules`, which
   this step and the loader both read. A Berry install would be a different set of flags
   (`--mode=skip-build`, `nodeLinker: node-modules`, a workspaces plugin for production
-  only) that nothing here could run, because no yarn is installed in the repository's CI or
+  only) that nothing here could run, because no Yarn 2 or later is installed in the repository's CI or
   on this machine, so it is a `CLIError` instead. When `yarn` is the manager found --
   which is only when npm, pnpm and bun are all absent -- it is asked `--version` first,
   in the package's directory with the project configuration already deleted, which is
@@ -1199,7 +1199,7 @@ scripts it will not run are something a caller has to be told; they arrive as
   A package the scan could only name by its path has no name to trust and is not run under
   bun. All three were run for real, offline, against a tarball whose `postinstall` writes a
   file (`the real package managers, with the scripts opted into`), asking and not asking;
-  Yarn 1 is the stub's and no yarn was run. What a script leaves is checked again: the
+  Yarn 1 is run for real as well since SIG-1075, with the user's own `.yarnrc` and environment saying never. What a script leaves is checked again: the
   containment walk and the dependency check run after the second install too.
 - **What the second install can run that the line did not name (found in review of SIG-1045,
   closed by SIG-1058 and SIG-1059).** Dropped from the second manifest as well as `scripts`:
@@ -1261,7 +1261,7 @@ scripts it will not run are something a caller has to be told; they arrive as
   nothing. A limit is reported only when something was left unread -- an empty
   `node_modules` at the depth limit is not one. `DependencyOptions.scanLimits` narrows
   both for a test, and nothing else sets it.
-- **A user's own `ignore-scripts` is overridden for npm, pnpm and bun, and asked about for yarn
+- **A user's own `ignore-scripts` is overridden for npm, pnpm, bun and yarn
   (SIG-1059).** The second install must not be a copy of the first because of a setting the
   user made years ago. Each was run for real (npm 11.16, pnpm 12.23, bun 1.4.4) with the
   setting in every place that manager reads it, against a tarball whose `postinstall` writes a
@@ -1275,7 +1275,7 @@ scripts it will not run are something a caller has to be told; they arrive as
     beats both of those that it does read; `--ignore-scripts=false` and `--no-ignore-scripts`
     did too, and the `--config.` spelling is the one its other flags here use. A pnpm
     before 10 reads `.npmrc` for it and the command line is the more specific thing there as well,
-    but it was not run.
+    which SIG-1075 measured, below.
   - **bun:** reads `ignoreScripts` from `[install]` in a `bunfig.toml` (the user's is
     `$XDG_CONFIG_HOME/.bunfig.toml`, or `~/.bunfig.toml`), from `ignore-scripts` in the file
     `npm_config_userconfig` names, and from `npm_config_ignore_scripts` and its upper-case
@@ -1289,24 +1289,53 @@ scripts it will not run are something a caller has to be told; they arrive as
     `npm_config_ignore_scripts`, matched without regard to case, replaced by `false`
     (`given.env`). Neither alone is enough, which is measured, and a real run with all three
     channels true is the test.
-  - **yarn 1: not measured, because no Yarn 1 was available** (installing one was refused by the
-    harness, and the only yarn on the machine is Berry, which is refused anyway). What is
-    known of it is from its documentation and memory, which is the same as not knowing: it reads
-    `ignore-scripts` from `.yarnrc`, `.npmrc` and the environment, and its command line has a
-    flag to ignore scripts and, as far as is recalled, none to turn them on. So no override is
-    guessed at -- a flag Yarn 1 rejects would fail every yarn install -- and what the second
-    install does instead is **ask**: `yarn config get ignore-scripts`, run in the package's
-    directory like the install, and `true` is the answer that says it will be ignored. Then
-    the second install is **not made**, `onScripts` is not told, and the warning is that the scripts
-    were not run and why, naming what declares one. An answer that is anything else, or a yarn that
-    cannot be asked, is the install as before: no override was claimed, so there is nothing to
-    lose, and the stub test is what proves that the asking is wired in, which says nothing
-    about what a real yarn answers. **A follow-up on a machine with Yarn 1**: run the same
-    experiment, and replace the asking with an override if there is one. The asking may also
-    miss the usual spelling of the setting: a `.yarnrc` line `--ignore-scripts true` is a default
-    for the command line, which `yarn config get ignore-scripts` may not report.
-    `childEnv()` replaces rather than appends, so the first install's environment is the user's
-    untouched.
+  - **pnpm 7, 8 and 9 (SIG-1075, run on CI: 7.33.7, 8.15.9, 9.15.9):** read `ignore-scripts` from
+    the user's and the project's `.npmrc` and from `npm_config_ignore_scripts`, and **not** from
+    `pnpm_config_ignore_scripts`, which is a pnpm 12 spelling and did nothing. `--config.ignore-scripts=false`
+    beat every one of those, alone and with all of them set at once, exactly as it does on pnpm 12;
+    `--ignore-scripts=false` and `--no-ignore-scripts` did too. The installer's own pnpm arguments,
+    `--config.dangerously-allow-all-builds=true` among them, are accepted and ignored by all three
+    (exit 0, the script ran). So the override written for pnpm 12 is the right one for the older
+    pnpm as well, and no code changed for it.
+  - **yarn 1 (SIG-1075, run on CI: 1.22.19 and 1.22.22, identical; the tests also run it for real on
+    ubuntu and macOS, where it is preinstalled):** reads `ignore-scripts` from a `.yarnrc`, in
+    **three spellings** -- `ignore-scripts true`, which is a config key, and `--ignore-scripts true` and
+    `--install.ignore-scripts true`, which are defaults for the command line -- in the home directory's
+    and in the project's, and from `yarn_ignore_scripts` in the environment. **It does not read
+    `ignore-scripts` from a `.npmrc` or `npm_config_ignore_scripts` at all** (the script ran with both
+    set), which the first version of this entry said it did. It has **no flag that turns scripts on**:
+    `--ignore-scripts=false` and `--ignore-scripts false` are `yarn install` of a package called
+    `false` (exit 1), `--no-ignore-scripts` and `--install.ignore-scripts=false` are accepted and beat
+    nothing that Yarn reads. What the first version guessed, asking `yarn config get ignore-scripts`, was
+    **wrong for two of the three spellings**: it printed `true` for `ignore-scripts true` and for
+    `yarn_ignore_scripts=true`, and `false` for both command-line defaults, which did stop the script.
+    So asking would have installed again and run nothing, silently. It is gone, with the `noOverride()`
+    warning that spoke for it.
+
+    There **is** an override, and it takes two things. `yarn_ignore_scripts=false` in the environment
+    beats a `.yarnrc` `ignore-scripts true`, the user's or the project's, and the environment's own `true`,
+    and does **nothing** to the command-line spellings. `--use-yarnrc <file>` is additive -- the user's
+    files are still read, so their registry, proxy and credentials survive, which `--no-default-rc` would
+    drop (measured: `registry` went back to `registry.yarnpkg.com`) -- and it is read after the home
+    directory's and the project's, so a line in it wins. A file naming only one spelling beats that
+    spelling and no other, and a `--install.ignore-scripts true` is beaten by nothing but its own spelling
+    in that file, so the file says all three: `ignore-scripts false`, `--ignore-scripts false` and
+    `--install.ignore-scripts false`. With the environment and that file, the script ran against every
+    one of the ten sources: each spelling alone, in the home directory and in the project, all three
+    together, all three with the environment's `true` as well, `.npmrc` and `npm_config_`. Neither half
+    alone is enough, measured both ways. The file is `.sigil-scripts-yarnrc`, written beside the manifest
+    by `run()`'s `given.files` and taken away with the manifest's restore, like bun's `bunfig.toml`; the
+    environment goes through `given.env` and is matched without regard to case. `the real package
+    managers, with the scripts opted into` runs yarn too, with the home directory's `.yarnrc` in all
+    three spellings and `yarn_ignore_scripts=true`, and is skipped where `yarn` is not a Yarn 1 (Berry
+    is refused). With the environment's half sabotaged out it fails on CI, and the stub tests pin the
+    arguments, the file's text, the environment and that the file is taken away even when the install
+    fails. `childEnv()` replaces rather than appends, so the first install's environment is the user's
+    untouched. The file's name is in `PROJECT_CONFIG` with `bunfig.toml`, so a package that ships one
+    of that name has it removed rather than overwritten and then lost. **Which Yarn 1:** only 1.22.19
+    and 1.22.22 were run. `--use-yarnrc` was added during the 1.x line, and a Yarn 1 older than that
+    would reject it as an unknown option and fail the second install loudly, where the asking this
+    replaced would have gone on; no older one was tried.
 - **The warning says how to turn it on:** `install scripts were not run, and ... Install it
   again with --allow-scripts to run it.` The flag's name and not the command's, since an app
   mounts `extensionsCommand()` under any name.
@@ -1328,7 +1357,7 @@ scripts it will not run are something a caller has to be told; they arrive as
   to stop passes that on to the manager's group and then stops; a yarn whose version
   cannot be read is let through. SIG-1058's: `--allow-scripts` is refused for a git or URL
   dependency rather than naming its `prepare` chain; a scan that was cut short still installs
-  again, and says so. SIG-1059's: Yarn 1 is asked, not overridden, and was not run.
+  again, and says so. SIG-1059's: Yarn 1 was asked, not overridden, and was not run -- SIG-1075 ran it and overrides it instead.
 - **The stubs the tests run are written by `writeExecutable()`, which is one
   definition (SIG-1046).** `writeStub()` here was a copy of it, because
   `packages/cli/test/executable.ts` could not be imported from a package whose tsconfig
