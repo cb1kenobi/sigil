@@ -1587,11 +1587,17 @@ why rather than what: it is the record of what each round found.
   Found by the test annotation it forced, and fixed in SIG-1136: under `strict`, an
   unannotated `transform: (v) => ...` was TS7006 although `Transformer` is
   `(value: any, ...)`, in two places that had two causes. Inside `command({ options })`
-  the arrow is context-sensitive, so `O` is inferred without it and the arrow's contextual
-  type is then the inferred `O`'s own member, which has no signature; the call now takes
-  `CommandDeclaration<O, A, A | readonly (string | Argument)[]> & { options?: OptionDeclarations }`,
-  which hands it `Transformer` as well. It is not `Command<O, A>`, which infers `string[]` for
-  `args` on TypeScript 5.0 (SIG-1155).
+  the arrow is context-sensitive, so `O` is inferred without it and the arrow's
+  contextual type is then the inferred `O`'s own member, which has no signature; the
+  call now takes a union of two `CommandDeclaration`s. The one `O` is inferred from
+  spells `options` as `O`. The other intersects `{ options?: OptionDeclarations }`, which
+  hands the arrow `Transformer` and keeps an explicit `command<O>` checking `options`
+  against `O`. When `O` is `any` the constituent it is inferred from is `any`, so the
+  whole parameter is intersected with the wide map in that case only. Intersecting the
+  constituent `O`
+  is inferred from is what TypeScript 5.0 through 5.2 lose a `const` type parameter
+  to, so `choices` inferred `string` there (SIG-1168). It is not `Command<O, A>`,
+  which infers `string[]` for `args` on TypeScript 5.0 (SIG-1155).
   And a command written as a bare literal under `Schema.commands` was checked against
   `AnyCommand = Command<any, any>`, whose `options` was `any` and so a contextual type
   for nothing; `options` and `args` are now the wide declarations when the parameter is `any`, which also
