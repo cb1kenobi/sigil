@@ -15,12 +15,12 @@
  * reaches by a path the build can see (a warning: the package may have a fallback).
  */
 
-import type { Runtime, Target } from './compile.ts';
+import { isHostTarget, type Runtime, type Target } from './compile.ts';
 import { displayPath } from './diagnostic.ts';
 import { CLIError } from '@ttylabs/sigil';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { createHash } from 'node:crypto';
-import { readdirSync, readFileSync } from 'node:fs';
+import { closeSync, openSync, readdirSync, readFileSync, readSync } from 'node:fs';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import type { Plugin } from 'rolldown';
 
@@ -43,6 +43,8 @@ export interface Addon {
   readonly file: string;
   /** The SHA-256 of its bytes, as hex. */
   readonly hash: string;
+  /** The C library an ELF file was linked against, when it says one and only one (SIG-1250). */
+  readonly libc?: Libc | undefined;
   /** The modules that load it. Known once the bundle is generated. */
   readonly importers: readonly string[];
   /** What the cached file is called, without the hash and the extension. */
@@ -58,10 +60,19 @@ export interface Addon {
   readonly key: string;
 }
 
+/** The C library a Linux binary is linked against, or the one a target's runtime carries. */
+export type Libc = 'glibc' | 'musl';
+
 /** What a binary's header says it is for. */
 export interface BinaryKind {
   /** Every architecture in it, a universal Mach-O having two. */
   readonly arches: readonly string[];
+  /**
+   * The C library an ELF file was linked against, when the file says one and says only one.
+   * `undefined` is "cannot tell" -- statically linked, no libc dependency, a stripped or
+   * unreadable dynamic section, or a file that names both -- and never a refusal.
+   */
+  readonly libc?: Libc | undefined;
   /** The operating system, when it is one a target can name. */
   readonly platform: Target['platform'] | undefined;
 }
@@ -69,11 +80,10 @@ export interface BinaryKind {
 /**
  * What a `.node` file is for, read from the header of its format.
  *
- * Only the header, and only what a `Target` can say: ELF is Linux, Mach-O is macOS and PE is
- * Windows, and the architecture is the machine field of each. A format this does not know is
- * `undefined` on both counts, which is "cannot tell" and never a refusal. The libc a Linux file was
- * linked against is not in a header in any way worth reading, so a musl file for a glibc target is
- * not caught here and is the one thing that is only found by running it.
+ * Only the header, and what a `Target` can say: ELF is Linux, Mach-O is macOS and PE is Windows,
+ * and the architecture is the machine field of each. A format this does not know is `undefined` on
+ * both counts, which is "cannot tell" and never a refusal. For ELF it also reads the C library
+ * (`elfLibc()`), which is what tells a musl addon from a glibc one (SIG-1250).
  *
  * @param bytes - The file.
  * @returns What it is for.
@@ -93,9 +103,12 @@ export function binaryKind(bytes: Uint8Array): BinaryKind {
     const arch = machine === 0x3e ? 'x64' : machine === 0xb7 ? 'arm64' : `elf-${machine}`;
 
     // 0 is System V and 3 is GNU, which is every Linux file; anything else is another system's
+    const linux = bytes[7] === 0 || bytes[7] === 3;
+
     return {
       arches: [arch],
-      platform: bytes[7] === 0 || bytes[7] === 3 ? 'linux' : undefined,
+      libc: linux ? elfLibc(bytes, view) : undefined,
+      platform: linux ? 'linux' : undefined,
     };
   }
 
@@ -140,6 +153,264 @@ export function binaryKind(bytes: Uint8Array): BinaryKind {
 /** A Mach-O cpu type as a `Target` spells it. */
 function machOArch(type: number): string {
   return type === 0x0100000c ? 'arm64' : type === 0x01000007 ? 'x64' : `macho-${type}`;
+}
+
+/** The most a name read out of an ELF file is allowed to be, which no soname or interpreter is. */
+const ELF_NAME_LIMIT = 256;
+
+/** The most dynamic entries read from one file, which is several times what any library has. */
+const ELF_DYNAMIC_LIMIT = 4096;
+
+/**
+ * The C library an ELF file was linked against, from what the dynamic loader would be told.
+ *
+ * Two places say it, and both are read from the **program headers**, which are what the loader
+ * reads and what survive a stripped file (section headers do not): the interpreter a `PT_INTERP`
+ * names (`/lib/ld-musl-x86_64.so.1`, `/lib64/ld-linux-x86-64.so.2`) and the libraries the dynamic
+ * section lists as needed (`DT_NEEDED`). A shared object -- which is what an addon is -- has no
+ * interpreter, so the needed list is the signal that matters: a musl build asks for
+ * `libc.musl-<arch>.so.1`, or for the bare `libc.so` that a build cross-linked against musl
+ * records, and a glibc build for `libc.so.6` and the other sonames only glibc has.
+ *
+ * It answers only when the file says **one** libc. A file naming neither -- statically linked, or
+ * with no dependency on a libc at all -- and one that names both are `undefined`, "cannot tell",
+ * and so is anything that does not parse: a header that points outside the file, a dynamic
+ * section with no string table, a file cut short. Nothing here throws, and what it cannot read is
+ * never held against the file.
+ *
+ * @param bytes - The ELF file.
+ * @param view - A view over the same bytes.
+ * @returns The libc, or `undefined` when the file does not say.
+ */
+function elfLibc(bytes: Uint8Array, view: DataView): Libc | undefined {
+  const wide = bytes[4] === 2;
+  const little = bytes[5] !== 2;
+  const size = bytes.byteLength;
+
+  // a word of the file's own width, as a number: a value too big for one is past the end of the file
+  const word = (at: number): number =>
+    at + (wide ? 8 : 4) > size
+      ? Number.NaN
+      : wide
+        ? Number(view.getBigUint64(at, little))
+        : view.getUint32(at, little);
+  const half = (at: number): number => (at + 2 > size ? Number.NaN : view.getUint16(at, little));
+
+  const phoff = word(wide ? 32 : 28);
+  const entry = half(wide ? 54 : 42);
+  const count = half(wide ? 56 : 44);
+
+  if (!Number.isFinite(phoff + entry + count) || entry < (wide ? 56 : 32)) {
+    return undefined;
+  }
+
+  const loads: { file: number; length: number; address: number }[] = [];
+  let dynamic: { file: number; length: number } | undefined;
+  let interpreter: string | undefined;
+
+  const text = (at: number, limit: number): string | undefined => {
+    if (!Number.isFinite(at) || at < 0 || at >= size) {
+      return undefined;
+    }
+
+    const end = Math.min(size, at + Math.min(limit, ELF_NAME_LIMIT));
+    const nul = bytes.indexOf(0, at);
+
+    // a name that does not end inside what was allowed is not one
+    return nul === -1 || nul >= end
+      ? undefined
+      : Buffer.from(bytes.subarray(at, nul)).toString('latin1');
+  };
+
+  for (let index = 0; index < count; index++) {
+    const at = phoff + index * entry;
+
+    if (at + entry > size) {
+      return undefined;
+    }
+
+    const type = view.getUint32(at, little);
+    const file = word(at + (wide ? 8 : 4));
+    const address = word(at + (wide ? 16 : 8));
+    const length = word(at + (wide ? 32 : 16));
+
+    if (type === 1) {
+      loads.push({ address, file, length });
+    } else if (type === 2) {
+      dynamic = { file, length };
+    } else if (type === 3) {
+      interpreter = text(file, length);
+    }
+  }
+
+  const names = interpreter === undefined ? [] : [interpreter];
+
+  if (dynamic && Number.isFinite(dynamic.file + dynamic.length)) {
+    const width = wide ? 16 : 8;
+    const needed: number[] = [];
+    let strings: number | undefined;
+
+    for (
+      let index = 0;
+      index < ELF_DYNAMIC_LIMIT &&
+      (index + 1) * width <= dynamic.length &&
+      dynamic.file + (index + 1) * width <= size;
+      index++
+    ) {
+      const at = dynamic.file + index * width;
+      const tag = wide ? Number(view.getBigInt64(at, little)) : view.getInt32(at, little);
+      const value = word(at + width / 2);
+
+      if (tag === 0) {
+        break;
+      }
+      if (tag === 1) {
+        needed.push(value);
+      } else if (tag === 5) {
+        strings = value;
+      }
+    }
+
+    // the string table's address is virtual: the segment that holds it says where it is in the file
+    const home = loads.find(
+      (load) =>
+        strings !== undefined &&
+        strings >= load.address &&
+        strings < load.address + load.length &&
+        Number.isFinite(load.file)
+    );
+
+    if (strings !== undefined && home) {
+      const base = home.file + (strings - home.address);
+
+      for (const offset of needed) {
+        const name = Number.isFinite(offset) ? text(base + offset, ELF_NAME_LIMIT) : undefined;
+
+        if (name !== undefined) {
+          names.push(name);
+        }
+      }
+    }
+  }
+
+  // Android's libc is a bare `libc.so` too, beside the `libdl.so` and `libm.so` that musl has no
+  // library of: a file that is not for either of the two says nothing about them
+  if (names.some((name) => /^(?:libdl|libm|liblog|libandroid)\.so$/.test(name))) {
+    return undefined;
+  }
+
+  const found = new Set(names.map(libcOfName).filter((libc): libc is Libc => libc !== undefined));
+
+  return found.size === 1 ? [...found][0] : undefined;
+}
+
+/**
+ * Which libc a library or interpreter name belongs to.
+ *
+ * Only names one libc has: `libgcc_s.so.1` and `libstdc++.so.6` are on both, and `libm.so.6` and
+ * its siblings are glibc's and not musl's, which has no separate math, thread or `dl` library at
+ * all.
+ */
+function libcOfName(name: string): Libc | undefined {
+  if (
+    /^(?:libc\.musl-[\w.-]+|ld-musl-[\w.-]+|libc\.so)$/.test(name.slice(name.lastIndexOf('/') + 1))
+  ) {
+    return 'musl';
+  }
+
+  return /^(?:libc\.so\.6|ld-linux[\w.-]*|libm\.so\.6|libdl\.so\.2|libpthread\.so\.0|librt\.so\.1)$/.test(
+    name.slice(name.lastIndexOf('/') + 1)
+  )
+    ? 'glibc'
+    : undefined;
+}
+
+let hosted: { libc: Libc | undefined } | undefined;
+
+/**
+ * The C library of the machine this is running on, which is the libc of a binary built for it.
+ *
+ * Only Linux has the question. Node's diagnostic report names the glibc it runs against and has no
+ * such field under musl, which is the answer `detect-libc` reads too; and what the report does not
+ * say is asked of the node executable's own interpreter, which names the loader it was linked for.
+ * A host that neither settles is `undefined` -- "cannot tell", and never a refusal. Read once,
+ * since a process does not change libc.
+ *
+ * @returns The libc, or `undefined` when the host is not Linux or does not say.
+ */
+export function hostLibc(): Libc | undefined {
+  if (process.platform !== 'linux') {
+    return undefined;
+  }
+
+  hosted ??= { libc: readHostLibc() };
+
+  return hosted.libc;
+}
+
+function readHostLibc(): Libc | undefined {
+  try {
+    const report = process.report as unknown as {
+      excludeNetwork: boolean;
+      getReport: () => { header?: { glibcVersionRuntime?: unknown } };
+    };
+    const before = report.excludeNetwork;
+    report.excludeNetwork = true;
+
+    try {
+      const header = report.getReport().header;
+
+      if (typeof header?.glibcVersionRuntime === 'string') {
+        return 'glibc';
+      }
+    } finally {
+      report.excludeNetwork = before;
+    }
+  } catch {
+    // no report on this node: the interpreter below is the other answer
+  }
+
+  try {
+    const fd = openSync(process.execPath, 'r');
+
+    try {
+      const bytes = Buffer.alloc(8192);
+
+      return binaryKind(bytes.subarray(0, readSync(fd, bytes, 0, bytes.length, 0))).libc;
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The C library a target's binary will have (SIG-1250).
+ *
+ * A `Target` is a platform and an architecture and has no libc, so this is decided rather than
+ * read. The host's own target is built from the host's own runtime, which is the `node` or `bun`
+ * that is running -- musl on Alpine -- and any other Linux target is a Bun cross-compile that
+ * embeds npm's default `@oven/bun-linux-<arch>` package, which is glibc. Bun's `-musl` runtimes
+ * are not something `--target` can name. Only Linux has the question, so every other target is
+ * `undefined`.
+ *
+ * @param target - What is being packaged for.
+ * @param host - What the machine is, which a test replaces to be a musl host on any machine.
+ * @returns The libc, or `undefined` when the target is not Linux or the host does not say.
+ */
+export function targetLibc(
+  target: Target,
+  host: { readonly is: (target: Target) => boolean; readonly libc: () => Libc | undefined } = {
+    is: isHostTarget,
+    libc: hostLibc,
+  }
+): Libc | undefined {
+  if (target.platform !== 'linux') {
+    return undefined;
+  }
+
+  return host.is(target) ? host.libc() : 'glibc';
 }
 
 /**
@@ -241,6 +512,7 @@ export function addonPlugin(options: AddonPluginOptions): {
           file: id,
           hash,
           dependents: [],
+          libc: kind.libc,
           importers: [],
           key,
           name,
@@ -309,6 +581,12 @@ export function addonPlugin(options: AddonPluginOptions): {
  * another package's is no answer for it. An addon whose header says nothing the toolchain can read
  * is not counted for or against.
  *
+ * On Linux the C library is part of what an addon is for (SIG-1250): a musl build does not load
+ * in a glibc binary or the reverse, and fails the first time it is required. An addon that says
+ * which libc it was linked against is held to the target's (`targetLibc()`), and one that says
+ * nothing -- statically linked, no libc dependency, a header that does not parse -- is not
+ * counted against it, the way an addon with no readable header is not.
+ *
  * A target none of the installed addons is for is refused, with **one** exception: a package its
  * dependents list in `optionalDependencies`. That is `fsevents` under chokidar, which is macOS-only
  * and has no build for another platform to install, so the package manager itself says it may be
@@ -322,10 +600,16 @@ export function addonPlugin(options: AddonPluginOptions): {
  *
  * @param addons - What the bundle holds.
  * @param targets - What it is being packaged for.
+ * @param libcFor - The libc of a target's binary, which is `targetLibc()` and is a parameter so a
+ *   test can be a musl host on a glibc machine.
  * @returns The warnings, one to a loader and target.
  * @throws A `CLIError` naming the target, the loader and the addons it has.
  */
-export function assertAddonsFit(addons: readonly Addon[], targets: readonly Target[]): string[] {
+export function assertAddonsFit(
+  addons: readonly Addon[],
+  targets: readonly Target[],
+  libcFor: (target: Target) => Libc | undefined = targetLibc
+): string[] {
   const warnings: string[] = [];
   const loaders = new Map<string, Addon[]>();
 
@@ -343,7 +627,9 @@ export function assertAddonsFit(addons: readonly Addon[], targets: readonly Targ
     }
 
     for (const target of targets) {
-      if (known.some((addon) => fits(addon, target))) {
+      const libc = libcFor(target);
+
+      if (known.some((addon) => fits(addon, target, libc))) {
         continue;
       }
 
@@ -351,11 +637,22 @@ export function assertAddonsFit(addons: readonly Addon[], targets: readonly Targ
         .map((addon) => `${escapeControls(basename(addon.file))} (${describe(addon)})`)
         .join(', ');
 
+      // an addon for the target's platform and architecture and not its libc is a different mistake,
+      // with a different way out, than one for another platform
+      const wrongLibc = known.some((addon) => fits(addon, target, undefined));
+      const where = `${target.platform}-${target.arch}${libc ? ` (${libc})` : ''}`;
+
       if (isOptional(loader, group)) {
         warnings.push(
-          `${escapeControls(ownerOf(loader))} is an optional dependency and its native addon is for another platform than ${target.platform}-${target.arch}: the bundle has ${has}. It cannot load on that target, so on it what imports the package must cope with its absence.`
+          `${escapeControls(ownerOf(loader))} is an optional dependency and its native addon is for another ${wrongLibc ? 'C library' : 'platform'} than ${where}: the bundle has ${has}. It cannot load on that target, so on it what imports the package must cope with its absence.`
         );
         continue;
+      }
+
+      if (wrongLibc) {
+        throw new CLIError(
+          `Cannot package for ${where}: the native addon ${escapeControls(ownerOf(loader))} loads is for another C library. The bundle has ${has}.\n  ${libcAdvice(target, libc)}`
+        );
       }
 
       throw new CLIError(
@@ -451,14 +748,40 @@ function dependentsOf(
   return [...found];
 }
 
-/** Whether an addon is for a target. */
-function fits(addon: Addon, target: Target): boolean {
-  return addon.platform === target.platform && addon.arches.includes(target.arch);
+/**
+ * Whether an addon is for a target, and for its libc when both say one.
+ *
+ * @param addon - The addon.
+ * @param target - The target.
+ * @param libc - The libc of the target's binary. `undefined` asks about the platform and the
+ *   architecture alone.
+ */
+function fits(addon: Addon, target: Target, libc: Libc | undefined): boolean {
+  return (
+    addon.platform === target.platform &&
+    addon.arches.includes(target.arch) &&
+    (libc === undefined || addon.libc === undefined || addon.libc === libc)
+  );
+}
+
+/** What can be done about an addon for the wrong libc, which depends on whether the target is the host. */
+function libcAdvice(target: Target, libc: Libc | undefined): string {
+  const want = libc === 'musl' ? 'musl' : 'glibc';
+  const name = libc === 'musl' ? '-musl' : '-gnu';
+  const other = libc === 'musl' ? 'glibc' : 'musl';
+
+  if (isHostTarget(target)) {
+    return `A binary for this machine is a ${want} one, like the runtime it embeds, and an addon linked against ${other} fails the first time it is loaded. Install the package's ${want} build (a napi-rs package spells it \`${name}\`) -- a package manager installs only the one it chooses for this machine unless it is told otherwise. It is not downloaded.`;
+  }
+
+  return `A binary for ${target.platform}-${target.arch} is a ${want} one: \`--target\` has no musl targets, so a Linux target other than the host carries the glibc Bun runtime. An addon linked against ${other} fails the first time it is loaded. Install the package's glibc build for ${target.arch} (a napi-rs package spells it \`-gnu\`), or package on a musl machine for a musl binary. It is not downloaded.`;
 }
 
 /** What an addon is for, as a target spells it. */
 function describe(addon: Addon): string {
-  return `${addon.platform ?? 'unknown'}-${addon.arches.join('+')}`;
+  const libc = addon.libc === undefined ? '' : addon.libc === 'musl' ? '-musl' : '-gnu';
+
+  return `${addon.platform ?? 'unknown'}-${addon.arches.join('+')}${libc}`;
 }
 
 /**
