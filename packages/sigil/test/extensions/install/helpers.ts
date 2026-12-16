@@ -228,7 +228,7 @@ if (env.STUB_TTY) {
   writeFileSync(env.STUB_TTY, result);
 }
 if (process.argv[2] === '--version') { process.stdout.write((env.STUB_VERSION ?? '1.22.22') + '\\n'); process.exit(0); }
-if (process.argv[2] === 'config') { if (env.STUB_CONFIG === 'fail') process.exit(2); process.stdout.write((env.STUB_CONFIG ?? 'undefined') + '\\n'); process.exit(0); }
+if (process.argv[2] === 'config') process.exit(0);
 if (env.STUB_IGNORE_TERM) process.on('SIGTERM', () => {});
 // before any pid: a deadline that starts at spawn() is already running while this waits
 if (env.STUB_LAG) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(env.STUB_LAG));

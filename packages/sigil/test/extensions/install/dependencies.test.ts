@@ -1283,6 +1283,7 @@ describe('a package whose dependencies are not inside it', () => {
       '.yarnrc.yml',
       'bunfig.toml',
       'pnpm-workspace.yaml',
+      '.sigil-scripts-yarnrc',
     ];
 
     await installExtension(

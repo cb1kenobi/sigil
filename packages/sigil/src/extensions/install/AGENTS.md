@@ -1059,7 +1059,7 @@ scripts it will not run are something a caller has to be told; they arrive as
   links packages by default with Plug'n'Play rather than writing `node_modules`, which
   this step and the loader both read. A Berry install would be a different set of flags
   (`--mode=skip-build`, `nodeLinker: node-modules`, a workspaces plugin for production
-  only) that nothing here could run, because no yarn is installed in the repository's CI or
+  only) that nothing here could run, because no Yarn 2 or later is installed in the repository's CI or
   on this machine, so it is a `CLIError` instead. When `yarn` is the manager found --
   which is only when npm, pnpm and bun are all absent -- it is asked `--version` first,
   in the package's directory with the project configuration already deleted, which is
@@ -1331,7 +1331,11 @@ scripts it will not run are something a caller has to be told; they arrive as
     is refused). With the environment's half sabotaged out it fails on CI, and the stub tests pin the
     arguments, the file's text, the environment and that the file is taken away even when the install
     fails. `childEnv()` replaces rather than appends, so the first install's environment is the user's
-    untouched.
+    untouched. The file's name is in `PROJECT_CONFIG` with `bunfig.toml`, so a package that ships one
+    of that name has it removed rather than overwritten and then lost. **Which Yarn 1:** only 1.22.19
+    and 1.22.22 were run. `--use-yarnrc` was added during the 1.x line, and a Yarn 1 older than that
+    would reject it as an unknown option and fail the second install loudly, where the asking this
+    replaced would have gone on; no older one was tried.
 - **The warning says how to turn it on:** `install scripts were not run, and ... Install it
   again with --allow-scripts to run it.` The flag's name and not the command's, since an app
   mounts `extensionsCommand()` under any name.

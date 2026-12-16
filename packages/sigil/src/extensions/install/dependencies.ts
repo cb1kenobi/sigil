@@ -141,6 +141,8 @@ const PROJECT_CONFIG = [
   '.yarnrc.yml',
   'bunfig.toml',
   'pnpm-workspace.yaml',
+  // the file the second yarn install is pointed at is ours to write, whatever the package shipped
+  YARN_SCRIPTS_FILE,
 ];
 
 /** How long a package manager has. Long, because the alternative to waiting is failing an install that was going to work. */
