@@ -9,8 +9,8 @@ import { beforeAll, describe, expect, it } from 'vitest';
 /**
  * `test/timeout-report.ts` is a setup file, so it is only proven by a vitest
  * that has it: each run here is a vitest of its own over the fixtures in
- * `test/fixtures/timeout-report/`, whose limits are 300 ms and all but
- * one of which stall on purpose. The example half runs the root config, which
+ * `test/fixtures/timeout-report/`, whose limits are 300 ms (one hook has its own)
+ * and all but one of which stall on purpose. The example half runs the root config, which
  * is what gives an example the same file. See "A test that timed out says how
  * long it really took" in `src/testing/AGENTS.md`.
  */
@@ -99,6 +99,20 @@ function secondsIn(line: string, after: RegExp): number {
   return Number(match![1]);
 }
 
+/**
+ * What a figure for a child that exited is at least, given the milliseconds it was
+ * told to run. The report counts from when `spawn()` returned to the parent, which
+ * is after the child began, and how long after is however long the loaded parent took
+ * to get back to its next line: a child of 1.2 s was read as 1.1 s on a macOS runner
+ * (SIG-1244). The figure is printed to a tenth, so the 0.3 s allowed is two tenths of
+ * lag and the rounding. That makes the checks that use it presence checks with a loose
+ * floor: the one that can tell a figure counted from the wrong place is the afterAll
+ * check, which compares the report to the fixture's own timing of its child.
+ */
+function atLeastRunning(ms: number): number {
+  return Math.round((ms - 300) / 100) / 10;
+}
+
 describe('a test that timed out says how long it really took', () => {
   let stalls: Ran;
   let without: Ran;
@@ -150,7 +164,7 @@ describe('a test that timed out says how long it really took', () => {
       /Child processes running: `node(\.exe)? -e setTimeout\(\(\) => \{\}, 900\)`/
     );
     const exited = child.find((line) => line.includes('exited'))!;
-    expect(secondsIn(exited, /exited after running/)).toBeGreaterThanOrEqual(0.9);
+    expect(secondsIn(exited, /exited after running/)).toBeGreaterThanOrEqual(atLeastRunning(900));
   });
 
   it('should report the time a body that never yielded really took', () => {
@@ -219,7 +233,7 @@ describe('a test that timed out says how long it really took', () => {
     expect(running).not.toContain('chain-next');
     const next = chain.find((line) => line.includes('exited') && line.includes('chain-next'));
     expect(next).toBeDefined();
-    expect(secondsIn(next!, /exited after running/)).toBeGreaterThanOrEqual(0.4);
+    expect(secondsIn(next!, /exited after running/)).toBeGreaterThanOrEqual(atLeastRunning(400));
   });
 
   it('should bound the exit lines when a stopped body keeps starting children', () => {
@@ -263,7 +277,7 @@ describe('a test that timed out says how long it really took', () => {
     expect(beta.some((line) => line.includes('child-alpha'))).toBe(false);
     const exited = alpha.find((line) => line.includes('exited'));
     expect(exited).toBeDefined();
-    expect(secondsIn(exited!, /exited after running/)).toBeGreaterThanOrEqual(0.9);
+    expect(secondsIn(exited!, /exited after running/)).toBeGreaterThanOrEqual(atLeastRunning(900));
   });
 
   it('should hold a file open only for the children of the test that stopped', () => {
@@ -308,7 +322,7 @@ describe('a test that timed out says how long it really took', () => {
     expect(hook).toHaveLength(2);
     expect(hook[0]).toContain('a hook timed out at its limit of 300 ms');
     // the file is held open for it, because its worker would be gone before it finished
-    expect(secondsIn(hook[1]!, /exited after running/)).toBeGreaterThanOrEqual(0.9);
+    expect(secondsIn(hook[1]!, /exited after running/)).toBeGreaterThanOrEqual(atLeastRunning(900));
   });
 
   it('should name a child a passing test started when the suite afterAll waiting for it times out', () => {
@@ -318,7 +332,15 @@ describe('a test that timed out says how long it really took', () => {
     expect(timed).toContain('afterall-child');
     const exited = hook.find((line) => line.includes('exited after running'));
     expect(exited).toBeDefined();
-    expect(secondsIn(exited!, /exited after running/)).toBeGreaterThanOrEqual(1.2);
+    // the fixture timed the child over an interval inside the report's, so the report
+    // cannot be shorter than it, whatever the load, but for the tenth it is printed to.
+    // The hook's limit is 0.8 s, so a figure counted from the stop and not from the
+    // spawn is 0.8 s short of it
+    const own = /\[afterall-child\] ran (\d+) ms/.exec(stalls.stderr);
+    expect(own).not.toBeNull();
+    expect(secondsIn(exited!, /exited after running/)).toBeGreaterThanOrEqual(
+      Number(own![1]) / 1000 - 0.1
+    );
   });
 
   it('should name a hook of a test that timed out', () => {
@@ -385,8 +407,8 @@ describe('a test that timed out says how long it really took', () => {
     );
     expect(second).toBeDefined();
     expect(third).toBeDefined();
-    expect(secondsIn(second!, /exited after running/)).toBeGreaterThanOrEqual(1.4);
-    expect(secondsIn(third!, /exited after running/)).toBeGreaterThanOrEqual(1.4);
+    expect(secondsIn(second!, /exited after running/)).toBeGreaterThanOrEqual(atLeastRunning(1500));
+    expect(secondsIn(third!, /exited after running/)).toBeGreaterThanOrEqual(atLeastRunning(1500));
     // the earlier attempt's end is the short line. Landing it on the later
     // attempt used to finish that record at 0.6 s and leave these children unnamed
     const finished = reported.filter((line) => line.includes('the body finished'));

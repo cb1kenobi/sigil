@@ -46,9 +46,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
  *
  * ## What it decides, and where it is deliberately loose
  *
- * - **Values only.** A type follows the function that takes or returns it, so checking
- *   types would ask a second time what the first answer already settled. A type check
- *   is a follow-up.
+ * - **Values only, here.** The types are asked the same question by
+ *   `api-surface-types.test.ts` (SIG-1231), with a pending list of their own in
+ *   `api-surface-types.ts`, so that the two lists shrink separately.
  * - **"Documented" is a name in a code span or a code block of the section about
  *   that subpath** -- see `documentedIn()`. A section runs from a heading to the
  *   next of the same rank or higher, and it is about every subpath its heading
@@ -465,6 +465,7 @@ describe('isDecided()', () => {
     internal: [],
     names: new Map([['./ansi', new Set(['default', 'bold'])]]),
     namespaces: new Set(['./canvas']),
+    types: new Map(),
   };
   const documented = new Map<string, ReadonlySet<string>>();
 
@@ -482,7 +483,12 @@ describe('isDecided()', () => {
 });
 
 describe('documentedIn()', () => {
-  const none = { internal: [], names: new Map(), namespaces: new Set<string>() };
+  const none = {
+    internal: [],
+    names: new Map(),
+    namespaces: new Set<string>(),
+    types: new Map(),
+  };
 
   it('should not count a name documented under one subpath as documented under another', () => {
     const documented = documentedIn(
