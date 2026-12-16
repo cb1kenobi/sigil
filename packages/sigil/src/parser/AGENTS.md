@@ -4334,8 +4334,8 @@ written into the name), and each completion rule dropped (the walk, the spec).
   5.0 sees through. A third type parameter on `Command` itself was tried first and works,
   and prints `Command<{}, readonly ['<entry>'], readonly (string | Argument)[] | readonly
   ['<entry>']>` for every command in every app, which is why it is not the fix.
-  `CommandDeclaration` is exported only because a declaration file names it, and is not
-  for an app to write.
+  `CommandDeclaration` is not for an app to write, and since SIG-1237 it is not exported
+  from the package either: it lives in `src/command-declaration.ts`.
 
   **Measured, before and after, on 5.0.4, 5.1.6, 5.2.2, 5.3.3 and 5.9.3** (7.0.2 is the
   repository's own, and every assertion in `infer.test.ts` and `transform-types.test.ts`
@@ -4355,10 +4355,10 @@ written into the name), and each completion rule dropped (the walk, the spec).
   replace `Uninferred`, a separate decision and not one this made.
 
   **Two things the review of it found.** The explicit-`any` limit is closed by SIG-1170,
-  below. The other is that `CommandDeclaration` is public
-  from the package root, through `export * from './types.js'`, and is what a hover or an
-  error on `command(`'s parameter now names where it named `Command<O, A>`; a declaration
-  file has to be able to name it, so that is a consequence rather than a defect. Whether a version reads
+  below. The other was that `CommandDeclaration` was public
+  from the package root, through `export * from './types.js'`, and is what a hover on
+  `command(`'s parameter now names where it named `Command<O, A>`; SIG-1237 found no
+  emitted declaration or error that names it and moved it out of the exported file. Whether a version reads
   `const` through a conditional depends on the conditional: a distributive
   `A extends unknown ? A : never` also gives `string[]` on 5.1 and 5.9, while
   `[A] extends [never] ? ... : A` and this one give the tuple there, so an edit to

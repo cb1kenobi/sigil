@@ -7072,6 +7072,32 @@ export became API by default and was found at the release that had to keep it.
   same spelling -- while `import type * as ns` is a namespace of types and settles
   nothing. And `default` is never a type. `PENDING_TYPES` is grouped by what one
   follow-up would take on rather than by owner.
+- **The root entry's 58 undecided types were settled by how an app meets each one
+  (SIG-1237).** Fifty-six are documented and two are no longer exported.
+  A type an app writes is shown beside what takes it, in the section about that
+  declaration: `AppOptions` under `main()`, the error handler's three and
+  `CLIErrorOptions` with the handler and the error, the hook types and
+  `subcommandLoaded` under Hooks, `HelpRenderer`, `HelpRenderContext` and `HelpRequest`
+  under Help, `Split`, `Word`, `WordAt`, `WordQuote` and `Unfinished` under the typed line,
+  the `Parsed*` entries of `state.$` in `docs/parser.md` under "Parse state", and the three
+  `Internal*Base` types where the README reads a command's registry. The rest are a
+  table, "The declaration types, from `@ttylabs/sigil`", whose heading is what makes the
+  section about the root. `CommandDeclaration` is the parameter of `command()` and was exported "because a declaration
+  file names it", which a probe did not bear out: the declarations emitted for a `command()`
+  call, plain, empty and `command<any, any>()`, name `Command` and never it, and a type error on
+  the call does not either. It moved to `src/command-declaration.ts`, which `index.ts` does not
+  re-export, so `Command` extends it from outside. `ParseOptions` is the argument of `parse()`, which the
+  root does not export, so nothing outside could use it and it moved from `types.ts`, which
+  `index.ts` re-exports whole, to `parser/parse.ts`; neither is on `ALLOWED_TYPES`, which is empty again. Two mechanics of "documented" cost an
+  attempt each and are worth knowing. A `type` import does not make a section about its
+  subpath, so a section that needs the root has to import a value from it, as the Hooks and Help
+  examples now do (`import { main } from '@ttylabs/sigil'`, and `command` for Output formats), or name it in a
+  span of the same block or of a heading. And the reverse: a section that imports **two**
+  subpaths documents every span in it for both, so the first draft of the extension types,
+  written under the mounting section beside `import { installedExtensions } from
+  '@ttylabs/sigil/extensions'`, documented `ExtensionDeclaration`, `ExtensionKind` and
+  `SkippedExtension` for `./extensions` as well and made three of SIG-1240's pending entries
+  stale. They are in the table instead, which imports nothing.
 - **"Documented" is an identifier in a code span or a code block of the section
   about that subpath (SIG-1230).** `codeIdentifiers()` still reads a fenced block
   whole and a backtick span anywhere else, and **never prose**, one block at a time
