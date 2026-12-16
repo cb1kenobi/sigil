@@ -7072,6 +7072,21 @@ export became API by default and was found at the release that had to keep it.
   same spelling -- while `import type * as ns` is a namespace of types and settles
   nothing. And `default` is never a type. `PENDING_TYPES` is grouped by what one
   follow-up would take on rather than by owner.
+- **A component's types are documented in the section about the component, and the
+  few that are only a function's return or argument type are allowed (SIG-1238).** The
+  components half of `PENDING_TYPES` held the same names on the barrel and on each
+  subpath. For the components from `markdown` to `typewriter`, 154 of the 162 distinct names
+  are written as code in the README section of their component -- one paragraph at the end
+  of each, naming the leaf subpath exactly, which settles the leaf and the barrel together,
+  since a section under `sigil/components` documents for `./components` as well. The other
+  eight are on `ALLOWED_TYPES` with a reason: `EntryCache` and `ProgressTracker`, the return
+  types of `entryCache()` and `trackProgress()`, and the six types of the line-prompt engine
+  (`PromptAnswerSlot`, `PromptHandlers`, `PromptLineChoice`, `PromptLineKeyAt`,
+  `PromptLineKeyDone`, `PromptLineRead`). The functions are public because copied
+  components call them, so the types that name what they take and return are public with
+  them, and a paragraph describing an engine's internals would document nothing an app can
+  use. `PromptBuiltRows` is the one such type that is described, in the bullet about
+  `promptBuiltRows()`, because the README already says what that function gives back.
 - **"Documented" is an identifier in a code span or a code block of the section
   about that subpath (SIG-1230).** `codeIdentifiers()` still reads a fenced block
   whole and a backtick span anywhere else, and **never prose**, one block at a time
