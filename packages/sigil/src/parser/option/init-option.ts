@@ -109,6 +109,13 @@ export async function initOption(it: Option | InternalOption): Promise<InternalO
     }
 
     opt.name ??= short[Symbol.iterator]().next().value?.slice(1);
+    // a format that is only a hint, `<v>`, says what the value is and spells nothing, so the
+    // name is the spelling, as it is with no format at all. It is how an option declared by
+    // `name` takes a value, now that `hint` on a flag is refused (SIG-1154); without it the
+    // option had no spelling, so argv could not reach it and its label was empty
+    if (opt.name && long.size === 0 && short.size === 0) {
+      long.add(`--${opt.name}`);
+    }
   } else if (opt.name) {
     long.add(`--${opt.name}`);
   }

@@ -1301,7 +1301,8 @@ The sites judged not to need it, with the reason:
   - **An option's label is escaped anyway**, because it is only validated when a
     `format` was given: an option declared by `name` alone, which a hook adds
     through the registry, is never read against `\w[\w-]*` and its label can hold
-    anything. An options map cannot reach it, since the key is the format. The
+    anything. An options map reaches it too since SIG-1154, through a key that is only a
+    hint, `'<v>': { name }`, whose name is the spelling. The
     first version of this entry said the label could not hold one, from reading
     the pattern rather than trying the other way in, and a review proved it wrong.
   - **`Did you mean`** offered what the schema declared, unescaped, when this
@@ -4631,8 +4632,14 @@ written into the name), and each completion rule dropped (the walk, the spec).
   -- `'--mode': { choices }` compiles, its `transform` is a `boolean`, and `WideOption` has to
   accept `choices` or a wide `Record<string, Option>` would stop assigning -- so the refusal is
   `initOption()`'s alone, a hook's `options.add({ name, hint })` included, and a
-  `name` with no format is a flag, which is why the "label of a required option declared by
-  name alone" tests are gone: `hint` was the only thing that made one valued. The sweep
+  `name` with no format is a flag. What takes a value by `name` is a format that is only a
+  hint, `{ name, format: '<v>' }`, and its name is its spelling: a format with no long or
+  short spelling used to leave the option with none, so argv could not reach it and
+  `Missing required options:` printed an empty label. That was true on `main` as well, and
+  it surfaced when a review asked for the "label of a required option" tests back after this
+  change had deleted them as unreachable; they are restored over `format: '<v>'`, and they
+  and `an option declared by name with a format that is only a hint` fail with the fallback
+  removed. The sweep
   over `src/`, `test/`, `demos/`, `examples/`, the website, the registry, the docs and the
   skills found four declarations (`infer.test.ts`, `options.test.ts`,
   `transform-types.test.ts`, and an unawaited `options.add({ name, choices })` in a hook in

@@ -165,6 +165,32 @@ describe('options', () => {
     });
   });
 
+  // `{ name, hint }` was how an option declared by name took a value, and a flag's `hint` is
+  // refused now, so a format that is only a hint is the way: the name is its spelling (SIG-1154)
+  describe('an option declared by name with a format that is only a hint', () => {
+    it('should be spelled by its name, and take a value', async () => {
+      const { argv } = await parse({
+        argv: ['--port', '8080'],
+        schema: { options: { '<n>': { name: 'port', type: 'int' } } },
+      });
+
+      expect(argv.port).toBe(8080);
+    });
+
+    it('should name itself by its name when it is missing', async () => {
+      await expect(
+        parse({ argv: [], schema: { options: { '<n>': { name: 'port' } } } })
+      ).rejects.toThrow('Missing required options: --port');
+    });
+
+    it('should spell itself by the format where the format has a spelling', async () => {
+      const opt = await initOption({ format: '-p <n>', name: 'port' });
+
+      expect([...opt[Internal].long]).toEqual([]);
+      expect([...opt[Internal].short]).toEqual(['-p']);
+    });
+  });
+
   // The format is the only place an option says it takes a value (SIG-1154). A `choices` list,
   // a `hint` and a `complete` source used to make a flag valued with an implied hint, which no
   // type could read while the declaration was still being typed.
