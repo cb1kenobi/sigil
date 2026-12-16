@@ -2174,6 +2174,26 @@ decided once, for all of them. The runs and the sabotage passes are in
   lost the same names, because `website/test/components.test.ts` holds it to the
   barrel exactly.
 
+- **A component's types are written in the README section about that component, and
+  a type no public signature reaches is not exported (SIG-1238, autocomplete to
+  log-stream).** `PENDING_TYPES` in `packages/cli/test/api-surface-types.ts` held 138
+  types of these components, each twice, on its own subpath and on the barrel. They
+  are settled once: a section about a component imports its leaf subpath, so a span
+  in it documents the name for that subpath and, through the heading, for
+  `./components` -- there is nothing to write for the barrel. A subpath with no section
+  of its own (`border-label`, `control`, `editing`, `fuzzy`, `log-stream`) is documented
+  by a block that names it in a span, which is where its functions already were. What
+  is written is what each type _is_ -- what a function takes, what it returns, what a
+  hook is handed -- and not a restatement of the declaration. Five were unexported
+  instead, for the reason SIG-1229 gave for their functions, which this check is what
+  said was left over: `DecryptPlan` and `DecryptCell` (the plan `decryptPlan()` builds
+  and `decryptFrameAt()` reads), `FitColumn` (`fitColumns()`), `KeyHelpEntry`
+  (`keyHelpEntries()`) and `FilePickerFlavour` (`parentOf()` and `entryPath()`, which
+  take a test's stand-in for `node:path`). Each is still exported from its own module,
+  which is what the suite imports. A type that **is** reachable stays and is
+  documented even when its function is not: `DecryptFrame` and `DecryptFrameCell` are
+  `DecryptState['frame']`, which an app that builds its own tree reads.
+
 ### The built-in components
 
 - **Importing `@ttylabs/sigil` loads no component, and that is now pinned rather
@@ -6396,8 +6416,9 @@ owns its own edge. `paneControl(host)` is its handle.
   found the first; the second turned up writing its test.
 
 - **A double-click is two clicks of the edge inside 400 ms, counted here.** The router
-  reports `click` and has no count, and a count is not worth adding to every event for
-  one component. The click that ends a drag is not a click on anything -- the edge moved
+  reported `click` and had no count, and a count was not worth adding to every event for
+  one component; it counts presses now (`MouseEvent.clicks`, SIG-1242) and the pane still
+  counts its own. The click that ends a drag is not a click on anything -- the edge moved
   under the pointer and came back to it, so the release lands on the edge -- and is
   discarded. Enter and Space do the same from the keyboard.
 - **The handle is `paneControl(host)`, which is how `scrollControl()` and `tabsActive()`
@@ -15759,9 +15780,9 @@ How each question was settled, the probes and the sabotage pass are in
 
   **Where it belongs: the mechanism in `ListView`, the cells in `DataTable`'s hook.**
   The ticket's second question. The list is the only layer that knows a row is kept,
-  moved or built again, so the _when_ has to be there -- and the tree list view can
-  pass a hook of its own, which it has not, because its rows draw guides and a twisty
-  from state and a replaced row there is the rare case. What a row **is** is whatever
+  moved or built again, so the _when_ has to be there -- and the tree list view's rows
+  draw guides and a twisty from state, which is why it has a hook of its own and does
+  not pass the list's (SIG-816, below). What a row **is** is whatever
   `row` returned, so the _how_ cannot be: `updateRow(item, key, content)` is handed
   that element and rewrites it. A generic in-place update with no hook was not
   possible, and one for string rows alone would have been a second rule for the one
@@ -15802,21 +15823,65 @@ How each question was settled, the probes and the sabotage pass are in
   `DataTable`'s own `measure()` of every row it has not seen, which is about 15% and is
   the cost of a column that grows on a reading rather than one that declares its
   `width`. A string row and a row with a view in it are built again. The tree list
-  view does not pass a hook.
+  view's hook is the entry below.
 
-  **The tree list view still passes no hook, because no caller's tree changes on a
-  timer (SIG-816).** The ticket said to wait for one and the examples were read for it
-  on 2026-12-04. `disk-usage` makes a choice once per node and never changes it
-  (`model.ts`): a rescan that lands builds a new tree, and a delete rebuilds only along
-  the deleted path and calls `reloadAll()`, which reuses every other row's choice --
-  both on a key the user pressed. `editor`'s file tree reloads on a command, with the
-  old rows on screen until the new read lands, and does not change in between.
-  `file-manager` is Miller columns over `ListView`, and `system-monitor` has no tree
-  at all: its process list is a flat table. What would justify the hook is a tree
-  whose nodes' own values change on a timer -- a process tree sampled once a second,
-  a directory tree with sizes that grow under a running scan -- and the hook then
-  writes the label and leaves the guides and twisty alone, answering `false` for a row
-  whose depth, expansion or place in the tree moved.
+  **The tree list view takes an `updateRow`, and keeps its rows by value, not by
+  place (SIG-816).** The ticket said to wait for a caller whose tree changes on a
+  timer, and the examples were read for one on 2026-12-04: `disk-usage` makes a
+  choice once per node and a rescan lands as one new tree on a key the user pressed,
+  `editor`'s file tree reloads on a command, `file-manager` is Miller columns over
+  `ListView`, and `system-monitor`'s process list is a flat table. Read again on
+  2026-12-16, with the owner's decision that 1.0 ships the backlog, none is a tree
+  whose nodes change on a tick, and giving one that shape would distort it -- a
+  process tree in the monitor is a different screen, and a scan that paints its
+  partial tree is a different scanner. So the evidence is
+  `packages/sigil/scripts/benchmark-tree-list-view.mjs`: a process tree sampled once
+  a second, every node replaced by a new object with the same value and a new figure
+  in its text, over a tree all open and 24 rows tall. A reading cost **1.06 ms**
+  with 100 nodes, 1.20 with 400 and 1.74 with 1,600, building the 24 rows in view,
+  and **0.39, 0.49 and 0.87 ms** with a hook, building none; 192 elements changed
+  and 195 restyled per frame without one, and 0 and 0 with. What is left at 1,600
+  is the floor the table has: layout is O(tree) on a frame that changes a text
+  (SIG-771).
+
+  The mechanism is not `ListView`'s. The ticket asked for the list's `updateRow`
+  to be passed, and passing it would have been the wrong tree: that hook makes the
+  list keep rows **by place**, and a tree's rows move by place whenever a branch
+  opens or closes -- every row below it would be handed another node, a guide and a
+  twisty the hook is not to write, and be built again, where a tree keyed by value
+  moves nothing. So `TreeListView` has an `updateRow(node, info, content)` of its
+  own and the list underneath is told nothing. The walk already keeps a row as the
+  same object when it draws what it drew (`sameRow()`, SIG-471) and hands it the guide
+  as a state; a node replaced by another with the same value is that row too when
+  it is the **same shape** (`sameShape()`: guide or none, branch or leaf, depth,
+  open, status and message) and the hook rewrote what it drew. The row object then
+  takes the new node (`item` and `parts`, which `onActivate`, `disabled`, find
+  and the next `drawRow` read), and being the same object, the list neither keys
+  it again nor builds it, so `current`, the ticks and the scroll are untouched.
+  `content` is the element the row drew where the text goes, recorded in
+  `drawRow()` and let go with the row's owner: the text node for a string `row`,
+  which a tree has where a list's string row is built again, because the default row
+  is a string and a tree whose labels are its nodes' text is the likely caller.
+
+  Four decisions, each a limit and not an oversight. **A row that is not on screen
+  is not asked**: it has no element, it takes the node, and the row built for it
+  later is drawn from the new one. **`disabled` is asked of the old node and the
+  new**, and a flip builds the row again, because the list took it from the node
+  when it was handed the rows and is not handed them again for a row that was kept.
+  **A hook that throws is the walk's throw**, reported by the tree's effect as a
+  `row` that throws is, and costs nothing else: rows it had updated are the new
+  nodes and rows it had not reached are the old ones, and a node is checked against
+  the row's own, so the next reading takes up where it stopped. **A re-sort is not
+  made cheaper**: siblings whose order changed are still matched by value and moved
+  by the list, which touches the parent and restyles the window -- the 4.05 ms the
+  table's first version measured. A live process tree sorted by CPU is the one case
+  this does not buy, and the answer for it is the table's, rows by place, which a
+  tree cannot give without owning what the guide and the twisty show. Covered by
+  `should write a replaced node into the row it has, building nothing` and the
+  rest of `TreeListView() with an updateRow (SIG-816)` in `test/components/tree-list-view.test.ts`, sabotaged one at a time
+  (the shape check, the `disabled` check, the release of `content`, taking the
+  node into the row, and the whole of `refresh()`), each failing the test named for
+  it.
 
 **The contract a table and a tree build on.** Either of two layers, and
 `ListView` itself is built on the lower one, which is the evidence it is enough:
@@ -19054,8 +19119,8 @@ A list calls its `onActivate` on Enter and on a double click; the map's double
 click was two single clicks, so it picked the tile twice and activated nothing.
 
 - **Counted against `DOUBLE_CLICK_MS`, by the map, as a list counts its own.** The
-  router reports a `click` and no count, and "There is no double-click event" in
-  `src/input` is why: one number, each component counting. A second left click on
+  router counts presses (`MouseEvent.clicks`, SIG-1242) and "There is no double-click event" in
+  `src/input` is why a component still counts its own clicks: one number, each component counting. A second left click on
   the tile the first one picked -- the same key, so anywhere on the tile -- within
   that time, with `onActivate` given, is the double click. A third starts again,
   so it picks, as a list's does.

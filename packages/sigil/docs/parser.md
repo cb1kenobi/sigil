@@ -2401,6 +2401,14 @@ a `run()`, though `beforeError` hooks are given the one the parse died with.)
 Each entry in `$` is classified as one of `Command`, `Option`, `UnknownOption`,
 `Extra`, `Passthrough` or `Unknown`, the last being a positional value.
 
+The entries are types exported from `@ttylabs/sigil`, and `ParsedValue` is the union of them.
+Each is a `ParsedBase` -- the `inputs` that made it, the token as typed in `orig`, and its
+`type`, a `ParsedType` -- and adds what its kind has: a `ParsedCommand` the matched `cmd`, a
+`ParsedOption` the `option` and its `value`, a `ParsedUnknownOption` the `dest` it was written
+to and its `value`. `ParsedExtra` is a token after `--`, `ParsedPassthrough` is everything after
+a passthrough command's name, and `ParsedUnknown` is a positional value; none of the three adds
+a field.
+
 ## The schema is read, never written
 
 `main()` never writes to the schema it is given. The parsed command name, the

@@ -98,6 +98,12 @@
         "type": "boolean | State<boolean>"
       },
       {
+        "description": "Brings a row that is on screen up to date when its node was **replaced** by another with the same value -- a tree read again, as a live one is, hands over a new object for every node. Handed the new node, what `row` is handed for it and the element the row drew in its text's place (the text node, for a string `row`), it rewrites that element and returns whether it did. `true` keeps the row, its guide and its twisty, and builds nothing; `false` builds the row again, which is what a tree with no `updateRow` does for every replaced node.",
+        "name": "updateRow",
+        "optional": true,
+        "type": "(node: TreeChoice<T>, info: TreeRowInfo, content: Element) => boolean"
+      },
+      {
         "description": "`ListView`'s `j`/`k`/`g`/`G`, and `h` and `l` for Left and Right. Off by default.",
         "name": "vim",
         "optional": true,

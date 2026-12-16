@@ -116,6 +116,10 @@ interface Run {
   nodeDefault?: string;
   /** Every spelling of `npm_config_ignore_scripts` the manager's environment held, with its value. */
   scriptEnv: [string, string][];
+  /** Every spelling of `yarn_ignore_scripts` the manager's environment held, with its value. */
+  yarnEnv: [string, string][];
+  /** What the file named by `--use-yarnrc` held when the manager started, or `null`. */
+  yarnrc: string | null;
   registry: Record<string, string>;
 }
 
@@ -430,8 +434,8 @@ function bunIn(
  * millisecond, and a retry of that waits on the same thing, which is why the window is above it.
  * `ps` on macOS answered in 154 ms at the median and 221 ms at the worst of 120 reads at a load of
  * 4.5. A 20 s silence cannot be told from here to be a stall or a slow machine, and nothing claims
- * it: the attempt count is printed and is in the failure (SIG-1162 is the open question of why a
- * PowerShell says nothing).
+ * it: the attempt count is printed and is in the failure (why a PowerShell that is running says
+ * nothing for that long is not known: SIG-1131).
  */
 const LISTING_STALL = 20_000;
 
@@ -1279,6 +1283,7 @@ describe('a package whose dependencies are not inside it', () => {
       '.yarnrc.yml',
       'bunfig.toml',
       'pnpm-workspace.yaml',
+      '.sigil-scripts-yarnrc',
     ];
 
     await installExtension(
@@ -1318,78 +1323,99 @@ describe('a package whose dependencies are not inside it', () => {
     expect(existsSync(join(installed.dir, 'node_modules', 'left', 'package.json'))).toBe(true);
   });
 
+  /**
+   * Installs with a manager that holds a child and never finishes, stops it at the timeout, and
+   * asks that nothing it started is left. `escapes` is a child the manager started detached.
+   */
+  async function stopsWithEverything(native: boolean, escapes = false): Promise<void> {
+    // the stub starts a child that holds its pipes and waits 30 s for a file that never
+    // comes. Windows ends the tree with `taskkill` and everywhere else it is the process
+    // group, and both are asked the same thing: that nothing is left running when the
+    // install says it was stopped (SIG-1046). The deadline is parked until both pids exist,
+    // so the configured timeout is running time after the tree is up: a slow start is not an
+    // install that took too long, and the message's "was stopped." is what says the kill was
+    // waited for. A kill of the manager alone gives up only after ten seconds more, and that
+    // message has a comma where this one has a period (SIG-1198)
+    const timeout = process.platform === 'win32' ? 6000 : 3000;
+    const pids = join(box, 'pids');
+    const child = join(box, 'child.cjs');
+
+    mkdirSync(pids);
+    writeFileSync(child, CHILD);
+    onPath(
+      manager(
+        'npm',
+        {
+          STUB_CHILD: child,
+          STUB_CHILD_ESCAPES: escapes ? '1' : '',
+          STUB_PIDS: pids,
+          STUB_SAY: 'npm warn still going',
+          STUB_WAIT: join(box, 'never'),
+        },
+        native
+      )
+    );
+    mkdirSync(join(box, 'slow'));
+    writeFileSync(join(box, 'slow', 'package.json'), '{}');
+
+    const held = holdDeadline(timeout);
+    let why: string | undefined;
+
+    try {
+      const installing = installDependencies(
+        join(box, 'slow'),
+        { dependencies: { left: '1' } },
+        { timeout }
+      ).then(
+        () => new Error('the install finished'),
+        (error: Error) => {
+          why = error.message;
+
+          return error;
+        }
+      );
+
+      await pidOf(pids, 'manager', () => why);
+      await pidOf(pids, 'grandchild', () => why);
+      held.release();
+
+      const error = await installing;
+
+      expect(error.message).toMatch(
+        new RegExp(
+          `npm took longer than ${timeout / 1000} seconds to install the package's dependencies and was stopped\\.\\n[\\s\\S]*npm warn still going[\\s\\S]*Nothing was installed`
+        )
+      );
+
+      for (const name of ['manager', 'grandchild']) {
+        await expectGone(await pidOf(pids, name, () => undefined), name);
+      }
+    } finally {
+      held.restore();
+    }
+  }
+
   it.each([
     ['a script or a shim', false],
     ['a program of its own', true],
   ])(
     'should stop a package manager that is %s and takes too long, and everything it started, and say so, with what it printed',
-    async (_kind, native) => {
-      // the stub starts a child that holds its pipes and waits 30 s for a file that never
-      // comes. Windows ends the tree with `taskkill` and everywhere else it is the process
-      // group, and both are asked the same thing: that nothing is left running when the
-      // install says it was stopped (SIG-1046). The deadline is parked until both pids exist,
-      // so the configured timeout is running time after the tree is up: a slow start is not an
-      // install that took too long, and the message's "was stopped." is what says the kill was
-      // waited for. A kill of the manager alone gives up only after ten seconds more, and that
-      // message has a comma where this one has a period (SIG-1198)
-      const timeout = process.platform === 'win32' ? 6000 : 3000;
-      const pids = join(box, 'pids');
-      const child = join(box, 'child.cjs');
-
-      mkdirSync(pids);
-      writeFileSync(child, CHILD);
-      onPath(
-        manager(
-          'npm',
-          {
-            STUB_CHILD: child,
-            STUB_PIDS: pids,
-            STUB_SAY: 'npm warn still going',
-            STUB_WAIT: join(box, 'never'),
-          },
-          native
-        )
-      );
-      mkdirSync(join(box, 'slow'));
-      writeFileSync(join(box, 'slow', 'package.json'), '{}');
-
-      const held = holdDeadline(timeout);
-      let why: string | undefined;
-
-      try {
-        const installing = installDependencies(
-          join(box, 'slow'),
-          { dependencies: { left: '1' } },
-          { timeout }
-        ).then(
-          () => new Error('the install finished'),
-          (error: Error) => {
-            why = error.message;
-
-            return error;
-          }
-        );
-
-        await pidOf(pids, 'manager', () => why);
-        await pidOf(pids, 'grandchild', () => why);
-        held.release();
-
-        const error = await installing;
-
-        expect(error.message).toMatch(
-          new RegExp(
-            `npm took longer than ${timeout / 1000} seconds to install the package's dependencies and was stopped\\.\\n[\\s\\S]*npm warn still going[\\s\\S]*Nothing was installed`
-          )
-        );
-
-        for (const name of ['manager', 'grandchild']) {
-          await expectGone(await pidOf(pids, name, () => undefined), name);
-        }
-      } finally {
-        held.restore();
-      }
-    },
+    (_kind, native) => stopsWithEverything(native),
     // a copy of node.exe is written and started twice, which a scanner looks at first
+    60_000
+  );
+
+  // Windows has no group, so a child that is out of the manager's reach is a child `taskkill /T` has to
+  // walk to: SIG-1084 measured on the hosted runners that ending a manager alone leaves such a child
+  // running, for a `.cmd` shim and for a program of its own, and that `/T` ends it. For a program of
+  // its own, a child that is not detached did not tell the two apart, since a node manager's own job
+  // object ends it either way
+  it.skipIf(process.platform !== 'win32').each([
+    ['a script or a shim', false],
+    ['a program of its own', true],
+  ])(
+    'should end what a package manager that is %s started detached, which only a tree kill reaches',
+    (_kind, native) => stopsWithEverything(native, true),
     60_000
   );
 
@@ -2633,63 +2659,66 @@ describe('--allow-scripts over a user’s own ignore-scripts', () => {
     expect(existsSync(join(at, 'bunfig.toml'))).toBe(false);
   });
 
-  it('should not run yarn a second time when its configuration says to ignore scripts, and say so', async () => {
-    onPath(manager('yarn', { ...SCRIPT, STUB_CONFIG: 'true' }));
-
-    const named: string[][] = [];
-    const installed = await installExtension(pack(), {
-      allowScripts: true,
-      dir,
-      onScripts: (packages) => named.push([...packages]),
-    });
-
-    expect(asked().map(({ argv }) => argv)).toEqual([['config', 'get', 'ignore-scripts']]);
-    expect(runs()).toHaveLength(1);
-    expect(named).toEqual([]);
-    expect(installed.warnings).toEqual([
-      'install scripts were not run: yarn is set to ignore them (ignore-scripts, in a .yarnrc, a .npmrc or the environment), and --allow-scripts has no way to turn that off for yarn. Remove the setting for this install, or use npm, pnpm or bun. These declare one: left@1.0.0.',
-    ]);
-  });
-
-  it('should say a cut-short scan is not the whole list when yarn will not run them either', async () => {
-    onPath(manager('yarn', { ...SCRIPT, STUB_CONFIG: 'true', STUB_DEEP: '13' }));
+  it('should give yarn a .yarnrc and an environment that say scripts are on, for the second install only (SIG-1075)', async () => {
+    // the user's own: Yarn 1 reads `yarn_ignore_scripts`, in any case, and not npm's
+    onPath(manager('yarn', { ...SCRIPT, YARN_IGNORE_SCRIPTS: 'true' }));
+    vi.stubEnv('yarn_ignore_scripts', 'true');
 
     const installed = await installExtension(pack(), { allowScripts: true, dir });
 
-    expect(installed.warnings?.[0]).toMatch(
-      /These declare one: left@1\.0\.0\. The list is incomplete: packages more than 12 levels deep were not read\.$/u
-    );
-  });
-
-  it('should go on as before when yarn cannot say whether it ignores scripts', async () => {
-    onPath(manager('yarn', { ...SCRIPT, STUB_CONFIG: 'fail' }));
-
-    await installExtension(pack(), { allowScripts: true, dir });
-
-    expect(asked()).toHaveLength(1);
     expect(runs()).toHaveLength(2);
+    // the first install is the user's environment untouched, and points at no file of ours
+    expect(runs()[0]?.argv).not.toContain('--use-yarnrc');
+    expect(runs()[0]?.yarnrc).toBeNull();
+    expect(runs()[0]?.yarnEnv.map(([, value]) => value)).toContain('true');
+    // the second is pointed at one that turns every spelling a .yarnrc has off, and its
+    // environment has one entry for the name, whatever the case, and it says false
+    expect(runs()[1]?.argv).toEqual([
+      'install',
+      '--production',
+      '--no-lockfile',
+      '--non-interactive',
+      '--use-yarnrc',
+      '.sigil-scripts-yarnrc',
+    ]);
+    expect(runs()[1]?.yarnrc).toBe(
+      'ignore-scripts false\n--ignore-scripts false\n--install.ignore-scripts false\n'
+    );
+    expect(runs()[1]?.yarnEnv).toHaveLength(1);
+    expect(runs()[1]?.yarnEnv[0]?.[1]).toBe('false');
+    // and the file is not part of what was installed
+    expect(existsSync(join(installed.dir, '.sigil-scripts-yarnrc'))).toBe(false);
+    expect(leftovers()).toEqual([]);
   });
 
-  it('should install yarn again when its configuration does not say so', async () => {
+  it('should take its own .yarnrc away even when the second yarn install fails', async () => {
+    onPath(manager('yarn', SCRIPT));
+
+    const at = bare({ dependencies: { left: '1' } });
+
+    await installDependencies(
+      at,
+      { dependencies: { left: '1' } },
+      {
+        allowScripts: true,
+        onScripts: () => {
+          vi.stubEnv('STUB_EXIT', '3');
+        },
+      }
+    ).catch(() => undefined);
+
+    expect(runs()).toHaveLength(2);
+    expect(runs()[1]?.yarnrc).not.toBeNull();
+    expect(existsSync(join(at, '.sigil-scripts-yarnrc'))).toBe(false);
+  });
+
+  it('should never ask yarn about its configuration, since it is overridden and not asked', async () => {
     onPath(manager('yarn', SCRIPT));
 
     await installExtension(pack(), { allowScripts: true, dir });
 
-    expect(asked()).toHaveLength(1);
+    expect(asked()).toEqual([]);
     expect(runs().map(({ argv }) => argv.includes('--ignore-scripts'))).toEqual([true, false]);
-  });
-
-  it('should not ask a manager that can be overridden, or one that has nothing to run', async () => {
-    onPath(manager('npm', SCRIPT));
-    await installExtension(pack(), { allowScripts: true, dir });
-
-    expect(asked()).toEqual([]);
-
-    vi.unstubAllEnvs();
-    onPath(manager('yarn'));
-    await installExtension(pack({ version: '1.0.1' }), { allowScripts: true, dir });
-
-    expect(asked()).toEqual([]);
   });
 });
 
@@ -3179,9 +3208,31 @@ function scriptRan(installed: string): boolean {
   return at('left/ran') || at(`.pnpm/left@file+vendor+left-1.2.3.tgz/node_modules/left/ran`);
 }
 
+/** A temporary directory for the yarn that is asked its version, removed with the file's others. */
+let yarnTempDir: string | undefined;
+function yarnTemp(): string {
+  return (yarnTempDir ??= tempDir('sigil-ext-deps-yarn-'));
+}
+
+/** Whether this is Yarn 1, which the installer accepts: a Berry on `PATH` is refused, and is not what is measured. */
+function classicYarn(path: string | undefined): boolean {
+  return (
+    path !== undefined &&
+    String(
+      // its bundled v8-compile-cache writes a directory into the temporary one and leaves it, and
+      // this runs while the file is collected, before any test has stubbed TMPDIR
+      spawnSync(path, ['--version'], {
+        encoding: 'utf-8',
+        env: { ...process.env, TMPDIR: yarnTemp(), TEMP: yarnTemp(), TMP: yarnTemp() },
+        timeout: 30_000,
+      }).stdout
+    ).startsWith('1.')
+  );
+}
+
 describe('the real package managers, with the scripts opted into', () => {
   /** What every real manager is given of its own, so nothing reaches the machine's. */
-  function isolate(): void {
+  function isolate(name: string): void {
     const scratch = join(box, 'real');
 
     mkdirSync(scratch, { recursive: true });
@@ -3209,16 +3260,44 @@ describe('the real package managers, with the scripts opted into', () => {
     vi.stubEnv('XDG_CACHE_HOME', join(scratch, 'xdg-cache'));
     vi.stubEnv('XDG_DATA_HOME', join(scratch, 'xdg-data'));
     vi.stubEnv('XDG_STATE_HOME', join(scratch, 'xdg-state'));
+
+    if (name === 'yarn') {
+      // Yarn 1 reads `ignore-scripts` from a `.yarnrc` in the home directory -- in each of the three
+      // spellings -- and from `yarn_ignore_scripts`, and from nothing npm reads (measured, SIG-1075)
+      const home = join(scratch, 'home');
+
+      mkdirSync(home, { recursive: true });
+      writeFileSync(
+        join(home, '.yarnrc'),
+        'ignore-scripts true\n--ignore-scripts true\n--install.ignore-scripts true\n'
+      );
+      vi.stubEnv('HOME', home);
+      vi.stubEnv('yarn_ignore_scripts', 'true');
+      vi.stubEnv('YARN_CACHE_FOLDER', join(scratch, 'yarn-cache'));
+      // Yarn 1 writes a `yarn--<time>-<n>` directory of shims and its bundled v8-compile-cache a
+      // `v8-compile-cache-<uid>` into the temporary directory and leaves both, which is what
+      // `pnpm test:leaks` found on ubuntu: so it is handed one inside the box, removed with it
+      const temp = join(scratch, 'tmp');
+
+      mkdirSync(temp, { recursive: true });
+      vi.stubEnv('TMPDIR', temp);
+      vi.stubEnv('TMP', temp);
+      vi.stubEnv('TEMP', temp);
+    }
   }
 
   // a shell script stands in front of each, and a script is run by `sh`
-  for (const name of ['npm', 'pnpm', 'bun']) {
-    it.skipIf(process.platform === 'win32' || whichSync(name) === undefined)(
+  for (const name of ['npm', 'pnpm', 'bun', 'yarn']) {
+    it.skipIf(
+      process.platform === 'win32' ||
+        whichSync(name) === undefined ||
+        (name === 'yarn' && !classicYarn(whichSync(name)))
+    )(
       `should run a dependency’s install script with ${name} only when asked to`,
       async () => {
         const real = whichSync(name)!;
 
-        isolate();
+        isolate(name);
         // the manager is the first on `PATH` in its own order, so the others are taken off it:
         // this directory holds only the one being tried, then node and what a script needs
         const only = join(box, 'only');
