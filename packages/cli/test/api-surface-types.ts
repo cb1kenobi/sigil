@@ -694,10 +694,13 @@ export const PENDING_TYPES: readonly PendingTypes[] = [
     ticket: 'SIG-1238',
   },
   {
-    group: 'the layers under the renderer, and the JSX runtimes',
+    group: 'the JSX runtimes, and the escape-sequence parser types',
     names: {
       './jsx-dev-runtime': ['Children', 'HostProps', 'JSX', 'Reactive'],
       './jsx-runtime': ['Children', 'JSX', 'JsxFactory', 'Reactive'],
+      // SIG-1229 (#1179) unexports `createParser()`, which is all that takes a `ParserHandler` or
+      // returns a `Parser`: they go with it, the way SIG-1239 took `Selectable` and `SelectionRun`
+      './vt': ['CsiSequence', 'Param', 'Parser', 'ParserHandler'],
     },
     ticket: 'SIG-1239',
   },

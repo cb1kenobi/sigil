@@ -9398,7 +9398,7 @@ package's semver as the functions are.
 
 - `CanvasOptions` is `{ height, width }`, the size of a canvas in cells: what `createCanvas()` takes.
 - `Canvas` is what `createCanvas()` returns: `paint()`, `present()`, `snapshot()`, `painter()`,
-  `clear()` and `resize()`, the `layers` array, `toString()`, and `cells`, the grid the last frame
+  `clear()` and `resize()`, the `width` and `height`, the `layers` array, `toString()`, and `cells`, the grid the last frame
   was painted into, for reading.
 - `CanvasStats` is `canvas.stats`: `bytes` the last `present()` wrote, `cells` it drew, how many
   `styles` are interned and how many `sweeps` the table has had. Every number is one the canvas
@@ -10234,12 +10234,13 @@ clipboard.
 
 - `Component<P>` is `(props: P) => Element`: a function of props that builds one element, once.
 - `RenderOptions` is what `render()` takes. `backend` is where frames go, an inline canvas that
-  follows its content when it is left out, with `height` and `width` (a number or `'auto'`)
-  sizing that canvas. `cascade`, `colorLevel`, `colorScheme` and `reducedMotion` say what to
+  follows its content when it is left out, with `height` rows and a `width` in
+  columns, or `'auto'` to follow the content, sizing that canvas. `cascade`, `colorLevel`, `colorScheme` and `reducedMotion` say what to
   resolve styles for, and `pinColorLevel` says the level is yours to decide, so a terminal's
   reply may not raise it. `frameMs` paces the loop, `now` is the clock it reads, `effects` is the
   effect scope (one of its own by default), and `gatherStats` turns on the `FrameStats` a frame
-  hands `onFrame()`. `onError` hears an error an effect threw and `onReady` is called with the
+  hands `onFrame()`, and `terminal` is the one to draw through, the process's by default. `onError`
+  hears an error thrown from a component, an effect or a frame, and `onReady` is called with the
   `Renderer` once it exists.
 - `FrameHandler` is `(stats: FrameStats | undefined) => void`, what `renderer.onFrame()` takes. It
   is called at the top of every frame, before the effects run, with the stats of the frame
@@ -12112,15 +12113,8 @@ instead the host hangs up every child it still holds when it exits or is sent `S
   `shift` modifiers.
 - `SpawnInEmulatorOptions` is the fourth argument of `spawnInEmulator()`: `cwd`, `env`, and
   `shell`, whether the command is a line for the platform's shell. It returns an `EmulatorChild`,
-  `{ process, exited, kill(), resize(cols, rows), write(data) }`, the four things a pty gives
-  too, and `exited` resolves with a `ChildExit`, `{ code, signal }`, one of which is `null`.
-- The escape-sequence parser the emulator is built on is exported as well. A `Parser` is
-  `{ write(text), reset() }`, and it calls a `ParserHandler` back, one optional method for each
-  kind of thing it recognizes: `print(text)`, `control(code)`, `escape(intermediates, final)`,
-  `osc(data)` and `csi(sequence)`. A `CsiSequence` is `{ final, intermediates, marker, params }`,
-  and each of its `params` is a `Param`: an array of numbers, a value and then any
-  colon-separated sub-parameters, with `-1` for one that was left empty so `38:2::255:0:0` keeps
-  its empty color-space slot.
+  `{ process, exited, kill(), resize(cols, rows), write(data) }`: the `kill()`, `resize()`,
+  `write()` and `exited` that a pty gives too, plus the `process` itself. `exited` resolves with a `ChildExit`, `{ code, signal }`, one of which is `null`.
 
 ### `sigil/updates`
 

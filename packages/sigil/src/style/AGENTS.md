@@ -2900,7 +2900,7 @@ layers" says what each layer is and how they stack; this is how a name was sorte
 - **Types were left as they were, and SIG-1239 sorted them.** `SelectionRun` and `Selectable`
   were still exported with no function left to return them, and `ReducedMotion`, `Update`
   and the rest were exported with the functions that use them. SIG-1220's check was on
-  values, and SIG-1231 added the type check; SIG-1239 took the layers' share of it, 137
+  values, and SIG-1231 added the type check; SIG-1239 took the layers' share of it, 133
   names across `./canvas`, `./element`, `./renderer`, `./signals`, `./style`,
   `./template`, `./theme` and `./vt`. **A type follows the function that takes or returns
   it, and that is the rule it was sorted by**: a type that something public mentions is
@@ -2916,6 +2916,10 @@ layers" says what each layer is and how they stack; this is how a name was sorte
   `Placed` is the type of the `shifted` collector `arrange()` keeps, which is the next
   entry's). `should not export a type that only an unexported function mentions` in
   `packages/cli/test/api-surface-types.test.ts` holds the three off the declarations.
+  The `./vt` parser types (`Parser`, `ParserHandler`, `CsiSequence` and `Param`) are the same
+  case one step behind: the only function that takes or returns them is `createParser()`, which
+  SIG-1229 unexports, so they stay pending until that lands and are unexported with it rather than
+  documented as a promise about a function nobody decided to keep.
 - **`arrange()` keeps two parameters that are the frame loop's.** `resized` and `shifted`
   are collectors the renderer passes, and they are in a public signature. They are not
   documented beyond one sentence saying a caller drawing once leaves them out; changing
