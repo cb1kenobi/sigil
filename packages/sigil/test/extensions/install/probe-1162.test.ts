@@ -30,6 +30,11 @@ module.exports = async function run(v, box, wait) {
   if (v.kind === 'node') args = ['-e', "require('node:fs').writeFileSync(process.env.PROBE_MARK, String(process.pid)); setTimeout(() => {}, 30000)"];
   else if (v.kind === 'cmd') args = ['/d', '/s', '/c', 'echo cmd>%PROBE_MARK%'];
   else if (v.kind === 'command') args = ['-NoProfile', '-NonInteractive', '-Command', "[IO.File]::WriteAllText($env:PROBE_MARK, [string]$PID); Start-Sleep -Seconds 30"];
+  else if (v.kind === 'bare') args = ['-File', box + '\\\\probe.ps1'];
+  else if (v.kind === 'exit7') args = ['-NoProfile', '-NonInteractive', '-Command', 'exit 7'];
+  else if (v.kind === 'version') args = ['-NoProfile', '-Command', '$PSVersionTable.PSVersion.ToString()'];
+  else if (v.kind === 'help') args = ['-?'];
+  else if (v.kind === 'flags') args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', box + '\\\\flags.ps1'];
   else if (v.kind === 'cmdlet') args = ['-NoProfile', '-NonInteractive', '-Command', "Set-Content -LiteralPath $env:PROBE_MARK -Value $PID; Start-Sleep -Seconds 30"];
   else args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass'].concat(v.hidden ? ['-WindowStyle', 'Hidden'] : [], ['-File', box + '\\\\probe.ps1']);
   const command = v.kind === 'node' ? process.execPath : v.kind === 'cmd' ? (process.env.ComSpec || SYSTEM + '\\\\System32\\\\cmd.exe') : v.exe;
@@ -41,9 +46,10 @@ module.exports = async function run(v, box, wait) {
   if (v.stdio === 'pipe') { child.stdout.on('data', (d) => { out += d; }); child.stderr.on('data', (d) => { out += d; }); }
   child.once('error', (e) => { result.error = e.message; });
   child.once('exit', (code, signal) => { result.exit = { code, hex: code === null ? null : (code >>> 0).toString(16), signal, ms: Date.now() - t0 }; });
-  while (Date.now() - t0 < wait && !existsSync(mark)) await new Promise((r) => setTimeout(r, 50));
+  while (Date.now() - t0 < (v.wait || wait) && !existsSync(mark) && !(result.exit && Date.now() - t0 > result.exit.ms + 1000)) await new Promise((r) => setTimeout(r, 50));
   if (existsSync(mark)) { result.markMs = Date.now() - t0; result.mark = readFileSync(mark, 'utf-8').trim(); await new Promise((r) => setTimeout(r, 500)); }
   if (existsSync(mark + '.info')) result.info = readFileSync(mark + '.info', 'utf-8').trim();
+  if (existsSync(mark + '.results')) result.results = readFileSync(mark + '.results', 'utf-8').trim().split(/\r?\n/);
   if (existsSync(mark + '.err')) result.err = readFileSync(mark + '.err', 'utf-8').trim();
   if (!result.mark) {
     const q = spawnSync(SYSTEM + '\\\\System32\\\\tasklist.exe', ['/FI', 'PID eq ' + child.pid, '/FO', 'LIST', '/V'], { encoding: 'utf-8' });
@@ -69,14 +75,89 @@ try { [IO.File]::WriteAllText($env:PROBE_MARK + '.info', 'interactive=' + [Envir
 Start-Sleep -Seconds 30
 `;
 
+const FLAGS = `$ErrorActionPreference = 'Stop'
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class P {
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  public struct SI { public int cb; public string r, d, t; public int x, y, xs, ys, xc, yc, fa, fl; public short sw, cb2; public IntPtr r2, hi, ho, he; }
+  [StructLayout(LayoutKind.Sequential)]
+  public struct PI { public IntPtr hp, ht; public int pid, tid; }
+  [StructLayout(LayoutKind.Sequential)]
+  public struct SA { public int n; public IntPtr sd; public int inherit; }
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  public static extern bool CreateProcess(string app, string cmd, IntPtr pa, IntPtr ta, bool inherit, uint flags, IntPtr env, string cwd, ref SI si, out PI pi);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  public static extern IntPtr CreateFile(string n, uint access, uint share, ref SA sa, uint disp, uint fl, IntPtr t);
+  [DllImport("kernel32.dll")] public static extern uint WaitForSingleObject(IntPtr h, uint ms);
+  [DllImport("kernel32.dll")] public static extern bool GetExitCodeProcess(IntPtr h, out uint code);
+  [DllImport("kernel32.dll")] public static extern bool TerminateProcess(IntPtr h, uint code);
+}
+'@
+$ps = $env:SystemRoot + '\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'
+$dir = Split-Path $env:PROBE_MARK
+$script = $dir + '\\probe.ps1'
+$results = $env:PROBE_MARK + '.results'
+$flagSets = [ordered]@{ none = 0; noWindow = 0x08000000; detached = 0x8; newGroup = 0x200; detachedNewGroup = 0x208; newConsole = 0x10; noWindowNewGroup = 0x08000200 }
+$outer = $env:PROBE_MARK
+foreach ($name in $flagSets.Keys) {
+  foreach ($handles in 'nul', 'none') {
+    $mark = $dir + '\\fm-' + $name + '-' + $handles
+    [Environment]::SetEnvironmentVariable('PROBE_MARK', $mark)
+    $si = New-Object P+SI
+    $si.cb = [Runtime.InteropServices.Marshal]::SizeOf($si)
+    $si.fl = 1
+    $si.sw = 0
+    $inherit = $false
+    if ($handles -eq 'nul') {
+      $sa = New-Object P+SA
+      $sa.n = [Runtime.InteropServices.Marshal]::SizeOf($sa)
+      $sa.inherit = 1
+      $r = [P]::CreateFile('NUL', 0xC0000000, 3, [ref]$sa, 3, 0, [IntPtr]::Zero)
+      $si.fl = 0x101
+      $si.hi = $r
+      $si.ho = $r
+      $si.he = $r
+      $inherit = $true
+    }
+    $pi = New-Object P+PI
+    $cmd = '"' + $ps + '" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $script + '"'
+    $started = Get-Date
+    $ok = [P]::CreateProcess($null, $cmd, [IntPtr]::Zero, [IntPtr]::Zero, $inherit, [uint32]$flagSets[$name], [IntPtr]::Zero, $null, [ref]$si, [ref]$pi)
+    if (-not $ok) { Add-Content $results ($name + ' ' + $handles + ': CreateProcess failed ' + [Runtime.InteropServices.Marshal]::GetLastWin32Error()); continue }
+    $w = [P]::WaitForSingleObject($pi.hp, 4000)
+    $code = [uint32]0
+    [void][P]::GetExitCodeProcess($pi.hp, [ref]$code)
+    $ms = [int]((Get-Date) - $started).TotalMilliseconds
+    $marked = Test-Path $mark
+    if ($w -ne 0) { [void][P]::TerminateProcess($pi.hp, 1) }
+    Add-Content $results ($name + ' ' + $handles + ': exited=' + ($w -eq 0) + ' code=' + $code + ' ms=' + $ms + ' marked=' + $marked)
+  }
+}
+[Environment]::SetEnvironmentVariable('PROBE_MARK', $outer)
+[IO.File]::WriteAllText($outer, 'done')
+`;
+
 interface Variant {
   name: string;
-  kind: 'node' | 'cmd' | 'file' | 'command' | 'cmdlet';
+  kind:
+    | 'node'
+    | 'cmd'
+    | 'file'
+    | 'command'
+    | 'cmdlet'
+    | 'bare'
+    | 'exit7'
+    | 'version'
+    | 'help'
+    | 'flags';
   exe?: string;
   detached: boolean;
   stdio: 'ignore' | 'file' | 'pipe' | 'inherit';
   hide?: boolean;
   hidden?: boolean;
+  wait?: number;
   env?: 'minimal';
   nested?: 'detached' | 'attached';
 }
@@ -92,25 +173,12 @@ const V = (
 });
 
 const VARIANTS: Variant[] = [
-  V('ctl-node-det-ignore', { kind: 'node', detached: true, stdio: 'ignore' }),
-  V('ctl-cmd-det-ignore', { kind: 'cmd', detached: true, stdio: 'ignore' }),
-  V('ps-att-ignore', { detached: false, stdio: 'ignore' }),
-  V('ps-att-file', { detached: false, stdio: 'file' }),
-  V('ps-att-pipe', { detached: false, stdio: 'pipe' }),
-  V('ps-det-ignore', { detached: true, stdio: 'ignore' }),
-  V('ps-det-file', { detached: true, stdio: 'file' }),
-  V('ps-det-pipe', { detached: true, stdio: 'pipe' }),
-  V('ps-det-inherit', { detached: true, stdio: 'inherit' }),
-  V('ps-det-ignore-nohide', { detached: true, stdio: 'ignore', hide: false }),
-  V('ps-det-ignore-wsHidden', { detached: true, stdio: 'ignore', hidden: true }),
-  V('ps-det-ignore-command', { kind: 'command', detached: true, stdio: 'ignore' }),
-  V('ps-det-ignore-cmdlet', { kind: 'cmdlet', detached: true, stdio: 'ignore' }),
-  V('ps-det-ignore-minenv', { detached: true, stdio: 'ignore', env: 'minimal' }),
-  V('ps-att-ignore-minenv', { detached: false, stdio: 'ignore', env: 'minimal' }),
-  V('pwsh-det-ignore', { exe: PWSH, detached: true, stdio: 'ignore' }),
-  V('ps-det-ignore-from-det-node', { detached: true, stdio: 'ignore', nested: 'detached' }),
-  V('ps-att-file-from-det-node', { detached: false, stdio: 'file', nested: 'detached' }),
-  V('ps-att-ignore-from-det-node', { detached: false, stdio: 'ignore', nested: 'detached' }),
+  V('ps-det-ignore-bare-file', { kind: 'bare', detached: true, stdio: 'ignore' }),
+  V('ps-det-ignore-exit7', { kind: 'exit7', detached: true, stdio: 'ignore' }),
+  V('ps-att-ignore-exit7', { kind: 'exit7', detached: false, stdio: 'ignore' }),
+  V('ps-det-file-version', { kind: 'version', detached: true, stdio: 'file' }),
+  V('ps-det-file-help', { kind: 'help', detached: true, stdio: 'file' }),
+  V('ps-flags', { kind: 'flags', detached: false, stdio: 'file', wait: 120_000 }),
 ];
 
 describe.runIf(WINDOWS)('SIG-1162 probe', () => {
@@ -119,6 +187,7 @@ describe.runIf(WINDOWS)('SIG-1162 probe', () => {
 
     writeFileSync(join(box, 'runner.cjs'), RUNNER);
     writeFileSync(join(box, 'probe.ps1'), PS1);
+    writeFileSync(join(box, 'flags.ps1'), FLAGS);
 
     const run = createRequire(import.meta.url)(join(box, 'runner.cjs')) as (
       v: Variant,
