@@ -491,6 +491,48 @@ for (const [syntax, root] of [
           expect(shell.screen()).not.toContain('Usage: cloud compute instances create');
         });
 
+        it('should be the same dialog after a resize, not one closed and drawn again (SIG-892)', async () => {
+          const shell = await open(80, 24);
+          const dialog = (): Element | undefined =>
+            shell.app.view.root.children.find((child) =>
+              child.classes.includes('sigil-modal-backdrop')
+            );
+          const before = dialog();
+          expect(before).toBeDefined();
+          shell.term.resize(70, 18);
+          await shell.until((s) => dialogHeight(s.split('\n')) === 18, 'the dialog to shrink');
+          shell.term.resize(60, 30);
+          await shell.until((s) => dialogWidth(s.split('\n')) === 60, 'the dialog to narrow');
+
+          // the very backdrop it opened with: a dialog closed and opened again is another element
+          expect(dialog()).toBe(before);
+        });
+
+        it('should keep the keys where they were: the help still scrolls after a resize', async () => {
+          const shell = await open(80, 16);
+          shell.term.resize(80, 18);
+          await shell.until((s) => dialogHeight(s.split('\n')) === 18, 'the dialog to grow');
+
+          await shell.press(KEYS.pageDown, KEYS.pageDown);
+          expect(shell.screen()).not.toContain('Usage: cloud compute instances create');
+        });
+
+        it('should wrap the help to the width it was resized to', async () => {
+          const shell = await open(80, 30);
+          shell.term.resize(44, 30);
+          await shell.until((s) => dialogWidth(s.split('\n')) === 44, 'the dialog to narrow');
+
+          const text = shell
+            .rows()
+            .map((row) => row.replaceAll(/[│|█╭╮╰╯+─]/g, ' ').replaceAll(/\s+/g, ' '))
+            .join(' ');
+          expect(text).toContain('[options] <name>');
+          // no row of the help is cut at the dialog's edge
+          for (const row of shell.rows()) {
+            expect(row.length).toBeLessThanOrEqual(44);
+          }
+        });
+
         it('should not come back after it is closed', async () => {
           const shell = await open(80, 24);
           await shell.press(KEYS.escape);

@@ -36,7 +36,13 @@ import {
 } from '../element/index.js';
 import { __ } from '../i18n/index.js';
 import type { InputRouter, KeyEvent, MouseEvent, PasteEvent } from '../input/index.js';
-import { createBranch, createRoot, type Owner, runWithOwner } from '../renderer/index.js';
+import {
+  createBranch,
+  createEffect,
+  createRoot,
+  type Owner,
+  runWithOwner,
+} from '../renderer/index.js';
 import { untrack } from '../signals/index.js';
 import { Button } from './button.js';
 import { type ControlCondition, controlCondition } from './control.js';
@@ -171,11 +177,36 @@ export interface ModalOptions<T = undefined> {
   input: InputRouter;
   /** The panel's own props: a margin, a class. Geometry only, never a colour. */
   props?: ElementPropsWithout<'onPaste'>;
+  /**
+   * The tallest the panel is drawn, in rows. Nothing by default: the panel is as tall as
+   * what is in it, which the screen then holds.
+   *
+   * A number, or a `ModalSize`: a `State`, a `Computed` or a function, read live. See
+   * `width`. A body that should give way to the cap -- a `ScrollBox` -- is one with
+   * `min-height: 0`, which the layout then shrinks inside the panel.
+   */
+  maxHeight?: ModalSize;
   /** The heading. */
   title?: string;
-  /** How wide the panel is, in cells. It never exceeds the screen. Defaults to 50. */
-  width?: number;
+  /**
+   * How wide the panel is, in cells. It never exceeds the screen. Defaults to 50.
+   *
+   * A number is that many cells for good. A `State`, a `Computed` or a function is read
+   * inside an effect that belongs to the dialog, so the panel is laid out again
+   * whenever what it reads changes -- with the dialog still open, the focus where it
+   * was and the body untouched. The terminal's size is not a signal, so a function that
+   * reads `terminal.width` is asked once; one that reads a `State` the app writes from
+   * `terminal.onResize()` follows the resize.
+   */
+  width?: ModalSize;
 }
+
+/**
+ * A size in cells that is read live: a number, anything with a `get()` -- a `State` or a
+ * `Computed` -- or a function of what it reads. The shape `KeyHelpOptions.width`
+ * and a tab's label take.
+ */
+export type ModalSize = number | { get(): number } | (() => number);
 
 export interface ModalHandle<T = undefined> {
   /**
@@ -208,6 +239,33 @@ const Z_INDEX = 900;
 
 /** The room a panel gets when nobody says. */
 const WIDTH = 50;
+
+/**
+ * Asks a size, and refuses an answer that is not a number of cells.
+ *
+ * @param size - What the caller passed.
+ * @param name - The option, for the message.
+ * @returns The answer, which is finite.
+ * @throws If it is not a finite number.
+ */
+function readSize(size: ModalSize, name: string): number {
+  const value = typeof size === 'function' ? size() : typeof size === 'number' ? size : size.get();
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new TypeError(`Expected modal ${name} to be a finite number of cells`);
+  }
+  return value;
+}
+
+/** Whether a value can be a `ModalSize`, before anything has been read from it. */
+function isSize(value: unknown): value is ModalSize {
+  return (
+    typeof value === 'number' ||
+    typeof value === 'function' ||
+    (typeof value === 'object' &&
+      value !== null &&
+      typeof (value as { get?: unknown }).get === 'function')
+  );
+}
 
 /** What a function built under the dialog's owner, and what disposes that owner. */
 interface Owned<V> {
@@ -269,6 +327,27 @@ function buildOwned<V>(host: ModalHost, build: () => V): Owned<V> {
   return { dispose, value };
 }
 
+/**
+ * Keeps the panel's width, and its height cap where there is one, in step with what the
+ * caller gave: an effect each, read live, so a `State` that moves lays the panel out again.
+ *
+ * @param panel - The dialog's panel.
+ * @param opts - The sizes.
+ * Called under the dialog's owner, which is what disposes the effects.
+ */
+function sizePanel(panel: Element, opts: Pick<ModalOptions, 'maxHeight' | 'width'>): void {
+  const width = opts.width ?? WIDTH;
+  createEffect(() => {
+    panel.setProp('width', Math.max(4, Math.floor(readSize(width, 'width'))));
+  });
+  const { maxHeight } = opts;
+  if (maxHeight !== undefined) {
+    createEffect(() => {
+      panel.setProp('max-height', Math.max(1, Math.floor(readSize(maxHeight, 'maxHeight'))));
+    });
+  }
+}
+
 /** A `body` function's answer, which has to be an element. */
 function bodyElement(build: () => Element): Element {
   const made = build();
@@ -325,6 +404,14 @@ function openModalUntracked<T>(host: ModalHost, opts: ModalOptions<T>): ModalHan
   }
   if (opts.title !== undefined && typeof opts.title !== 'string') {
     throw new TypeError(`Expected a modal title to be a string`);
+  }
+  if (opts.width !== undefined && !isSize(opts.width)) {
+    throw new TypeError(`Expected a modal width to be a number, a State, a Computed or a function`);
+  }
+  if (opts.maxHeight !== undefined && !isSize(opts.maxHeight)) {
+    throw new TypeError(
+      `Expected a modal maxHeight to be a number, a State, a Computed or a function`
+    );
   }
   if (
     opts.body !== undefined &&
@@ -408,27 +495,6 @@ function openModalUntracked<T>(host: ModalHost, opts: ModalOptions<T>): ModalHan
     }
   };
 
-  // built under the dialog's owner, with the body function: a `Button` each
-  // (SIG-199) -- Enter, Space and a left click press it, and its focus is its own,
-  // the brackets and the focus role on the label, drawn from the element's
-  // `onFocusChange` rather than from the router's focus signal -- and a button's
-  // `disabled` is read in an effect, which has to go when the dialog does. Built
-  // here rather than with the validation above, after the checks that can refuse
-  // the call have run: a body function has made effects by the time it returns, so
-  // a call refused for a bad option should not have run it
-  const owned = buildOwned(host, () => ({
-    body: typeof opts.body === 'function' ? bodyElement(opts.body) : undefined,
-    buttons: actions.map((action, at) =>
-      Button({
-        disabled: conditions[at],
-        label: action.label,
-        onPress: () => press(action),
-        props: { class: 'sigil-modal-action' },
-      })
-    ),
-  }));
-  const { buttons } = owned.value;
-
   const border = (opts.ascii ?? !unicodeSupported()) ? 'ascii' : 'round';
   const panel = box({
     'border-style': border,
@@ -440,8 +506,33 @@ function openModalUntracked<T>(host: ModalHost, opts: ModalOptions<T>): ModalHan
     'padding-right': 1,
     position: 'relative',
     ...opts.props,
-    width: Math.max(4, Math.floor(opts.width ?? WIDTH)),
   });
+
+  // built under the dialog's owner, with the body function: a `Button` each
+  // (SIG-199) -- Enter, Space and a left click press it, and its focus is its own,
+  // the brackets and the focus role on the label, drawn from the element's
+  // `onFocusChange` rather than from the router's focus signal -- and a button's
+  // `disabled` is read in an effect, which has to go when the dialog does. Built
+  // here rather than with the validation above, after the checks that can refuse
+  // the call have run: a body function has made effects by the time it returns, so
+  // a call refused for a bad option should not have run it
+  const owned = buildOwned(host, () => {
+    // first, so a size that is not a number leaves no body built. Each is an effect of the
+    // dialog's own, which is what makes a resize a write to the panel and not a new panel
+    sizePanel(panel, opts);
+    return {
+      body: typeof opts.body === 'function' ? bodyElement(opts.body) : undefined,
+      buttons: actions.map((action, at) =>
+        Button({
+          disabled: conditions[at],
+          label: action.label,
+          onPress: () => press(action),
+          props: { class: 'sigil-modal-action' },
+        })
+      ),
+    };
+  });
+  const { buttons } = owned.value;
 
   // what makes the panel opaque. A box with no background paints nothing in its
   // empty cells, and a background colour is no answer: it is dropped at colour
