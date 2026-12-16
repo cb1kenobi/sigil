@@ -84,5 +84,11 @@ export const ROWS: readonly Row[] = [
   { label: 'Markdown, 1.3 MB', name: 'a.md', text: () => markdownOf(1_300_000) },
   { label: 'Markdown, 2 MB', name: 'a.md', text: () => markdownOf(2_000_000) },
   { label: 'Markdown, 4 MB', name: 'a.md', text: () => markdownOf(4_000_000) },
-  { label: 'Markdown, 8 MB', name: 'a.md', text: () => markdownOf(8_000_000) },
+  // past `MAX_PREVIEW`, so the preview says it is too long and this measures the
+  // text area beside it: raise the limit by hand to see what the preview costs here
+  {
+    label: 'Markdown, 8 MB (past the preview limit)',
+    name: 'a.md',
+    text: () => markdownOf(8_000_000),
+  },
 ];

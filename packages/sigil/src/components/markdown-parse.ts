@@ -1219,7 +1219,11 @@ function readList(
     // lines would be read as
     const known = trace?.take(i, ordered, kind);
     if (known !== undefined) {
-      items.push(...known.items);
+      // a loop and not a spread: a list of a hundred thousand items is a call with
+      // that many arguments, which the stack refuses
+      for (const item of known.items) {
+        items.push(item);
+      }
       i = known.at;
       if (known.ends) {
         break;

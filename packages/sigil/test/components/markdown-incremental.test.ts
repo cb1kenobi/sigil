@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vitest';
  * Its whole contract is the first half of that, so the main test is a
  * differential: a parser fed a sequence of random edits, compared with a full
  * read of every document along the way. The lines the edits are made of are
- * the ones that change what a neighbour means -- a fence that swallows what
+ * the ones that change what a neighbor means -- a fence that swallows what
  * follows it, a delimiter row that turns a line above into a table, a definition
  * that gives a reference above it a target, a footnote that renumbers the others,
  * an item that joins a list.
@@ -278,6 +278,22 @@ describe('markdownParser()', () => {
     expect(third).toStrictEqual(first);
     expect(third.items[599]).toBe(second.items[599]);
   });
+
+  it('should read an edit in a list of a million items', () => {
+    // the items an earlier read has are handed to the list a call at a time, and
+    // a call with that many arguments is what the stack refuses. Whether it was
+    // read right is every other test's; this one is whether it was read
+    const source = '- item\n'.repeat(1_000_000);
+    const parse = markdownParser();
+    parse(source);
+    for (const edited of [`${source}x`, `x\n\n${source}`]) {
+      const list = parse(edited).find((block) => block.type === 'list') as Extract<
+        MarkdownBlock,
+        { type: 'list' }
+      >;
+      expect(list.items).toHaveLength(1_000_000);
+    }
+  }, 120_000);
 
   it('should hand back the blocks above and below an edit that adds a line', () => {
     const lines = Array.from({ length: 100 }, (_, n) => `- item ${n}\n\nparagraph ${n}`);

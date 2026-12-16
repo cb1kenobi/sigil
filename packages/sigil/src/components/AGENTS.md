@@ -14646,7 +14646,7 @@ document to its blocks that remembers the last one, and what it returns is what
   read by one piece of code however it was reached, and what the incremental parser
   can get wrong is only **which** of their earlier answers it keeps. That is also
   why it is a differential test that pins it and not a list of cases: a sequence of
-  random edits over a vocabulary of lines that change what their neighbours mean --
+  random edits over a vocabulary of lines that change what their neighbors mean --
   a fence that swallows what is below it, a delimiter row that makes the line above
   a table header, a definition that gives a reference above it a target, a footnote
   that renumbers the others, an item that joins a list or splits one -- and
