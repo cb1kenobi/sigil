@@ -887,7 +887,7 @@ scripts it will not run are something a caller has to be told; they arrive as
       Each read has a deadline of its own, `LISTING_DEADLINE` (SIG-1126's 40 s; 20 s for a while,
       which a cold first read on node 22 failed; 40 s again in SIG-1127; set again in SIG-1213),
       and the case makes several slow steps in a row --
-      the first read, the install with its stop (30 s on Windows), the reads that wait for bun and
+      the first read, the install with its stop (`INSTALL_WINDOWS`, 30 s in SIG-1128), the reads that wait for bun and
       git to show up, and the wait and read that check the tree is gone -- each with a limit of its
       own and none counted against the others. A run in which each was slow and one read hung
       reached vitest's timeout (90 s then) first, and that failure says only that the test timed out, which is

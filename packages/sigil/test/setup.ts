@@ -1,4 +1,3 @@
-import { startSampler } from './listing-sampler.js';
 import { REMOVAL_TIMEOUT, removeTempDirs } from './temp.js';
 import { afterAll } from 'vitest';
 
@@ -12,6 +11,3 @@ afterAll(removeTempDirs, REMOVAL_TIMEOUT);
 // likely to have it exported, would see hundreds of prompt tests fail. The tests
 // of the line forms stub it themselves
 delete process.env.SIGIL_ACCESSIBLE;
-
-// TEMPORARY (SIG-1166): a sampler of the process table, started once per Windows CI job
-startSampler();
