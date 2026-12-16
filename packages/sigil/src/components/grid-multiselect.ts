@@ -37,6 +37,7 @@ import {
   promptAsLines,
   promptBuiltRows,
   promptChoice,
+  promptCountBounds,
   promptCountComplaint,
   promptFooter,
   promptHeadLine,
@@ -318,18 +319,11 @@ export function gridMultiselect<R = string, C = string>(
   const columnCells = (c: number): number[] =>
     Array.from({ length: rowCount }, (_, r) => cellAt(r, c));
 
-  const min = opts.min ?? (opts.required ? 1 : 0);
-  const max = opts.max ?? Number.POSITIVE_INFINITY;
-
-  // asked rather than compared, since every comparison with `NaN` is false
-  if (!Number.isInteger(min) || min < 0 || (max !== Infinity && !Number.isInteger(max))) {
-    return Promise.reject(
-      new PromptError(`"${opts.message}" has a min or max that is not a whole number`)
-    );
+  const bounds = promptCountBounds(opts);
+  if (bounds instanceof PromptError) {
+    return Promise.reject(bounds);
   }
-  if (min > max) {
-    return Promise.reject(new PromptError(`"${opts.message}" has a min greater than its max`));
-  }
+  const { max, min } = bounds;
 
   // what starts ticked: a starting answer replaces every `selected`, and nothing
   // that is not on offer is ever ticked

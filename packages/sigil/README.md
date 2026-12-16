@@ -9605,8 +9605,11 @@ there for a component you write yourself too:
   when nothing else is on offer. `promptCountComplaint(count, min, max)`, from the
   same subpath, is what a prompt that ticks several answers says when the count
   is wrong -- `Choose at least one`, `Choose at least 2`, `Choose at most 3` --
-  or `undefined` when it is not. `multiselect()`, `groupMultiselect()` and
-  `autocompleteMultiselect()` all ask them.
+  or `undefined` when it is not. `promptCountBounds({ message, min, max, required })`,
+  also from the `prompt` subpath, reads the options those two judge a count against:
+  `{ min, max }`, with `required` as a `min` of 1 and no `max` as unlimited, or a
+  `PromptError` for a fraction, a `NaN` or a `min` over the `max`. `multiselect()`,
+  `groupMultiselect()`, `gridMultiselect()` and `autocompleteMultiselect()` all ask them.
 - `promptBuiltRows(count, build)`, from `@ttylabs/sigil/components/prompt`, is a
   list prompt's list with only the rows on screen in it. `build(i)` makes row
   `i`, an object whose `row` is the element, the first time the window reaches

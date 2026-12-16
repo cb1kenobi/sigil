@@ -18,7 +18,13 @@ import {
   progressTotal,
   progressView,
 } from '../../src/components/progress.js';
-import { promptCountComplaint, promptBuiltRows, promptSeek } from '../../src/components/prompt.js';
+import {
+  PromptError,
+  promptCountBounds,
+  promptCountComplaint,
+  promptBuiltRows,
+  promptSeek,
+} from '../../src/components/prompt.js';
 import { decimalPlaces } from '../../src/components/slider.js';
 import { DIGIT_COLUMNS } from '../../src/components/table.js';
 import { TREE_FIXED } from '../../src/components/tree.js';
@@ -124,6 +130,33 @@ describe('promptBuiltRows()', () => {
   it('should take a window taller than the list as the whole list, and a room of nothing as one row', () => {
     expect(list(2).draw(0, 10)).toEqual(['row 0', 'row 1']);
     expect(list(5).draw(2, 0)).toEqual(['row 2']);
+  });
+});
+
+describe('promptCountBounds()', () => {
+  it('should read required as a min of one and no max as unlimited', () => {
+    expect(promptCountBounds({ message: 'Q?' })).toEqual({ max: Infinity, min: 0 });
+    expect(promptCountBounds({ message: 'Q?', required: true })).toEqual({ max: Infinity, min: 1 });
+    expect(promptCountBounds({ max: 3, message: 'Q?', min: 2, required: true })).toEqual({
+      max: 3,
+      min: 2,
+    });
+  });
+
+  it('should refuse what is not a whole number, naming the question', () => {
+    for (const bad of [{ min: 1.5 }, { min: -1 }, { max: 1.5 }, { max: Number.NaN }]) {
+      const bounds = promptCountBounds({ message: 'Q?', ...bad });
+      expect(bounds).toBeInstanceOf(PromptError);
+      expect((bounds as PromptError).message).toBe(
+        '"Q?" has a min or max that is not a whole number'
+      );
+    }
+  });
+
+  it('should refuse a min over the max', () => {
+    const bounds = promptCountBounds({ max: 1, message: 'Q?', min: 2 });
+
+    expect((bounds as PromptError).message).toBe('"Q?" has a min greater than its max');
   });
 });
 

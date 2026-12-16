@@ -702,6 +702,40 @@ function countComplaint(count: number, min: number, max: number): string | undef
   return undefined;
 }
 
+/**
+ * The fewest and the most a prompt that ticks several answers allows, read off its
+ * options -- or why they are not a pair it can judge a count against.
+ *
+ * Every prompt that ticks several asks it -- `multiselect()`, `groupMultiselect()`,
+ * `gridMultiselect()` and both forms of `autocompleteMultiselect()` -- so that
+ * `min`, `max` and `required` mean one thing and are refused in one set of words.
+ * `required` is a `min` of 1, and an unset `max` is unlimited. Published as
+ * `promptCountBounds()`.
+ *
+ * Asked rather than compared, because every comparison with `NaN` is false: a `max`
+ * of `NaN` would accept any number of choices and say nothing about it.
+ *
+ * @param opts - The prompt's question and its `min`, `max` and `required`.
+ * @returns The bounds, or the error to refuse the prompt with.
+ */
+function countBounds(opts: {
+  max?: number;
+  message: string;
+  min?: number;
+  required?: boolean;
+}): { max: number; min: number } | PromptError {
+  const min = opts.min ?? (opts.required ? 1 : 0);
+  const max = opts.max ?? Number.POSITIVE_INFINITY;
+
+  if (!Number.isInteger(min) || min < 0 || (max !== Infinity && !Number.isInteger(max))) {
+    return new PromptError(`"${opts.message}" has a min or max that is not a whole number`);
+  }
+  if (min > max) {
+    return new PromptError(`"${opts.message}" has a min greater than its max`);
+  }
+  return { max, min };
+}
+
 /** What a prompt's tree and its key handling are, built together under an owner. */
 interface Handlers<T> {
   /**
@@ -3131,19 +3165,11 @@ export function multiselect<T = string>(opts: MultiselectOptions<T>): Promise<T[
     return Promise.reject(offer);
   }
 
-  const min = opts.min ?? (opts.required ? 1 : 0);
-  const max = opts.max ?? Number.POSITIVE_INFINITY;
-
-  // asked rather than compared, because every comparison with `NaN` is false: a
-  // `max` of `NaN` would accept any number of choices and say nothing about it
-  if (!Number.isInteger(min) || min < 0 || (max !== Infinity && !Number.isInteger(max))) {
-    return Promise.reject(
-      new PromptError(`"${opts.message}" has a min or max that is not a whole number`)
-    );
+  const bounds = countBounds(opts);
+  if (bounds instanceof PromptError) {
+    return Promise.reject(bounds);
   }
-  if (min > max) {
-    return Promise.reject(new PromptError(`"${opts.message}" has a min greater than its max`));
-  }
+  const { max, min } = bounds;
 
   const { items } = offer;
   let { active } = offer;
@@ -4287,6 +4313,11 @@ function lineMultiselect<T>(
  * `autocompleteMultiselect()` twice. A second walk is a second answer to where
  * Down goes, and a second copy of a message is one a reword reaches half of.
  *
+ * `promptCountBounds()` joined them for the other half of that judgment (SIG-1252): the
+ * guard on `min` and `max` that `multiselect()`, `groupMultiselect()`, both forms of
+ * `autocompleteMultiselect()` and `gridMultiselect()` each wrote out, where
+ * `promptCountComplaint()` is what reads a count against them.
+ *
  * `promptBuiltRows()` joined them the same way (SIG-424): it is the window of
  * built rows `select()` and `multiselect()` draw through, and
  * `groupMultiselect()` built every row of its own list instead, so a key there
@@ -4296,6 +4327,7 @@ function lineMultiselect<T>(
 export {
   answered as promptAnswered,
   answerFits as promptAnswerFits,
+  countBounds as promptCountBounds,
   countComplaint as promptCountComplaint,
   answerSlot as promptAnswerSlot,
   promptFooter,

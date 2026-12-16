@@ -7923,13 +7923,16 @@ of them is a search and replace and no decision here depends on one.
   adds is `◐`, local to the module for `groupMultiselect()`'s reason, and `‹` and `›`
   for the hidden columns. The disabled mark is `-` because it needs no fallback.
   Both test files pass with `TERM=dumb` set.
-- **Min and max are checked here as `groupMultiselect()` and `multiselect()`
-  check them: a third copy of the whole-number guard.** Their messages are one
-  function, `promptCountComplaint()`; the three lines that read `min` and `max` off
-  the options and refuse a fraction or a `NaN` are still copied between three
-  prompts, and a fourth makes extracting them a reason rather than a tidy-up. It
-  was left for a change of its own, since it would touch `prompt.ts`'s published
-  surface.
+- **Min and max are read by `promptCountBounds()`, which this prompt shares with
+  every prompt that ticks several.** The whole-number guard -- `required` as a
+  `min` of 1, a fraction or a `NaN` refused, a `min` over the `max` refused -- was
+  written out in `multiselect()`, `groupMultiselect()` and both forms of
+  `autocompleteMultiselect()`, and this prompt would have been a fourth copy: it
+  is one function in `prompt.ts` now, published from the `prompt` subpath beside
+  `promptCountComplaint()`, which says what is wrong with a count and is asked
+  with what this returns. The messages and the rejection are what they were.
+  `shared-helpers.test.ts` holds the function, and each prompt's own test still
+  holds its refusal.
 
 What is deliberately not done: a cell with its own `description`; a row or column
 that groups others; a corner heading that ticks everything; reordering; and a
