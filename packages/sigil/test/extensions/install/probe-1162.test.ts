@@ -49,7 +49,7 @@ module.exports = async function run(v, box, wait) {
   while (Date.now() - t0 < (v.wait || wait) && !existsSync(mark) && !(result.exit && Date.now() - t0 > result.exit.ms + 1000)) await new Promise((r) => setTimeout(r, 50));
   if (existsSync(mark)) { result.markMs = Date.now() - t0; result.mark = readFileSync(mark, 'utf-8').trim(); await new Promise((r) => setTimeout(r, 500)); }
   if (existsSync(mark + '.info')) result.info = readFileSync(mark + '.info', 'utf-8').trim();
-  if (existsSync(mark + '.results')) result.results = readFileSync(mark + '.results', 'utf-8').trim().split(/\r?\n/);
+  if (existsSync(mark + '.results')) result.results = readFileSync(mark + '.results', 'utf-8').trim().split('\\n');
   if (existsSync(mark + '.err')) result.err = readFileSync(mark + '.err', 'utf-8').trim();
   if (!result.mark) {
     const q = spawnSync(SYSTEM + '\\\\System32\\\\tasklist.exe', ['/FI', 'PID eq ' + child.pid, '/FO', 'LIST', '/V'], { encoding: 'utf-8' });
