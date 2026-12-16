@@ -967,9 +967,13 @@ the entry it belongs to.
   exported, which is TS2420 for any app compiling without `skipLibCheck` and was
   invisible to this repository, which compiles with it. So the three classes say
   nothing after their name now, and the use sites that ask for a `Producer` or a
-  `Consumer` check it structurally, as they did. `dist.test.ts` compiles every
-  subpath with `skipLibCheck: false` so the next one is found, and a second test
-  fails if any `.d.mts` holds the tag.
+  `Consumer` check it structurally, as they did.
+  `packages/cli/test/declarations.test.ts` compiles every published declaration
+  entry, this package's and the other packages', with `skipLibCheck: false` so
+  the next one is found (SIG-1233). It lives there rather than in `dist.test.ts`,
+  which reads one package: a test under `packages/sigil/test/` that opened
+  another package's `dist/` fails when only `@ttylabs/sigil` has been built.
+  `dist.test.ts` still fails if any of this package's `.d.mts` files holds the tag.
 
   **What is published for the toolchain.** `inEnglish()` is imported by name by
   `@ttylabs/cli` (`src/reference/markdown.ts`, `test/reference.test.ts`), so it carries no

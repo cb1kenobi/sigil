@@ -23,7 +23,10 @@ import { describe, expect, it } from 'vitest';
  * The check that no shipped file carries a raw control character is not here:
  * it is `should ship no raw control character` in
  * `packages/cli/test/cli.test.ts`, which reads every package's `dist/` with one
- * definition of the rule. What stays is the half only this package has.
+ * definition of the rule. The compile that fails when a declaration names
+ * something the build stripped is not here either: it is `should not name a
+ * member it omitted` in `packages/cli/test/declarations.test.ts` (SIG-1233).
+ * What stays is the half only this package has.
  */
 
 const execFileAsync = promisify(execFile);
@@ -1570,7 +1573,10 @@ describe('what the treemap loads', () => {
  * `Watcher` with their `version`, `sinks` and `state`, a `CellBuffer`'s raw views.
  * Removing a typed public field after 1.0 is a breaking change, so the marker has
  * to mean what it says, and this is the half that checks the output rather than
- * the tag.
+ * the tag. A public signature that still names what was removed is the other
+ * half, and it reads every published package, so it is `should not name a
+ * member it omitted` in `packages/cli/test/declarations.test.ts`. What this
+ * block reads is this package's `dist/` alone.
  */
 describe('the shipped declarations', () => {
   /** Every declaration file, subdirectories included, by path relative to `dist/`. */
@@ -1592,75 +1598,6 @@ describe('the shipped declarations', () => {
       readFileSync(join(dist, name), 'utf8').includes('@internal')
     );
     expect(marked).toEqual([]);
-  });
-
-  it('should not name a member it omitted', () => {
-    // the other half of stripping: `declare class State<T> implements Producer`
-    // survives the strip with the members `Producer` needs gone, and an app that
-    // compiles without `skipLibCheck` fails TS2420 over a package it did nothing
-    // wrong with. So every subpath is compiled with the check on, which finds
-    // that and any later declaration that refers to a removed member
-    const exports = (
-      JSON.parse(
-        readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'package.json'), 'utf8')
-      ) as { exports: Record<string, { types?: string } | string> }
-    ).exports;
-    const paths: Record<string, string[]> = {};
-    const subpaths: string[] = [];
-
-    for (const [key, value] of Object.entries(exports)) {
-      const types = typeof value === 'string' ? undefined : value.types;
-      if (types) {
-        const specifier = key === '.' ? '@ttylabs/sigil' : `@ttylabs/sigil/${key.slice(2)}`;
-        paths[specifier] = [join(dist, '..', types)];
-        subpaths.push(specifier);
-      }
-    }
-    expect(subpaths.length).toBeGreaterThan(40);
-
-    const dir = tempDir('sigil-declarations-');
-    writeFileSync(
-      join(dir, 'app.ts'),
-      subpaths
-        .map((specifier, i) => `import * as m${i} from '${specifier}'; void m${i};`)
-        .join('\n')
-    );
-    writeFileSync(
-      join(dir, 'tsconfig.json'),
-      JSON.stringify({
-        compilerOptions: {
-          module: 'esnext',
-          moduleResolution: 'bundler',
-          noEmit: true,
-          paths,
-          skipLibCheck: false,
-          strict: true,
-          types: ['node'],
-          typeRoots: [join(dist, '..', 'node_modules', '@types')],
-        },
-        files: ['app.ts'],
-      })
-    );
-
-    const tsc = join(dist, '..', 'node_modules', 'typescript', 'bin', 'tsc');
-    let output = '';
-    try {
-      execFileSync(process.execPath, [tsc, '-p', join(dir, 'tsconfig.json')], {
-        encoding: 'utf8',
-        stdio: 'pipe',
-      });
-    } catch (err) {
-      // the compiler reports on stdout, so anything on stderr or a bare non-zero exit
-      // is a `tsc` that never ran -- which an empty stdout alone would read as clean
-      const { stdout, stderr, status } = err as {
-        stdout?: string;
-        stderr?: string;
-        status?: number;
-      };
-      output = `exit ${status}\n${stdout ?? ''}${stderr ?? ''}`;
-    }
-
-    expect(output).toBe('');
   });
 
   // `id` is stripped from `Context<T>` as @internal, which left the type structural and

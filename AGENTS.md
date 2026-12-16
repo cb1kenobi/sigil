@@ -115,7 +115,12 @@ all read, so anything put there joins all of them silently -- and the seven
 entries that belong there are the ones the table above describes. What a new
 one costs is written down under "An XML config store" in `packages/config-xml`
 and was paid again, identically, for the YAML one, the screenshot one and the pty one:
-two `--filter` lists, two guards in `cli.test.ts`, and this paragraph. Which is the entry earning its
+two `--filter` lists, two guards in `cli.test.ts`, and this paragraph. Since
+SIG-1233 a new package also joins two lists in
+`packages/cli/test/declarations.test.ts`: the published package names, and
+`typed`, the packages that ship a declaration. That test reads every package's
+`dist/`, which is why it sits with the cross-package guards rather than under
+`packages/sigil/test/`. Which is the entry earning its
 keep -- the second time through, the list was a checklist rather than a
 discovery. The website is a private Next.js app at the top level, a workspace
 member so it shares the lockfile, with its own `website/turbo.json` overriding
