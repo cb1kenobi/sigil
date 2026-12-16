@@ -7241,7 +7241,7 @@ said and not the way that was least work:
   why, and `TOOLCHAIN` there lists the five so that `the toolchain's names` asks that they
   are on this entry and on no other.
 
-`PENDING` has the no-ticket group's `./components` names left in it and nothing else.
+The no-ticket group in `PENDING` is empty now: the components half merged before this one did.
 Sabotaged both ways. The documentation: a rename of the `charWidth()` paragraph's span fails
 `should document, allowlist, or list as pending ...` naming `./width exports charWidth`. The
 unexporting: `codes` put back on `./ansi` fails the decided check, and `emit` put back on
