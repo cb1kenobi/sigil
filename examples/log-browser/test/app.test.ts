@@ -402,7 +402,7 @@ describe.each([
     const text = (row: Element): string => row.children.map((run) => run.text).join('');
     expect(lit()).toHaveLength(1);
     expect(text(lit()[0] as Element)).toBe(
-      (logLines(it).at(-1) as string).replace(/^[│ ]+/, '').trimEnd()
+      (logLines(it).at(-1) as string).replace(/^[│| ]+/, '').trimEnd()
     );
     expect(it.screen()).toMatch(/line 5\d\d of 5\d\d {2}following/);
 
