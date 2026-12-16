@@ -1848,6 +1848,12 @@ All figures are as of 2026-12-14.
   beside two detected windows, though a second at 13.4 minutes was not
   explained). SIG-1162, SIG-1212 and SIG-1213 were not shown to be this: their
   timing fits, and no probe reproduced those symptoms.
+  The four slow first reads of the process listing that SIG-1127 recorded (17.2 s, past 20 s and
+  two of 40 s) were 9.5 to 12.9 minutes into their jobs, beside files that ran at 1.5 to 31 times their
+  usual duration in the same minutes, one of the four on node 24; two start inside the 3 to 11
+  minutes this entry found, and two are later and unattributed. The tests read the table with Bun now
+  (SIG-1166), which does not ask WMI, and "The listing is read with Bun on Windows" in
+  `packages/sigil/src/extensions/install/AGENTS.md` has the figures.
 
 ### What each entry loads at import, and what it only asks for (SIG-328)
 

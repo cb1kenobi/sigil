@@ -398,8 +398,8 @@ function bunIn(
 }
 
 /**
- * How long a PowerShell that reads the process table may say nothing before it is ended and
- * started again (SIG-1213). A listing is a program of its own (PowerShell, on Windows), and a hung
+ * How long a listing of the process table may say nothing before it is ended and started again
+ * (SIG-1213). A listing is a program of its own (PowerShell, and Bun since SIG-1166, on Windows), and a hung
  * one used to leave a test waiting out the test's own timeout and failing without saying which wait
  * it was (SIG-1126); then it was ended at a deadline and the read failed, and two jobs on 13 December
  * had a read that said nothing for 40 s, which the deadline could only report. Now it is ended and
@@ -421,35 +421,41 @@ function bunIn(
  *   `git.test.ts` took 72.8 s on the first job against 15.5 s and 11.8 s on the other two Windows
  *   jobs of its run, and 51.8 s on the second against 33.8 s.
  *
- * So a cold first read of PowerShell's listing is slow and not hung, 3.6 s at best and 17.2 s at worst of
- * the ones that answered, and the window had to be longer than the slowest of those or a slow start
- * was ended for being slow: that was 20 s, the 17.2 s and a margin. **Bun's listing is what the tests
- * read now (SIG-1166), and it has no cold start to size a window for**: it reads the table through
- * `kernel32` and never asks WMI, where PowerShell's first read waits for the machine's first
- * `Get-CimInstance` (3.3 to 10.2 s, nine jobs, three of them on node 26 and none past 4.4 s on node
- * 22). Bun's took 0.20 to 0.27 s as the first or the second program a job started and 0.12 to 0.34 s
- * in every one of 336 samples, beside the whole suite, against 0.40 to 1.26 s for PowerShell's own
- * samples. So the window is **10 s**, 30 times the slowest of those and a third of the 17.2 s that a
- * machine in a slow window once took for a PowerShell, which nothing says a Bun listing would
- * suffer to the same degree (`packages/sigil/src/extensions/install/AGENTS.md` has the figures and
- * what is not known). What a second attempt buys is **not known for the listing**. The locker's own retry did take the lock where the first PowerShell had said
- * nothing (SIG-1131), so a PowerShell that stalls on its own is helped by one; but the 17.2 s read
- * was the machine, which a second PowerShell started beside it showed by answering in the same
- * millisecond, and a retry of that waits on the same thing, which is why the window is above it.
- * `ps` on macOS answered in 154 ms at the median and 221 ms at the worst of 120 reads at a load of
- * 4.5. A 20 s silence cannot be told from here to be a stall or a slow machine, and nothing claims
- * it: the attempt count is printed and is in the failure (SIG-1162 is the open question of why a
- * PowerShell says nothing).
+ * So a cold first read of PowerShell's listing is slow and not hung, 3.6 s at best and 17.2 s at
+ * worst of the ones that answered, and its window had to be longer than the slowest of those or a
+ * slow start was ended for being slow: 20 s was that 17.2 s and a margin. Nine more cold first
+ * reads (SIG-1166, with nothing of this test's before them) took 3.3 to 10.2 s, none of them
+ * more than 4.4 s on node 22 or 24 and two of them 7.2 and 10.2 s on node 26, so it is a cold start
+ * that varies with what else is starting and not a property of a node version; the 17.2 s one and
+ * the three that were silent for 20 s and 40 s are explained under SIG-1166 in
+ * `packages/sigil/src/extensions/install/AGENTS.md`.
+ *
+ * **The tests read the table with Bun now, and the window is 10 s (SIG-1166).** Bun reads it
+ * through `kernel32` and never asks WMI, which is what PowerShell's first read waits for. It took
+ * 0.20 to 0.30 s as the first or the third program a job started, 32, 36 and 53 ms as the first
+ * read of the real-bun test, and 0.12 to 0.34 s in every one of 336 samples taken once in 15 s
+ * for 14 minutes beside the whole suite, in six jobs, against 0.40 to 1.26 s for PowerShell's.
+ * 10 s is thirty times that slowest, and a little more than half the 17.2 s a PowerShell once
+ * took on a machine in a slow window: nothing says how much longer a Bun listing would take in
+ * one, since none of the jobs that were measured had one. What a second attempt buys is **not
+ * known for the listing**. The locker's own retry did take the lock where the first PowerShell had
+ * said nothing (SIG-1131), so a PowerShell that stalls on its own is helped by one; but the 17.2 s
+ * read was the machine, which a second PowerShell started beside it showed by answering in the same
+ * millisecond, and a retry of that waits on the same thing. `ps` on macOS answered in 154 ms at the
+ * median and 221 ms at the worst of 120 reads at a load of 4.5. A 10 s silence cannot be told from
+ * here to be a stall or a slow machine, and nothing claims it: the attempt count is printed and is
+ * in the failure (SIG-1162 is the open question of why a PowerShell says nothing).
  */
 const LISTING_STALL = 10_000;
 
-/** How many PowerShells one read of the table starts: the first, and one more if it said nothing. */
+/** How many listings one read of the table starts: the first, and one more if it said nothing. */
 const LISTING_ATTEMPTS = 2;
 
 /**
  * How long one read of the process table may take, every attempt included: the stall of each, and
  * the end that follows each (`END_WAIT`, which a `taskkill` that is slow to answer may use up)
- * -- 10 s + 5 s + 10 s + 5 s, 30 s (SIG-1166; 50 s while the window was PowerShell's 20 s). A read that has said something and then never ends is the one
+ * -- 10 s + 5 s + 10 s + 5 s, 30 s (50 s while the window was PowerShell's 20 s, until SIG-1166). A
+ * read that has said something and then never ends is the one
  * thing this bounds beyond that, and it is the old deadline's job: ended and reported, rather than
  * waited for until the test's timeout.
  *
@@ -462,7 +468,7 @@ const LISTING_ATTEMPTS = 2;
  */
 const LISTING_DEADLINE = worstCase(LISTING_STALL, LISTING_ATTEMPTS);
 
-/** The install's own timeout on Windows, where PowerShell starts slowly (the test below). */
+/** The install's own timeout on Windows, where a first start is slow (the test below). */
 const INSTALL_WINDOWS = 30_000;
 
 /** What ending the tree may add to the install's stop: the manager's own `giveUp`. */
@@ -636,7 +642,7 @@ function systemListing(): Listing {
       : bunListing(LISTING_BUN);
 }
 
-/** What one read of the process table came to: the rows, and how many PowerShells it took. */
+/** What one read of the process table came to: the rows, and how many listings it took. */
 interface Read {
   /** How many were started: 1, unless the first said nothing for `stall` ms and was ended. */
   attempts: number;
@@ -946,7 +952,7 @@ async function stopRealBun(steps: RealBunSteps): Promise<void> {
     socket.on('error', () => undefined);
     socket.once('data', () => {
       // the request is there, so bun and git are running. Reading the table is a program
-      // of its own (PowerShell, on Windows), and one that starts slowly on a loaded runner
+      // of its own, and one that starts slowly on a loaded runner
       // reads it after the stop, when there is no bun to find: so it is read again until
       // it holds the tree, or the install is over (SIG-1123)
       reading ??= (async () => {
@@ -1001,18 +1007,7 @@ async function stopRealBun(steps: RealBunSteps): Promise<void> {
     // the listing works at all, which a table that holds nothing of this process says it
     // does not -- and the first read of it is the slow one, so it is not the one that is
     // timed against the stop
-    const probeFrom = Date.now(); // SIG-1166 probe
     const before = await listed(spent, 'the first read of the process table', listing);
-    console.info(
-      'PROBE1166 ' +
-        JSON.stringify({
-          label: 'real-first-read',
-          ms: Date.now() - probeFrom,
-          node: process.versions.node,
-          os: Math.round((await import('node:os')).uptime()),
-          time: new Date().toISOString(),
-        })
-    );
 
     expect(
       before.some((one) => one.pid === process.pid),
@@ -3395,7 +3390,7 @@ describe('the real bun', () => {
         install: (at, manifest, timeout) => installDependencies(at, manifest, { timeout }),
         spent: budgetOf(BUDGET),
         // a Windows runner starts bun, then git, then reads the process table with
-        // PowerShell, and the tree has to be read before the stop
+        // another bun, and the tree has to be read before the stop
         timeout: process.platform === 'win32' ? INSTALL_WINDOWS : 8000,
       });
     },
@@ -3898,7 +3893,20 @@ describe('the process tree a test reads from the table', () => {
       expect(read.table).toHaveLength(1);
     }, 30_000);
 
-    // the real thing, which only a Windows runner can say anything about: the first PowerShell
+    it("should leave the listing's own row out of the table (SIG-1166)", async () => {
+      // a listing is a process of the table it prints, and Bun's is named `bun.exe` as the bun a test
+      // started is, so a row that is the listing itself is not one that anybody asked for
+      const read = await readTable(
+        standIn(`console.log(process.pid + ' 1 sh -c x'); console.log('4 1 sh -c y')`),
+        30_000,
+        10_000,
+        2
+      );
+
+      expect(read.table.map((one) => one.pid)).toEqual([4]);
+    }, 30_000);
+
+    // the real thing, which only a Windows runner can say anything about: the first listing
     // sleeps before it reads the table, as a hung one does, and the second reads it. Late in the
     // describe so that the first read of the job, which is the slow one, was another test's
     it.skipIf(process.platform !== 'win32').each([

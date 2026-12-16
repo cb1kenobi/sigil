@@ -716,7 +716,8 @@ scripts it will not run are something a caller has to be told; they arrive as
     socket that accepts and never answers: bun starts `git clone`, which starts
     `git remote-http`, so there is bun and at least that git, waiting on nothing. The tree is read
     from the process table when the server sees the request (`ps -axo` off Windows,
-    `Get-CimInstance Win32_Process` through PowerShell on it, since `tasklist` has no parent),
+    a Bun program that reads it through `kernel32` on it since SIG-1166, and `Get-CimInstance
+    Win32_Process` through PowerShell where there is no bun, since `tasklist` has no parent),
     because after the timeout it is gone and would prove nothing; a git has to be in it, every pid
     in it must then be gone, and the message must not say something "did not end". Sabotaged on
     POSIX by dropping `detached`: bun's `git` outlives it and the test fails on that pid
@@ -2768,23 +2769,90 @@ asserted by reading the record and the mount's directory back.
       ended. `worstCase(stall, attempts)` is `attempts x (stall + END_WAIT)`, and `lockWait()` and the
       listing's deadline are both built from it.
 
-      **The listing's numbers.** `LISTING_STALL` is 20 s and `LISTING_ATTEMPTS` 2, so
-      `LISTING_DEADLINE` is 2 x (20 + 5) = 50 s, and it is not 15 s as the locker's `PS_WAIT` is:
-      that was set from twelve measured starts of 0.5 to 1.8 s, while a **listing's** cold first read
-      has been measured at 17.2 s on a slow machine (SIG-1127), which a window of 15 s would end for
-      being slow. A retry of that read waits on the same machine, so what the second attempt is worth
-      to the listing is **not known**; it is known only for the locker, whose retry took the lock in
-      the job where the first had said nothing. `TEST_TIMEOUT` went from 120 s to 130 s with the
-      deadline (40 s to 50 s), as it went from 90 s to 120 s in SIG-1127, so that the steps' sum
-      (10 + 5 + 50 + 30 + 10 = 105 s) keeps the 10 s it had under `BUDGET`; `should leave the install
-      its time...` holds each figure. The attempt count is printed when a read took more than one
+      **The listing's numbers.** `LISTING_STALL` is 10 s and `LISTING_ATTEMPTS` 2, so
+      `LISTING_DEADLINE` is 2 x (10 + 5) = 30 s (it was 20 s and 50 s in SIG-1213, while the listing was
+      PowerShell's; SIG-1166 below). It is not 15 s as the locker's `PS_WAIT` is: that was set from
+      twelve measured starts of 0.5 to 1.8 s, while a PowerShell **listing's** cold first read had
+      been measured at 17.2 s on a slow machine (SIG-1127), and a Bun listing's slowest sample is
+      0.34 s, 30 times under the window it has. A retry of a slow read waits on the same machine, so
+      what the second attempt is worth to the listing is **not known**; it is known only for the
+      locker, whose retry took the lock in the job where the first had said nothing.
+      `TEST_TIMEOUT` went from 120 s to 130 s with the deadline (40 s to 50 s in SIG-1213), as it went
+      from 90 s to 120 s in SIG-1127, and **stayed 130 s** when the deadline came down, so that the
+      steps' sum (10 + 5 + 30 + 30 + 10 = 85 s) has 30 s under `BUDGET` where it had 10 s: the
+      timeout bounds a failing test, costs a passing one nothing, and its lowering was not what
+      SIG-1166 asked; `should leave the install its time...` holds each figure. The attempt count is printed when a read took more than one
       and is in the failure of one that did not answer. **Proved:** the helper has stand-ins that
       stall on the first attempt and answer on the second (`retry-stalled.test.ts`, on every
       platform, a real `taskkill` on Windows), the locker has the same over a shell script
       (`locker.test.ts`, POSIX only, since node cannot spawn a `.cmd` without a shell), and on
       Windows the real listing is made to stall by `LISTING_STALL`, the listing's own `HOLD_STALL`:
-      the first PowerShell sleeps before it reads, the second reads, and `readTable()` says it took
-      two.
+      the first listing sleeps before it reads, the second reads, and `readTable()` says it took
+      two (for Bun's and for PowerShell's, SIG-1166).
+
+      **The listing is read with Bun on Windows, and the slow first reads were not node 22's
+      (SIG-1166).** SIG-1127's seven cold first reads had two that took 17.2 s and more than 20 s,
+      both on node 22, and nobody knew what the machine was doing. Measured on `windows-latest`
+      through this PR's own CI (runs 49729527475, 49735076543, 49739478965 and 49743467690, image
+      20261207.335.1 but for one node 26 job on 20261213.340.1, the Storage Service already
+      stopped by `test.yml` as SIG-1219 says, so the burst that entry describes was not there to
+      be measured), three ways:
+
+      1. **The first read with nothing before it, nine times.** Three jobs read it as the real-bun test
+         does (a copy of bun and a listening server before it) and six as the first or second program a
+         temporary sampler started at the beginning of the job (the first test file's setup), in
+         the two orders there are of PowerShell and Bun first. PowerShell's cold
+         `Get-CimInstance` took **3.9 s (node 24), 3.9 s (22), 4.2 s (26); 4.3 s (24), 4.1 s (22),
+         10.2 s (26); 3.3 s (24), 4.3 s (22), 7.2 s (26)**: 3.3 to 10.2 s, the same on node 22 as on 24
+         and slower on 26 twice, with the second read of a job taking 0.65 to 1.1 s and every later
+         one 0.40 to 1.26 s (336 samples, once in 15 s for 14 minutes, six jobs). It is a cold start,
+         which a PowerShell started first pays whatever else the job is starting, and not a property
+         of node 22.
+      2. **A cheaper listing, as the first program and as the third.** `tasklist` has no parent
+         (0.19 to 0.37 s) and `wmic` is not on the image (`ENOENT`), so the one that is cheaper
+         and has the parent is Bun's own FFI: `CreateToolhelp32Snapshot` for the pids, parents and
+         names, and a limited handle for each path and creation time, which is every column
+         `Get-CimInstance` gave and no WMI. It took **0.20 to 0.30 s as the first or the third program
+         of a job, 32, 36 and 53 ms as the real-bun test's first read, and 0.12 to 0.34 s in every
+         one of 336 samples**, in the same jobs as the PowerShell samples above (0.40 to 1.26 s), and
+         a start of an empty `node` took about the same as it. The program is
+         `test/fixtures/process-table.mjs`, and `systemListing()` uses it where a `bun` is on
+         `PATH` and PowerShell where there is none, which is a developer's machine and never CI,
+         where a missing bun fails the real-bun test.
+      3. **The four slow reads, one by one, from the logs the earlier runs left.** Each was
+         **9.5 to 12.9 minutes after its job's log began**, and each job had files that were slow in
+         the same minutes, which the other two Windows jobs of its run did not: run 49103947300 (node
+         22, 17.2 s, read at 9.6 minutes) had `completion-install.test.ts` take 27.8 s against 0.9 s and
+         0.8 s and `git.test.ts` 20.9 s against 13.2 s and 12.9 s; run 49095445702 (node 22, past
+         20 s, 12.9 minutes) had `git.test.ts` take 31.4 s against 11.5 s and 16.1 s; run 49147245628
+         (node 22, silent for 40 s, 11.6 minutes), 72.8 s against 15.5 s and 11.8 s; run
+         49150401552 (**node 24**, silent for 40 s, 9.5 minutes), 51.8 s against 36.7 s (node 22) and
+         33.8 s. Those are SIG-1219's victim files in SIG-1219's window, and two of the four start inside
+         the 3 to 11 minutes that entry found for a stall; the other two are later than any it
+         found and are **unattributed**, like its longer windows. One of the four was on node 24, and
+         SIG-1219 counted stalls in 3.7%, 5.5% and 4.3% of 1,019 jobs on 22, 24 and 26.
+
+      **Explained, as far as it goes:** a cold PowerShell first read is 3 to 10 s on a healthy
+      runner, and the 17 s and more were reads inside a window in which the whole VM was slow, which
+      is not node 22's. **Not shown:** what the VM was doing in the two windows that do not fit
+      SIG-1219's, and whether Bun's listing is as much slower than its 0.34 s as PowerShell's was
+      than its 0.5 s when the VM is in one -- none of the nine jobs measured here had a slow
+      window (no sample was over 1.3 s), because the Storage Service is stopped now, so Bun's is
+      measured warm and cold and not under the conditions that made the first one slow. That is what
+      the window of 10 s is for: 30 times Bun's slowest sample and a little over half the
+      slowest PowerShell read, with `LISTING_DEADLINE` of 30 s in place of 50 s, and the retry
+      still there for a listing that says nothing. The sampler is not kept: it was a second reader
+      of the same table, started by `setup.ts` in the first worker of a Windows job and read by a
+      test at the end, and every figure above is from the log of that run. **Pinned by**
+      `should read this process out of the real table`, which on Windows asks the row of its own
+      process for the name, the path it was started as, a creation time and a parent -- each of
+      which the real-bun test's matching and its pid-reuse check read, and the second of which
+      `Get-CimInstance` gave for free -- and by the Windows case that ends a stalled listing, which
+      now runs for Bun's and for PowerShell's. A table does not hold the listing's own row
+      (`readTable()` drops the pid of the process it started): bun is named `bun.exe` on both
+      sides, and the box's bun is found by name when its path is not matched. Sabotaged: the
+      window put back to 20 s fails `should leave the install its time...`, and the filter taken
+      out fails `should leave the listing's own row out of the table`.
 
       **What PR #1111's failed attempt was, and it was not this.** Run 49238053891, node 22 Windows,
       attempt 1: one test hit its 10 s timeout (`npm.EXE` had run 0.1 s of the 10), and two
