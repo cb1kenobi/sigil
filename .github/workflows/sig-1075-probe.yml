@@ -29,15 +29,11 @@ jobs:
           HOME: ${{ runner.temp }}
         with:
           bun-version: 1.4.4
-      - name: The real managers
-        shell: bash
-        run: |
-          pnpm vitest run packages/sigil/test/extensions/install/dependencies.test.ts -t "should run a dependency" --reporter=verbose > "$RUNNER_TEMP/out.txt" 2>&1 || true
-          grep -a "should run a dependency\|Tests " "$RUNNER_TEMP/out.txt" | grep -av "^ *↓ *@.*opted" | head -40; grep -a -A12 "AssertionError" "$RUNNER_TEMP/out.txt" | head -40
       - name: Sabotage, the yarn override removed
         shell: bash
         run: |
           sed -i.bak "/allowEnv: { yarn_ignore_scripts: 'false' }/d" packages/sigil/src/extensions/install/dependencies.ts
           git diff --stat
           pnpm vitest run packages/sigil/test/extensions/install/dependencies.test.ts -t "should run a dependency" --reporter=verbose > "$RUNNER_TEMP/out.txt" 2>&1 || true
-          grep -a "should run a dependency\|Tests " "$RUNNER_TEMP/out.txt" | grep -av "^ *↓ *@.*opted" | head -40; grep -a -A12 "AssertionError" "$RUNNER_TEMP/out.txt" | head -40
+          grep -a "should run a dependency\|Tests " "$RUNNER_TEMP/out.txt" | grep -av "^ *↓ *@.*opted" | head -40; grep -a -A12 "AssertionError" "$RUNNER_TEMP/out.txt" | head -40 || true
+          true
