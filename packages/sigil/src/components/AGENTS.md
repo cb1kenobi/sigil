@@ -16990,7 +16990,7 @@ was reached, the measurements and the sabotage pass are in
   `tokensOf()` itself. Over 50,000 lines with a regex highlighter a keystroke costs
   **about 20ms**, half of it the hook: a whole-value hook is O(value) by
   definition. A highlighter that carries `lines` -- `highlightCode()` does, for
-  JavaScript, TypeScript, JSON, the shell, YAML and a diff -- is driven a line at a time
+  JavaScript, TypeScript, JSON, the shell, YAML, a diff and Markdown -- is driven a line at a time
   instead: the area keeps the state each line starts in and the spans of each line
   as offsets into the line, and an edit lexes the lines it changed and as many
   after as it takes to reach one that ends in the state it ended in before

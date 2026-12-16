@@ -124,13 +124,13 @@ What a key costs in a long file is what is left once nothing is lexed again. A
 highlighted 50,000-line file spent nearly all of 29.5 ms highlighting the whole
 value again, which the plain-text line beside it showed, and the text area now lexes
 only the lines an edit changed for TypeScript, JavaScript, JSON, the shell (SIG-848),
-YAML and a diff (SIG-382): a highlighted file is within noise of the same file as
+YAML, a diff (SIG-382) and Markdown (SIG-849): a highlighted file is within noise of the same file as
 text, and what both pay is the area's own work on a value of that length. Putting the
 whole value through `highlightCode()` again, which is what `highlight` did with a
 function that carries no `lines`, was 33 ms a key over these 1.9 MB, with the selection count
 below still in it, so the incremental path is about 30 ms of a key and not a rounding. Opening is the
 other half: the first lex of a file is read whole, and is the 37 ms between the two
-50,000-line rows. Markdown files are still read whole.
+50,000-line rows.
 
 Most of the 8 ms a key cost in that file before this change was neither of those.
 The footer's count of what is selected joined and split the whole value on every key

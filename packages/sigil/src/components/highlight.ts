@@ -2066,11 +2066,11 @@ function fencedLine(
 type Closer = (needle: string, at: number, end: number) => number;
 
 /**
- * The searches for a closing delimiter, one per delimiter for the whole document.
+ * The searches for a closing delimiter, one per delimiter, over the text it is made for.
  *
- * One per document rather than per line, which is the difference that matters: a
- * search that finds nothing on its line runs on to the next occurrence, and per line
- * that is a scan to the end of the document from every line that asks.
+ * Made once per line, over that line's own text: a search that finds nothing is
+ * remembered, so a line of a thousand unclosed `*`s costs one scan for a `*` and not a
+ * thousand, and no search can run past the line it was asked about.
  */
 function closers(code: string): Closer {
   const finders = new Map<string, (at: number) => number>();
