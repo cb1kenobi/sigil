@@ -243,7 +243,6 @@ export const PENDING_TYPES: readonly PendingTypes[] = [
         'MarkdownOptions',
         'MarkdownView',
         'MarkdownViewerProps',
-        'MaskAlphabet',
         'MaskSlot',
         'MaskedTextOptions',
         'MenuAnchor',
@@ -303,7 +302,6 @@ export const PENDING_TYPES: readonly PendingTypes[] = [
         'PromptLineKeyAt',
         'PromptLineKeyDone',
         'PromptLineRead',
-        'QrCode',
         'QrEcc',
         'QrEncodeOptions',
         'QrForm',
@@ -478,7 +476,6 @@ export const PENDING_TYPES: readonly PendingTypes[] = [
         'DecryptPlan',
         'DecryptPlanOptions',
         'DecryptRevealOptions',
-        'MaskAlphabet',
       ],
       './components/diff': [
         'DiffBlock',
@@ -609,7 +606,6 @@ export const PENDING_TYPES: readonly PendingTypes[] = [
         'TextOptions',
       ],
       './components/qrcode': [
-        'QrCode',
         'QrEcc',
         'QrEncodeOptions',
         'QrForm',
