@@ -1151,52 +1151,6 @@ not building it addresses the 72ms." This is not building it.
   `scrollTo(0, 0)` calls in the file manager and the editor preview reset to the top and
   are not this.
 
-- **No other box keeps its offset in range, because no component or example needed
-  it to (SIG-764).** SIG-750 left a question open: an app that scrolls its own
-  `overflow: hidden` box with `scrollTo()` still draws a blank view past the end, and
-  the two ways to answer it -- an element-level opt-in read where `keepInRange()` is
-  read, or exporting the helper -- were to be picked only if something needed one. The
-  audit says nothing does, so neither was built. It looked at every writer of a scroll
-  offset in `src/components/`, in `examples/` and in `demos/`, rather than at the three
-  components the ticket named:
-  - **`Pager`, `ListView`, `DataTable`, `DiffView` and `MarkdownViewer`** are a
-    `ScrollBox` underneath, so they have the rule already. `DataTable` is a `ListView`.
-    `ListView` and `DataTable` also clamp a list that shrank in `rekey()`, so a swapped
-    `State` never reaches the box's own rule; a `scrollTo()` past the end, and a pager
-    whose filter hid the rows it was scrolled to, do reach it and are answered by it.
-  - **`CodeView`** does not scroll. It is a column of rows with no clip and no offset,
-    which is what a pager or a markdown block puts in a scroll box of its own.
-  - **`Menu`** scrolls an `overflow: hidden` list by hand and is already safe, twice
-    over: `reveal()` runs from the popup's `onLayout` and clamps to `rows.length - view`
-    before it moves anything, so a view that grew is brought back, and a menu closes on
-    a resize, so its screen never changes under an offset.
-  - **`TextField`, `Repl` and `TextArea`** scroll past the end on purpose or draw their
-    own rows. This is the case that kept the rule out of the layout engine, and an
-    opt-in would have been one more way to turn it on for them.
-  - **The examples** all scroll through a `ScrollBox`'s viewport: the cloud shell and
-    the chat read it with `scrollControl()`, and the file manager and the editor only
-    `scrollTo(0, 0)`. No example, and no demo, carries a clipping box that it scrolls
-    itself and does not clamp: `demos/element/06-panes.js` writes its own limit on
-    every notch and its pane is a fixed height, and `02-overlay.js` wraps its step.
-    `scrollBy()` and `scrollIntoView()` clamp to `scrollRange()` where they write.
-
-  So there is no failing reproduction to show, and that is the finding rather than a
-  gap. The only box that can be left past the end is one an app builds and scrolls
-  itself, and the answer for it is `ScrollBox` -- a `children` box with the same
-  clip, keys and wheel -- or `scrollBy()` for a move, which already clamps. A
-  mechanism added now would be designed against an app that does not exist, which is
-  how an option nobody can say when to set gets written. If one turns up, the shape
-  to start from is the one the ticket gave: take `keepInRange()` with its three
-  decisions (two layouts in a row, a `display: none` box keeps its offset, an offset
-  that is not finite) rather than a second implementation of them.
-
-  Pinned by `test/components/scroll-past-end.test.ts`, which drives each of the five
-  into the state the rule is for. Sabotaged by making `keepInRange()` answer `false`:
-  the list view given a number past the end, the filtered pager and the shrunk
-  markdown viewer fail with a blank view, and the list view and the data table whose
-  rows shrank still pass, which is `rekey()` doing its own work and the reason those
-  two are in the file as well.
-
 - **A `children` box's one child may be as narrow as the viewport
   (SIG-853).** The content wrapper is a row, so the child the app
   built is a flex item, and a flex item is as wide as its longest word unless it says
@@ -1244,19 +1198,41 @@ not building it addresses the 72ms." This is not building it.
   The ticket said to pick an opt-in or an export only if a component or an app has a
   box that scrolls itself and can draw blank, and the audit found none. Every
   component that holds a scrolled list is built on `ScrollBox`: `Pager`, `DiffView`,
-  `MarkdownViewer`, `ListView`, and through it `CodeView` and `DataTable`, whose own
-  offset is the scroll box's. The boxes that scroll without one are `TextField` and the
-  `Repl` line, which pass the end on purpose, `TerminalView`, which owns a scrollback
-  of its own, and `Menu`, which clamps in `reveal()` over a row count that cannot
-  change while it is open. In the demos, `element/02-overlay.js` and `element/06-panes.js` scroll a box of a fixed
-  height over a constant row count. In the examples, the chat and the cloud shell move a
-  `ScrollBox`'s viewport with `scrollBy()`, the system monitor clamps its own
-  `scrollTop()`, and the file manager and the editor preview scroll to the top.
-  When an app does have a box of its own that scrolls to the end, the shape is the one
-  this entry already records: the clamp is asked in the viewport's `onLayout`, after a
-  layout, and answers `true` for another one -- and the box has to see the same
-  offset and range on two layouts in a row before it corrects, keep a `display: none`
-  box's offset, and read a non-finite offset as the end or the start.
+  `MarkdownViewer` and `ListView`, which `DataTable` is built on. `ListView` (and so
+  `DataTable`) also clamps a list that shrank in `rekey()`, so a swapped `State` never
+  reaches the box's rule. `CodeView` does not scroll at all: it is a column of rows with
+  no clip and no offset, and what scrolls it is the box a pager, a diff or a markdown
+  block puts it in. The boxes that scroll without a `ScrollBox` are `TextField`, the
+  `Repl` line and `TextArea`, which pass the end on purpose or draw their own rows;
+  `TerminalView`, which owns a scrollback of its own clamped to `scrollbackLength`; and
+  `Menu`, which clamps in `reveal()` -- run from the popup's `onLayout`, so every layout
+  -- and closes on a resize, so its screen cannot change under an offset. In the demos,
+  `element/02-overlay.js` and `element/06-panes.js` scroll a box of a fixed height over
+  a constant row count. In the examples, the chat moves a `ScrollBox`'s viewport with
+  `scrollBy()`, which clamps where it writes; the cloud shell restores a remembered
+  offset with `scrollTo()` on one, which is safe only because the viewport is a
+  `ScrollBox`'s and the rule is the box's; the system monitor clamps its own
+  `scrollTop()` over a hand-rolled window; and the file manager and the editor preview
+  scroll to the top. `scrollIntoView()` clamps to `scrollRange()` where it writes, so
+  the focus ring and the debug overlay cannot leave one either.
+
+  **The case that remains is an app's own clipping box** (`overflow: hidden`, `scroll`
+  or `auto`) that it scrolls with `scrollTo()` and never clamps. Nothing here is one, so
+  there was no failing reproduction to show and none was invented. The answer for such
+  an app is `ScrollBox`, a `children` box with the same clip, keys and wheel, or
+  `scrollBy()` for a move. When one does turn up, the shape is the one this section
+  already records: the clamp is asked in the viewport's `onLayout`, after a layout, and
+  answers `true` for another one -- and the box has to see the same offset and range
+  on two layouts in a row before it corrects, keep a `display: none` box's offset, and
+  read a non-finite offset as the end or the start. Take `keepInRange()` itself rather
+  than a second copy of those three.
+
+  Pinned by `test/components/scroll-past-end.test.ts`, which drives `ListView`,
+  `DataTable`, `Pager`, `DiffView` and `MarkdownViewer` into the state the rule is
+  for. Sabotaged by making `keepInRange()` answer `false`: the list view given a
+  number past the end, the filtered pager, the shrunk markdown viewer and the shrunk
+  diff view fail with a blank view, and the list view and data table whose rows
+  shrank still pass, which is `rekey()` clamping on its own.
 
 - **A box squeezed to no rows draws no bar (SIG-893).** The track and the thumb are
   `position: absolute` with all four insets, so each is exactly the bar's own box -- and

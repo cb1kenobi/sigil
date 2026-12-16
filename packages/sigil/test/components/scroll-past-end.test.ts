@@ -1,5 +1,6 @@
 import { strip } from '../../src/ansi/index.js';
 import { DataTable } from '../../src/components/data-table.js';
+import { DiffView } from '../../src/components/diff-view.js';
 import { ListView } from '../../src/components/list-view.js';
 import { MarkdownViewer } from '../../src/components/markdown-viewer.js';
 import { createPager } from '../../src/components/pager.js';
@@ -14,12 +15,13 @@ import { describe, expect, it } from 'vitest';
  * nothing past the end of their content (SIG-764).
  *
  * `ScrollBox` keeps its own offset in range after a layout (SIG-750), and every
- * component here is one underneath, so what is asserted is that each reaches that
- * rule rather than carrying a viewport of its own that does not. The audit found no
- * component that does: `CodeView` does not scroll at all, `Menu` clamps in `reveal()`
- * on every layout and closes on a resize, and `TextField`, `Repl` and `TextArea`
- * scroll past the end on purpose. The rows are numbered, so a blank view is a view
- * with no `r` in it.
+ * component here is one underneath, so what is asserted is that each ends in range
+ * rather than carrying a viewport of its own that does not. Which clamp does it
+ * differs. The four that scroll past the end, or whose content shrank in a
+ * component with no clamp of its own, are `keepInRange()`'s and fail without it. The
+ * two where a list's rows shrank are `rekey()`'s own clamp and pass either way; they
+ * are here so that the day `rekey()` stops clamping, the box's rule is what answers.
+ * The rows are numbered, so a blank view is a view with none of them in it.
  */
 
 /** The box as drawn, colour taken off and the right edge trimmed. */
@@ -127,5 +129,27 @@ describe('a component that scrolls itself and is left past the end of its conten
     source.set('short one\n\nshort two');
     flush();
     expect(drawn(host, 6).join('\n')).toContain('short two');
+  });
+
+  it('should not draw a blank diff view when its content shrank under the offset', () => {
+    const side = (mark: string, count: number): string =>
+      Array.from({ length: count }, (_, i) => `${mark}${i}`).join('\n') + '\n';
+    const content = new State({ new: side('y', 40), old: side('x', 40) });
+    const host = DiffView({
+      ascii: false,
+      content,
+      lineNumbers: false,
+      props: { height: 6, width: 24 },
+      scrollbar: false,
+    });
+    drawn(host, 6);
+    viewportOf(host).scrollTo(0, 100000);
+    expect(drawn(host, 6).join('\n')).toContain('y39');
+
+    content.set({ new: side('y', 2), old: side('x', 2) });
+    flush();
+    const lines = drawn(host, 6).filter((line) => line.length > 0);
+    expect(lines.length).toBeGreaterThan(0);
+    expect(lines.join('\n')).toContain('y1');
   });
 });
