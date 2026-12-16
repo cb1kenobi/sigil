@@ -4518,22 +4518,89 @@ other is refused with numbers.
     first with Node's `ERR_PACKAGE_PATH_NOT_EXPORTED`, whose path names the runtime and its
     version, before any refusal can be printed.
 
-  **Decided: keep both declarations, and add no mechanism for that last case.** The
-  dependency is what makes the refusal print under npm, and dropping it would give npm the
-  failure pnpm has. Surviving the import would need code in front of it, and there is none to
-  put there: `dist/sigil.mjs` is the entry `sigil build` generates, it imports
-  `@ttylabs/sigil` at the top, and the bin is the file about a dozen tests and the docs
-  name. A hand-written launcher over a renamed build output, or a different first line for
-  **every** app's generated entry, is more than the failure it covers: a runtime that has
-  removed an export the toolchain loads, in a release that is not the toolchain's own, while
-  the two packages ship in lockstep. The install-time peer warning and the path in Node's own
-  error are what a pnpm user gets, and the refusal this file describes is what everyone else
-  gets. Not measured: a registry install of the published versions, because the only
-  versions on npm are the `0.0.1` placeholders (the `0.0.2` here is the `0.0.1` tarball
-  re-versioned, and the incompatible one the same with an export removed), and Yarn and Bun.
+  **Decided: keep both declarations, and put a launcher in front of the toolchain for that last
+  case (SIG-1120, then SIG-1152, Chris, 2026-12-16).** The dependency is what makes the refusal
+  print under npm, and dropping it would give npm the failure pnpm has. SIG-1120 added no
+  mechanism for the rest: `dist/sigil.mjs` is the entry `sigil build` generates, it imports
+  `@ttylabs/sigil` at the top, and a hand-written bin over a renamed build output looked like
+  more than a runtime that had dropped an export in a release that is not the toolchain's own,
+  while the two packages ship in lockstep. That was reversed, and the reason is the one thing
+  the measurement above could not rule out: **a peer dependency cannot be relied on to be in
+  range**, because pnpm links the app's own copy whatever it is, and nothing stops an app
+  depending on both packages at different versions either. Not measured then: a registry
+  install of the published versions, because the only versions on npm are the `0.0.1`
+  placeholders (the `0.0.2` here is the `0.0.1` tarball re-versioned, and the incompatible one
+  the same with an export removed), and Yarn and Bun.
+
+  **A launcher in front of the toolchain: the `sigil` bin asks the range of the runtime it is
+  about to import, and imports nothing from the runtime until it has (SIG-1152).** `bin` is
+  still `./dist/sigil.mjs`, and that file is now `src/launcher.ts`, bundled. What `sigil build`
+  generates is moved to `dist/toolchain.mjs` by `scripts/build-launcher.mjs`, which runs after
+  it in the package's `build` script -- a plain script, because `sigil build` writes one
+  executable, empties its output directory and treats `@ttylabs/sigil` as external, which is
+  the one thing the launcher must not. The launcher resolves `@ttylabs/sigil` the way the
+  toolchain's own `import` will (`import.meta.resolve()`, not `require.resolve()`, which also
+  reads `NODE_PATH`), reads the version off the nearest manifest above the file it found, and
+  asks `refuseRuntime()` -- the judgement `checkRuntime()` makes, over a version that is asked
+  for rather than read off an app -- so the refusal is **the same words and the same install
+  line**, and the two cannot come to disagree. Only then does it `import('./toolchain.mjs')`.
+
+  What it may import is the point of it, and it is held three ways. The build bundles
+  `runtime-range.ts`, the semver reader (`@ttylabs/sigil/extensions/install`) and the error
+  handler **from the copy of the runtime the toolchain was built against**, so the launcher
+  holds its own and loads nothing of the app's; it fails the build when the bundle imports
+  anything that is not a Node builtin (an unresolved import is only a warning to the bundler,
+  which leaves it external, so the check reads `chunk.imports`); and `should import nothing but
+  node builtins` reads the written file. To make that possible `runtimeVersion()`,
+  `ancestorsOf()` and `RUNTIME` moved to `src/build/runtime.ts`, which imports no parser:
+  `discover.ts` and `bundled-extensions.ts` do, and a bundle that included `oxc-parser`'s
+  bindings would load a native binary before the check it exists to make. `discover.ts`
+  re-exports `RUNTIME`, so its readers are unchanged. Unminified, **44 kB** as of this change
+  -- the error handler and the semver reader are most of it -- and it is written without a
+  minifier so the raw-control-character rule in the root file has nothing to fold.
+
+  **What it cannot judge it does not refuse.** A runtime it cannot resolve, or whose version it
+  cannot read, is left to the toolchain's own `import`, which says what is wrong with it; a
+  range that is not one (`workspace:^` in a checkout) says nothing, as in `checkRuntime()`. The
+  directory the package manager is read from is `process.cwd()`: no command has been read yet,
+  and `sigil build ./other` names an app only after the toolchain has loaded -- so a workspace
+  root run against a member is told the root's manager, which is the member's, and a directory
+  outside the app (`sigil build ../app`) is told `npm`, whatever the app uses. **`--version` and
+  `--help` are refused too**, which they were not before: under pnpm with an out-of-range
+  runtime the toolchain could not print either, and the refusal names both versions. Built apps
+  get no launcher, because `sigil build` has already judged the range, and `pnpm --filter
+  @ttylabs/cli dev` (`node src/sigil.ts`) goes straight to the toolchain, where `inspect()`
+  makes the same check for an app.
+
+  **Measured on pnpm and npm, with the real packed tarballs, before and after.** The recipe is
+  SIG-1120's: a registry for the `@ttylabs` scope that serves the packed `@ttylabs/cli` and
+  `@ttylabs/sigil` (everything else from npm), pnpm 12.29.0, npm 11.21.3, node 26.14.0, an app
+  that depends on `@ttylabs/sigil` `0.0.2` and `@ttylabs/cli` `0.0.1`, whose peer is `^0.0.1`.
+  The `0.0.2` is the `0.0.1` tarball re-versioned, and the "missing" one has `./error-handler`
+  taken out of its `exports`. "Before" is the same toolchain tarball with `dist/toolchain.mjs`
+  copied over `dist/sigil.mjs`, which is the bin as it was.
+
+  |              | runtime `0.0.2` that loads                                     | runtime `0.0.2` without `./error-handler`                                                                            |
+  | ------------ | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+  | pnpm, before | `sigil --version` is `0.0.1`; `sigil check` prints the refusal | **`ERR_PACKAGE_PATH_NOT_EXPORTED`** from both, path naming the runtime's `0.0.2`                                     |
+  | pnpm, after  | both print the refusal, exit 1                                 | both print the refusal, exit 1                                                                                       |
+  | npm, after   |                                                                | `sigil --version` is `0.0.1`; `sigil check` prints the refusal (the toolchain's own nested `0.0.1` is what it loads) |
+
+  The "after" refusal under pnpm is `Install a matching runtime: pnpm add '@ttylabs/sigil@^0.0.1'`.
+  Not measured: Yarn and Bun, and a registry install of the published versions.
+
+  Covered by `test/launcher.test.ts`, which lays a copy of the built toolchain out the way pnpm
+  does -- the toolchain and the runtime side by side in one `node_modules` -- with a runtime that
+  exports its root and nothing else: the toolchain run directly fails with
+  `ERR_PACKAGE_PATH_NOT_EXPORTED` (the control, so the layout cannot stop reproducing it
+  unnoticed), the bin prints the refusal naming `pnpm add`, a runtime in range and a `workspace:^` range load the toolchain, and a
+  runtime with no version is left to the import. Sabotaged by taking the `refuseRuntime()` call out
+  of `launcher.ts` and rebuilding: the two refusal tests fail and the others pass.
+  `runtime-range.test.ts` spawns `dist/toolchain.mjs` and not the bin, because the launcher
+  would refuse in that layout first and the tests there are about the toolchain's own check.
 
   **Which copy and which range are each read once, from the same place the rest of the
-  build already looks.** The app's is `runtimeVersion()` in `bundled-extensions.ts` -- the
+  build already looks.** The app's is `runtimeVersion()` in `runtime.ts` (SIG-1152; it was in `bundled-extensions.ts`) -- the
   nearest `node_modules` above the app's **real** path, which is where the bundler finds it
   (a symlinked root is resolved first, or a hoisted runtime is not above it), and not
   `require.resolve()`, which also reads `NODE_PATH` -- and the judgement is `satisfies()`
@@ -7063,7 +7130,7 @@ export became API by default and was found at the release that had to keep it.
   and a value is a value, as `declaredExports()` reads it, and the value check asks about
   it. A component's import decides a type **on every subpath that re-exports the same
   binding**, and not by spelling as it does a value. A type name is more generic than a
-  function's, and `DiffOptions`, `Layer`, `ListOptions` and `Selectable` are each declared
+  function's, and `DiffOptions`, `Layer` and `ListOptions` are each declared
   separately on more than one subpath, so matching by spelling would let a component's import
   of one settle the other with nobody having decided it. `declaredOrigins()` follows each
   export through the chunks to the declaration it names, so a barrel and the subpath it
@@ -7269,6 +7336,7 @@ said and not the way that was least work:
   reached one through the barrel imports the module that defines it now. Their **types**
   are left where they were -- `Definition`, `ListOptions`, `Parser`, `CsiSequence` and the
   rest -- because this test asks about values and a type check is its own follow-up (SIG-1231).
+  SIG-1239 settled them: `Parser`, `ParserHandler`, `CsiSequence` and `Param` went with `createParser()`.
 - **Moved to `@ttylabs/sigil/internal/toolchain`, 5, where the toolchain is the only caller.**
   `Expr`, `emit()`, `templateDiagnostic()`, `templateError()` and `textValue()`: the ticket
   named them, and `packages/cli/src/template/` and `build/compile-templates.ts` plus two test
@@ -7824,7 +7892,7 @@ about what a valid app is would be the worse half of the feature.
   does not do: it does not sweep `node/` or `bun/` (SIG-1181 adds that, below); and it does not remove a triple
   directory the same sweep emptied (SIG-1183 removes a dormant one, below). The cost is one
   `readdir` of `bun-targets/` and one of each triple on a download, which already spawns `tar` and
-  hashes an archive. A build that finds its runtime cached still sweeps nothing. A link in `bun-targets/` is not followed (`lstatSync()`), since the sweep writes a marker into what it finds and removes it once stale. **What it widens:** the window SIG-1134 records above, a sweep reading an entry stale and removing it just after another build marked it, was one a download _into that triple_ could open, and is now one any download can; it is the same microseconds, costs the other build a rerun, and uses nothing unverified. Tested in
+  hashes an archive. A build that finds its runtime cached still sweeps nothing. A link in `bun-targets/` to a directory is followed (`statSync()`, SIG-1200: a target's directory linked to another disk is supported, and a download into it follows the link, so the sweep must agree), and the link itself is never removed as dormant (SIG-1183's `rmdirSync()` is skipped for it, since on Windows it would remove the junction); what is _below_ it is not followed (SIG-1182). **What it widens:** the window SIG-1134 records above, a sweep reading an entry stale and removing it just after another build marked it, was one a download _into that triple_ could open, and is now one any download can; it is the same microseconds, costs the other build a rerun, and uses nothing unverified. Tested in
   `runtimes-sweep.test.ts`, sabotaged by removing the call.
 
   **A download sweeps `node/` and `bun/` both, so moving an app from one runtime to the other does
@@ -7834,7 +7902,7 @@ about what a valid app is would be the worse half of the feature.
   Bun -- for ever: the case the sweep exists for, by another route. `download()` now also calls
   `sweepHosts()`, which runs `sweep()` over whichever of `node/` and `bun/` it has not just swept.
   The same rule, best effort and silence as the triples, no setting, and a link where either
-  directory belongs is not followed (`lstatSync()`), for the reason `sweepTargets()` gives. It is a
+  directory belongs is followed to where it points (`statSync()`, SIG-1200: it was `lstatSync()` until then, which skipped the other directory while a download into the same link was followed, so the two paths disagreed; linking `node/` or `bun/` to a bigger disk is supported, and sweeping it follows). It is a
   second function beside `sweepTargets()` rather than a widening of it, because the two walk
   different things -- two fixed names and a directory of triples -- and a sibling edit to either
   (SIG-1182, SIG-1183) then stays in its own function. It costs one more `readdir` and a few `stat`s on a download, and it widens the SIG-1158 window again
@@ -7847,13 +7915,13 @@ about what a valid app is would be the worse half of the feature.
   is already stale, when the build removes the bundler it is about to use and fails once -- a rerun
   fetches it again. A build that finds its runtime cached still
   sweeps nothing. Tested in `runtimes-sweep-hosts.test.ts` both ways, sabotaged by removing the
-  call and, for the link, by `statSync()`; the SIG-1134 test "should sweep only the runtime it is
+  call and, for the link, by `lstatSync()` (SIG-1200 reversed what the test asserts: the linked directory is swept through the link); the SIG-1134 test "should sweep only the runtime it is
   downloading into" asserted the opposite and was removed from `runtimes-sweep.test.ts`.
 
   **The sweep follows no link below the directory it sweeps, and neither does a mark (SIG-1182).** SIG-1158 used `lstatSync()` for what is directly
   under `bun-targets/`; `sweepUnused()` now does for a version directory and for the marker in it, which
   were read with `statSync()`. A version directory that is a link, or a marker that is not a regular file,
-  is skipped: not marked, not removed, not read -- so an entry whose marker is a directory or a link is kept for ever, which a marker that is not a file has no business being. `markUsed()` follows no link either: it `lstat`s the marker before `utimes`, and creates a missing one with `wx`, which fails on a dangling link instead of making its target, because the use path (`resolve()`, `bunTargetRuntime()`, and a download filling an entry) would otherwise do what the sweep no longer does. The directory a sweep is _given_ is still followed: a download writes into it anyway. Measured before the change, on macOS: `utimes` followed a link and
+  is skipped: not marked, not removed, not read -- so an entry whose marker is a directory or a link is kept for ever, which a marker that is not a file has no business being. `markUsed()` follows no link either: it `lstat`s the marker before `utimes`, and creates a missing one with `wx`, which fails on a dangling link instead of making its target, because the use path (`resolve()`, `bunTargetRuntime()`, and a download filling an entry) would otherwise do what the sweep no longer does. The directory a sweep is _given_ is followed, and so is a link where the other host directory or a Bun target's directory belongs (SIG-1200): a download writes into it through the link anyway, and linking `node/`, `bun/` or a target's directory to another disk is supported, so sweeping and downloading agree. Only a link _below_ that directory is refused, which is this paragraph. Measured before the change, on macOS: `utimes` followed a link and
   put a `.sigil-used` into the directory it pointed at, and a marker that was a dangling link had
   `markUsed()` create its target through `writeFileSync()`; the thirty-day removal was _not_ a hole,
   since `rmSync()` removes a link and never what it points at (Windows measured since, below), so the ticket's "target removed" is the
@@ -7886,7 +7954,7 @@ about what a valid app is would be the worse half of the feature.
   entry another build made a moment ago, a file nobody here wrote -- is refused by the file system
   rather than judged by a listing that may be stale; and only after `sweep()` has been run over it.
   **Two:** only a triple that is empty and whose own modification time is more than thirty days old
-  is removed. A directory's modification time moves when an entry is made or removed in it, so the
+  is removed -- and a triple that is a link never is (SIG-1200), since `rmdirSync()` of a junction removes it on Windows. A directory's modification time moves when an entry is made or removed in it, so the
   sweep that empties a triple starts its thirty days instead of ending them, and a target somebody
   built for last week is not a candidate: the only build that can be about to make a triple is one
   reviving a target nobody has built for a month. The cost is that an abandoned target's directory

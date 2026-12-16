@@ -37,7 +37,6 @@ export {
   type MouseReport,
 } from './keys.js';
 export { type Line } from './line.js';
-export { type CsiSequence, type Param, type Parser, type ParserHandler } from './parser.js';
 export {
   type ChildExit,
   type EmulatorChild,

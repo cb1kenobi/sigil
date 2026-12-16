@@ -1238,8 +1238,8 @@ export function isDecided(
  * one, or as a value.
  *
  * "This binding" is where `isDecided()` matches a value by spelling alone. Type names are
- * more generic than function names, and four pending ones are spelled alike on subpaths
- * that declare them separately (`DiffOptions`, `Layer`, `ListOptions`, `Selectable`),
+ * more generic than function names, and some are spelled alike on subpaths
+ * that declare them separately (`DiffOptions`, `Layer`, `ListOptions`),
  * so a component's import of one would settle the other without anybody deciding it. A
  * barrel and the subpath it re-exports name one declaration, so they still agree.
  *

@@ -1,4 +1,3 @@
-import { runtimeVersion } from '../src/build/bundled-extensions.ts';
 import {
   addCommand,
   detectedManager,
@@ -8,6 +7,7 @@ import {
   pnpFileOf,
 } from '../src/build/package-manager.ts';
 import { checkRuntime } from '../src/build/runtime-range.ts';
+import { runtimeVersion } from '../src/build/runtime.ts';
 import { word } from '../src/shell.ts';
 import { bounded } from './boundary.ts';
 import { tempDir } from './temp.ts';

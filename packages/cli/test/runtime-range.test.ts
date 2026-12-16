@@ -268,7 +268,11 @@ describe('sigil check, from the built toolchain', () => {
       mkdirSync(dirname(link), { recursive: true });
       symlinkSync(realpathSync(join(cli, 'node_modules', name)), link, 'junction');
     }
-    return join(root, 'dist', 'sigil.mjs');
+    // the toolchain itself and not the bin, which is the launcher since SIG-1152: the launcher
+    // asks the same question of the copy the toolchain resolves, and in this layout that copy
+    // is the app's, so a bin would be refused there and never reach what these test.
+    // `launcher.test.ts` runs the bin
+    return join(root, 'dist', 'toolchain.mjs');
   }
 
   const fixture = join(here, 'fixtures', 'buildable');

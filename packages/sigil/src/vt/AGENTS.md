@@ -56,6 +56,9 @@ and `TextDecoder`, which is what the zero-dependency rule asks of it.
   non-empty slot is as likely to be a red channel; the colon form is one parameter and
   has nothing after it to skip; and a `0` among the channels is a channel and not a
   reset. All three are tests in `test/vt/emulator.test.ts`.
+- **The parser's types are not exported (SIG-1239).** `createParser()` is not (SIG-1229), so
+  `Parser`, `ParserHandler`, `CsiSequence` and `Param` went with it: nothing public takes or returns
+  one. The reasoning is under "Types were left as they were" in `packages/sigil/src/style/AGENTS.md`.
 - **The parser reads characters, and drops C1.** The caller decodes UTF-8 -- the
   emulator does, with a streaming `TextDecoder`, so a character a pipe split across
   two reads survives -- and the parser only has to hold a surrogate pair that a string

@@ -274,7 +274,9 @@ describe('the layers', () => {
   });
 
   it('should not export what the frame loop calls between layers', () => {
-    // SIG-1224: (the `AnimationFrame` type went with `Animator`; a type is not a key to read.)
+    // SIG-1224: (the `AnimationFrame` type went with `Animator`, and SIG-1239's `Selectable` and
+    // `SelectionRun` with the selection functions; a type is not a key to read, so
+    // `api-surface-types.test.ts` holds those off the declarations.)
     // each of these is one step the renderer or the input router runs in a frame, and
     // none means anything called outside one. They were exported by default because a barrel
     // re-exports whatever a module does, which is how a name becomes API without anybody
