@@ -119,11 +119,16 @@ function holdSlave(child: NodePtyChild): () => void {
   } catch {
     return () => {};
   }
+  let held = true;
   return () => {
-    try {
-      closeSync(fd);
-    } catch {
-      // already closed
+    // once: a number closed twice may by then be somebody else's
+    if (held) {
+      held = false;
+      try {
+        closeSync(fd);
+      } catch {
+        // already closed
+      }
     }
   };
 }

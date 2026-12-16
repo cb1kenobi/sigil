@@ -23,9 +23,10 @@ function alive(pid: number): boolean {
 }
 
 /**
- * Whether a process has ended, though nobody has been told: a zombie, which a process is
- * until node-pty's reaping reaches this process's event loop, and `alive()` cannot tell
- * from a running one. Only Linux can be asked, through `/proc`; elsewhere it is never so.
+ * Whether a process has ended, though this process has not been told: node-pty waits for
+ * a child in a thread of its own and reports on the event loop, so while the loop is
+ * blocked the child is gone, or briefly a zombie, which `alive()` cannot tell from a
+ * running one. Only Linux can be asked, through `/proc`; elsewhere it is never so.
  */
 function ended(pid: number): boolean {
   try {
@@ -196,7 +197,9 @@ describe('spawn() under Node', () => {
       pty.onData((data) => {
         bytes += data.length;
       });
-      // where the child cannot be asked, a second is far longer than a node takes to start
+      // where the child cannot be asked, a second is far longer than a node takes to start.
+      // That is only a busy host there: a macOS pty holds about 1 KB, so the child is still
+      // writing when the host reads again, and nothing was at risk
       const pause = new Int32Array(new SharedArrayBuffer(4));
       const start = Date.now();
       while (
@@ -214,6 +217,40 @@ describe('spawn() under Node', () => {
 
       expect(exit).toStrictEqual({ code: 3, signal: null });
       expect(atExit).toBe(6003);
+    }
+  );
+
+  it.skipIf(process.platform !== 'linux')(
+    'should not give back as output what is written to a child that has just ended (SIG-1203)',
+    async () => {
+      // the terminal is held open under Node 22 on Linux until the output has been read, and a
+      // child that left it in its cooked mode has the line discipline echo what is written to
+      // it. A key typed as the child ends is the ordinary case, and it must not come back
+      // through onData as though the child had written it
+      const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        const pty = spawn(process.execPath, [fixture('flood.mjs'), '10']);
+        const out = read(pty);
+        let done = false;
+        const exited = pty.exited.then(() => {
+          done = true;
+        });
+        await out.until('END');
+        // written only once the child is gone, since while it is alive its terminal echoes
+        // what is written to it, as any terminal does: `/proc` is what says so
+        while (!done) {
+          if (ended(pty.pid)) {
+            pty.write('zz\r');
+          }
+          await new Promise((resolve) => setImmediate(resolve));
+        }
+        await exited;
+        await sleep(250);
+
+        expect(out.text()).toBe('xxxxxxxxxxEND');
+      } finally {
+        quiet.mockRestore();
+      }
     }
   );
 

@@ -94,8 +94,9 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   wrote while the host was too busy to read it` makes it certain: a pty holds about
   12 KB (a flip buffer limited to 8 KB, and the line discipline's 4 KB), so the child
   writes 6,000 bytes, which fit, and the host waits synchronously until the child is a
-  zombie (`/proc/<pid>/stat`, since `kill(pid, 0)` succeeds for one and node-pty
-  reaps it only on the host's event loop) before it reads anything. With the hold taken
+  gone (`/proc/<pid>/stat`: node-pty waits for a child in a thread of its own and
+  reports only on the event loop, so the child is a zombie or already reaped while the
+  host has been told nothing) before it reads anything. With the hold taken
   out, Node 22.23.5 on `ubuntu-latest` delivered **4,095 of 6,003 bytes** -- exactly
   one read -- and Node 24.22.3 and 26.13.1 delivered all of them. A flood of 20,000
   does not do it, because the child is then still waiting for a reader when the host
@@ -112,11 +113,12 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   that is reported. That is the cost: **`exited` is 200 ms late under Node 22 on Linux**
   where it was immediate, and it is paid on every exit rather than only the ones that
   would have lost something, since nothing can tell those apart beforehand. It is gated
-  by `endsReadAtHangup()` on the platform and the libuv version, so Node 24 and 26 keep
-  the immediate exit; a name from node-pty that is not a string, or a device that will
+  by `endsReadAtHangup()` on the platform and the libuv version, so a Node with libuv 1.52 or
+  later (24.22 and 26 on CI) keeps the immediate exit, and an earlier 24.x does not; a name from node-pty that is not a string, or a device that will
   not open, leaves things as they were. The alternatives were a poll of the pid to hand
   the descriptor back sooner, which is a timer per child for a latency nobody has asked
-  for, and writing the limit down and asserting less, which leaves `exited`'s promise
+  for and which brings the hangup back the moment the descriptor is closed, so the
+  backlog would have to be read first, and writing the limit down and asserting less, which leaves `exited`'s promise
   false for a child that writes a screenful and exits. Whether it holds is measured
   where it can be: the test above on a Node 22 runner, which failed there with the hold
   taken out and passes with it. The size of the loss without the hold is measured above;
