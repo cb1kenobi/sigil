@@ -58,7 +58,7 @@ const askLog = join(root, 'askpass.log');
 writeFileSync(askpass, `#!/bin/sh\necho "$1" >> "${askLog}"\necho '${PASS}'\n`);
 chmodSync(askpass, 0o755);
 const sshCommand = `ssh -v -i ${key} -o IdentitiesOnly=yes -o IdentityAgent=none -o UserKnownHostsFile=${join(root, 'known')} -o StrictHostKeyChecking=no`;
-writeFileSync(join(root, 'env.json'), JSON.stringify({ askpass, askLog, sshCommand, url, port, root }));
+writeFileSync(join(root, 'env.json'), JSON.stringify({ askpass, askLog, sshCommand: sshCommand.replace('ssh -v ', 'ssh '), url, port, root }));
 
 const base = { ...process.env, GIT_SSH_COMMAND: sshCommand, GIT_TERMINAL_PROMPT: '0' };
 delete base.SSH_AUTH_SOCK;

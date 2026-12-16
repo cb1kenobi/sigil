@@ -49,7 +49,7 @@ describe.skipIf(file === undefined)('probe: a manager over ssh', () => {
           writeFileSync(join(gitBin, 'ssh'), `#!/bin/sh\nexec "${REAL_SSH}" "$@"\n`, { mode: 0o755 });
           const keep = ['PATH', 'BUN_INSTALL_CACHE_DIR', 'XDG_CACHE_HOME', 'npm_config_cache', 'PNPM_HOME', 'YARN_CACHE_FOLDER', 'GIT_SSH_COMMAND', 'GIT_TERMINAL_PROMPT', 'SSH_ASKPASS', 'SSH_ASKPASS_REQUIRE', 'DISPLAY', 'SSH_AUTH_SOCK'];
           const saved = Object.fromEntries(keep.map((k) => [k, process.env[k]]));
-          process.env.PATH = [dirs[label]!, ...(name === 'npm' ? [] : [bin]), gitBin].join(delimiter);
+          process.env.PATH = [dirs[label]!, ...(name === 'npm' ? [] : [bin]), gitBin, ...(name === 'npm' ? ['/usr/bin', '/bin'] : [])].join(delimiter);
           process.env.BUN_INSTALL_CACHE_DIR = join(box, 'bun-cache');
           process.env.XDG_CACHE_HOME = join(box, 'xdg');
           process.env.npm_config_cache = join(box, 'npm-cache');
