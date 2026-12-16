@@ -2928,14 +2928,14 @@ example's, which is the claim SIG-712 makes and `cloud-shell` already made once.
   `enableSelection()` call dropped fails the first two in each syntax, the `selectable` props
   fail the third, and the `enableSelection()` line dropped from an entry fails its test.
 
-- **The transcript builds only the messages in view, because measured it was 26 to 33 ms a
-  piece at three hundred replies (SIG-857).** The ticket asked whether a long conversation
+- **The transcript builds only the messages in view, because measured, 45% of the pieces at
+  three hundred replies took longer than a frame (SIG-857).** The ticket asked whether a long conversation
   needs windowing by bubble, a `MarkdownViewer` per reply, or nothing, and said to measure
   first, since SIG-771's incremental layout was thought to be the real cost. It had
   landed, and it was not enough. `examples/chat/scripts/benchmark.js` runs the chat itself (`root.ui.ts`, over
   `runApp()` and a terminal that only counts, 100 by 40) with N earlier replies behind
   it, then streams replies in and times each piece that lands: the piece let through, and the
-  frame that shows it. N is typed through the line editor and answered by the real
+  frame that shows it, over 300 pieces unless `--pieces` says more. N is typed through the line editor and answered by the real
   `streamReply()`, the canned Markdown cycled (code, shell, JSON, a table, a list, a quote), so
   every bubble is built as a live one is. The harness is the system monitor's `measureFrames()`,
   which gained a `ready` hook and `countingTerminal()` its `stdin` for this, and nothing else
@@ -2952,17 +2952,21 @@ example's, which is the claim SIG-712 makes and `cloud-shell` already made once.
   | 300             |          28,376 |     26.5 to 32.5 |     61 to 76 |   123 to 148 |            374 | 0.67 to 0.69 | 1.39 to 1.45 | 2.29 to 2.43 |
   | 1,000           |          93,676 |       100 to 151 |   232 to 300 |   484 to 547 |            374 | 0.67 to 0.70 | 1.48 to 1.63 | 2.64 to 4.28 |
 
-  The frame is the whole of it -- letting a piece through is 0.02 ms -- and it grows with
-  the tree and not with what changed: 51 to 55 elements changed and 53 to 58 were restyled a
-  piece at every size. Why the layout is not incremental for this edit was not isolated here;
-  the likely reason is the one "Incremental layout" in `packages/sigil/src/layout/AGENTS.md`
-  records for an append or a wider text, that the climb ends at the root and the root places
-  every row. Three hundred replies is
-  over a frame at 60 a second, 16.7 ms, at its median and well over it at p95, and the real
-  assistant's `pace` is 25 ms between pieces, so a frame takes as long as the wait for the next
-  piece and the prompt is typed into the same loop. That is the budget the full-screen entry in
-  `packages/sigil/src/renderer/AGENTS.md` holds the system monitor to (3 ms a frame), and the
-  decision is **window by bubble**: `src/transcript.ts`.
+  **The cost is two populations, and a median says which one it landed in.** The "before"
+  p50 above is over the script's default 300 pieces, which fall mostly inside one expensive
+  reply; over 900 pieces the p50 at 300 replies is 3.0 ms and **45% of the pieces are over
+  16.7 ms** (the script prints that share), with a p95 of 76 ms, and at 1,000 replies it is the
+  same 45% with a p95 of 278 ms. Measured in chunks of fifty pieces with the windowing off, the
+  medians alternate between about 1.5 ms and 40 to 60 ms over the same 28,000-element tree, so
+  the layout is incremental for some pieces and not for the others; which kind is the second was
+  not isolated here. Letting a piece through is 0.02 ms and 47 to 55 elements change a piece in
+  both populations, so the frame is all of it. A frame at 60 a second is 16.7 ms and the real
+  assistant's `pace` is 25 ms between pieces, so half the pieces taking a frame or more, with a
+  p95 of several frames, is a reply that stutters while the prompt is typed into the same loop.
+  After the change the same run is 0% over a frame at 300 and at 1,000 replies, with a p50 of
+  0.54 to 0.55 and a p95 of 1.5. The full-screen entry in
+  `packages/sigil/src/renderer/AGENTS.md` holds the system monitor to 3 ms a frame, and the
+  decision here is **window by bubble**: `src/transcript.ts`.
   `MarkdownViewer` per reply was never the answer -- a reply is one or two pieces, which is
   SIG-468's own note -- and "nothing" is what the table above measured.
 

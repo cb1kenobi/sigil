@@ -3,8 +3,9 @@
  *
  * A reply is about a hundred elements once its Markdown is drawn, so a conversation of
  * three hundred of them is thirty thousand, and the frame that shows the next piece of the
- * reply on the end of it laid out the whole of that: 35 to 55 ms, measured, where the
- * budget for a frame at 60 a second is 16.7. So the transcript builds the messages in
+ * reply on the end of it laid out the whole of that: a piece took over 16.7 ms, a frame at 60 a
+ * second, about half the time at three hundred replies and up to 150 ms (see the chat entry in
+ * `examples/AGENTS.md`). So the transcript builds the messages in
  * view and a page either side of them, and puts two spacers where the rest are, which is
  * what `ScrollBox`'s `rows` does for rows of one height. A bubble is not one height, and
  * `rows` holds a **fixed** one on purpose, so the heights here are the layout's: a message
@@ -290,7 +291,6 @@ export function createTranscript(options: TranscriptOptions): Transcript {
           return at === undefined || message === undefined ? [] : [{ at, element, message }];
         })
         .sort((a, b) => a.at - b.at);
-      let delta = 0;
       for (const { at, element, message } of here) {
         const height = element.box?.height;
         if (height === undefined) {
@@ -301,10 +301,9 @@ export function createTranscript(options: TranscriptOptions): Transcript {
         if (known.get(message.id) === rows) {
           continue;
         }
-        if (anchored && (tops[at] ?? 0) + delta + was <= y) {
+        if (anchored && (tops[at] ?? 0) + was <= y) {
           shift += rows - was;
         }
-        delta += rows - was;
         known.set(message.id, rows);
         moved = true;
       }

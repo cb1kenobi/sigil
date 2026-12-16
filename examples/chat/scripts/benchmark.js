@@ -64,6 +64,10 @@ const ASKS = [
 /** Milliseconds, to two places. */
 const ms = (n) => n.toFixed(2);
 
+/** The share of the pieces that took longer than a frame at 60 a second, as a percentage. */
+const over = (pieces) =>
+  `${((pieces.filter((piece) => piece > 1000 / 60).length / pieces.length) * 100).toFixed(0)}%`;
+
 /** One turn of the event loop, after every microtask has had its go. */
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -183,7 +187,7 @@ console.log(
 );
 console.log(`${values.columns}x${values.rows}, ${values.pieces} pieces after 30 to warm up\n`);
 console.log(
-  'earlier   elements   piece p50   p95     max     frame p50   step p50   bytes p50   changed p50   resolved p50'
+  'earlier   elements   piece p50   p95     max     over 16.7   frame p50   step p50   bytes p50   changed p50   resolved p50'
 );
 
 for (const replies of values.replies.split(',').map(Number)) {
@@ -208,7 +212,8 @@ for (const replies of values.replies.split(',').map(Number)) {
   console.log(
     `${String(replies).padStart(7)}   ${String(frames.at(-1)?.stats?.elements).padStart(8)}   ` +
       `${ms(percentile(pieces, 50)).padStart(9)}   ${ms(percentile(pieces, 95)).padStart(5)}   ` +
-      `${ms(Math.max(...pieces)).padStart(5)}   ${ms(
+      `${ms(Math.max(...pieces)).padStart(5)}   ` +
+      `${over(pieces).padStart(9)}   ${ms(
         percentile(
           frames.map((f) => f.ms),
           50
