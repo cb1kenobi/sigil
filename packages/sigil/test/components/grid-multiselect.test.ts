@@ -675,6 +675,22 @@ describe('gridMultiselect() in a terminal that is too small', () => {
     ]);
   });
 
+  it('should still show the marker for more columns after one that fills the room', async () => {
+    const { answer, ui } = ask(
+      { columns: ['x'.repeat(40), 'b', 'c'], count: false, rows: ['x64'] },
+      { columns: 40, rows: 8 }
+    );
+
+    await tick();
+
+    expect(screen(ui)[1]).toMatch(/…  ›$/);
+    for (const line of ui.log) {
+      expect(line.length).toBeLessThanOrEqual(40);
+    }
+
+    await cancel(ui, answer);
+  });
+
   it('should keep the highlighted row on screen in a grid taller than the terminal', async () => {
     const rows = Array.from({ length: 20 }, (_, i) => `row-${i}`);
     const { answer, ui } = ask({ rows, selectableHeadings: false }, { columns: 40, rows: 8 });

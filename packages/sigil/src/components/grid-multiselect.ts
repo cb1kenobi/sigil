@@ -155,7 +155,7 @@ interface HeadSlot extends Slot {
 interface RowView {
   /** The cells, in column order. */
   cells: Slot[];
-  /** The blank (or `‹`) before the first column. */
+  /** The blank before the first column, which is where the head row draws `‹`. */
   edge: Element;
   head: HeadSlot;
   row: Element;
@@ -560,9 +560,10 @@ export function gridMultiselect<R = string, C = string>(
     const columnLabels = columnChoices.map((choice) => toDisplayText(label(choice)));
     // as a row's, but a column's label with no box goes over the boxes under it, which
     // are two columns in from the edge
-    // -- and no column is wider than the room the row headings leave, so that a label
-    // longer than the line is cut instead of taking the line
-    const columnRoom = Math.max(3, Math.max(1, terminal.width) - rowWidth - GAP - 1);
+    // -- and no column is wider than the room the row headings leave, less its own gap
+    // and the marker for columns past it, so that a label longer than the line is cut
+    // instead of taking the line, and the marker is still on screen
+    const columnRoom = Math.max(3, Math.max(1, terminal.width) - rowWidth - GAP - GAP - 1);
     const columnWidths = columnChoices.map((_, c) =>
       Math.min(
         columnRoom,
@@ -806,7 +807,6 @@ export function gridMultiselect<R = string, C = string>(
 
       views.draw(rowStart, room(), (v, r) => {
         v.row.setProps({ display: 'flex' });
-        v.edge.setText('');
         paintHead(
           v.head,
           'row',

@@ -7805,7 +7805,7 @@ set of values across the top, another down the side, a box at each crossing, and
 an answer that is the ticked pairs. Asked for to pick build targets, platforms
 across and architectures down. It is its own module built on the exports at the
 bottom of `prompt.ts` the way `groupMultiselect()` is, and takes its rows through
-`promptBuiltRows()`, its judgement of `min` and `max` from `promptCountComplaint()`,
+`promptBuiltRows()`, its judgment of `min` and `max` from `promptCountComplaint()`,
 its footer from `promptFooter()` and its keys from `promptKeys()` -- the same five
 lines for the same five gestures, so the two prompts cannot describe one gesture
 differently. **The name, the `{ row, column }` answer and `count` were chosen by
@@ -7882,11 +7882,13 @@ of them is a search and replace and no decision here depends on one.
   way a list is: the first column drawn is the smallest move that keeps the
   cursor's column on screen, a `‹` stands where columns are hidden before and a `›`
   after, and the cursor walking onto a hidden column scrolls to it rather than
-  being refused. Two limits keep the grid a grid at any width, and neither is
-  measured in what the data wants. **A row label is held to two fifths of the line**
+  being refused. Two limits keep the grid a grid down to about thirteen columns, and
+  neither is measured in what the data wants; below that the floors (a row label of
+  three, a column of three) add up to more than the line, and the cells are
+  clipped though Space still ticks them. **A row label is held to two fifths of the line**
   -- one long label otherwise leaves room for one column, which is worse than losing
   its tail -- and cut with `truncate()`'s ellipsis; and **a column is at most the
-  room the row headings leave**, so a label longer than the line is cut and is never
+  room the row headings leave, less its gap and the marker**, so a label longer than the line is cut and is never
   wider than the screen. Rows are windowed by `promptBuiltRows()`, which builds only
   the rows on screen; a built row holds a slot for every column, so a key costs the
   rows on screen times the columns, which is the width of the data and is not what
