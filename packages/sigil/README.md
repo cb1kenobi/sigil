@@ -11571,7 +11571,9 @@ an address so that it can be printed. `removeScratch()` is exported for the same
 removes a directory a tool made for itself, retries what a busy file system refuses, and never
 throws, so a `finally` that calls it cannot replace the error it is unwinding. It returns whether
 that removal threw, so a caller can tell a refusal from a directory that is there again because
-something else put it back. Use it only where something else reclaims what it could not remove.
+something else put it back. `{ retry: false }` tries the removal once, for a directory the caller
+has just been refused and has reason to think is still held: on Windows a refusal that is retried
+costs about two seconds. Use it only where something else reclaims what it could not remove.
 
 ### `sigil/coerce`
 
