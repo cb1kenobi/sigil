@@ -49,10 +49,13 @@
  *   --terminal` and is not run under node. A terminal is read by nothing while a trial runs,
  *   which is what a pipe nobody reads is, and a seventh trial is a reader instead of a writer.
  * - `--read` is the other side of the pipe: a node process that reads its own stdin as a pipe,
- *   spawns a child with `stdio: 'inherit'` or without, and is then sent bytes. `'inherit'` clears
- *   `O_NONBLOCK` on a shared stdin as it does on a shared stdout, and what a blocking file does
- *   to libuv's read loop is what this looks at: whether the process's own event loop keeps
- *   running (a timer every 20 ms) once the bytes have been read and nothing more has come.
+ *   spawns a child with `stdio: 'inherit'` or without, and is then sent bytes. SIG-1180 added the
+ *   mixes the docs tell an app to use, `['ignore', 'inherit', 'inherit']` (over a shell pipe and a
+ *   socketpair) and `['pipe', 'inherit', 'inherit']`, which leave descriptor 0 to a child of its
+ *   own and are expected not to stall. `'inherit'` clears `O_NONBLOCK` on a shared stdin as it
+ *   does on a shared stdout, and what a blocking file does to libuv's read loop is what this looks
+ *   at: whether the process's own event loop keeps running (a timer every 20 ms) once the bytes
+ *   have been read and nothing more has come.
  */
 import { spawn } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
@@ -63,6 +66,9 @@ if (process.platform === 'win32') {
   console.log('not run: there is no shared pipe mode to measure on Windows');
   process.exit(0);
 }
+
+/** The width a trial's name is padded to, so that the verdicts line up. */
+const NAME_WIDTH = 64;
 
 /** How long a trial is given before a writer that has said nothing is called blocked. */
 const WAIT_MS = 3000;
@@ -385,6 +391,22 @@ const observe = async (dir, bytes) => {
 const readTrials = [
   { name: 'no child', bytes: 65536 },
   { name: "child with stdio 'ignore'", spawned: 'ignore', bytes: 65536 },
+  {
+    name: "child with stdio ['ignore', 'inherit', 'inherit']",
+    spawned: ['ignore', 'inherit', 'inherit'],
+    bytes: 65536,
+  },
+  {
+    name: "child with stdio ['ignore', 'inherit', 'inherit'], socketpair",
+    spawned: ['ignore', 'inherit', 'inherit'],
+    bytes: 65536,
+    socket: true,
+  },
+  {
+    name: "child with stdio ['pipe', 'inherit', 'inherit']",
+    spawned: ['pipe', 'inherit', 'inherit'],
+    bytes: 65536,
+  },
   { name: "child with stdio 'inherit', 1 byte", spawned: 'inherit', bytes: 1 },
   { name: "child with stdio 'inherit', 65536 bytes", spawned: 'inherit', bytes: 65536 },
   {
@@ -428,7 +450,7 @@ const read = async (trial) => {
     setTimeout(() => tester.stdin.write('x'), 3000);
   }
   const verdict = await observe(dir, trial.bytes);
-  console.log(`${trial.name.padEnd(46)} ${verdict}`);
+  console.log(`${trial.name.padEnd(NAME_WIDTH)} ${verdict}`);
   clean();
 };
 
@@ -444,7 +466,7 @@ const readTerminal = async () => {
   setTimeout(() => tester.terminal.write(Buffer.alloc(65536, 120)), 1000);
   setTimeout(() => tester.terminal.write('x'), 3000);
   const verdict = await observe(dir, 65536);
-  console.log(`${"reader on a terminal, 'inherit', 65536 bytes".padEnd(46)} ${verdict}`);
+  console.log(`${"reader on a terminal, 'inherit', 65536 bytes".padEnd(NAME_WIDTH)} ${verdict}`);
   clean();
 };
 
@@ -466,7 +488,7 @@ if (mode === '--read') {
   for (const trial of trials) {
     const dir = mkdtempSync(join(tmpdir(), 'sigil-shared-pipe-'));
     const verdict = await (mode === '--terminal' ? onTerminal : onPipe)(dir, trial.outer(dir));
-    console.log(`${trial.name.padEnd(46)} ${verdict}`);
+    console.log(`${trial.name.padEnd(NAME_WIDTH)} ${verdict}`);
     clean();
   }
   if (mode === '--terminal') {

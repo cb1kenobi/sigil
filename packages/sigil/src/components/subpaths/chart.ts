@@ -30,8 +30,6 @@ export {
   type LineChartDescriber,
   type ScaleOptions,
   Series,
-  SPARK_ASCII,
-  SPARK_BLOCKS,
   Sparkline,
   sparkline,
   type SparklineOptions,

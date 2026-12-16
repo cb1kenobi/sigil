@@ -1,1 +1,1 @@
-export { editor, type EditorOptions, resolveEditor } from '../editor.js';
+export { editor, type EditorOptions } from '../editor.js';

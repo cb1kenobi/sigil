@@ -88,11 +88,17 @@ interface Stopped {
 
 /** The test now running, whose body this file is waiting to see finish. */
 interface Running {
-  /** Whether the test made an assertion vitest tracks, which also reads `task.promises`. */
+  /**
+   * Whether the test made an assertion vitest tracks, which also reads `task.promises`.
+   * From then on a read is not taken for the end of the body, because it cannot be told apart.
+   */
   asserted?: boolean;
   /** How many errors this task had before this attempt, because retries keep them. */
   errors: number;
-  /** When vitest read `task.promises`, which it does once, as a body returns. */
+  /**
+   * When vitest first read `task.promises` as a body returned. It is set a microtask after
+   * the read, once nothing has said the read was an assertion's.
+   */
   read?: number;
   /**
    * Set once `afterEach` has returned, so a callback that outlives the test is
@@ -120,7 +126,17 @@ const TIMED_OUT = /^(Test|Hook) timed out in (\d+)ms/;
 
 // bound now, because a test that fakes timers replaces `performance.now` for the rest of the file
 const now: () => number = performance.now.bind(performance);
-const { setTimeout: later } = globalThis;
+const { queueMicrotask: defer, setTimeout: later } = globalThis;
+
+/** What a list held when it was read, to see whether anything was pushed or spliced after. */
+interface Snapshot {
+  last: unknown;
+  size: number;
+}
+
+function changed(list: readonly unknown[], before: Snapshot): boolean {
+  return list.length !== before.size || list.at(-1) !== before.last;
+}
 
 /** Seconds to a tenth: a stall is measured in seconds, and a limit in milliseconds. */
 const seconds = (ms: number): string => `${(ms / 1000).toFixed(1)} s`;
@@ -510,9 +526,11 @@ beforeEach(({ task }) => {
   // an assertion nobody awaited, and that read is the one place the end of a
   // body can be seen once the timeout has already failed it. A body that throws
   // is never seen to end. A body that makes an assertion vitest tracks
-  // (`.resolves`, `.rejects`, `expect.poll`) reads and writes it as well, and
-  // the setter is how that is known: such a body cannot be told apart from its
-  // own end, so its reads are not taken for it
+  // (`.resolves`, `.rejects`, `expect.poll`) reads it as well, and then writes the list
+  // if there was none or pushes onto it if there was, in the same synchronous run.
+  // Neither can be seen from the read alone, so a read is judged a microtask later: a
+  // write or a change to the list means it was an assertion's, and such a body
+  // cannot be told apart from its own end, so its reads are not taken for it
   // what is held belongs to the task and not to the attempt: a retry defines the
   // accessor again, and an assertion nobody awaited in the attempt before it is
   // still what vitest has to wait for. The read itself belongs to whichever
@@ -533,24 +551,43 @@ beforeEach(({ task }) => {
       if (record.asserted) {
         return held.get(task);
       }
-      record.read = now();
-      const watched = record.stopped;
-      if (watched && watched.finished === undefined) {
-        watched.finished = record.read;
-        // synchronous children the body ran after it was stopped. The ones from
-        // before that were named on the stopped line
-        const since = finished(current.sync.slice(watched.syncNamed), record.read);
-        say(
-          `${watched.name}: the body finished ${seconds(record.read - watched.start)} after the test started (limit ${watched.limit} ms)${since ? `.${since}` : ''}`
-        );
-      }
-      return held.get(task);
+      const at = now();
+      const list = held.get(task);
+      // a read is not taken for the end of the body until the microtask after it:
+      // an assertion reads the list and then either writes it or pushes onto it, in
+      // the same synchronous run, and neither can be seen from the read alone
+      const before = Array.isArray(list) ? { last: list.at(-1), size: list.length } : undefined;
+      defer(() => {
+        if (record.asserted) {
+          return;
+        }
+        const after = held.get(task);
+        if (Array.isArray(after) && before && changed(after, before)) {
+          // a write is caught by the setter. A push onto a list that was already there
+          // is only seen here, and a splice by an assertion that settled looks the same:
+          // the read is not known to be the end of the body, so it is not taken for one
+          record.asserted = true;
+          return;
+        }
+        // a body is read once as it returns, and a file's own `afterEach` that asserts
+        // comes after that, so what was read first is the end
+        record.read ??= at;
+        const watched = record.stopped;
+        if (watched && watched.finished === undefined) {
+          watched.finished = record.read;
+          // synchronous children the body ran after it was stopped. The ones from
+          // before that were named on the stopped line
+          const since = finished(current.sync.slice(watched.syncNamed), record.read);
+          say(
+            `${watched.name}: the body finished ${seconds(record.read - watched.start)} after the test started (limit ${watched.limit} ms)${since ? `.${since}` : ''}`
+          );
+        }
+      });
+      return list;
     },
     set(value: unknown) {
-      const record = stored().running;
       // the read that came just before this write was the assertion looking for the list
-      record.asserted = true;
-      record.read = undefined;
+      stored().running.asserted = true;
       held.set(task, value);
     },
   });

@@ -1,9 +1,9 @@
 import { spawn } from '../src/index.js';
-import { nodeExit } from '../src/node.js';
+import { endsReadAtHangup, nodeExit } from '../src/node.js';
 import { events, fixture, read } from './helpers.js';
 import { strip } from '@ttylabs/sigil/ansi';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -19,6 +19,21 @@ function alive(pid: number): boolean {
     return true;
   } catch (e: unknown) {
     return (e as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+/**
+ * Whether a process has ended, though this process has not been told: node-pty waits for
+ * a child in a thread of its own and reports on the event loop, so while the loop is
+ * blocked the child is gone, or briefly a zombie, which `alive()` cannot tell from a
+ * running one. Only Linux can be asked, through `/proc`; elsewhere it is never so.
+ */
+function ended(pid: number): boolean {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+    return stat.slice(stat.lastIndexOf(')') + 2, stat.lastIndexOf(')') + 3) === 'Z';
+  } catch (e: unknown) {
+    return process.platform === 'linux' && (e as NodeJS.ErrnoException).code === 'ENOENT';
   }
 }
 
@@ -167,6 +182,77 @@ describe('spawn() under Node', () => {
       expect(atExit).toBe(300003);
     }
   });
+
+  it.skipIf(windows)(
+    'should hand over what the child wrote while the host was too busy to read it (SIG-1203)',
+    async () => {
+      // the child writes more than the terminal hands over in one read -- 4,095 bytes -- and
+      // is gone before this process has read any of it: libuv 1.51, in Node 22, took the
+      // hangup that came with the first read as the end of the output and dropped the rest,
+      // on Linux. Nothing is read until the child has ended, because the wait is synchronous.
+      // 6,000 bytes fit in what a pty holds, which is about 12 KB, so the child is not left
+      // waiting for a reader; more, and it would only end once the host was reading again
+      const pty = spawn(process.execPath, [fixture('flood.mjs'), '6000']);
+      let bytes = 0;
+      pty.onData((data) => {
+        bytes += data.length;
+      });
+      // where the child cannot be asked, a second is far longer than a node takes to start.
+      // That is only a busy host there: a macOS pty holds about 1 KB, so the child is still
+      // writing when the host reads again, and nothing was at risk
+      const pause = new Int32Array(new SharedArrayBuffer(4));
+      const start = Date.now();
+      while (
+        process.platform === 'linux'
+          ? !ended(pty.pid) && Date.now() < start + 10_000
+          : Date.now() < start + 1000
+      ) {
+        Atomics.wait(pause, 0, 0, 5);
+      }
+      let atExit = -1;
+      const exit = await pty.exited.then((e) => {
+        atExit = bytes;
+        return e;
+      });
+
+      expect(exit).toStrictEqual({ code: 3, signal: null });
+      expect(atExit).toBe(6003);
+    }
+  );
+
+  it.skipIf(process.platform !== 'linux')(
+    'should not give back as output what is written to a child that has just ended (SIG-1203)',
+    async () => {
+      // the terminal is held open under Node 22 on Linux until the output has been read, and a
+      // child that left it in its cooked mode has the line discipline echo what is written to
+      // it. A key typed as the child ends is the ordinary case, and it must not come back
+      // through onData as though the child had written it
+      const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        const pty = spawn(process.execPath, [fixture('flood.mjs'), '10']);
+        const out = read(pty);
+        let done = false;
+        const exited = pty.exited.then(() => {
+          done = true;
+        });
+        await out.until('END');
+        // written only once the child is gone, since while it is alive its terminal echoes
+        // what is written to it, as any terminal does
+        while (!done) {
+          if (!alive(pty.pid)) {
+            pty.write('zz\r');
+          }
+          await new Promise((resolve) => setImmediate(resolve));
+        }
+        await exited;
+        await sleep(250);
+
+        expect(out.text()).toBe('xxxxxxxxxxEND');
+      } finally {
+        quiet.mockRestore();
+      }
+    }
+  );
 
   it('should stop calling a listener once it has been removed', async () => {
     const pty = spawn(process.execPath, [fixture('wait.mjs')]);
@@ -382,9 +468,13 @@ describe('spawn() under Node', () => {
   // last, so that on Windows a child it leaves behind cannot be blamed on another test
   it('should not throw from a write, a resize or a kill while the child is exiting', async () => {
     // a key or an emulator reply arriving as the child exits is the ordinary case: write and
-    // resize on every turn of the loop until the exit is reported. node-pty may print
-    // `Unhandled pty write error` from inside its own writer for one, which nothing outside
-    // it can catch, so its console is quietened here rather than asserted on.
+    // resize on every turn of the loop until the exit is reported. node-pty prints
+    // `Unhandled pty write error` from inside its own writer for a write that meets the
+    // descriptor already closed, which nothing outside it can catch, so its console is
+    // quietened here, and kept quiet until its writer has had its say: a write still queued
+    // when the exit was reported fails after the loop is over, which is where this was
+    // printed from, outside any test, until the console was put back only afterwards.
+    // What it may have printed is asserted, so that nothing else goes unseen (SIG-1203).
     //
     // On Windows node-pty reports an exit once the output has been quiet for a second, and a
     // resize makes ConPTY redraw, so the loop stops after a while rather than at the exit it
@@ -392,6 +482,7 @@ describe('spawn() under Node', () => {
     // the guard on node-pty's input socket in node.ts is for: without it a write here
     // after the child has gone is an uncaught `EAGAIN`, which vitest fails the run on
     const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    let printed: unknown[][] = [];
     try {
       for (let run = 0; run < (windows ? 2 : 6); run++) {
         const pty = spawn(process.execPath, [fixture('flood.mjs'), '10']);
@@ -410,9 +501,35 @@ describe('spawn() under Node', () => {
         }
         await exited;
       }
+      // a write goes to the descriptor from a thread of the pool, and what it finds comes
+      // back to the event loop after the exit has been reported, a turn or several later
+      await sleep(250);
     } finally {
+      printed = quiet.mock.calls;
       quiet.mockRestore();
     }
+
+    // its own message for a descriptor that has gone, and nothing else
+    for (const call of printed) {
+      expect(call[0]).toBe('Unhandled pty write error');
+      expect(['EBADF', 'EIO']).toContain((call[1] as NodeJS.ErrnoException).code);
+    }
+  });
+});
+
+describe('endsReadAtHangup()', () => {
+  it('should be true on Linux for the libuv that Node 22 ships, and for nothing else', () => {
+    expect(endsReadAtHangup('1.51.0', 'linux')).toBe(true);
+    expect(endsReadAtHangup('1.48.0', 'linux')).toBe(true);
+    expect(endsReadAtHangup('1.9.1', 'linux')).toBe(true);
+    expect(endsReadAtHangup('1.52.0', 'linux')).toBe(false);
+    expect(endsReadAtHangup('1.52.1', 'linux')).toBe(false);
+    expect(endsReadAtHangup('1.100.0', 'linux')).toBe(false);
+    expect(endsReadAtHangup('2.0.0', 'linux')).toBe(false);
+    expect(endsReadAtHangup('1.51.0', 'darwin')).toBe(false);
+    expect(endsReadAtHangup('1.51.0', 'win32')).toBe(false);
+    expect(endsReadAtHangup(undefined, 'linux')).toBe(false);
+    expect(endsReadAtHangup('', 'linux')).toBe(false);
   });
 });
 

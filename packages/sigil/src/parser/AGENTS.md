@@ -2542,7 +2542,10 @@ that bring the renderer's graph with them, which overturned the 7,242 B -- see "
 non-component half of the no-ticket group" in `packages/cli/AGENTS.md` for why that was
 accepted. The internal modules that
 need `inEnglish()` (`parse.ts`, `routes.ts`) import it from `i18n/engine.ts`, since
-the barrel no longer names it.
+the barrel no longer names it. `sleepSync()` joined later (SIG-1197) and is the one name
+here that was never public: the toolchain's runtime cache has to block while another
+build's removal is in progress, and the alternative was a fourth copy of `Atomics.wait`.
+It is in `TOOLCHAIN` in `dist.test.ts` like the other five.
 
 `confirmKeys(pair, { fallback })` took the one positional boolean of the i18n
 barrel into an options object in the same change, because it lives in the file this

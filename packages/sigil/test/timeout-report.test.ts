@@ -419,6 +419,36 @@ describe('a test that timed out says how long it really took', () => {
     expect(asserting.some((line) => /the body (finished|returned)/.test(line))).toBe(false);
   });
 
+  it('should not report a body as finished when its first tracked assertion came after its limit', () => {
+    const late = lines(stalls).filter((line) =>
+      line.includes('makes its first tracked assertion after its limit')
+    );
+    expect(late[0]).toContain('stopped at its limit of 300 ms');
+    // the read for the assertion lands at about 0.6 s, and the body goes on to 1.2 s
+    expect(late.some((line) => line.includes('the body finished'))).toBe(false);
+    expect(late.at(-1)).toContain('not seen to finish');
+  });
+
+  it('should not report a body as finished when a retry asserts onto a list the attempt before left', () => {
+    const retried = lines(stalls).filter((line) =>
+      line.includes('asserts after its limit on the attempt after one that asserted')
+    );
+    expect(retried.filter((line) => line.includes('stopped at its limit'))).toHaveLength(2);
+    // neither attempt's tracked assertion is the end of its body
+    expect(retried.some((line) => line.includes('the body finished'))).toBe(false);
+    expect(retried.filter((line) => line.includes('not seen to finish'))).toHaveLength(2);
+  });
+
+  it('should keep the end of a body that returned late when its own afterEach makes a tracked assertion', () => {
+    const returned = lines(stalls).filter((line) =>
+      line.includes('returns past its limit before the afterEach asserts')
+    );
+    expect(returned).toHaveLength(1);
+    expect(returned[0]).toContain('the body returned');
+    expect(returned[0]).toContain('past its limit of 300 ms');
+    expect(secondsIn(returned[0]!, /the body returned/)).toBeGreaterThanOrEqual(0.5);
+  });
+
   it('should keep a line to one line, whatever the command or the name holds', () => {
     // the command line has a newline and an escape in it, and so does the test's name
     const unsafe = lines(stalls).filter((line) => line.includes('unsafe.fixture.ts'));

@@ -7158,7 +7158,7 @@ SIG-1225, 5 for SIG-1226 and 139 for no ticket. Once SIG-1221, SIG-1223 and SIG-
 merged it was 234: 1 for SIG-1222, 89 for SIG-1224 (`diffCells`, SIG-1225's rename of the
 canvas `diff`, joined it, since the old name passed only because the components' `diff()`
 is documented), 5 for SIG-1226 and 139 for no ticket. With SIG-1222 and SIG-1226 merged
-too it was 228: 89 for SIG-1224 and 139 for no ticket. With SIG-1224 merged it was the 139 with no ticket, and every ticketed group is gone. SIG-1230 documented `decrypt()` and took that name off `./components` and `./components/decrypt`, leaving 137. A second pass put `jsx` on that list beside `Fragment`, `jsxDEV` and `jsxs`, the one export whose only evidence was the spelling of `./jsx-runtime`, and took `createDecrypt` off `./components` and `./components/decrypt` because the README now has a `createDecrypt(options)` entry of its own under `sigil/components`, beside `decrypt(text)`. Being named as the caller in the `decryptReveal()` sentence would not have been enough. That left 136. Sabotaged each way: an export appended to
+too it was 228: 89 for SIG-1224 and 139 for no ticket. With SIG-1224 merged it was the 139 with no ticket, and every ticketed group is gone. SIG-1230 documented `decrypt()` and took that name off `./components` and `./components/decrypt`, leaving 137. A second pass put `jsx` on that list beside `Fragment`, `jsxDEV` and `jsxs`, the one export whose only evidence was the spelling of `./jsx-runtime`, and took `createDecrypt` off `./components` and `./components/decrypt` because the README now has a `createDecrypt(options)` entry of its own under `sigil/components`, beside `decrypt(text)`. Being named as the caller in the `decryptReveal()` sentence would not have been enough. That left 136, and SIG-1229 settled them in two PRs, one for the components and one for the other subpaths, so the group is empty. Sabotaged each way: an export appended to
 `dist/ansi.mjs` fails the decided check and the declarations check; a name taken out of
 `dist/ansi.d.mts`'s export list fails the declarations check; an `internal/routes` import added to
 a registry file fails the copied-component check; a name taken off `PENDING` fails the decided
@@ -7787,11 +7787,26 @@ about what a valid app is would be the worse half of the feature.
   is skipped: not marked, not removed, not read -- so an entry whose marker is a directory or a link is kept for ever, which a marker that is not a file has no business being. `markUsed()` follows no link either: it `lstat`s the marker before `utimes`, and creates a missing one with `wx`, which fails on a dangling link instead of making its target, because the use path (`resolve()`, `bunTargetRuntime()`, and a download filling an entry) would otherwise do what the sweep no longer does. The directory a sweep is _given_ is still followed: a download writes into it anyway. Measured before the change, on macOS: `utimes` followed a link and
   put a `.sigil-used` into the directory it pointed at, and a marker that was a dangling link had
   `markUsed()` create its target through `writeFileSync()`; the thirty-day removal was _not_ a hole,
-  since `rmSync()` removes a link and never what it points at (Windows unmeasured), so the ticket's "target removed" is the
+  since `rmSync()` removes a link and never what it points at (Windows measured since, below), so the ticket's "target removed" is the
   one half that did not reproduce -- the link itself was removed, which a skipped link no longer is. A
   stale `.partial-*` is read with `lstatSync()` too: a link is aged by its own time rather than its target's, and removed as a link, never through it. Tested in `runtimes-sweep-links.test.ts` with a
   junction, so Windows makes one without privilege; the dangling file link is skipped on Windows,
   where a file symlink needs one. Sabotaged by putting `statSync()` back.
+
+  **`rmSync()` on a junction removes the junction and nothing it points at, on Windows as on macOS
+  (SIG-1199).** SIG-1182 left the Windows half unmeasured, and the two `rmSync(at, { force: true,
+  recursive: true })` calls on a cache entry in `runtimes.ts` -- a stale `.partial-*` and a stale
+  version directory -- are the ones it would have mattered for. Measured on the three Windows CI jobs
+  (node 22, 24 and 26, `windows-latest`, one PR), all with the same answer: a junction to a directory
+  outside a scratch cache, holding a file and a nested one, is removed by `rmSync()` and the
+  directory, the file and the nested file all survive; a junction whose target had been removed
+  first is removed without throwing; and `lstatSync()` reports a junction as a symbolic link with
+  `isDirectory()` false, which is what `sweepUnused()`'s skip reads. So no junction check was added
+  before either `rmSync()`: there is nothing it would prevent, and `sweepUnused()` skips a link
+  before it reaches the call in any case. `runtimes-junction-rm.test.ts` keeps the measurement as three tests that run
+  on every platform (a junction is an ordinary symlink off Windows), and its first assertion is that
+  the directory it removes in is under `os.tmpdir()`. Sabotaged by removing the target instead of the
+  link, which fails the first test.
 
   **An empty `bun-targets/<triple>` directory is removed once it has been dormant, and a build whose
   directory vanishes makes it again (SIG-1183).** SIG-1158 left the directory of a target the sweep
@@ -7816,11 +7831,54 @@ about what a valid app is would be the worse half of the feature.
   record and an executable into an entry: this retries the creation of an empty directory, so
   nothing in it needs the entry's record put down again, and the two do not share a helper -- they
   guard different steps, and the only line they share is "once". Nothing unverified is used either
-  way. **Not verified:** Windows. A directory removed while another process holds it open can linger
-  as delete-pending, in which case creating inside it fails with `EPERM` rather than `ENOENT` and is
-  not retried; the dormancy rule is what keeps that to a target revived after a month at the very
-  moment another build lists the same empty directory, and CI's three Windows jobs only prove the
-  ordinary path. Nor does the second rule hold on a file system that does not move a directory's
+  way. **Windows, measured (SIG-1197): a make answers `EPERM` while the removal is in progress, and
+  `scratch()` waits it out.** The worry recorded here was a directory removed while another
+  process holds it lingering as delete-pending and refusing a new entry with `EPERM`. Two probes on
+  the three Windows jobs (node 22, 24, 26, `windows-latest`) split it in two, and the first answer
+  alone was the wrong one to stop at. **Finished:** one process holds the directory and another
+  removes it, and only then something is made inside. A process whose working directory it is
+  refuses the removal, `EBUSY` from `rmdir`, and the directory stays usable. A process that holds it
+  with `fs.opendirSync()` or `fs.watch()` does not refuse: `rmdir` succeeds, `stat` and
+  `existsSync()` say it is gone at once, `mkdir` and `mkdtemp` inside it answer `ENOENT`, and
+  `mkdir` with `recursive` makes it again while the old one is still held -- which is what
+  `scratch()` already did, so `ENOENT` is not the problem. **In progress:** one process loops
+  `mkdir -p` and `rmdir` of a directory (optionally holding it with `opendirSync()`) for eight
+  seconds while another loops `mkdtemp` inside it, scratch()'s own retry included, and a tally of
+  every code the second saw has `EPERM` in it on every node and both holders: 0.4 to 3.7 percent of
+  the first `mkdtemp`s (node 22: 214 of 5,829 with no holder and 29 of 6,782 with one; node 24:
+  260 of 9,016 and 165 of 13,590; node 26: 34 of 4,478 and 34 of 5,585), and the `mkdir -p` of the
+  directory itself answered it too (136, 156 and 46 times without a holder). It is the window
+  between a remover asking for the removal and closing its handle, in which Windows reports the
+  directory delete-pending; the repl-history lock records the same answer for a name another
+  process had just unlinked (`contended()`, in `packages/sigil/src/components/AGENTS.md`). It
+  needs a loop of thousands of removals to see, which is why nothing before this saw it, and the
+  dormancy rule is what keeps a real build from meeting it more than rarely.
+
+  So `scratch()` makes both the cache directory and the scratch directory through
+  `whileBeingRemoved()`: an `EPERM` **on Windows only** is tried again after 10, 20, 40, 80 and 160
+  ms, the last attempt's own error is thrown if it persists, and every other code goes straight
+  through to the `ENOENT` rule above -- which now wraps the make of the cache directory as well as
+  the make inside it. The same tally had a third answer: the recursive `mkdir` of the directory
+  itself answered `ENOENT` 380 to 739 times per job without a holder (11 to 18 percent of the
+  `mkdtemp`s that had failed with it first), because a recursive `mkdir` is not atomic and a removal
+  can land while it looks; it reproduces on macOS (two processes, 224,899 `ok` to 66,711 `ENOENT`).
+  It was outside the `try` and escaped raw, so it is inside it now, on every platform, and a second
+  loss is the same "removed twice" error. On every other platform `EPERM` is a permission the user
+  lacks and waiting changes nothing; on Windows it can be that too, and costs 310 ms before the
+  same error. The wait is `sleepSync()`, which the toolchain imports from
+  `@ttylabs/sigil/internal/toolchain` rather than writing a fourth `Atomics.wait` (SIG-741 is why
+  there is one). `renameWithRetrySync()`'s set of three codes and 1,000 ms schedule were not reused: a
+  rename is held by a scanner for as long as it likes, and this is a window of microseconds, so
+  `EBUSY` and `EACCES` stay unretried here. A remover that does not use POSIX delete semantics
+  (an older Windows, a volume that is not NTFS, another program) is not measured. Tested in
+  `runtimes-triples.test.ts` with the platform set to `win32` and the `node:fs` seam throwing
+  `EPERM`, and sabotaged two ways: the platform check turned off (three failures) and turned on
+  everywhere (the "anywhere else" test fails). The real race is not pinned: it is a loop
+  that sees the answer in a few percent of its tries and a test must not depend on that.
+  `runtimes-held-directory.test.ts` pins the finished half with real holders, on Windows only, and
+  touches no cache: every path in it is the file's own temporary directory.
+
+  Nor does the second rule hold on a file system that does not move a directory's
   modification time when an entry is made or removed (FAT, some network mounts): there the sweep that
   empties a triple removes it in the same pass, which is still safe, because of the first and third
   rules, and only costs the build the retry. `node/` and `bun/` are never removed: they are not triples and each is the cache
@@ -7843,7 +7901,9 @@ about what a valid app is would be the worse half of the feature.
   `distrust()` removes it through `removeScratch()` and answers "not usable" whether or not
   that worked; it never throws, so it cannot replace an error a caller is already failing with.
   The entry is safe to leave because every use asks `distrust()` again and a download renames over it,
-  and the sweep above removes it once it has gone thirty days unused. Recorded in the "A cached runtime that failed its check and could not be removed is unused" entry of
+  and the sweep above removes it once it has gone thirty days unused. The second removal of one entry in a build -- the rename `catch`'s, after `resolve()`'s was refused -- is
+  tried once and not retried (SIG-1161), which cut the Windows flow from 13.4 s to 7.4 s on node 22 and from about 5.5 s to 3.5 s
+  on 24 and 26; the measurements and what keeps its retries are in the same `packages/sigil/src/extensions/install/AGENTS.md` entry. Recorded in the "A cached runtime that failed its check and could not be removed is unused" entry of
   `packages/sigil/src/extensions/install/AGENTS.md`.
 
   **A download writes the record before the executable, and that order stays (SIG-1133).** The

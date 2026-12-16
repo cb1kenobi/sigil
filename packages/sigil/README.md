@@ -6586,8 +6586,9 @@ It takes its width from the layout, as `DiffView` does, and draws each piece exa
 as `markdownView()` draws it in the whole: the same options (`highlight`, `hyperlinks`,
 `baseUrl`, `env` and `platform`), the same classes, and the same rows -- a document
 that fits is the rows `markdown()` prints. `source` is a string, or anything with a
-`get()` or a function, read in an effect so that a changed document is read again;
-the piece at the top of the view stays at the top when it is, and what was measured of
+`get()` or a function, read in an effect so that a changed document is read again --
+and only where it changed: a key reads the paragraph, the list item or the table it was
+typed in, and not the whole file. The piece at the top of the view stays at the top when the document changes, and what was measured of
 the pieces that did not change is kept.
 
 What is not exact is how long a piece is before it has been drawn. The layout is the
@@ -6664,8 +6665,7 @@ that ends in the state it ended in before, so the cost is the lines changed plus
 however far a state's change reaches -- a `/*` that closes ten lines down is eleven
 lines, however long the file. The function is still there for every other seam and
 for the languages `start()` answers `undefined` for. `highlightCode.lines` reads
-JavaScript, TypeScript, JSON, the shell, YAML and a diff this way; Markdown is
-read whole.
+JavaScript, TypeScript, JSON, the shell, YAML, a diff and Markdown this way.
 
 It is a lexer and not a grammar: one pass that knows what a comment, a string, a
 number, a keyword, a key and a command look like, and that guesses where every
@@ -7258,8 +7258,7 @@ const view = TerminalView({
   the terminal's own background shows the view's, so a theme shows through. While
   the view has the focus the terminal's own cursor is put where the program's is,
   with the shape and blink it asked for (so `vim` shows which mode it is in), and
-  it goes back to the app when the focus leaves or the program hides it. The text can be selected and
-  copied like any other. It asks for 80 by 24 and takes what the layout gives it,
+  it goes back to the app when the focus leaves or the program hides it. It asks for 80 by 24 and takes what the layout gives it,
   down to nothing; `flex-grow: 1` fills a panel.
 - **It sizes the emulator to its box** and calls `onResize` with the new size the
   first time it knows one and whenever the box changes. The view does not hold the
@@ -7270,7 +7269,8 @@ const view = TerminalView({
   them. A paste is bracketed when the child turned that on, and a mouse press, a
   release, a drag and the wheel go to a child that asked for them, in the encoding
   it asked for. Hold **Shift** to take the mouse back from a program that has it,
-  as in a terminal. Without `onInput` the view claims no key and is read-only.
+  as in a terminal, and drag to select (see below for where that reaches the view). Without `onInput` the view claims no key
+  and is read-only.
 - **Keep the keys that are yours as bindings**, `input.bind('ctrl+q', quit)`:
   bindings are consulted before the focused element, so a view can never swallow
   the one that quits the app.
@@ -7284,6 +7284,23 @@ const view = TerminalView({
   program turns it off with `ESC [ ? 1007 l`.
 - **It follows the focus for a program that asked.** A child that turned on focus
   reporting is sent `ESC [ I` and `ESC [ O`.
+- **With `onSelect`, a drag selects, and the selection is of the history as well as the screen.** It
+  is anchored to rows of the output and not to cells of the screen, as in kitty,
+  WezTerm and iTerm2: it stays with its text as the view scrolls and as output
+  arrives, a drag held above or below the view reads the history as it goes, and the
+  wheel does too. A child that has taken the mouse is sent the drag; **Shift** with
+  the press selects instead, where the host terminal passes a shifted press on to
+  the app (iTerm2 and Terminal.app do; xterm, kitty, WezTerm and Windows Terminal keep
+  Shift for their own selection, which is of the screen and has no history). A row the program wrapped is joined to the next with no break, so a long
+  command copies as one line. `onSelect(text)` is called when the button is let go,
+  which is where the app copies it -- `copyToClipboard(app.terminal, text)`. There is
+  no key for copying, because every key the focused view has is the child's; bind
+  one and copy what `onSelect` last gave. A click clears the selection, and so does
+  the program switching to the alternate screen or the view being resized. Without
+  `onSelect` the view takes no drag and an app's `enableSelection()` selects the cells
+  under it, as it did. A plain Alt or Ctrl drag over a view whose child has not taken the
+  mouse is also left to `enableSelection()`, and `selectable: false` turns the view's
+  own selection off.
 
 #### A paginator
 
@@ -8211,7 +8228,7 @@ sheet. `TextArea({ highlight: highlightCode, lang: 'ts' })` is an editor for
 TypeScript; see [Syntax highlighting](#syntax-highlighting). A highlighter that
 carries `lines` is asked a line at a time instead, so an edit lexes the lines it
 changed and not the whole value -- `highlightCode()` does for JavaScript,
-TypeScript, JSON, the shell, YAML and a diff, and a keystroke in a 50,000-line file costs the
+TypeScript, JSON, the shell, YAML, a diff and Markdown, and a keystroke in a 50,000-line file costs the
 same as one with no highlighter.
 
 The keys are the prompt's: Enter is a newline, Left and Right move by a character
@@ -9087,6 +9104,57 @@ These five are called on their own, rather than being a helper another built-in 
   `decrypting` says whether anything is still hidden, and `done` resolves when
   it is over, however it ended. With no terminal, or under a reduced-motion
   opt-out, the text is written once and `done` resolves.
+
+#### The element form of a component, and what it is made of
+
+A component with a tree in a full-screen app has its tree as a function of its
+own, so that an app can place it. These are published, each from its own subpath
+and from `@ttylabs/sigil/components`:
+
+- `calendarView(options)`, from `@ttylabs/sigil/components/calendar`, is the tree
+  for one month: `date` is any day in it, `selected` the day to draw in reverse.
+  It returns `{ element, width }`, the width the grid was built for.
+- `qrcodeView(value, options)`, from `@ttylabs/sigil/components/qrcode`, is a QR
+  code as a tree, and returns `{ code, element, width }`. Which modules are drawn
+  follows the color scheme of whatever draws it, so a tree in a renderer redraws
+  when `Renderer.setColorScheme()` moves it. `encodeQr(value, options)` is the
+  encoder under it and returns a `QrCode`: `modules` is `[y][x]`, true for dark,
+  without the quiet zone, with its `version`, `ecc`, `mask` and `mode`. It throws
+  for an empty payload and for one that does not fit version 40.
+- `largeTextView(value, options)`, from `@ttylabs/sigil/components/large-text`, is
+  `largeText()` as a tree, and returns `{ element, width }`. The font is required:
+  `parseFlf(source)` reads a `.flf` file into one and throws on a file that is not
+  one, and `renderFiglet(value, font, options)` is what lays a string out in it,
+  returning one string per row, padded to a rectangle.
+- `decryptState(text)`, `decryptView(state)` and `decryptReveal(state, options)`,
+  from `@ttylabs/sigil/components/decrypt`, are the three halves of the decrypt
+  effect for an app that places it in its own tree: the signals, the tree that reads
+  them, and the timer that drives them, called inside a component body.
+  `createDecrypt()` is the three put together. `ASCII` and `CP437` are the
+  `MaskAlphabet`s a cell is hidden with: `CP437`, the default, is the graphic
+  characters of code page 437, and `ASCII` is for a terminal that cannot be trusted
+  with anything else.
+- `typewriterState(text)`, `typewriterView(state, options)` and
+  `typewriterReveal(state, options)`, from `@ttylabs/sigil/components/typewriter`,
+  are the same three halves for the typewriter. `createTypewriter(options)` is the
+  three put together, returned not yet started: `start()` types the text, and where
+  there is no terminal, or under a reduced-motion opt-out, the whole text is written
+  at once. `byWord` and `byLine` are `chunk` functions, each from a string to the
+  pieces it is revealed in; the default is a grapheme at a time.
+- `createRepl(props)`, from `@ttylabs/sigil/components/repl`, is `Repl()` as a
+  controller: `element` is the focusable prompt to place, `line` is a signal the
+  app may also write, `history` is where its lines are kept, and `settle()` freezes
+  it as left in the scrollback once a line is over. It is what a full-screen app
+  uses when it holds the prompt itself rather than placing a component.
+
+```js
+import { createTypewriter } from '@ttylabs/sigil/components/typewriter';
+
+const type = createTypewriter({ interval: 30 });
+type.start('Compiling the answer...');
+type.append(' done.');
+type.done(); // reveals the rest and leaves the text behind
+```
 
 ### `sigil/canvas`
 
@@ -11541,6 +11609,19 @@ import { candidates } from '@ttylabs/sigil/which';
 [...candidates('pnpm', { path: '/a:/b' })]; // ['/a/pnpm', '/b/pnpm']
 ```
 
+`processIsGone(pid)` asks the other question about a program, whether one that
+was started has ended:
+
+```js
+import { processIsGone } from '@ttylabs/sigil/which';
+
+processIsGone(child.pid); // true once there is no such process
+```
+
+It sends nothing: `process.kill(pid, 0)` answering `ESRCH` is `true`, and any
+other answer, `EPERM` for somebody else's process included, is `false`. A
+number the system has given out again reads as a process still running.
+
 ### `sigil/trash`
 
 Moves a file or a directory to the trash, where the user can take it back.
@@ -11723,7 +11804,9 @@ its second argument for a caller that accepts fewer. `removeScratch()` is export
 removes a directory a tool made for itself, retries what a busy file system refuses, and never
 throws, so a `finally` that calls it cannot replace the error it is unwinding. It returns whether
 that removal threw, so a caller can tell a refusal from a directory that is there again because
-something else put it back. Use it only where something else reclaims what it could not remove.
+something else put it back. `{ retry: false }` tries the removal once, for a directory the caller
+has just been refused and has reason to think is still held: on Windows a refusal that is retried
+costs about two seconds on node 24 and later, and up to six on node 22 for a file in use. Use it only where something else reclaims what it could not remove.
 
 ### `sigil/coerce`
 
