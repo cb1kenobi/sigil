@@ -698,7 +698,9 @@ scripts it will not run are something a caller has to be told; they arrive as
     kinds of manager, asserting the manager **and** the child holding its pipes are gone by pid.
     On Windows that is `taskkill /T /F` against a process node started without a shell. What it
     cannot show is how a particular real manager behaves under `taskkill` (a launcher that starts the
-    real one, say): that is the stand-in's limit, and so is a first argument that is not a word
+    real one, say): that is the stand-in's limit -- and a child it starts without `detached` is ended
+    by the stand-in's own job object whether or not `/T` ran (SIG-1084), so only the detached case
+    is the stand-in telling the two apart -- and so is a first argument that is not a word
     (`--version`, which node answers itself, or an option): only `install` and `config`
     are asked of it, and a package holding a file of that name would be run instead. On POSIX it
     adds nothing the shell shim does not cover, since both are started directly in a group of
@@ -723,10 +725,13 @@ scripts it will not run are something a caller has to be told; they arrive as
     (measured). **Limits:** the timeout is 8 s off Windows and 30 s on it, sized so that the
     request has arrived and the table has been read first -- a runner too slow for that fails
     ("bun was not in the process table", "git was not under bun") rather than passing. What
-    Windows shows is that the tree is gone and the message is right, **not that `/T` was
-    necessary**: libuv may put a child in a job object that ends with its parent, so killing bun
-    alone could end git too, and only the POSIX sabotage proves the tree kill is what does it. It
-    is one manager, one version, and `git` is the one child it was shown to start.
+    Windows showed at first was that the tree is gone and the message is right, **not that `/T`
+    was necessary**: libuv may put a child in a job object that ends with its parent, so killing
+    bun alone could end git too. SIG-1084 measured it, and the answer is that `/T` is necessary
+    and this test shows it: removing `/T` fails it on Windows, naming `git.exe` and
+    `git-remote-http.exe` (see "What the real-manager tests did not show" below). It is one
+    manager, one version, and `git` is the one child it was shown to start; the other managers
+    are in the same entry.
     **The tree is walked by creation time on Windows, and a pid in use is not a process still
     running (SIG-1087).** One run failed with `a process bun started:  (6356) is still running`:
     a row with an empty path, in the tree read before the stop, with bun and git both gone.
@@ -1046,14 +1051,91 @@ scripts it will not run are something a caller has to be told; they arrive as
     a stub manager open it and write the errno down: `ENXIO`. That is macOS and, in CI, Linux --
     Windows has no pty of this kind and skips it, and has no `/dev/tty` to ask about. Sabotaged
     by dropping `detached`, after a build (the host loads `dist/`): the manager answers
-    `opened`. Not measured: a real `ssh` against a server. What a user does is what they already do for a non-interactive
+    `opened`. SIG-1084 then ran it against a real `sshd` and a key with a passphrase (Linux; see "What the
+    real-manager tests did not show" below): the answer holds, and the one way a prompt is still
+    reachable is `SSH_ASKPASS`, which ssh reads only with `SSH_ASKPASS_REQUIRE=force` or a `DISPLAY`.
+    What a user does is what they already do for a non-interactive
     git: put the key in `ssh-agent` (`SSH_AUTH_SOCK` is passed on, since the manager's
-    environment is the user's) or use an unencrypted deploy key. `SSH_ASKPASS` is passed on
-    too and is a way to a prompt, but ssh uses it only with `SSH_ASKPASS_REQUIRE` set or a `DISPLAY`,
-    which is ssh's rule and not measured here. Not fixed, because giving the manager
+    environment is the user's) or use an unencrypted deploy key. Not fixed, because giving the manager
     the terminal means not putting it in a group of its own, which is what the timeout's
     "stopped means the whole tree" depends on; the two cannot both hold for a manager
     that wants `/dev/tty`.
+- **What the real-manager tests did not show, measured on the hosted runners (SIG-1084).**
+  SIG-1071 ran one real Bun and named four things it left open. Each was measured with
+  temporary jobs on this ticket's branch (a workflow and probe tests, removed before the pull
+  request was ready; the commits are in the history and not in the diff) that started a manager
+  the way `run()` does, read the process table once git was under it, stopped it, and read the
+  table again: `windows-latest` (node 24.23), `ubuntu-latest` (node 24.22) and `macos-latest`
+  (arm64, node 24.23). The managers were npm 11.19 to 11.21, pnpm 12.29.0 (the npm package, whose
+  `.cmd` shim runs `pnpm.exe`, and the standalone build from the release page), Yarn 1.22.22 and Bun
+  1.4.4, each given one git dependency on a server that accepts a connection and never answers.
+  - **1. `/T` is necessary on Windows, for every real manager measured, and a stand-in that is
+    node could not say so.** Where the manager is node, the job object the question guessed at
+    is what was seen at work (libuv puts a node process in a job that ends what is in it when the
+    process ends; what was measured is the ending, not the job): a node "manager" killed alone (`child.kill()`) took its non-detached child with it
+    -- whether that child was node or `ping`, with inherited or piped stdio -- and so did the
+    host being killed. Every case the installer meets that is not that was left running: a child
+    started `detached` (which is libuv's breakaway) survived the manager being killed, and the host
+    exiting, and was ended only by `taskkill /T` (exit 0, all three processes named); a child
+    started through `cmd.exe`, which is every `.cmd` shim, survived the manager being killed. The
+    real managers, killed alone with `child.kill()`: npm, the pnpm shim and Yarn each left the
+    program `cmd.exe` started and all three of git's processes (4 of 5 rows of the tree), Bun left
+    `git remote-http` and its child (2 of 4) and standalone pnpm left git and its two (3 of 4). Stopped
+    by the installer, **all five left nothing, on all three platforms**. Sabotaged on Windows by
+    removing `/T` from `endTree()`: `should stop a real bun ...` fails naming `conhost.exe`, `git.exe`
+    and `git-remote-http.exe` as still running, the `.cmd` shim case of the stop test fails with
+    "something it started did not end", and the stop test over a program of its own, whose child
+    is not detached, **still passes** -- which is the ticket's point and why there are now two more
+    tests: `should end what a package manager that is %s started detached, which only a tree kill
+    reaches`, Windows only, run over both kinds of stand-in with a child started detached; both
+    fail without `/T` and pass with it. They are skipped elsewhere because a detached child
+    (`setsid`) is out of the process group's reach too, which is the existing "survivor" case.
+    **Limit, measured:** a launcher that starts the real manager detached and leaves is not
+    reached by `/T` either (`taskkill` answers `exit 128: ERROR: The process "<pid>" not found.`
+    and the child kept running), and nothing in the five trees did it.
+  - **2. PowerShell's cold start was real, and SIG-1166 answered it, so nothing is done here.**
+    The read of the process table was the one step of the Windows test that varied: nine cold
+    first reads on three nodes were 3.3 to 10.2 s with PowerShell and `Get-CimInstance`, against
+    0.4 to 1.26 s for the later ones, and the same read through Bun's FFI over `kernel32` is 32 to
+    53 ms in the real-bun test and 0.12 to 0.34 s over 336 samples (SIG-1166, pull request 1184,
+    which also owns the figures and the sabotage). Starting PowerShell before the install and
+    having it wait for a trigger was the ticket's alternative and is not needed: with a `bun`
+    on the job, which every CI job has, there is no PowerShell start inside the window, and
+    where there is none the retry in `readTable()` is what remains. This ticket's own probes read the
+    table with PowerShell, tolerated 25 s on the Windows job, and were not used to time it.
+  - **3. The kill path does not vary by manager, and it is not Bun's alone.** The tree each one
+    has when git is under it is the same shape: the manager (behind `cmd.exe` for npm, the pnpm
+    shim and Yarn), then `git ls-remote` (`git clone` for Bun, `git ls-remote -t` over https for
+    Yarn), then `git remote-http`, then `git-remote-http`. The installer's stop left no process of
+    any of them, 15 s timeout off Windows and 25 s on it, on Windows, Linux and macOS. Not
+    measured: any child but git (a lifecycle script's shell, node-gyp), because the first install
+    passes `--ignore-scripts` and the second, with scripts, is SIG-1075's; a pnpm that is not 12.29
+    or a Yarn that is not 1.22.22; npm older than 11.
+  - **4. A real `ssh`, on Linux, and what it answers.** OpenSSH 10.2p1 `sshd` as the runner user on
+    `127.0.0.1:2222` (`UsePAM no`, `PerSourcePenalties no`, which 10.x otherwise answers by refusing
+    the second failed connection from one address), an ed25519 key with a passphrase, git 2.56.1,
+    a bare repository holding one package. A git started as a manager starts it (`detached`, no
+    terminal): with nothing set it fails in 60 to 270 ms with `read_passphrase: can't open /dev/tty:
+    No such device or address` and `Permission denied (publickey)`. `SSH_ASKPASS` alone
+    is **not used**; with `DISPLAY` set, or with `SSH_ASKPASS_REQUIRE=force`, ssh runs it and the
+    clone succeeds (the program is asked `Enter passphrase for key '...'`). `prefer` without a
+    `DISPLAY` and `never` with one are not used either, and `-o BatchMode=yes` refuses even with
+    `force`. Under a pty from `Bun.spawn({ terminal })`, git in the host's session prints the
+    prompt, takes the passphrase typed to it and succeeds, and the same git under `setsid -w`
+    cannot open `/dev/tty` and fails -- which is the `ENXIO` above, now seen from a real ssh. Through
+    the installer, with the manager started as `run()` starts it and the user's environment passed on:
+    npm, pnpm (shim and standalone), Yarn and Bun each failed in 95 to 310 ms with no way to a prompt, and
+    each **succeeded** with `SSH_ASKPASS` and either `DISPLAY` or `SSH_ASKPASS_REQUIRE=force` (the
+    program called 1 to 8 times, depending on how many git commands the manager runs). pnpm names
+    the cause itself: `Make sure ssh-agent has a key for that host loaded: ssh-add -l`.
+    **A limit, not a fix**: nothing here sets `SSH_ASKPASS`, since the program that answers a
+    passphrase is the user's, and `SSH_ASKPASS_REQUIRE` is theirs to set; the environment is passed on,
+    which is what makes the second row work. **Not measured:** macOS and Windows OpenSSH, `ssh-agent`,
+    a host key that is not yet known (the probe turned its check off), and a password prompt.
+  - **What stays on CI as a test** is item 1's two cases. Items 3 and 4 were measured and are
+    recorded here and not kept running: a test would install four managers and an `sshd` on every job
+    for a result that is the managers' and OpenSSH's, and the ssh half would need a server that a
+    developer's machine may not be allowed to run.
 - **Yarn 2 and later is refused, not supported (SIG-1046).** The flags are the classic
   CLI's -- `--production` and `--non-interactive` mean nothing to Berry, which also
   links packages by default with Plug'n'Play rather than writing `node_modules`, which
