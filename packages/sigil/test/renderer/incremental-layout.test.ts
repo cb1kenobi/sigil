@@ -284,4 +284,34 @@ describe('a frame that lays out part of the tree', () => {
     expect(calls).toEqual([]);
     view.dispose();
   });
+
+  it('should call the onLayout of a box that is itself hidden once a frame, as a whole layout does', () => {
+    // a whole layout gives a `display: none` box a zero box and walks it, so its own hook is
+    // called; only what is beneath it is not (the case above)
+    const hider = box({ width: 5, height: 1 }, text('x'));
+    const other = text('one');
+    const root = box({ 'flex-direction': 'column', width: 20 }, other, hider);
+    const { view } = mounted(root);
+    const calls: number[] = [];
+    hider.onLayout = () => {
+      calls.push(1);
+      return false;
+    };
+    other.setText('two');
+    view.frame();
+    hider.setProp('display', 'none');
+    view.frame();
+    calls.length = 0;
+    other.setText('three');
+    view.frame();
+    other.setText('four');
+    view.frame();
+    expect(calls).toEqual([1, 1]);
+    // and a whole layout of the same frame calls it the same once
+    calls.length = 0;
+    root.setProp('width', '21');
+    view.frame();
+    expect(calls).toEqual([1]);
+    view.dispose();
+  });
 });

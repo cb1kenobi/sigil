@@ -478,7 +478,13 @@ function callHooks(root: Element, handlers: Set<Element>, resized: Set<Element> 
   }
 }
 
-/** Whether a `display: none` element is above this one, which is where a layout does not go. */
+/**
+ * Whether a `display: none` element is above this one, which is where a layout does not go.
+ *
+ * Above it and not at it: a whole layout gives a hidden box a zero box and walks it, so its own
+ * `onLayout` is called every layout, and only what is beneath it is skipped. Starting at the
+ * element would make an incremental frame call less than a whole one does.
+ */
 function hidden(element: Element): boolean {
   for (let at = element.parent; at; at = at.parent) {
     if (at.style.display === 'none') {
