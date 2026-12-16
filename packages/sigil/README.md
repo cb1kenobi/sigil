@@ -9422,7 +9422,7 @@ there for a component you write yourself too:
   it; `draw(start, room, paint)` takes out the rows that left the window, builds
   the ones that entered it, and hands every row on screen to `paint(row, i)`, so
   a key costs the height of the screen rather than the length of the list.
-  `start` is what `listWindow()` answers. It returns a `PromptBuiltRows`: `list`, the
+  `start` is what `listWindow()` answers. `promptBuiltRows()` returns a `PromptBuiltRows`: `list`, the
   box the rows are in, and `draw()`. `select()`, `multiselect()` and
   `groupMultiselect()` draw through it, and a theme's `:first-child` or `+` over
   their rows matches among the rows on screen.
