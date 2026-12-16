@@ -674,13 +674,20 @@ function deferred<T>(): {
 
 describe('overlapping setLocale() calls let the slower loader win', () => {
   it('should end with the later call in effect when the earlier loader is slower', async () => {
-    // the reported shape, with real timers: `fr` resolves after `de` does
-    const after =
-      (ms: number, catalog: Catalog): (() => Promise<Catalog>) =>
-      () =>
-        new Promise((resolve) => setTimeout(() => resolve(catalog), ms));
+    // the reported shape, with real timers: `fr` resolves after `de` does. After it is
+    // observed to, and not after a longer delay: two timers a few tens of milliseconds
+    // apart can fire the other way round on a loaded runner (SIG-1172)
+    const landed = deferred<void>();
+    const de = (): Promise<Catalog> =>
+      new Promise((resolve) =>
+        setTimeout(() => {
+          resolve({ Options: 'de' });
+          landed.resolve();
+        }, 5)
+      );
+    const fr = (): Promise<Catalog> => landed.promise.then(() => ({ Options: 'fr' }));
 
-    await loadCatalog({ de: after(5, { Options: 'de' }), fr: after(50, { Options: 'fr' }) }, {});
+    await loadCatalog({ de, fr }, {});
 
     const a = setLocale('fr');
     const b = setLocale('de');
@@ -1870,9 +1877,10 @@ describe('a nested main() leaves the outer app`s locale alone', () => {
   it('should not let a load the inner run left in flight land after the restore', async () => {
     const { main } = await import('../src/index.js');
     const locales = { de: async () => hello };
-    const slow = {
-      fr: () => new Promise<Catalog>((done) => setTimeout(() => done({ Hello: 'Bonjour' }), 20)),
-    };
+    // answered by hand once the nested call has returned, so `fr` lands with nothing in the
+    // way of it and not after a delay the nested call may or may not have beaten
+    const answer = deferred<Catalog>();
+    const slow = { fr: () => answer.promise };
     const seen: string[] = [];
 
     await main({
@@ -1885,7 +1893,11 @@ describe('a nested main() leaves the outer app`s locale alone', () => {
           schema: inner(() => void setLocale('fr'), slow),
           settings,
         });
-        await new Promise((done) => setTimeout(done, 60));
+        answer.resolve({ Hello: 'Bonjour' });
+        // what it would take to land is microtasks, and a macrotask only runs once they are drained
+        for (let turn = 0; turn < 3; turn++) {
+          await new Promise((done) => setImmediate(done));
+        }
         seen.push(reading());
       }, locales),
       settings,
@@ -1996,9 +2008,6 @@ describe('a nested main() leaves the outer app`s locale alone', () => {
     expect(reading()).toBe('de Hallo');
   });
 
-  /** Resolves after `ms`, from whatever async context asked. */
-  const wait = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
-
   it('should keep the loader map, so the outer app can set a locale after the nested call', async () => {
     const { main } = await import('../src/index.js');
     const locales = { de: async () => hello, fr: async () => ({ Hello: 'Bonjour' }) };
@@ -2055,13 +2064,15 @@ describe('a nested main() leaves the outer app`s locale alone', () => {
   it('should leave a main() started after the outer call returned its own locale', async () => {
     const { main } = await import('../src/index.js');
     let late: Promise<void> = Promise.resolve();
+    // released once the outer call has returned, so `late` fires after it by construction
+    const returned = deferred<void>();
 
     await main({
       argv: ['go'],
       schema: app(async () => {
         // scheduled inside the outer run, so it inherits that run's context --
         // which names a call that has returned by the time it fires
-        late = wait(20).then(async () => {
+        late = returned.promise.then(async () => {
           await main({
             argv: ['x'],
             locale: 'fr',
@@ -2072,32 +2083,60 @@ describe('a nested main() leaves the outer app`s locale alone', () => {
       }),
       settings,
     });
+    returned.resolve();
     await late;
 
     expect(reading()).toBe('fr Bonjour');
   });
 
   it.each([
-    ['the one with no locales finishing first', 10, 40],
-    ['the one with a locale finishing first', 40, 10],
-  ])('should restore once for two concurrent nested calls, %s', async (_name, plain, french) => {
+    ['the one with no locales finishing first', true],
+    ['the one with a locale finishing first', false],
+  ])('should restore once for two concurrent nested calls, %s', async (_name, plainFirst) => {
     const { main } = await import('../src/index.js');
     const seen: string[] = [];
+    // each is let go by hand, once both are running, so which finishes first is said and not
+    // left to two delays a loaded runner can reorder
+    const plain = deferred<void>();
+    const french = deferred<void>();
+    const running = [deferred<void>(), deferred<void>()];
 
     await main({
       argv: ['go'],
       locale: 'de',
       schema: app(
         async () => {
-          await Promise.all([
-            main({ argv: ['x'], schema: inner(() => wait(plain)), settings }),
-            main({
-              argv: ['x'],
-              locale: 'fr',
-              schema: inner(() => wait(french), { fr: async () => ({ Hello: 'Bonjour' }) }),
-              settings,
+          const first = main({
+            argv: ['x'],
+            schema: inner(() => {
+              running[0]!.resolve();
+              return plain.promise;
             }),
-          ]);
+            settings,
+          });
+          const second = main({
+            argv: ['x'],
+            locale: 'fr',
+            schema: inner(
+              () => {
+                running[1]!.resolve();
+                return french.promise;
+              },
+              { fr: async () => ({ Hello: 'Bonjour' }) }
+            ),
+            settings,
+          });
+          await Promise.all(running.map((it) => it.promise));
+          if (plainFirst) {
+            plain.resolve();
+            await first;
+            french.resolve();
+          } else {
+            french.resolve();
+            await second;
+            plain.resolve();
+          }
+          await Promise.all([first, second]);
           seen.push(reading());
         },
         { de: async () => hello }
@@ -2112,14 +2151,24 @@ describe('a nested main() leaves the outer app`s locale alone', () => {
   it('should roll back the later of two overlapping top-level calls, which read as nested', async () => {
     const { main } = await import('../src/index.js');
     const seen: string[] = [];
+    // the earlier call stays running until the later one has come and gone, and not for a
+    // length of time that the later one may or may not beat
+    const running = deferred<void>();
+    const release = deferred<void>();
     const earlier = main({
       argv: ['x'],
       locale: 'de',
-      schema: inner(() => wait(80), { de: async () => hello }),
+      schema: inner(
+        () => {
+          running.resolve();
+          return release.promise;
+        },
+        { de: async () => hello }
+      ),
       settings,
     });
 
-    await wait(20);
+    await running.promise;
     await main({
       argv: ['x'],
       locale: 'fr',
@@ -2127,6 +2176,7 @@ describe('a nested main() leaves the outer app`s locale alone', () => {
       settings,
     });
     seen.push(reading());
+    release.resolve();
     await earlier;
 
     expect(seen).toEqual(['fr Bonjour', 'de Hallo']);
@@ -2192,18 +2242,28 @@ describe('a nested main() leaves the outer app`s locale alone', () => {
       schema: app(
         async () => {
           let outliving: Promise<unknown> = Promise.resolve();
+          const running = deferred<void>();
+          const release = deferred<void>();
 
           await main({
             argv: ['x'],
             locale: 'fr',
             schema: inner(async () => {
               // not awaited: it ends after the call that started it has returned
-              outliving = main({ argv: ['x'], schema: inner(() => wait(40)), settings });
-              await wait(5);
+              outliving = main({
+                argv: ['x'],
+                schema: inner(() => {
+                  running.resolve();
+                  return release.promise;
+                }),
+                settings,
+              });
+              await running.promise;
             }, fr),
             settings,
           });
           seen.push(`A after B returned, C running: ${reading()}`);
+          release.resolve();
           await outliving;
           seen.push(`A after C ended: ${reading()}`);
         },
@@ -2253,10 +2313,21 @@ describe('a nested main() leaves the outer app`s locale alone', () => {
       argv: ['go'],
       locale: 'de',
       schema: app(async () => {
-        const nested = main({ argv: ['x'], schema: inner(() => wait(30)), settings });
+        const running = deferred<void>();
+        const release = deferred<void>();
+        const nested = main({
+          argv: ['x'],
+          schema: inner(() => {
+            running.resolve();
+            return release.promise;
+          }),
+          settings,
+        });
 
+        await running.promise;
         await setLocale('fr');
         seen.push(reading());
+        release.resolve();
         await nested;
         seen.push(reading());
       }, locales),
