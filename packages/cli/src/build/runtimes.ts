@@ -1253,7 +1253,9 @@ export function removeHint(path: string): string {
  * a sweep that reads it afresh would not take it for dormant; a second loss is a third build that
  * had read the old directory's age before the first removal, and is an error that says so rather
  * than a loop. Nothing unverified is used either way: what is retried is the
- * creation of an empty directory.
+ * creation of an empty directory. Only `ENOENT` is retried, and that is measured rather than
+ * assumed for Windows (SIG-1197): a directory removed while another process holds it open is gone
+ * at once and answers `ENOENT`, not `EPERM`.
  *
  * @param runtime - Which runtime, for the message.
  * @param version - The version, for the message.

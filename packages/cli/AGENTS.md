@@ -7761,11 +7761,21 @@ about what a valid app is would be the worse half of the feature.
   record and an executable into an entry: this retries the creation of an empty directory, so
   nothing in it needs the entry's record put down again, and the two do not share a helper -- they
   guard different steps, and the only line they share is "once". Nothing unverified is used either
-  way. **Not verified:** Windows. A directory removed while another process holds it open can linger
-  as delete-pending, in which case creating inside it fails with `EPERM` rather than `ENOENT` and is
-  not retried; the dormancy rule is what keeps that to a target revived after a month at the very
-  moment another build lists the same empty directory, and CI's three Windows jobs only prove the
-  ordinary path. Nor does the second rule hold on a file system that does not move a directory's
+  way. **Windows, measured (SIG-1197):** a directory removed while another process holds it does
+  **not** answer `EPERM` to a make inside it, so `scratch()` retries `ENOENT` alone, as it did. The
+  worry was a "delete pending" directory that lingers and refuses a new entry; on all three Windows
+  jobs (node 22, 24 and 26, `windows-latest`) the same answers came back for every step. A
+  process whose working directory it is refuses the removal itself, `EBUSY` from `rmdir`, and the
+  directory stays and is usable. A process that holds it with `fs.opendirSync()` or `fs.watch()`
+  does not refuse: `rmdir` succeeds, `stat` and `existsSync()` say it is gone at once, `mkdir` and
+  `mkdtemp` inside it answer `ENOENT`, and `mkdir` with `recursive` makes the directory again
+  while the old one is still held, after which `mkdtemp` inside it works -- which is exactly what
+  `scratch()` does. Node removes a directory with POSIX delete semantics where the file system
+  has them, which is what takes the name away at once; a remover that does not (an older Windows,
+  or another program) is not measured and not claimed, and nothing here retries `EPERM` for it.
+  `runtimes-held-directory.test.ts` holds the measurement, on Windows only, with real child
+  processes and nothing mocked; a cache directory is never touched, since every path in it is the
+  file's own temporary directory. Nor does the second rule hold on a file system that does not move a directory's
   modification time when an entry is made or removed (FAT, some network mounts): there the sweep that
   empties a triple removes it in the same pass, which is still safe, because of the first and third
   rules, and only costs the build the retry. `node/` and `bun/` are never removed: they are not triples and each is the cache
