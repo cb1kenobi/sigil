@@ -9001,14 +9001,6 @@ and from `@ttylabs/sigil/components`:
 - `calendarView(options)`, from `@ttylabs/sigil/components/calendar`, is the tree
   for one month: `date` is any day in it, `selected` the day to draw in reverse.
   It returns `{ element, width }`, the width the grid was built for.
-- `clockView(clock)`, from `@ttylabs/sigil/components/clock`, is a clock's readout
-  as a tree, read off any object with `live` and `text`, which is what
-  `stopwatch()` and `timer()` return. It is hidden outright where the clock is not
-  live, so a pipe gets no `0s` and then nothing.
-- `multiProgressView(rows, labelWidth, options)`, from
-  `@ttylabs/sigil/components/multi-progress`, is a group of bars as a tree, one row
-  per bar. `rows` and `labelWidth` are signals, so a bar can be added or taken out
-  without the others being rebuilt.
 - `qrcodeView(value, options)`, from `@ttylabs/sigil/components/qrcode`, is a QR
   code as a tree, and returns `{ code, element, width }`. Which modules are drawn
   follows the color scheme of whatever draws it, so a tree in a renderer redraws

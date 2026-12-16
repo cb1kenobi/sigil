@@ -2124,22 +2124,24 @@ decided once, for all of them. The runs and the sabotage passes are in
   imported by a component `sigil add` copies, and `PENDING` in
   `packages/cli/test/api-surface.test.ts` has no component entry left. Kept and
   documented, under "The element form of a component, and what it is made of":
-  the `*View` of a component whose tree an app places (`calendarView`,
-  `clockView`, `multiProgressView`, `qrcodeView`, `largeTextView`,
-  `decryptView`, `typewriterView`), the state and the driver beside the last
-  two, `createTypewriter()` and its two `chunk` functions, `createRepl()`,
-  `encodeQr()`, `parseFlf()` and `renderFiglet()`, and the two mask alphabets.
-  Each is imported by a demo, an example or the website's own pages, or is a half
-  of one that is. Unexported: the layout and measuring helpers that were public
+  the only tree an app can place for a component (`calendarView`,
+  `qrcodeView`, `largeTextView`) and the three halves of the decrypt and the
+  typewriter effects (`decryptState`, `decryptView`, `typewriterState`,
+  `typewriterView`, `typewriterReveal`), `createTypewriter()` and its two
+  `chunk` functions, `createRepl()`, `encodeQr()`, `parseFlf()` and
+  `renderFiglet()`, and the two mask alphabets. Most are imported by a demo, an
+  example or the website's pages; the views, the states and `typewriterReveal()`
+  have no importer outside the package today and are kept on purpose, as the
+  halves an app that builds its own tree needs. Unexported: the layout and measuring helpers that were public
   only because the modules exported them to each other and to their tests
-  (`borderRun()`, `fitColumns()`, `pagerLines()` with `softWrap()` and the
+  (`clockView()`, whose clock already has a `view()`, `multiProgressView()`,
+  `borderRun()`, `fitColumns()`, `pagerLines()` with `softWrap()` and the
   two search helpers, `thumbExtent()`, `qrLines()`, `formatClock()`, `entryPath()`
   and `parentOf()`, `resolveEditor()`, `pendingLength()`, `slotsFor()`,
   `checkSlotValue()`, the key help's two, `isTableCellView()`, the decrypt plan
   and frame readers, `revealSteps()`, `promptAnswerFits()` and
-  `promptRowCap()`) and the glyph constants whose only readers are a test
-  (`BORDER_RUN_MIN`, `MAX_MATCHES`, `SPARK_ASCII`, `SPARK_BLOCKS`,
-  `LOG_SYMBOLS`). They are still exported from their own modules, which is what
+  `promptRowCap()`) and the constants that nothing outside their module and its test reads
+  (`BORDER_RUN_MIN`, `MAX_MATCHES`, `SPARK_ASCII`, `SPARK_BLOCKS`, `LOG_SYMBOLS`). They are still exported from their own modules, which is what
   the suite imports -- `src/components/index.ts` is the published barrel, so a
   test of one imports its module -- and `prompt.ts` still exports the two prompt
   helpers for its siblings. The type that follows an unexported function stays

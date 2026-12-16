@@ -4,5 +4,4 @@ export {
   type MultiProgressBar,
   type MultiProgressBarOptions,
   type MultiProgressOptions,
-  multiProgressView,
 } from '../multi-progress.js';
