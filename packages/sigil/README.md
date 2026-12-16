@@ -5633,9 +5633,9 @@ react installed 100%
 `text`. `RateEstimator` is what `createRateEstimator(options)` returns -- `update(value)`, `rate()`,
 `eta(remaining)` and `reset()` -- and `RateEstimatorOptions` is its `window` and a `now` clock. From
 `@ttylabs/sigil/components/multi-progress`, `MultiProgress` and `MultiProgressOptions` are what
-`createMultiProgress()` returns and takes, and `add(options)` returns a `MultiProgressBar` -- the same
-members as a `Progress`, with `finished` -- from `MultiProgressBarOptions`: `text`, `total` and
-`unit`.
+`createMultiProgress()` returns and takes, and `add(options)` returns a `MultiProgressBar` -- the members of a
+`Progress` but `write()`, which is the group's, and with `finished` -- from `MultiProgressBarOptions`:
+`text`, `total` and `unit`.
 
 #### Stopwatch and timer
 
@@ -6895,8 +6895,8 @@ read the first time it opens. That root node is `directoryRoot()`, published so 
 path. Enter opens a directory and answers a file; with `directory`, files are not
 listed and Enter answers the directory, the root included.
 
-From `@ttylabs/sigil/components/tree`, `TreeOptions` is what `tree()` takes, and is the table above.
-`SelectTreeOptions<T>` is what `selectTree()` takes, and `DirectoryTreeOptions` is what
+From `@ttylabs/sigil/components/tree`, `TreeOptions` is what `tree()` takes, and is the first table above.
+`SelectTreeOptions<T>` is what `selectTree()` takes, and is the second, and `DirectoryTreeOptions` is what
 `directoryTree()` takes: `SelectTreeOptions<string>` with `root`, `directory`, `extensions`, `hidden` and
 `value` in place of `items`, `leaves`, `short`, `enumerator` and `start`. `DirectoryRootOptions` is those five on their own, `directoryRoot()`'s. A `TreeRoot` is
 one node, which is what `items` may be in place of a list.
@@ -7253,7 +7253,7 @@ so neighbours meet with no gap and no overlap.
   short ends in `...`. Your names are drawn as you give them.
 
 `TreemapProps<T, K>`, from `@ttylabs/sigil/components/treemap`, is what `Treemap()` takes, and is the
-table above. `TreemapDescriber` is what `describeTreemap()` asks of its first argument: anything with a
+list above. `TreemapDescriber` is what `describeTreemap()` asks of its first argument: anything with a
 `describe(keys, options)`, which an input router is.
 
 #### A terminal view
@@ -7922,7 +7922,7 @@ is lit whichever control inside it has the focus, and the framework sheet sets n
 colour for it.
 
 `PanelProps`, from `@ttylabs/sigil/components/panel`, is what `Panel()` takes: `title`,
-`titleAlign`, `annotation`, `footer`, `footerAnnotation`, `border`, `ascii`, `class` and `props`. A
+`titleAlign`, `annotation`, `footer`, `footerAnnotation`, `border`, `ascii`, `class`, `children` and `props`. A
 label is a `PanelLabel`: a string, or a function that returns one, read live.
 
 #### A pane
@@ -7992,7 +7992,7 @@ are the states, and `edge` is the element that holds the focus. `.sigil-pane`,
 `-body` and `-edge` are the theme hooks.
 
 `PaneProps`, from `@ttylabs/sigil/components/pane`, is what `Pane()` takes: `size`, `min`, `max`,
-`edge`, `collapsible`, `collapsed`, `ascii`, `class` and `props`. `edge` is a `PaneEdge`: `'start'` or
+`edge`, `collapsible`, `collapsed`, `ascii`, `class`, `children` and `props`. `edge` is a `PaneEdge`: `'start'` or
 `'end'`, the side of the pane the edge is on. `paneControl(pane)` returns a `PaneControl`:
 `size` and `collapsed` as states, `edge`, `resize(size)`, `collapse()`, `expand()` and `toggle()`.
 
@@ -8464,7 +8464,7 @@ your own. The theme hooks are `.sigil-button`
 
 `RadioSetProps<T>`, from `@ttylabs/sigil/components/radio-set`, is what `RadioSet()` takes:
 `options`, `value`, `direction`, `disabled`, `onChange` and `props`, and an option is a
-`RadioOption<T>`: a string, or the `label`, `value`, `hint` and `disabled` of a `select()` choice.
+string or a `RadioOption<T>`: the `label`, `value`, `hint` and `disabled` of a `select()` choice.
 `SwitchProps`, from `@ttylabs/sigil/components/switch`, is what `Switch()` takes: `value`, `label`,
 `active`, `inactive`, `disabled`, `onChange` and `props`.
 
@@ -8579,7 +8579,7 @@ and below the debug overlay. `.sigil-toast`, `-stack`, `-fill`, `-title`,
 theme hooks.
 
 From `@ttylabs/sigil/components/toast`, `ToastOptions` is what `showToast()` takes: `message`, `title`,
-`timeout`, `position`, `max`, `onClose`, `quiet`, `terminal`, `ascii` and `props`, and `position` is a
+`timeout`, `variant`, `width`, `position`, `max`, `onClose`, `quiet`, `terminal`, `ascii` and `props`, and `position` is a
 `ToastPosition`: `'top-left'`, `'top-right'`, `'bottom-left'` or `'bottom-right'`. `onClose` is told why,
 a `ToastCloseReason`: `'timeout'`, `'dismiss'`, `'overflow'` or `'quiet'`. `showToast()` returns a
 `ToastHandle`: `dismiss()`, `dispose()`, `element` and `open`, over a `ToastHost`, which is the
@@ -8982,8 +8982,8 @@ with the value as its `cause`.
 `mouse` and `frameMs`. `createPager()` returns a `Pager`: `search()`, `next()`, `previous()`,
 `filter()`, `append()`, `accept()`, `describe()`, `element`, and what it found -- `query`,
 `matchCount`, `current`. `search` is a `PagerSearchMode`, `'literal'` or `'regex'`; a match is a
-`PagerMatch`, `{ line, start, end }`; and a search answers a `PagerSearchResult`: `matches`, whether the
-list was `truncated`, and the pattern's `error`.
+`PagerMatch`, `{ line, start, end }`; and `searchLines(lines, query, mode)` answers a `PagerSearchResult`:
+`matches`, whether the list was `truncated`, and the pattern's `error`. `pager.search()` answers the count.
 
 #### Building on a scroll box
 
@@ -9206,12 +9206,7 @@ there for a component you write yourself too:
 
 #### A typewriter
 
-```js
-import { createTypewriter } from '@ttylabs/sigil/components/typewriter';
-
-const type = createTypewriter({ interval: 30, cursor: '_' });
-type.start('Compiling the answer...');
-```
+The typewriter itself is described with the element form of a component, below; its types are these.
 
 `TypewriterOptions`, from `@ttylabs/sigil/components/typewriter`, is what `createTypewriter()` takes:
 `text`, `cursor`, `chunk` -- a `Chunker`, `(value) => readonly string[]`, which `byWord` and `byLine`
