@@ -4671,6 +4671,7 @@ const targets = await gridMultiselect({
   columns: ['linux', 'macos', 'windows'],
   rows: ['x64', 'arm64'],
   disabled: [{ row: 'arm64', column: 'windows' }],
+  selected: [{ row: 'x64', column: 'linux' }],
   count: true,
 });
 // [{ row: 'x64', column: 'linux' }, { row: 'arm64', column: 'macos' }, ...]
@@ -4683,8 +4684,8 @@ accepts. Home and End go to the ends of the row.
 
 ```
 ? Targets
-             ◯ linux    ◯ macos    ◯ windows
-  ◯ x64    ❯ ◉          ◯          ◯
+             ◐ linux    ◯ macos    ◯ windows
+  ◐ x64    ❯ ◉          ◯          ◯
   ◯ arm64    ◯          ◯          -
   1 selected
   space select · a all · i invert · enter confirm
