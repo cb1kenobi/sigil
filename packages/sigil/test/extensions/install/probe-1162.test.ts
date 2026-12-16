@@ -124,7 +124,7 @@ foreach ($name in $flagSets.Keys) {
     $pi = New-Object P+PI
     $cmd = '"' + $ps + '" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $script + '"'
     $started = Get-Date
-    $ok = [P]::CreateProcess($null, $cmd, [IntPtr]::Zero, [IntPtr]::Zero, $inherit, [uint32]$flagSets[$name], [IntPtr]::Zero, $null, [ref]$si, [ref]$pi)
+    $ok = [P]::CreateProcess([NullString]::Value, $cmd, [IntPtr]::Zero, [IntPtr]::Zero, $inherit, [uint32]$flagSets[$name], [IntPtr]::Zero, [NullString]::Value, [ref]$si, [ref]$pi)
     if (-not $ok) { Add-Content $results ($name + ' ' + $handles + ': CreateProcess failed ' + [Runtime.InteropServices.Marshal]::GetLastWin32Error()); continue }
     $w = [P]::WaitForSingleObject($pi.hp, 4000)
     $code = [uint32]0
