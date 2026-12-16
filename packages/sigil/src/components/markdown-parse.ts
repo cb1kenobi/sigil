@@ -113,6 +113,8 @@ interface Collected {
   longest: number;
   readonly notes: Map<string, RawBlock[]>;
   readonly numbers: Map<string, number>;
+  /** How many footnote references the inline pass has read, which says whether a block made any. */
+  refs: number;
 }
 
 /** A block before its inline content has been read. */
@@ -203,12 +205,7 @@ export function parseMarkdown(source: string): MarkdownBlock[] {
   }
 
   const lines = source.replaceAll(/\r\n?/g, '\n').split('\n').map(detab);
-  const collected: Collected = {
-    links: new Map(),
-    longest: 0,
-    notes: new Map(),
-    numbers: new Map(),
-  };
+  const collected = collection();
   const raw = blocks(withoutFrontMatter(lines), collected).blocks;
   for (const label of collected.links.keys()) {
     collected.longest = Math.max(collected.longest, label.length);
@@ -217,6 +214,451 @@ export function parseMarkdown(source: string): MarkdownBlock[] {
   const document = raw.map((block) => resolve(block, collected));
   const notes = footnotes(collected);
   return notes.length === 0 ? document : [...document, { notes, type: 'footnotes' }];
+}
+
+/** An empty set of definitions, and the numbers footnotes are drawn with. */
+function collection(): Collected {
+  return { links: new Map(), longest: 0, notes: new Map(), numbers: new Map(), refs: 0 };
+}
+
+/** Whether any of the lines from `from` up to `to` holds a `[`. */
+function hasBracket(lines: readonly string[], from: number, to: number): boolean {
+  for (let line = from; line < to; line++) {
+    if ((lines[line] as string).includes('[')) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * What `blocks()` tells `markdownParser()` about the document's own level: where
+ * each construct starts, and what block it made. Asked at depth zero only.
+ */
+interface Trace {
+  /** The line to start reading from, which has to be where a construct starts. */
+  readonly from: number;
+  /**
+   * A construct starts at this line.
+   *
+   * @param line - Its first line.
+   * @returns Where its definitions go, or `undefined` to stop: the rest is known.
+   */
+  begin(line: number): Collected | undefined;
+  /** The construct that began last made this block. */
+  emit(block: RawBlock): void;
+  /** The construct that began last is a list, and these are its items. */
+  listed(list: ListRead): void;
+  /** What a list asks as it reads its items. */
+  readonly list: ListTrace;
+}
+
+/** What `readList()` asks of the earlier read of a document, one item at a time. */
+interface ListTrace {
+  /**
+   * Items that an earlier read already has, for an item that starts at this line.
+   *
+   * @param line - The line an item starts at.
+   * @param ordered - Whether the list is numbered.
+   * @param kind - Its bullet, or the `.` or `)` of its numbers.
+   * @returns The items, the line the list goes on from after them, and whether
+   * it ends there; or `undefined` when the item has to be read.
+   */
+  take(
+    line: number,
+    ordered: boolean,
+    kind: string
+  ): { at: number; ends: boolean; items: ListItem[] } | undefined;
+  /** Where the definitions of the item about to be read go. */
+  lend(): Collected;
+  /** What an item defined, once it has been read. */
+  keep(own: Collected): Pick<ListItem, 'links' | 'notes'>;
+}
+
+/**
+ * One item of a list at the document's own level, with what reading it produced.
+ *
+ * Reusable on the same terms as a {@link Unit}, and for the same reason: what an
+ * item is depends on its own lines and the next one, which decides it ended.
+ */
+interface ListItem {
+  /** What its blocks are, with a task box taken off the front. */
+  blocks: RawBlock[];
+  /** Whether its lines hold a `[`. */
+  bracket: boolean;
+  /** Whether its task box is ticked, and `undefined` when it has none. */
+  checked: boolean | undefined;
+  /** Whether blank lines sit between it and the next item, which makes the list loose. */
+  gap: boolean;
+  links?: Map<string, Definition>;
+  notes?: Map<string, RawBlock[]>;
+  /** Whether it refers to a footnote. */
+  refs: boolean;
+  /** What its blocks were drawn as. */
+  resolved: MarkdownBlock[] | undefined;
+  /** How many lines it is from its first to the first of the next item, or to what follows the list. */
+  span: number;
+  /** Whether a blank line sits between two of its blocks, which makes the list loose. */
+  spaced: boolean;
+}
+
+/** A list as it was read: its items, and what tells whether a later item belongs to it. */
+interface ListRead {
+  items: ListItem[];
+  kind: string;
+  ordered: boolean;
+}
+
+/**
+ * One construct of the document's own level -- a block, or a definition that is
+ * not drawn -- with what reading it produced.
+ *
+ * It is a unit of reuse because nothing carries from one to the next: `blocks()`
+ * at the top of a document is a loop whose only state across iterations is
+ * `spaced`, which the document ignores, so reading from the first line of any
+ * construct gives what reading from the start gives for the rest.
+ */
+interface Unit {
+  /** The block it made, or `undefined` for a definition. */
+  block: RawBlock | undefined;
+  /** Whether its lines hold a `[`, which is all a link or a footnote reference starts with. */
+  bracket: boolean;
+  /** A list is read item by item, and these are the items. */
+  list: ListRead | undefined;
+  /** The link definitions it made, the first of each label. */
+  links: Map<string, Definition> | undefined;
+  /** The footnote definitions it made. */
+  notes: Map<string, RawBlock[]> | undefined;
+  /** Whether it refers to a footnote, which is numbered by what the document read before it. */
+  refs: boolean;
+  /** What its block was drawn as, kept for as long as nothing it was read against has changed. */
+  resolved: MarkdownBlock | undefined;
+  /** The first line of it, in the lines of the document without its front matter. */
+  start: number;
+}
+
+/**
+ * How far past the line that ends a construct it may have looked: the line after
+ * the one that decided where it ended, which a table's header asks for.
+ */
+const LOOK_AHEAD = 1;
+
+/** Whether two sets of link definitions are the same, which is what a reference is read against. */
+function sameLinks(a: Map<string, Definition>, b: Map<string, Definition>): boolean {
+  if (a.size !== b.size) {
+    return false;
+  }
+  for (const [label, definition] of a) {
+    const other = b.get(label);
+    if (other === undefined || other.href !== definition.href || other.title !== definition.title) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** Whether two maps hold the same keys. */
+function sameKeys(a: Map<string, unknown>, b: Map<string, unknown>): boolean {
+  if (a.size !== b.size) {
+    return false;
+  }
+  for (const label of a.keys()) {
+    if (!b.has(label)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** The last unit that starts at or before a line, or `-1`. */
+function lastStartingBy(units: readonly Unit[], line: number): number {
+  let low = 0;
+  let high = units.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if ((units[mid] as Unit).start > line) {
+      high = mid;
+    } else {
+      low = mid + 1;
+    }
+  }
+  return low - 1;
+}
+
+/**
+ * A parser that remembers the last document, so that the next one is read only
+ * where it differs.
+ *
+ * ```js
+ * const parse = markdownParser();
+ * parse(before); // read whole
+ * parse(after); // the constructs an edit changed, and nothing else
+ * ```
+ *
+ * What it returns is what `parseMarkdown()` returns for the same source, and that
+ * is its whole contract: it is a differential test over random edits that says
+ * so. The blocks an edit did not touch are the same objects as last time, and
+ * the array and what is in it are read-only -- the next call hands back
+ * something that shares them.
+ *
+ * @returns A function from a document to its blocks.
+ */
+export function markdownParser(): (source: string) => MarkdownBlock[] {
+  let source: string | undefined;
+  let output: MarkdownBlock[] = [];
+  let lines: string[] = [];
+  let units: Unit[] = [];
+  let links = new Map<string, Definition>();
+  let notes = new Map<string, RawBlock[]>();
+
+  return (next) => {
+    if (typeof next !== 'string') {
+      throw new TypeError(`Expected markdown source to be a string`);
+    }
+    if (next === source) {
+      return output;
+    }
+
+    const body = withoutFrontMatter(next.replaceAll(/\r\n?/g, '\n').split('\n').map(detab));
+
+    // what an edit left alone at both ends of the lines
+    const room = Math.min(lines.length, body.length);
+    let head = 0;
+    while (head < room && lines[head] === body[head]) {
+      head++;
+    }
+    let tail = 0;
+    while (tail < room - head && lines[lines.length - 1 - tail] === body[body.length - 1 - tail]) {
+      tail++;
+    }
+    const delta = body.length - lines.length;
+    const edited = body.length - tail;
+
+    if (head === lines.length && head === body.length) {
+      // only the front matter changed
+      source = next;
+      return output;
+    }
+
+    // the first construct an edit could reach: one that ended, and looked as far
+    // as it was going to look, before the first line that changed is left alone
+    let low = 0;
+    let high = units.length;
+    while (low < high) {
+      const mid = (low + high) >> 1;
+      if ((units[mid] as Unit).start >= head - LOOK_AHEAD) {
+        high = mid;
+      } else {
+        low = mid + 1;
+      }
+    }
+    const kept = Math.max(0, low - 1);
+    const from = kept === 0 ? 0 : (units[kept] as Unit).start;
+
+    const made: Unit[] = [];
+    let open: Unit | undefined;
+    // the definitions of the construct, or the list item, being read; one that
+    // made none is lent to the next
+    let spare = collection();
+    let resume = kept;
+    let resumed = -1;
+    const finish = (end: number): void => {
+      if (open === undefined) {
+        return;
+      }
+      if (open.list === undefined) {
+        open.bracket = hasBracket(body, open.start, end);
+        open.links = spare.links.size > 0 ? spare.links : undefined;
+        open.notes = spare.notes.size > 0 ? spare.notes : undefined;
+        if (open.links !== undefined || open.notes !== undefined) {
+          spare = collection();
+        }
+      }
+    };
+    const list: ListTrace = {
+      keep(own) {
+        if (own.links.size === 0 && own.notes.size === 0) {
+          return {};
+        }
+        spare = collection();
+        return {
+          links: own.links.size > 0 ? own.links : undefined,
+          notes: own.notes.size > 0 ? own.notes : undefined,
+        };
+      },
+      lend: () => spare,
+      take(line, ordered, kind) {
+        if (line >= edited) {
+          // inside what the edit left alone, an item that starts where one did
+          // started is the same item, and so is every one after it in its list
+          const was = line - delta;
+          const at = lastStartingBy(units, was);
+          const old = at < 0 ? undefined : (units[at] as Unit).list;
+          if (old === undefined || old.kind !== kind || old.ordered !== ordered) {
+            return undefined;
+          }
+          let start = (units[at] as Unit).start;
+          for (let item = 0; item < old.items.length && start <= was; item++) {
+            if (start === was) {
+              const rest = old.items.slice(item);
+              const end = rest.reduce((sum, it) => sum + it.span, start);
+              return { at: end + delta, ends: true, items: rest };
+            }
+            start += (old.items[item] as ListItem).span;
+          }
+          return undefined;
+        }
+
+        // a list that starts here, and began here before: the items that ended,
+        // and looked as far as they were going to look, before the first line
+        // that changed are the same
+        const at = lastStartingBy(units, line);
+        const unit = at < 0 ? undefined : (units[at] as Unit);
+        const old = unit?.list;
+        if (
+          unit?.start !== line ||
+          old === undefined ||
+          old.kind !== kind ||
+          old.ordered !== ordered
+        ) {
+          return undefined;
+        }
+        let reach = line;
+        let count = 0;
+        while (count < old.items.length) {
+          const after = reach + (old.items[count] as ListItem).span;
+          if (after + LOOK_AHEAD >= head) {
+            break;
+          }
+          reach = after;
+          count++;
+        }
+        return count === 0
+          ? undefined
+          : { at: reach, ends: count === old.items.length, items: old.items.slice(0, count) };
+      },
+    };
+    const trace: Trace = {
+      begin(line) {
+        finish(line);
+        if (line >= edited) {
+          // a construct that starts where one did started is the same construct: it
+          // is read from the same lines
+          const was = line - delta;
+          while (resume < units.length && (units[resume] as Unit).start < was) {
+            resume++;
+          }
+          if (resume < units.length && (units[resume] as Unit).start === was) {
+            resumed = resume;
+            open = undefined;
+            return undefined;
+          }
+        }
+        open = {
+          block: undefined,
+          bracket: false,
+          links: undefined,
+          list: undefined,
+          notes: undefined,
+          refs: false,
+          resolved: undefined,
+          start: line,
+        };
+        made.push(open);
+        return spare;
+      },
+      emit(block) {
+        (open as Unit).block = block;
+      },
+      from,
+      list,
+      listed(read) {
+        (open as Unit).list = read;
+      },
+    };
+    blocks(body, collection(), 0, trace);
+    finish(body.length);
+
+    const reused = resumed === -1 ? [] : units.slice(resumed);
+    for (const unit of reused) {
+      unit.start += delta;
+    }
+    const all = [...units.slice(0, kept), ...made, ...reused];
+
+    // the definitions of the whole document: the first of each label wins, in the
+    // order the document is read in
+    const collected = collection();
+    const define = (
+      defined: { links?: Map<string, Definition>; notes?: Map<string, RawBlock[]> } | undefined
+    ): void => {
+      if (defined?.links !== undefined) {
+        for (const [label, definition] of defined.links) {
+          if (!collected.links.has(label)) {
+            collected.links.set(label, definition);
+          }
+        }
+      }
+      if (defined?.notes !== undefined) {
+        for (const [label, raw] of defined.notes) {
+          if (!collected.notes.has(label)) {
+            collected.notes.set(label, raw);
+          }
+        }
+      }
+    };
+    for (const unit of all) {
+      if (unit.list === undefined) {
+        define(unit);
+      } else {
+        unit.list.items.forEach(define);
+      }
+    }
+    for (const label of collected.links.keys()) {
+      collected.longest = Math.max(collected.longest, label.length);
+    }
+    // a reference is read against the definitions, so what it was read against
+    // having changed is what makes one worth reading again
+    const stale = !sameLinks(links, collected.links) || !sameKeys(notes, collected.notes);
+
+    const document: MarkdownBlock[] = [];
+    for (const unit of all) {
+      if (unit.block === undefined) {
+        continue;
+      }
+      if (unit.list !== undefined) {
+        let changed = unit.resolved === undefined;
+        for (const item of unit.list.items) {
+          if (item.resolved === undefined || item.refs || (stale && item.bracket)) {
+            const before = collected.refs;
+            item.resolved = item.blocks.map((block) => resolve(block, collected));
+            item.refs = collected.refs !== before;
+            changed = true;
+          }
+        }
+        if (changed) {
+          unit.resolved = listOf(
+            unit.block as RawBlock & { type: 'list' },
+            unit.list.items.map((item) => item.resolved as MarkdownBlock[])
+          );
+        }
+      } else if (unit.resolved === undefined || unit.refs || (stale && unit.bracket)) {
+        const before = collected.refs;
+        unit.resolved = resolve(unit.block, collected);
+        unit.refs = collected.refs !== before;
+      }
+      document.push(unit.resolved as MarkdownBlock);
+    }
+    const footnoted = footnotes(collected);
+
+    source = next;
+    lines = body;
+    units = all;
+    links = collected.links;
+    notes = collected.notes;
+    output =
+      footnoted.length === 0 ? document : [...document, { notes: footnoted, type: 'footnotes' }];
+    return output;
+  };
 }
 
 /**
@@ -489,20 +931,23 @@ function escapedAt(text: string, i: number): boolean {
  * `RangeError` in three kilobytes.
  *
  * @param lines - The lines, with any container's prefix already taken off.
- * @param collected - Where link and footnote definitions are collected.
+ * @param shared - Where link and footnote definitions are collected.
  * @param depth - How many containers these lines are inside.
+ * @param trace - Asked at the top of the document's own loop only, by `markdownParser()`.
  * @returns The blocks, and whether a blank line sat between two of them.
  */
 function blocks(
   lines: string[],
-  collected: Collected,
-  depth = 0
+  shared: Collected,
+  depth = 0,
+  trace?: Trace
 ): { blocks: RawBlock[]; spaced: boolean } {
   const nests = depth < MAX_NESTING;
   const out: RawBlock[] = [];
   let spaced = false;
   let blankSince = false;
-  let i = 0;
+  let collected = shared;
+  let i = trace?.from ?? 0;
 
   const emit = (block: RawBlock): void => {
     if (blankSince && out.length > 0) {
@@ -510,6 +955,7 @@ function blocks(
     }
     blankSince = false;
     out.push(block);
+    trace?.emit(block);
   };
 
   while (i < lines.length) {
@@ -519,6 +965,16 @@ function blocks(
       blankSince = true;
       i++;
       continue;
+    }
+
+    // a construct starts here, and nothing the loop carries from one to the next
+    // is read by the document's own level: `spaced` is only a list item's
+    if (trace) {
+      const own = trace.begin(i);
+      if (own === undefined) {
+        break;
+      }
+      collected = own;
     }
 
     // indented code: four columns in, where nothing is open that it could be
@@ -601,9 +1057,10 @@ function blocks(
     }
 
     if (nests && whole(ITEM, line)) {
-      const list = readList(lines, i, collected, depth + 1);
+      const list = readList(lines, i, collected, depth + 1, trace?.list);
       i = list.next;
       emit(list.block);
+      trace?.listed(list.list);
       continue;
     }
 
@@ -726,7 +1183,6 @@ function alignOf(cell: string): MarkdownAlign {
  * and a different bullet starts a different list, which is CommonMark's rule and
  * how two lists can sit next to each other.
  *
- * @param lines - The lines.
  * A task box, `[ ]` or `[x]`, is read off the front of an item's first paragraph
  * and nowhere else -- which is GitHub's rule, and what keeps a `[x]` in the middle
  * of a sentence, or at the start of a paragraph that is not in a list, the text it
@@ -737,20 +1193,20 @@ function alignOf(cell: string): MarkdownAlign {
  * @param start - The line the first item is on.
  * @param collected - Where link and footnote definitions are collected.
  * @param depth - How many containers its items are inside, the list counted.
- * @returns The list and the line after it.
+ * @param trace - Asked of the document's own lists only, by `markdownParser()`.
+ * @returns The list, the line after it, and its items as they were read.
  */
 function readList(
   lines: string[],
   start: number,
   collected: Collected,
-  depth: number
-): { block: RawBlock; next: number } {
+  depth: number,
+  trace?: ListTrace
+): { block: RawBlock; list: ListRead; next: number } {
   const first = whole(ITEM, lines[start])!;
   const ordered = first[3] !== undefined;
   const kind = ordered ? first[4] : first[2];
-  const items: RawBlock[][] = [];
-  const checked: (boolean | undefined)[] = [];
-  let tight = true;
+  const items: ListItem[] = [];
   let i = start;
 
   while (i < lines.length) {
@@ -759,6 +1215,19 @@ function readList(
       break;
     }
 
+    // items an earlier read of this document already has, which are what these
+    // lines would be read as
+    const known = trace?.take(i, ordered, kind);
+    if (known !== undefined) {
+      items.push(...known.items);
+      i = known.at;
+      if (known.ends) {
+        break;
+      }
+      continue;
+    }
+
+    const at = i;
     const [, indent, marker, , , spaces, rest] = m;
     // the content column is where the first character after the marker sits --
     // unless that is five or more spaces on, which is an indented code block
@@ -803,17 +1272,13 @@ function readList(
     }
     i -= trailing;
 
-    const parsed = blocks(body, collected, depth);
-    if (parsed.spaced) {
-      tight = false;
-    }
+    const own = trace?.lend() ?? collected;
+    const parsed = blocks(body, own, depth);
     const lead = parsed.blocks[0];
     const task = lead?.type === 'paragraph' ? TASK.exec(lead.raw) : null;
     if (task && lead?.type === 'paragraph') {
       parsed.blocks[0] = { raw: lead.raw.slice(task[0].length), type: 'paragraph' };
     }
-    checked.push(task ? task[1] !== ' ' : undefined);
-    items.push(parsed.blocks);
 
     // a blank line before the next item of this list is what makes it loose; a
     // blank line before anything else is the end of it
@@ -826,24 +1291,34 @@ function readList(
       next !== null &&
       (ordered ? next[4] : next[2]) === kind &&
       (next[3] !== undefined) === ordered;
+    items.push({
+      blocks: parsed.blocks,
+      bracket: trace !== undefined && hasBracket(lines, at, ahead),
+      checked: task ? task[1] !== ' ' : undefined,
+      gap: same && ahead > i,
+      refs: false,
+      resolved: undefined,
+      span: ahead - at,
+      spaced: parsed.spaced,
+      ...trace?.keep(own),
+    });
     if (!same) {
       break;
-    }
-    if (ahead > i) {
-      tight = false;
     }
     i = ahead;
   }
 
+  const checked = items.map((it) => it.checked);
   return {
     block: {
-      items,
+      items: items.map((it) => it.blocks),
       ordered,
       start: ordered ? Number(first[3]) : 1,
-      tight,
+      tight: !items.some((it) => it.spaced || it.gap),
       type: 'list',
       ...(checked.some((it) => it !== undefined) ? { checked } : {}),
     },
+    list: { items, kind, ordered },
     next: i,
   };
 }
@@ -891,6 +1366,24 @@ function decodeEntity(name: string): string | undefined {
 }
 
 /**
+ * A list, once its items have been read.
+ *
+ * @param block - The list as the block pass read it.
+ * @param items - What each item's blocks are drawn as.
+ * @returns The list.
+ */
+function listOf(block: RawBlock & { type: 'list' }, items: MarkdownBlock[][]): MarkdownBlock {
+  return {
+    items,
+    ordered: block.ordered,
+    start: block.start,
+    tight: block.tight,
+    type: 'list',
+    ...(block.checked === undefined ? {} : { checked: block.checked }),
+  };
+}
+
+/**
  * A block with its inline content read.
  *
  * @param block - The block.
@@ -909,14 +1402,10 @@ function resolve(block: RawBlock, collected: Collected): MarkdownBlock {
       return { children: block.children.map((it) => resolve(it, collected)), type: 'quote' };
     }
     case 'list': {
-      return {
-        items: block.items.map((item) => item.map((it) => resolve(it, collected))),
-        ordered: block.ordered,
-        start: block.start,
-        tight: block.tight,
-        type: 'list',
-        ...(block.checked === undefined ? {} : { checked: block.checked }),
-      };
+      return listOf(
+        block,
+        block.items.map((item) => item.map((it) => resolve(it, collected)))
+      );
     }
     case 'table': {
       return {
@@ -1284,6 +1773,7 @@ function closeBracket(text: string, i: number, reading: Reading, collected: Coll
     if (!collected.numbers.has(noteLabel)) {
       collected.numbers.set(noteLabel, collected.numbers.size + 1);
     }
+    collected.refs++;
     tokens.splice(at);
     tokens.push({ index: collected.numbers.get(noteLabel)!, label: noteLabel, type: 'footnote' });
     return i + 1;
