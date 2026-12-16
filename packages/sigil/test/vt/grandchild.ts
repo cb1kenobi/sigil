@@ -2,13 +2,15 @@
  * The `child_process.spawn()` option a test's parent gives the grandchild it means to leave
  * holding the host's pipes (SIG-833).
  *
- * On Windows a grandchild that is not `detached` is killed when its parent exits: libuv puts every
- * child it starts without `UV_PROCESS_DETACHED` into a job object of its own process's, set to kill
- * what is in it when it closes. So the grandchild is gone, and the pipes closed, the moment the
- * parent leaves, which is the CI observation SIG-287 skipped these tests for. A `detached`
- * grandchild is outside that job and holds the pipes as it does on POSIX. POSIX is left as it was,
- * because `detached` there is `setsid()` and moves the grandchild out of the child's process
- * group, which is how `kill()` takes it down.
+ * On Windows a grandchild that is not `detached` is ended with its parent: measured on
+ * GitHub's runners, its heartbeat had stopped before the parent's `exit` event and it was not
+ * running 1.5 s after, so the pipes closed with the child and nothing was left to hold them,
+ * which is what SIG-287's CI run saw and skipped these tests for. That is libuv's doing as
+ * far as it can be read from outside: `uv_spawn()` puts a child that is not
+ * `UV_PROCESS_DETACHED` into a job object of the spawning process, set to end what is in it
+ * when it closes. A `detached` grandchild is outside that job and holds the pipes as it does
+ * on POSIX. POSIX is left as it was, because `detached` there is `setsid()`, which moves the
+ * grandchild out of the child's process group, and that group is how `kill()` takes it down.
  *
  * It is the text of one property, for a script that is itself a string.
  */

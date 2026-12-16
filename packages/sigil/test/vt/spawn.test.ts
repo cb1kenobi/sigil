@@ -229,8 +229,8 @@ describe('spawnInEmulator', () => {
     expect(vt.text().join('\n')).toContain('typed');
   });
 
-  // not on Windows, where whether a grandchild holds a pipe its parent made has not been
-  // measured: CI saw the pipes close with the child
+  // every grandchild below is started with `HOLDS_PIPES`: on Windows one that is not `detached` dies
+  // with its parent and the pipes close with the child, which is why these were skipped there (SIG-833)
   it('should report an exit although a grandchild still holds its pipes, and let go of them', async () => {
     // it lives for a few seconds and no longer: the assertions below are about the
     // order of events, so how long it takes does not matter as long as it outlasts
@@ -533,107 +533,117 @@ describe('spawnInEmulator', () => {
   // The wait is synchronous, so the host reads nothing in it and the full pipe is still full when
   // the clock moves. The emulator is a stub that counts what it was written, because what is
   // being measured is the grace
-  it('should report the exit at the cap although the pipes never go quiet', async () => {
-    let reads = 0;
-    const vt = {
-      cols: 80,
-      rows: 6,
-      write: () => {
-        reads++;
-      },
-      on: () => () => {},
-    } as unknown as Emulator;
-    const realSetTimeout = globalThis.setTimeout;
-    const pause = (ms: number): Promise<void> =>
-      new Promise((resolve) => realSetTimeout(resolve, ms));
-    const dir = mkdtempSync(join(tmpdir(), 'sigil-vt-full-'));
-    const armed = join(dir, 'armed');
-    const full = join(dir, 'full');
-    // Holds the host's loop, with nothing awaited, until the grandchild says its pipe is full,
-    // or fails by the cap rather than hanging. Atomics.wait is a synchronous sleep, so no read
-    // can drain the pipe and no timer can run while this does.
-    const holdUntilFull = (): void => {
-      writeFileSync(armed, '');
-      const slot = new Int32Array(new SharedArrayBuffer(4));
-      const limit = performance.now() + FULL_WAIT_MS;
-      while (!existsSync(full)) {
-        if (performance.now() > limit) {
-          throw new Error(`the pipe was not full ${FULL_WAIT_MS} ms after the host was held`);
+  //
+  // Not on Windows (SIG-833): a node process's stdout pipe is written with blocking writes there,
+  // so a grandchild that has filled the pipe is stopped in `write()` and its loop ticks no more --
+  // it can never say it is full, and `holdUntilFull()` gives up. The cap itself is measured on
+  // Windows by the real-clock test above
+  it.skipIf(process.platform === 'win32')(
+    'should report the exit at the cap although the pipes never go quiet',
+    async () => {
+      let reads = 0;
+      const vt = {
+        cols: 80,
+        rows: 6,
+        write: () => {
+          reads++;
+        },
+        on: () => () => {},
+      } as unknown as Emulator;
+      const realSetTimeout = globalThis.setTimeout;
+      const pause = (ms: number): Promise<void> =>
+        new Promise((resolve) => realSetTimeout(resolve, ms));
+      const dir = mkdtempSync(join(tmpdir(), 'sigil-vt-full-'));
+      const armed = join(dir, 'armed');
+      const full = join(dir, 'full');
+      // Holds the host's loop, with nothing awaited, until the grandchild says its pipe is full,
+      // or fails by the cap rather than hanging. Atomics.wait is a synchronous sleep, so no read
+      // can drain the pipe and no timer can run while this does.
+      const holdUntilFull = (): void => {
+        writeFileSync(armed, '');
+        const slot = new Int32Array(new SharedArrayBuffer(4));
+        const limit = performance.now() + FULL_WAIT_MS;
+        while (!existsSync(full)) {
+          if (performance.now() > limit) {
+            throw new Error(`the pipe was not full ${FULL_WAIT_MS} ms after the host was held`);
+          }
+          Atomics.wait(slot, 0, 0, 2);
         }
-        Atomics.wait(slot, 0, 0, 2);
-      }
-    };
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
-    try {
-      // a lifetime, like the other grandchildren: once the cap gives up the pipes are still read,
-      // so nothing slows it, and left alone it would write at full speed through every later test
-      // Once the host has been held (`armed` exists), a tick that finds a write still waiting for
-      // its drain, and then does again after a turn of the loop in which the pipe was offered the
-      // rest, has found the pipe full with nothing having read it since: that is `full`.
-      //
-      // It does not start writing until its parent has gone, which is when `process.ppid` is no
-      // longer `outer`, the pid the parent gives it -- or, on Windows, where a process keeps the pid
-      // of a parent that has gone, when `process.kill(outer, 0)` finds nobody there (SIG-833). A pipe's blocking mode belongs to the open
-      // file the two processes share, and a node that exits puts back the mode it started with:
-      // the parent's exit, landing after this process opened its stdout, made it block, and a
-      // process blocked in `write()` on a full pipe ticks no more -- so it could never say so.
-      // It is already so when the parent was quick, and the wait is then no wait at all.
-      const chatter = [
-        `const fs = require('node:fs');`,
-        `const parentHere = () => { if (process.platform !== 'win32') return process.ppid === outer; try { process.kill(outer, 0); return true; } catch { return false; } };`,
-        `while (parentHere()) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1);`,
-        `const b = 'x'.repeat(4096); const go = () => { while (process.stdout.write(b)); };`,
-        `process.stdout.on('drain', go); go();`,
-        `let stuck = 0;`,
-        `setInterval(() => {`,
-        `  stuck = fs.existsSync(${JSON.stringify(armed)}) && process.stdout.writableNeedDrain ? stuck + 1 : 0;`,
-        `  if (stuck === 2) fs.writeFileSync(${JSON.stringify(full)}, '');`,
-        `}, 5);`,
-        `setTimeout(() => process.exit(0), ${CHATTER_MS});`,
-      ].join('\n');
-      const child = spawnInEmulator(vt, process.execPath, [
-        '-e',
-        `require('node:child_process').spawn(process.execPath, ['-e', 'const outer = ' + process.pid + ';\\n' + ${JSON.stringify(chatter)}], { ${HOLDS_PIPES}stdio: 'inherit' }).unref()`,
-      ]);
-      track(child);
-      let reported = false;
-      void child.exited.then(() => {
-        reported = true;
-      });
-      let gone = false;
-      child.process.once('exit', () => {
-        gone = true;
-      });
-      const giveUp = performance.now() + 4000;
-      while (!(gone && reads > 0)) {
-        if (performance.now() > giveUp) {
-          throw new Error('never ready');
+      };
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+      try {
+        // a lifetime, like the other grandchildren: once the cap gives up the pipes are still read,
+        // so nothing slows it, and left alone it would write at full speed through every later test
+        // Once the host has been held (`armed` exists), a tick that finds a write still waiting for
+        // its drain, and then does again after a turn of the loop in which the pipe was offered the
+        // rest, has found the pipe full with nothing having read it since: that is `full`.
+        //
+        // It does not start writing until its parent has gone, which is when `process.ppid` is no
+        // longer `outer`, the pid the parent gives it -- or, on Windows, where a process keeps the pid
+        // of a parent that has gone, when `process.kill(outer, 0)` finds nobody there (SIG-833).
+        // A pipe's blocking mode belongs to the open file the two processes share, and a node that
+        // exits puts back the mode it started with: the parent's exit, landing after this process
+        // opened its stdout, made it block, and a process blocked in `write()` on a full pipe ticks no
+        // more -- so it could never say so. It is already so when the parent was quick, and the wait
+        // is then no wait at all.
+        const chatter = [
+          `const fs = require('node:fs');`,
+          `const parentHere = () => { if (process.platform !== 'win32') return process.ppid === outer; try { process.kill(outer, 0); return true; } catch { return false; } };`,
+          `while (parentHere()) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1);`,
+          `const b = 'x'.repeat(4096); const go = () => { while (process.stdout.write(b)); };`,
+          `process.stdout.on('drain', go); go();`,
+          `let stuck = 0;`,
+          `setInterval(() => {`,
+          `  stuck = fs.existsSync(${JSON.stringify(armed)}) && process.stdout.writableNeedDrain ? stuck + 1 : 0;`,
+          `  if (stuck === 2) fs.writeFileSync(${JSON.stringify(full)}, '');`,
+          `}, 5);`,
+          `setTimeout(() => process.exit(0), ${CHATTER_MS});`,
+        ].join('\n');
+        const child = spawnInEmulator(vt, process.execPath, [
+          '-e',
+          `require('node:child_process').spawn(process.execPath, ['-e', 'const outer = ' + process.pid + ';\\n' + ${JSON.stringify(chatter)}], { ${HOLDS_PIPES}stdio: 'inherit' }).unref()`,
+        ]);
+        track(child);
+        let reported = false;
+        void child.exited.then(() => {
+          reported = true;
+        });
+        let gone = false;
+        child.process.once('exit', () => {
+          gone = true;
+        });
+        const giveUp = performance.now() + 4000;
+        while (!(gone && reads > 0)) {
+          if (performance.now() > giveUp) {
+            throw new Error('never ready');
+          }
+          await pause(5);
         }
-        await pause(5);
-      }
 
-      // the pipe fills while the host is away, and the clock is then moved to the cap with
-      // the pipe unread: the synchronous advance runs the grace's timer without a turn of
-      // the real loop in between, which is what the async one would give it
-      holdUntilFull();
-      // moving the clock carries the grace's timer with it, so it fires 1999 ms after the last
-      // read: one short of the cap, which is not given up, and the yield reads the full pipe and
-      // restarts the grace with 1 ms of the cap left -- the cap is 2000 and not anything less
-      vi.setSystemTime(Date.now() + 1749);
-      vi.advanceTimersByTime(250);
-      await afterHostYield();
-      expect(reported).toBe(false);
-      vi.advanceTimersByTime(1);
-      // the give-up comes a yield after the timer, and how long that takes is the machine's.
-      // The grandchild outlives the wait, so a host that ignored the cap fails here rather
-      // than being let off by the grandchild ending
-      await untilReported(() => reported, 'the cap');
-      expect(reported).toBe(true);
-    } finally {
-      vi.useRealTimers();
-      rmSync(dir, { recursive: true, force: true });
-    }
-  }, 20_000);
+        // the pipe fills while the host is away, and the clock is then moved to the cap with
+        // the pipe unread: the synchronous advance runs the grace's timer without a turn of
+        // the real loop in between, which is what the async one would give it
+        holdUntilFull();
+        // moving the clock carries the grace's timer with it, so it fires 1999 ms after the last
+        // read: one short of the cap, which is not given up, and the yield reads the full pipe and
+        // restarts the grace with 1 ms of the cap left -- the cap is 2000 and not anything less
+        vi.setSystemTime(Date.now() + 1749);
+        vi.advanceTimersByTime(250);
+        await afterHostYield();
+        expect(reported).toBe(false);
+        vi.advanceTimersByTime(1);
+        // the give-up comes a yield after the timer, and how long that takes is the machine's.
+        // The grandchild outlives the wait, so a host that ignored the cap fails here rather
+        // than being let off by the grandchild ending
+        await untilReported(() => reported, 'the cap');
+        expect(reported).toBe(true);
+      } finally {
+        vi.useRealTimers();
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+    20_000
+  );
 
   it('should decode each pipe on its own, so one cannot finish a character the other began', async () => {
     const { vt } = await run(
