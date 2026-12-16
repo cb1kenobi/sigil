@@ -571,8 +571,8 @@ describe('highlightCode()', () => {
       // with 128, and its first look read a median of 23.0 on node 22 (11.8 to 29.6, 7 of
       // 20 over 24), 19.1 on 26 and 8.0 on 24, and 8 to 10 on every node when read alone
       // (SIG-1143). A growth that is a heap's and not the lexer's is not the check's to
-      // call, so this shape alone is allowed 40, where a quadratic is 64 and reads 57 to
-      // 65. Every other shape keeps three times its factor.
+      // call, so this shape alone is allowed 40, where a quadratic is 64 and read 57 to 61
+      // with one planted in the paren stack. Every other shape keeps three times its factor.
       ['sh', repeat('(\n'), 8, 40],
       // every here-document queued on one line, and then closed by a line each
       [

@@ -14307,8 +14307,9 @@ there is the bars, which are drawn on every line.
   would hide this by giving every worker a young generation that no user's process has
   (and moved three other shapes over 14 in the two runs above). 40 is above everything
   the CPU clock read for the shape (29.6 at most on node 22, 25.9 on 26, 0 of 60 first
-  looks over 40) and well under a quadratic, which is 64 and read **61.3** here with the
-  shell lexer's paren stack walked in full every 64th push (`pushParen()`, sabotaged
+  looks over 40) and well under a quadratic, which is 64 and read **61.3** here, and 57.5
+  and 60.6 on a reviewer's two runs, with the shell lexer's paren stack walked in full
+  every 64th push (`pushParen()`, sabotaged
   and restored: `sh: (\n...: expected 61.26 to be less than 40`; a walk on every push
   was quadratic as well and too slow to wait for). It is not above a loaded wall clock's
   first look, which read over 40 in 2 of 20 on node 22 and 1 of 20 on 26 (72.8 and 80.2
