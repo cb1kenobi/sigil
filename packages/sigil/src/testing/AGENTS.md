@@ -1526,9 +1526,10 @@ reporter's summary, and a run with no timeout has none of them.
      That read is the one place a body's end can be seen after its timeout has
      failed it. A body that makes an assertion vitest tracks (`.resolves`,
      `.rejects`, `expect.poll`) reads the same property while it runs, and then
-     writes it or pushes onto it, which a read is judged for one microtask later
-     (SIG-1211): such a body's reads are not taken for its end. The clock starts in this setup file's `beforeEach`, which runs before
-     the test file's own, so a slow `beforeEach` of the file's is counted in a
+     writes it or pushes onto it, so a read is judged one microtask later
+     (SIG-1211): such a body's reads are not taken for its end. The clock starts
+     in this setup file's `beforeEach`, which runs before the test file's own,
+     so a slow `beforeEach` of the file's is counted in a
      body's time though vitest's limit does not count it.
   3. **A synchronous body** needs no listener for its own end: it cannot be
      stopped, so vitest finds it overdue only when it returns, and the line says
@@ -1625,8 +1626,9 @@ reporter's summary, and a run with no timeout has none of them.
   a synchronous body returned late, wrote the list and took back the correct
   reading, so the line said the body was still running; the first read now wins
   and a write no longer undoes it. What it still cannot tell is said as "not
-  seen to finish", which is a floor: a push that is really an earlier
-  attempt's assertion settling is read as an assertion, and an `afterEach` that
+  seen to finish", which is a floor: a splice by an earlier
+  attempt's assertion settling in the microtask after a body's end is read as
+  an assertion, and an `afterEach` that
   asserts while a stopped body is still running looks like the body's own
   assertion, so that body's end is not claimed. None changes a result. A line
   is written with `writeSync()`
