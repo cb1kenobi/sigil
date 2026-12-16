@@ -171,12 +171,12 @@ describe('writeExecutable()', () => {
     const dir = tempDir('sigil-executable-');
     const bytes = Buffer.from(Array.from({ length: 256 }, (_, i) => i));
 
-    writeFileSync(join(dir, '-dash'), bytes);
-    copyInChild(join(dir, '-dash'), join(dir, 'copy'), 30_000);
+    writeFileSync(join(dir, 'binary'), bytes);
+    copyInChild(join(dir, 'binary'), join(dir, 'copy'), 30_000);
 
     expect(readFileSync(join(dir, 'copy')).equals(bytes)).toBe(true);
     expect(() => copyInChild(join(dir, 'no-such-source'), join(dir, 'copy'), 30_000)).toThrow(
-      /^Could not copy .*no-such-source.* to .*copy: /
+      /^Could not copy .*no-such-source.* to .*copy: ENOENT[^\n]*$/
     );
   });
 

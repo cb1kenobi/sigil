@@ -97,7 +97,7 @@ export function writeExecutable(path: string, contents: string | Uint8Array, mod
  * megabytes and `cp` clones it where the filesystem can. The mode is applied
  * afterwards with `chmod`, as `writeExecutable()` does, so it is exact rather
  * than the source's mode filtered by the umask. Windows has no such rule and no
- * `cp`, so it copies in place and the mode is not applied (a mode there only toggles
+ * `cp`, so it copies in place (in a child `node` when it is given a timeout) and the mode is not applied (a mode there only toggles
  * the read-only flag).
  *
  * @param from - The file to copy. It is only read.
@@ -134,7 +134,7 @@ export function copyExecutable(from: string, to: string, mode = 0o755, timeout?:
  * scan holds open, SIG-1165).
  */
 const COPY_CODE =
-  "const fs = require('node:fs'); fs.copyFileSync(process.argv[1], process.argv[2], fs.constants.COPYFILE_FICLONE)";
+  "const fs = require('node:fs'); try { fs.copyFileSync(process.argv[1], process.argv[2], fs.constants.COPYFILE_FICLONE) } catch (error) { process.stderr.write(error.message); process.exit(1) }";
 
 /**
  * Copies a file with `copyFileSync()` in a child process that is killed when it has not finished in
@@ -153,7 +153,8 @@ const COPY_CODE =
  *   (`SIGKILL`, which Windows maps to ending the process) and the copy fails as `ETIMEDOUT`.
  */
 export function copyInChild(from: string, to: string, timeout: number): void {
-  // `--` so that a name that starts with a dash is read by the child as a path
+  // `--` so that a relative name that starts with a dash is read by the child as a path and not as
+  // an option of node's own (no test passes one, since this takes no `cwd`)
   const copied = spawnSync(process.execPath, ['-e', COPY_CODE, '--', from, to], {
     encoding: 'utf-8',
     killSignal: 'SIGKILL',
