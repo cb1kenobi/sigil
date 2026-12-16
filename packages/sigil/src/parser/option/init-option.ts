@@ -128,11 +128,17 @@ export async function initOption(it: Option | InternalOption): Promise<InternalO
     const stray = (['choices', 'hint', 'complete'] as const).filter((k) => opt[k] !== undefined);
     if (stray.length > 0) {
       const name = escapeControls(opt.name);
-      const hint = escapeControls(opt.hint ?? 'value');
+      // the example is the format the author wrote with a hint on the end, and a hint that
+      // would be refused next, or is empty, is not the one to suggest
+      const declared = opt.hint && !opt.hint.endsWith('...') ? opt.hint : 'value';
+      const hint = escapeControls(declared);
+      const written = escapeControls(
+        typeof opt.format === 'string' && opt.format ? opt.format : `--${opt.name}`
+      );
       throw diagnostic(
         TypeError,
         'SIGIL_CONTRADICTORY_DECLARATION',
-        `Option "${name}" declares ${stray.map((k) => `\`${k}\``).join(' and ')} but its format has no value: put <${hint}> or [${hint}] in the format, as in \`--${name} <${hint}>\``
+        `Option "${name}" declares ${stray.map((k) => `\`${k}\``).join(' and ')} but its format has no value: put <${hint}> or [${hint}] in the format, as in \`${written} <${hint}>\``
       );
     }
   }

@@ -2094,9 +2094,9 @@ would" in `docs/parser.md`; what follows is why it is that grammar.
   existed. `complete` is a function called when somebody asks, and it **suggests
   and never validates**. A value it did not suggest is accepted exactly as one
   that no list named would be, and a value outside `choices` is refused whatever it
-  said -- the parse never reads it. Like `choices` it makes an option take a
-  value, so `'--name': { complete }` is valued rather than a flag, in `initOption()`
-  and in `IsFlag` in `src/infer.ts` alike; the inferred type of the value is
+  said -- the parse never reads it. Like `choices` it belongs on an option whose
+  format carries a hint, and `'--name': { complete }` is refused by `initOption()`
+  rather than made valued (SIG-1154); the inferred type of the value is
   unchanged. A source that is not a function is a `TypeError` where the schema is
   built. It is editable in place after init, as `choices` is, since nothing is derived
   from it.

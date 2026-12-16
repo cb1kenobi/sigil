@@ -202,6 +202,18 @@ describe('options', () => {
       );
     });
 
+    it('should suggest the format that was written, with a hint a format may carry', async () => {
+      await expect(initOption({ choices: ['a'], format: '-m' })).rejects.toThrow(
+        'as in `-m <value>`'
+      );
+      await expect(initOption({ format: '-m, --mode', hint: 'x...' })).rejects.toThrow(
+        'as in `-m, --mode <value>`'
+      );
+      await expect(initOption({ choices: ['a'], name: 'mode' })).rejects.toThrow(
+        'as in `--mode <value>`'
+      );
+    });
+
     it('should name every property that was written', async () => {
       await expect(initOption({ choices: ['a'], complete, format: '--mode' })).rejects.toThrow(
         'declares `choices` and `complete` but'

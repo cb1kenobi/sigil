@@ -14,10 +14,10 @@ import { beforeAll, describe, expect, it } from 'vitest';
  * SIG-1155 found that 5.0 inferred `string[]` where 5.1 and later infer the tuple, and
  * its fix was recorded in `packages/sigil/src/parser/AGENTS.md` as a table of numbers,
  * so the next change to `command()`'s parameter could break the lowest version again with
- * nothing failing. The floor was 5.0.4 until SIG-1154 moved it to 5.4.5: 5.0 through 5.3 do not
+ * nothing failing. The floor was 5.0.4 until SIG-1154 moved it to 5.4.5: 5.0 does not
  * keep an argument's literal name through a mapped type, so the value a `transform` on an
- * argument is handed was `any` there, and the owner decided to raise the floor rather than
- * leave a supported version that types less.
+ * argument is handed is `string | string[]` there. 5.1 and later type it, and the owner chose
+ * 5.4 rather than leave a supported version that types less.
  *
  * `typescript-5.4` is a dev-only npm alias of `typescript@5.4.5`, pinned exactly. It is in
  * this package's `devDependencies` and in no `dependencies`, so nothing that ships carries it,

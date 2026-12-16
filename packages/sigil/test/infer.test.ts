@@ -246,9 +246,8 @@ describe('rules that are easy to get wrong', () => {
     return state.argv;
   }
 
-  // `initOption()` gives an option with choices an implied hint, so it is valued
-  // rather than a flag -- which is the rule most easily missed, because
-  // `'--mode': { choices: [...] }` looks like a flag
+  // `choices` belongs on a format that carries a hint; `'--mode': { choices: [...] }` looks like
+  // a valued option and is refused by `initOption()` (SIG-1154)
   it('should read choices through a valued option, whose format says it takes one', async () => {
     command({
       options: { '--mode [m]': { choices: ['a', 'b'] } },

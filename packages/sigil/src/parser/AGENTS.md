@@ -3193,8 +3193,9 @@ and a built app that answers `deploy` in `build-command.test.ts`.
   `opt.negate === true && opt.type === 'bool'` instead, a parallel condition that
   review round 1 broke three ways, each with argv disagreeing:
   `'--color <on>': { negate: true, type: 'bool' }` takes a value, so argv reads
-  `--color=1` literally; `'--no-color': { hint: 'when', negate: true, type:
-  'bool' }` is made valued by its hint and lands on `noColor`; and
+  `--color=1` literally; `'--no-color [when]': { negate: true, type:
+  'bool' }` is valued by its format and lands on `noColor` (it was written with a `hint`
+  alone until SIG-1154 refused that); and
   `'--color': { negate: true }` registers only `--color`, which `isNegated()`
   reads as the positive spelling. All three now read their variable literally,
   and each test asserts the variable against argv. Bare `color: { negate: true }`
@@ -4096,11 +4097,11 @@ written into the name), and each completion rule dropped (the walk, the spec).
 - **`complete` is typed on the declaration and read by inference in one place
   (SIG-753).** `Option.complete` and `Argument.complete` are `CompleteSource` in
   `types.ts`, which is what makes a source's `ctx` typed in an `args` entry written
-  inside `command()`. `IsFlag` reads it as it reads `choices`, because `initOption()`
-  gives an option with either an implied hint of `value`: `'--name': { complete }` is
-  a valued option and `argv.name` is `string | undefined`. Nothing else in inference
+  inside `command()`. `IsFlag` reads the format's hint alone since SIG-1154, and
+  `initOption()` refuses a source on an option whose format has none: `'--name [n]': { complete }`
+  is a valued option and `argv.name` is `string | undefined`. Nothing else in inference
   looks at it -- a source narrows no type, since it suggests and the value is whatever
-  was typed. Pinned by `should read a complete source as making an option valued` in
+  was typed. Pinned by `should read a complete source through a valued option` in
   `test/infer.test.ts`, which asserts the type and parses argv to confirm the two agree.
 - **Nothing in `src/infer.ts` imports anything.** The rules read the shape of a
   declaration rather than its declared type, so `types.ts` imports it without a
@@ -4129,14 +4130,14 @@ written into the name), and each completion rule dropped (the walk, the spec).
 - **A declared `format`, `name`, or `hint` is read**, because `initOption()` reads
   all three and each changes the answer: a `format` wins over the key it was
   written under, a `name` wins over what the format would have named, and a `hint`
-  makes a flag valued.
+  renames the one a format carries (it cannot add one since SIG-1154).
 - **A default fills a destination whatever else was said**, including alongside
   `required: false`, which stops the parse demanding the option without stopping
   the fallback filling it. `default: undefined` is not a default -- `applyFallback()`
   skips it.
 - **The rules that are easy to get wrong, and are therefore pinned by a test that
-  also parses argv to confirm:** `choices` gives an option an implied hint and so
-  makes it _valued_ rather than a flag; an empty `choices` list is `never`, because
+  also parses argv to confirm:** `choices` on a format with no hint is refused (SIG-1154), where it used to
+  make the option _valued_ rather than a flag; an empty `choices` list is `never`, because
   the parser rejects every value against it; `required` written out wins over what
   `<>` or `[]` implied, in both directions; only a _flag_ is negated and only when
   `negate` is not `false`, so `'--no-cheese [type]'` lands on `noCheese`; the first
@@ -4616,21 +4617,27 @@ written into the name), and each completion rule dropped (the walk, the spec).
   key is became a property of the declaration beside the arrow being typed, which no type
   can read. The owner decided on 2026-12-16 to make the format the one place: a flag has no
   `choices` or `hint` to have, and a source suggests a value that a flag does not take. Now
-  `initOption()` throws `SIGIL_CONTRADICTORY_DECLARATION` -- `Option "mode" declares
-  `choices`but its format has no value: put <value> or [value] in the format, as in`--mode <value>`` -- naming every one of the three that was written. It diverges from
+  `initOption()` throws `SIGIL_CONTRADICTORY_DECLARATION`, in words such as ``Option "mode" declares
+  `choices` but its format has no value: put <value> or [value] in the format, as in
+  `--mode <value>` ``, built from the format the author wrote and naming every one of the
+  three that was written. It diverges from
   Commander and yargs, where a `choices` list on a bare flag is its value's check, and
   that is the reason it is written down. A `hint` is still accepted beside a format that
   has one, where it renames the hint and adds none. Nothing else on a hint-less format
   implies a value: a `type` other than `auto`, `bool`, `count` and `yesno` was already
   refused there (`Option flags must have type of ...`), and `default`, `env`, `multiple`
   and `required` are what a flag has too. `IsFlag` is now the format's hint alone, so
-  `argv` and the transform's value are typed from one fact. A declaration outside the
-  type-checker -- a hook's `options.add({ name, hint })` -- is refused at run time, and a
+  `argv` and the transform's value are typed from one fact. The types do not refuse it
+  -- `'--mode': { choices }` compiles, its `transform` is a `boolean`, and `WideOption` has to
+  accept `choices` or a wide `Record<string, Option>` would stop assigning -- so the refusal is
+  `initOption()`'s alone, a hook's `options.add({ name, hint })` included, and a
   `name` with no format is a flag, which is why the "label of a required option declared by
   name alone" tests are gone: `hint` was the only thing that made one valued. The sweep
   over `src/`, `test/`, `demos/`, `examples/`, the website, the registry, the docs and the
-  skills found three declarations (`infer.test.ts`, `options.test.ts`,
-  `transform-types.test.ts`) and the prose in `README.md` and `docs/parser.md` that said
+  skills found four declarations (`infer.test.ts`, `options.test.ts`,
+  `transform-types.test.ts`, and an unawaited `options.add({ name, choices })` in a hook in
+  `commands.test.ts`, which a search for quoted keys cannot see and which surfaced only as an
+  unhandled rejection -- `pnpm test` exiting 1 with every test passing) and the prose in `README.md` and `docs/parser.md` that said
   `choices` makes a flag valued; a hook that adds `choices` to an option after it was built is
   still not turned into a valued option, as before. Covered by `a value property on an
   option whose format has no value` in `test/parser/options.test.ts`, which fails with the
@@ -4723,9 +4730,11 @@ written into the name), and each completion rule dropped (the walk, the spec).
   is a `boolean`, on a counter it is an error until annotated, and on an argument it is
   `string`, `string[]` or `string | string[]` where it was `any`. (5) The floor, below. Nothing in the
   repository wrote one of them but the three sites in (1): `pnpm type-check` over every package,
-  example and the website passed with the change in. One case is typed wrongly rather than
-  loosely, a key with a hint whose `format` overrides it into a flag: `{ '--x <n>': { format:
-  '--x' } }` is handed `true` and typed a string. Rare enough to write down and not worth a
+  example and the website passed with the change in. Two cases are typed wrongly rather than
+  loosely, and are mirrors: a key with a hint whose `format` overrides it into a flag, `{ '--x <n>': {
+  format: '--x' } }`, is handed `true` and typed a string; a key with none whose `format` adds one,
+  `{ '--x': { format: '--x <n>' } }`, is handed a string and typed a `boolean`. A flag whose `type`
+  is a non-literal `string` is TS7006, like a counter. Rare enough to write down and not worth a
   type. `test/transform-types.test.ts` pins the types (`expectType`), the refusals
   (`@ts-expect-error`, which fails when it stops erroring), the annotations that stay legal
   and the run-time table above through `parse()`. Sabotaged: with the two hint patterns
@@ -4758,9 +4767,8 @@ written into the name), and each completion rule dropped (the walk, the spec).
   options beside it, object entries, `choices` as the literal union and the readonly map,
   the data types, an unannotated `transform` in an argument and in an option (arrow and
   method), a command under `Schema.commands` and assigned to `AnyCommand`, and a list of
-  commands. They are **inference only**: a `transform` is only required to compile, and no
-  probe asserts the type of its parameter, so the change SIG-1154 makes to that type does not
-  reach them. `inference.ts` is also compiled by the repository's own `tsc` as part of
+  commands. They were **inference only**, and since SIG-1154 they also assert the type of a
+  `transform`'s parameter for options, flags and arguments. `inference.ts` is also compiled by the repository's own `tsc` as part of
   `@ttylabs/cli`'s `type-check`, which `include`s `./test`, so a probe wrong about the types
   is wrong on both and there is no 5.0-only spelling to drift. The tsconfig beside it is
   `strict`, `types: []` and `skipLibCheck`, as an app's is; a `.d.mts` 5.0 cannot read is
@@ -4789,8 +4797,7 @@ written into the name), and each completion rule dropped (the walk, the spec).
   the test is `typescript-5.4.test.ts`, the probes are in `test/typescript-5.4/`, and `ncu`,
   Dependabot and `pinned dependencies` name the new alias. The older entries in this file that say the
   floor stays 5.0 describe what was true when they were written, and the measurements in them are on
-  versions below the floor now. A breaking change for an app on TypeScript 5.0 through 5.3, whose
-  `sigil build` type check now refuses the peer range at install; migrate by upgrading TypeScript.
+  versions below the floor now. A breaking change for an app on TypeScript 5.0 through 5.3: its package manager warns about the peer range at install, since the peer is optional and nothing in `sigil build` reads it; migrate by upgrading TypeScript.
 
 - **`Schema.hooks` is the root command's hooks, and declares the ones the
   root fires (SIG-1118).** The schema is initialized into the root command, so

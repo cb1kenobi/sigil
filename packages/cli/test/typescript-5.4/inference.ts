@@ -105,9 +105,8 @@ const _transforms = command({
 
 // SIG-1154: what a `transform` is handed, before type coercion. A key that carries a hint is
 // a string whatever the declared data type, a key with none is a flag and a boolean, and an
-// argument is a string or, when it is variadic, an array of strings. Typed on 5.4, which
-// is the lowest version that keeps an argument's literal name through the mapped type that
-// reads it.
+// argument is a string or, when it is variadic, an array of strings. 5.0 is the one version that
+// does not keep an argument's literal name through the mapped type that reads it; the floor is 5.4.
 const _inputs = command({
   args: [
     { name: '<n>', type: 'int', transform: (v) => expectType<string>()<typeof v>(true) },

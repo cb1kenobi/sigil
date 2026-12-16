@@ -669,6 +669,18 @@ describe('the value a transform is typed with', () => {
     expect(schema.options).toBeDefined();
   });
 
+  // an annotation on a key with no hint is accepted whatever it says, which is by design: the
+  // declaration is assignable through `WideOption`, and a wide `Record<string, Option>` is why
+  it('should take any annotation on a key with no hint, which only a hinted key refuses', () => {
+    command({
+      options: {
+        '--a': { transform: (v: number) => v },
+        '--b': { transform: (v: string) => v },
+      },
+    });
+    expect(true).toBe(true);
+  });
+
   // a literal `type: 'count'` is the one thing that says a key with no hint is a counter, and
   // TypeScript keeps the flag's signature whenever `type` is absent, so a counter's signature
   // would be a second one there and neither would type the arrow. It is annotated instead, and

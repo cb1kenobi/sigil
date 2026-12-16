@@ -727,7 +727,8 @@ interface OptionBase {
   /**
    * Suggests values for a completion menu, from data that is not known until it
    * is asked for. It suggests and never validates: `choices` is what a value is
-   * checked against. Like `choices`, it makes an option take a value.
+   * checked against. Like `choices`, it belongs on an option whose format carries a hint,
+   * and is refused on one that does not (SIG-1154).
    */
   complete?: CompleteSource;
   default?: unknown;
