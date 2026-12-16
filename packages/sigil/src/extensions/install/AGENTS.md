@@ -777,8 +777,8 @@ scripts it will not run are something a caller has to be told; they arrive as
       this process's number is not asked about (found in review: real output has it, and a stand-in
       that printed pid 4 hid that). The numbers are read out of the text with a pattern for digits and not for its sentences,
       because the sentences are translated and the numbers are not (a French run is a test). They
-      are asked about with `process.kill(pid, 0)`, which is `processIsGone()` in `lock.ts`, the
-      one definition the lock's holder check shares; on Windows libuv answers it from
+      are asked about with `process.kill(pid, 0)`, which is `processIsGone()` from `which.ts`, the
+      one definition the lock's holder check and `@ttylabs/pty` share; on Windows libuv answers it from
       `GetExitCodeProcess`. A process it cannot ask about reads as running, which keeps the
       message. Anything else -- a refusal that names nobody, a non-zero exit that names nobody but the
       manager, a survivor, a `taskkill` that cannot be started -- says "did not end" as before, **and now

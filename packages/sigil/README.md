@@ -11391,6 +11391,19 @@ process may actually execute, so a directory of the right name is not one.
 Pass `path`, `pathExt` or `cwd` to ask about somewhere other than the
 environment.
 
+`processIsGone(pid)` asks the other question about a program, whether one that
+was started has ended:
+
+```js
+import { processIsGone } from '@ttylabs/sigil/which';
+
+processIsGone(child.pid); // true once there is no such process
+```
+
+It sends nothing: `process.kill(pid, 0)` answering `ESRCH` is `true`, and any
+other answer, `EPERM` for somebody else's process included, is `false`. A
+number the system has given out again reads as a process still running.
+
 ### `sigil/trash`
 
 Moves a file or a directory to the trash, where the user can take it back.

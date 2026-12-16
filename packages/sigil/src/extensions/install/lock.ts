@@ -17,6 +17,7 @@
 
 import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
+import { processIsGone } from '../../which.js';
 import { assertMount } from './store.js';
 import { randomBytes } from 'node:crypto';
 import { closeSync, openSync, readFileSync, statSync, unlinkSync, writeSync } from 'node:fs';
@@ -217,23 +218,6 @@ function holderIsGone(token: string): boolean {
   }
 
   return processIsGone(Number(match[1]));
-}
-
-/**
- * Whether there is known to be no process with this number, which `process.kill(pid, 0)` asks
- * without sending anything: `ESRCH` is none, and anything else (`EPERM` is somebody else's
- * process, and Windows has its own refusals for one it will not open) is one that may be there.
- * A number that has been given out again is somebody else's and reads as there, which errs
- * toward the process still running.
- */
-export function processIsGone(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-
-    return false;
-  } catch (error) {
-    return (error as { code?: string }).code === 'ESRCH';
-  }
 }
 
 /**
