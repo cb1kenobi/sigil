@@ -288,15 +288,31 @@ describe('an addon the bundle cannot see being loaded', () => {
     expect(found[0]).toMatchObject({ directory: pkg, name: 'strayer' });
   });
 
-  it('should leave out a file the bundle carries', () => {
+  it('should leave out the files of a package that has an addon carried', () => {
+    // node-gyp's second copy, another platform's build and a fixture are all the same case: the
+    // package loads by a literal path, so it is not a loader the bundle failed to follow
     const root = tempDir('sigil-addon-carried-');
+    mkdirSync(join(root, 'build', 'Release', 'obj.target'), { recursive: true });
     writeFileSync(join(root, 'package.json'), '{"name":"carrier"}');
-    writeFileSync(join(root, 'held.node'), 'held');
+    writeFileSync(join(root, 'build', 'Release', 'held.node'), 'held');
+    writeFileSync(join(root, 'build', 'Release', 'obj.target', 'held.node'), 'held');
     writeFileSync(join(root, 'lost.node'), 'lost');
 
-    const found = strayAddons([root], [addon(join(root, 'held.node'), Buffer.from('held'))]);
+    const held = addon(join(root, 'build', 'Release', 'held.node'), Buffer.from('held'));
 
-    expect(found.map((one) => one.file)).toEqual([join(root, 'lost.node')]);
+    expect(strayAddons([root], [held])).toEqual([]);
+  });
+
+  it('should leave out a file whose bytes are an addon the bundle carries, in another package', () => {
+    const one = tempDir('sigil-addon-same-one-');
+    const two = tempDir('sigil-addon-same-two-');
+    writeFileSync(join(one, 'held.node'), 'held');
+    writeFileSync(join(two, 'copy.node'), 'held');
+    writeFileSync(join(two, 'other.node'), 'other');
+
+    const found = strayAddons([two], [addon(join(one, 'held.node'), Buffer.from('held'))]);
+
+    expect(found.map((one) => one.file)).toEqual([join(two, 'other.node')]);
   });
 
   it('should read a directory that is not there as holding nothing', () => {
@@ -353,10 +369,10 @@ export default {
     const argv = ['package', root, '--out', out, ...extra];
 
     if (hasBuildSea) {
-      return await sigil(...argv, '--runtime', 'node');
+      return { ...(await sigil(...argv, '--runtime', 'node')), dir: out };
     }
 
-    return await withBun(stubBun(), () => sigil(...argv, '--runtime', 'bun'));
+    return { ...(await withBun(stubBun(), () => sigil(...argv, '--runtime', 'bun'))), dir: out };
   }
 
   let exitCode: typeof process.exitCode;
@@ -395,7 +411,7 @@ export default {
     const { err } = await pack(root);
 
     expect(err).toContain(
-      'Cannot package loader: it holds a native addon the bundle cannot see being loaded'
+      'Cannot package loader: it holds a native addon file the bundle does not reach'
     );
     expect(err).toContain('other.node');
     expect(err).toContain('--external loader');
@@ -416,6 +432,42 @@ export default {
 
     expect(readdirSync(out)).toEqual([]);
   }, 60_000);
+
+  it("should not take an addons directory of the app for the addon plugin's own", async () => {
+    // `./addons/` is a path an app can write, and an import of it was left unresolved on both
+    // runtimes with no native addon anywhere: a binary that died at start, or a compile that refused
+    const root = app({ 'index.js': 'module.exports = 1;' });
+    mkdirSync(join(root, 'src', 'addons'));
+    writeFileSync(join(root, 'src', 'addons', 'extra.ts'), "export const extra = 'EXTRA';\n");
+    writeFileSync(
+      join(root, 'src', 'index.ts'),
+      `import loader from 'loader';
+import { extra } from './addons/extra.ts';
+export default {
+  baseDir: import.meta.dirname,
+  desc: extra + String(loader),
+  name: 'buildable',
+  run() {},
+};
+`
+    );
+
+    const { dir, err } = await pack(root);
+
+    expect(err).not.toMatch(/Cannot|Could not resolve|^Error:/m);
+    expect(process.exitCode).toBeFalsy();
+
+    // packaged is not the claim: the Node binary used to be written and to die at its first line.
+    // A stub `bun` writes a placeholder, so only a real compile can be run
+    if (hasBuildSea) {
+      const ran = spawnSync(join(dir, binaryName('buildable', hostTarget())), ['--help'], {
+        encoding: 'utf-8',
+      });
+
+      expect(ran.status, ran.stderr).toBe(0);
+      expect(ran.stdout).toContain('EXTRA');
+    }
+  }, 120_000);
 
   it('should keep refusing an import nothing resolves in an app that carries an addon', async () => {
     // the gate that finds a missing package is not turned off for what an addon's loader tries:

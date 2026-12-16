@@ -19,7 +19,7 @@ import { displayPath } from './diagnostic.ts';
 import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import type { Plugin } from 'rolldown';
 
 /** The subpath of `@ttylabs/sigil` the generated modules import. */
@@ -194,13 +194,24 @@ export function addonPlugin(options: AddonPluginOptions): {
     /**
      * Leaves the embedded file as an import, for Bun to see: relative to the output, and named by
      * the `addons/` directory the file is emitted to.
+     *
+     * Only the one import the module generated for an addon makes, from that module and for that
+     * file. A filter on the specifier alone took `./addons/` from **any** importer, and an app with
+     * a `src/addons/` directory of its own -- no native addon anywhere -- was packaged with the
+     * import left unresolved: a Node binary that died at start, and a Bun compile that refused.
+     * Node needs none of it, since the bytes are an asset and nothing is imported.
      */
-    resolveId: {
-      filter: { id: new RegExp(`^\\./${ADDON_DIR}/`) },
-      handler(source: string) {
-        return { external: true, id: source };
-      },
-    },
+    resolveId:
+      runtime === 'bun'
+        ? {
+            filter: { id: new RegExp(`^\\./${ADDON_DIR}/.+\\.node$`) },
+            handler(source: string, importer: string | undefined) {
+              const own = importer === undefined ? undefined : loaded.get(importer);
+
+              return own && source === `./${own.key}` ? { external: true, id: source } : null;
+            },
+          }
+        : undefined,
 
     load: {
       filter: { id: /\.node$/ },
@@ -349,6 +360,15 @@ function ownerOf(file: string): string {
   }
 }
 
+/** The SHA-256 of a file as hex, or `undefined` when it cannot be read. */
+function sha256(file: string): string | undefined {
+  try {
+    return createHash('sha256').update(readFileSync(file)).digest('hex');
+  } catch {
+    return undefined;
+  }
+}
+
 /** What a package calls itself, or its directory when its manifest does not say. */
 function nameOf(directory: string): string {
   try {
@@ -371,6 +391,11 @@ function nameOf(directory: string): string {
  * embed, because it could not see what is loaded. Only the packages the bundle took code from are
  * read, and not what is installed below them.
  *
+ * Two things are not a loader the bundle failed to follow, and are left alone: a file whose bytes
+ * are an addon the bundle carries (node-gyp leaves a second copy under `obj.target/`), and any file
+ * in a package that has an addon carried -- that package loads by a literal path, so another
+ * `.node` in it is another platform's build or a fixture. The file's name is not a test of either.
+ *
  * @param directories - The root of each package the bundle inlined.
  * @param carried - The addons the bundle holds, as the bundler resolved them.
  * @returns The files, sorted, each with the package it is in and that package's directory.
@@ -380,6 +405,7 @@ export function strayAddons(
   carried: readonly Addon[]
 ): { directory: string; file: string; name: string }[] {
   const held = new Set(carried.map((addon) => resolve(addon.file)));
+  const hashes = new Set(carried.map((addon) => addon.hash));
   const stray: { directory: string; file: string; name: string }[] = [];
 
   const walk = (directory: string, root: string): void => {
@@ -398,13 +424,26 @@ export function strayAddons(
         if (entry.name !== 'node_modules' && entry.name !== '.git') {
           walk(path, root);
         }
-      } else if (entry.name.endsWith('.node') && !held.has(resolve(path))) {
+      } else if (
+        entry.name.endsWith('.node') &&
+        !held.has(resolve(path)) &&
+        !hashes.has(sha256(path) ?? '')
+      ) {
         stray.push({ directory: root, file: path, name: nameOf(root) });
       }
     }
   };
 
   for (const directory of directories) {
+    // a package that loads one addon by a literal path has shown how it loads: a second file in it
+    // is node-gyp's copy under `obj.target/`, another platform's build, or a fixture -- not a
+    // loader the bundle failed to follow
+    const prefix = `${resolve(directory)}${sep}`;
+
+    if ([...held].some((file) => file.startsWith(prefix))) {
+      continue;
+    }
+
     walk(directory, directory);
   }
 

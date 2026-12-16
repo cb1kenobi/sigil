@@ -549,7 +549,7 @@ function assertAddonsCarried(
   const shown = files.slice(0, 3).join(', ');
 
   throw new CLIError(
-    `Cannot package ${escapeControls(first.name)}: it holds a native addon the bundle cannot see being loaded -- ${shown}${files.length > 3 ? `, and ${files.length - 3} more` : ''}.\n  Only an addon that a literal require() or import reaches is carried in a binary. A package that finds its addon by a path worked out at run time -- through bindings, node-gyp-build or a require() of a variable -- would be packaged without it and fail the first time it is used. Ship what "sigil build" writes with ${escapeControls(word(first.name))} left as an external (--external ${escapeControls(word(first.name))}) and its node_modules.`
+    `Cannot package ${escapeControls(first.name)}: it holds a native addon file the bundle does not reach -- ${shown}${files.length > 3 ? `, and ${files.length - 3} more` : ''}.\n  Only an addon that a literal require() or import reaches is carried in a binary. If this package finds its addon by a path worked out at run time -- through bindings, node-gyp-build or a require() of a variable -- it would be packaged without it and fail the first time it is used. Ship what "sigil build" writes with ${escapeControls(word(first.name))} left as an external (--external ${escapeControls(word(first.name))}) and its node_modules.`
   );
 }
 

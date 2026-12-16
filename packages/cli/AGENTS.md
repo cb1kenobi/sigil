@@ -9308,8 +9308,8 @@ about what a valid app is would be the worse half of the feature.
   verbatim, never re-signed: an addon that ships signed keeps its signature, an
   unsigned one on Apple silicon is the package's problem exactly as it is with
   `node_modules` (and the binary around it is signed by `signed()`, as before).
-  Windows: the rename-over-a-loaded-file case is handled as above and was
-  measured on CI rather than assumed -- see the PR. The cache is **not**
+  Windows: the rename-over-a-loaded-file case is handled as above, and it is
+  a verified file is never replaced, so no test makes Windows refuse a rename over a mapped file, and that branch is reasoned rather than observed. What CI did observe, on `windows-latest` with Node 26 and Bun 1.4.4, on `ubuntu-latest` and on `macos-latest`: `examples/xxhash` packaged for each runtime hashes from an empty directory, reuses its cached file, rewrites a truncated one and a same-size corrupt one, and six simultaneous starts on an empty cache all succeed with one file left (SIG-1246's first push). The cache is **not**
   cleaned: a hash-named file is small and an old one is harmless, and deleting
   a file another binary of the same app may be loading is the worse bug.
 
@@ -9336,10 +9336,29 @@ about what a valid app is would be the worse half of the feature.
   bundler follows; the binary would carry the code and not the addon and fail
   on first use, so it is refused naming the package and the file, with
   `--external` as the way out. Only the inlined packages' own directories are
-  read, and not what is installed below them. `--external` itself is still
+  read, and not what is installed below them. It is an inference from a file's
+  presence, so it is held to what it can know: a file whose bytes are an addon
+  the bundle carries is not stray (node-gyp leaves a second copy under
+  `build/Release/obj.target/`), and a package with **any** addon carried is not
+  scanned, because it has shown it loads by a literal path and another `.node`
+  in it is another platform's build or a fixture. The message says the bundle
+  "does not reach" the file and says "if" about how the package loads it,
+  because that is all that is known. `--external` itself is still
   refused for a binary (`assertSelfContained()`), and its message now says an
   addon is carried when the bundle reaches it, so the way to package such an app
   is to leave the `--external` out.
+
+  **The plugin's own import is the only `./addons/` it leaves alone.** Under Bun
+  the generated module imports the emitted file as `./addons/<name>-<hash>.node`
+  and the plugin marks that external so `bun build --compile` sees and embeds it.
+  The first version filtered on the specifier `./addons/` alone, which took an
+  **app's own** `src/addons/` directory for it: packaged with no native addon
+  anywhere, a Node binary was written, reported and died at start
+  (`ERR_UNKNOWN_BUILTIN_MODULE`), and a Bun compile refused. It now matches
+  only from a module the plugin loaded, for that module's own file, and is not
+  registered under Node at all. Found by review; `should not take an addons
+  directory of the app for the addon plugin's own` runs the Node binary, since
+  packaging succeeded.
 
   **The unresolved-import gate is untouched.** napi-rs's loader `require()`s a
   `.node` per platform inside a `try` for every platform, so on any one machine

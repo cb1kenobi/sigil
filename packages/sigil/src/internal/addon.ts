@@ -84,7 +84,7 @@ export function extractAddon(
 
   if (dir === undefined) {
     throw new CLIError(
-      `Cannot load the native addon ${escapeControls(name)}: there is no cache directory to write it to. Set XDG_CACHE_HOME, or HOME.`
+      `Cannot load the native addon ${escapeControls(name)}: there is no cache directory to write it to. Set XDG_CACHE_HOME to a directory that can be written to.`
     );
   }
 
