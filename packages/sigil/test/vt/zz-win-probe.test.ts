@@ -1,70 +1,54 @@
-import { createEmulator } from '../../src/vt/emulator.js';
-import { spawnInEmulator } from '../../src/vt/spawn.js';
 import { spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, it } from 'vitest';
 
-// TEMPORARY SIG-833 probe: how a grandchild holding the pipes behaves on this platform
+// TEMPORARY SIG-833 probe: does a grandchild outlive its parent, and does it hold the pipes
 const say = (line: string): void => {
   process.stderr.write(`PROBE ${process.platform} ${line}\n`);
 };
 
-const spawnGrandchild = (detached: boolean, lifeMs: number): string =>
-  `const g = require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(
-    `setInterval(() => process.stdout.write('g'), 100); setTimeout(() => process.exit(0), ${lifeMs})`
-  )}], { stdio: 'inherit', detached: ${detached} }); g.unref(); process.stdout.write('parent done')`;
-
 describe('SIG-833 probe', () => {
   for (const detached of [false, true]) {
-    it(`raw spawn, detached grandchild ${detached}`, async () => {
-      const t0 = performance.now();
-      const child = spawn(process.execPath, ['-e', spawnGrandchild(detached, 3000)], {
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
-      let bytes = 0;
-      let lastData = 0;
-      child.stdout.on('data', (d: Buffer) => {
-        bytes += d.length;
-        lastData = performance.now() - t0;
-      });
-      child.stderr.on('data', () => {});
-      const at: Record<string, number> = {};
-      child.once('exit', (code) => {
-        at.exit = Math.round(performance.now() - t0);
-        say(`raw detached=${detached} exit code=${code} at ${at.exit}ms`);
-      });
-      await new Promise<void>((resolve) =>
-        child.once('close', () => {
-          at.close = Math.round(performance.now() - t0);
-          resolve();
-        })
-      );
-      say(
-        `raw detached=${detached} exit=${at.exit}ms close=${at.close}ms bytes=${bytes} lastData=${Math.round(lastData)}ms`
-      );
-    }, 15_000);
-
-    it(`spawnInEmulator, detached grandchild ${detached}`, async () => {
-      const vt = createEmulator({ cols: 40, rows: 6 });
-      const t0 = performance.now();
-      const child = spawnInEmulator(vt, process.execPath, ['-e', spawnGrandchild(detached, 3000)]);
-      const at: Record<string, number> = {};
-      child.process.once('exit', () => {
-        at.exit = Math.round(performance.now() - t0);
-      });
-      const closed = new Promise<void>((resolve) =>
-        child.process.once('close', () => {
-          at.close = Math.round(performance.now() - t0);
-          resolve();
-        })
-      );
-      const { code } = await child.exited;
-      at.exited = Math.round(performance.now() - t0);
-      const screenAtExited = vt.text()[0];
-      const closedAtExited = at.close !== undefined;
-      await closed;
-      say(
-        `emulator detached=${detached} code=${code} exit=${at.exit}ms exited=${at.exited}ms close=${at.close}ms closedBeforeExited=${closedAtExited} screen=${JSON.stringify(screenAtExited)}`
-      );
+    it(`a grandchild outlives its parent: detached ${detached}`, async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'sigil-833-'));
+      const beat = join(dir, 'beat');
+      const pidFile = join(dir, 'pid');
+      const grandchild = `const fs = require('node:fs'); fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => fs.writeFileSync(${JSON.stringify(beat)}, String(Date.now())), 25); setTimeout(() => process.exit(0), 4000)`;
+      const parent = `const fs = require('node:fs'); const g = require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(grandchild)}], { detached: ${detached}, stdio: 'ignore' }); g.unref(); const w = setInterval(() => { if (fs.existsSync(${JSON.stringify(beat)})) { clearInterval(w); process.stdout.write('up'); } }, 10);`;
+      try {
+        const child = spawn(process.execPath, ['-e', parent], {
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        let exitAt = 0;
+        child.stdout.resume();
+        child.stderr.resume();
+        child.once('exit', () => {
+          exitAt = Date.now();
+        });
+        await new Promise<void>((resolve) => child.once('close', () => resolve()));
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        const last = Number(readFileSync(beat, 'utf8'));
+        const pid = Number(readFileSync(pidFile, 'utf8'));
+        let alive = false;
+        try {
+          process.kill(pid, 0);
+          alive = true;
+        } catch {
+          alive = false;
+        }
+        say(
+          `survival detached=${detached} lastBeat=${last - exitAt}ms after the parent's exit, alive 1500ms later=${alive}`
+        );
+        if (alive) {
+          process.kill(pid);
+        }
+      } finally {
+        if (existsSync(dir)) {
+          rmSync(dir, { recursive: true, force: true });
+        }
+      }
     }, 15_000);
   }
 });

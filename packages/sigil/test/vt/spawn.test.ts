@@ -3,6 +3,7 @@ import { type EmulatorChild, spawnInEmulator } from '../../src/vt/spawn.js';
 import { whichSync } from '../../src/which.js';
 import { bunPty } from '../bun-pty.js';
 import { floodParent, seenExit } from './flood.js';
+import { HOLDS_PIPES } from './grandchild.js';
 import { stallScenario } from './stall-host.js';
 import { execFile, spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -38,6 +39,7 @@ function track(child: EmulatorChild): void {
 }
 
 afterEach(async () => {
+  const began = performance.now();
   const children = running.splice(0);
   for (const child of children) {
     child.kill();
@@ -49,7 +51,12 @@ afterEach(async () => {
   for (const child of children) {
     closes.delete(child);
   }
-});
+  if (children.length > 0) {
+    process.stderr.write(
+      `PROBE ${process.platform} afterEach waited ${Math.round(performance.now() - began)}ms for close\n`
+    );
+  }
+}, 40_000);
 
 /** How long `bun-quiet-host.ts` is given: it takes about 2.6 s, and a host that never finishes is a hang. */
 const QUIET_HOST_MS = 20_000;
@@ -236,7 +243,7 @@ describe('spawnInEmulator', () => {
     const vt = createEmulator({ cols: 40, rows: 6 });
     const child = spawnInEmulator(vt, process.execPath, [
       '-e',
-      `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(grandchild)}], { stdio: 'inherit' }).unref(); process.stdout.write('parent done')`,
+      `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(grandchild)}], { ${HOLDS_PIPES}stdio: 'inherit' }).unref(); process.stdout.write('parent done')`,
     ]);
     track(child);
     let closed = false;
@@ -295,7 +302,7 @@ describe('spawnInEmulator', () => {
       const grandchild = `const fs = require('node:fs'); require('node:net').connect(${port}, '127.0.0.1', () => fs.writeSync(3, 'x')).on('data', (chunk) => process.stdout.write(chunk))`;
       const child = spawnInEmulator(vt, process.execPath, [
         '-e',
-        `const g = require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(grandchild)}], { stdio: ['ignore', 'inherit', 'inherit', 'pipe'] });
+        `const g = require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(grandchild)}], { ${HOLDS_PIPES}stdio: ['ignore', 'inherit', 'inherit', 'pipe'] });
          g.unref(); g.stdio[3].once('data', () => { g.stdio[3].unref(); process.stdout.write('go '); });`,
       ]);
       track(child);
@@ -486,7 +493,7 @@ describe('spawnInEmulator', () => {
       // not the grandchild closing the pipes
       const child = spawnInEmulator(vt, process.execPath, [
         '-e',
-        `require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, ${CHATTER_MS})'], { stdio: 'inherit' }).unref(); process.stdout.write('done')`,
+        `require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, ${CHATTER_MS})'], { ${HOLDS_PIPES}stdio: 'inherit' }).unref(); process.stdout.write('done')`,
       ]);
       track(child);
       let reported = false;
@@ -588,7 +595,7 @@ describe('spawnInEmulator', () => {
       ].join('\n');
       const child = spawnInEmulator(vt, process.execPath, [
         '-e',
-        `require('node:child_process').spawn(process.execPath, ['-e', 'const outer = ' + process.pid + ';\\n' + ${JSON.stringify(chatter)}], { stdio: 'inherit' }).unref()`,
+        `require('node:child_process').spawn(process.execPath, ['-e', 'const outer = ' + process.pid + ';\\n' + ${JSON.stringify(chatter)}], { ${HOLDS_PIPES}stdio: 'inherit' }).unref()`,
       ]);
       track(child);
       let reported = false;

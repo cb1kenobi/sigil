@@ -1,3 +1,4 @@
+import { HOLDS_PIPES } from './grandchild.js';
 /**
  * A grandchild that never stops writing, and does not start until its host has seen the
  * exit (SIG-1079, SIG-1144, SIG-1202).
@@ -33,7 +34,7 @@
 export function floodParent(execPath: string): string {
   const flood = `const b = 'x'.repeat(4096); const go = () => { while (process.stdout.write(b)); }; process.stdout.on('drain', go); process.stdout.write(b); go();`;
   const grandchild = `process.stdin.on('end', () => { ${flood} }); process.stdin.resume(); process.stderr.write('r');`;
-  return `const c = require('node:child_process').spawn(${JSON.stringify(execPath)}, ['-e', ${JSON.stringify(grandchild)}], { stdio: ['inherit', 'inherit', 'pipe'] }); c.stderr.once('data', () => process.exit(0));`;
+  return `const c = require('node:child_process').spawn(${JSON.stringify(execPath)}, ['-e', ${JSON.stringify(grandchild)}], { ${HOLDS_PIPES}stdio: ['inherit', 'inherit', 'pipe'] }); c.stderr.once('data', () => process.exit(0));`;
 }
 
 /**
