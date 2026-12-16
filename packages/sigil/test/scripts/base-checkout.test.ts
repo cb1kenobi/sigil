@@ -1,4 +1,5 @@
 import { commitOf, run, withBaseCheckout } from '../../scripts/base-checkout.mjs';
+import { until } from '../until.js';
 import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -249,7 +250,10 @@ describe('withBaseCheckout()', () => {
     async function interrupted(where: 'step' | 'work', signal: NodeJS.Signals) {
       const { repo } = repository();
       const before = leftover(repo);
-      const forever = 'setTimeout(() => {}, 60000)';
+      // says it is there before it waits, which is how the test knows there is a process to stop
+      // and not a moment it hopes is long enough for one to exist (SIG-1241)
+      const there = join(made, `there-${counter++}`);
+      const forever = `require('fs').writeFileSync(${JSON.stringify(there)}, ''); setTimeout(() => {}, 60000)`;
       const program = `
         import { run, withBaseCheckout } from ${JSON.stringify(MODULE)};
         const steps = ${where === 'step'} ? [{ args: ['-e', ${JSON.stringify(forever)}], command: process.execPath, label: 'waiting' }] : [];
@@ -277,12 +281,18 @@ describe('withBaseCheckout()', () => {
           text += chunk;
           // the step is running once it has been announced, and the work once it says so
           if (text.includes(where === 'step' ? 'log waiting' : 'ready ')) {
-            // the step's process needs a moment to exist, which is what is being stopped
-            setTimeout(settle, 200);
+            settle();
           }
         });
         child.on('close', () => fail(new Error(`it ended before it was waiting:\n${text}`)));
       });
+      // the step or the work is running once it has written its file, and that process is what is stopped
+      await Promise.race([
+        until(() => expect(existsSync(there), 'the process to stop never started').toBe(true)),
+        ended.then(() => {
+          throw new Error(`it ended before the process to stop was running:\n${text}`);
+        }),
+      ]);
       child.kill(signal);
       const result = await ended;
       return { after: leftover(repo), before, errors, ...result, text };
