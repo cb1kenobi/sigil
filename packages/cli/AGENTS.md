@@ -7063,7 +7063,7 @@ export became API by default and was found at the release that had to keep it.
   and a value is a value, as `declaredExports()` reads it, and the value check asks about
   it. A component's import decides a type **on every subpath that re-exports the same
   binding**, and not by spelling as it does a value. A type name is more generic than a
-  function's, and `DiffOptions`, `Layer`, `ListOptions` and `Selectable` are each declared
+  function's, and `DiffOptions`, `Layer` and `ListOptions` are each declared
   separately on more than one subpath, so matching by spelling would let a component's import
   of one settle the other with nobody having decided it. `declaredOrigins()` follows each
   export through the chunks to the declaration it names, so a barrel and the subpath it
@@ -7269,6 +7269,7 @@ said and not the way that was least work:
   reached one through the barrel imports the module that defines it now. Their **types**
   are left where they were -- `Definition`, `ListOptions`, `Parser`, `CsiSequence` and the
   rest -- because this test asks about values and a type check is its own follow-up (SIG-1231).
+  SIG-1239 settled them: `Parser`, `ParserHandler`, `CsiSequence` and `Param` went with `createParser()`.
 - **Moved to `@ttylabs/sigil/internal/toolchain`, 5, where the toolchain is the only caller.**
   `Expr`, `emit()`, `templateDiagnostic()`, `templateError()` and `textValue()`: the ticket
   named them, and `packages/cli/src/template/` and `build/compile-templates.ts` plus two test
