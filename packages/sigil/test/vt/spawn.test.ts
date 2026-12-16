@@ -38,10 +38,27 @@ function track(child: EmulatorChild): void {
   closes.set(child, new Promise((resolve) => child.process.once('close', () => resolve())));
 }
 
+/**
+ * Ends the host's end of a child's pipes, which is what takes down a grandchild that kill() cannot reach
+ * (SIG-1247).
+ *
+ * `kill()` signals a process group on POSIX and the child alone on Windows, which has no group, so a
+ * `detached` grandchild that never stops writing outlives it there and holds the pipes, and `close`
+ * waits for the pipes: it never comes. The grandchild's next write to a pipe nobody reads fails and
+ * ends it, which is all that is needed, and destroying a pipe that is already closed is nothing.
+ */
+function endPipes(child: EmulatorChild): void {
+  if (process.platform === 'win32') {
+    child.process.stdout?.destroy();
+    child.process.stderr?.destroy();
+  }
+}
+
 afterEach(async () => {
   const children = running.splice(0);
   for (const child of children) {
     child.kill();
+    endPipes(child);
   }
   // `exited` can be reported before `close`, when a grandchild held the pipes, and the hooks
   // on the process are let go on `close`: a test that began before that would find them
@@ -470,6 +487,12 @@ describe('spawnInEmulator', () => {
     await child.exited;
     const waited = performance.now() - exitedAt;
     child.kill();
+    // which of the two ends the wait is a race. A read that finds the cap 500 ms past closes the
+    // pipes itself, and the timer at the cap gives up and leaves them flowing, as it is meant to. On
+    // POSIX `kill()` then takes the flood down with its group, and on Windows nothing does, so the
+    // test ends it: 3 of 207 runs at a load of two busy loops beside three of these, and 4 of 90 of
+    // this test itself, waited for a `close` that never came (SIG-1247)
+    endPipes(child);
 
     expect(reads).toBeGreaterThan(0);
     expect(waited).toBeGreaterThanOrEqual(1900);
