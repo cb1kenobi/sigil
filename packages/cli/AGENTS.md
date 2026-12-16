@@ -7063,15 +7063,16 @@ export became API by default and was found at the release that had to keep it.
   and a value is a value, as `declaredExports()` reads it, and the value check asks about
   it. A component's import decides a type **on every subpath that re-exports the same
   binding**, and not by spelling as it does a value. A type name is more generic than a
-  function's, and `DiffOptions`, `Layer`, `ListOptions` and `Selectable` are each declared
+  function's, and `DiffOptions`, `Layer` and `ListOptions` are each declared
   separately on more than one subpath, so matching by spelling would let a component's import
   of one settle the other with nobody having decided it. `declaredOrigins()` follows each
   export through the chunks to the declaration it names, so a barrel and the subpath it
   re-exports agree and two declarations of one spelling do not. A component's `import type` and `{ type X }` count -- `registryImports()` records
   them in `types`, apart from `names` so a type import never settles a value of the
   same spelling -- while `import type * as ns` is a namespace of types and settles
-  nothing. And `default` is never a type. `PENDING_TYPES` is grouped by what one
-  follow-up would take on rather than by owner.
+  nothing. And `default` is never a type. `PENDING_TYPES` was grouped by what one
+  follow-up would take on rather than by owner, and it is empty since SIG-1239 and
+  SIG-1240 settled the last two groups.
 - **The root entry's 58 undecided types were settled by how an app meets each one
   (SIG-1237).** Fifty-six are documented and two are no longer exported.
   A type an app writes is shown beside what takes it, in the section about that
@@ -7306,6 +7307,7 @@ said and not the way that was least work:
   reached one through the barrel imports the module that defines it now. Their **types**
   are left where they were -- `Definition`, `ListOptions`, `Parser`, `CsiSequence` and the
   rest -- because this test asks about values and a type check is its own follow-up (SIG-1231).
+  SIG-1239 settled them: `Parser`, `ParserHandler`, `CsiSequence` and `Param` went with `createParser()`.
 - **Moved to `@ttylabs/sigil/internal/toolchain`, 5, where the toolchain is the only caller.**
   `Expr`, `emit()`, `templateDiagnostic()`, `templateError()` and `textValue()`: the ticket
   named them, and `packages/cli/src/template/` and `build/compile-templates.ts` plus two test
