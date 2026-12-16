@@ -1683,6 +1683,25 @@ reporter's summary, and a run with no timeout has none of them.
   1.24 s without; 1.17, 1.05 and 1.00 s with) and on three spawning files (35.77,
   35.85 and 35.72 s without; 35.75, 35.90 and 35.60 s with); the difference is
   smaller than the spread.
+- **A child's figure counts from when `spawn()` returned, so a test of it asks for
+  less than the child ran (SIG-1244).** `child.start` is read after
+  `ChildProcess.prototype.spawn` has returned, which is after the child has begun:
+  the child's own timer starts once node has booted in it, and the figure is short
+  by however much longer than that boot the loaded parent took to reach its next line. On a loaded macOS runner that
+  was long enough for a child told to run 1.2 s to be reported as running 1.1 s,
+  twice on one day, against a floor of 1.2. The figure is printed to a tenth, so
+  nothing finer is asked of it. Not reproduced locally: 30 children at once under 150 busy
+  loops on 18 cores came out at 1195 to 1272 ms for a 1200 ms child, so the lag is
+  a few milliseconds at worst there and the cause is read from the code and not from
+  a measurement of the runner. The tests of an exit line take
+  `atLeastRunning(ms)` in `timeout-report.test.ts`, which is the child's length less
+  0.3 s, rather than the length itself, which had 50 ms to spare at best. What the lower bound has to catch is a figure counted from the wrong place, and
+  with the config's 300 ms hook limit that was 0.3 s away from the right one and so
+  inside the lag. `afterall.fixture.ts` gives its hook a limit of 800 ms and its
+  child 1.8 s, so a figure counted from the stop is 1.0 s against a floor of 1.5 s.
+  Sabotaged both ways: counting from the stop (`- watched.limit`) failed the check
+  with `expected 1 to be greater than or equal to 1.5`; starting every child's clock
+  150 ms late left it passing.
 - **A decision to confirm: the hold.** Without it the worker is gone before most
   stalls end, and a stall that ends after the file has is the usual case.
   Dropping it leaves the line at "stopped at its limit" plus a floor. `WAIT` is

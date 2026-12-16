@@ -99,6 +99,20 @@ function secondsIn(line: string, after: RegExp): number {
   return Number(match![1]);
 }
 
+/**
+ * What a figure for a child that exited is at least, given the milliseconds it was
+ * told to run. The report counts from when `spawn()` returned to the parent, which
+ * is after the child began, and how long after is however long the loaded parent took
+ * to get back to its next line: a child of 1.2 s was read as 1.1 s on a macOS runner
+ * (SIG-1244). The figure is printed to a tenth, so the 0.3 s allowed is two tenths of
+ * lag and the rounding. A check that the report did count from the spawn needs a
+ * fixture whose wrong figure is further off than that, which is why the hook of
+ * `afterall.fixture.ts` has a limit of its own.
+ */
+function atLeastRunning(ms: number): number {
+  return Math.round((ms - 300) / 100) / 10;
+}
+
 describe('a test that timed out says how long it really took', () => {
   let stalls: Ran;
   let without: Ran;
@@ -150,7 +164,7 @@ describe('a test that timed out says how long it really took', () => {
       /Child processes running: `node(\.exe)? -e setTimeout\(\(\) => \{\}, 900\)`/
     );
     const exited = child.find((line) => line.includes('exited'))!;
-    expect(secondsIn(exited, /exited after running/)).toBeGreaterThanOrEqual(0.9);
+    expect(secondsIn(exited, /exited after running/)).toBeGreaterThanOrEqual(atLeastRunning(900));
   });
 
   it('should report the time a body that never yielded really took', () => {
@@ -219,7 +233,7 @@ describe('a test that timed out says how long it really took', () => {
     expect(running).not.toContain('chain-next');
     const next = chain.find((line) => line.includes('exited') && line.includes('chain-next'));
     expect(next).toBeDefined();
-    expect(secondsIn(next!, /exited after running/)).toBeGreaterThanOrEqual(0.4);
+    expect(secondsIn(next!, /exited after running/)).toBeGreaterThanOrEqual(atLeastRunning(400));
   });
 
   it('should bound the exit lines when a stopped body keeps starting children', () => {
@@ -263,7 +277,7 @@ describe('a test that timed out says how long it really took', () => {
     expect(beta.some((line) => line.includes('child-alpha'))).toBe(false);
     const exited = alpha.find((line) => line.includes('exited'));
     expect(exited).toBeDefined();
-    expect(secondsIn(exited!, /exited after running/)).toBeGreaterThanOrEqual(0.9);
+    expect(secondsIn(exited!, /exited after running/)).toBeGreaterThanOrEqual(atLeastRunning(900));
   });
 
   it('should hold a file open only for the children of the test that stopped', () => {
@@ -308,7 +322,7 @@ describe('a test that timed out says how long it really took', () => {
     expect(hook).toHaveLength(2);
     expect(hook[0]).toContain('a hook timed out at its limit of 300 ms');
     // the file is held open for it, because its worker would be gone before it finished
-    expect(secondsIn(hook[1]!, /exited after running/)).toBeGreaterThanOrEqual(0.9);
+    expect(secondsIn(hook[1]!, /exited after running/)).toBeGreaterThanOrEqual(atLeastRunning(900));
   });
 
   it('should name a child a passing test started when the suite afterAll waiting for it times out', () => {
@@ -318,7 +332,9 @@ describe('a test that timed out says how long it really took', () => {
     expect(timed).toContain('afterall-child');
     const exited = hook.find((line) => line.includes('exited after running'));
     expect(exited).toBeDefined();
-    expect(secondsIn(exited!, /exited after running/)).toBeGreaterThanOrEqual(1.2);
+    // the child runs 1.8 s and the hook's limit is 0.8 s, so a figure counted from the
+    // stop and not from the spawn is about 1.0 s, under the 1.5 s this asks for
+    expect(secondsIn(exited!, /exited after running/)).toBeGreaterThanOrEqual(atLeastRunning(1800));
   });
 
   it('should name a hook of a test that timed out', () => {
@@ -385,8 +401,8 @@ describe('a test that timed out says how long it really took', () => {
     );
     expect(second).toBeDefined();
     expect(third).toBeDefined();
-    expect(secondsIn(second!, /exited after running/)).toBeGreaterThanOrEqual(1.4);
-    expect(secondsIn(third!, /exited after running/)).toBeGreaterThanOrEqual(1.4);
+    expect(secondsIn(second!, /exited after running/)).toBeGreaterThanOrEqual(atLeastRunning(1500));
+    expect(secondsIn(third!, /exited after running/)).toBeGreaterThanOrEqual(atLeastRunning(1500));
     // the earlier attempt's end is the short line. Landing it on the later
     // attempt used to finish that record at 0.6 s and leave these children unnamed
     const finished = reported.filter((line) => line.includes('the body finished'));
