@@ -1,7 +1,10 @@
 import { installDependencies } from '../../../src/extensions/install/dependencies.js';
+import { fetchGit, resolveGit } from '../../../src/extensions/install/git.js';
 import { installExtension } from '../../../src/extensions/install/index.js';
+import { parseSource, type ParsedSource } from '../../../src/extensions/install/source.js';
 import { CLIError } from '../../../src/util/cli-error.js';
-import { HOLD, releaseHolders } from '../../executable.js';
+import { copyExecutable, HOLD, releaseHolders } from '../../executable.js';
+import { REMOVAL_LEAK } from '../../refused-removal.js';
 import { tgz } from '../../tar.js';
 import { tempDir } from '../../temp.js';
 import { sigilPkg, stubManager } from './helpers.js';
@@ -368,6 +371,151 @@ describe.runIf(WINDOWS)('a scratch directory a process still holds', () => {
     CASE_TIMEOUT
   );
 });
+
+/**
+ * A `git` that leaves a process behind in the directory it was run in (SIG-1163).
+ *
+ * `fetchedGit()` runs every `git` in the scratch repository, so a process that outlives one of
+ * them holds that directory as its working directory, as a credential helper or a hook that
+ * kept running would. A `.cmd` is not what to use for one: node refuses to start it without a
+ * shell, and `fetchedGit()` starts none. So this is a program of its own, a copy of `node` named
+ * `git` that a preload turns into the stand-in when it was started the way `git` is (a word where a
+ * script would be), as `stubManager()` does for a native manager. `fetch` starts with `-c`, which
+ * node reads as its own `--check`; what is wanted of the arguments is only which of `init`, `fetch`
+ * and `rev-parse` was asked, so the preload looks for the word.
+ *
+ * `init` starts the holder and waits for it to say that it holds the directory, since a handle
+ * taken after `git` had returned would be taken after the removal was asked for. `fetch` fails
+ * when `GIT_FAIL` says so, and `rev-parse` names a commit, which is all that `resolveGit()` needs
+ * of a fetch that worked.
+ */
+const GIT = `
+const { spawn } = require('node:child_process');
+const { appendFileSync, existsSync, readFileSync } = require('node:fs');
+const { relative } = require('node:path');
+const env = process.env;
+const script = process.argv[1];
+if (script !== undefined && !existsSync(script)) {
+  const args = [relative(process.cwd(), script), ...process.argv.slice(2)];
+  if (args.includes('init')) {
+    const child = spawn(env.HOLD_NODE, ['-e', env.HOLD_CODE], {
+      cwd: process.cwd(),
+      detached: true,
+      env: { ...env, NODE_OPTIONS: '' },
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    child.unref();
+    appendFileSync(env.HOLD_PIDS, child.pid + '\\n');
+    const until = Date.now() + ${LOCK_WAIT};
+    let text = '';
+    while (!text && Date.now() < until) {
+      if (existsSync(env.HOLD_READY)) text = readFileSync(env.HOLD_READY, 'utf-8').trim();
+      if (!text) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
+    if (!text) {
+      process.stderr.write('the holder never started: nothing wrote ' + env.HOLD_READY);
+      process.exit(5);
+    }
+  } else if (args.includes('fetch') && env.GIT_FAIL) {
+    process.stderr.write(env.GIT_FAIL);
+    process.exit(128);
+  } else if (args.includes('rev-parse')) {
+    process.stdout.write('0123456789abcdef0123456789abcdef01234567\\n');
+  } else if (args.includes('config')) {
+    process.exit(1);
+  }
+  process.exit(0);
+}
+`;
+
+/** A `git` on `PATH` that holds the directory it was run in, and fails its fetch with `fail` if it is given one. */
+function gitHolding(fail?: string): void {
+  const bin = join(box, 'bin-git');
+  const preload = join(bin, 'preload.cjs');
+
+  mkdirSync(bin, { recursive: true });
+  copyExecutable(process.execPath, join(bin, WINDOWS ? 'git.exe' : 'git'));
+  writeFileSync(preload, GIT);
+  vi.stubEnv(
+    'NODE_OPTIONS',
+    `${process.env.NODE_OPTIONS ?? ''} --require ${JSON.stringify(preload)}`.trim()
+  );
+  vi.stubEnv('HOLD_CODE', HOLD);
+  vi.stubEnv('HOLD_NODE', process.execPath);
+  vi.stubEnv('HOLD_PIDS', pids);
+  vi.stubEnv('HOLD_READY', join(box, 'held'));
+  vi.stubEnv('GIT_FAIL', fail ?? '');
+  vi.stubEnv('PATH', bin);
+}
+
+/** A git source for an address nothing is ever sent to, since the `git` that is run is the stand-in. */
+function gitSource(): Extract<ParsedSource, { kind: 'git' }> {
+  const parsed = parseSource('git+https://example.invalid/acme/ext.git');
+
+  if (parsed.kind !== 'git') {
+    throw new Error('not a git source');
+  }
+
+  return parsed;
+}
+
+describe.runIf(WINDOWS)(
+  'a git fetch whose scratch repository a process still holds (SIG-1163)',
+  () => {
+    /** What the stand-in says when the fetch fails: a line no refusal of a removal could be mistaken for. */
+    const SAID = 'fatal: stand-in git: the remote hung up unexpectedly';
+
+    it(
+      'should keep the git failure, not the removal, and leave the directory for the sweep',
+      async () => {
+        gitHolding(SAID);
+
+        const error = await fetchGit(gitSource(), dir, 1024 * 1024).catch((e: unknown) => e);
+
+        expect(error).toBeInstanceOf(CLIError);
+        expect((error as Error).message).toMatch(/^git fetch failed for .*the remote hung up/);
+        expect((error as Error).message).not.toMatch(REMOVAL_LEAK);
+        expect((error as Error).message).not.toMatch(/EBUSY|EPERM|EACCES|rmdir|\.partial-/);
+        // something was started, so what is left is what it holds and not an accident of timing
+        expect(readFileSync(pids, 'utf-8').trim()).not.toBe('');
+        // left where the sweep of `.partial-*` finds it, and nothing else is
+        expect(leftovers()).toHaveLength(1);
+        expect(readdirSync(dir)).toEqual(leftovers());
+        // and the refusal the fetch swallowed is a real one
+        const refusal = refusedRemoval(join(dir, leftovers()[0] as string));
+
+        expect(refusal).toBeInstanceOf(Error);
+        expect(REMOVAL).toContainEqual(
+          said('removal of the scratch repository a git left held', refusal)
+        );
+      },
+      CASE_TIMEOUT
+    );
+
+    it(
+      'should answer the commit when the removal is refused after a fetch that worked',
+      async () => {
+        gitHolding();
+
+        // `resolveGit()` is the same body without the archive, so a fetch that worked ends at the removal
+        await expect(resolveGit(gitSource(), dir)).resolves.toBe(
+          '0123456789abcdef0123456789abcdef01234567'
+        );
+        expect(readFileSync(pids, 'utf-8').trim()).not.toBe('');
+        expect(leftovers()).toHaveLength(1);
+
+        const refusal = refusedRemoval(join(dir, leftovers()[0] as string));
+
+        expect(refusal).toBeInstanceOf(Error);
+        expect(REMOVAL).toContainEqual(
+          said('removal of the scratch repository after a fetch that worked', refusal)
+        );
+      },
+      CASE_TIMEOUT
+    );
+  }
+);
 
 describe.runIf(WINDOWS)('a package.json a process still holds', () => {
   /** What the manager is told to do: take the file once its own work is done. */
