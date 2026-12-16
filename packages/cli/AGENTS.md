@@ -7892,7 +7892,7 @@ about what a valid app is would be the worse half of the feature.
   does not do: it does not sweep `node/` or `bun/` (SIG-1181 adds that, below); and it does not remove a triple
   directory the same sweep emptied (SIG-1183 removes a dormant one, below). The cost is one
   `readdir` of `bun-targets/` and one of each triple on a download, which already spawns `tar` and
-  hashes an archive. A build that finds its runtime cached still sweeps nothing. A link in `bun-targets/` is not followed (`lstatSync()`), since the sweep writes a marker into what it finds and removes it once stale. **What it widens:** the window SIG-1134 records above, a sweep reading an entry stale and removing it just after another build marked it, was one a download _into that triple_ could open, and is now one any download can; it is the same microseconds, costs the other build a rerun, and uses nothing unverified. Tested in
+  hashes an archive. A build that finds its runtime cached still sweeps nothing. A link in `bun-targets/` to a directory is followed (`statSync()`, SIG-1200: a target's directory linked to another disk is supported, and a download into it follows the link, so the sweep must agree), and the link itself is never removed as dormant (SIG-1183's `rmdirSync()` is skipped for it, since on Windows it would remove the junction); what is _below_ it is not followed (SIG-1182). **What it widens:** the window SIG-1134 records above, a sweep reading an entry stale and removing it just after another build marked it, was one a download _into that triple_ could open, and is now one any download can; it is the same microseconds, costs the other build a rerun, and uses nothing unverified. Tested in
   `runtimes-sweep.test.ts`, sabotaged by removing the call.
 
   **A download sweeps `node/` and `bun/` both, so moving an app from one runtime to the other does
@@ -7902,7 +7902,7 @@ about what a valid app is would be the worse half of the feature.
   Bun -- for ever: the case the sweep exists for, by another route. `download()` now also calls
   `sweepHosts()`, which runs `sweep()` over whichever of `node/` and `bun/` it has not just swept.
   The same rule, best effort and silence as the triples, no setting, and a link where either
-  directory belongs is not followed (`lstatSync()`), for the reason `sweepTargets()` gives. It is a
+  directory belongs is followed to where it points (`statSync()`, SIG-1200: it was `lstatSync()` until then, which skipped the other directory while a download into the same link was followed, so the two paths disagreed; linking `node/` or `bun/` to a bigger disk is supported, and sweeping it follows). It is a
   second function beside `sweepTargets()` rather than a widening of it, because the two walk
   different things -- two fixed names and a directory of triples -- and a sibling edit to either
   (SIG-1182, SIG-1183) then stays in its own function. It costs one more `readdir` and a few `stat`s on a download, and it widens the SIG-1158 window again
@@ -7915,13 +7915,13 @@ about what a valid app is would be the worse half of the feature.
   is already stale, when the build removes the bundler it is about to use and fails once -- a rerun
   fetches it again. A build that finds its runtime cached still
   sweeps nothing. Tested in `runtimes-sweep-hosts.test.ts` both ways, sabotaged by removing the
-  call and, for the link, by `statSync()`; the SIG-1134 test "should sweep only the runtime it is
+  call and, for the link, by `lstatSync()` (SIG-1200 reversed what the test asserts: the linked directory is swept through the link); the SIG-1134 test "should sweep only the runtime it is
   downloading into" asserted the opposite and was removed from `runtimes-sweep.test.ts`.
 
   **The sweep follows no link below the directory it sweeps, and neither does a mark (SIG-1182).** SIG-1158 used `lstatSync()` for what is directly
   under `bun-targets/`; `sweepUnused()` now does for a version directory and for the marker in it, which
   were read with `statSync()`. A version directory that is a link, or a marker that is not a regular file,
-  is skipped: not marked, not removed, not read -- so an entry whose marker is a directory or a link is kept for ever, which a marker that is not a file has no business being. `markUsed()` follows no link either: it `lstat`s the marker before `utimes`, and creates a missing one with `wx`, which fails on a dangling link instead of making its target, because the use path (`resolve()`, `bunTargetRuntime()`, and a download filling an entry) would otherwise do what the sweep no longer does. The directory a sweep is _given_ is still followed: a download writes into it anyway. Measured before the change, on macOS: `utimes` followed a link and
+  is skipped: not marked, not removed, not read -- so an entry whose marker is a directory or a link is kept for ever, which a marker that is not a file has no business being. `markUsed()` follows no link either: it `lstat`s the marker before `utimes`, and creates a missing one with `wx`, which fails on a dangling link instead of making its target, because the use path (`resolve()`, `bunTargetRuntime()`, and a download filling an entry) would otherwise do what the sweep no longer does. The directory a sweep is _given_ is followed, and so is a link where the other host directory or a Bun target's directory belongs (SIG-1200): a download writes into it through the link anyway, and linking `node/`, `bun/` or a target's directory to another disk is supported, so sweeping and downloading agree. Only a link _below_ that directory is refused, which is this paragraph. Measured before the change, on macOS: `utimes` followed a link and
   put a `.sigil-used` into the directory it pointed at, and a marker that was a dangling link had
   `markUsed()` create its target through `writeFileSync()`; the thirty-day removal was _not_ a hole,
   since `rmSync()` removes a link and never what it points at (Windows measured since, below), so the ticket's "target removed" is the
@@ -7954,7 +7954,7 @@ about what a valid app is would be the worse half of the feature.
   entry another build made a moment ago, a file nobody here wrote -- is refused by the file system
   rather than judged by a listing that may be stale; and only after `sweep()` has been run over it.
   **Two:** only a triple that is empty and whose own modification time is more than thirty days old
-  is removed. A directory's modification time moves when an entry is made or removed in it, so the
+  is removed -- and a triple that is a link never is (SIG-1200), since `rmdirSync()` of a junction removes it on Windows. A directory's modification time moves when an entry is made or removed in it, so the
   sweep that empties a triple starts its thirty days instead of ending them, and a target somebody
   built for last week is not a candidate: the only build that can be about to make a triple is one
   reviving a target nobody has built for a month. The cost is that an abandoned target's directory

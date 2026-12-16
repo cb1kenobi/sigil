@@ -17,6 +17,7 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -41,6 +42,8 @@ const refuse = vi.hoisted(() => ({
   reading: undefined as ((path: string) => void) | undefined,
   renaming: undefined as ((to: string) => void) | undefined,
   marking: false,
+  /** Every directory a sweep asked to remove as empty. */
+  emptied: [] as string[],
   removing: (_path: string): boolean => false,
 }));
 
@@ -59,6 +62,11 @@ vi.mock('node:fs', async (original) => {
       refuse.renaming?.(String(to));
 
       return actual.renameSync(from, to);
+    },
+    rmdirSync: (...args: Parameters<typeof actual.rmdirSync>) => {
+      refuse.emptied.push(String(args[0]));
+
+      return actual.rmdirSync(...args);
     },
     rmSync: (path: string, options?: Parameters<typeof actual.rmSync>[1]) => {
       if (refuse.removing(String(path))) {
@@ -147,6 +155,7 @@ describe('a runtime nothing has used for thirty days (SIG-1134)', () => {
   beforeEach(() => {
     rmSync(join(box, 'cache'), { force: true, recursive: true });
     refuse.marking = false;
+    refuse.emptied = [];
     refuse.removing = () => false;
     refuse.reading = undefined;
     refuse.renaming = undefined;
@@ -409,18 +418,39 @@ describe('a runtime nothing has used for thirty days (SIG-1134)', () => {
       }
     );
 
-    it('should not follow a link in bun-targets out of the cache', COLD, async () => {
-      const outside = join(box, 'outside');
-      const kept = entry('9.9.1', { under: outside, used: 90 });
+    it('should follow a link in bun-targets to where it points (SIG-1200)', COLD, async () => {
+      expect(box.startsWith(tmpdir())).toBe(true);
+
+      const elsewhere = join(box, 'elsewhere');
+      const old = entry('9.9.1', { under: elsewhere, used: 90 });
+      const recent = entry('9.9.2', { under: elsewhere, used: 5 });
       mkdirSync(targets(), { recursive: true });
-      symlinkSync(outside, targets('bun-darwin-arm64'), 'junction');
+      symlinkSync(elsewhere, targets('bun-darwin-arm64'), 'junction');
       nodeOrigin();
 
       await resolve('node', VERSION, TARGET);
 
-      expect(existsSync(kept)).toBe(true);
-      expect(existsSync(join(kept, MARKER))).toBe(true);
-      expect(statSync(join(kept, MARKER)).mtimeMs).toBeLessThan(Date.now() - 80 * DAY);
+      expect(existsSync(old)).toBe(false);
+      expect(existsSync(recent)).toBe(true);
+    });
+
+    // `rmdirSync()` of a link is `ENOTDIR` off Windows and removes the junction on it, so only
+    // the call itself can say the guard is there
+    it('should not remove a linked bun-targets directory that is dormant', COLD, async () => {
+      expect(box.startsWith(tmpdir())).toBe(true);
+
+      const elsewhere = join(box, 'dormant');
+      mkdirSync(elsewhere, { recursive: true });
+      const when = new Date(Date.now() - 90 * DAY);
+      utimesSync(elsewhere, when, when);
+      mkdirSync(targets(), { recursive: true });
+      symlinkSync(elsewhere, targets('bun-darwin-arm64'), 'junction');
+      nodeOrigin();
+
+      await resolve('node', VERSION, TARGET);
+
+      expect(refuse.emptied).not.toContain(targets('bun-darwin-arm64'));
+      expect(existsSync(elsewhere)).toBe(true);
     });
 
     it('should not sweep anything when there is no download', async () => {
