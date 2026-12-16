@@ -7085,8 +7085,9 @@ export became API by default and was found at the release that had to keep it.
   `ALLOWED_TYPES` is still empty: nothing here was public on purpose without a function
   to show it with. Two were **unexported**, `Definition` and `ListOptions` on `./help`,
   because the only exported functions that took them -- `definitions()`, `section()`,
-  `labelLines()` and `hanging()` -- are the layout of the help screen that SIG-1229 took off
-  the subpath, and a type nothing public takes is a type nobody can use (nothing outside
+  `labelLines()` and `hanging()` -- are the layout of the help screen that SIG-1229 (#1179) takes
+  off the subpath -- **so this holds once that has merged**, and the block in `help/index.ts` is
+  then `export { heading } from './template.js'` -- and a type nothing public takes is a type nobody can use (nothing outside
   `src/` imported either). One was **moved**, `BakedUpdateConfig` on `./updates` to
   `./internal/toolchain`: it is what `sigil build` writes into a bundle and `check()` reads
   back, and `packages/cli/src/build/` is the only importer, which is the rule SIG-1222 used

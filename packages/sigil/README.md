@@ -3341,8 +3341,8 @@ hexChannels('ff00'); // undefined
 
 **The types.** `Styler` is what `ansi` and every link of a chain is: callable with the text
 to style, with a method for each color that takes arguments (`hex()`, `rgb()`, `ansi256()` and
-their `bg` forms) and a property for every name in `Styles`, which is the same list as a
-`Styler` that is already one. `StyleName` is the union of those names, `'bold' | 'red' |
+their `bg` forms) and a property for every `StyleName`, each of them another `Styler`; `Styles` is that map of
+properties on its own. `StyleName` is the union of those names, `'bold' | 'red' |
 'bgBlue' | ...`, for a function that takes a style by name and wants the compiler to check
 it. `createAnsi()` takes `CreateAnsiOptions`, which is `ColorSupportOptions` -- `env`,
 `isTTY`, `platform` and `stream`, the same four `supportsColor()` and `supportsHyperlinks()`
@@ -11372,11 +11372,11 @@ of them is. Listed here so that this section is the whole catalogue of subpaths
 rather than most of it.
 
 **The types**, which a helper of your own takes and returns. `runCommand()` resolves to a
-`RanCommand`: `{ code, out, err, argv, error, state }`, what the run came to.
+`RanCommand`: `{ code, out, err, argv, error, state, result }`, what the run came to.
 `runOnTerminal()` takes `TerminalRunOptions` -- `argv`, `color`, `columns`, `cwd`, `env`,
-`rows`, `stdin`, `tty` and the `run` module or the `source` to run -- and returns a `TerminalRun`, which is a promise of a
-`RanOnTerminal`, `{ code, signal, out, err }`, with `press()`, `paste()`, `waitFor()` and
-`kill()` on it. `tty` takes a boolean or a list of `FakeableStream`, `'stdout' | 'stderr'`, for
+`rows`, `stdin`, `timeout`, `tty` and the `run` module or the `source` to run -- and returns a
+`TerminalRun`, which is a promise of a `RanOnTerminal`, `{ code, signal, out, err }`, with
+`press()`, `paste()`, `waitFor()`, `kill()`, `lines`, `output`, `screen` and `viewport` on it. `tty` takes a boolean or a list of `FakeableStream`, `'stdout' | 'stderr'`, for
 the streams that should claim to be a terminal. `createTestTerminal()` takes
 `TestTerminalOptions`, `{ colorLevel, columns, rows, env, inputTTY, ... }`, and returns a
 `TestTerminal`: the `terminal` to hand a component, its `screen`, `lines`, `viewport` and
@@ -11586,8 +11586,8 @@ reads it with, which is how `sigil build` knows to look one up.
 
 **The types.** A value of `Schema.extensions` is an `ExtensionDeclaration`: a string -- a path
 or a package name -- or `{ path, alias?, desc?, hidden? }`, and the key it is declared under
-is what names the mount. `ExtensionKind` is `'sigil' | 'node' | 'executable'`, what
-`programKind()` answers and what a mounted extension runs as. `inspectExtension()` answers with
+is what names the mount. `ExtensionKind` is `'sigil' | 'node' | 'executable'`, the `kind` of an
+`ExtensionProgram` and of an `ExtensionRecord`; `programKind()` answers the two a file alone can be. `inspectExtension()` answers with
 an `ExtensionProgram`, `{ kind, name, path, desc?, module?, program?, shared?, peer? }`: what a path is,
 read off disk and never imported. `skippedExtensions()` lists `SkippedExtension`, `{ name,
 path, alias?, reason }`, one for each extension a command declared and the tree did not get.
@@ -11639,7 +11639,8 @@ It sends nothing: `process.kill(pid, 0)` answering `ESRCH` is `true`, and any
 other answer, `EPERM` for somebody else's process included, is `false`. A
 number the system has given out again reads as a process still running.
 
-The options every one of those takes are `WhichOptions`: `{ cwd?, path?, pathExt? }`.
+`which()`, `whichSync()`, `whichAll()` and `whichAllSync()` each take `WhichOptions`:
+`{ cwd?, path?, pathExt? }`.
 
 ### `sigil/trash`
 
@@ -11814,8 +11815,9 @@ that name. The mount name is the package's name with its scope removed, unless
 and resolves, as `linkExtension()` does, to an `InstalledExtension`, `{ mount, record, dir, warnings? }`.
 `upgradeExtension()` takes `UpgradeOptions`, `{ dir, dryRun? }`, and resolves to an
 `UpgradedExtension`, which is told apart by its `status`: `'current'`, `'skipped'`,
-`'would-upgrade'` or `'upgraded'`, each with the fields that status has -- `from` and `to`
-for the last two, a `reason` for a skip. The download helpers have theirs. A `RedirectPolicy`
+`'would-upgrade'` or `'upgraded'`, each with the fields that status has -- `version` for
+`'current'`, a `reason` for a skip, `from` and `to` for `'would-upgrade'`, and `from` and the
+`installed` extension for `'upgraded'`. The download helpers have theirs. A `RedirectPolicy`
 is `'error'`, `'follow'` or `'manual'`, and `timedFetch(url, options)` takes
 `TimedFetchOptions`, `{ redirect, timeout, headers?, bearer? }`. An `Integrity` is the
 `{ algorithm, hex }` that `parseIntegrity()` reads out of an SRI string and `matchesIntegrity()`
@@ -12060,15 +12062,16 @@ const { current, latest } = await check({
 By default it returns immediately with whatever the cache already had and lets
 the worker refresh it for next time.
 
-**The types.** `check()` takes `CheckOptions`: `packageName`, `packageVersion`, `cacheDir`,
+**The types.** `check()` takes `CheckOptions`, among them `packageName`, `packageVersion`, `cacheDir`,
 `checkInterval`, `distTag`, `checker`, `force`, `linger`, `wait`, `timeout` and `registryURL`. A
 checker is an `UpdateChecker`, `{ type, url, path, headers?, prefix? }`: where to look and how to read
 the answer out of it, as plain data, because the worker is handed it through its environment.
 The three builders each take their own options -- `NpmCheckerOptions`
 (`{ packageName, distTag?, registryURL? }`), `GithubCheckerOptions` (`{ repo, prefix?, apiURL? }`) and
 `CustomCheckerOptions` (`{ url, path, headers?, prefix? }`) -- and each returns an `UpdateChecker`.
-`Schema.updateCheck` takes `true`, a checker, or `UpdateCheckOptions`, which is `CheckOptions` without
-what the schema already knows, and a `message`.
+`Schema.updateCheck` takes `true`, a checker, or `UpdateCheckOptions`: the `cacheDir`, `checkInterval`,
+`checker`, `distTag`, `linger`, `packageName`, `registryURL` and `timeout` of `CheckOptions`, all
+optional, and a `message`.
 
 #### Turning it on for the whole app
 
