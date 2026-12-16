@@ -934,6 +934,7 @@ export const HELPERS: Readonly<Record<string, readonly string[]>> = {
     'promptAsLines',
     'promptBuiltRows',
     'promptChoice',
+    'promptCountBounds',
     'promptCountComplaint',
     'promptFooter',
     'promptHeadLine',
