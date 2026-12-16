@@ -1849,6 +1849,76 @@ All figures are as of 2026-12-14.
   explained). SIG-1162, SIG-1212 and SIG-1213 were not shown to be this: their
   timing fits, and no probe reproduced those symptoms.
 
+### Three processes that exit 1 with nothing to say, once, are not a stall and have nothing to key a retry on (SIG-1236)
+
+Job 153022747588 (run 49678923179, PR #1161, node 26, Windows) failed two tests and a
+test file inside 25 s: `spawn.test.ts` in `packages/pty` saw its host exit with status 1 and
+empty stdout and stderr (`should let the process exit once a child it ran has ended`, a
+`node` running `fixtures/done.mjs`); the git client's setup ran `git commit -q -m first` in a
+fresh repository and got status 1 and empty output (`examples/git-client/test/app.test.ts`);
+and vitest reported `Worker exited unexpectedly with exit code 1 during started state` for
+`packages/pty/test/emulator.test.ts`, which is a forked worker dying before it ran a test.
+The pull request changed TypeScript types only and the rerun passed. All figures are as of
+2026-12-16.
+
+- **It happened once.** Every `windows-latest` job of every attempt of the 1,000 most recent
+  `Test` runs (2026-12-09 06:51 UTC to 2026-12-16 04:45 UTC) was fetched with
+  `runs/<id>/jobs?filter=all`, which is the part that is easy to leave out: the default
+  list is the latest attempt only, and a failed first attempt is replaced by its rerun --
+  the first sweep, about 2,000 jobs in, found nothing for that reason, and the failed job was
+  not in it. That is 3,197 distinct jobs with a log (2,111 passed, 172 failed, 914 cancelled
+  with a partial one), and 67 more cancelled before a step ran. Each log was searched for
+  `Worker exited unexpectedly with exit code`, `Command failed: git`, a serialized error of
+  `status: 1, signal: null, output: [ null, '', '' ]` and `spawn.test.ts:358`: **one job
+  matched, the one above, and it matched all four.** The other 171 failed jobs were read
+  by their failing tests and none is this; the nearest, a `write EAGAIN` out of the pty
+  tests on 2026-12-11 (five jobs) and `should hang up the session when the host exits
+  without ending the child` in seven, three of them with a host that exited 0 and wrote
+  nothing, are a different failure: status 0 and not 1, all of them one branch,
+  `sig-336-pty-package`, in 90 minutes while that test was being written.
+- **It is not the Storage Service stall (SIG-1219).** That job ran the step that stops
+  `StorSvc` (`Get-Service` printed `Stopped  Disabled` at 23:58:48), so the burst that
+  section describes cannot have been under it. And the files that ended between 5.9 and
+  8.8 minutes into it ran at 0.7 to 1.3 times their median, the median taken from the
+  failed jobs' logs for every file with at least eight of them and 300 ms of work, where a
+  stall is more than three times: nothing in that job was slow in the window. The one
+  file over three times its median at any point (`bash.test.ts`, 15.2 s against 2.4 s,
+  10.2 minutes in) is not an event: its newer fixture tests, which exercise the retry
+  below, take about 15 s in every recent job (the log holds no `add_item`), and a median
+  over a week of logs is wrong for a file whose tests changed in that week. A process failing to start rather than
+  running slowly is also a different symptom from a slow disk: nothing in the logs shows one slow.
+- **The three have no output in common to key on, and that is what rules a retry out.**
+  SIG-1212 retries a Git Bash only when it exited non-zero **and** its stderr holds
+  `fatal error - add_item (`, which is a line, written by the thing that failed, naming the
+  failure. Here there is no line. A retry would have to be keyed on "exit 1 and nothing
+  written", and that is also what a test asserting a failure looks like: a host that exits
+  1 on purpose is a fixture, and `git diff --quiet` exits 1 silently on a difference. A
+  retry that cannot tell its fault from the thing it tests is the one
+  defect worse than the flake. The worker is not reachable from a test at all: vitest
+  reports it as an unhandled error of the run, and `retry` re-runs a failed test and not a
+  dead pool. Each case is a different process (`node`, `git.exe`, a vitest fork), so there
+  is no one place a retry could go either, and 1 completed job in 2,283 (about 0.04%)
+  does not pay for three.
+- **What it is, and what is not known.** Three unrelated programs that start a process
+  each, none of which had an error to write, inside 25 s, 7.3 minutes into the job, with the
+  other two Windows jobs of the same run (node 22 and 24, other VMs) passing: a short
+  fault in starting processes or in inheriting their standard handles on that VM, and so a
+  runner fault, is the reading that fits. It is **not shown** -- there was no probe on the
+  runner, no memory or handle figures, and nothing in the log between 00:05:38 and 00:06:11
+  but the tests -- so the entry says unattributed rather than runner. One thing does point
+  at a start that failed rather than a command that ran and found nothing: the git client
+  pipes stdout (`stdio: 'pipe'`), and a `git commit -q` that had run with nothing staged
+  prints `nothing to commit` there, so an empty one did not get that far. The three
+  do not share a program either: `git.exe` is not `node`, so nothing about how a `node` is
+  started, coverage's included, accounts for all of them.
+- **If it comes back.** A second occurrence is what would justify measuring: a probe step
+  that records free memory, the commit charge and the handle and process counts every
+  second, as the SIG-1219 probes recorded the disk, so that a job that fails like this
+  shows what the VM was doing. Search the logs the way the first bullet does, with
+  `filter=all`, before deciding it is the same thing. Nothing is changed in the suite for it
+  now, and the three tests' own messages are left as they were: `spawn.test.ts` is
+  SIG-1203's, and a message that only says "empty" is accurate.
+
 ### What each entry loads at import, and what it only asks for (SIG-328)
 
 SIG-326 put the PNG codec, and `node:zlib` with it, on `@ttylabs/sigil/components`
