@@ -957,7 +957,18 @@ async function stopRealBun(steps: RealBunSteps): Promise<void> {
     // the listing works at all, which a table that holds nothing of this process says it
     // does not -- and the first read of it is the slow one, so it is not the one that is
     // timed against the stop
+    const probeFrom = Date.now(); // SIG-1166 probe
     const before = await listed(spent, 'the first read of the process table', listing);
+    console.info(
+      'PROBE1166 ' +
+        JSON.stringify({
+          label: 'real-first-read',
+          ms: Date.now() - probeFrom,
+          node: process.versions.node,
+          os: Math.round((await import('node:os')).uptime()),
+          time: new Date().toISOString(),
+        })
+    );
 
     expect(
       before.some((one) => one.pid === process.pid),
