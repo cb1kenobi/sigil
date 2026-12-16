@@ -22,7 +22,7 @@ const seam = vi.hoisted(() => ({
   /** Runs when a scratch directory is about to be made, with the prefix it is made under. */
   making: undefined as ((prefix: string) => void) | undefined,
   /** Runs when a directory is about to be made, with its path. */
-  making_dir: undefined as ((path: string) => void) | undefined,
+  makingDir: undefined as ((path: string) => void) | undefined,
   /** Every directory `rmdirSync()` was asked to remove. */
   removed: [] as string[],
 }));
@@ -33,7 +33,7 @@ vi.mock('node:fs', async (original) => {
   return {
     ...actual,
     mkdirSync: (...args: Parameters<typeof actual.mkdirSync>) => {
-      seam.making_dir?.(String(args[0]));
+      seam.makingDir?.(String(args[0]));
 
       return actual.mkdirSync(...args);
     },
@@ -81,7 +81,7 @@ describe('an emptied bun-targets triple directory (SIG-1183)', () => {
   beforeEach(() => {
     rmSync(join(box, 'cache'), { force: true, recursive: true });
     seam.making = undefined;
-    seam.making_dir = undefined;
+    seam.makingDir = undefined;
     seam.removed = [];
   });
 
@@ -210,7 +210,7 @@ describe('an emptied bun-targets triple directory (SIG-1183)', () => {
     });
   });
 
-  describe('a build that meets a removal in progress on Windows (SIG-1197)', () => {
+  describe('a build that meets a removal in progress (SIG-1197)', () => {
     /** Makes the platform Windows, and records how long each wait was asked for. */
     function onWindows(): number[] {
       Object.defineProperty(process, 'platform', { ...origPlatform, value: 'win32' });
@@ -251,7 +251,7 @@ describe('an emptied bun-targets triple directory (SIG-1183)', () => {
       const own = targets('bun-linux-x64');
       const waits = onWindows();
       let refused = 0;
-      seam.making_dir = (path) => {
+      seam.makingDir = (path) => {
         if (path === own && refused++ < 1) {
           throw eperm();
         }
@@ -263,6 +263,40 @@ describe('an emptied bun-targets triple directory (SIG-1183)', () => {
       expect(refused).toBe(2);
       expect(waits).toEqual([10]);
       expect(existsSync(path)).toBe(true);
+    });
+
+    it('should make the cache directory again when its own make answers ENOENT', COLD, async () => {
+      const own = targets('bun-linux-x64');
+      let lost = 0;
+      seam.makingDir = (path) => {
+        if (path === own && lost++ < 1) {
+          throw Object.assign(new Error('ENOENT: no such file or directory, mkdir'), {
+            code: 'ENOENT',
+          });
+        }
+      };
+      bunOrigin();
+
+      const path = await bunTargetRuntime(VERSION, TARGET);
+
+      expect(lost).toBe(2);
+      expect(existsSync(path)).toBe(true);
+    });
+
+    it('should name what happened when the cache directory is lost twice', COLD, async () => {
+      const own = targets('bun-linux-x64');
+      seam.makingDir = (path) => {
+        if (path === own) {
+          throw Object.assign(new Error('ENOENT: no such file or directory, mkdir'), {
+            code: 'ENOENT',
+          });
+        }
+      };
+      bunOrigin();
+
+      await expect(bunTargetRuntime(VERSION, TARGET)).rejects.toThrow(
+        /another build removed its cache directory twice/
+      );
     });
 
     it('should give up with the EPERM it was given once the backoff is spent', COLD, async () => {

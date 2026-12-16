@@ -7787,7 +7787,13 @@ about what a valid app is would be the worse half of the feature.
   So `scratch()` makes both the cache directory and the scratch directory through
   `whileBeingRemoved()`: an `EPERM` **on Windows only** is tried again after 10, 20, 40, 80 and 160
   ms, the last attempt's own error is thrown if it persists, and every other code goes straight
-  through to the `ENOENT` rule above. On every other platform `EPERM` is a permission the user
+  through to the `ENOENT` rule above -- which now wraps the make of the cache directory as well as
+  the make inside it. The same tally had a third answer: the recursive `mkdir` of the directory
+  itself answered `ENOENT` 380 to 739 times per job without a holder (11 to 18 percent of the
+  `mkdtemp`s that had failed with it first), because a recursive `mkdir` is not atomic and a removal
+  can land while it looks; it reproduces on macOS (two processes, 224,899 `ok` to 66,711 `ENOENT`).
+  It was outside the `try` and escaped raw, so it is inside it now, on every platform, and a second
+  loss is the same "removed twice" error. On every other platform `EPERM` is a permission the user
   lacks and waiting changes nothing; on Windows it can be that too, and costs 310 ms before the
   same error. The wait is `sleepSync()`, which the toolchain imports from
   `@ttylabs/sigil/internal/toolchain` rather than writing a fourth `Atomics.wait` (SIG-741 is why

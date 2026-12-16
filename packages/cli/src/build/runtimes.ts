@@ -1255,7 +1255,10 @@ export function removeHint(path: string): string {
  * had read the old directory's age before the first removal, and is an error that says so rather
  * than a loop. Nothing unverified is used either way: what is retried is the
  * creation of an empty directory. A make that answers `EPERM` on Windows while the other build's
- * removal is still in progress is waited out first, by `whileBeingRemoved()` (SIG-1197).
+ * removal is still in progress is waited out first, by `whileBeingRemoved()` (SIG-1197). The make
+ * of the cache directory is inside the same retry as the make inside it: a recursive `mkdir` is
+ * not atomic, so it can answer `ENOENT` for a directory removed while it was looking at it, which
+ * is the same loss and gets the same one retry (SIG-1197).
  *
  * @param runtime - Which runtime, for the message.
  * @param version - The version, for the message.
@@ -1265,25 +1268,22 @@ export function removeHint(path: string): string {
  * @throws If the cache directory was removed twice while it was being filled.
  */
 function scratch(runtime: Runtime, version: string, root: string, prefix: string): string {
-  const makeRoot = (): void => {
+  const make = (): string => {
     whileBeingRemoved(() => mkdirSync(root, { recursive: true }));
-  };
-  const makeScratch = (): string => whileBeingRemoved(() => mkdtempSync(prefix));
 
-  makeRoot();
+    return whileBeingRemoved(() => mkdtempSync(prefix));
+  };
 
   try {
-    return makeScratch();
+    return make();
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
       throw error;
     }
   }
 
-  makeRoot();
-
   try {
-    return makeScratch();
+    return make();
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
       throw error;
