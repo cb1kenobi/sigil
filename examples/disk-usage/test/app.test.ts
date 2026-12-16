@@ -30,6 +30,15 @@ afterEach(() => {
 const LONG = 30_000;
 
 /**
+ * Waits until an assertion holds, rather than for a length of time (SIG-1172). The progress timer,
+ * a message and a frame each arrive when the work behind them is done, and a fixed delay is a
+ * guess a loaded runner is free to overrun. Bounded under `LONG`, so a failure says what was seen.
+ */
+const until = async (check: () => unknown): Promise<void> => {
+  await vi.waitFor(check, { interval: 10, timeout: LONG - 10_000 });
+};
+
+/**
  * `work/`: media that is most of it, some source, a note, and an empty directory.
  * 97,000 bytes in all.
  */
@@ -415,6 +424,10 @@ describe('the disk usage visualizer', () => {
         release = resolve;
       });
       let lists = 0;
+      let removing!: () => void;
+      const removed = new Promise<void>((resolve) => {
+        removing = resolve;
+      });
       const m = await mount(work, {
         wrap: (disk): Disk => ({
           ...disk,
@@ -423,6 +436,7 @@ describe('the disk usage visualizer', () => {
             return disk.list(dir);
           },
           remove: async (path) => {
+            removing();
             await gate;
             return disk.remove(path);
           },
@@ -432,11 +446,11 @@ describe('the disk usage visualizer', () => {
       await m.term.press(KEYS.down, 'd');
       await m.term.press(KEYS.tab);
       await m.term.press(KEYS.enter);
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      // the delete is on its way when the disk has been asked to remove it
+      await removed;
       await m.term.press('r');
       await m.term.press('d');
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      expect(m.screen()).toMatch(/Wait for the delete to finish/);
+      await until(() => expect(m.screen()).toMatch(/Wait for the delete to finish/));
       expect(m.screen()).not.toMatch(/Delete the directory/);
       expect(lists).toBe(scanned);
       release();
@@ -765,13 +779,11 @@ describe('the disk usage visualizer', () => {
       held = true;
       await m.term.press('r');
       // the scan is held, so the counts are read on the progress timer
-      await new Promise((resolve) => setTimeout(resolve, 250));
+      await until(() => expect(m.screen()).toMatch(/scanning \d+ files/));
       await m.term.press(KEYS.down);
-      await new Promise((resolve) => setTimeout(resolve, 150));
-      expect(m.screen()).toMatch(/scanning \d+ files/);
+      await until(() => expect(m.screen()).toMatch(/scanning \d+ files/));
       await m.term.press('d');
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      expect(m.screen()).toMatch(/Wait for the scan to finish/);
+      await until(() => expect(m.screen()).toMatch(/Wait for the scan to finish/));
       release();
       await m.settle();
       expect(m.screen()).toMatch(/Rescanned 5 files/);
@@ -802,7 +814,7 @@ describe('the disk usage visualizer', () => {
         }),
       });
       // the counts reach the screen on the progress timer, not per file
-      await new Promise((resolve) => setTimeout(resolve, 250));
+      await until(() => expect(mapPart(m)).toMatch(/\d+ files, [\d.]+ kB/));
       await m.term.press(KEYS.down);
       const screen = m.screen();
       expect(mapPart(m)).toMatch(/Scanning\.\.\./);
