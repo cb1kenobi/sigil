@@ -1,7 +1,7 @@
 /**
  * The build emitter: the same IR, printed as JavaScript instead of built.
  *
- * `emit()` in `@ttylabs/sigil/template` walks the IR and *makes* the elements.
+ * `emit()` in `@ttylabs/sigil/internal/toolchain` walks the IR and *makes* the elements.
  * This walks the same IR and writes down the calls that would have made them.
  * The output imports nothing from the template layer but the handful of leaf
  * helpers `emit()` itself uses, so an app built this way ships a runtime with

@@ -3321,9 +3321,9 @@ a `g` flag carries `lastIndex` and a shared one answers `test()` differently
 depending on what ran before it.
 
 ```js
-import { ansiMatcher, ansi } from '@ttylabs/sigil/ansi';
+import { ansiMatcher } from '@ttylabs/sigil/ansi';
 
-[...ansi.red('error').matchAll(ansiMatcher())].map((match) => match[0]);
+[...'\x1b[31merror\x1b[39m'.matchAll(ansiMatcher())].map((match) => match[0]);
 // ['\x1b[31m', '\x1b[39m']
 ```
 
@@ -3788,8 +3788,11 @@ TypeScript-aware compiler imports `jsx()`, `jsxs()` and `Fragment` from
 `jsxs()` is the same call for an element with more than one child. They differ in
 what `props.children` is -- a list in `jsxs()`, a single child in `jsx()`, so an
 array that reaches `jsx()` is one child that happens to be an array.
-`jsxDEV()` does what `jsx()` does and keeps the source position the development
-transform passes, so a template error can point at the line. All three build what
+`jsxDEV()` from `jsx-dev-runtime` does what `jsx()` or `jsxs()` does, by its
+`isStaticChildren` argument, and keeps the source position the development transform
+passes, so a template error can point at the line. `jsx-runtime` exports a `jsxDEV()` too,
+an alias of `jsx()` that keeps no position, for a transform that asks the production
+entry for it. All three build what
 the `ui` tag builds, which is why a template and its JSX cannot disagree.
 
 `Fragment` is exported because the compiler imports it for `<>...</>`, and **it
@@ -10725,7 +10728,7 @@ FRAMEWORK_CSS.includes('.sigil-accent'); // true: the CSS those defaults are wri
 ```
 
 `FRAMEWORK_CSS` is that sheet as text, which reads as the list of class names a theme
-may restyle. It sets colours and attributes and never a layout property a component did
+may restyle. It sets colors and attributes and never a layout property a component did
 not ask for. `frameworkSheet()` is the same text parsed once, at origin `framework`: the
 origin of a browser's user-agent sheet, below every sheet the app writes, which is why a
 plain rule in an app's own sheet beats a default with no `!important`. Reach for
@@ -11864,8 +11867,8 @@ vt.cursor; // { x, y, visible, shape, blink }
 call. The class is exported so that a function can name what it takes -- `@ttylabs/pty`'s
 `spawnInEmulator()` is handed one -- and so that a check can ask `instanceof Emulator`.
 `vt.line(y)` is one row of the grid, with a `chars`, `fg`, `bg`, `attrs` and `link` entry
-for each column; the class behind it is the emulator's own and is not exported, since
-writing to a row from outside is `write()`'s job.
+for each column; its type is exported as `Line` so a function can take one, but the class is
+the emulator's own and is not, since writing to a row from outside is `write()`'s job.
 
 **What it understands.** VT100's cursor movement, erases, scroll regions, tab
 stops, insert and delete, and the DEC line-drawing set; xterm's colours -- the

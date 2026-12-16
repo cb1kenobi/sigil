@@ -7194,8 +7194,8 @@ said and not the way that was least work:
   `helpView()` already are the public face of), `isNewer()` and `versionFrom()` (the update
   check's internals, which `check()` is the face of), `createParser()` and `MAX_OSC` (the
   emulator's input parser, which `write()` is the face of), `wideRanges` (the generated table
-  `charWidth()` searches), the emulator's `Line` class, which `vt.line()` returns and whose
-  mutators are the emulator's, and `isHost()`, which was exported from `./template` and
+  `charWidth()` searches), the emulator's `Line` class as a value (its type stays, since `vt.line()`
+  returns one), whose mutators are the emulator's, and `isHost()`, which was exported from `./template` and
   called by nothing at all since the commit that added it, so it is deleted. A test that
   reached one through the barrel imports the module that defines it now. Their **types**
   are left where they were -- `Definition`, `ListOptions`, `Parser`, `CsiSequence` and the

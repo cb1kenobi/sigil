@@ -1384,7 +1384,7 @@ const CEILINGS: Record<string, [kib: number, measured: number]> = {
   'internal/routes': [32, 16_234],
   // SIG-1222: 7,242 B over eight files, the entry included -- `inEnglish()`, the two usage-line rules, `descriptionLine()` and
   // `splitDiagnostic()`, and none of the help screen: `usageTakesOptions()` moved into the leaf
-  // `command-slot.ts` for that, since beside `renderHelp()` it brought the whole help graph, 201,390 B
+  // `command-slot.ts` for that, since beside `renderHelp()` it brought the whole help graph, 201,390 B.
   // SIG-1229: 215,348 B over forty-three, from 7,242 over eight, when `emit()`, `Expr`,
   // `templateError()`, `templateDiagnostic()` and `textValue()` joined it from `./template`.
   // They live in `template/ir.ts`, which is built on the renderer, so the entry's graph is the
