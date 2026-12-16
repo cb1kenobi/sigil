@@ -7055,7 +7055,7 @@ export became API by default and was found at the release that had to keep it.
   a value: shown as code in the part of the README or `docs/` that is about that subpath
   (the same `documentedBySubpath()`, so the two cannot disagree about "documented"),
   imported by a copied component, on `ALLOWED_TYPES` with a reason, or on
-  `PENDING_TYPES`, whose group names the ticket that will settle it once one is filed. The lists are in
+  `PENDING_TYPES`, whose group names the ticket that will settle it (SIG-1237 to SIG-1240). The lists are in
   `test/api-surface-types.ts`, apart from `PENDING` and `ALLOWED`, so a ticket that
   shrinks one does not edit the other's array. The ratchet is the same: an entry fails
   once the type is documented, imported by a component, no longer exported as a type, or

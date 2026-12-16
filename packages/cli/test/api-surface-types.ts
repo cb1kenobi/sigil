@@ -12,8 +12,8 @@
  * It is a file of its own so that the tickets that shrink the value list and the ones that
  * shrink this one do not edit one array.
  *
- * Grouped by what one follow-up ticket would take on, not by owner. No group has a ticket
- * yet, and each is a decision for every name in it: show it as code on the page about that
+ * Grouped by what one follow-up ticket takes on, not by owner: SIG-1237 to SIG-1240. Each
+ * group is a decision for every name in it: show it as code on the page about that
  * subpath, put it on `ALLOWED_TYPES` with a reason, or stop exporting it.
  */
 export interface PendingTypes {
@@ -90,7 +90,7 @@ export const PENDING_TYPES: readonly PendingTypes[] = [
         'WordQuote',
       ],
     },
-    ticket: undefined,
+    ticket: 'SIG-1237',
   },
   {
     group: 'the components: the barrel and each component',
@@ -695,7 +695,7 @@ export const PENDING_TYPES: readonly PendingTypes[] = [
         'TypewriterViewOptions',
       ],
     },
-    ticket: undefined,
+    ticket: 'SIG-1238',
   },
   {
     group: 'the layers under the renderer, and the JSX runtimes',
@@ -847,7 +847,7 @@ export const PENDING_TYPES: readonly PendingTypes[] = [
         'SpawnInEmulatorOptions',
       ],
     },
-    ticket: undefined,
+    ticket: 'SIG-1239',
   },
   {
     group: 'every other subpath',
@@ -946,7 +946,7 @@ export const PENDING_TYPES: readonly PendingTypes[] = [
         'WrappedRows',
       ],
     },
-    ticket: undefined,
+    ticket: 'SIG-1240',
   },
 ];
 
