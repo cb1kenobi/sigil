@@ -14732,12 +14732,13 @@ under "A text editor with a Markdown preview" in `examples/AGENTS.md`.
   It is the case the editor is in on every key. The gap after a piece is where
   it is and not what it is, so it is kept out of what is measured; otherwise
   appending a block to a document would change the last piece's height.
-- **The document is read again whole on every change, and that is what a key costs
-  now.** The parse is linear, 20 to 38 ms a megabyte on a machine with other
+- **The document was read again whole on every change, and that was what a key
+  cost.** The parse was linear, 20 to 38 ms a megabyte on a machine with other
   builders running, and the rest of what a change does -- keys, estimates, the
-  heights -- is about 10 ms a megabyte beside it. An incremental parse is a
-  different ticket and the numbers do not ask for one yet. The editor refuses a
-  document past 2 MB, where a key costs about 100 ms; it was 256 kB.
+  heights -- is about 10 ms a megabyte beside it. The numbers asked for an
+  incremental parse, which is the next section (SIG-839): a key reads what it
+  changed, and the rest of what a change does is what is left. The editor refused a
+  document past 2 MB, where a key cost about 100 ms; it was 256 kB before that.
 - **Not in `sigil add`.** The registry copies a component with its imports
   rewritten to published subpaths, and this one imports `markdownParts()`,
   `markdownContext()` and `spacer()`, which are parts and not published. Ejecting it
@@ -14771,10 +14772,128 @@ under "A text editor with a Markdown preview" in `examples/AGENTS.md`.
   passed to the scroll box, which would fight it for the offset. Growth is
   followed by `reflow()` asking `settle()`, so a piece written a word at a time at
   the end of the document is followed as it wraps.
-- **Not done:** the pieces under an item or a quote, above; an incremental parse;
-  the horizontal axis, which no piece asks for since a document wraps; and
+- **Not done:** the pieces under an item or a quote, above; the horizontal axis, which no piece asks for since a document wraps; and
   following a caret, which is the editor's to do through `scrollControl()` if it
   ever wants the preview to track the source.
+
+### An incremental Markdown parse: a key reads what it changed (SIG-839)
+
+`markdownParser()` in `src/components/markdown-parse.ts`, and `MarkdownViewer` keeps
+one. After SIG-468 the editor's preview built only what was in view, and what a
+key still cost was `parseMarkdown()` over the whole source: linear, 20 to 38 ms a
+megabyte, and the reason the preview was refused past 2 MB. It is a function from a
+document to its blocks that remembers the last one, and what it returns is what
+`parseMarkdown()` returns for the same source.
+
+- **`parseMarkdown()` is the oracle, and the incremental parser reads with the same
+  functions.** `blocks()`, `readList()` and `resolve()` are shared, so a construct is
+  read by one piece of code however it was reached, and what the incremental parser
+  can get wrong is only **which** of their earlier answers it keeps. That is also
+  why it is a differential test that pins it and not a list of cases: a sequence of
+  random edits over a vocabulary of lines that change what their neighbors mean --
+  a fence that swallows what is below it, a delimiter row that makes the line above
+  a table header, a definition that gives a reference above it a target, a footnote
+  that renumbers the others, an item that joins a list or splits one -- and
+  `toStrictEqual` against a whole read after every edit. It is not in the
+  `@ttylabs/sigil/components/markdown-parse` subpath: the only caller is the viewer,
+  and what it returns is **shared** -- the blocks an edit did not touch are the same
+  objects as last time and the array is the last one's for an unchanged source, so
+  a caller that wrote to the tree would write to the next answer too. That is a
+  contract for one reader and not one to publish; the first caller that asks for it
+  can decide what it promises.
+- **A construct of the document's own level is the unit of reuse, because nothing
+  carries from one to the next.** `blocks()` at the top of a document is a loop whose
+  only state across iterations is `spaced`, which a document ignores -- it is a list
+  item's -- so reading from the first line of any construct gives what reading from
+  the start gives for the rest. `blocks()` takes an optional `trace` and asks it at
+  the top of that loop, at depth zero only: it is told where each construct starts
+  and what block it made, and may answer "stop, the rest is known". A construct is a
+  block, or a link or footnote definition that is not drawn; each keeps the
+  definitions **it** made, since a definition goes in a map the whole document reads
+  and the first of a label wins, which is order-dependent and so is replayed in
+  order from the units on every read.
+- **An edit reaches the construct it changes and the one above it, and nothing
+  further, because that is as far as a construct looks.** What ended a construct is a
+  line it examined, and a table's header is decided by the line after that, so a
+  construct reads up to one line past where it ended (`LOOK_AHEAD`). It is reused
+  if that line is above the first one that changed, which is why the paragraph above
+  the one typed in is read again: the line below it decided that it ended there, and
+  an edit could have made that line its continuation. The restart is at the first
+  construct that fails that test, and the read **resumes** at the first construct
+  after the edit that starts where one started before, in the lines the edit left
+  alone at the end -- the same lines read the same way, so the rest of the document is
+  the old units, moved by how many lines the edit added. `LOOK_AHEAD = 0` is the
+  sabotage and the differential fails on it, so one is not a safety margin: it is the
+  least that is right.
+- **A list is read an item at a time, because most of a long document is one list
+  (SIG-468).** A list is one block, and an incremental parse by block would re-read
+  all of it for a character typed in one item. `readList()` takes a `ListTrace` and
+  asks it before each item for items an earlier read already has. An item is a
+  function of its own lines and of the line that ended it, so the same two rules
+  apply: the items before the edit that ended before it are taken as they were, and
+  from an item that starts in the lines the edit left alone, **every** item to the
+  end of its list is. An item records how many lines it takes (its `span`) and not
+  where it is, so a list that moved is the same items and nothing is rewritten;
+  where one starts is the sum of the spans before it. The list's own properties --
+  `tight`, `start`, `checked` -- are worked out from the items every time, which is
+  one pass over them. A list inside a quote or an item is not read this way: it is
+  inside a unit and is read with it.
+- **What a unit was read against is the definitions and the footnote numbers, and
+  each is a reason to read it again.** A `[` is all a link, an image or a footnote
+  reference starts with, so a unit or an item with none in its lines depends on
+  nothing outside them and is kept whatever else changes. One with a `[` is read
+  against the link definitions, and the keys of the footnote definitions, of the
+  **whole** document, and is read again when either is not what it was -- which is
+  an edit to a definition, anywhere, and not an edit to anything else. One that made
+  a footnote reference is read again on **every** read, since its number is where the
+  document first refers to the note, which is a count of what came before it and
+  cheaper to redo than to know has not moved. The footnotes block at the end is
+  read every time, for the same reason.
+- **The lines are still read whole.** Splitting the source, expanding tabs and
+  comparing the two sets of lines for what an edit left alone at each end is linear
+  and is not the parse, and is most of what a one-character edit costs now: 5 to 10 ms
+  of CPU at 1.3 MB wherever in the document the character goes -- the top, a
+  quarter of the way, the middle, the end, inside the longest list -- against 136 to
+  187 for `parseMarkdown()` on the same text. A text area that told the preview where it had
+  edited would save it, and would make the preview's input something other than a
+  string. The front matter is taken off first and the lines are compared without it,
+  so an edit to the front matter alone reads nothing.
+- **Measured, in the editor example**, a key into the text area with the preview
+  showing, the least of three runs in a process of its own at 160 by 45 (the `key`
+  figure of its `README.md`), `parseMarkdown()` and `markdownParser()` taking turns
+  on one build, on a machine with a load average of 30 to 100, which is why it is
+  the least of three and why the CPU time beside it is given: the wall clock of
+  the other runs was two to five times that, and a process's own CPU time moved
+  much less.
+
+  | File   | Before: wall, CPU | After: wall, CPU |
+  | ------ | ----------------- | ---------------- |
+  | 51 kB  | 13 ms, 21 ms      | 19 ms, 25 ms     |
+  | 136 kB | 22 ms, 28 ms      | 10 ms, 19 ms     |
+  | 255 kB | 17 ms, 23 ms      | 15 ms, 21 ms     |
+  | 919 kB | 58 ms, 78 ms      | 21 ms, 29 ms     |
+  | 1.3 MB | 64 ms, 85 ms      | 31 ms, 39 ms     |
+  | 2 MB   | 87 ms, 111 ms     | 39 ms, 51 ms     |
+  | 4 MB   | 214 ms, 298 ms    | 81 ms, 96 ms     |
+
+  Below a few hundred kilobytes the two are the same figure, which is the point: the
+  parse was a few milliseconds there, and what is left is the frame. The 51 kB row
+  is 6 ms of wall clock and 4 of CPU the wrong way round, which is the noise the
+  least of three does not remove, and the rows are not a claim about a difference
+  that small. At
+  4 MB a key is what it was at 2 MB before, which is what `MAX_PREVIEW` was set
+  from: it is 4 MB now and not 2 (`examples/editor/src/preview.ts`), and
+  what is left past it is linear in the document and is not the parse, chiefly
+  `markdownParts()`.
+
+- **Not done:** reading below a unit -- the blocks of a quote, a list inside an item,
+  a table's rows -- which is read with the unit that holds it (a table of ten thousand
+  rows is one unit and is read whole when a cell in it is typed in); `markdownParts()`,
+  which describes every block of the document to the viewer on every key and is
+  now the largest linear cost that is left, 7.6 ms of CPU at 1.3 MB beside 2.3 for
+  the parse. Its keys are `JSON.stringify()` of blocks that are now the same objects
+  as last time, so a memo on identity is the next step if the limit is to rise
+  again.
 
 ### Line forms that list, browse, sort and search (SIG-228)
 

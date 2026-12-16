@@ -6490,8 +6490,9 @@ It takes its width from the layout, as `DiffView` does, and draws each piece exa
 as `markdownView()` draws it in the whole: the same options (`highlight`, `hyperlinks`,
 `baseUrl`, `env` and `platform`), the same classes, and the same rows -- a document
 that fits is the rows `markdown()` prints. `source` is a string, or anything with a
-`get()` or a function, read in an effect so that a changed document is read again;
-the piece at the top of the view stays at the top when it is, and what was measured of
+`get()` or a function, read in an effect so that a changed document is read again --
+and only where it changed: a key reads the paragraph, the list item or the table it was
+typed in, and not the whole file. The piece at the top of the view stays at the top when the document changes, and what was measured of
 the pieces that did not change is kept.
 
 What is not exact is how long a piece is before it has been drawn. The layout is the

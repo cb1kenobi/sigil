@@ -49,11 +49,19 @@ function markdownPool(): string {
     .join('\n\n');
 }
 
-/** The first `size` characters of the pool, backed off to the end of a block. */
+/**
+ * The first `size` characters of the pool, backed off to the end of a block, and
+ * the pool again after its end for a size past it: the repository holds 1.9 MB of
+ * Markdown, and the preview takes more (SIG-839).
+ */
 function markdownOf(size: number): string {
   const pool = markdownPool();
-  const end = pool.lastIndexOf('\n\n', size);
-  return `${pool.slice(0, end)}\n`;
+  let text = pool;
+  while (text.length < size) {
+    text += `\n\n${pool}`;
+  }
+  const end = text.lastIndexOf('\n\n', size);
+  return `${text.slice(0, end)}\n`;
 }
 
 const typescript = (lines: number): string => `${sourceLines().slice(0, lines).join('\n')}\n`;
@@ -74,4 +82,13 @@ export const ROWS: readonly Row[] = [
   { label: 'Markdown, 255 kB', name: 'a.md', text: () => markdownOf(255_000) },
   { label: 'Markdown, 919 kB', name: 'a.md', text: () => markdownOf(919_000) },
   { label: 'Markdown, 1.3 MB', name: 'a.md', text: () => markdownOf(1_300_000) },
+  { label: 'Markdown, 2 MB', name: 'a.md', text: () => markdownOf(2_000_000) },
+  { label: 'Markdown, 4 MB', name: 'a.md', text: () => markdownOf(4_000_000) },
+  // past `MAX_PREVIEW`, so the preview says it is too long and this measures the
+  // text area beside it: raise the limit by hand to see what the preview costs here
+  {
+    label: 'Markdown, 8 MB (past the preview limit)',
+    name: 'a.md',
+    text: () => markdownOf(8_000_000),
+  },
 ];
