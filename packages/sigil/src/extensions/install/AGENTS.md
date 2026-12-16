@@ -2896,7 +2896,7 @@ asserted by reading the record and the mount's directory back.
       which the real-bun test's matching and its pid-reuse check read, and the second of which
       `Get-CimInstance` gave for free -- and by the Windows case that ends a stalled listing, which
       now runs for Bun's and for PowerShell's. A table does not hold the listing's own row
-      (`readTable()` drops the pid of the process it started): bun is named `bun.exe` on both
+      (`readTable()` drops the pid of every listing it started, one that was ended included): bun is named `bun.exe` on both
       sides, and the box's bun is found by name when its path is not matched. Sabotaged: the
       window put back to 20 s fails `should leave the install its time...`, and the filter taken
       out fails `should leave the listing's own row out of the table`.

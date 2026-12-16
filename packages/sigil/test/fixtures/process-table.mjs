@@ -8,7 +8,7 @@
  * `ToFileTimeUtc()` gives, `path` is its `ExecutablePath`, empty for a process this one may
  * not open -- but read through `kernel32` from Bun's FFI: a toolhelp snapshot for the pids,
  * parents and names, and a limited-rights handle for each process's path and creation time.
- * The first query of a Windows machine's WMI took 3.6 to 10 s of a job's first read, where
+ * The first query of a Windows machine's WMI took 3.3 to 10.2 s of a job's first read, where
  * this is as quick to start as an empty program.
  *
  * `LISTING_STALL` equal to `LISTING_ATTEMPT` is the attempt that sleeps before it reads

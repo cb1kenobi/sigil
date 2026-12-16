@@ -632,12 +632,13 @@ function bunListing(bun: string): Listing {
 /**
  * What the platform lists the process table with. `ps` has no path for a program and a command
  * line is as good. Windows has no `ps` and `tasklist` has no parent: it is Bun, which every test
- * that reads the table there has (the real-bun test needs one), and PowerShell where there is none.
+ * that reads the table there has (the real-bun test needs one), and PowerShell where there is none
+ * or where it is a `.cmd` shim, which cannot be started without a shell.
  */
 function systemListing(): Listing {
   return process.platform !== 'win32'
     ? { args: ['-axo', 'pid=,ppid=,command='], program: PS ?? 'ps', windows: false }
-    : LISTING_BUN === undefined
+    : LISTING_BUN === undefined || !/\.exe$/i.test(LISTING_BUN)
       ? powershellListing()
       : bunListing(LISTING_BUN);
 }
@@ -732,7 +733,7 @@ async function readTable(
           : /^\s*(\d+)\s+(\d+)\s*(.*)$/.exec(line)
       )
       .filter((found) => found !== null)
-      .filter((found) => Number(found[1]) !== listers[result.attempt ?? result.attempts])
+      .filter((found) => !listers.includes(Number(found[1])))
       .map((found) =>
         windows
           ? {
