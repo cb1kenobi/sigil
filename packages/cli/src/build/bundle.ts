@@ -68,10 +68,10 @@ import { realPathOf } from '@ttylabs/sigil/config';
 // aliased because `escapeChunks()` is the pass over the bundle's bytes, which is
 // not the same rule as escaping a value for a message
 import { CLIError, escapeControls as escapeValue } from '@ttylabs/sigil/error-handler';
+import type { BakedUpdateConfig } from '@ttylabs/sigil/internal/toolchain';
 import { isInside } from '@ttylabs/sigil/paths';
 import { byCodeUnit, escapeRegExp } from '@ttylabs/sigil/reference';
 import { COMPONENT_NAMES } from '@ttylabs/sigil/renderer';
-import type { BakedUpdateConfig } from '@ttylabs/sigil/updates';
 import { isSgr } from '@ttylabs/sigil/wrap';
 import { createHash } from 'node:crypto';
 import {

@@ -7137,8 +7137,9 @@ export became API by default and was found at the release that had to keep it.
   re-exports agree and two declarations of one spelling do not. A component's `import type` and `{ type X }` count -- `registryImports()` records
   them in `types`, apart from `names` so a type import never settles a value of the
   same spelling -- while `import type * as ns` is a namespace of types and settles
-  nothing. And `default` is never a type. `PENDING_TYPES` is grouped by what one
-  follow-up would take on rather than by owner.
+  nothing. And `default` is never a type. `PENDING_TYPES` was grouped by what one
+  follow-up would take on rather than by owner, and it is empty since SIG-1239 and
+  SIG-1240 settled the last two groups.
 - **The root entry's 58 undecided types were settled by how an app meets each one
   (SIG-1237).** Fifty-six are documented and two are no longer exported.
   A type an app writes is shown beside what takes it, in the section about that
@@ -7183,6 +7184,43 @@ export became API by default and was found at the release that had to keep it.
   The components from `autocomplete` to `log-stream` were the other half, and their entry
   is in `packages/sigil/src/components/AGENTS.md`. With both merged the components group is
   gone from `PENDING_TYPES`.
+- **The other subpaths' types are decided, and almost all of them by being written down
+  (SIG-1240).** Eighty-six names on eighteen subpaths were the group `every other subpath`,
+  and it is gone from `PENDING_TYPES`. Eighty-three are shown as code in the README section
+  of their own subpath, and the evidence is the one the value half used: each is the type of
+  an argument or a result of a function that section already documents -- `WrapOptions` of
+  `wrap()`, `InstalledExtension` of `installExtension()`, `Check` and `AsyncCheck` of
+  `createForm()` -- so an app that wants to write one into its own signature reads its shape
+  beside the call and nowhere else. Each section got one paragraph that begins **The types.**
+  and names them with the call that takes or returns them, and a short snippet where an app
+  would write one (`Styler`, `ErrorRenderer`, `ExtensionDeclaration`, `Check`, `Catalog`).
+  `ALLOWED_TYPES` is still empty: nothing here was public on purpose without a function
+  to show it with. Two were **unexported**, `Definition` and `ListOptions` on `./help`,
+  because the only exported functions that took them -- `definitions()`, `section()`,
+  `labelLines()` and `hanging()` -- are the layout of the help screen that SIG-1229 (#1179)
+  took off the subpath, which leaves the block in `help/index.ts` as
+  `export { heading } from './template.js'` beside `BuiltSection`, and a type nothing public
+  takes is a type nobody can use (nothing outside `src/` imported either). #1179 had left both
+  exported as types, since it asked about values. `BuiltSection` stays, and is described rather
+  than shown being written: it is the element of `HelpOptions.sections`, which `renderHelp()`
+  takes, but its one public producer, `createSections()`, is what #1179 unexported, so an app
+  does not build one and the README says so (a `help` hook's `sections.add()` is how sections are
+  contributed). Putting it on `ALLOWED_TYPES` was the other answer; it is documented because the
+  signature that takes it is. One was **moved**,
+  `BakedUpdateConfig` on `./updates` to
+  `./internal/toolchain`: it is what `sigil build` writes into a bundle and `check()` reads
+  back, and `packages/cli/src/build/` is the only importer, which is the rule SIG-1222 used
+  for a value. A type export costs the entry's graph nothing, unlike SIG-1229's template
+  names. Prose is not read, so a name documented with a sentence has to be in a code span.
+  Every other type was re-checked against what #1179 did to its value: none but `BuiltSection` was reached
+  only by a value it unexported (`Styler` and `Styles` do not depend on the `codes` table, which
+  goes), and none belongs to a value it documented, so the 83 stand.
+  `./testing` is documented in the README rather than in `docs/testing.md`, because
+  `guides.test.ts` writes the files that page shows into a generated app and runs them, which a
+  block added only to document a type would join. Sabotaged by
+  renaming `WhichOptions` in the README paragraph, which fails `should document, allowlist,
+  or list as pending every type a public subpath exports` naming `./which exports the type
+  WhichOptions`.
 - **"Documented" is an identifier in a code span or a code block of the section
   about that subpath (SIG-1230).** `codeIdentifiers()` still reads a fenced block
   whole and a backtick span anywhere else, and **never prose**, one block at a time

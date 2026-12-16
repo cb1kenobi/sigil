@@ -12,9 +12,10 @@
  * It is a file of its own so that the tickets that shrink the value list and the ones that
  * shrink this one do not edit one array.
  *
- * Grouped by what one follow-up ticket takes on, not by owner: SIG-1237 to SIG-1240. Each
- * group is a decision for every name in it: show it as code on the page about that
- * subpath, put it on `ALLOWED_TYPES` with a reason, or stop exporting it.
+ * It was grouped by what one follow-up ticket took on, SIG-1237 to SIG-1240, and each group
+ * was a decision for every name in it: show it as code on the page about that subpath, put it
+ * on `ALLOWED_TYPES` with a reason, or stop exporting it. All four are done, so it is empty,
+ * and a new undecided type is a failure rather than an entry here.
  */
 export interface PendingTypes {
   /** What the group is, in the words a ticket about it would use. */
@@ -25,107 +26,7 @@ export interface PendingTypes {
   readonly ticket: string | undefined;
 }
 
-export const PENDING_TYPES: readonly PendingTypes[] = [
-  {
-    group: 'every other subpath',
-    names: {
-      './ansi': [
-        'ColorSupportOptions',
-        'CreateAnsiOptions',
-        'StripWellFormedOptions',
-        'StyleName',
-        'Styler',
-        'Styles',
-      ],
-      './app': ['AppOptions'],
-      './error-handler': [
-        'CLIErrorOptions',
-        'ErrorHandler',
-        'ErrorHandlerOptions',
-        'ErrorRenderer',
-        'UsageErrorCode',
-      ],
-      './extensions': [
-        'ExtensionDeclaration',
-        'ExtensionKind',
-        'ExtensionProgram',
-        'ExtensionSource',
-        'SkippedExtension',
-      ],
-      './extensions/install': [
-        'InstallOptions',
-        'InstalledExtension',
-        'Integrity',
-        'IntegrityAlgorithm',
-        'RedirectPolicy',
-        'TimedFetchOptions',
-        'UpgradeOptions',
-        'UpgradedExtension',
-      ],
-      './form': ['AsyncCheck', 'Check', 'Field', 'Form', 'FormOptions'],
-      './help': ['BuiltSection', 'Definition', 'HelpTarget', 'ListOptions'],
-      './i18n': [
-        'Catalog',
-        'ConfirmKeys',
-        'LocaleLoader',
-        'Locales',
-        'MountContext',
-        'PluralCategory',
-        'PluralForms',
-      ],
-      './output': ['GuardableStream', 'ProgressObserver', 'ProgressUpdate', 'WriteBytes'],
-      './paths': ['InsideRules'],
-      './png': ['AssertRgbaImageOptions', 'DecodePngOptions'],
-      './reference': [
-        'CommandInputSchema',
-        'CommandSurface',
-        'InputSchemaDocument',
-        'InputSchemaOptions',
-        'JsonSchema',
-        'SurfaceArgument',
-        'SurfaceCommand',
-        'SurfaceExample',
-        'SurfaceOption',
-        'ToolAnnotations',
-      ],
-      './suggest': ['SuggestKey'],
-      './testing': [
-        'FakeableStream',
-        'Framed',
-        'RanCommand',
-        'RanOnTerminal',
-        'ScreenStream',
-        'TerminalRun',
-        'TerminalRunOptions',
-        'TestInput',
-        'TestKeyName',
-        'TestTerminal',
-        'TestTerminalOptions',
-      ],
-      './trash': ['TrashItem'],
-      './updates': [
-        'BakedUpdateConfig',
-        'CheckOptions',
-        'CustomCheckerOptions',
-        'GithubCheckerOptions',
-        'NpmCheckerOptions',
-        'UpdateCheckOptions',
-        'UpdateChecker',
-      ],
-      './which': ['WhichOptions'],
-      './wrap': [
-        'Cut',
-        'SgrState',
-        'TerminalWidthOptions',
-        'Token',
-        'TruncateOptions',
-        'WrapOptions',
-        'WrappedRows',
-      ],
-    },
-    ticket: 'SIG-1240',
-  },
-];
+export const PENDING_TYPES: readonly PendingTypes[] = [];
 
 /**
  * Why the types of the line-prompt engine are public. Its functions are, because the copied

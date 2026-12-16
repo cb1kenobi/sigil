@@ -33,7 +33,7 @@ import { type BuiltSection, byGroup, createSections, withoutTwins } from './sect
 import { type Definition, hanging, heading, type ListOptions, section } from './template.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 
-export { type Definition, heading, type ListOptions } from './template.js';
+export { heading } from './template.js';
 export { type BuiltSection } from './sections.js';
 
 /**

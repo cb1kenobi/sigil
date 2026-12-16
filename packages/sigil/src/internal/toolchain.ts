@@ -33,4 +33,6 @@ export { descriptionLine } from '../util/description-line.js';
 export { type DiagnosticParts, splitDiagnostic } from '../util/diagnostic.js';
 // the template emitter and what the build emitter shares with it (SIG-1229)
 export { emit, Expr, templateDiagnostic, templateError, textValue } from '../template/ir.js';
+// what the build bakes for the update check to read back (SIG-1240); a type, so no graph
+export type { BakedUpdateConfig } from '../updates/host.js';
 export { sleepSync } from '../util/sleep-sync.js';
