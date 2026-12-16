@@ -955,10 +955,25 @@ scripts it will not run are something a caller has to be told; they arrive as
       left, at most `COPY_DEADLINE` (10 s) or `LISTEN_DEADLINE` (5 s), and fails as `<step> failed
       after it was given N ms: ...` naming itself. `copyExecutable()` blocks this process (a
       `spawnSync` of `cp`), so no timer can end it and it is **told** its limit: its fourth argument
-      is the `timeout` of that `spawnSync`, an `ETIMEDOUT` that `given()` names. **Not bounded:**
-      Windows copies in process (`copyFileSync`), which nothing in this process can end, so a hang
-      there is still vitest's timeout, and a listening that errors rather than waits is not caught
-      either. The two limits are the rest of the budget: `COPY_DEADLINE` + `LISTEN_DEADLINE` +
+      is the `timeout` of that `spawnSync`, an `ETIMEDOUT` that `given()` names. **Both of the steps
+      left unbounded here have limits since SIG-1165:** Windows copied in process
+      (`copyFileSync`), which nothing in this process can end, so a hang there was vitest's timeout;
+      given a limit it now copies in a child `node` that `spawnSync` kills at the timeout
+      (`copyInChild()`, in `executable.ts`, which is the only way to bound a synchronous call: a
+      worker or a process that can be ended from outside), and with none it copies in place as
+      before, so `compile-real-busy.test.ts`'s copy of `node.exe` costs no extra start. And a
+      `listen` that errored rather than waited (`EADDRINUSE`, `EACCES`) emitted an `error` event with
+      no listener, an uncaught exception that vitest reports against the run and not against the
+      step; `listenOnLoopback()` rejects on it, so `given()` names `starting the server` with the
+      reason. **Proved** on POSIX, where both are reachable: the child copy against a named pipe that
+      nothing writes to for three seconds (`copyFileSync()` blocks opening it, as `cp` does), by
+      itself and as the copy of `stopRealBun()`; and the listen error with a port a second server
+      holds, through `stopRealBun()`'s `port`. **Sabotaged** each: the child's `timeout` removed fails
+      those two copy tests (a copy that ends at three seconds and not at the limit), and the
+      listener removed fails the listen test as `it did not finish` plus the uncaught `EADDRINUSE`.
+      **Not shown:** that Windows takes the child path, since `copyExecutable()` reads
+      `process.platform` and only a Windows run reaches it; the real-bun test is what runs it
+      there. The two limits are the rest of the budget: `COPY_DEADLINE` + `LISTEN_DEADLINE` +
       `LISTING_DEADLINE` + the install's stop and slack is a sum `should leave the install its time
       after a first read that took the whole deadline` holds, and it leaves 10 s of `BUDGET` over.
       That over is room and not a figure to spend. The same sum was 75 s of a 75 s budget when the

@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { type SpawnSyncReturns, spawnSync } from 'node:child_process';
 import { chmodSync, constants, copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -103,13 +103,19 @@ export function writeExecutable(path: string, contents: string | Uint8Array, mod
  * @param from - The file to copy. It is only read.
  * @param to - Where the copy goes. Its directory must exist.
  * @param mode - The permission bits the copy ends with on POSIX.
- * @param timeout - How long `cp` may take, in ms, before it is killed and the copy fails
- *   (SIG-1149). Unset, it is waited for. Windows copies in process, which nothing can end, so
- *   there it is not applied.
+ * @param timeout - How long the copy may take, in ms, before it is killed and the copy fails
+ *   (SIG-1149, SIG-1165). Unset, it is waited for. On Windows a limit puts the copy in a child
+ *   process (`copyInChild()`), which is what makes it one that can be ended; with none, Windows
+ *   copies in this process.
  */
 export function copyExecutable(from: string, to: string, mode = 0o755, timeout?: number): void {
   if (process.platform === 'win32') {
-    copyFileSync(from, to, constants.COPYFILE_FICLONE);
+    if (timeout === undefined) {
+      copyFileSync(from, to, constants.COPYFILE_FICLONE);
+    } else {
+      copyInChild(from, to, timeout);
+    }
+
     return;
   }
 
@@ -118,6 +124,48 @@ export function copyExecutable(from: string, to: string, mode = 0o755, timeout?:
     timeout,
   });
 
+  copyFailed(copied, 'cp', from, to);
+  chmodSync(to, mode);
+}
+
+/**
+ * What a child copying `from` to `to` runs: `copyFileSync()`, which is a single blocking call that
+ * the process making it can do nothing about once it has hung (a Windows file that an antivirus
+ * scan holds open, SIG-1165).
+ */
+const COPY_CODE =
+  "const fs = require('node:fs'); fs.copyFileSync(process.argv[1], process.argv[2], fs.constants.COPYFILE_FICLONE)";
+
+/**
+ * Copies a file with `copyFileSync()` in a child process that is killed when it has not finished in
+ * `timeout` ms (SIG-1165), which is how a copy that can hang is made one that cannot hang this
+ * process: a synchronous call cannot be interrupted in the thread that made it, so the bound has to
+ * be a process, or a worker, that can be ended from outside. `copyExecutable()` uses it on Windows,
+ * where there is no `cp` and a limit was asked for. It runs the same on every platform, which is
+ * what lets a test end one on a machine that is not Windows.
+ *
+ * It is a `node` of this process's own (`process.execPath`), so it costs one start of node, and the
+ * killed child leaves what it had written of the copy where it was.
+ *
+ * @param from - The file to copy. It is only read.
+ * @param to - Where the copy goes. Its directory must exist.
+ * @param timeout - How long the child may take, in ms. A child that is still running then is killed
+ *   (`SIGKILL`, which Windows maps to ending the process) and the copy fails as `ETIMEDOUT`.
+ */
+export function copyInChild(from: string, to: string, timeout: number): void {
+  // `--` so that a name that starts with a dash is read by the child as a path
+  const copied = spawnSync(process.execPath, ['-e', COPY_CODE, '--', from, to], {
+    encoding: 'utf-8',
+    killSignal: 'SIGKILL',
+    timeout,
+    windowsHide: true,
+  });
+
+  copyFailed(copied, 'the copy', from, to);
+}
+
+/** Throws what a finished copy's `spawnSync()` result says went wrong, and nothing if it did not. */
+function copyFailed(copied: SpawnSyncReturns<string>, by: string, from: string, to: string): void {
   if (copied.error) {
     throw copied.error;
   }
@@ -127,11 +175,9 @@ export function copyExecutable(from: string, to: string, mode = 0o755, timeout?:
     // named or the message would end in a colon
     const why =
       copied.stderr.trim() ||
-      (copied.signal ? `cp was killed by ${copied.signal}` : `cp exited ${copied.status}`);
+      (copied.signal ? `${by} was killed by ${copied.signal}` : `${by} exited ${copied.status}`);
     throw new Error(`Could not copy ${from} to ${to}: ${why}`);
   }
-
-  chmodSync(to, mode);
 }
 
 /**
