@@ -29,7 +29,7 @@
     "access": "public"
   },
   "scripts": {
-    "build": "node src/sigil.ts build",
+    "build": "node src/sigil.ts build && node scripts/build-launcher.mjs",
     "coverage": "vitest --coverage",
     "dev": "node ./src/sigil.ts",
     "ncu": "ncu -c 1d -x typescript-5.0",

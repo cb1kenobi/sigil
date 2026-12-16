@@ -67,6 +67,7 @@
 
 import type { Diagnostic } from './diagnostic.ts';
 import type { DiscoveredApp } from './discover.ts';
+import { runtimeVersion } from './runtime.ts';
 import {
   isFullyQualified,
   isRelativeExtensionPath,
@@ -81,8 +82,8 @@ import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { extensionPackageName, inspectExtension } from '@ttylabs/sigil/extensions';
 import { satisfies } from '@ttylabs/sigil/extensions/install';
 import { createHash } from 'node:crypto';
-import { readFileSync, realpathSync } from 'node:fs';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { realpathSync } from 'node:fs';
+import { isAbsolute, resolve } from 'node:path';
 
 /** A sigil extension the build bundles. */
 export interface BundledExtension {
@@ -145,60 +146,6 @@ export interface ExtensionPlan {
    * entry, and the more specific one.
    */
   readonly settled: ReadonlySet<string>;
-}
-
-/**
- * The version of `@ttylabs/sigil` the app's own bundle inlines.
- *
- * Found the way the bundler finds it: the nearest `node_modules` above the app's **real**
- * path that holds the package, and its manifest. The root is resolved through symlinks first,
- * because the bundler and node resolve from where a file is and not from how it was reached:
- * `sigil check link-to-app` has the runtime hoisted above the target, not above the link
- * (SIG-1114). `require.resolve()` is not that -- it also reads
- * `NODE_PATH`, which pnpm sets to its own store, so it could name a copy the bundler
- * never looks at.
- *
- * @param app - The app.
- * @returns The version, or `undefined` when the runtime or its version cannot be read.
- */
-export function runtimeVersion(app: DiscoveredApp): string | undefined {
-  for (const dir of ancestorsOf(app)) {
-    try {
-      const file = join(dir, 'node_modules', '@ttylabs', 'sigil', 'package.json');
-      const { version } = JSON.parse(readFileSync(file, 'utf8')) as { version?: unknown };
-      return typeof version === 'string' ? version : undefined;
-    } catch {
-      // not here, or not readable: the next directory up is where the bundler looks
-    }
-  }
-
-  return undefined;
-}
-
-/**
- * The app's root and every directory above it, nearest first, from the **real** path of the
- * root: the walk the bundler and node make, to the file system root. The runtime's version is
- * read over all of it; the package manager that installed it and a Plug'n'Play file are read over
- * the part of it a repository or a workspace bounds (SIG-1120, SIG-1150: `package-manager.ts`).
- *
- * @param app - The app.
- * @returns The directories, ending at the file system root.
- */
-export function* ancestorsOf(app: DiscoveredApp): Generator<string> {
-  let start = resolve(app.root);
-  try {
-    start = realpathSync(start);
-  } catch {
-    // not there, which every walk reports as nothing found
-  }
-
-  for (let dir = start; ; dir = dirname(dir)) {
-    yield dir;
-
-    if (dirname(dir) === dir) {
-      return;
-    }
-  }
 }
 
 /**

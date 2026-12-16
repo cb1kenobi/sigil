@@ -4518,22 +4518,89 @@ other is refused with numbers.
     first with Node's `ERR_PACKAGE_PATH_NOT_EXPORTED`, whose path names the runtime and its
     version, before any refusal can be printed.
 
-  **Decided: keep both declarations, and add no mechanism for that last case.** The
-  dependency is what makes the refusal print under npm, and dropping it would give npm the
-  failure pnpm has. Surviving the import would need code in front of it, and there is none to
-  put there: `dist/sigil.mjs` is the entry `sigil build` generates, it imports
-  `@ttylabs/sigil` at the top, and the bin is the file about a dozen tests and the docs
-  name. A hand-written launcher over a renamed build output, or a different first line for
-  **every** app's generated entry, is more than the failure it covers: a runtime that has
-  removed an export the toolchain loads, in a release that is not the toolchain's own, while
-  the two packages ship in lockstep. The install-time peer warning and the path in Node's own
-  error are what a pnpm user gets, and the refusal this file describes is what everyone else
-  gets. Not measured: a registry install of the published versions, because the only
-  versions on npm are the `0.0.1` placeholders (the `0.0.2` here is the `0.0.1` tarball
-  re-versioned, and the incompatible one the same with an export removed), and Yarn and Bun.
+  **Decided: keep both declarations, and put a launcher in front of the toolchain for that last
+  case (SIG-1120, then SIG-1152, Chris, 2026-12-16).** The dependency is what makes the refusal
+  print under npm, and dropping it would give npm the failure pnpm has. SIG-1120 added no
+  mechanism for the rest: `dist/sigil.mjs` is the entry `sigil build` generates, it imports
+  `@ttylabs/sigil` at the top, and a hand-written bin over a renamed build output looked like
+  more than a runtime that had dropped an export in a release that is not the toolchain's own,
+  while the two packages ship in lockstep. That was reversed, and the reason is the one thing
+  the measurement above could not rule out: **a peer dependency cannot be relied on to be in
+  range**, because pnpm links the app's own copy whatever it is, and nothing stops an app
+  depending on both packages at different versions either. Not measured then: a registry
+  install of the published versions, because the only versions on npm are the `0.0.1`
+  placeholders (the `0.0.2` here is the `0.0.1` tarball re-versioned, and the incompatible one
+  the same with an export removed), and Yarn and Bun.
+
+  **A launcher in front of the toolchain: the `sigil` bin asks the range of the runtime it is
+  about to import, and imports nothing from the runtime until it has (SIG-1152).** `bin` is
+  still `./dist/sigil.mjs`, and that file is now `src/launcher.ts`, bundled. What `sigil build`
+  generates is moved to `dist/toolchain.mjs` by `scripts/build-launcher.mjs`, which runs after
+  it in the package's `build` script -- a plain script, because `sigil build` writes one
+  executable, empties its output directory and treats `@ttylabs/sigil` as external, which is
+  the one thing the launcher must not. The launcher resolves `@ttylabs/sigil` the way the
+  toolchain's own `import` will (`import.meta.resolve()`, not `require.resolve()`, which also
+  reads `NODE_PATH`), reads the version off the nearest manifest above the file it found, and
+  asks `refuseRuntime()` -- the judgement `checkRuntime()` makes, over a version that is asked
+  for rather than read off an app -- so the refusal is **the same words and the same install
+  line**, and the two cannot come to disagree. Only then does it `import('./toolchain.mjs')`.
+
+  What it may import is the point of it, and it is held three ways. The build bundles
+  `runtime-range.ts`, the semver reader (`@ttylabs/sigil/extensions/install`) and the error
+  handler **from the copy of the runtime the toolchain was built against**, so the launcher
+  holds its own and loads nothing of the app's; it fails the build when the bundle imports
+  anything that is not a Node builtin (an unresolved import is only a warning to the bundler,
+  which leaves it external, so the check reads `chunk.imports`); and `should import nothing but
+  node builtins` reads the written file. To make that possible `runtimeVersion()`,
+  `ancestorsOf()` and `RUNTIME` moved to `src/build/runtime.ts`, which imports no parser:
+  `discover.ts` and `bundled-extensions.ts` do, and a bundle that included `oxc-parser`'s
+  bindings would load a native binary before the check it exists to make. `discover.ts`
+  re-exports `RUNTIME`, so its readers are unchanged. Unminified, **44 kB** as of this change
+  -- the error handler and the semver reader are most of it -- and it is written without a
+  minifier so the raw-control-character rule in the root file has nothing to fold.
+
+  **What it cannot judge it does not refuse.** A runtime it cannot resolve, or whose version it
+  cannot read, is left to the toolchain's own `import`, which says what is wrong with it; a
+  range that is not one (`workspace:^` in a checkout) says nothing, as in `checkRuntime()`. The
+  directory the package manager is read from is `process.cwd()`: no command has been read yet,
+  and `sigil build ./other` names an app only after the toolchain has loaded -- so a workspace
+  root run against a member is told the root's manager, which is the member's, and a directory
+  outside the app (`sigil build ../app`) is told `npm`, whatever the app uses. **`--version` and
+  `--help` are refused too**, which they were not before: under pnpm with an out-of-range
+  runtime the toolchain could not print either, and the refusal names both versions. Built apps
+  get no launcher, because `sigil build` has already judged the range, and `pnpm --filter
+  @ttylabs/cli dev` (`node src/sigil.ts`) goes straight to the toolchain, where `inspect()`
+  makes the same check for an app.
+
+  **Measured on pnpm and npm, with the real packed tarballs, before and after.** The recipe is
+  SIG-1120's: a registry for the `@ttylabs` scope that serves the packed `@ttylabs/cli` and
+  `@ttylabs/sigil` (everything else from npm), pnpm 12.29.0, npm 11.21.3, node 26.14.0, an app
+  that depends on `@ttylabs/sigil` `0.0.2` and `@ttylabs/cli` `0.0.1`, whose peer is `^0.0.1`.
+  The `0.0.2` is the `0.0.1` tarball re-versioned, and the "missing" one has `./error-handler`
+  taken out of its `exports`. "Before" is the same toolchain tarball with `dist/toolchain.mjs`
+  copied over `dist/sigil.mjs`, which is the bin as it was.
+
+  |              | runtime `0.0.2` that loads                                     | runtime `0.0.2` without `./error-handler`                                                                            |
+  | ------------ | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+  | pnpm, before | `sigil --version` is `0.0.1`; `sigil check` prints the refusal | **`ERR_PACKAGE_PATH_NOT_EXPORTED`** from both, path naming the runtime's `0.0.2`                                     |
+  | pnpm, after  | both print the refusal, exit 1                                 | both print the refusal, exit 1                                                                                       |
+  | npm, after   |                                                                | `sigil --version` is `0.0.1`; `sigil check` prints the refusal (the toolchain's own nested `0.0.1` is what it loads) |
+
+  The "after" refusal under pnpm is `Install a matching runtime: pnpm add '@ttylabs/sigil@^0.0.1'`.
+  Not measured: Yarn and Bun, and a registry install of the published versions.
+
+  Covered by `test/launcher.test.ts`, which lays a copy of the built toolchain out the way pnpm
+  does -- the toolchain and the runtime side by side in one `node_modules` -- with a runtime that
+  exports its root and nothing else: the toolchain run directly fails with
+  `ERR_PACKAGE_PATH_NOT_EXPORTED` (the control, so the layout cannot stop reproducing it
+  unnoticed), the bin prints the refusal naming `pnpm add`, a runtime in range and a `workspace:^` range load the toolchain, and a
+  runtime with no version is left to the import. Sabotaged by taking the `refuseRuntime()` call out
+  of `launcher.ts` and rebuilding: the two refusal tests fail and the others pass.
+  `runtime-range.test.ts` spawns `dist/toolchain.mjs` and not the bin, because the launcher
+  would refuse in that layout first and the tests there are about the toolchain's own check.
 
   **Which copy and which range are each read once, from the same place the rest of the
-  build already looks.** The app's is `runtimeVersion()` in `bundled-extensions.ts` -- the
+  build already looks.** The app's is `runtimeVersion()` in `runtime.ts` (SIG-1152; it was in `bundled-extensions.ts`) -- the
   nearest `node_modules` above the app's **real** path, which is where the bundler finds it
   (a symlinked root is resolved first, or a hoisted runtime is not above it), and not
   `require.resolve()`, which also reads `NODE_PATH` -- and the judgement is `satisfies()`
