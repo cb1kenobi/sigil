@@ -73,7 +73,7 @@ const PIECES = [
   '[^1]',
   'Hard break  ',
   '<div>raw</div>',
-  ' ',
+  '\u2028',
   '---',
   'title: front',
   '...',
