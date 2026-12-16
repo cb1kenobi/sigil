@@ -3496,9 +3496,6 @@ if (mode === 'flooded') {
       held.release();
 
       const error = await installing;
-
-      Object.defineProperty(process, 'platform', real);
-
       const at = join(pids, 'taskkill-argv');
 
       return {
@@ -3508,6 +3505,9 @@ if (mode === 'flooded') {
         leader,
       };
     } finally {
+      // put back on every way out, a `release()` that throws included, and not only after the
+      // install: the `afterEach` does it too, but only once this test is over
+      Object.defineProperty(process, 'platform', real);
       held.restore();
     }
   }
