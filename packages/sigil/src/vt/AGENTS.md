@@ -560,14 +560,14 @@ interface rather than inventing one. They are written for the surface
   is pinned in `test/vt/grandchild.test.ts`, which runs everywhere: a detached
   grandchild is still running 500 ms after its parent, and on Windows one that is not is
   not. Before the fixture was changed the eight failed on node 22 on Windows
-  (run 49724373070), and after it seven passed on node 22, 24 and 26 (runs 49726233398,
-  49729696828, 49733171409).
+  (run 49724373070); with it seven pass on node 22, 24 and 26 and the eighth is skipped
+  (run 49736890962, the whole suite green on all three).
 
   Three Windows differences came out of enabling them, and each is a line of the fixture
   or the test rather than of the product. **`process.ppid` does not change when the
   parent leaves**: the flooding grandchild of the cap test waits for its parent to be
   gone by `ppid`, and a Windows process keeps the pid of a parent that has gone, so it
-  waited for ever and never wrote (`never ready`); it asks `process.kill(outer, 0)`
+  waited for ever and never wrote (`never ready`, run 49726233398); it asks `process.kill(outer, 0)`
   there. **`kill()` does not reach a detached grandchild**, since there is no group, so
   `close` waits for it to end by itself: 15 s for the tests whose grandchild lives
   `CHATTER_MS`, which is why `afterEach` has a hook timeout of 30 s. That is the
