@@ -4017,7 +4017,10 @@ Code that imports any of them from `@ttylabs/sigil/error-handler` fails to load 
 `does not provide an export named ...`, and that includes a prompt copied into your app by
 `sigil add` before this change, which imports `UsageError` from here. To migrate, import those
 six from `@ttylabs/sigil` instead, and keep `escapeControls`, `isSystemError` and
-`assertOwnParse` on this subpath.
+`assertOwnParse` on this subpath. The types that describe them left with them:
+`CLIErrorOptions`, `UsageErrorCode`, `ErrorContext`, `ErrorHandler`, `ErrorHandlerOptions`
+and `ErrorRenderer` are imported from `@ttylabs/sigil` too, and an `import type` of one from
+this subpath fails to compile with `has no exported member`.
 
 ```js
 import { CLIError, UsageError, errorExitCode, errorHandler, renderError } from '@ttylabs/sigil';
