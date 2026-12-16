@@ -1,11 +1,11 @@
 import { ansi } from '../../src/ansi/index.js';
+import { wideRanges } from '../../src/width/east-asian-width.js';
 import {
   charWidth,
   graphemes,
   graphemeWidth,
   stringWidth,
   unicodeVersion,
-  wideRanges,
 } from '../../src/width/index.js';
 import { describe, expect, it } from 'vitest';
 
