@@ -7055,17 +7055,21 @@ export became API by default and was found at the release that had to keep it.
   a value: shown as code in the part of the README or `docs/` that is about that subpath
   (the same `documentedBySubpath()`, so the two cannot disagree about "documented"),
   imported by a copied component, on `ALLOWED_TYPES` with a reason, or on
-  `PENDING_TYPES` with the ticket that will settle it. The lists are in
+  `PENDING_TYPES`, whose group names the ticket that will settle it once one is filed. The lists are in
   `test/api-surface-types.ts`, apart from `PENDING` and `ALLOWED`, so a ticket that
   shrinks one does not edit the other's array. The ratchet is the same: an entry fails
   once the type is documented, imported by a component, no longer exported as a type, or
   listed twice. Three details are not the value check's. A name that is **both** a type
   and a value is a value, as `declaredExports()` reads it, and the value check asks about
-  it. A component's `import type` and `{ type X }` count -- `registryImports()` records
+  it. A component's import decides a type **by spelling, on every subpath**, as it
+  does a value, because the barrels re-export one binding; a type name is more generic than a
+  function's, so two unrelated types of one spelling would be settled by the other's import,
+  and none is today. A component's `import type` and `{ type X }` count -- `registryImports()` records
   them in `types`, apart from `names` so a type import never settles a value of the
   same spelling -- while `import type * as ns` is a namespace of types and settles
   nothing. And `default` is never a type. `PENDING_TYPES` is grouped by what one
-  follow-up would take on rather than by owner, and none of its groups has a ticket yet.
+  follow-up would take on rather than by owner, and none of its groups has a ticket yet: the four are filed as follow-ups
+  after this lands, and each group's `ticket` is written in then.
 - **"Documented" is an identifier in a code span or a code block of the section
   about that subpath (SIG-1230).** `codeIdentifiers()` still reads a fenced block
   whole and a backtick span anywhere else, and **never prose**, one block at a time

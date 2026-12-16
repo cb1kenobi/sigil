@@ -1,5 +1,6 @@
 import { ALLOWED_TYPES, PENDING_TYPES } from './api-surface-types.ts';
 import {
+  declaredExports,
   declaredTypes,
   documentedBySubpath,
   entries,
@@ -51,6 +52,11 @@ describe('the published types', () => {
     // a value is not a type, whatever else is declared beside it
     expect(declared.get('./components/button')).not.toContain('Button');
     expect(registry.types.size).toBeGreaterThan(10);
+    // `default` is not asked about, so an entry whose default export is a type would go
+    // undecided without a word: it has to be read by hand, and this is what says so
+    expect(
+      published.filter((entry) => declaredExports(entry.declarations).get('default') === 'type')
+    ).toEqual([]);
   });
 
   describe('every type is decided', () => {
