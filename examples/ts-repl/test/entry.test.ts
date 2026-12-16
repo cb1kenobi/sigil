@@ -145,7 +145,7 @@ describe('the entry with Ctrl-C reaching a line that is running', () => {
 
         await running.press(ctrl('d'));
         const ran = await running;
-        expect(ran.err).toMatch(/SIGINT/);
+        expect(ran.err).toMatch(/Script execution was interrupted by `SIGINT`/);
         expect(ran.out).not.toContain('AFTER-LOOP');
       } finally {
         running.kill();

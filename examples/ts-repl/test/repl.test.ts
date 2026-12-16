@@ -493,6 +493,39 @@ describe('.save and .load', () => {
     expect(listeners.size, 'the load gave its listener back').toBe(0);
   });
 
+  it('should hear a signal on the turn it arrives, however quick the lines of a load are (SIG-1248)', async () => {
+    const cwd = folder();
+    writeFileSync(join(cwd, 'in.ts'), 'const a = 1\nconst b = 2\nconst c = 3\nconst d = 4\n');
+    const listeners = new Set<() => void>();
+    let delivered = false;
+    const run = await start({
+      banner: false,
+      cwd,
+      interrupts(listener) {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+          // a signal is an event on a turn of the loop and not a call: it arrives after the
+          // first line, and a load of quick lines is microtasks until something yields
+          if (!delivered && listeners.size === 1) {
+            delivered = true;
+            setImmediate(() => {
+              for (const other of listeners) {
+                other();
+              }
+            });
+          }
+        };
+      },
+    });
+
+    await line(run, '.load in.ts');
+    await line(run, 'typeof a + typeof b + typeof c + typeof d');
+
+    expect(run.errors).toEqual(['Interrupted by SIGINT: the rest of the file is not loaded.']);
+    expect(run.out[run.out.length - 1]).toBe("'numberundefinedundefinedundefined'");
+  });
+
   it('should say what is wrong with a name rather than throw', async () => {
     const cwd = folder();
     const run = await start({ banner: false, cwd });

@@ -96,8 +96,8 @@ is what it takes to get back to where you are. `.load session.ts` runs a file th
 path typed input takes -- a line that leaves a bracket open is held until it closes -- and
 prints what each line came to, so a file `.save` wrote loads as it was entered. A file is
 TypeScript and not a list of REPL commands: a `.help` in it is a syntax error, like any
-other. A line that throws is said and the load goes on, as in `node`; Ctrl-C stops it, at
-the line it was running or before the next one.
+other. A line that throws is said and the load goes on, as in `node`; Ctrl-C stops it where the REPL
+hears it, though a file of short lines can still end the REPL or ignore the key.
 
 ## Experimental
 
