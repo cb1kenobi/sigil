@@ -1,0 +1,190 @@
+{
+  "api": {
+    "interface": "GridMultiselectOptions",
+    "options": [
+      {
+        "description": "What goes across the top. A column is what `multiselect()` takes for a choice: a string, or `{ label, value }` with a `hint` or `description`, shown on the line under the grid while the cursor is in the column, a `short` for the answer once it is settled, and `disabled` to take every cell in it off offer. A column that is `selected` starts with every cell on offer in it ticked. Two columns may not hold one `value`: `disabled` and `selected` name a column by it.",
+        "name": "columns",
+        "optional": false,
+        "type": "readonly (Choice<C> | string)[]"
+      },
+      {
+        "description": "What is being asked.",
+        "name": "message",
+        "optional": false,
+        "type": "string"
+      },
+      {
+        "description": "What goes down the side. The same as `columns`: a string, or a choice, and two rows may not hold one `value`.",
+        "name": "rows",
+        "optional": false,
+        "type": "readonly (Choice<R> | string)[]"
+      },
+      {
+        "description": "Asks with plain lines in and lines out rather than a region that redraws, for a screen reader: the question is written once, what is typed is echoed where it is typed, and nothing already written is ever moved or erased.",
+        "name": "accessible",
+        "optional": true,
+        "type": "boolean"
+      },
+      {
+        "description": "Whether Escape leaves the prompt to go back a step. Defaults to `false`, where Escape does nothing, as it always has.",
+        "default": "`false`",
+        "name": "back",
+        "optional": true,
+        "type": "boolean"
+      },
+      {
+        "description": "Whether to say how many cells are ticked, on a line under the grid: `3 selected`, or `3 of 6 selected` when `max` is given. Defaults to `false`.",
+        "default": "`false`",
+        "name": "count",
+        "optional": true,
+        "type": "boolean"
+      },
+      {
+        "description": "The pairs that do not exist: a macOS build for `ia32`. Such a cell is skipped by the cursor, drawn as `-`, never ticked -- `selected` and a starting answer included -- and left alone by a heading and by `a`. `reason` is what the numbered list says about it, since a drawn cell has nowhere to say it. A row or column that no `value` names is refused.",
+        "name": "disabled",
+        "optional": true,
+        "type": "readonly (GridCell<R, C> & { reason?: string; })[]"
+      },
+      {
+        "description": "Whether the cursor wraps from one end of a line to the other. Defaults to `true`; `false` stops it at the first and last place in the row or column it is moving along.",
+        "default": "`true`",
+        "name": "loop",
+        "optional": true,
+        "type": "boolean"
+      },
+      {
+        "description": "Refuse more than this many cells. Unlimited if omitted.",
+        "name": "max",
+        "optional": true,
+        "type": "number"
+      },
+      {
+        "description": "Refuse fewer than this many. Defaults to 0, or 1 when `required`.",
+        "default": "0",
+        "name": "min",
+        "optional": true,
+        "type": "number"
+      },
+      {
+        "description": "Refuse an empty selection. Defaults to `false`. Same as `min: 1`.",
+        "default": "`false`",
+        "name": "required",
+        "optional": true,
+        "type": "boolean"
+      },
+      {
+        "description": "The input router to read keys through. One is built if not given.",
+        "name": "router",
+        "optional": true,
+        "type": "InputRouter"
+      },
+      {
+        "description": "Whether a heading can be ticked. Defaults to `true`. `false` makes the headings headings: the cursor never lands on one, and only the cells can be ticked.",
+        "default": "`true`",
+        "name": "selectableHeadings",
+        "optional": true,
+        "type": "boolean"
+      },
+      {
+        "description": "The cells that start ticked, on top of any row or column that is `selected`. A cell that is disabled is never ticked. A row or column that no `value` names is refused.",
+        "name": "selected",
+        "optional": true,
+        "type": "readonly GridCell<R, C>[]"
+      },
+      {
+        "description": "Gives the prompt up when this aborts, the way Ctrl-C does.",
+        "name": "signal",
+        "optional": true,
+        "type": "AbortSignal"
+      },
+      {
+        "description": "Where keys come from. Defaults to the terminal's input.",
+        "default": "the terminal's input",
+        "name": "stdin",
+        "optional": true,
+        "type": "InputStream"
+      },
+      {
+        "description": "An answer to start from: exactly the cells on offer whose pair is in it start ticked, and every `selected` is ignored -- what `multiselect()` does with one. A pair no cell holds is dropped.",
+        "name": "value",
+        "optional": true,
+        "type": "readonly GridCell<R, C>[]"
+      }
+    ],
+    "shared": [
+      "ansi",
+      "backend",
+      "colorLevel",
+      "colorScheme",
+      "frameMs",
+      "onError",
+      "quiet",
+      "reducedMotion",
+      "sheets",
+      "terminal",
+      "theme"
+    ],
+    "signature": "function gridMultiselect<R = string, C = string>(opts: GridMultiselectOptions<R, C>): Promise<GridCell<R, C>[]>"
+  },
+  "keys": [
+    {
+      "footer": "select",
+      "keys": [
+        "space"
+      ]
+    },
+    {
+      "footer": "all",
+      "keys": [
+        "a"
+      ]
+    },
+    {
+      "footer": "invert",
+      "keys": [
+        "i"
+      ]
+    },
+    {
+      "footer": "confirm",
+      "keys": [
+        "enter"
+      ]
+    },
+    {
+      "effect": "change",
+      "keys": [
+        "up",
+        "down",
+        "left",
+        "right",
+        "home",
+        "end"
+      ]
+    },
+    {
+      "effect": "cancel",
+      "keys": [
+        "ctrlC",
+        "ctrlD"
+      ]
+    }
+  ],
+  "registryDescription": "A grid of checkboxes: columns across the top, rows down the side, and a pair for every cell",
+  "source": "packages/sigil/src/components/grid-multiselect.ts",
+  "views": {
+    "accessible": {
+      "columns": 80,
+      "output": "Targets\n  x64 (1-3)\n  1. x64 / linux\n  2. x64 / macos\n  3. x64 / windows\n  arm64 (4-5)\n  4. arm64 / linux\n  5. arm64 / macos\n  - arm64 / windows (disabled)\nChoose numbers from 1 to 5, separated by commas (default: none)"
+    },
+    "narrow": {
+      "columns": 40,
+      "output": "\u001b[36m?\u001b[0m \u001b[1mTargets\u001b[0m\n             \u001b[36m◐\u001b[0m \u001b[1mlinux\u001b[0m  \u001b[36m❯\u001b[0m \u001b[32m◉\u001b[0m \u001b[1;36mmacos\u001b[0m  \u001b[2m›\u001b[0m\n  \u001b[36m◐\u001b[0m \u001b[1mx64\u001b[0m      \u001b[32m◉\u001b[0m          \u001b[32m◉\u001b[0m\n  \u001b[36m◐\u001b[0m \u001b[1marm64\u001b[0m    ◯          \u001b[32m◉\u001b[0m\n  \u001b[2m3 selected\u001b[0m\n  \u001b[36mspace\u001b[0m \u001b[2mselect\u001b[0m \u001b[2m·\u001b[0m \u001b[36ma\u001b[0m \u001b[2mall\u001b[0m \u001b[2m·\u001b[0m \u001b[36menter\u001b[0m \u001b[2mconfirm\u001b[0m \u001b[2m…\u001b[0m"
+    },
+    "rendered": {
+      "columns": 80,
+      "output": "\u001b[36m?\u001b[0m \u001b[1mTargets\u001b[0m\n             \u001b[36m◐\u001b[0m \u001b[1mlinux\u001b[0m  \u001b[36m❯\u001b[0m \u001b[32m◉\u001b[0m \u001b[1;36mmacos\u001b[0m    ◯ \u001b[1mwindows\u001b[0m\n  \u001b[36m◐\u001b[0m \u001b[1mx64\u001b[0m      \u001b[32m◉\u001b[0m          \u001b[32m◉\u001b[0m          ◯\n  \u001b[36m◐\u001b[0m \u001b[1marm64\u001b[0m    ◯          \u001b[32m◉\u001b[0m          \u001b[2m-\u001b[0m\n  \u001b[2m3 selected\u001b[0m\n  \u001b[36mspace\u001b[0m \u001b[2mselect\u001b[0m \u001b[2m·\u001b[0m \u001b[36ma\u001b[0m \u001b[2mall\u001b[0m \u001b[2m·\u001b[0m \u001b[36mi\u001b[0m \u001b[2minvert\u001b[0m \u001b[2m·\u001b[0m \u001b[36menter\u001b[0m \u001b[2mconfirm\u001b[0m"
+    }
+  }
+}

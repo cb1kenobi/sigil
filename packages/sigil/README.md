@@ -4343,7 +4343,7 @@ key table, so the line names the keys the prompt answers and nothing else:
   space select · a all · i invert · enter confirm
 ```
 
-That is `multiselect()`, `groupMultiselect()`, `autocompleteMultiselect()`,
+That is `multiselect()`, `groupMultiselect()`, `gridMultiselect()`, `autocompleteMultiselect()`,
 `multiline()`, `sort()` and `selectRow()`. It is one row at every width: what does
 not fit is dropped whole, least important first, and the row ends in `…`. It goes
 once the prompt is answered, so the log keeps the question and the answer. The
@@ -4430,6 +4430,7 @@ Create it? (Y/n) y
 | `selectKey()`                     | The list lettered by its keys, `o) Overwrite`, and one key as the reply: not a label or a position. `expand` still lists            |
 | `selectRow()`                     | `select()` over the rows, each read as `Heading: value` pairs on one line                                                           |
 | `groupMultiselect()`              | `multiselect()` with each group as a heading that names its numbers, `Frontend (3-5)`, so a group is a range                        |
+| `gridMultiselect()`               | `multiselect()` with each row as a heading that names its numbers, `x64 (1-3)`                                                      |
 | `sort()`                          | The list numbered, and the order wanted as those numbers (`3 1 2`); any left out follow in their order                              |
 | `date()`, `pickDate()`            | The date typed as `YYYY-MM-DD` (and `HH:MM` with a time); the question says the format, the range and the default                   |
 | `selectTree()`, `directoryTree()` | One level at a time: a leaf answers, a branch is gone into, `Back to` goes up. Without `leaves`, `this one` picks the branch itself |
@@ -4659,6 +4660,72 @@ object holds them, which for JavaScript means a group named like an array index
 (`'1'`) comes before the rest.
 
 `GroupMultiselectOptions<T>` is what `groupMultiselect()` takes.
+
+#### A grid of checkboxes
+
+```js
+import { gridMultiselect } from '@ttylabs/sigil/components/grid-multiselect';
+
+const targets = await gridMultiselect({
+  message: 'Targets',
+  columns: ['linux', 'macos', 'windows'],
+  rows: ['x64', 'arm64'],
+  disabled: [{ row: 'arm64', column: 'windows' }],
+  count: true,
+});
+// [{ row: 'x64', column: 'linux' }, { row: 'arm64', column: 'macos' }, ...]
+```
+
+One set of values across the top and another down the side, a checkbox at each
+crossing: what to build for, when that is a platform and an architecture. The
+arrows move over the cells, **Space ticks the one under the cursor**, and Enter
+accepts. Home and End go to the ends of the row.
+
+```
+? Targets
+             ◯ linux    ◯ macos    ◯ windows
+  ◯ x64    ❯ ◉          ◯          ◯
+  ◯ arm64    ◯          ◯          -
+  1 selected
+  space select · a all · i invert · enter confirm
+```
+
+A heading is a place for the cursor too -- Left from the first cell is the row's, Up
+from the first row is the column's -- and **Space on one ticks every cell on offer
+in its row or column**, or clears them if they are all ticked already. Its box is
+`◯` for none, `◐` for some and `◉` for all, worked out from the cells. `a` ticks every
+cell and `i` flips each one. `selectableHeadings: false` makes the headings only
+headings: the cursor never lands on one and only the cells can be ticked.
+
+The answer is a list of `GridCell<R, C>` -- `{ row, column }`, each the `value` of
+the row and the column -- **in row-major order**, whatever order they were ticked
+in. `rows` and `columns` take what a choice takes: a string, or `{ label, value }`
+with a `hint` or `description` (shown under the grid while the cursor is in that row
+or column) and a `short` for the settled answer, `x64/lin`. Two rows, or two
+columns, may not hold one `value`, since `disabled` and `selected` name them by it.
+
+- `disabled` takes the pairs that do not exist. Such a cell is drawn `-`, skipped by
+  the cursor, never ticked -- `selected` and `value` included -- and left alone by a
+  heading and by `a`. A `reason` on one is what the numbered list says about it. A
+  row or column with `disabled` on its choice is off whole, and a heading with
+  nothing on offer is skipped.
+- `selected` takes the pairs that start ticked, and a row or column whose choice is
+  `selected` starts with every cell on offer in it ticked. `value` is an answer to
+  start from, and replaces every `selected`. A `disabled` or `selected` pair that names
+  a row or column that is not there is refused, rather than doing nothing.
+- `count: true` adds a line saying how many are ticked, `3 selected`, or
+  `3 of 4 selected` when there is a `max`.
+- `min`, `max` and `required` mean what they mean in `multiselect()` and count cells,
+  not headings; they are checked on Enter. `loop` wraps the cursor along a row or
+  column, and `false` stops it at the ends.
+
+A grid wider than the terminal shows the columns that fit, with `‹` and `›` where
+there are more, and the window follows the cursor. A row label is cut to two
+fifths of the line so one long row cannot push every column off the screen, and
+a column label wider than the line is cut to it. A grid taller than the terminal
+scrolls by rows, and only the rows on screen are built.
+
+`GridMultiselectOptions<R, C>` is what `gridMultiselect()` takes.
 
 #### Choosing by a key
 

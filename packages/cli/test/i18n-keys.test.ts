@@ -288,18 +288,21 @@ describe('the committed key set', () => {
     expect(SIGIL_KEYS).toContain('Invalid value "{0}" for {1}');
     expect(SIGIL_KEYS).toContain('Usage:');
     expect(SIGIL_KEYS).toContain('option {0}');
-    // seven: the multiline field's log line counts lines -- `Alias:` was the
+    // nine: the multiline field's log line counts lines -- `Alias:` was the
     // only plural until SIG-135 -- SIG-203's tasks count the failures a
     // `failFast: false` list rejects with and the running rows a frame cut,
     // SIG-177's line form of the multiline field says its character limit,
     // SIG-241's line path() says how many candidates it is asking to list, and
-    // SIG-480's treemap counts the items a tile gathers
+    // SIG-480's treemap counts the items a tile gathers, and SIG-1252's grid
+    // counts the cells ticked, alone and against a `max`
     expect(SIGIL_PLURAL_KEYS).toEqual([
       '(+{0} more line)',
       '(at most {0} character)',
       'Alias:',
       'Display {0} possibility?',
       '{0} more',
+      '{0} of {1} selected',
+      '{0} selected',
       '{0} task failed',
       '… {0} more running',
     ]);
