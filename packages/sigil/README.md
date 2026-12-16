@@ -3480,8 +3480,8 @@ is the `env`, `fallback`, `max`, `stream` and `streamFirst` described above.
 `truncate()` takes `TruncateOptions`, `{ ascii?: boolean }`, as does `cutAt()`, which
 answers with a `Cut`: `{ head, marker, tail }`, the columns kept from each end of a line and
 what goes between them, for a caller that draws by cell and cannot hand `truncate()` a string.
-The tokenizer that `wrap()` is built on returns a list of `Token`, `{ text, type, width }`, and the
-state it keeps the styling in is an `SgrState`: `apply(sequence)`, `open()`, `close()`, `reset()`
+`tokenize()` returns a list of `Token`, `{ text, type, width }`, and `createSgrState()` returns the
+state the styling is kept in, an `SgrState`: `apply(sequence)`, `open()`, `close()`, `reset()`
 and `active`.
 
 Wrapping is ANSI-aware and grapheme-aware: a style open at a line break is
@@ -3973,7 +3973,9 @@ command chain, innermost first, ending at the schema's root, and the schema for 
 program's name. `ParseState` satisfies it, so the state a parse produced, or the one an error
 carries, is handed straight over. `sections` in the options is a list of `BuiltSection`,
 `{ title, args, options }` -- a titled block with its declarations built, the options as a
-registry so that a negated flag is paired with its twin as the command's own are.
+registry so that a negated flag is paired with its twin as the command's own are. An app does not
+build one: a command's `help` hook contributes sections with `sections.add()`, shown under
+Hooks above, and `sections` here is for handing back sections a help hook already built.
 
 Five of help's own rules are published for anything else that lists a command:
 `formatValue(value)` is how a default or a choice reads in help -- a string as it
@@ -12527,7 +12529,7 @@ that name. The mount name is the package's name with its scope removed, unless
 and resolves, as `linkExtension()` does, to an `InstalledExtension`, `{ mount, record, dir, warnings? }`.
 `upgradeExtension()` takes `UpgradeOptions`, `{ dir, dryRun? }`, and resolves to an
 `UpgradedExtension`, which is told apart by its `status`: `'current'`, `'skipped'`,
-`'would-upgrade'` or `'upgraded'`, each with the fields that status has -- `version` for
+`'would-upgrade'` or `'upgraded'`, each with the `mount` and the fields that status has -- `version` for
 `'current'`, a `reason` for a skip, `from` and `to` for `'would-upgrade'`, and `from` and the
 `installed` extension for `'upgraded'`. The download helpers have theirs. A `RedirectPolicy`
 is `'error'`, `'follow'` or `'manual'`, and `timedFetch(url, options)` takes

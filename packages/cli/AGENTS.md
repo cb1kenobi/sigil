@@ -7133,18 +7133,20 @@ export became API by default and was found at the release that had to keep it.
   took off the subpath, which leaves the block in `help/index.ts` as
   `export { heading } from './template.js'` beside `BuiltSection`, and a type nothing public
   takes is a type nobody can use (nothing outside `src/` imported either). #1179 had left both
-  exported as types, since it asked about values. `BuiltSection` stays and is documented: it is
-  the element of `HelpOptions.sections`, which `renderHelp()` takes. One was **moved**,
+  exported as types, since it asked about values. `BuiltSection` stays, and is described rather
+  than shown being written: it is the element of `HelpOptions.sections`, which `renderHelp()`
+  takes, but its one public producer, `createSections()`, is what #1179 unexported, so an app
+  does not build one and the README says so (a `help` hook's `sections.add()` is how sections are
+  contributed). Putting it on `ALLOWED_TYPES` was the other answer; it is documented because the
+  signature that takes it is. One was **moved**,
   `BakedUpdateConfig` on `./updates` to
   `./internal/toolchain`: it is what `sigil build` writes into a bundle and `check()` reads
   back, and `packages/cli/src/build/` is the only importer, which is the rule SIG-1222 used
   for a value. A type export costs the entry's graph nothing, unlike SIG-1229's template
   names. Prose is not read, so a name documented with a sentence has to be in a code span.
-  Every other type was re-checked against what #1179 did to its value: none was reached only by
-  a value it unexported (`Styler` and `Styles` do not depend on the `codes` table, which goes),
-  and none belongs to a value it documented, so the 83 stand. While #1179 was open, naming
-  `INTEGRITY_ALGORITHMS`, `tokenize()` or `createSgrState()` in these paragraphs failed the value
-  check's `should keep the pending list to names that are still undecided`; that no longer applies.
+  Every other type was re-checked against what #1179 did to its value: none but `BuiltSection` was reached
+  only by a value it unexported (`Styler` and `Styles` do not depend on the `codes` table, which
+  goes), and none belongs to a value it documented, so the 83 stand.
   `./testing` is documented in the README rather than in `docs/testing.md`, because
   `guides.test.ts` writes the files that page shows into a generated app and runs them, which a
   block added only to document a type would join. Sabotaged by
