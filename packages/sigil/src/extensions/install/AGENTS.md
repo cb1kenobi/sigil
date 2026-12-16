@@ -1554,8 +1554,9 @@ scripts it will not run are something a caller has to be told; they arrive as
   three seconds, and it starts five processes. The budget costs a case nothing until a
   stall comes, so the cheaper error is to give it.
 
-  Nothing else was changed, and `repository-in.test.ts`'s three `-c` pairs (SIG-1207) were left
-  alone. The first case there is the count of spawns `repositoryIn()` makes (SIG-1205), so its
+  Nothing else was changed, and `repository-in.test.ts`'s three `-c` pairs were left
+  alone; the SIG-1207 entry below made them one array. The first case there is the count of
+  spawns `repositoryIn()` makes (SIG-1205), so its
   budget is a tolerance for the stall and not a measurement of the count. The figures are the read,
   and not a claim about later runs.
 
@@ -1602,6 +1603,22 @@ scripts it will not run are something a caller has to be told; they arrive as
   new exported helper that calls `git()` (a function, an `async` one, an arrow `const`, or a `spawnSync`),
   or `spawn('git')`, `execFile('git')` or `exec('git fetch')`, each fail it, and breaking the import reader to find
   nothing fails two.
+
+- **The flags `git()` puts in front of a command are one array, and a count of spawns takes that
+  array off the front (SIG-1207).** `repository-in.test.ts` dropped every `-c` and then sliced
+  three arguments, which is the three pairs `git()` passes (`user.name`, `user.email`,
+  `commit.gpgsign`) known a second time. A fourth pair failed the spawn count far from the
+  change, and a `-c` the command itself passed was dropped along with them. `GIT_FLAGS` in
+  `helpers.ts` is the array, `git()` spreads it, and `spawned()` requires that prefix and slices
+  it off. A pair added to the array changes both, and a command's own `-c` stays. Pinned by
+  `should make its repository with four git spawns` and `should keep a -c the command itself
+  passed`. Sabotaged: the old filter and a slice of three, with a fourth pair
+  (`-c test.sigil=1`, a key git accepts) on the array, fails the count -- each command comes
+  back as `test.sigil=1` -- and fails the case that passes its own `-c`, which comes back as
+  `test.sigil=1` and then the command, with the `-c` gone. With the three pairs and that
+  filter, the count still passes and the `-c` case fails on the missing `-c` alone. Adding
+  the pair and taking the prefix off leaves all three passing. `extra=1` was the first pair
+  tried and is not a config key: git refuses it with `key does not contain a section`.
 
 #### The installer does not add `@ttylabs/sigil` for an extension that uses an opt-in package (SIG-1116)
 
