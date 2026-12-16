@@ -3552,6 +3552,20 @@ the entry it belongs to.
   every layout), and prunes the ones that lost the hook or left the tree. A hook
   assigned to an element already laid out cannot be seen by marking -- it is a plain
   assignment -- so the setter moves a counter and the next layout is a whole one.
+- **A node that has been asked a dozen different questions starts the state again.** The
+  measurements outlive a layout, so a node a change does not reach keeps an answer for every
+  width its siblings ever offered it: sweeping a pane edge across 3,000 rows kept 284 of them per
+  text and 388 MB, and a frame ended slower than a whole layout. Pruning old answers is unsound --
+  an ancestor's answer derived from one stays, and the check that stops a climb would no longer
+  look at it -- so past twelve the next layout is a whole one from nothing (`MOST_QUESTIONS`), which
+  is what it was before this entry. Pinned by `should start again when a node has been asked too
+  many questions`.
+- **Hooks run in the order the registry holds them, which is not document order.** A whole walk
+  finds them in document order; a part of the tree finds the ones it walked first and the
+  registry's after. Nothing documents an order, and a hook that depends on its neighbour's having
+  run is written against the loop in `settleResized()`, which asks again until it settles.
+  An element beneath a `display: none` box is kept in the registry and not called, as a whole
+  layout, which does not go there, would not.
 - **Measured** (a loaded machine, so ranges and not points; `benchmark-incremental-layout.mjs`,
   `runApp()` on 80x24, a column of rows under an `overflow: hidden` root, the median of
   seven frames, the minimum round, 1,000 / 4,000 / 16,000 rows, before then after):

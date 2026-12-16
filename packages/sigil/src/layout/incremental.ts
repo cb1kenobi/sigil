@@ -330,8 +330,8 @@ function relayout(
   // and what was put under a node that did not hold it before is forgotten with everything in it.
   // An element is not marked for what is done to it while it is out of a tree, so what was
   // measured or placed of it when it was last in one says nothing about it now
-  for (const [node, styled] of changes) {
-    if (styled || loose.has(node)) {
+  for (const node of changes.keys()) {
+    if (loose.has(node)) {
       continue;
     }
     const holder = records.table.get(node);

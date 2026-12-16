@@ -463,6 +463,11 @@ function callHooks(root: Element, handlers: Set<Element>, resized: Set<Element> 
   for (const element of handlers) {
     if (!(element.onLayout || element.onResize) || !within(root, element)) {
       handlers.delete(element);
+    } else if (hidden(element)) {
+      // a whole layout does not go beneath a `display: none` box, so it calls nothing there and
+      // its box is the one from before it was hidden. Kept, because showing it is a style change
+      // and walks it
+      continue;
     } else if (resized && element.box) {
       if (element.onLayout) {
         resized.add(element);
@@ -471,6 +476,16 @@ function callHooks(root: Element, handlers: Set<Element>, resized: Set<Element> 
       }
     }
   }
+}
+
+/** Whether a `display: none` element is above this one, which is where a layout does not go. */
+function hidden(element: Element): boolean {
+  for (let at = element.parent; at; at = at.parent) {
+    if (at.style.display === 'none') {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** Whether an element is in the tree under `root`. */

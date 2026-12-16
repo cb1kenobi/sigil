@@ -8264,7 +8264,8 @@ questions were settled as below. The sabotage runs are in
   from 447 to between 11 and 35 (17 on the last frame the benchmark prints), which
   is the claim, and the frame fell 2 to 3% at p50 because
   that was a small part of it: the rest is the cascade, layout and paint, and
-  `layoutInto()` still walks the whole tree for any text that changed (SIG-771). A
+  `layoutInto()` still walks the whole tree for any text that changed (SIG-771; since
+  made incremental, see "Incremental layout" in `src/layout/AGENTS.md`). A
   `raw` would save the text measure and the restyle of the texts and nothing of
   that walk, for a colour model the sheet cannot reach.
 
@@ -14448,7 +14449,8 @@ there is the bars, which are drawn on every line.
 A scrolling pane over a document that builds the pieces in view and two spacers for
 the rest. It came from the editor example (SIG-296), whose preview of a 51 kB file
 cost 145 ms a key there (105 ms when measured again on a quiet machine), because `markdownView()` builds the whole document and a frame
-lays out the whole tree again whenever any text in it changes. Measurements are
+lays out the whole tree again whenever any text in it changes (before SIG-771's incremental
+layout, which makes that a layout of what the edit reaches). Measurements are
 under "A text editor with a Markdown preview" in `examples/AGENTS.md`.
 
 - **A component beside `markdownView()`, and `markdownView()` is unchanged.** The

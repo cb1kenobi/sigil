@@ -462,7 +462,11 @@ export interface NodeRecord {
 
 /** The records of one `LayoutState`, and what is known about whether they can be trusted. */
 export interface Records {
-  /** Set when one node was placed twice in a layout, which a record per node cannot describe. */
+  /**
+   * Set when what was kept cannot be relied on for the next layout: one node was placed twice in
+   * one, which a record per node cannot describe, or one was asked more questions than a layout
+   * has any use for, which is a sign the answers are piling up.
+   */
   ambiguous: boolean;
   pass: number;
   table: WeakMap<LayoutNode, NodeRecord>;
@@ -538,6 +542,12 @@ function record(
     }
   }
 }
+
+/**
+ * How many different questions one node may have been asked before a persistent layout starts
+ * again (SIG-771). A node has one to three in an ordinary layout.
+ */
+const MOST_QUESTIONS = 12;
 
 /** One measurement a node has had this pass, and what it was asked. */
 export interface Measured {
@@ -977,6 +987,14 @@ export function measure(node: LayoutNode, asked: MeasureAt, cache: MeasureCache)
 
   const result = measureUncached(node, at, cache);
   taken.push({ at, result });
+  if (taken.length > MOST_QUESTIONS && cache.records) {
+    // a measure that outlives its layout is asked a new question every time a sibling's size
+    // moves, and a node nothing dropped keeps every answer it ever gave. Pruning the old ones
+    // is not sound -- an ancestor's answer that was derived from one stays, and `tellsTheSame()`
+    // would no longer check it -- so what is done is to stop trusting all of it: the next layout
+    // is a whole one, from nothing, which is what a layout without a state always was
+    cache.records.ambiguous = true;
+  }
   return result;
 }
 

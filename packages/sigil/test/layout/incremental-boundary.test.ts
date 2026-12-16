@@ -95,4 +95,46 @@ describe('an incremental layout', () => {
     expect(relaid).toBeDefined();
     expect(differ(relaid?.result as never, layoutTree(root, SIZE))).toBeUndefined();
   });
+
+  it('should start again when a node has been asked too many questions', () => {
+    // a pane edge dragged across a column of rows: each width is a new question for every row,
+    // asked of nodes the edit does not reach, so nothing drops the answers to the old ones
+    const rows = 30;
+    const root = editable({
+      children: [
+        { children: [], declarations: { 'flex-shrink': '0', width: '10' } },
+        {
+          children: Array.from({ length: rows }, (_, i) => ({
+            children: [],
+            declarations: {},
+            text: `row ${i} has a few words in it`,
+          })),
+          declarations: { 'flex-direction': 'column', 'flex-grow': '1' },
+        },
+      ],
+      declarations: { 'flex-direction': 'row', height: '40', width: '60' },
+    });
+    const state = new LayoutState();
+    layoutTreeInto(root, SIZE, state);
+    const side = (root.children as Editable[])[0] as Editable;
+    const column = (root.children as Editable[])[1] as Editable;
+    const leaf = (column.children as Editable[])[3] as Editable;
+    let again = 0;
+    let most = 0;
+    for (let width = 11; width < 50; width++) {
+      restyle(side, { ...side.declarations, width: String(width) });
+      const relaid = relayoutTree(state, root, SIZE, new Map([[side, true]]), parents(root));
+      let result;
+      if (relaid) {
+        result = relaid.result;
+      } else {
+        again++;
+        result = layoutTreeInto(root, SIZE, state);
+      }
+      most = Math.max(most, state.cache.measured.get(leaf)?.length ?? 0);
+      expect(differ(result, layoutTree(root, SIZE)), `at ${width}`).toBeUndefined();
+    }
+    expect(again, 'a layout from nothing').toBeGreaterThan(0);
+    expect(most).toBeLessThan(15);
+  });
 });

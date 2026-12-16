@@ -260,4 +260,28 @@ describe('a frame that lays out part of the tree', () => {
     expect(calls.length).toBeGreaterThan(0);
     view.dispose();
   });
+
+  it('should not call an onLayout beneath a hidden box, as a whole layout does not', () => {
+    const inner = box({ width: 3, height: 1 });
+    const hider = box({ width: 5, height: 1 }, inner);
+    const other = text('one');
+    const root = box({ 'flex-direction': 'column', width: 20 }, other, hider);
+    const { view } = mounted(root);
+    const calls: number[] = [];
+    inner.onLayout = () => {
+      calls.push(1);
+      return false;
+    };
+    other.setText('two');
+    view.frame();
+    hider.setProp('display', 'none');
+    view.frame();
+    calls.length = 0;
+    other.setText('three');
+    view.frame();
+    other.setText('four');
+    view.frame();
+    expect(calls).toEqual([]);
+    view.dispose();
+  });
 });
