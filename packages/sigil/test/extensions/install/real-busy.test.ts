@@ -5,10 +5,24 @@ import { HOLD, releaseHolders } from '../../executable.js';
 import { tgz } from '../../tar.js';
 import { tempDir } from '../../temp.js';
 import { sigilPkg, stubManager } from './helpers.js';
-import { LOCK_WAIT, lockEnv, lockedBy, lockWait, pidsOf, PS_WAIT, stepsOf } from './locker.js';
+import {
+  LOCK_WAIT,
+  lockEnv,
+  lockedBy,
+  lockWait,
+  pidsOf,
+  PS_WAIT,
+  stepsOf,
+  ATTEMPTS,
+  POWERSHELL,
+  PS_FLAGS,
+} from './locker.js';
+import { retryStalled } from './retry-stalled.cjs';
 import { spawn } from 'node:child_process';
 import {
   appendFileSync,
+  closeSync,
+  openSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -247,6 +261,70 @@ async function lockedByLocker(
   return locked;
 }
 
+/** What a PowerShell that runs a statement of its script leaves behind, and then ends. */
+const MARK_PS1 = '[IO.File]::WriteAllText($env:HOLD_MARK, [string]$PID)\n';
+
+/** Which of `startedBy()`'s PowerShells this is, so that each has a mark file of its own. */
+let started = 0;
+
+/**
+ * Starts a PowerShell on a script that writes a file as its first statement, and says whether it
+ * did (SIG-1162). It is started as the locker starts one, by `retryStalled()`, so that a PowerShell
+ * that stalls (SIG-1131) is ended and started once more rather than failing a premise about
+ * something else; a PowerShell that **ends** having written nothing is not started again, and
+ * `attempts` says so.
+ *
+ * @param options - `detached` is `spawn()`'s, and `log` gives the PowerShell a file for its output
+ *   and its errors in place of `'ignore'`.
+ */
+async function startedBy(options: { detached: boolean; log?: boolean }): Promise<{
+  attempts: number;
+  code: number | null | undefined;
+  marked: boolean;
+  printed: string;
+}> {
+  const name = `mark-${++started}`;
+  const mark = join(box, name);
+  const log = join(box, `${name}.log`);
+  const script = join(box, 'mark.ps1');
+  const fd = options.log ? openSync(log, 'a') : undefined;
+
+  writeFileSync(script, MARK_PS1);
+
+  try {
+    const result = await retryStalled({
+      attempts: ATTEMPTS,
+      heard: () => existsSync(mark),
+      onStep: (step) => {
+        // not seen to go, so it is something to end after the test; one that went is left out, since
+        // its pid may be somebody else's by then
+        if (step.event === 'left') {
+          appendFileSync(pids, `${step.pid}\n`);
+        }
+      },
+      stall: PS_WAIT,
+      start: () =>
+        spawn(POWERSHELL, [...PS_FLAGS, script], {
+          detached: options.detached,
+          env: { ...process.env, HOLD_MARK: mark },
+          stdio: fd === undefined ? 'ignore' : ['ignore', fd, fd],
+          windowsHide: true,
+        }),
+    });
+
+    return {
+      attempts: result.attempts,
+      code: result.code,
+      marked: existsSync(mark),
+      printed: existsSync(log) ? readFileSync(log, 'utf-8').trim() : '',
+    };
+  } finally {
+    if (fd !== undefined) {
+      closeSync(fd);
+    }
+  }
+}
+
 /** What a write to a file does, as `code` and `syscall`, or `undefined` when it went through. */
 function refusedWrite(file: string): { code?: string; syscall?: string } | undefined {
   try {
@@ -294,6 +372,37 @@ describe.runIf(WINDOWS)('what Windows answers to a removal and a write it refuse
       expect(caught).toBeInstanceOf(Error);
       expect(REMOVAL).toContainEqual(said('removal of a directory a process is in', caught));
       expect(existsSync(held)).toBe(true);
+    },
+    CASE_TIMEOUT
+  );
+
+  it(
+    'should end a PowerShell started detached before it runs a line, and run one that is not',
+    async () => {
+      // the same script and the same streams, so that detaching is the one thing that differs
+      for (const log of [false, true]) {
+        const detached = await startedBy({ detached: true, log });
+
+        console.info(
+          `a detached PowerShell, ${log ? 'output in a file' : 'no streams'}: ${JSON.stringify(detached)}`
+        );
+        // it ended by itself, once, with status 0, and neither wrote the mark nor printed an error
+        expect(detached, 'a PowerShell started detached ran its script').toEqual({
+          attempts: 1,
+          code: 0,
+          marked: false,
+          printed: '',
+        });
+      }
+
+      // and the same PowerShell, with no streams and not detached, runs it
+      const attached = await startedBy({ detached: false });
+
+      console.info(`a PowerShell that is not detached, no streams: ${JSON.stringify(attached)}`);
+      expect(attached.marked, 'a PowerShell that was not detached did not run its script').toBe(
+        true
+      );
+      expect(attached.code).toBe(0);
     },
     CASE_TIMEOUT
   );

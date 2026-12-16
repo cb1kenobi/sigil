@@ -20,8 +20,9 @@
  * answering, if only with a failure, and a second run of a script that failed would fail the same
  * way (`trash()` makes the other choice, with a reason of its own: see SIG-1213 in AGENTS.md).
  *
- * **What it does not decide.** Why a PowerShell stalls: nobody knows (SIG-1162), and nothing here
- * says. A stall is silence for `stall` ms and nothing more.
+ * **What it does not decide.** Why a PowerShell stalls: nobody knows (SIG-1131), and nothing here
+ * says. A stall is silence for `stall` ms and nothing more. A PowerShell started `detached` does not
+ * stall, it ends at once without running a line, and that is explained (SIG-1162, `locker.ts`).
  */
 
 const { spawn } = require('node:child_process');

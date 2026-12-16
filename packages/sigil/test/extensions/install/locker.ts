@@ -14,6 +14,10 @@ import { fileURLToPath } from 'node:url';
  * PowerShell started by a detached node, once wrote nothing for 60 s on a healthy runner (PR
  * #1086, run 49206822455, node 22), and a test that waits for it can only say that it waited. So
  * every step leaves a mark in a file, and a wait that ends says which step was the last.
+ *
+ * A PowerShell has to be started **with a console** (SIG-1162), which is why the locker starts it
+ * rather than whoever asked for the lock: a detached node has none to give, and a process that
+ * node starts `detached` has none either. See `PS_FLAGS`.
  */
 
 /**
@@ -46,6 +50,26 @@ export function lockWait(wait: number): number {
 
 /** `lockWait()` of the default, which is what a package manager stand-in waits. */
 export const LOCK_WAIT: number = lockWait(PS_WAIT);
+
+/**
+ * How PowerShell is started for a script: everything but the script's path, which goes last.
+ *
+ * It is started **not detached**, and that is the whole of what a holder's PowerShell needs from
+ * how it is started (SIG-1162). `detached: true` is `DETACHED_PROCESS` on Windows, a process with
+ * no console, and Windows PowerShell 5.1 and PowerShell 7 both end with status 0 about 100 to 150 ms
+ * after starting, without running a statement of the script, a `-Command` or even an `exit 7`: it
+ * is `CreateProcess` with that one flag that does it (not the process group, not the streams: the
+ * same PowerShell given a file, a pipe or `nul` for each of them ends the same way, and given
+ * `stdio: 'ignore'` without `detached` runs the script). The measurements are XX, and `real-busy.test.ts` asserts them on
+ * every Windows job.
+ */
+export const PS_FLAGS: readonly string[] = [
+  '-NoProfile',
+  '-NonInteractive',
+  '-ExecutionPolicy',
+  'Bypass',
+  '-File',
+];
 
 /** The marks, in the order they are made. */
 const STEPS = ['started', 'spawned', 'began', 'said'];
@@ -107,10 +131,10 @@ try {
  * (`HOLD_SAID`), which is why `heard` is a read of it. Each PowerShell's pid is in `HOLD_PIDS` if
  * it was not seen to go, so that `releaseHolders()` ends it.
  *
- * Not detached, with its output in a file. Started detached with no output of its own, as a holder
- * of a directory is, PowerShell wrote nothing and held nothing on all three of CI's Windows jobs
- * (`-Command` and `-File` alike); this is the change that made it work, and why it does is not
- * known (SIG-1162).
+ * Not detached (`PS_FLAGS` says why: a detached PowerShell ends before it runs a line, SIG-1162), and
+ * its output goes to a file, which is for reading what it printed and is not what makes it run.
+ * The locker itself is started detached by whoever asked, which is no harm: a not detached child of
+ * a process with no console is given a console of its own, hidden by `windowsHide`.
  */
 const LOCKER = `
 const { spawn } = require('node:child_process');
@@ -137,7 +161,7 @@ const said = (n) => existsSync(base + '.raw' + n) ? readFileSync(base + '.raw' +
 retryStalled({
   attempts: ${ATTEMPTS},
   stall: wait,
-  start: (n) => spawn(env.HOLD_POWERSHELL, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', env.HOLD_PS1], {
+  start: (n) => spawn(env.HOLD_POWERSHELL, [...${JSON.stringify(PS_FLAGS)}, env.HOLD_PS1], {
     env: { ...env, HOLD_ATTEMPT: String(n), HOLD_BEGAN: base + '.began', HOLD_SAID: base + '.raw' + n },
     stdio: ['ignore', out, out],
     windowsHide: true,
@@ -168,7 +192,7 @@ setTimeout(() => {}, 600000);
 const RETRY = fileURLToPath(new URL('./retry-stalled.cjs', import.meta.url));
 
 /** Where Windows PowerShell is, which a manager's `PATH` of its own directory cannot find. */
-const POWERSHELL = join(
+export const POWERSHELL: string = join(
   process.env.SystemRoot ?? 'C:\\Windows',
   'System32',
   'WindowsPowerShell',
