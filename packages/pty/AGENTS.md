@@ -126,11 +126,11 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   just ended`). `write()` therefore asks `kill(pid, 0)` first and drops the write for a
   child that has gone, only where the terminal is held; a write in the moment between the
   child's end and that question is still echoed, as it would be to a terminal whose child
-  is alive. The question is `gone()` in `node.ts`, which is `processIsGone()` in
-  `packages/sigil/src/extensions/install/lock.ts` written again on purpose: it is six
-  lines, that one is not exported from any published entry, and a pty importing from the
-  extension installer to ask it would be the wrong dependency; exporting it for this
-  alone would be a new subpath for one function.
+  is alive. The question is `processIsGone()` from `@ttylabs/sigil/which`, the one definition the
+  extension installer's lock also asks. It began in that lock and was copied here as
+  `gone()` at first, because it was exported from no published entry; it moved to
+  `./which`, an existing subpath that is already about programs, rather than being
+  written twice or given a subpath of its own.
 
   The alternatives were a poll of the pid to hand the descriptor back sooner, which is a
   timer per child for a latency nobody has asked for and which brings the hangup back the

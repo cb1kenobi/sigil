@@ -1,5 +1,6 @@
 import type { Backend, Launch } from './spawn.js';
 import type { PtyExit } from './types.js';
+import { processIsGone } from '@ttylabs/sigil/which';
 import { closeSync, constants as fsConstants, openSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { constants } from 'node:os';
@@ -134,16 +135,6 @@ function holdSlave(child: NodePtyChild): (() => void) | undefined {
   };
 }
 
-/** Whether a process has ended and been reaped, which node-pty does in a thread of its own. */
-function gone(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return false;
-  } catch (e: unknown) {
-    return (e as NodeJS.ErrnoException).code === 'ESRCH';
-  }
-}
-
 /** A signal's name from its number, as `ChildProcess` reports one. */
 function signalName(signal: number): NodeJS.Signals | null {
   for (const [name, value] of Object.entries(constants.signals)) {
@@ -251,7 +242,7 @@ export function spawnNode(launch: Launch, deliver: (data: Uint8Array) => void): 
       // there, and echoes what is written to it back as though the child had written it:
       // a key typed as the child ends has nowhere to go. The child is asked about only
       // then, and a write in the moment between its end and this question is echoed
-      if (release !== undefined && gone(child.pid)) {
+      if (release !== undefined && processIsGone(child.pid)) {
         return;
       }
       child.write(data);
