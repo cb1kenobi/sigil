@@ -2681,6 +2681,44 @@ live region, and what a line prints goes into the scrollback above them.
   there is no file name completion. A `.` line in a loaded file is TypeScript like any other
   (`.help` is a syntax error) since the file is the program's and not the REPL's.
 
+  **A load listens for `SIGINT` for the whole of it, because a signal between two of its
+  lines ended the REPL (SIG-1248).** `should stop a synchronous loop in a loaded file`
+  failed twice on CI, on Linux and on macOS, with `the program exited before the screen
+  showed /^42$/m` and a screen that read `> .load loop.ts` and `undefined`. That
+  `undefined` is the file's first line: `.load` runs a line at a time, and the test's file
+  wrote its marker on line one and looped on line two, so the marker said the load had
+  begun and not that the loop was running. A line listens for `SIGINT` only while it runs
+  (`interruptible()`, and `breakOnSigint` for a script), and between two lines the
+  terminal is cooked with nothing listening, so a signal sent in that gap has no handler and
+  ends the process by signal -- Ctrl-C ending the REPL and not the load. Reproduced under
+  load on macOS before changing anything: 5 failures in 210 runs of the test with 18 busy
+  loops running, always with that screen. Made deterministic with a long second line (a
+  200,000-element array literal, which the REPL spends its time stripping and compiling) and a
+  signal sent as soon as the marker exists: the entry exits, every time, and with the change it
+  does not. So both halves were true, and it is not only the test: `.load` of a long file
+  ended the REPL on a Ctrl-C that landed between any two of its lines.
+
+  What changed is two things. **The test's file marks the loop from the line that loops**
+  (`writeFileSync(...); for (;;) {}` is one line), so a signal sent on the marker meets
+  `breakOnSigint` and not the gap. And **`load()` subscribes through `interrupts` for the
+  whole load**, remembers what it hears between lines, and before each line says
+  `Interrupted by SIGINT: the rest of the file is not loaded.` and stops. It yields a
+  turn of the event loop (`setImmediate`) before each line, because a signal is heard on a
+  turn and a file of lines that print at once is microtasks end to end: without it a signal
+  sent mid-load was heard when the load had finished, and every later line ran. While a
+  synchronous script runs, `breakOnSigint` disables the listener and stops the script
+  itself, as before.
+
+  **What is left, and is Node's rather than the example's:** a signal that arrives in the
+  few microseconds a line's own `breakOnSigint` starts or stops is taken by Node's
+  watchdog, which can end the process by signal even with a listener attached, and one that
+  arrives between the last yield and the next line's watchdog is heard when that line is over,
+  so a line that never returns -- `for (;;) {}` -- misses it. Pinned by `test/repl.test.ts`, with a fake
+  source of interrupts that fires when a line has just ended, which is exact where a real
+  signal cannot be: a real one was tried as a test, as two long lines and as twenty thousand short ones,
+  and failed between one run in thirteen and one in seven under load whichever way it was aimed,
+  since the window it aims at is the one it cannot stand still in. That test is not kept.
+
 - **Not done:** type checking of any kind, so no error until the line runs; `.editor` and
   `.break`; completion inside a call (`foo(`'s parameter names); and a Node `--experimental`
   flag for anything.
