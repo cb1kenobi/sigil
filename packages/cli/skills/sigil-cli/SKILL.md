@@ -307,7 +307,7 @@ it embeds is staged under `node_modules/.sigil/`. Run `sigil build` as well if
     takes it);
   - a native addon for another platform than a `--target`, and a package whose
     `.node` file the bundle cannot see being loaded (`bindings`,
-    `node-gyp-build`); an addon a literal `require()` reaches is carried in the
+    `node-gyp-build`); an addon that a literal `require` or `import` reaches is carried in the
     binary and written to the user's cache on first run, so leave it out of
     `external`;
   - an app that imports `@ttylabs/sigil/updates` without an `updateCheck` in
