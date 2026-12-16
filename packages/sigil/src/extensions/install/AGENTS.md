@@ -2680,8 +2680,8 @@ asserted by reading the record and the mount's directory back.
       too, so an install that works leaves nothing to remove and one that cannot move fails with the
       mount's `CLIError`. The decision is reachable only where nothing is moved -- an upgrade that
       finds nothing newer, and a dry run -- and neither runs a package manager to start a holder, so
-      those two stay mock-only (`scratch-removal.test.ts`). `fetchedGit()` is the same
-      `removeScratch()` behind a `git` child and was not given a case of its own. **How a holder is
+      those two stay mock-only (`scratch-removal.test.ts`). `fetchedGit()` is the exception, and it
+      was first left out: see "A `git` that leaves a process behind" below. **How a holder is
       kept honest.** A process has its working directory only once it has started, and Windows opens
       that handle after `spawn()` returns, so the first run saw the removal succeed on node 26: every
       holder writes `HOLD_READY` and its starter waits for it. PowerShell started detached with no
@@ -2725,8 +2725,39 @@ asserted by reading the record and the mount's directory back.
       preload stop with `the holder never started` and exit 5 rather than go on with nothing held,
       which would have failed later on an assertion about a leftover that was never there.
       **What stays mock-only:** a removal
-      that is refused after a success, for the two reasons above, and every platform that is not
-      Windows.
+      that is refused after a success of `fromTarball()`, for the two reasons above, and every
+      platform that is not Windows.
+
+      **A `git` that leaves a process behind, and what `fetchedGit()` does about it (SIG-1163).**
+      `fetchedGit()` was the one site SIG-1131 did not give a real holder, on the reading that it is
+      `removeScratch()` behind a `git` child and the shared removal's test covers it. It does not: the
+      decision at this site is the `finally` that calls `removeScratch()` and what the error path
+      throws around it, and a bare `rmSync()` put there passes every test of `removeScratch()`.
+      `real-busy.test.ts` has two Windows cases (`describe.runIf(win32)`). The stand-in `git` is a
+      copy of `node` named `git.exe` that a `--require` preload in `NODE_OPTIONS` turns into the
+      stand-in when it was started with a word where a script would be, as `stubManager()`'s native
+      manager is; a `git.cmd` is refused by node without a shell (`notAProgram()`), and `fetchedGit()`
+      starts none. Its `init` starts the holder (`HOLD`, with the repository as its working directory)
+      and waits for `HOLD_READY`, so the handle is the child's before git returns. One case makes
+      `fetch` fail, and asserts that `fetchGit()` throws `git fetch failed ... the remote hung up`
+      with nothing of the removal in it (`REMOVAL_LEAK` and the codes), that one `.partial-*` is left
+      and nothing else, and that the removal of it is really refused. The other is a `resolveGit()`
+      whose fetch worked: **this site can reach the success path with a real refusal, which
+      `fromTarball()` cannot**, because no archive is moved, so the commit is answered and the
+      directory is left for the sweep. What the real refusal answered, in the log of PR #1170's first
+      run: `EBUSY` from `rmdir` on the `repo` directory (errno -4082) on node 22, and `EPERM` from
+      `rm` (errno 1, `Permission denied`) on the scratch directory on node 24 and 26, which is
+      the answer the section above records for the other sites. `fetch` starts with `-c`, which node
+      reads as its own `--check`, so the preload looks for the word `fetch`, `init`, `rev-parse` or
+      `config` among the arguments and not at a position; the stand-in was run on macOS, where only
+      the assertions that need a held directory fail. With `removeScratch()` replaced by a bare
+      `rmSync()` in `fetchedGit()`'s `finally` (the sabotage, run 49727535988, node 24 and 26, which
+      node 22 was still running when it was read), both cases fail on Windows for the right reason: the
+      first is handed `EPERM, Permission denied` where it expects the `CLIError`, and the second
+      rejects with it where it expects the commit. The three mock cases of `scratch-removal.test.ts`
+      that keep the error or the success fail with it too, which is what `removeScratch()` being
+      one definition predicts and not a second proof. Each case took about 3 s with the bare call
+      (its own five retries) and about 1 s as written.
 
       **A PowerShell that says nothing is ended and started again by one helper, for the locker
       and the process listing alike (SIG-1213).** The locker's retry (above) and the listing's

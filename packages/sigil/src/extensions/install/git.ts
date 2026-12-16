@@ -15,7 +15,7 @@ import { removeScratch } from './remove-scratch.js';
 import type { ParsedSource } from './source.js';
 import { hideScratch, makeScratch } from './store.js';
 import { execFile } from 'node:child_process';
-import { mkdirSync, rmSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 /** What a fetch of a git source hands on: a tar archive, and the commit it is of. */
@@ -534,7 +534,7 @@ async function fetchedGit(
     throw hideScratch(hideScratch(error, repo, 'the repository'), scratch, 'the repository');
   } finally {
     // a directory that will not go never fails the fetch, and is the sweep's (SIG-1124)
-    rmSync(scratch, { force: true, maxRetries: 5, recursive: true, retryDelay: 100 });
+    removeScratch(scratch);
   }
 }
 
