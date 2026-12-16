@@ -38,6 +38,16 @@ import {
 } from './mouse.js';
 
 /**
+ * Two presses of one button on one cell this close together are a double-click, in milliseconds.
+ *
+ * The router counts a run of them into `MouseEvent.clicks` against this, and a component that
+ * counts its own -- `Pane`'s edge, `ListView`'s rows -- reads the same number. One number for
+ * all of them, because a double-click that is 400ms on a pane's edge and something else on a
+ * list row is two mice (SIG-280 moved it here from the pane).
+ */
+export const DOUBLE_CLICK_MS: number = 400;
+
+/**
  * A mouse event on its way through the tree.
  *
  * Stoppable and bubbling, exactly like a key -- but with **no bindings-first
@@ -58,6 +68,19 @@ export interface MouseEvent {
    * `undefined` for a wheel and for motion with nothing held.
    */
   readonly button: MouseButton | undefined;
+  /**
+   * For a `mousedown`, a `mouseup` and a `click`, how many presses of this button there have been
+   * in a row: `1` for a press on its own, `2` for the second within `DOUBLE_CLICK_MS` and on the
+   * same cell, `3` for the third, and on counting up for as long as they keep coming.
+   *
+   * What a double-click and a triple-click are, as the DOM's `detail` has it. A release and the
+   * click it ends carry the count of the press they belong to, so a handler on any of the three
+   * reads the same number. It is a count of **presses**, and says nothing about whether the
+   * pointer stayed on one element: that is for the handler, which knows what a second click on
+   * its own thing means. `undefined` for every other kind, for a release whose press this router
+   * never saw, and for an event something other than the router built.
+   */
+  readonly clicks?: number | undefined;
   readonly ctrl: boolean;
   /**
    * The element currently being asked, which changes as the event bubbles.
@@ -275,12 +298,24 @@ export function createPointer(context: PointerContext): Pointer {
    */
   const pressed = new Map<MouseButton, Element | undefined>();
 
+  /**
+   * The last press of each button: when, where, and how many there have been in a row.
+   *
+   * Kept after the release, because the press that makes a double-click comes after the first
+   * one ended. A press continues the run only if it is of the same button, on the same cell and
+   * within `DOUBLE_CLICK_MS` of the one before it -- measured press to press, which is how long
+   * a person takes to click twice and not how long the first was held. Another button, another
+   * cell or a pause starts again at one.
+   */
+  const lastPress = new Map<MouseButton, { at: number; clicks: number; x: number; y: number }>();
+
   /** Whether a cursor probe is already out, so a burst of reports asks once. */
   let locating = false;
 
   /** Everything a mouse event carries that is not its kind or its target. */
   interface MouseDetail {
     button: MouseButton | undefined;
+    clicks?: number | undefined;
     ctrl: boolean;
     meta: boolean;
     origin?: Element | undefined;
@@ -321,6 +356,7 @@ export function createPointer(context: PointerContext): Pointer {
 
     const event: MouseEvent = {
       button: detail.button,
+      clicks: detail.clicks,
       ctrl: detail.ctrl,
       get current() {
         return current;
@@ -612,6 +648,21 @@ export function createPointer(context: PointerContext): Pointer {
           return;
         }
         pressed.set(report.button, target);
+        // counted on the cell and not the element, which is what a terminal's own
+        // double-click is and what a text view needs: two presses a cell apart are two
+        // words. `performance.now()` for the reason `chunk-reader.ts` gives -- it only moves
+        // forward, so a wall clock stepped back cannot make two presses an hour apart close
+        const now = performance.now();
+        const before = lastPress.get(report.button);
+        const clicks =
+          before !== undefined &&
+          before.x === at.x &&
+          before.y === at.y &&
+          now - before.at <= DOUBLE_CLICK_MS
+            ? before.clicks + 1
+            : 1;
+        lastPress.set(report.button, { at: now, clicks, x: at.x, y: at.y });
+        detail.clicks = clicks;
         if (bubble('mousedown', target, detail)) {
           return;
         }
@@ -644,7 +695,10 @@ export function createPointer(context: PointerContext): Pointer {
         // since both spellings look identical from outside. A component that wants
         // neither stops both, which is discoverable in a way the other way round
         // is not
-        bubble('mouseup', ours ? from : under, { ...detail, paired: ours });
+        // the count of the press this ends: nothing has been pressed since, so it is the
+        // last one recorded for the button
+        const clicks = ours ? lastPress.get(button as MouseButton)?.clicks : undefined;
+        bubble('mouseup', ours ? from : under, { ...detail, clicks, paired: ours });
 
         // a click is a press and a release on the same thing, and "the same
         // thing" is the nearest box containing both: a press on the text inside a
@@ -658,7 +712,7 @@ export function createPointer(context: PointerContext): Pointer {
         if (ours) {
           const it = common(from, under);
           if (it) {
-            bubble('click', it, { ...detail, origin: from });
+            bubble('click', it, { ...detail, clicks, origin: from });
           }
         }
         return;

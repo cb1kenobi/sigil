@@ -7195,7 +7195,8 @@ const view = TerminalView({
   wheel does too. A child that has taken the mouse is sent the drag; **Shift** with
   the press selects instead, where the host terminal passes a shifted press on to
   the app (iTerm2 and Terminal.app do; xterm, kitty, WezTerm and Windows Terminal keep
-  Shift for their own selection, which is of the screen and has no history). A row the program wrapped is joined to the next with no break, so a long
+  Shift for their own selection, which is of the screen and has no history) -- and
+  **copy mode**, below, is the way in that works in every host. A row the program wrapped is joined to the next with no break, so a long
   command copies as one line. `onSelect(text)` is called when the button is let go,
   which is where the app copies it -- `copyToClipboard(app.terminal, text)`. There is
   no key for copying, because every key the focused view has is the child's; bind
@@ -7205,6 +7206,34 @@ const view = TerminalView({
   under it, as it did. A plain Alt or Ctrl drag over a view whose child has not taken the
   mouse is also left to `enableSelection()`, and `selectable: false` turns the view's
   own selection off.
+- **A double-click selects a word and a triple-click a line**, and dragging on from
+  either grows the selection by whole words or whole lines. A word is letters, digits
+  and the punctuation of a path or a URL (`@-./_~?&=%+#`); a run of spaces, or of any
+  other punctuation, is a word of its own, and a word that wrapped onto the next row
+  is still one word. The fourth click starts again at a plain press. The router counts
+  the presses: `MouseEvent.clicks` is `1`, `2`, `3` on a `mousedown`, a `mouseup` and a
+  `click`, for presses of one button on one cell within `DOUBLE_CLICK_MS`.
+  `enableSelection()` does not read it yet, so a double-click over the rest of the canvas
+  selects what a click and no drag does, which is nothing.
+- **Shift-click extends a selection**, moving the end nearer the click as xterm does,
+  and Shift-drag starts another one. **Right-click extends** it too, wherever the view
+  has the mouse (as xterm and kitty do), which is a way to extend that does not need
+  the host to pass Shift on. Each calls `onSelect` when the button is let go.
+- **Copy mode selects from a child that has taken the mouse, in every host.**
+  `copyMode` is a boolean or a `State<boolean>`, and while it is on the mouse and the
+  keys are the view's and the child is sent none of them: a plain drag selects, the
+  wheel reads the history, and `j`/`k`, the arrow keys, the page keys, `g` and `G`
+  move through it. Escape or `q` leaves, drops the selection and returns to the live
+  screen. It is tmux's copy mode without its keyboard cursor. The key that turns it
+  on is yours, like the key that copies -- every key the focused view has is the
+  child's, so it is a binding, consulted before the view -- and the element has the
+  class `is-copying` while it is on, for the app to say so.
+
+  ```js
+  const copyMode = new State(false);
+  const view = TerminalView({ copyMode, emulator: vt, onInput, onSelect: copy });
+  input.bind('ctrl+]', () => copyMode.set(true));
+  ```
 
 #### A paginator
 
