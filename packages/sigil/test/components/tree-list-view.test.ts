@@ -2337,3 +2337,302 @@ describe('a tree under a real router', () => {
     input.stop();
   });
 });
+
+describe('TreeListView() with an updateRow (SIG-816)', () => {
+  /** A process: its text carries what a reading changes, its value is what it is. */
+  function proc(name: string, cpu: number, kids?: TreeChoiceItem[]): TreeChoiceItem {
+    return kids === undefined
+      ? { text: `${name} ${cpu}%`, value: name }
+      : { items: kids, text: `${name} ${cpu}%`, value: name };
+  }
+
+  /** A reading of three processes, `init` over two children and a leaf beside it. */
+  function reading(cpu: number, over: { drop?: boolean } = {}): TreeChoiceItem[] {
+    return [
+      proc('init', cpu, [proc('sshd', cpu + 1), ...(over.drop ? [] : [proc('cron', cpu + 2)])]),
+      proc('kthreadd', cpu + 3),
+    ];
+  }
+
+  /** A tree over a state of readings that counts what is built and what is updated. */
+  function procs(
+    items: State<TreeChoiceItem[]>,
+    over: Partial<TreeListViewProps<string>> = {}
+  ): { built: string[]; host: Element; updated: string[] } {
+    const built: string[] = [];
+    const updated: string[] = [];
+    const host = tree<string>({
+      expanded: ['init'],
+      items,
+      row: (node) => {
+        built.push(node.text);
+        return node.text;
+      },
+      updateRow: (node, _info, content) => {
+        updated.push(node.text);
+        content.setText(node.text);
+        return true;
+      },
+      ...over,
+    });
+    return { built, host, updated };
+  }
+
+  it('should write a replaced node into the row it has, building nothing', () => {
+    const items = new State(reading(1));
+    const { built, host, updated } = procs(items);
+    const twisty = twistyOf(host, 'init 1%');
+    const label = drawing(host, 'sshd 2%');
+    const row = label.parent as Element;
+    built.length = 0;
+
+    items.set(reading(10));
+    flush();
+
+    expect(picture(host)).toEqual([
+      '❯ ├── ▾ init 10%',
+      '  │   ├──   sshd 11%',
+      '  │   └──   cron 12%',
+      '  └──   kthreadd 13%',
+    ]);
+    expect(built).toEqual([]);
+    expect(updated.sort()).toEqual(['cron 12%', 'init 10%', 'kthreadd 13%', 'sshd 11%']);
+    // the same elements, drawn again: the guide, the twisty and the label
+    expect(drawing(host, 'sshd 11%')).toBe(label);
+    expect(drawing(host, 'sshd 11%').parent).toBe(row);
+    expect(twistyOf(host, 'init 10%')).toBe(twisty);
+  });
+
+  it('should build a replaced node again with no updateRow, which is the rule it has always had', () => {
+    const items = new State(reading(1));
+    const { built, host } = procs(items, { updateRow: undefined });
+    built.length = 0;
+
+    items.set(reading(10));
+    flush();
+    picture(host);
+
+    expect(built.sort()).toEqual(['cron 12%', 'init 10%', 'kthreadd 13%', 'sshd 11%']);
+  });
+
+  it('should keep the cursor and the ticks on the row a replaced node was written into', () => {
+    const items = new State(reading(1));
+    const { host } = procs(items, { multiple: true });
+    press(host, 'down');
+    press(host, 'space');
+
+    items.set(reading(10));
+    flush();
+
+    expect(control(host).current.get()).toBe('sshd');
+    expect([...control(host).list.selection.selected.get()]).toEqual(['sshd']);
+    expect(picture(host)[1]).toContain('sshd 11%');
+  });
+
+  it('should activate the node now at a row, and not the one it was built for', () => {
+    const items = new State(reading(1));
+    const seen: string[] = [];
+    const { host } = procs(items, { onActivate: (_value, node) => void seen.push(node.text) });
+    press(host, 'down');
+
+    items.set(reading(10));
+    flush();
+    press(host, 'enter');
+
+    expect(seen).toEqual(['sshd 11%']);
+  });
+
+  it('should hand the hook the node, what row was told of it, and the element row drew', () => {
+    const items = new State(reading(1));
+    const asked: unknown[] = [];
+    const host = tree<string>({
+      expanded: ['init'],
+      items,
+      row: (node) => text(node.text),
+      updateRow: (node, info, content) => {
+        asked.push([node.text, info, content.text]);
+        content.setText(node.text);
+        return true;
+      },
+    });
+
+    items.set(reading(10));
+    flush();
+
+    expect(asked).toContainEqual([
+      'sshd 11%',
+      { branch: false, depth: 1, expanded: false, status: 'idle', text: 'sshd 11%' },
+      'sshd 2%',
+    ]);
+    expect(asked).toContainEqual([
+      'init 10%',
+      { branch: true, depth: 0, expanded: true, status: 'idle', text: 'init 10%' },
+      'init 1%',
+    ]);
+    expect(picture(host)[1]).toContain('sshd 11%');
+  });
+
+  it('should build a row again where the hook declines it, and only that one', () => {
+    const items = new State(reading(1));
+    const { built, host } = procs(items, {
+      updateRow: (node, _info, content) => {
+        if (node.value === 'cron') {
+          return false;
+        }
+        content.setText(node.text);
+        return true;
+      },
+    });
+    built.length = 0;
+
+    items.set(reading(10));
+    flush();
+
+    expect(picture(host)).toEqual([
+      '❯ ├── ▾ init 10%',
+      '  │   ├──   sshd 11%',
+      '  │   └──   cron 12%',
+      '  └──   kthreadd 13%',
+    ]);
+    expect(built).toEqual(['cron 12%']);
+  });
+
+  it('should build a row again, without asking, where its shape changed', () => {
+    const items = new State(reading(1));
+    const { built, host, updated } = procs(items);
+    built.length = 0;
+    updated.length = 0;
+
+    // `sshd` gains children (a leaf becoming a branch), `kthreadd` moves under
+    // `init` (a new depth), and `cron` has gone: only `init` is the shape it was
+    items.set([proc('init', 5, [proc('sshd', 6, [proc('worker', 7)]), proc('kthreadd', 8)])]);
+    flush();
+    picture(host);
+
+    expect(updated).toEqual(['init 5%']);
+    expect(built.sort()).toEqual(['kthreadd 8%', 'sshd 6%']);
+    expect(picture(host)[0]).toContain('init 5%');
+  });
+
+  it('should keep a row whose guide moved, and build nothing for it', () => {
+    const items = new State(reading(1));
+    const { built, host } = procs(items);
+    built.length = 0;
+
+    // `cron` is gone, so `sshd` is the last child and its guide changes to the last's
+    items.set(reading(10, { drop: true }));
+    flush();
+
+    expect(picture(host)).toEqual([
+      '❯ ├── ▾ init 10%',
+      '  │   └──   sshd 11%',
+      '  └──   kthreadd 13%',
+    ]);
+    expect(built).toEqual([]);
+  });
+
+  it('should build a row again where disabled changed, since the list took it from the node', () => {
+    const items = new State(reading(1));
+    // `kthreadd` is not disabled at 4% and is at 13%
+    const { built, host } = procs(items, { disabled: (node) => node.text === 'kthreadd 13%' });
+    built.length = 0;
+
+    items.set(reading(10));
+    flush();
+    picture(host);
+
+    expect(built).toEqual(['kthreadd 13%']);
+    press(host, 'end');
+    expect(control(host).current.get()).toBe('cron');
+  });
+
+  it('should write a node into a row that is not on screen without asking the hook', () => {
+    const many = (cpu: number): TreeChoiceItem[] =>
+      Array.from({ length: 40 }, (_, i) => proc(`p${i}`, cpu));
+    const items = new State(many(1));
+    const { built, host, updated } = procs(items, { expanded: [] });
+    built.length = 0;
+
+    items.set(many(10));
+    flush();
+    picture(host);
+
+    // ten rows are on screen and are written to; the rest are not built, so nothing
+    // asks for them, and scrolling to them draws what the new reading says
+    expect(updated.length).toBeLessThanOrEqual(10);
+    expect(built).toEqual([]);
+    control(host).current.set('p39');
+    flush();
+    expect(picture(host).join('\n')).toContain('p39 10%');
+  });
+
+  it('should not ask the hook for a row that scrolled out of view', () => {
+    const many = (cpu: number): TreeChoiceItem[] =>
+      Array.from({ length: 40 }, (_, i) => proc(`p${i}`, cpu));
+    const items = new State(many(1));
+    const { host, updated } = procs(items, { expanded: [] });
+    control(host).current.set('p39');
+    flush();
+    picture(host);
+    updated.length = 0;
+
+    items.set(many(10));
+    flush();
+
+    expect(picture(host).join('\n')).toContain('p39 10%');
+    expect(picture(host).join('\n')).not.toContain('p0 ');
+    expect(updated.every((text) => text.endsWith('10%'))).toBe(true);
+    expect(updated.length).toBeLessThanOrEqual(10);
+  });
+
+  it('should find a node by the text it has now', () => {
+    const items = new State(reading(1));
+    const { host } = procs(items, { find: true });
+
+    items.set([proc('init', 1, [proc('sshd', 2), proc('cron', 3)]), proc('zsh', 4)]);
+    flush();
+    press(host, 'z');
+
+    expect(control(host).current.get()).toBe('zsh');
+  });
+
+  it('should report a hook that throws, and take the readings after it', () => {
+    const items = new State(reading(1));
+    let explode = true;
+    const errors: unknown[] = [];
+    const previous = setErrorHandler((error) => void errors.push(error));
+    try {
+      const { host } = procs(items, {
+        updateRow: (node, _info, content) => {
+          if (explode && node.value === 'sshd') {
+            throw new Error('no row');
+          }
+          content.setText(node.text);
+          return true;
+        },
+      });
+
+      items.set(reading(10));
+      flush();
+      expect(errors.map((e) => (e as Error).message)).toContain('no row');
+
+      explode = false;
+      items.set(reading(20));
+      flush();
+      expect(picture(host)).toEqual([
+        '❯ ├── ▾ init 20%',
+        '  │   ├──   sshd 21%',
+        '  │   └──   cron 22%',
+        '  └──   kthreadd 23%',
+      ]);
+    } finally {
+      setErrorHandler(previous);
+    }
+  });
+
+  it('should refuse an updateRow that is not a function', () => {
+    expect(() =>
+      TreeListView({ items: ['a'], updateRow: 'no' as unknown as () => boolean })
+    ).toThrow(TypeError);
+  });
+});
