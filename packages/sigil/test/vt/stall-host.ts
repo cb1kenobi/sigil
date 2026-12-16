@@ -1,5 +1,6 @@
 import { createEmulator } from '../../src/vt/emulator.js';
 import { type EmulatorChild, spawnInEmulator } from '../../src/vt/spawn.js';
+import { HOLDS_PIPES } from './grandchild.js';
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -61,7 +62,7 @@ export async function stallScenario(
      }, 5);`;
   const child = spawnInEmulator(vt, execPath, [
     '-e',
-    `require('node:child_process').spawn(${JSON.stringify(execPath)}, ['-e', ${JSON.stringify(grandchild)}], { stdio: 'inherit' }).unref();
+    `require('node:child_process').spawn(${JSON.stringify(execPath)}, ['-e', ${JSON.stringify(grandchild)}], { ${HOLDS_PIPES}stdio: 'inherit' }).unref();
      const wait = setInterval(() => { if (require('node:fs').existsSync(${JSON.stringify(ready)})) { clearInterval(wait); } }, 5);`,
   ]);
   onSpawn(child);

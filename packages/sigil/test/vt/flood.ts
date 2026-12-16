@@ -6,6 +6,8 @@
  * `bun-quiet-host.ts` under Bun, so one definition of the scenario is what both measure.
  */
 
+import { HOLDS_PIPES } from './grandchild.js';
+
 /**
  * The script of a parent that starts a grandchild, waits to hear that it is up, and leaves.
  * The grandchild floods stdout, which is the pipe the host reads, **once its stdin has ended**.
@@ -33,7 +35,7 @@
 export function floodParent(execPath: string): string {
   const flood = `const b = 'x'.repeat(4096); const go = () => { while (process.stdout.write(b)); }; process.stdout.on('drain', go); process.stdout.write(b); go();`;
   const grandchild = `process.stdin.on('end', () => { ${flood} }); process.stdin.resume(); process.stderr.write('r');`;
-  return `const c = require('node:child_process').spawn(${JSON.stringify(execPath)}, ['-e', ${JSON.stringify(grandchild)}], { stdio: ['inherit', 'inherit', 'pipe'] }); c.stderr.once('data', () => process.exit(0));`;
+  return `const c = require('node:child_process').spawn(${JSON.stringify(execPath)}, ['-e', ${JSON.stringify(grandchild)}], { ${HOLDS_PIPES}stdio: ['inherit', 'inherit', 'pipe'] }); c.stderr.once('data', () => process.exit(0));`;
 }
 
 /**
