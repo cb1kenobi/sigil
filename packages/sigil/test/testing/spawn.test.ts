@@ -52,7 +52,7 @@ function runOnTerminal(
   return runOnTerminalWith({ timeout: SPAWN_RUN_TIMEOUT, ...opts });
 }
 
-/** A wait for output a child is about to write, given what the run is given. */
+/** A wait for a child that is yet to write, or to exit, given what the run is given. */
 const SHOWN = { timeout: SPAWN_RUN_TIMEOUT };
 
 /** What the child reports about itself, printed as JSON for one read. */
@@ -656,7 +656,7 @@ describe('runOnTerminal() with a terminal on stdin', { timeout: SPAWN_TEST_TIMEO
   it('should reject a wait the program exited before satisfying, showing the screen', async () => {
     const run = runOnTerminal({ source: `process.stdout.write('goodbye');`, stdin: true });
 
-    await expect(run.waitFor('hello')).rejects.toThrow(/exited before.*"hello".*goodbye/s);
+    await expect(run.waitFor('hello', SHOWN)).rejects.toThrow(/exited before.*"hello".*goodbye/s);
     await run;
   });
 
@@ -816,7 +816,7 @@ describe('runOnTerminal() with a terminal on stdin', { timeout: SPAWN_TEST_TIMEO
  */
 describe('the budget of the cases above (SIG-1235)', () => {
   const source = readFileSync(fileURLToPath(import.meta.url), 'utf8');
-  const blocks = [...source.matchAll(/^describe\(([\s\S]*?) => \{$/gm)]
+  const blocks = [...source.matchAll(/^describe\b([\s\S]*?) => \{$/gm)]
     .map((match) => match[1]!)
     .filter((head) => !head.includes('SIG-1235'));
 
