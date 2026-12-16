@@ -1867,7 +1867,7 @@ load.
 The first two are `CLIError`s, and the error handler asks one question of what it
 was handed: is it a `CLIError`? `CLIError` is the base class every deliberate
 report extends, and `UsageError` is its subclass for the first kind. Both are
-exported from `@ttylabs/sigil` and from `@ttylabs/sigil/error-handler`, so a
+exported from `@ttylabs/sigil`, so a
 caller can branch with `instanceof`; the third is whatever was thrown. A Node system
 error that escapes a `run()` (an `Error` with a string `code` and a string
 `syscall`) is the one thing that is not a `CLIError` and is still reported.
@@ -2103,7 +2103,7 @@ Phase 3 help and ANSI work plugs into, once there is a usage line to print and
 color to print it in:
 
 ```js
-import { errorHandler, renderError } from '@ttylabs/sigil/error-handler';
+import { errorHandler, renderError } from '@ttylabs/sigil';
 
 errorHandler(err, {
   render: (err, { state }) => `${renderError(err)}\n\n${usageFor(state?.cmd)}`,

@@ -46,7 +46,8 @@
 import type { Diagnostic } from './diagnostic.ts';
 import { factsOf, type CommandFacts, type RoutedBy } from './extract.ts';
 import { parseModule } from './parse-module.ts';
-import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
+import { CLIError } from '@ttylabs/sigil';
+import { escapeControls } from '@ttylabs/sigil/error-handler';
 import {
   type DirectoryRoutes,
   MANIFEST_FILES,

@@ -13,10 +13,10 @@
  * is to set the variable before the import.
  */
 
-import { CLIError } from '../../src/error-handler.js';
 import { main } from '../../src/index.js';
 import { effect, setErrorHandler, State } from '../../src/signals/index.js';
 import type { Schema } from '../../src/types.js';
+import { CLIError } from '../../src/util/cli-error.js';
 import { EventEmitter } from 'node:events';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 

@@ -1,5 +1,6 @@
+import { CLIError } from '@ttylabs/sigil';
 import { isPlainObject } from '@ttylabs/sigil/config';
-import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
+import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { __ } from '@ttylabs/sigil/i18n';
 import {
   isAlias,

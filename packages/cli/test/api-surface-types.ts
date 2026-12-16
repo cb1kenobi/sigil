@@ -190,13 +190,6 @@ export const PENDING_TYPES: readonly PendingTypes[] = [
         'Styles',
       ],
       './app': ['AppOptions'],
-      './error-handler': [
-        'CLIErrorOptions',
-        'ErrorHandler',
-        'ErrorHandlerOptions',
-        'ErrorRenderer',
-        'UsageErrorCode',
-      ],
       './extensions': [
         'ExtensionDeclaration',
         'ExtensionKind',

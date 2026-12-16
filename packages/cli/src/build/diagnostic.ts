@@ -8,8 +8,8 @@
  * to disagree about whether something was fatal.
  */
 
+import { CLIError } from '@ttylabs/sigil';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
-import { CLIError } from '@ttylabs/sigil/error-handler';
 import { byCodeUnit } from '@ttylabs/sigil/reference';
 
 /** How much a diagnostic means. */

@@ -62,8 +62,8 @@ import { syncReference, type Change, type ReferenceFile } from '../reference/wri
 import { writeDiagnostics, writeSummary } from '../report.ts';
 import { word } from '../shell.ts';
 import { appRuns } from './_inspect.ts';
-import { command, type AnyCommand } from '@ttylabs/sigil';
-import { CLIError, errorMessage, escapeControls } from '@ttylabs/sigil/error-handler';
+import { command, type AnyCommand, CLIError, errorMessage } from '@ttylabs/sigil';
+import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { writeOut } from '@ttylabs/sigil/output';
 import { isInside } from '@ttylabs/sigil/paths';
 import { commandSurface, inputSchemasJson } from '@ttylabs/sigil/reference';

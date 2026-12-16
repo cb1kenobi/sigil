@@ -44,9 +44,8 @@ import {
   SYNTAXES,
   type Tui,
 } from '../scaffold/index.ts';
-import { command, type AnyCommand } from '@ttylabs/sigil';
+import { command, type AnyCommand, CLIError } from '@ttylabs/sigil';
 import { confirm, select, text } from '@ttylabs/sigil/components/prompt';
-import { CLIError } from '@ttylabs/sigil/error-handler';
 import { writeOut, writeTo } from '@ttylabs/sigil/output';
 import { expand } from '@ttylabs/sigil/paths';
 import { which } from '@ttylabs/sigil/which';

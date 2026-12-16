@@ -1,5 +1,6 @@
 import { elementChildren, nameOf, ownText, settingAttrs, type XmlNode } from './names.js';
-import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
+import { CLIError } from '@ttylabs/sigil';
+import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { __ } from '@ttylabs/sigil/i18n';
 
 /**

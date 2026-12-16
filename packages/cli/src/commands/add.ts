@@ -42,10 +42,10 @@ import {
   type Registry,
 } from '../registry/index.ts';
 import { isQuiet, writeNote } from '../report.ts';
-import { command, type AnyCommand } from '@ttylabs/sigil';
+import { command, type AnyCommand, CLIError } from '@ttylabs/sigil';
 import { confirm } from '@ttylabs/sigil/components/prompt';
 import { table } from '@ttylabs/sigil/components/table';
-import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
+import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { canReadKeys } from '@ttylabs/sigil/input';
 import { writeOut } from '@ttylabs/sigil/output';
 import { byCodeUnit } from '@ttylabs/sigil/reference';

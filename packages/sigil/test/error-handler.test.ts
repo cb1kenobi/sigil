@@ -1,11 +1,7 @@
-import {
-  CLIError,
-  errorExitCode,
-  errorHandler,
-  errorMessage,
-  renderError,
-} from '../src/error-handler.js';
+import { errorExitCode, errorHandler, renderError } from '../src/error-handler.js';
 import type { ErrorContext, ParseState } from '../src/types.js';
+import { CLIError } from '../src/util/cli-error.js';
+import { errorMessage } from '../src/util/error-message.js';
 import { createWriteStream, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

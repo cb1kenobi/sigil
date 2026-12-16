@@ -1,4 +1,4 @@
-import { escapeControls as published } from '../../src/error-handler.js';
+import { escapeControls as published } from '../../src/error-handler-entry.js';
 import { escapeControls } from '../../src/util/escape-controls.js';
 import { ESCAPED } from '../invisible.js';
 import { describe, expect, it } from 'vitest';

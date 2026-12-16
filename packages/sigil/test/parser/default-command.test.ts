@@ -1,7 +1,7 @@
-import { CLIError } from '../../src/error-handler.js';
 import { main } from '../../src/index.js';
 import { parse } from '../../src/parser/parse.js';
 import { ErrorState, Internal, type ParseState, type Schema } from '../../src/types.js';
+import { CLIError } from '../../src/util/cli-error.js';
 import { diagnostic } from '../../src/util/diagnostic.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

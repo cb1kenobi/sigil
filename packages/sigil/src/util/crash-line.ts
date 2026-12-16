@@ -6,7 +6,7 @@
  * variant to the signals graph through the run's slot. It is a module of its own
  * and not part of the error handler because the second of those is called by
  * `src/index.ts` alone: `effectCrashLine()` was exported from
- * `@ttylabs/sigil/error-handler` for no reader outside the package, and the entry
+ * `@ttylabs/sigil` for no reader outside the package, and the entry
  * is where a name becomes API (SIG-1221).
  *
  * @module

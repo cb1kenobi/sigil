@@ -3,7 +3,7 @@
  *
  * A leaf module whose only import is the class it extends, so the parser, the
  * error handler and the published entry can all ask it without a cycle.
- * `@ttylabs/sigil` and `@ttylabs/sigil/error-handler` publish it.
+ * `@ttylabs/sigil` publishes it, and it alone (SIG-1232).
  */
 
 import { CLIError } from './cli-error.js';

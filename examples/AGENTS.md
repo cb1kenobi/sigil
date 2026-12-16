@@ -3113,7 +3113,7 @@ a message **addressed to the person running the app** is a `CLIError`, and the p
 is a plain `Error`. An example is what somebody copies, so it follows the rule rather than
 throwing `Error` for everything and leaving the class to the one place it matters.
 
-- **`CLIError`, imported from `@ttylabs/sigil/error-handler`.** The log browser's `environment()`
+- **`CLIError`, imported from `@ttylabs/sigil`** (it was `@ttylabs/sigil/error-handler` until SIG-1232). The log browser's `environment()`
   (`Cannot read <file>: ENOENT`) is the one that **reaches the error handler**: it runs in the
   entry's `run()` before `runApp()`, so as a plain `Error` a source run printed a stack and a built
   app printed `Something went wrong` with the file name nowhere in it. The editor's workspace

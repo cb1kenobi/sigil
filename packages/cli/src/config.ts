@@ -29,8 +29,9 @@
  * `"sourcemap": true` in the file, and the file wins over the built-in default.
  */
 
+import { CLIError } from '@ttylabs/sigil';
 import { createConfigSync, json, type ConfigLayer, type ConfigSchema } from '@ttylabs/sigil/config';
-import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
+import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { existsSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 

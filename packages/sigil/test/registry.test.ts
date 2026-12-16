@@ -135,10 +135,12 @@ describe('the registry', () => {
    * Entries that import one subpath twice already in their source, so their copy
    * does too. An explicit list rather than a rule, so that the next one is a
    * decision: `prompt` imports `../input/index.js` in two statements on `main`,
-   * and the file is being rewritten elsewhere.
+   * and the file is being rewritten elsewhere. It imports the root twice as well since
+   * SIG-1232: `UsageError` is the root's alone, and the parse types it already took from
+   * `../types.js` are in another module that the registry maps to the same entry.
    */
   const DUPLICATED: Readonly<Record<string, readonly string[]>> = {
-    prompt: [`${pkg.name}/input`],
+    prompt: [`${pkg.name}/input`, pkg.name],
   };
 
   it.each(names)('should import each subpath once, in %s', (name) => {

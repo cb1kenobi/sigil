@@ -13,9 +13,9 @@
  * which is module-wide.
  */
 
-import { CLIError } from '../src/error-handler.js';
 import { main } from '../src/index.js';
 import type { ParseState } from '../src/types.js';
+import { CLIError } from '../src/util/cli-error.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.hoisted(() => {

@@ -36,7 +36,8 @@
  * quadratic in its own length.
  */
 
-import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
+import { CLIError } from '@ttylabs/sigil';
+import { escapeControls } from '@ttylabs/sigil/error-handler';
 import {
   type Comment,
   type EcmaScriptModule,

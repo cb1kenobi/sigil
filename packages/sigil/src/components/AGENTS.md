@@ -19420,10 +19420,15 @@ and `state`, and `answerOr()` in `prompt.ts` is the whole of it.
 - **It is in `prompt.ts` rather than a module of its own** because a sibling
   module would need a subpath, a facade and a manifest entry to keep the prompt
   ejectable, for five functions only the prompt calls. `escapeControls` and
-  `UsageError` come in through `../error-handler.js` in one import, so the ejected
-  copy names that subpath once, which `registry.test.ts` requires. That puts the
+  `UsageError` came in through `../error-handler.js` in one import, so the ejected
+  copy named that subpath once, which `registry.test.ts` requires. That put the
   error handler's module on the prompt's graph: 46 modules and 274,435 B to 48 and
-  277,314 B for `components/prompt`, as of this change.
+  277,314 B for `components/prompt`, as of that change. Since SIG-1232 `UsageError` is
+  the root's alone, so the prompt imports `UsageError` from its leaf and
+  `escapeControls` and `assertOwnParse` from `../error-handler-entry.js`, which is the
+  `./error-handler` subpath's entry; the handler's module is off the prompt's graph, and the
+  copy names `@ttylabs/sigil` in two statements, beside `@ttylabs/sigil/input`'s two, on
+  `DUPLICATED` in `registry.test.ts`.
 - **Not done:** `number()`, `date()`, `path()`, `groupMultiselect()` and the rest.
   Each has its own answer type, and the five here are the ones the ticket named.
 

@@ -2,7 +2,7 @@
  * An error Node raised from a system call.
  *
  * A leaf module with no imports, so the error handler and the toolchain can ask
- * it without a cycle. `@ttylabs/sigil/error-handler` publishes it.
+ * it without a cycle. `@ttylabs/sigil/error-handler` publishes it, and the root does not.
  */
 
 /**

@@ -2,9 +2,9 @@ import { createDoc, diskText, shownPath, tabLabels } from '../src/documents.ts';
 import { MAX_PREVIEW } from '../src/preview.ts';
 import { App, stylesheet } from '../src/root.tsx';
 import { createWorkspace, type Workspace, WorkspaceContext } from '../src/workspace.ts';
+import { CLIError } from '@ttylabs/sigil';
 import { type App as RunningApp, runApp } from '@ttylabs/sigil/app';
 import type { Element } from '@ttylabs/sigil/element';
-import { CLIError } from '@ttylabs/sigil/error-handler';
 import { provideContext } from '@ttylabs/sigil/renderer';
 import {
   createTestTerminal,

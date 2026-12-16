@@ -16,7 +16,7 @@ import {
   shasums,
 } from './runtimes-fixture.js';
 import { tempDir } from './temp.js';
-import { CLIError } from '@ttylabs/sigil/error-handler';
+import { CLIError } from '@ttylabs/sigil';
 import {
   existsSync,
   mkdirSync,

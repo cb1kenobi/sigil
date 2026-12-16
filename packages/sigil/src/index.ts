@@ -1,5 +1,5 @@
 import debug from './debug/index.js';
-import { errorHandler, errorMessage } from './error-handler.js';
+import { errorHandler } from './error-handler.js';
 import { fireBeforeError, stateFromError } from './error-hooks.js';
 import { assertSerialized, formatFor } from './format.js';
 import { loadCatalog } from './i18n/index.js';
@@ -19,6 +19,7 @@ import {
 } from './types.js';
 import { effectCrashLine } from './util/crash-line.js';
 import { diagnostic } from './util/diagnostic.js';
+import { errorMessage } from './util/error-message.js';
 import { escapeControls } from './util/escape-controls.js';
 import { runCrashes, setRunExitCode } from './util/run-slot.js';
 import { trimTrailingNewlines } from './util/trim-trailing-newlines.js';
@@ -26,7 +27,9 @@ import { trimTrailingNewlines } from './util/trim-trailing-newlines.js';
 export * from './types.js';
 export { command } from './command.js';
 export { options } from './options.js';
-export { errorExitCode, errorHandler, errorMessage, renderError } from './error-handler.js';
+export { errorExitCode, errorHandler, renderError } from './error-handler.js';
+// written in a leaf module so that a layer below this one can ask it without the handler
+export { errorMessage } from './util/error-message.js';
 import { CLIError } from './util/cli-error.js';
 export { CLIError, type CLIErrorOptions } from './util/cli-error.js';
 export { UsageError, type UsageErrorCode } from './util/usage-error.js';

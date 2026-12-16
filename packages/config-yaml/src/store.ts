@@ -4,6 +4,7 @@ import { assertReadable, rootOf, type ReadShape } from './read.js';
 import { yamlCanHold } from './represent.js';
 import { candidates, reshape, shapeOf, type Shape } from './shape.js';
 import { applyInto } from './write.js';
+import { CLIError } from '@ttylabs/sigil';
 import {
   claim,
   isPlainObject,
@@ -16,7 +17,7 @@ import {
   type WritableConfigStore,
   type WriteOptions,
 } from '@ttylabs/sigil/config';
-import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
+import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { __ } from '@ttylabs/sigil/i18n';
 import { expand } from '@ttylabs/sigil/paths';
 import { Document, LineCounter, parseDocument, type ToStringOptions } from 'yaml';

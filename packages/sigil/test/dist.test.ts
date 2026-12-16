@@ -1358,7 +1358,9 @@ const CEILINGS: Record<string, [kib: number, measured: number]> = {
   'components/treemap': [495, 253_183],
   'components/typewriter': [416, 212_588],
   element: [229, 117_143],
-  'error-handler': [21, 10_554],
+  // SIG-1232: the handler and the classes left for the root, and what is left is 3,393 B over
+  // six modules; it was 10,554 B over twenty-one with them
+  'error-handler': [12, 6_800],
   // SIG-992: the mount path, 24,248 B over twelve modules -- the manifest reader, the route
   // name rules it shares with `routes.ts`, and the installed-record reader. The spawn is a
   // chunk of its own that nothing here imports statically

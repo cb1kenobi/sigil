@@ -5,8 +5,8 @@ import {
   templateDiagnostics,
 } from '../../src/build/compile-templates.js';
 import { MODULE_RE } from '../../src/build/index.js';
+import { CLIError } from '@ttylabs/sigil';
 import { renderToString } from '@ttylabs/sigil/element';
-import { CLIError } from '@ttylabs/sigil/error-handler';
 import { createRoot } from '@ttylabs/sigil/renderer';
 import { runComponent, ui } from '@ttylabs/sigil/template';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';

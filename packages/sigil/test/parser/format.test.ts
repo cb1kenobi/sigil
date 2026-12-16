@@ -1,11 +1,12 @@
 import { completionSpec } from '../../src/completion/spec.js';
 import { commandCatalog } from '../../src/components/catalog.js';
-import { CLIError, errorHandler, renderError } from '../../src/error-handler.js';
+import { errorHandler, renderError } from '../../src/error-handler.js';
 import { main } from '../../src/index.js';
 import { parse } from '../../src/parser/parse.js';
 import { commandSurface } from '../../src/reference/surface.js';
 import { getQuiet, setQuiet } from '../../src/style/output.js';
 import { Internal, type OutputFormat, type Schema } from '../../src/types.js';
+import { CLIError } from '../../src/util/cli-error.js';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';

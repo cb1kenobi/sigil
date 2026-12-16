@@ -34,7 +34,8 @@
  * renderer has it -- a `<platform>` is not an HTML tag.
  */
 
-import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
+import { CLIError } from '@ttylabs/sigil';
+import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { defaultPassthroughNote, formatValue, listedSpellings } from '@ttylabs/sigil/help';
 import {
   commandSlotIsOptional,

@@ -1,5 +1,5 @@
+import { errorMessage } from '@ttylabs/sigil';
 import { atPath, isArrayIndex, isPlainObject } from '@ttylabs/sigil/config';
-import { errorMessage } from '@ttylabs/sigil/error-handler';
 
 /**
  * What YAML cannot hold, asked before a write rather than discovered after one.

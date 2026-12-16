@@ -60,8 +60,9 @@ import {
   type Runtime,
   type Target,
 } from './compile.ts';
+import { CLIError } from '@ttylabs/sigil';
 import { renameWithRetrySync } from '@ttylabs/sigil/config';
-import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
+import { escapeControls } from '@ttylabs/sigil/error-handler';
 import {
   digestOf,
   parseIntegrity,

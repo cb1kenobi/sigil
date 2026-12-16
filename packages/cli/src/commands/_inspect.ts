@@ -63,9 +63,10 @@ import {
 import { CONFIG_FILES, readSigilConfig, type SigilConfig } from '../config.ts';
 import { reportLevel, writeDiagnostics, writeNote, writeSummary } from '../report.ts';
 import { word } from '../shell.ts';
+import { CLIError } from '@ttylabs/sigil';
 import { table } from '@ttylabs/sigil/components/table';
 import type { TextRun } from '@ttylabs/sigil/element';
-import { CLIError, escapeControls, isSystemError } from '@ttylabs/sigil/error-handler';
+import { escapeControls, isSystemError } from '@ttylabs/sigil/error-handler';
 import { SIGIL_KEYS } from '@ttylabs/sigil/internal/i18n-keys';
 import { writeOut } from '@ttylabs/sigil/output';
 import { isInside } from '@ttylabs/sigil/paths';

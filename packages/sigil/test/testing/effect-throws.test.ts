@@ -1,9 +1,9 @@
 import { stopwatch } from '../../src/components/clock.js';
-import { CLIError } from '../../src/error-handler.js';
 import { type App, runApp } from '../../src/renderer/app.js';
 import { render } from '../../src/renderer/index.js';
 import { createEffects } from '../../src/signals/index.js';
 import { createTestTerminal, frame } from '../../src/testing/index.js';
+import { CLIError } from '../../src/util/cli-error.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**

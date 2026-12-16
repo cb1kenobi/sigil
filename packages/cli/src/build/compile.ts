@@ -33,7 +33,8 @@
  * darwin and is not optional there.
  */
 
-import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
+import { CLIError } from '@ttylabs/sigil';
+import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { removeScratch } from '@ttylabs/sigil/extensions/install';
 import { whichSync } from '@ttylabs/sigil/which';
 import { spawnSync } from 'node:child_process';

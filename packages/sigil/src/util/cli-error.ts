@@ -2,8 +2,8 @@
  * A failure the program reports on purpose.
  *
  * A leaf module with no imports, so the parser, the error handler and the
- * published entry can all ask it without a cycle. `@ttylabs/sigil` and
- * `@ttylabs/sigil/error-handler` publish it.
+ * published entry can all ask it without a cycle. `@ttylabs/sigil` publishes
+ * it, and it alone (SIG-1232).
  */
 
 /**

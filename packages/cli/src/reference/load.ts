@@ -44,8 +44,8 @@
 import { displayPath } from '../build/diagnostic.ts';
 import { discoverApp, type DiscoveredApp } from '../build/discover.ts';
 import { SCHEMA_EXPORT } from '../build/generate.ts';
+import { CLIError } from '@ttylabs/sigil';
 import type { Schema } from '@ttylabs/sigil';
-import { CLIError } from '@ttylabs/sigil/error-handler';
 import { pathToFileURL } from 'node:url';
 
 /** Where to find an app, and which entry to read. */

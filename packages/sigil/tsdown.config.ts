@@ -159,7 +159,7 @@ const config: UserConfig = defineConfig({
     components: './src/components/index.ts',
     config: './src/config/index.ts',
     element: './src/element/index.ts',
-    'error-handler': './src/error-handler.ts',
+    'error-handler': './src/error-handler-entry.ts',
     extensions: './src/extensions/index.ts',
     'extensions/install': './src/extensions/install/index.ts',
     form: './src/form/index.ts',

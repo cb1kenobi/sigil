@@ -21,6 +21,7 @@ import {
   visibleEntries,
 } from './files.ts';
 import { cannotRead, type PreviewFor, readPreview } from './preview.ts';
+import { CLIError } from '@ttylabs/sigil';
 import { useApp } from '@ttylabs/sigil/app';
 import {
   confirmModal,
@@ -31,7 +32,6 @@ import {
   TextField,
 } from '@ttylabs/sigil/components';
 import { type Element, printable } from '@ttylabs/sigil/element';
-import { CLIError } from '@ttylabs/sigil/error-handler';
 import type { InputRouter, KeyEvent } from '@ttylabs/sigil/input';
 import {
   createEffect,
