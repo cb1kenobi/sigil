@@ -396,7 +396,7 @@ describe.runIf(WINDOWS)('what Windows answers to a removal and a write it refuse
       }
 
       // and the same PowerShell, with no streams and not detached, runs it
-      const attached = await startedBy({ detached: true });
+      const attached = await startedBy({ detached: false });
 
       console.info(`a PowerShell that is not detached, no streams: ${JSON.stringify(attached)}`);
       expect(attached.marked, 'a PowerShell that was not detached did not run its script').toBe(
