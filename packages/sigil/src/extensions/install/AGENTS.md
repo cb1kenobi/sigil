@@ -2748,10 +2748,59 @@ asserted by reading the record and the mount's directory back.
       that handle after `spawn()` returns, so the first run saw the removal succeed on node 26: every
       holder writes `HOLD_READY` and its starter waits for it. PowerShell started detached with no
       output of its own wrote nothing on any of the three jobs, with `-Command` and `-File` both, and
-      started not detached with its output in a file it worked on all three (why is not known); it
+      started not detached with its output in a file it worked on all three (the cause is recorded
+      below, SIG-1162: it was `detached`, and the output file was never the difference); it
       is started by a small node program of its own so that `taskkill /T` ends the pair, which
       `releaseHolders()` does before the directory is removed.
-      **A PowerShell that reports nothing is named and ended (SIG-1131, SIG-1162).** On PR #1086's
+
+      **A PowerShell started detached ends with status 0 before it runs a line, whatever its
+      streams are (SIG-1162).** `detached: true` is `DETACHED_PROCESS` on Windows, a process with no
+      console, and Windows PowerShell 5.1 (`5.1.26100.34029`) and PowerShell 7 both exit `0` 59 to
+      151 ms after they start and run **nothing**: not the script, not a `-Command` that writes a
+      file, not `-Command 'exit 7'` (which exits `0`, so the command was never evaluated), and not
+      `-?`, which prints nothing. Nothing reaches an error stream, so a holder written that way
+      holds nothing and says nothing, which is what the ticket saw. Measured on `windows-latest`
+      (`windows-2025-vs2026`) with temporary probes on PR #1169. The first run was cancelled by the next push on two of its three
+      jobs, so the rows down to `windowsHide` off (detached or not, the four `stdio` shapes, the
+      controls) were measured on node 22, 24 and 26 and agree, and `-WindowStyle`, `-Command`, `pwsh.exe`, the cmdlet, the minimal
+      environment and the child of a detached node on node 26 only; nothing measured disagrees:
+
+      | how PowerShell was started (`powershell.exe -NoProfile -NonInteractive -File`)                  | answer                                     |
+      | ----------------------------------------------------------------------------------------------- | ------------------------------------------ |
+      | not detached, `stdio: 'ignore'`, `'file'` or `'pipe'`                                           | script ran, mark written in 130 to 310 ms  |
+      | **detached**, `stdio: 'ignore'`, a file, a pipe or inherited                                    | exit 0 in 59 to 139 ms, mark never written |
+      | detached, `windowsHide` off, `-WindowStyle Hidden`, `-Command`, a cmdlet, a minimal environment | the same                                   |
+      | detached, `pwsh.exe` (PowerShell 7)                                                             | the same, exit 0 in 112 ms                 |
+      | **not detached, but a child of a detached node with no streams**                                | script ran                                 |
+      | the controls, detached: `node -e` and `cmd /c`                                                  | ran                                        |
+
+      Which flag it is was isolated by calling `CreateProcess` from a PowerShell (itself attached) with
+      each creation flag, once with its standard handles opened on `nul` and inherited and once with none: `0`,
+      `CREATE_NO_WINDOW`, `CREATE_NEW_PROCESS_GROUP`, `CREATE_NEW_CONSOLE` and
+      `CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP` all ran the script and were still running when
+      the probe ended them at 4 s; `DETACHED_PROCESS` and `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP`
+      each exited `0` in 104 to 151 ms with no mark, with handles to `nul` and with none. So it is the
+      missing console and nothing else, and that is what `stdio` could never change. **Why**
+      PowerShell ends quietly rather than failing is PowerShell's and was not measured: no exit code
+      other than `0`, no output and no event-log probe says. Runs: 49724535296 (jobs 153175880285,
+      153175880177, 153175880327: the table above), 49728765401 (job 153191014886: `exit 7` and
+      `-?`) and 49734565412 (jobs 153208885883, 153208885824: the flags).
+
+      **What follows, and what does not.** The locker is the answer and was already the right shape:
+      a detached node that starts PowerShell **not** detached with `windowsHide`, which is
+      `CREATE_NO_WINDOW` and so a hidden console of its own. `PS_FLAGS` in `locker.ts` says so where
+      the arguments are, and the file the locker gives PowerShell for its output is for reading what it
+      printed, and not what makes it run (it was thought to be). The workaround is kept because it
+      **is** the thing a holder needs: `detached` is the only way node has to ask for a process that
+      outlives its parent without being its child, and for PowerShell it does not work.
+      `should end a PowerShell started detached before it runs a line, and run one that is not` in
+      `real-busy.test.ts` asserts the table's two halves on every Windows job, so a PowerShell or an
+      image that changes the answer is a failure that says which half moved, and not a holder that
+      holds nothing in silence. It **does not explain the stalls** below: a PowerShell that stalls is a
+      running one that says nothing for 15 s, seen once in twelve jobs, with a console; the cause of that is
+      still not known and this finding is not it.
+
+      **A PowerShell that reports nothing is named and ended (SIG-1131).** On PR #1086's
       first attempt (run 49206822455, node 22) the premise "should refuse the write to a file opened
       with no sharing" waited its 60 s and read an empty `locked` file and an empty log: no `locked`,
       no `failed:`, no exit, no spawn `error`, on a runner that ran 217 other tests at their usual
@@ -2780,9 +2829,10 @@ asserted by reading the record and the mount's directory back.
       line (a hung one, as far as anything outside can tell), with a `wait` of 8 s, and asserts two
       were spawned, only the second `began`, the locker saw the first go and the write is refused. The
       locker's logic was also run on macOS against a stand-in that stalls, to see it end the first and
-      give up after the second. **The cause is not known** and nothing here claims one: the first
-      time a CI log carries `spawned` with no `began` it is PowerShell not reaching its script, and
-      `began` with no `said` is the open itself (SIG-1162 is the open question). A holder of a
+      give up after the second. **The cause of the stall is not known** and nothing here claims one (a detached PowerShell, SIG-1162
+      above, ends rather than stalls and is not it): the first time a CI log carries `spawned` with no
+      `began` it is PowerShell not reaching its script, and `began` with no `said` is the open
+      itself. A holder of a
       directory that never writes `HOLD_READY` is named the same way: the wrapper and the compile
       preload stop with `the holder never started` and exit 5 rather than go on with nothing held,
       which would have failed later on an assertion about a leftover that was never there.

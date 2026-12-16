@@ -1944,8 +1944,10 @@ All figures are as of 2026-12-14.
   be there. A budget of under a minute is below a stall, which is what
   SIG-1198's failed attempt looked like (a timeout at 10.2 minutes into the job
   beside two detected windows, though a second at 13.4 minutes was not
-  explained). SIG-1162, SIG-1212 and SIG-1213 were not shown to be this: their
-  timing fits, and no probe reproduced those symptoms.
+  explained). SIG-1212 and SIG-1213 were not shown to be this: their
+  timing fits, and no probe reproduced those symptoms. SIG-1162 was not this either, and was
+  explained: it is a PowerShell started detached, which ends at once (the entry on it in
+  `packages/sigil/src/extensions/install/AGENTS.md`).
 - **The two files that failed on a spawn are given the budget a `git` test is
   (SIG-1235).** `spawn.test.ts` (`runOnTerminal()`) and the `closed-pipe.test.ts` of
   `@ttylabs/cli` kept vitest's 10 s, and five runs of four cases failed in three PRs on
