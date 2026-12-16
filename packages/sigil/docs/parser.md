@@ -818,7 +818,7 @@ even when a later one is missing.
 | `multiple`  | `boolean`               | Collect into an array                    |
 | `name`      | `string`                | Required                                 |
 | `required`  | `boolean`               |                                          |
-| `transform` | `(value, state) => any` | Runs before type coercion                |
+| `transform` | `(value, state) => any` | Runs before coercion, on the raw input   |
 | `type`      | `DataType`              | Defaults to `string`                     |
 
 ## Options
@@ -1196,7 +1196,7 @@ declared, `-vXY=z` sets `-v` and leaves the positional `-XY=z`.
 | `multiple`  | `boolean`               | Repeatable; collects into an array           |
 | `negate`    | `boolean`               | Force or suppress negation                   |
 | `required`  | `boolean`               | Option must be present                       |
-| `transform` | `(value, state) => any` | Runs before type coercion                    |
+| `transform` | `(value, state) => any` | Runs before coercion, on the raw input       |
 | `type`      | `OptionDataType`        | Defaults to `bool` for flags, else `string`  |
 
 ## Data types
@@ -1296,7 +1296,26 @@ declared type. Non-string defaults are passed through untouched, so
 value comes from a default or the environment is wrapped in an array.
 
 A user `transform` runs before type coercion, and only on values parsed from
-`argv` — not on defaults or environment fallbacks.
+`argv` — not on defaults or environment fallbacks. What it is handed is the value
+as argv wrote it, so an `int` option's transform receives the string `'8080'`:
+
+| Declaration                                    | The `value` a `transform` is handed                                 |
+| ---------------------------------------------- | ------------------------------------------------------------------- |
+| an option that takes a value                   | a string, once per use -- `multiple` runs it again, not on an array |
+| a flag, or its negated twin                    | a boolean                                                           |
+| a counter                                      | `true` for a bare use, a number for `-v=3`                          |
+| an argument                                    | a string                                                            |
+| a variadic argument (`<files...>`, `multiple`) | the array of strings, once                                          |
+
+`type` and `choices` apply afterward, so neither changes it. The types say so where
+they can: a `transform` written on an option whose format carries a hint
+(`'--port <n>'`, `'--name [n]'`) takes a `string`, in `command()`, in `options()` and in a
+plain schema, and a `transform` on an argument in a `command()` call takes a `string` or a
+`string[]` by its name and `multiple`. A parameter annotated as something else, such as
+`(v: number)` on `'--port <n>'`, is an error. A flag, a counter, an option made to take a
+value by `choices`, `hint` or `complete` alone, and an argument in a plain schema keep
+`any`: which of those a declaration is depends on the properties beside the
+`transform`, which the type cannot read while it is still typing the `transform`.
 
 ## Terminator and leftovers
 

@@ -1,4 +1,5 @@
 import type { CommandDeclaration } from './command-declaration.js';
+import type { ArgInput } from './infer.js';
 import type { Argument, Command, OptionDeclarations } from './types.js';
 
 /**
@@ -8,6 +9,33 @@ import type { Argument, Command, OptionDeclarations } from './types.js';
  * type itself, so `typeof held` shows no wrapper (SIG-1151).
  */
 type Uninferred<T> = [T][T extends unknown ? 0 : never];
+
+/**
+ * An `Argument` that gives its `transform` no type, so the entry that is still being
+ * checked against the declaration the arguments are inferred from adds no signature of
+ * its own to the one the typed constituent gives (SIG-1154). `undefined` has none.
+ */
+export type ArgumentUntyped = Argument & { transform?: undefined };
+
+/**
+ * The `args` of the constituent that types a `transform` (SIG-1154): each entry is the wide
+ * `Argument` with the value its own `name` and `multiple` say `transform` is handed, which
+ * is `ArgInput`. `N` and `M` are tuples of the names and of the `multiple` flags, each read
+ * off the arguments by a mapped type of its own, because a mapped type is the one place
+ * TypeScript reads a literal out of an entry that holds an unannotated `transform`: the
+ * entry as a whole is not inferable while the arrow is untyped, and one property of it is.
+ * Where it does not -- TypeScript 5.0 through 5.3 hand back `readonly string[]` -- an entry's
+ * name is `string` and the value is `any`, which is what it was before.
+ */
+export type ArgumentsOf<N extends readonly unknown[], M extends readonly unknown[]> =
+  | {
+      [I in keyof N]:
+        | string
+        | (Argument<ArgInput<N[I], I extends keyof M ? M[I] : unknown>> & { name: N[I] });
+    }
+  | {
+      [I in keyof M]: string | (ArgumentUntyped & { multiple?: M[I] });
+    };
 
 /**
  * Declares a command, deriving what `run()` sees in `argv` from what the command
@@ -97,6 +125,14 @@ type Uninferred<T> = [T][T extends unknown ? 0 : never];
  * TypeScript 5 a call that fails both is reported on `command`, with `never` in the
  * message, and a `command` passed as a value is no longer instantiated per call.
  *
+ * `N` and `M` exist for one thing, the type of an argument `transform`'s value (SIG-1154):
+ * the names and the `multiple` flags of `args`, read by a mapped tuple each in the constituent
+ * that carries `ArgumentsOf`. Nothing returns them, and an explicit type argument list stops them
+ * being inferred, so the value is `any` there. The other constituent spells the wide list with
+ * `ArgumentUntyped`, which has no signature to add: two constituents that each gave one would
+ * leave the arrow no contextual signature at all. An option's value is typed by its key, which is
+ * `OptionDeclarations`' own pattern and needs nothing here.
+ *
  * A call that declares neither options nor args leaves `O` and `A` at `{}` and `[]`.
  * `Command` is invariant in `A`, so `Command<{}, []>` and the wide `Command` are not
  * assignable to each other (SIG-1171). Nothing was declared, so `argv` is already the
@@ -116,13 +152,17 @@ export function command<
   // the wide type, and one wide part makes the whole `argv` wide again.
   const O extends OptionDeclarations = {},
   const A extends readonly (string | Argument)[] = [],
+  // what each entry of `args` called itself and whether it said `multiple`, read for the type
+  // of a `transform`'s value and for nothing else (SIG-1154). Wide until they are read.
+  const N extends readonly unknown[] = readonly unknown[],
+  const M extends readonly unknown[] = readonly unknown[],
 >(
   // `options` on the first constituent is a naked `O`: not the conditional, and not
   // intersected with the wide map. 5.0 reads a `const` type parameter through a naked
   // `O` and not through the conditional, and 5.0 through 5.2 lose it when this
   // constituent is the one intersected (SIG-1155, SIG-1168).
   decl: (
-    | CommandDeclaration<O, A, A | readonly (string | Argument)[], O>
+    | CommandDeclaration<O, A, A | readonly (string | ArgumentUntyped)[], O>
     // The wide args list, so an unannotated argument `transform` is still checked
     // against `Transformer` when `A` is `any` (SIG-1170). `options` is this
     // declaration's own, intersected with the wide map: that types an unannotated
@@ -133,7 +173,7 @@ export function command<
     // `any | OptionDeclarations` is `any`, and both forms were typed before this
     // change. Typing them again puts a conditional where `O` is inferred from, and
     // 5.0 through 5.2 infer `string` for `choices`.
-    | (CommandDeclaration<O, A, readonly (string | Argument)[]> & {
+    | (CommandDeclaration<O, A, ArgumentsOf<N, M>> & {
         options?: OptionDeclarations;
       })
   ) &

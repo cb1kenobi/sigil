@@ -207,7 +207,7 @@ describe('an unannotated transform under strict', () => {
         '--port <n>': {
           type: 'int',
           transform: (v) => {
-            expectType<any>()<typeof v>(true);
+            expectType<string>()<typeof v>(true);
             return Number(v) * 2;
           },
         },
@@ -225,7 +225,7 @@ describe('an unannotated transform under strict', () => {
         '--port <n>': {
           type: 'int',
           transform(v, state) {
-            expectType<any>()<typeof v>(true);
+            expectType<string>()<typeof v>(true);
             expectType<ParseState>()<typeof state>(true);
             return Number(v) * 2;
           },
@@ -312,14 +312,14 @@ describe('an unannotated transform in the args of a command() call', () => {
           name: '<count>',
           type: 'int',
           transform: (v) => {
-            expectType<any>()<typeof v>(true);
+            expectType<string>()<typeof v>(true);
             return `${v}`;
           },
         },
         {
           name: '[rest...]',
           transform(v, state) {
-            expectType<any>()<typeof v>(true);
+            expectType<string[]>()<typeof v>(true);
             expectType<ParseState>()<typeof state>(true);
             return v;
           },
@@ -403,6 +403,382 @@ describe('an unannotated transform when A is any or left at its default', () => 
         },
       ],
       options: { '--port <n>': { type: 'int', transform: (v) => Number(v) } },
+    });
+    expect(true).toBe(true);
+  });
+});
+
+// SIG-1154. A transform runs before type coercion, so what it is handed is the raw input, and
+// the type says so wherever the declaration lets a type read it: a string for an option whose
+// format carries a hint, the dots or `multiple` of an argument for a string or an array of
+// them. The runtime half comes first, because a type that is wrong at run time is the one
+// thing worse than `any`.
+describe('what a transform is handed at run time', () => {
+  type Seen = [name: string, value: unknown][];
+
+  function recorder(seen: Seen): (name: string) => (value: unknown) => undefined {
+    return (name) => (value) => {
+      seen.push([name, value]);
+      return undefined;
+    };
+  }
+
+  it('should hand a valued option a string, whatever its data type and however it was spelled', async () => {
+    const seen: Seen = [];
+    const t = recorder(seen);
+    await parse({
+      argv: ['--port', '8080', '--when=2024-06-15', '-n', '3', '--on', 'yes'],
+      schema: {
+        options: {
+          '--port <n>': { type: 'int', transform: t('port') },
+          '--when [d]': { type: 'date', transform: t('when') },
+          '-n, --count <n>': { type: 'number', transform: t('count') },
+          '--on <b>': { type: 'bool', transform: t('on') },
+        },
+      },
+    });
+    expect(seen).toEqual([
+      ['port', '8080'],
+      ['when', '2024-06-15'],
+      ['count', '3'],
+      ['on', 'yes'],
+    ]);
+  });
+
+  it('should hand a repeated option one string per use, not an array', async () => {
+    const seen: Seen = [];
+    await parse({
+      argv: ['--tag', 'a', '--tag=b'],
+      schema: { options: { '--tag <t>': { multiple: true, transform: recorder(seen)('tag') } } },
+    });
+    expect(seen).toEqual([
+      ['tag', 'a'],
+      ['tag', 'b'],
+    ]);
+  });
+
+  it('should hand a flag a boolean, and a counter a boolean or a number', async () => {
+    const seen: Seen = [];
+    const t = recorder(seen);
+    await parse({
+      argv: ['--verbose', '--no-color', '--force=false', '-q', '-q', '-n=5'],
+      schema: {
+        options: {
+          '--verbose': { transform: t('verbose') },
+          '--color': { transform: t('color') },
+          '--no-color': { transform: t('no-color') },
+          '--force': { transform: t('force') },
+          '-q, --quiet': { type: 'count', transform: t('quiet') },
+          '-n, --level': { type: 'count', transform: t('level') },
+        },
+      },
+    });
+    expect(seen).toEqual([
+      ['verbose', true],
+      ['no-color', false],
+      ['force', false],
+      ['quiet', true],
+      ['quiet', true],
+      ['level', 5],
+    ]);
+  });
+
+  it('should not run a transform on an environment value or a default', async () => {
+    const seen: Seen = [];
+    const t = recorder(seen);
+    const schema: Schema = {
+      options: {
+        '--home [d]': { env: 'SIG1154_HOME', default: 'fallback', transform: t('home') },
+        '--name [n]': { default: 'ada', transform: t('name') },
+      },
+    };
+    const result = await parse({ argv: [], env: { SIG1154_HOME: '/somewhere' }, schema });
+    expect(result.argv).toMatchObject({ home: '/somewhere', name: 'ada' });
+    expect(seen).toEqual([]);
+  });
+
+  it('should hand an argument a string, and a variadic one the whole array of strings', async () => {
+    const seen: Seen = [];
+    const t = recorder(seen);
+    await parse({
+      argv: ['7', 'a', 'b', 'c'],
+      schema: {
+        args: [
+          { name: '<count>', type: 'int', choices: [7], transform: t('count') },
+          { name: '[rest...]', transform: t('rest') },
+        ],
+      },
+    });
+    expect(seen).toEqual([
+      ['count', '7'],
+      ['rest', ['a', 'b', 'c']],
+    ]);
+
+    seen.length = 0;
+    await parse({
+      argv: ['a', 'b'],
+      schema: { args: [{ name: 'files', multiple: true, transform: t('files') }] },
+    });
+    expect(seen).toEqual([['files', ['a', 'b']]]);
+  });
+});
+
+describe('the value a transform is typed with', () => {
+  // the key is what decides it: a hint in the key is an option that takes a value, and a
+  // value is a string at that point whatever `type` or `choices` go on to make of it
+  it('should be a string for a key that carries a hint, in every place options are declared', () => {
+    command({
+      options: {
+        '--port <n>': {
+          type: 'int',
+          transform: (v) => {
+            expectType<string>()<typeof v>(true);
+            return Number(v);
+          },
+        },
+        '--name [n]': {
+          transform(v, state) {
+            expectType<string>()<typeof v>(true);
+            expectType<ParseState>()<typeof state>(true);
+            return v;
+          },
+        },
+        '-t, --tag <t>': {
+          multiple: true,
+          choices: ['a', 'b'],
+          transform: (v) => {
+            expectType<string>()<typeof v>(true);
+            return v;
+          },
+        },
+      },
+    });
+
+    options({
+      '--port <n>': {
+        type: 'int',
+        transform: (v) => {
+          expectType<string>()<typeof v>(true);
+          return Number(v);
+        },
+      },
+    });
+
+    const schema: Schema = {
+      options: {
+        '--port <n>': {
+          transform: (v) => {
+            expectType<string>()<typeof v>(true);
+            return v;
+          },
+        },
+      },
+      commands: {
+        nested: {
+          options: {
+            '--out [dir]': {
+              transform: (v) => {
+                expectType<string>()<typeof v>(true);
+                return v;
+              },
+            },
+          },
+        },
+      },
+    };
+    expect(schema.options).toBeDefined();
+  });
+
+  it('should refuse a parameter annotated as something an option that takes a value is never handed', () => {
+    command({
+      options: {
+        // @ts-expect-error -- the value argv wrote is a string, and `int` is applied after
+        '--port <n>': { type: 'int', transform: (v: number) => v },
+      },
+    });
+    const schema: Schema = {
+      options: {
+        // @ts-expect-error -- not a boolean either
+        '--on <b>': { type: 'bool', transform: (v: boolean) => v },
+        // @ts-expect-error -- and `multiple` is one string per use, not an array
+        '--tag <t>': { multiple: true, transform: (v: string[]) => v },
+      },
+    };
+    expect(schema.options).toBeDefined();
+  });
+
+  it('should still take every annotation that is true, or says nothing', () => {
+    const schema: Schema = {
+      options: {
+        '--a <v>': { transform: (v: string) => v },
+        '--b <v>': { transform: (v: any) => v },
+        '--c <v>': { transform: (v: unknown) => v },
+        '--d <v>': { transform: (v: string | number) => v },
+        '--e <v>': { transform: async (v: string, state: ParseState) => `${v}${state.argv}` },
+        '--f <v>': { transform: () => 1 },
+      },
+    };
+    expect(Object.keys(schema.options ?? {})).toHaveLength(6);
+  });
+
+  it('should take a declaration written as an `Option`, wide or narrowed to a string', () => {
+    const wide: Option = { type: 'string', transform: (v) => v };
+    const narrow: Option<string> = { transform: (v) => v.trim() };
+    const held: Record<string, Option> = { '--a <v>': wide, '--flag': wide };
+    const schema: Schema = { options: { ...held, '--b <v>': narrow } };
+    expectType<string>()<Parameters<NonNullable<Option<string>['transform']>>[0]>(true);
+    expectType<any>()<Parameters<NonNullable<Option['transform']>>[0]>(true);
+    expect(Object.keys(schema.options ?? {})).toHaveLength(3);
+  });
+
+  // a format with no hint is a flag, a counter, or an option that `choices`, `hint` or
+  // `complete` made take a value, and that is a property of the declaration beside the
+  // transform, which cannot be read while the transform is still being typed. Pinned so
+  // the day it can be read is a decision somebody makes, with these lines to change
+  it('should leave a key with no hint at any, because the declaration decides what it is', () => {
+    command({
+      options: {
+        '--verbose': {
+          transform: (v) => {
+            expectType<any>()<typeof v>(true);
+            return v;
+          },
+        },
+        '-c, --count': {
+          type: 'count',
+          transform: (v) => {
+            expectType<any>()<typeof v>(true);
+            return v;
+          },
+        },
+        '--mode': {
+          choices: ['a', 'b'],
+          transform: (v) => {
+            expectType<any>()<typeof v>(true);
+            return v;
+          },
+        },
+      },
+    });
+    expect(true).toBe(true);
+  });
+
+  it('should be a string for an argument, and an array of strings for a variadic one', () => {
+    command({
+      args: [
+        {
+          name: '<count>',
+          type: 'int',
+          transform: (v) => {
+            expectType<string>()<typeof v>(true);
+            return Number(v);
+          },
+        },
+        '[middle]',
+        {
+          name: '[rest...]',
+          transform(v, state) {
+            expectType<string[]>()<typeof v>(true);
+            expectType<ParseState>()<typeof state>(true);
+            return v;
+          },
+        },
+      ],
+      run: ({ argv }) => {
+        expectType<number>()<typeof argv.count>(true);
+        expectType<string[] | undefined>()<typeof argv.rest>(true);
+      },
+    });
+    expect(true).toBe(true);
+  });
+
+  it('should read `multiple` on an argument as the dots in its name', () => {
+    command({
+      args: [
+        {
+          name: 'files',
+          multiple: true,
+          transform: (v) => {
+            expectType<string[]>()<typeof v>(true);
+            return v;
+          },
+        },
+      ],
+    });
+    command({
+      args: [
+        '<a>',
+        {
+          name: 'b',
+          multiple: false,
+          transform: (v) => {
+            expectType<string>()<typeof v>(true);
+            return v;
+          },
+        },
+      ],
+    });
+    // the dots win over `multiple: false`, as they do in `initArg()`
+    command({
+      args: [
+        {
+          name: 'c...',
+          multiple: false,
+          transform: (v) => {
+            expectType<string[]>()<typeof v>(true);
+            return v;
+          },
+        },
+      ],
+    });
+    expect(true).toBe(true);
+  });
+
+  it('should type an argument of a command() under Schema.commands, and not of a bare literal', () => {
+    const schema: Schema = {
+      commands: {
+        wrapped: command({
+          args: [
+            {
+              name: '<n>',
+              transform: (v) => {
+                expectType<string>()<typeof v>(true);
+                return v;
+              },
+            },
+          ],
+        }),
+        // nothing at a bare literal reads its arguments, so the transform stays `any`
+        bare: {
+          args: [
+            {
+              name: '<n>',
+              transform: (v) => {
+                expectType<any>()<typeof v>(true);
+                return v;
+              },
+            },
+          ],
+        },
+      },
+    };
+    expect(schema.commands).toBeDefined();
+  });
+
+  it('should leave an argument at any when explicit type arguments stop the names being read', () => {
+    command<{}, ['<n>']>({
+      args: ['<n>'],
+    });
+    command<{}>({
+      args: [
+        {
+          name: '<n>',
+          transform: (v) => {
+            expectType<any>()<typeof v>(true);
+            return v;
+          },
+        },
+      ],
     });
     expect(true).toBe(true);
   });

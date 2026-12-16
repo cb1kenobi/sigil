@@ -182,7 +182,9 @@ not "fix" them. The full list is
 - **A bare argument name is optional**, as is `[name]`. Only `<name>` is
   required.
 - **Precedence is argv, then `env`, then `default`.** `transform` runs on argv
-  values only, before coercion.
+  values only, before coercion, so an `int` option's transform is handed the
+  string argv wrote. Its parameter is typed `string` on an option whose format
+  has a hint, and `any` where the type cannot tell.
 - **Dashed names are camel-cased:** `--dry-run` is `argv.dryRun`.
 - **Options resolve across the whole command chain**, so a subcommand sees its
   parents' options. Its `command()` types do not, because a command does not

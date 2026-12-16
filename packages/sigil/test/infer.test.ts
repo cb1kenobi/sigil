@@ -1,5 +1,5 @@
 import type { CommandDeclaration } from '../src/command-declaration.js';
-import { command } from '../src/command.js';
+import { command, type ArgumentUntyped, type ArgumentsOf } from '../src/command.js';
 import { options } from '../src/options.js';
 import type { CommandRegistry } from '../src/parser/command/command-registry.js';
 import { initCommand } from '../src/parser/command/init-command.js';
@@ -783,8 +783,8 @@ type CommandParameter<
   O extends OptionDeclarations,
   A extends readonly (string | Argument)[] = [],
 > = (
-  | CommandDeclaration<O, A, A | readonly (string | Argument)[], O>
-  | (CommandDeclaration<O, A, readonly (string | Argument)[]> & {
+  | CommandDeclaration<O, A, A | readonly (string | ArgumentUntyped)[], O>
+  | (CommandDeclaration<O, A, ArgumentsOf<readonly unknown[], readonly unknown[]>> & {
       options?: OptionDeclarations;
     })
 ) &
@@ -802,7 +802,9 @@ describe('the args list command() infers', () => {
     function parameter<const A extends readonly (string | Argument)[]>(
       decl: Parameters<typeof command<{}, A>>[0]
     ): void {
-      expectType<A | readonly (string | Argument)[] | undefined>()<(typeof decl)['args']>(true);
+      // `A` itself is a member, not a conditional that has to be resolved to see it
+      const held: NonNullable<(typeof decl)['args']> = null as unknown as A;
+      void held;
     }
     expect(parameter).toBeTypeOf('function');
   });

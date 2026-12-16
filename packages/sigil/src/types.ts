@@ -168,18 +168,26 @@ export type ArgDataType = DataType;
 
 /**
  * A `transform` on an option or an argument: given the value argv wrote and the
- * parse so far, it returns the value that goes on to type coercion. The value is
- * a string for a valued option, once per use; an array of them for a variadic
- * argument; a boolean for a flag; a number for a counter. Synchronous or
+ * parse so far, it returns the value that goes on to type coercion. Synchronous or
  * asynchronous, because the parser awaits what it returns.
  *
- * The value is `any` and not `unknown`: a transform is written against the type
- * its declaration hands it, `(v: string) => v.trim()`, and a parameter annotated
- * narrower than `unknown` is not assignable from it. The
- * result is `unknown` because the destination's type is the declared `type`'s,
- * not whatever a transform happened to return.
+ * The value is the raw input, before `type`, `choices` or `multiple` is applied to it:
+ * a string for an option that takes a value, once per use, and for an argument; the
+ * whole array of strings for a variadic argument; a boolean for a flag; a boolean for
+ * a counter with no value after it and a number for one given a value. An environment
+ * value and a `default` never reach a transform. `In` is that type, for the declarations
+ * whose type can be read at the point the `transform` is written (SIG-1154): an option
+ * whose format carries a hint, in any options map, and an argument in a `command()`
+ * call, by its name and `multiple`. Where nothing can be read it is `any`, as it was
+ * before -- see {@link OptionDeclarations}.
+ *
+ * The value is `any` by default and not `unknown`: a transform is written against the
+ * type its declaration hands it, `(v: string) => v.trim()`, and a parameter annotated
+ * narrower than `unknown` is not assignable from it. The result is `unknown` because
+ * the destination's type is the declared `type`'s, not whatever a transform happened
+ * to return.
  */
-export type Transformer = (value: any, state: ParseState) => unknown;
+export type Transformer<In = any> = (value: In, state: ParseState) => unknown;
 
 /**
  * A description written as a function, resolved while the declaration is
@@ -259,7 +267,7 @@ export type CompleteSource = (
   ctx: CompleteContext
 ) => readonly CompleteEntry[] | Promise<readonly CompleteEntry[]>;
 
-export interface Argument {
+export interface Argument<In = any> {
   [key: string]: unknown; // custom data
   choices?: readonly unknown[];
   /**
@@ -275,7 +283,7 @@ export interface Argument {
   multiple?: boolean;
   name: string;
   required?: boolean;
-  transform?: Transformer;
+  transform?: Transformer<In>;
   /**
    * An argument's data type's name. Written `| (string & {})` and not `| string` so the
    * names still complete in an editor -- a bare `string` absorbs them -- while a
@@ -664,14 +672,30 @@ export type OptionDataType = DataType | 'count';
  * and a function in that position are the same statement written two ways, so a
  * thunk working in `{ desc: () => ... }` and not here would be the asymmetry
  * this file keeps recording as a defect.
+ *
+ * A key that carries a hint -- `'--port <n>'`, `'--name [n]'` -- is an option that takes a
+ * value, and a `transform` on it is handed a string: the value argv wrote, before type
+ * coercion (SIG-1154). That is the key's own pattern, so it holds in every place an
+ * options map is written, `command()`, `options()` and a bare literal alike. A key with no
+ * hint is not typed by the key: it is a flag, a counter, or a valued option whose
+ * `choices`, `hint` or `complete` made it one, and which of those is a property of the
+ * declaration that no type can read while the `transform` beside it is still being typed.
+ * Its transform is handed `any`.
  */
-export type OptionDeclarations = Record<string, string | DescThunk | Option | undefined | null>;
+export type OptionDeclarations = {
+  [format: `${string}<${string}>${string}`]: OptionEntry<string>;
+  [format: `${string}[${string}]${string}`]: OptionEntry<string>;
+  [format: string]: OptionEntry;
+};
+
+/** One value of an options map: the declaration, or a shorthand for its description. */
+type OptionEntry<In = any> = string | DescThunk | Option<In> | undefined | null;
 
 /**
  * All properties are optional because most of them can be populated by the
  * format key of the `Command.options`.
  */
-export interface Option {
+export interface Option<In = any> {
   [key: string]: unknown; // custom data
   alias?: string | string[];
   choices?: readonly unknown[];
@@ -701,7 +725,7 @@ export interface Option {
   name?: string;
   negate?: boolean;
   required?: boolean;
-  transform?: Transformer;
+  transform?: Transformer<In>;
   /**
    * An option's data type's name. Written `| (string & {})` and not `| string` so the
    * names still complete in an editor -- a bare `string` absorbs them -- while a

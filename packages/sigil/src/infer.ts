@@ -257,6 +257,32 @@ type ArgScalar<D> = D extends { choices: readonly unknown[] }
 
 type ArgValue<S extends string, D> = ArgVariadic<S, D> extends true ? ArgScalar<D>[] : ArgScalar<D>;
 
+/**
+ * What an argument's `transform` is handed: the value argv wrote, before type coercion
+ * (SIG-1154). A string, or the whole array of strings for a variadic argument -- the dots
+ * in its name, or `multiple` written out, which is the rule `ArgVariadic` reads for the
+ * type of the destination. `choices` and `type` do not enter into it: a transform runs before
+ * either is applied.
+ *
+ * `N` is the declared name and `M` the declared `multiple`, each read off the one entry by
+ * `command()` (an absent `multiple` is `unknown`). Anything that is not a literal --
+ * a name that widened to `string`, a `multiple` that is `boolean` -- is `any`, which is what a
+ * transform was handed before and the only answer that is not a guess.
+ */
+export type ArgInput<N, M = unknown> = N extends string
+  ? string extends N
+    ? any
+    : N extends `${string}...${string}`
+      ? string[]
+      : unknown extends M
+        ? string
+        : M extends true
+          ? string[]
+          : M extends false | undefined
+            ? string
+            : any
+  : any;
+
 // ---------------------------------------------------------------- the argv type
 
 /**
