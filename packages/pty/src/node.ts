@@ -257,13 +257,16 @@ export function spawnNode(launch: Launch, deliver: (data: Uint8Array) => void): 
       }
     },
     write(data) {
-      // with the terminal held open after the child has gone, its line discipline is still
-      // there, and echoes what is written to it back as though the child had written it:
-      // a key typed as the child ends has nowhere to go. The child is asked about only
-      // then, and a write in the moment between its end and this question is echoed. On
-      // macOS that moment lasts as long as the host did not read, since a child with unread
-      // output is still in the kernel's exit path and `kill(pid, 0)` succeeds
-      if (release !== undefined && processIsGone(child.pid)) {
+      // a terminal outlives its child until the host has read the hangup -- held open here
+      // on Linux under Node 22 and on macOS, and for as long as the read takes to arrive
+      // anywhere else -- and its line discipline is still there, and echoes what is
+      // written to it back as though the child had written it: a key typed as the child
+      // ends has nowhere to go. So it is dropped, whichever Node this is. Windows has no
+      // line discipline to echo and drops what fails above. The child is asked about only
+      // at a write, and a write in the moment between its end and this question is
+      // echoed. On macOS that moment lasts as long as the host did not read, since a child
+      // with unread output is still in the kernel's exit path and `kill(pid, 0)` succeeds
+      if (!windows && processIsGone(child.pid)) {
         return;
       }
       child.write(data);
