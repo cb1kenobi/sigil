@@ -17,7 +17,8 @@
 
 import type { Runtime, Target } from './compile.ts';
 import { displayPath } from './diagnostic.ts';
-import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
+import { CLIError } from '@ttylabs/sigil';
+import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { basename, dirname, join, resolve, sep } from 'node:path';

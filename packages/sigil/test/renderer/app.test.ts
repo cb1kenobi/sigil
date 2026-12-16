@@ -2,7 +2,6 @@ import { createSinkCanvas } from '../../src/canvas/index.js';
 import { keyHelpEntries } from '../../src/components/key-help.js';
 import { Pane, paneControl } from '../../src/components/pane.js';
 import { box, type Element, text } from '../../src/element/index.js';
-import { CLIError } from '../../src/error-handler.js';
 import { type Catalog, loadCatalog } from '../../src/i18n/index.js';
 import { QUERY_TIMEOUT } from '../../src/input/index.js';
 import { type App, AppContext, runApp, useApp } from '../../src/renderer/app.js';
@@ -11,6 +10,7 @@ import { State } from '../../src/signals/index.js';
 import { Cascade, parseStylesheet } from '../../src/style/index.js';
 import { createTestTerminal, ctrl, KEYS, tick } from '../../src/testing/index.js';
 import { parseTheme } from '../../src/theme/index.js';
+import { CLIError } from '../../src/util/cli-error.js';
 import { until } from '../until.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 

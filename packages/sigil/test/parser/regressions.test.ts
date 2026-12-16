@@ -1,6 +1,5 @@
 import { completionSpec } from '../../src/completion/spec.js';
 import { createConfig, object } from '../../src/config/index.js';
-import { escapeControls } from '../../src/error-handler.js';
 import { renderHelp, resolveHelp } from '../../src/help/index.js';
 import { createSections } from '../../src/help/sections.js';
 import { main } from '../../src/index.js';
@@ -19,6 +18,7 @@ import {
 } from '../../src/types.js';
 import { camelCase } from '../../src/util/camel-case.js';
 import { diagnostic } from '../../src/util/diagnostic.js';
+import { escapeControls } from '../../src/util/escape-controls.js';
 import { daysInMonth, transformValue } from '../../src/util/transform.js';
 import { observeArrays } from '../observe-arrays.js';
 import { sentence } from '../sentence.js';

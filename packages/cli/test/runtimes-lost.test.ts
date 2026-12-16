@@ -8,7 +8,7 @@ import {
   sha256,
 } from './runtimes-fixture.js';
 import { tempDir } from './temp.js';
-import { CLIError } from '@ttylabs/sigil/error-handler';
+import { CLIError } from '@ttylabs/sigil';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';

@@ -1,5 +1,4 @@
-import { main, type RunResult, type Schema } from '@ttylabs/sigil';
-import { errorHandler } from '@ttylabs/sigil/error-handler';
+import { main, type RunResult, type Schema, errorHandler } from '@ttylabs/sigil';
 import { guardOutput, writeOut } from '@ttylabs/sigil/output';
 import { readFileSync } from 'node:fs';
 

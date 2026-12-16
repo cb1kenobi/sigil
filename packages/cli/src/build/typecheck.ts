@@ -42,7 +42,8 @@
 
 import { word } from '../shell.ts';
 import { displayPath, type Diagnostic, type Severity } from './diagnostic.ts';
-import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
+import { CLIError } from '@ttylabs/sigil';
+import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';

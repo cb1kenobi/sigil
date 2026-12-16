@@ -286,7 +286,7 @@ export const MODULES: readonly ModuleEntry[] = [
     group: 'command-lines',
     subpaths: ['error-handler'],
     description:
-      'Render an error, set the exit code, and tell a failure the app reports on purpose from a crash.',
+      'Escape a value a message quotes, and tell a Node system error from a crash. The error classes and handler are on the root.',
     readme: [
       '`sigil/error-handler`',
       '`errorHandler`, `renderError`, `errorExitCode`, `errorMessage`',

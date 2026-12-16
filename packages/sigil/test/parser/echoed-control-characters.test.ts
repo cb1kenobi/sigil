@@ -1,7 +1,7 @@
 import { parseJsonc } from '../../src/config/jsonc.js';
-import { CLIError } from '../../src/error-handler.js';
 import { runCommand } from '../../src/testing/command.js';
 import type { Schema } from '../../src/types.js';
+import { CLIError } from '../../src/util/cli-error.js';
 import { checkValue } from '../../src/util/transform.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 

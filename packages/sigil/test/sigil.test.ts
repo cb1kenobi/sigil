@@ -1,6 +1,6 @@
-import { CLIError } from '../src/error-handler.js';
 import { main } from '../src/index.js';
 import type { ErrorContext, ParseState, RunResult } from '../src/types.js';
+import { CLIError } from '../src/util/cli-error.js';
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 
 /**

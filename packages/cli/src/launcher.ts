@@ -24,7 +24,7 @@
 
 import { ownRuntimeRange, refuseRuntime } from './build/runtime-range.ts';
 import { RUNTIME } from './build/runtime.ts';
-import { errorHandler } from '@ttylabs/sigil/error-handler';
+import { errorHandler } from '@ttylabs/sigil';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';

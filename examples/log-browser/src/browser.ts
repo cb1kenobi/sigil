@@ -19,6 +19,7 @@ import {
   type Service,
 } from './cluster.ts';
 import { acceptLine, fileFeed, type Level, LEVELS, levelOf, type LogLine } from './logs.ts';
+import { CLIError } from '@ttylabs/sigil';
 import { useApp } from '@ttylabs/sigil/app';
 import {
   type DataTableColumn,
@@ -29,7 +30,6 @@ import {
   rankBy,
 } from '@ttylabs/sigil/components';
 import type { Element } from '@ttylabs/sigil/element';
-import { CLIError } from '@ttylabs/sigil/error-handler';
 import type { InputRouter, KeyEvent } from '@ttylabs/sigil/input';
 import {
   type Context,

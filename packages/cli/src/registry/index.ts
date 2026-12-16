@@ -31,7 +31,8 @@
 
 import { displayPath, isFile } from '../build/index.ts';
 import { readSigilConfig } from '../config.ts';
-import { CLIError, errorMessage, escapeControls } from '@ttylabs/sigil/error-handler';
+import { CLIError, errorMessage } from '@ttylabs/sigil';
+import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { isInside } from '@ttylabs/sigil/paths';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';

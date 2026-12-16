@@ -1,12 +1,13 @@
 import { text } from '../src/element/index.js';
-import { CLIError, UsageError } from '../src/error-handler.js';
 import { runApp, useApp } from '../src/renderer/app.js';
 import { Computed, createEffects, State, Watcher } from '../src/signals/index.js';
 import { Cascade, parseStylesheet } from '../src/style/index.js';
 import { createTestTerminal } from '../src/testing/index.js';
 import { parseTheme } from '../src/theme/index.js';
+import { CLIError } from '../src/util/cli-error.js';
 import { DIAGNOSTICS, type DiagnosticCode } from '../src/util/diagnostic-codes.js';
 import { diagnostic, splitDiagnostic } from '../src/util/diagnostic.js';
+import { UsageError } from '../src/util/usage-error.js';
 import { SITE_CLASSES, siteRaised } from './diagnostics-sites.js';
 import { PARSER_CLASSES, parserSites } from './parser/diagnostic-sites.js';
 import { readdirSync, readFileSync } from 'node:fs';

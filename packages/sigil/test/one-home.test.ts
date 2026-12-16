@@ -60,6 +60,13 @@ const HOMES: Readonly<Record<string, readonly string[]>> = {
   seeded: ['./canvas'],
   isAbort: ['./input', './components/keys'],
   isStreamGone: ['./output'],
+  // SIG-1232: the root is the only home of the error classes and the handler's functions
+  CLIError: ['.'],
+  UsageError: ['.'],
+  errorExitCode: ['.'],
+  errorHandler: ['.'],
+  errorMessage: ['.'],
+  renderError: ['.'],
 };
 
 describe('one home per export', () => {

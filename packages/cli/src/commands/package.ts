@@ -98,10 +98,10 @@ import {
   warnEmptyShake,
   warnUnparsed,
 } from './_inspect.ts';
-import { command, type AnyCommand } from '@ttylabs/sigil';
+import { command, type AnyCommand, CLIError } from '@ttylabs/sigil';
 import { PromptError, select, text } from '@ttylabs/sigil/components/prompt';
 import { table } from '@ttylabs/sigil/components/table';
-import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
+import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { canReadKeys } from '@ttylabs/sigil/input';
 import { writeOut } from '@ttylabs/sigil/output';
 import { mkdirSync, rmSync } from 'node:fs';

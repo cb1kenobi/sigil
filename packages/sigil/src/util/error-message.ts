@@ -3,8 +3,8 @@
  *
  * A leaf module so that anything may ask it -- the signals graph reports an
  * effect that threw, and that layer may not import the error handler -- while
- * `@ttylabs/sigil/error-handler` is where it is published. The registry maps
- * this file to that subpath, so an ejected component imports it from there.
+ * `@ttylabs/sigil` is where it is published. The registry maps this file to
+ * that entry, so an ejected component imports it from there.
  */
 
 /**

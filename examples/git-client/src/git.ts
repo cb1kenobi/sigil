@@ -8,7 +8,7 @@
  * this process's environment.
  */
 
-import { CLIError } from '@ttylabs/sigil/error-handler';
+import { CLIError } from '@ttylabs/sigil';
 import { createContext, type Context } from '@ttylabs/sigil/renderer';
 import { execFile } from 'node:child_process';
 import { readFile, stat } from 'node:fs/promises';

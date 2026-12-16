@@ -36,7 +36,7 @@ import {
 } from './literals.ts';
 import { locate, parseModule } from './parse-module.ts';
 import { schemaModule } from './schema-module.ts';
-import { CLIError } from '@ttylabs/sigil/error-handler';
+import { CLIError } from '@ttylabs/sigil';
 import type { BakedUpdateConfig } from '@ttylabs/sigil/internal/toolchain';
 import {
   checkedChecker,

@@ -4,8 +4,9 @@ import { escaped } from '../src/commands/_inspect.ts';
 import { linkedFixture } from './copy-fixture.ts';
 import { run, STACK } from './spawned.ts';
 import { tempDir } from './temp.ts';
+import { CLIError } from '@ttylabs/sigil';
 import { ESC } from '@ttylabs/sigil/ansi';
-import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
+import { escapeControls } from '@ttylabs/sigil/error-handler';
 import {
   chmodSync,
   existsSync,

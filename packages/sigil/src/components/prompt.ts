@@ -6,8 +6,8 @@ import {
   text as textNode,
   toDisplayText,
 } from '../element/index.js';
-// one import for the two, so an ejected copy names the subpath once
-import { assertOwnParse, escapeControls, UsageError } from '../error-handler.js';
+// one import for the two the subpath still holds, so an ejected copy names it once
+import { assertOwnParse, escapeControls } from '../error-handler-entry.js';
 import { __, __n, confirmKeys } from '../i18n/index.js';
 import {
   canReadKeys,
@@ -30,6 +30,7 @@ import {
   type ParseState,
 } from '../types.js';
 import { envValue } from '../util/env-value.js';
+import { UsageError } from '../util/usage-error.js';
 import { graphemes, stringWidth } from '../width/index.js';
 import { wrap } from '../wrap/index.js';
 import { type AccessibleOptions, promptAsLines as asLines } from './accessible.js';

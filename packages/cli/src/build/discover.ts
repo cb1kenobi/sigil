@@ -76,8 +76,9 @@ import { locate, parseModule, type ParsedModule } from './parse-module.ts';
 import { RUNTIME } from './runtime.ts';
 import { schemaModule } from './schema-module.ts';
 import type { ResolvedCommand } from './tree.ts';
+import { CLIError, errorMessage } from '@ttylabs/sigil';
 import { physicalPath } from '@ttylabs/sigil/config';
-import { CLIError, errorMessage, escapeControls } from '@ttylabs/sigil/error-handler';
+import { escapeControls } from '@ttylabs/sigil/error-handler';
 import {
   defaultTypeMessage,
   passthroughTypeMessage,

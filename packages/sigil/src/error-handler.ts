@@ -14,25 +14,6 @@ import { safeLog as safeLogTo } from './util/safe-log.js';
 import { isSystemError } from './util/system-error.js';
 import { trimTrailingNewlines } from './util/trim-trailing-newlines.js';
 
-export type { ErrorContext, ErrorHandler, ErrorHandlerOptions, ErrorRenderer } from './types.js';
-// published here, and written in a leaf module so that a layer below this one
-// -- the signals graph -- can ask it without importing the error handler
-export { errorMessage } from './util/error-message.js';
-// and the one spelling of a value a message echoes, which the parser's own
-// messages use and `sigil add` imports from here rather than copying
-export { escapeControls } from './util/escape-controls.js';
-// and the refusal of a parse another copy of sigil built, which a prompt asks before it
-// reads one and which an ejected prompt imports from here (SIG-1116)
-export { assertOwnParse } from './util/foreign-internal.js';
-// and the errors a failure is reported with on purpose: the base class every one
-// extends, and the subclass for what the user typed, which a custom handler or a
-// `beforeError` hook asks `instanceof` of
-export { CLIError, type CLIErrorOptions } from './util/cli-error.js';
-export { UsageError, type UsageErrorCode } from './util/usage-error.js';
-// and the question that decides whether a failure is a report without being a
-// `CLIError`, which `@ttylabs/cli` asks of what a bundle failed with
-export { isSystemError } from './util/system-error.js';
-
 const { log } = debug('sigil:error');
 
 /**

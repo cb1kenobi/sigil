@@ -1,7 +1,7 @@
 import { BASH_BOUND, BASH_TEST, bashError, spawnBashSync } from '../../sigil/test/bash.ts';
 import { LINUX as TARGET, VERSION, nodeOrigin, runtimeName } from './runtimes-fixture.js';
 import { tempDir } from './temp.js';
-import { CLIError } from '@ttylabs/sigil/error-handler';
+import { CLIError } from '@ttylabs/sigil';
 import {
   existsSync,
   lstatSync,

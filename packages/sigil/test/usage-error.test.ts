@@ -1,4 +1,4 @@
-import * as errorHandlerEntry from '../src/error-handler.js';
+import * as errorHandlerEntry from '../src/error-handler-entry.js';
 import { errorExitCode, errorHandler, main, UsageError } from '../src/index.js';
 import { parse } from '../src/parser/parse.js';
 import { runCommand } from '../src/testing/index.js';
@@ -422,8 +422,8 @@ describe('what an app and a hook can do with one', () => {
 });
 
 describe('where it is published', () => {
-  it('should be the same class from the root and from the error handler entry', () => {
-    expect(errorHandlerEntry.UsageError).toBe(UsageError);
+  it('should be exported from the root and not from the error handler entry (SIG-1232)', () => {
+    expect(errorHandlerEntry).not.toHaveProperty('UsageError');
     expect(typeof main).toBe('function');
   });
 

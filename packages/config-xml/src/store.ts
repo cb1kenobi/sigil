@@ -5,6 +5,7 @@ import { nameable, xmlCanHold } from './represent.js';
 import { FRESH, reshape, type Shape, shapeOf } from './shape.js';
 import { firstForbidden } from './wellformed.js';
 import { applyInto, writeShape, type XmlEl } from './write.js';
+import { CLIError } from '@ttylabs/sigil';
 import {
   claim,
   isPlainObject,
@@ -19,7 +20,7 @@ import {
   type WritableConfigStore,
   type WriteOptions,
 } from '@ttylabs/sigil/config';
-import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
+import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { __ } from '@ttylabs/sigil/i18n';
 import { expand } from '@ttylabs/sigil/paths';
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';

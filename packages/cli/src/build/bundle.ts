@@ -64,11 +64,12 @@ import { TAG_MODULE } from './templates.ts';
 import type { ResolvedTree } from './tree.ts';
 import { importsCheckFunction, updateCheckDefine, UPDATE_CHECK_SPECIFIER } from './update-check.ts';
 import { walk } from './walk.ts';
+import { CLIError } from '@ttylabs/sigil';
 import { ansiMatcher } from '@ttylabs/sigil/ansi';
 import { realPathOf } from '@ttylabs/sigil/config';
 // aliased because `escapeChunks()` is the pass over the bundle's bytes, which is
 // not the same rule as escaping a value for a message
-import { CLIError, escapeControls as escapeValue } from '@ttylabs/sigil/error-handler';
+import { escapeControls as escapeValue } from '@ttylabs/sigil/error-handler';
 import type { BakedUpdateConfig } from '@ttylabs/sigil/internal/toolchain';
 import { isInside } from '@ttylabs/sigil/paths';
 import { byCodeUnit, escapeRegExp } from '@ttylabs/sigil/reference';

@@ -1362,8 +1362,8 @@ characters.
 
 ### A usage error is a class, and a crash is whatever was thrown (SIG-397)
 
-`UsageError` in `src/util/usage-error.ts`, exported from `@ttylabs/sigil` and
-`@ttylabs/sigil/error-handler`. The ticket's complaint was that `--nope`, a
+`UsageError` in `src/util/usage-error.ts`, exported from `@ttylabs/sigil` (and from
+`@ttylabs/sigil/error-handler` until SIG-1232). The ticket's complaint was that `--nope`, a
 missing argument and a null dereference in `run()` were the same `Error` with the
 same exit code, so a `beforeError` hook, a custom `errorHandler` and a script had
 no public way to tell "the user typed a bad flag" from "the command has a bug".
@@ -1464,7 +1464,7 @@ The finding was that "usage or crash" is two cases and the code has three.
 ### Three kinds of failure: a `CLIError`, a `UsageError`, and a crash (SIG-602)
 
 `CLIError` in `src/util/cli-error.ts`, exported beside `UsageError` from
-`@ttylabs/sigil` and `@ttylabs/sigil/error-handler`. Chris settled the naming:
+`@ttylabs/sigil` alone (SIG-1232; it was the root and `@ttylabs/sigil/error-handler`). Chris settled the naming:
 a base class every deliberate report extends, `UsageError` a subclass of it that
 keeps its closed `code` union and exit `2`, a plain `CLIError` exiting `1`, and
 **one question in the handler: is it a `CLIError`?** Yes, the message alone. No,
@@ -1485,6 +1485,30 @@ reported without being one.
   Pinned by loading `cli-error.js` twice under `vi.resetModules()` in
   `test/error-handler.test.ts`, so the error is from one class and the handler
   asks about another.
+- **The root is the only home of the six, and `./error-handler` does not export them
+  (SIG-1232).** `CLIError`, `UsageError`, `errorExitCode`, `errorHandler`,
+  `errorMessage` and `renderError` were each exported from `@ttylabs/sigil` and from
+  `@ttylabs/sigil/error-handler`, which SIG-1226's rule that a name has one home
+  (`test/one-home.test.ts`) had left alone because both entries were in use. Chris decided
+  the root: it is the entry `sigil build` writes into an app (`main`, `errorHandler` and
+  `CLIError`, the SIG-1114 build protocol in `packages/cli/AGENTS.md`), so the build was
+  never touched and nothing has to work against an older runtime, and a name that has to
+  stay on the root for that reason is better kept on it alone than on two entries for ever.
+  The subpath stays, because the toolchain, the config stores and an ejected prompt need
+  what only it has: `escapeControls()`, `isSystemError()` and `assertOwnParse()`.
+  Its entry is `src/error-handler-entry.ts`, three `export`s and no definition, rather than
+  `src/error-handler.ts`, which the root, the renderer and the tests import the handler
+  from and cannot publish less to one importer than another. The types that name the six
+  (`CLIErrorOptions`, `UsageErrorCode`, `ErrorContext`, `ErrorHandler`,
+  `ErrorHandlerOptions`, `ErrorRenderer`) are the root's too, and left the subpath with
+  them and off `PENDING_TYPES`. Every import of the six from the subpath, in the
+  toolchain, the config stores, the examples, the tests, the README and `docs/`, moved to
+  the root, and the registry maps `src/util/error-message.ts` and
+  `src/util/usage-error.ts` to the root rather than to the subpath. The entry went from
+  10,554 B to 3,393 B over six modules, which `test/dist.test.ts` holds. Pinned by
+  `one-home.test.ts`, which asks every published subpath for each of the six and expects
+  the root alone, and by `api-surface.test.ts`, whose `BUILD_PROTOCOL` already named the
+  root for the build's three.
 - **`CLIError` carries an open-ended optional `code`, and `UsageError` narrows it.**
   `code: string | undefined` on the base, set from `{ code }`, and
   `declare readonly code: UsageErrorCode` on the subclass, which always sets it. A
@@ -3245,12 +3269,12 @@ and a built app that answers `deploy` in `build-command.test.ts`.
   `String(Object.create(null))` is a `TypeError`. `errorMessage()` was the error
   handler's private answer to the same question and is now the only one.
 - **It is defined in `src/util/error-message.ts` and published from the root
-  entry and from `@ttylabs/sigil/error-handler`.** The signals graph reports an
+  entry alone (SIG-1232; `@ttylabs/sigil/error-handler` carried it too).** The signals graph reports an
   effect that threw and may not import the error handler, so the function sits
-  in a leaf module with no imports and the error handler re-exports it. The
+  in a leaf module with no imports and the root re-exports it. The
   components, the i18n loader and the update check import the leaf for the same
   reason, and the registry's `BARRELLED` map sends an ejected copy to
-  `@ttylabs/sigil/error-handler`. The size figures are in the measurement below.
+  `@ttylabs/sigil`. The size figures are in the measurement below.
 - **Every site that shows or logs whatever an app's own code threw asks it.**
   The command loader, `readPackage()`, the signals graph's default report,
   `autocomplete()` (twice), the palette's slot check, `tree()` (twice),

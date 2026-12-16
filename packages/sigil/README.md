@@ -373,7 +373,7 @@ for that reason. Your own `catch` should still use `instanceof`: there it is you
 copy that you hold.
 
 `errorMessage()` is the message on its own, without the `Error: ` prefix, from
-`@ttylabs/sigil` or `@ttylabs/sigil/error-handler`. It takes anything that can be
+`@ttylabs/sigil`. It takes anything that can be
 thrown and never throws itself. A string is that string. For an object it tries,
 in order, a non-empty string `message`, a non-empty string `name`, and then the
 object's string form, so an `Error` whose `message` getter throws is `Error` and
@@ -423,7 +423,8 @@ error your own code throws keeps its colors.
 when a message of your own quotes something your program did not write:
 
 ```js
-import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
+import { CLIError } from '@ttylabs/sigil';
+import { escapeControls } from '@ttylabs/sigil/error-handler';
 
 throw new CLIError(`No branch called "${escapeControls(argv.branch)}"`);
 ```
@@ -4048,21 +4049,25 @@ screen cannot come to disagree about the words or the line.
 
 ### `sigil/error-handler`
 
-What `main()` does with a thrown value, as functions to use on their own: render an
-error, pick its exit code, and write it. It also exports the classes the handler
-tells apart, `CLIError` and `UsageError` -- see [`CLIError` and
-`UsageError`](#clierror-and-usageerror) for which failure is which -- and
-`errorHandler`, `renderError`, `errorExitCode` and `errorMessage`, which are
-described [under their own heading](#errorhandler-rendererror-errorexitcode-errormessage).
+What `main()` does with a thrown value, as functions to use on their own, is exported from
+`@ttylabs/sigil` and from nowhere else: `CLIError` and `UsageError`, the classes the
+handler tells apart -- see [`CLIError` and `UsageError`](#clierror-and-usageerror) for which
+failure is which -- and `errorHandler`, `renderError`, `errorExitCode` and `errorMessage`,
+which are described [under their own heading](#errorhandler-rendererror-errorexitcode-errormessage).
+This subpath holds what the root does not.
+
+**Breaking change since 0.0.1:** this subpath also exported those six, and no longer does.
+Code that imports any of them from `@ttylabs/sigil/error-handler` fails to load with
+`does not provide an export named ...`, and that includes a prompt copied into your app by
+`sigil add` before this change, which imports `UsageError` from here. To migrate, import those
+six from `@ttylabs/sigil` instead, and keep `escapeControls`, `isSystemError` and
+`assertOwnParse` on this subpath. The types that describe them left with them:
+`CLIErrorOptions`, `UsageErrorCode`, `ErrorContext`, `ErrorHandler`, `ErrorHandlerOptions`
+and `ErrorRenderer` are imported from `@ttylabs/sigil` too, and an `import type` of one from
+this subpath fails to compile with `has no exported member`.
 
 ```js
-import {
-  CLIError,
-  UsageError,
-  errorExitCode,
-  errorHandler,
-  renderError,
-} from '@ttylabs/sigil/error-handler';
+import { CLIError, UsageError, errorExitCode, errorHandler, renderError } from '@ttylabs/sigil';
 
 const failure = new CLIError('The deploy key has expired', { code: 'key-expired', exitCode: 3 });
 
@@ -4074,21 +4079,21 @@ errorExitCode(new Error('boom')); // 1: a crash
 errorHandler(failure, { stderr: process.stderr }); // writes the message, sets process.exitCode
 ```
 
-It is the one place a thrown value becomes output: it never calls `process.exit()`,
-so buffered stdout still flushes, and it never prints a stack for a `CLIError`.
-`errorMessage()` is the message of anything that can be thrown, a string or
-`null` included, and `escapeControls()` makes the control
+`errorHandler()` is the one place a thrown value becomes output: it never calls `process.exit()`,
+so buffered stdout still flushes, and it never prints a stack for a `CLIError`. Use it
+from code that reports a failure without a `main()` around it, such as a worker, a test or a
+script that borrows sigil's messages. Its options are `render`, to replace the default
+renderer, `stderr`, and the `ErrorContext` the renderer is given.
+
+What `@ttylabs/sigil/error-handler` exports is the rest. `escapeControls()` makes the control
 characters in a value you echo -- an argv word, an environment variable -- inert
-before they reach a terminal. Use this subpath from code that reports a failure
-without a `main()` around it, such as a worker, a test or a script that borrows
-sigil's messages. `isSystemError()` is the question the handler asks of what it
+before they reach a terminal. `isSystemError()` is the question the handler asks of what it
 is about to call a crash: an `Error` with a string `code` and a string `syscall`,
 which is how Node's file system errors are told from every other error that has a
 `code`. `assertOwnParse()` is what a prompt that names an `option` asks of the
 parse it was handed before it reads one, and it throws `SIGIL_FOREIGN_INTERNAL` for a parse
 another copy of `@ttylabs/sigil` built; it is here so that a copy of the prompt in your own
-app can ask it too. The options are `render`, to replace the default renderer,
-`stderr`, and the `ErrorContext` the renderer is given.
+app can ask it too.
 
 **The types.** `errorHandler()` takes `ErrorHandlerOptions`, which is the `ErrorContext` plus
 `render` and `stderr`. `render` is an `ErrorRenderer`, `(err, ctx) => string`, the text that
@@ -4100,7 +4105,7 @@ owns the output and the exit code and is what `Settings.errorHandler` takes in p
 `unknown-command`, `unknown-option` and `unsupported-format`.
 
 ```ts
-import { errorHandler, type ErrorRenderer, UsageError } from '@ttylabs/sigil/error-handler';
+import { errorHandler, type ErrorRenderer, UsageError } from '@ttylabs/sigil';
 
 const render: ErrorRenderer = (err) => `fatal: ${err instanceof Error ? err.message : err}\n`;
 

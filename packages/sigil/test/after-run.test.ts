@@ -12,9 +12,9 @@
  * those two are the whole of the design.
  */
 
-import { CLIError } from '../src/error-handler.js';
 import { main } from '../src/index.js';
 import type { AfterRunHook, AfterRunHookData, ParseState } from '../src/types.js';
+import { CLIError } from '../src/util/cli-error.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /** What the built-in error handler wrote, as `sigil.test.ts` reads it. */

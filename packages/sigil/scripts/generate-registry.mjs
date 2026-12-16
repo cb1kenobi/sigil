@@ -382,7 +382,7 @@ function entryMap() {
  * search imports the module itself for the same reason.
  *
  * `src/util/error-message.ts` is that shape too: `errorMessage()` is
- * published from `@ttylabs/sigil/error-handler`, and lives in a leaf module so
+ * published from `@ttylabs/sigil` (SIG-1232), and lives in a leaf module so
  * that the signals graph can ask it without importing the error handler. The
  * components import the leaf, for the same reason the signals do.
  *
@@ -406,7 +406,11 @@ const BARRELLED = new Map([
   ['src/util/env-value.ts', 'coerce'],
   ['src/util/by-code-unit.ts', 'reference'],
   ['src/util/escape-regexp.ts', 'reference'],
-  ['src/util/error-message.ts', 'error-handler'],
+  ['src/util/error-message.ts', 'index'],
+  // `UsageError` is the root's alone since SIG-1232, so the prompt imports its leaf, for the
+  // reason `error-message.ts` is one. What the `./error-handler` subpath still holds is
+  // imported from `src/error-handler-entry.ts`, which is that subpath's own entry
+  ['src/util/usage-error.ts', 'index'],
 ]);
 
 /**

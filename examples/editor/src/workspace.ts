@@ -9,7 +9,7 @@
  * of.
  */
 
-import { CLIError } from '@ttylabs/sigil/error-handler';
+import { CLIError } from '@ttylabs/sigil';
 import { createContext, type Context } from '@ttylabs/sigil/renderer';
 import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';

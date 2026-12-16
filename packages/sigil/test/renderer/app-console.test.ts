@@ -1,11 +1,11 @@
 import { captureConsole, createLogRing } from '../../src/components/console-capture.js';
 import { enableDebugOverlay } from '../../src/components/debug-overlay.js';
 import { box, type Element, text } from '../../src/element/index.js';
-import { CLIError } from '../../src/error-handler.js';
 import { type App, runApp, useApp } from '../../src/renderer/app.js';
 import { createEffect, onCleanup, onMount } from '../../src/renderer/index.js';
 import { State } from '../../src/signals/index.js';
 import { createTestTerminal, ctrl, tick } from '../../src/testing/index.js';
+import { CLIError } from '../../src/util/cli-error.js';
 import { spawnSync } from 'node:child_process';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
