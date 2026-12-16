@@ -121,7 +121,8 @@ export async function run(argv?: string[]): Promise<RunResult> {
 
   // everything else is the schema's: `--version`, and the help screen a run
   // that named no command gets, are both `main()`'s now rather than this
-  // wrapper's. That is what makes `node src/sigil.ts` and `node dist/sigil.mjs`
+  // wrapper's. That is what makes `node src/sigil.ts` and `node dist/toolchain.mjs`
+  // (which `dist/sigil.mjs` loads once its launcher has checked the runtime, SIG-1152)
   // the same program -- `sigil build` generates the executable and calls
   // `main()` itself, so whatever a bin did around it was not in the bundle
   return main({ argv, schema: schema() });

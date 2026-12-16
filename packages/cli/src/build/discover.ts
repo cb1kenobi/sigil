@@ -73,6 +73,7 @@ import {
   type Property,
 } from './literals.ts';
 import { locate, parseModule, type ParsedModule } from './parse-module.ts';
+import { RUNTIME } from './runtime.ts';
 import { schemaModule } from './schema-module.ts';
 import type { ResolvedCommand } from './tree.ts';
 import { physicalPath } from '@ttylabs/sigil/config';
@@ -117,17 +118,10 @@ export function oneLine(err: unknown): string {
 }
 
 /**
- * What makes a directory an app this can check.
- *
- * Exported because two other places name the same package and each had its own
- * spelling of it: `generate.ts` imports `main` from it in the entry it writes,
- * and the bundle tells rolldown to compile JSX against its `./jsx-runtime`. The
- * package whose presence in a manifest makes a directory a sigil app is the
- * package the built app imports and the package whose JSX runtime it uses, so it
- * is one constant -- the rule `COLOR_PROPERTIES` and `INHERITED` already follow,
- * met over a string.
+ * Re-exported from `runtime.ts`, where it is defined: the launcher bundles that file and must not
+ * bundle this one, which holds the parser.
  */
-export const RUNTIME = '@ttylabs/sigil';
+export { RUNTIME };
 
 /**
  * Where a source entry is looked for, in order.

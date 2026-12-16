@@ -58,8 +58,7 @@
  * `yarn add`. A Plug'n'Play app is refused by `checkRuntime()` before a line is printed.
  */
 
-import { ancestorsOf } from './bundled-extensions.ts';
-import type { DiscoveredApp } from './discover.ts';
+import { ancestorsOf, type AppRoot } from './runtime.ts';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -201,7 +200,7 @@ function same(dir: string, home: string): boolean {
  * @returns Each directory with its manifest, which the boundary check had to read anyway.
  */
 function* managedDirectories(
-  app: DiscoveredApp
+  app: AppRoot
 ): Generator<{ dir: string; manifest: Record<string, unknown> | undefined }> {
   const home = homeDirectory();
   const dirs = [...ancestorsOf(app)];
@@ -250,7 +249,7 @@ function* managedDirectories(
  *   `packageManager` field, a lockfile or a `pnpm-workspace.yaml` names, within the walk's boundary, or `undefined` when
  *   no directory does.
  */
-export function detectedManager(app: DiscoveredApp): Installer | undefined {
+export function detectedManager(app: AppRoot): Installer | undefined {
   for (const { dir, manifest } of managedDirectories(app)) {
     const found = declared(manifest) ?? locked(dir);
     if (found !== undefined) {
@@ -266,7 +265,7 @@ export function detectedManager(app: DiscoveredApp): Installer | undefined {
  * @param app - The app.
  * @returns What `detectedManager()` says, or `npm`.
  */
-export function packageManagerOf(app: DiscoveredApp): Installer {
+export function packageManagerOf(app: AppRoot): Installer {
   return detectedManager(app) ?? 'npm';
 }
 
@@ -299,7 +298,7 @@ export function addCommand(manager: Installer, spec: string): string {
  *   app's **own** directory takes it, since `-w` adds to the root and a member package that
  *   asked for it would put the runtime in the wrong manifest.
  */
-export function installCommand(app: DiscoveredApp, spec: string): string {
+export function installCommand(app: AppRoot, spec: string): string {
   const manager = packageManagerOf(app);
   const [root] = ancestorsOf(app);
   return manager === 'pnpm' && root !== undefined && isFile(join(root, 'pnpm-workspace.yaml'))
@@ -323,7 +322,7 @@ const PNP_FILES = ['.pnp.cjs', '.pnp.js', '.pnp.loader.mjs'] as const;
  * @param app - The app.
  * @returns The path of the file, or `undefined` when there is none.
  */
-export function pnpFileOf(app: DiscoveredApp): string | undefined {
+export function pnpFileOf(app: AppRoot): string | undefined {
   const manager = detectedManager(app);
   if (manager !== undefined && manager !== 'yarn') {
     return undefined;

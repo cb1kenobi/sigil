@@ -352,8 +352,9 @@ describe('@ttylabs/cli', () => {
       // what `sigil.json` bought: the options are facts about the app, so
       // they live beside it rather than in whoever happens to be typing the
       // command. `sigil build` empties the output directory itself, so there
-      // is no `rimraf` either
-      expect(pkg.scripts.build).toBe('node src/sigil.ts build');
+      // is no `rimraf` either. What follows it is the launcher, which cannot be
+      // `sigil build`'s output for the reason `scripts/build-launcher.mjs` gives (SIG-1152)
+      expect(pkg.scripts.build).toBe('node src/sigil.ts build && node scripts/build-launcher.mjs');
     });
 
     it('should declare every dependency it has taken, and no more', () => {
