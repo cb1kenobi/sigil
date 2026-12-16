@@ -1,9 +1,11 @@
 import { layoutTree } from '../../src/layout/index.js';
 import { build, checkInvariants } from './helpers.js';
+import { run } from './incremental.js';
 import {
   CORPUS_SHAPE as SHAPE,
   CORPUS_SIZES as SIZES,
   generate,
+  generateColumn,
   rng,
   shrink,
   source,
@@ -186,4 +188,46 @@ describe('the layout engine, over random trees', () => {
       expect(seen.has(property), `generated no ${property}`).toBe(true);
     }
   });
+});
+
+/**
+ * An incremental layout of an edited tree, against a whole layout of it (SIG-771).
+ *
+ * The same corpus and the same seeds, with a sequence of edits made to each tree -- text, style,
+ * scroll offset, a child added, removed or moved -- laid out again after every batch by
+ * `relayoutTree()` and compared, box for box, with what `layoutTree()` says about the tree as it
+ * is now. A tree is not shrunk on a failure: what an edit sequence breaks is a state, and the
+ * message names the seed, the tree, the size and the batch.
+ */
+describe('an incremental layout, over random trees and random edits', () => {
+  const TREES_EDITED = 15;
+  const SIZES_EDITED: [number, number][] = [
+    [7, 4],
+    [40, 12],
+    [80, 24],
+  ];
+  const classes: Record<string, (random: () => number) => Spec> = {
+    column: generateColumn,
+    corpus: (random) => generate(random, SHAPE),
+  };
+
+  for (const [name, draw] of Object.entries(classes)) {
+    for (const seed of [1, 2, 3, 12345, 987654321]) {
+      it(`should agree with a whole layout (${name}, seed ${seed})`, () => {
+        const random = rng(seed);
+        let reused = 0;
+        let partial = 0;
+        for (let tree = 0; tree < TREES_EDITED; tree++) {
+          const spec = draw(random);
+          for (const [width, height] of SIZES_EDITED) {
+            const done = run(spec, random, { height, width }, 8);
+            expect(done.failure, `${name} tree ${tree} at ${width}x${height}`).toBeUndefined();
+            reused += done.reused;
+            partial += done.took.filter((took) => took === 'partial').length;
+          }
+        }
+        expect(partial + reused, 'an edit laid out less than the whole tree').toBeGreaterThan(0);
+      });
+    }
+  }
 });

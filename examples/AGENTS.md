@@ -1011,12 +1011,20 @@ screen of code.
   hands the roots its `element`, because what it is configured with -- `lineClass`,
   `accept`, `maxLines`, `tail` -- is behaviour both twins share, and a root only
   places it.
-- **What the port gave up, stated so nobody finds it later.** A `ListView` has a
-  cursor and a pager does not. `n` and `N` used to move a selected line and say
-  `line 40 of 500, 12 lines match`; they move the window and say `match 3 of 12`.
-  Nothing in the log can be selected now, so a line cannot be picked to act on --
-  the browser never acted on one, which is why this is a trade and not a loss, and
-  an app that does wants a list. The title no longer says `N of M lines` for a
+- **What the port gave up, stated so nobody finds it later, and what gave it back
+  (SIG-806).** A `ListView` has a cursor and a pager did not. `n` and `N` used to move a
+  selected line and say `line 40 of 500, 12 lines match`; they move the window and say
+  `match 3 of 12`. The browser never acted on a line, which is why that was a trade
+  and not a loss, and SIG-806 added the pager's opt-in `cursor` for the first app that
+  would: the log passes `cursor: true`, the status line says `line 40 of 500` again, and `y`
+  copies the line under it through OSC 52 with `pager.lineAt(pager.cursor)`. While the log
+  follows the cursor is the newest line, so the log looks as it did except for one reversed
+  row at the bottom; up pauses the follow and `j` back onto the newest line resumes it. `n`
+  puts the cursor on the match's line, and `m` marks the cursor's line. Enter is left
+  unbound. The decisions are under "A cursor is an option" in
+  `packages/sigil/src/components/AGENTS.md`; `should keep a cursor on the newest line while
+  following` and `should copy the line under the cursor on y` in `test/app.test.ts` pin
+  it, for both twins. The title no longer says `N of M lines` for a
   narrowed view, since the pager's own counts are not signals and `&` is typed inside
   it: `L` and `l` narrow through `accept()`, and the status line under the log says
   `showing N of M` for `&`. The footer names the level only. Also gone: the
@@ -1131,7 +1139,8 @@ screen of code.
   CPU, ticks until the pod has moved, and asserts the cursor is still on it.
   Dropping `follow` from either twin fails it for that twin.
 
-- **Not done:** a real cluster; a cursor in the log, which a pager does not have.
+- **Not done:** a real cluster; a click that places the cursor in the log, and an action on
+  the line beyond `y` -- opening the line's pod would be the next one.
 
 ### A file manager in Miller columns, with a preview (SIG-294)
 
@@ -2278,15 +2287,20 @@ layout places as well -- and it held without a change to `Repl`.
   `helpView()` wraps what it says to that. The limit is `HELP_MAX_WIDTH`, 100, because a
   line of help is something to read and a terminal of 200 columns is not a reason to make
   one 200 cells long; on a 160-column terminal the dialog is 100 and centered. It was read
-  once and not followed, and SIG-879 followed it: the `Modal` takes numbers, so a terminal
-  resized under an open dialog is the dialog drawn again at the new size and put back where
-  it was scrolled to -- `showHelp()` closes the old one and opens the next with the same
-  rules F1 uses, and a `terminal.onResize()` subscription that lives exactly as long as the
-  dialog does is what asks. A shrink is what it is for: the dialog kept its old size and its
-  Close button went off the screen. Closing it and drawing it again happens in one turn, so it is one frame,
-  and the focus goes back to the line and into the new dialog the
-  way F1 does it. The alternative, a framework change so that `Modal` reads its size from
-  a signal, was refused as a change to a component for one example. Below about 30 columns
+  once and not followed, and SIG-879 followed it by closing the dialog and opening the next at
+  the new size with the offset carried across by hand, because the `Modal` took numbers.
+  **SIG-892 gave it a size that is a signal, and the close-and-reopen is gone:** the shell
+  keeps the terminal's size in two `State`s, `columns` and `rows`, written by one
+  `terminal.onResize()` subscription that lives as long as the shell does, and the dialog is
+  opened once with `width: () => widths.get().dialog` and
+  `maxHeight: () => helpHeight(rows.get()) + HELP_CHROME_ROWS`. The terminal's size is not a
+  signal, so a function that read `app.terminal.width` would have been asked once; the two
+  `State`s are what the functions follow. The help itself is wrapped to a width, so it is
+  drawn again inside the scroll box by an effect over the body width, in the body function so
+  that the dialog owns it -- the scroll box, its viewport, the focus and the offset are not
+  touched, and a height-only resize does not rebuild the help at all, because the width is a
+  `Computed` that has not moved. `should be the same dialog after a resize` holds the
+  backdrop element it opened with across a shrink and a narrowing. Below about 30 columns
   `helpView()` cuts a line rather than wrapping it, which is its behaviour at a width that
   small and not this example's.
   **The height is the same rule (SIG-877, SIG-878, SIG-879).** It was a scroll box of 12 rows
@@ -2299,8 +2313,10 @@ layout places as well -- and it held without a change to `Repl`.
   ceiling and not the height (SIG-878):** the scroll box is as tall as the help is, up to it,
   so a short help is a short dialog and not a screen of blank rows over the transcript -- at
   24 rows `compute` used to cover the whole screen and is 15 now. The ceiling is
-  a `max-height` on the `ScrollBox` with `min-height: 0`, and nothing else: the box is as
-  tall as its help up to the cap, and the `Modal`'s panel is as tall as the box. It was
+  the `Modal`'s own `maxHeight` (the cap plus the five rows) over a `ScrollBox` with
+  `min-height: 0`, which the layout shrinks inside the panel: the box is as tall as its help up
+  to the cap, and the panel is as tall as the box. Before SIG-892 the cap was a `max-height` on the
+  `ScrollBox` itself, which is the same height by another road. It was
   asked of `renderHelp()` instead, which draws the same tree as text at the same width, for
   as long as a column measured a child's automatic minimum as its content even when the
   child declared `min-height: 0` and a `max-height` (measured: a panel of 22 rows around a

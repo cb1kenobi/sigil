@@ -2125,9 +2125,30 @@ mode, and the routing is the router's.
   legible on a terminal with `NO_COLOR` set. Worth knowing before drawing anything
   that has to cover what is behind it: the fill is a `background-color`, and level 0
   drops colour.
+- **The router counts presses, and there is no double-click event (SIG-1242).**
+  `MouseEvent.clicks` is the number of presses of one button, on one cell, each within
+  `DOUBLE_CLICK_MS` of the one before: `1` for a press on its own, then `2`, `3` and on for as
+  long as they keep coming. It is on a `mousedown`, on the `mouseup` that ends it and on the
+  `click` that follows, all with the count of the press they belong to, and `undefined` on
+  everything else (motion, the wheel, a release whose press the router never saw). It is counted
+  at the press, on the **cell** and not the element -- a terminal's double-click is two presses on
+  one cell, and a text view needs the cell, since two presses a cell apart are two words -- and
+  measured press to press, not from the release, which is the DOM's. `performance.now()` is the
+  clock, for `chunk-reader.ts`'s reason: it cannot go backwards, so a wall clock stepped back
+  cannot make two presses an hour apart a double-click. The count is the router's because the
+  question it answers has two askers that cannot share a component: `TerminalView` selects a
+  word on the second press and a line on the third, which the single-interval counting below
+  does not say, and `enableSelection()` is a router-level handler with no component to count in.
+  It is deliberately only a count: whether the second press means anything is the handler's, which
+  is the reason the entry below left counting to each component, and `Pane`, `ListView` and
+  `Treemap` still count their own because what a second click is on each differs. The number
+  they and the router read is the same one, which moved into `pointer.ts` and is re-exported from
+  `@ttylabs/sigil/input` unchanged. Pinned by `a count of presses in a row` in
+  `test/input/mouse-router.test.ts`.
 - **There is no double-click event, and there is one number for what a double-click
-  is (SIG-280).** The router reports a `click` and no count, and a count carried on
-  every event for the few components that want one is not worth it -- `Pane` counted
+  is (SIG-280).** The router reported a `click` and no count (it counts presses now,
+  SIG-1242, in the entry above), and a count carried on every event for the few
+  components that want one was not worth it -- `Pane` counted
   its own edge's against a private 400ms. `ListView` was the second component to
   want one and the tree will be the third, so the number moved here as
   `DOUBLE_CLICK_MS`, published from `@ttylabs/sigil/input`, and both count against
@@ -2725,7 +2746,8 @@ may be copied, `src/terminal/clipboard.ts` is OSC 52, and
   selection there, which is the terminal doing the job rather than this failing to.
   `block: 'ctrl'` is xterm's spelling, for an app that wants the mode reachable
   everywhere. A `TerminalView` takes a Shift drag over a child that has the mouse itself,
-  and a plain one over a child that has not (SIG-826, in `src/vt/AGENTS.md`).
+  and a plain one over a child that has not (SIG-826, in `src/vt/AGENTS.md`) -- and in copy mode
+  a plain one over any child, which is the way in for the hosts that keep Shift (SIG-1242).
 - **A press clears and records; the first drag report is what selects.** A click
   with no drag therefore leaves nothing selected, which is what a terminal does --
   and it is why the anchor is kept in the driver rather than as a one-cell selection

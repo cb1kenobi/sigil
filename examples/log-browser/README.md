@@ -45,16 +45,19 @@ A table (pods, services, deployments):
 
 The log is a pager, so these are the pager's keys:
 
-| Key                      | Does                                                                            |
-| ------------------------ | ------------------------------------------------------------------------------- |
-| ↑ PgUp Home, `k` `b` `g` | Move up, which stops following                                                  |
-| End, `G`                 | Back to the newest line, following again                                        |
-| `F`                      | Stop following, or start again                                                  |
-| `/`                      | Search. Enter goes to the first match below the window. An empty search repeats |
-| `n` `N`                  | The next and the previous match, wrapping at the ends                           |
-| `&`                      | Show only the lines that match. `&!text` hides them. An empty filter shows all  |
-| `m` then a letter        | Mark the line at the top. `'` then the letter comes back to it                  |
-| `L`                      | Show only this level and worse: debug, info, warn, error, then all again        |
+| Key                | Does                                                                            |
+| ------------------ | ------------------------------------------------------------------------------- |
+| ↑ ↓, `k` `j`       | Move the cursor a line, which stops following when it leaves the newest line    |
+| PgUp PgDn, `b` `f` | Move the window a page, and the cursor stays on screen                          |
+| Home, `g`          | The first line                                                                  |
+| End, `G`           | Back to the newest line, following again                                        |
+| `y`                | Copy the line under the cursor, through OSC 52                                  |
+| `F`                | Stop following, or start again                                                  |
+| `/`                | Search. Enter goes to the first match below the window. An empty search repeats |
+| `n` `N`            | The next and the previous match, wrapping at the ends                           |
+| `&`                | Show only the lines that match. `&!text` hides them. An empty filter shows all  |
+| `m` then a letter  | Mark the line under the cursor. `'` then the letter comes back to it            |
+| `L`                | Show only this level and worse: debug, info, warn, error, then all again        |
 
 A query is read the way the pager reads one. It is literal, so `.` and `(` are
 themselves. It is smart case, so `error` matches either case and `Error`
@@ -79,6 +82,13 @@ back a view.
   are matched with `rankBy()`, the ranking the command palette uses.
 - **A drill-in.** Enter on a row opens `kubectl describe` for it in a pager,
   built for that row and disposed when you leave.
+- **A log with a cursor.** The pager's `cursor` option: one line, drawn reversed,
+  that the arrows and `j` and `k` move and the window follows. The status line
+  under the log says `line 40 of 500`, and `y` copies the line under it through
+  `pager.lineAt(pager.cursor)`. While the log follows, the cursor is the newest
+  line, so it rides with the log; move it up and the follow pauses, and `j` back
+  onto the newest line resumes it. Enter is left alone, for a caller that wants
+  to open the line. `n` and a mark put the cursor on the line they land on.
 - **A log that follows.** The pager's `tail`: while the view is at the newest
   line, new lines keep it there. Move up and it stops, and the status line under
   the log says `paused`. End or `F` starts it again. With `--mouse`, a wheel
@@ -151,6 +161,7 @@ smoke test compare the two syntaxes' first screens.
 
 - A real cluster. The resource and log shapes are `kubectl`'s, and that is as
   far as it goes.
-- A cursor in the log. A pager moves the window and has nothing selected, so a
-  line cannot be picked to copy or to act on. A log whose lines are acted on
-  wants the `ListView` this used to be.
+- More than one action on a line. `y` is the one, to show what the cursor is for:
+  a real log browser would open the line's pod or its trace.
+- A click to place the cursor. The wheel moves the window and the cursor stays on
+  screen, but a click does nothing in the log.

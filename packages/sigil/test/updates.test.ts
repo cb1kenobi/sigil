@@ -1,10 +1,9 @@
-import { checkedChecker } from '../src/updates/checker.js';
+import { checkedChecker, versionFrom } from '../src/updates/checker.js';
 import {
   check,
   customChecker,
   githubChecker,
   npmChecker,
-  versionFrom,
   type UpdateChecker,
 } from '../src/updates/index.js';
 import { cacheFileName, distTagsURL } from '../src/updates/registry.js';

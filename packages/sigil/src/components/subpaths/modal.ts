@@ -5,5 +5,6 @@ export {
   type ModalHandle,
   type ModalHost,
   type ModalOptions,
+  type ModalSize,
   openModal,
 } from '../modal.js';

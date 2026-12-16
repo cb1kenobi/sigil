@@ -1,13 +1,7 @@
 import { main } from '../../src/index.js';
 import { initOption } from '../../src/parser/option/init-option.js';
-import { parse } from '../../src/parser/parse.js';
-import {
-  ErrorState,
-  Internal,
-  type BeforeErrorHook,
-  type ParseOptions,
-  type ParseState,
-} from '../../src/types.js';
+import { parse, type ParseOptions } from '../../src/parser/parse.js';
+import { ErrorState, Internal, type BeforeErrorHook, type ParseState } from '../../src/types.js';
 import { diagnostic } from '../../src/util/diagnostic.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

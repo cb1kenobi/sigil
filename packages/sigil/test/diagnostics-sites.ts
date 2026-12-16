@@ -5,7 +5,8 @@ import { measureSubtree } from '../src/layout/index.js';
 import { createRoot } from '../src/renderer/index.js';
 import { Cascade, parseStylesheet, readDeclarations } from '../src/style/index.js';
 import { StyleError } from '../src/style/value.js';
-import { emit, parse } from '../src/template/index.js';
+import { parse } from '../src/template/index.js';
+import { emit } from '../src/template/ir.js';
 import { createTestTerminal } from '../src/testing/index.js';
 
 /**

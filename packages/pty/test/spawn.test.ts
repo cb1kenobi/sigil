@@ -1,5 +1,5 @@
 import { spawn } from '../src/index.js';
-import { endsReadAtHangup, nodeExit } from '../src/node.js';
+import { discardsUnreadOutput, endsReadAtHangup, nodeExit } from '../src/node.js';
 import { events, fixture, read } from './helpers.js';
 import { strip } from '@ttylabs/sigil/ansi';
 import { spawnSync } from 'node:child_process';
@@ -220,13 +220,39 @@ describe('spawn() under Node', () => {
     }
   );
 
+  it.skipIf(windows)(
+    'should hand over a small output the host was too busy to read for a second (SIG-1243)',
+    async () => {
+      // 500 bytes fit in any terminal, so the child is gone long before the host looks.
+      // macOS throws away what is unread about 650 ms after that, and a host that was blocked
+      // for a second saw none of it, with `exited` resolving as though there had been none.
+      // The wait is synchronous: nothing is read, and nothing is reported, until it is over
+      const pty = spawn(process.execPath, [fixture('flood.mjs'), '500']);
+      let bytes = 0;
+      pty.onData((data) => {
+        bytes += data.length;
+      });
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500);
+      let atExit = -1;
+      const exit = await pty.exited.then((e) => {
+        atExit = bytes;
+        return e;
+      });
+
+      expect(exit).toStrictEqual({ code: 3, signal: null });
+      expect(atExit).toBe(503);
+    }
+  );
+
   it.skipIf(process.platform !== 'linux')(
     'should not give back as output what is written to a child that has just ended (SIG-1203)',
     async () => {
-      // the terminal is held open under Node 22 on Linux until the output has been read, and a
-      // child that left it in its cooked mode has the line discipline echo what is written to
-      // it. A key typed as the child ends is the ordinary case, and it must not come back
-      // through onData as though the child had written it
+      // a terminal stays until the host has read the hangup -- held open until the output has
+      // been read under Node 22 on Linux -- and a child that left it in its cooked mode has
+      // the line discipline echo what is written to it. A key typed as the child ends is the
+      // ordinary case, and it must not come back through onData as though the child had
+      // written it. Whether it does is a race with the loop, which is what the test below
+      // holds open (SIG-1245)
       const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
       try {
         const pty = spawn(process.execPath, [fixture('flood.mjs'), '10']);
@@ -245,6 +271,40 @@ describe('spawn() under Node', () => {
           await new Promise((resolve) => setImmediate(resolve));
         }
         await exited;
+        await sleep(250);
+
+        expect(out.text()).toBe('xxxxxxxxxxEND');
+      } finally {
+        quiet.mockRestore();
+      }
+    }
+  );
+
+  it.skipIf(process.platform !== 'linux')(
+    'should drop a write to a child that has ended before this process was told, on every Node (SIG-1245)',
+    async () => {
+      // the terminal is not held open under Node 24 and 26, so nothing reads the hangup
+      // until the loop turns, and a terminal stays until its master is closed, which is
+      // after that: a write in between is to a line discipline that is still there, and
+      // it was echoed. Blocked synchronously until the child is gone, which is what a loop
+      // that is busy for a moment is, so that this is the race held open rather than one
+      // the test hopes to lose. node-pty waits for a child in a thread of its own, so the
+      // pid goes while nothing here has been told. The write is a thread-pool one, so it
+      // is given time to land before the loop turns: on a machine too busy to run it in
+      // that time the test passes without having asked anything
+      const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        const pty = spawn(process.execPath, [fixture('flood.mjs'), '10']);
+        const out = read(pty);
+        const pause = new Int32Array(new SharedArrayBuffer(4));
+        const start = Date.now();
+        while (alive(pty.pid) && Date.now() < start + 10_000) {
+          Atomics.wait(pause, 0, 0, 5);
+        }
+        expect(alive(pty.pid)).toBe(false);
+        pty.write('zz\r');
+        Atomics.wait(pause, 0, 0, 100);
+        await pty.exited;
         await sleep(250);
 
         expect(out.text()).toBe('xxxxxxxxxxEND');
@@ -530,6 +590,14 @@ describe('endsReadAtHangup()', () => {
     expect(endsReadAtHangup('1.51.0', 'win32')).toBe(false);
     expect(endsReadAtHangup(undefined, 'linux')).toBe(false);
     expect(endsReadAtHangup('', 'linux')).toBe(false);
+  });
+});
+
+describe('discardsUnreadOutput()', () => {
+  it('should be true on macOS and nowhere else', () => {
+    expect(discardsUnreadOutput('darwin')).toBe(true);
+    expect(discardsUnreadOutput('linux')).toBe(false);
+    expect(discardsUnreadOutput('win32')).toBe(false);
   });
 });
 

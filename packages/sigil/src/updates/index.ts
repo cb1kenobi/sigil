@@ -18,14 +18,7 @@ export type {
   NpmCheckerOptions,
   UpdateChecker,
 } from './checker.js';
-export {
-  checkedChecker,
-  customChecker,
-  githubChecker,
-  isNewer,
-  npmChecker,
-  versionFrom,
-} from './checker.js';
+export { checkedChecker, customChecker, githubChecker, npmChecker } from './checker.js';
 export { compiledHost } from './host.js';
 export { isFreshStamp } from './stamp.js';
 

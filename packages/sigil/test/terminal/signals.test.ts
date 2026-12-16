@@ -221,8 +221,11 @@ describe.skipIf(windows)('restoring in a real process', () => {
       }
       // the EPIPE arrives as an 'error' event, so it lands after this turn of
       // the loop rather than out of the write itself -- which is exactly how a
-      // spinner learns to stop between frames
-      await new Promise((r) => setTimeout(r, 100));
+      // spinner learns to stop between frames. Waited for by what it reports and not for a
+      // length of time: a loaded machine can take longer than any one delay to deliver it
+      for (let i = 0; i < 500 && !term.closed; i++) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
       process.stderr.write(term.closed ? 'went-quiet' : 'stayed-open');
       process.stderr.write(term.write('more') ? ' still-writing' : ' refused');
       `

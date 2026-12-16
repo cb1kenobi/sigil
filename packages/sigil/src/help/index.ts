@@ -33,8 +33,8 @@ import { type BuiltSection, byGroup, createSections, withoutTwins } from './sect
 import { type Definition, hanging, heading, type ListOptions, section } from './template.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 
-export { definitions, hanging, heading, labelLines, section } from './template.js';
-export { type BuiltSection, createSections } from './sections.js';
+export { heading } from './template.js';
+export { type BuiltSection } from './sections.js';
 
 /**
  * What help needs to know, which is what `parse()` already built.

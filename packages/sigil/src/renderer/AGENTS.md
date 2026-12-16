@@ -2632,7 +2632,9 @@ elements touched, which is the form that does not depend on the machine.
   in `paint` for an element with no colour in it, and a `raw` painting colours of
   its own would draw at the old depth. Pinned by `should give a re-resolved
   element the new colour depth when its style came out equal`.
-- **What is out of scope is layout, and it is SIG-771.** `layoutInto()` still
+- **What is out of scope is layout, and it is SIG-771.** (Done since: see
+  "Incremental layout" in `src/layout/AGENTS.md`; what follows is the state of
+  things when this entry was written.) `layoutInto()` still
   runs over the root for any `marks.layout` or `marks.children`, so a `setText()`
   on one leaf is still O(tree): 4.5, 17 and 86 ms at 1,000, 4,000 and 16,000
   rows, unchanged by this. The ticket asked whether incremental layout was in

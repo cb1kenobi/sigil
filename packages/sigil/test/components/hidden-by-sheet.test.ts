@@ -3,6 +3,7 @@ import { text } from '../../src/components/prompt.js';
 import { box } from '../../src/element/index.js';
 import type { InputOptions, InputRouter } from '../../src/input/index.js';
 import { createTestTerminal, KEYS } from '../../src/testing/index.js';
+import { until } from '../until.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 // the routers the built-ins build, kept so that a test can ask the one question the
@@ -25,9 +26,6 @@ afterEach(() => {
   built.length = 0;
 });
 
-/** Long enough for the frame timer to have fired, at `frameMs: 0`. */
-const frame = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 25));
-
 const HIDDEN = '.gone { display: none !important }';
 
 describe('the routers the built-ins build', () => {
@@ -36,7 +34,7 @@ describe('the routers the built-ins build', () => {
       'a pager',
       async (ui: ReturnType<typeof createTestTerminal>) => {
         const done = page('one\ntwo', { frameMs: 0, terminal: ui.terminal, theme: HIDDEN });
-        await frame();
+        await until(() => expect(ui.viewport.join('\n')).toContain('one'));
         return async () => {
           await ui.press('q');
           await done;
@@ -52,7 +50,7 @@ describe('the routers the built-ins build', () => {
           terminal: ui.terminal,
           theme: HIDDEN,
         });
-        await frame();
+        await until(() => expect(ui.viewport.join('\n')).toContain('name'));
         return async () => {
           await ui.press(KEYS.enter);
           await done;

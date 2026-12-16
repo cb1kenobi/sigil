@@ -31,7 +31,7 @@ import {
 import { connect, createServer, type Server, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -116,6 +116,10 @@ interface Run {
   nodeDefault?: string;
   /** Every spelling of `npm_config_ignore_scripts` the manager's environment held, with its value. */
   scriptEnv: [string, string][];
+  /** Every spelling of `yarn_ignore_scripts` the manager's environment held, with its value. */
+  yarnEnv: [string, string][];
+  /** What the file named by `--use-yarnrc` held when the manager started, or `null`. */
+  yarnrc: string | null;
   registry: Record<string, string>;
 }
 
@@ -398,8 +402,8 @@ function bunIn(
 }
 
 /**
- * How long a PowerShell that reads the process table may say nothing before it is ended and
- * started again (SIG-1213). A listing is a program of its own (PowerShell, on Windows), and a hung
+ * How long a listing of the process table may say nothing before it is ended and started again
+ * (SIG-1213). A listing is a program of its own (PowerShell, and Bun since SIG-1166, on Windows), and a hung
  * one used to leave a test waiting out the test's own timeout and failing without saying which wait
  * it was (SIG-1126); then it was ended at a deadline and the read failed, and two jobs on 13 December
  * had a read that said nothing for 40 s, which the deadline could only report. Now it is ended and
@@ -421,40 +425,55 @@ function bunIn(
  *   `git.test.ts` took 72.8 s on the first job against 15.5 s and 11.8 s on the other two Windows
  *   jobs of its run, and 51.8 s on the second against 33.8 s.
  *
- * So a cold first read is slow and not hung, 3.6 s at best and 17.2 s at worst of the ones that
- * answered, and the window has to be longer than the slowest of those or a slow start is ended
- * for being slow: 20 s is that 17.2 s and a margin. What a second attempt buys is **not known for
- * the listing**. The locker's own retry did take the lock where the first PowerShell had said
- * nothing (SIG-1131), so a PowerShell that stalls on its own is helped by one; but the 17.2 s read
- * was the machine, which a second PowerShell started beside it showed by answering in the same
- * millisecond, and a retry of that waits on the same thing, which is why the window is above it.
- * `ps` on macOS answered in 154 ms at the median and 221 ms at the worst of 120 reads at a load of
- * 4.5. A 20 s silence cannot be told from here to be a stall or a slow machine, and nothing claims
- * it: the attempt count is printed and is in the failure (SIG-1162 is the open question of why a
- * PowerShell says nothing).
+ * So a cold first read of PowerShell's listing is slow and not hung, 3.6 s at best and 17.2 s at
+ * worst of the ones that answered, and its window had to be longer than the slowest of those or a
+ * slow start was ended for being slow: 20 s was that 17.2 s and a margin. Nine more cold first
+ * reads (SIG-1166, with nothing of this test's before them) took 3.3 to 10.2 s, none of them
+ * more than 4.4 s on node 22 or 24 and two of them 7.2 and 10.2 s on node 26, so it is a cold start
+ * that varies with what else is starting and not a property of a node version; the 17.2 s one and
+ * the three that were silent for 20 s and 40 s are explained under SIG-1166 in
+ * `packages/sigil/src/extensions/install/AGENTS.md`.
+ *
+ * **The tests read the table with Bun now, and the window is 10 s (SIG-1166).** Bun reads it
+ * through `kernel32` and never asks WMI, which is what PowerShell's first read waits for. It took
+ * 0.20 to 0.30 s as the first or the third program a job started, 32, 36 and 53 ms as the first
+ * read of the real-bun test, and 0.12 to 0.34 s in every one of 336 samples taken once in 15 s
+ * for 14 minutes beside the whole suite, in six jobs, against 0.40 to 1.26 s for PowerShell's.
+ * 10 s is thirty times that slowest, and a little more than half the 17.2 s a PowerShell once
+ * took on a machine in a slow window: nothing says how much longer a Bun listing would take in
+ * one, since none of the jobs that were measured had one. What a second attempt buys is **not
+ * known for the listing**. The locker's own retry did take the lock where the first PowerShell had
+ * said nothing (SIG-1131), so a PowerShell that stalls on its own is helped by one; but the 17.2 s
+ * read was the machine, which a second PowerShell started beside it showed by answering in the same
+ * millisecond, and a retry of that waits on the same thing. `ps` on macOS answered in 154 ms at the
+ * median and 221 ms at the worst of 120 reads at a load of 4.5. A 10 s silence cannot be told from
+ * here to be a stall or a slow machine, and nothing claims it: the attempt count is printed and is
+ * in the failure (why a PowerShell that is running says
+ * nothing for that long is not known: SIG-1131).
  */
-const LISTING_STALL = 20_000;
+const LISTING_STALL = 10_000;
 
-/** How many PowerShells one read of the table starts: the first, and one more if it said nothing. */
+/** How many listings one read of the table starts: the first, and one more if it said nothing. */
 const LISTING_ATTEMPTS = 2;
 
 /**
  * How long one read of the process table may take, every attempt included: the stall of each, and
  * the end that follows each (`END_WAIT`, which a `taskkill` that is slow to answer may use up)
- * -- 20 s + 5 s + 20 s + 5 s, 50 s. A read that has said something and then never ends is the one
+ * -- 10 s + 5 s + 10 s + 5 s, 30 s (50 s while the window was PowerShell's 20 s, until SIG-1166). A
+ * read that has said something and then never ends is the one
  * thing this bounds beyond that, and it is the old deadline's job: ended and reported, rather than
  * waited for until the test's timeout.
  *
  * It is consistent with `BUDGET`: with `TEST_TIMEOUT` of 130 s the budget is 115 s, and a read
  * at its deadline, after the copy and the server took their own limits (`COPY_DEADLINE` and
  * `LISTEN_DEADLINE`, 15 s), leaves `INSTALL_WINDOWS` and `INSTALL_SLACK` for the install with
- * 10 s to spare for the rest (the test below holds the sum). A read is also given no more than is left of the
+ * 30 s to spare for the rest (the test below holds the sum). A read is also given no more than is left of the
  * budget (`listed()`). A bound on a read that never ends, and not a prediction: a read slower
  * than this is the read of a runner that cannot run the test.
  */
 const LISTING_DEADLINE = worstCase(LISTING_STALL, LISTING_ATTEMPTS);
 
-/** The install's own timeout on Windows, where PowerShell starts slowly (the test below). */
+/** The install's own timeout on Windows, where a first start is slow (the test below). */
 const INSTALL_WINDOWS = 30_000;
 
 /** What ending the tree may add to the install's stop: the manager's own `giveUp`. */
@@ -473,7 +492,7 @@ const MIN_LISTING = 1_000;
  * What copying bun into the box may take, and what the server's `listen` may. Neither had a limit
  * of its own inside the budget, so a hang in either ended as vitest's unnamed timeout (SIG-1149).
  * They are sized with the rest: these, `LISTING_DEADLINE` and the install's stop and slack come to
- * 105 s of the 115 s `BUDGET` (the test below holds it, and the 10 s over is room and not a figure
+ * 85 s of the 115 s `BUDGET` (the test below holds it, and the 30 s over is room and not a figure
  * to spend), so that the first read at its deadline after both at theirs still leaves the install
  * its time.
  */
@@ -483,7 +502,10 @@ const LISTEN_DEADLINE = 5_000;
 /**
  * How long vitest gives the real-bun test before it calls it hung. It was 120 s until a read of the
  * table began to be started again when it stalled (SIG-1213): that made the longest read 50 s where
- * it was 40, and the budget has to keep its 10 s over what the steps may use.
+ * it was 40, and the budget has to keep its 10 s over what the steps may use. It was left at 130 s when
+ * the tests began to read the table with Bun (SIG-1166), whose stall window is half of PowerShell's
+ * and makes the longest read 30 s: the budget then has 30 s over, which is slack for a runner in a
+ * slow window and costs a passing test nothing, and a shorter timeout was not what the ticket asked.
  */
 const TEST_TIMEOUT = 130_000;
 
@@ -570,34 +592,63 @@ interface Listing {
   windows: boolean;
 }
 
-/** What the platform lists the process table with. */
-function systemListing(): Listing {
-  // `ps` has no path for a program and a command line is as good; Windows has no `ps`
-  // and `tasklist` has no parent, so PowerShell is asked, by its full path since `PATH`
-  // is a test's own
-  return process.platform === 'win32'
-    ? {
-        args: [
-          '-NoProfile',
-          '-NonInteractive',
-          '-Command',
-          // `LISTING_STALL` is the attempt that sleeps before it reads anything, which is how a test
-          // makes a PowerShell that says nothing (the locker's `HOLD_STALL` is the same switch)
-          '$ProgressPreference = "SilentlyContinue"; if ($env:LISTING_STALL -eq $env:LISTING_ATTEMPT) { Start-Sleep -Seconds 600 }; Get-CimInstance Win32_Process | ForEach-Object { $made = 0; if ($_.CreationDate) { $made = $_.CreationDate.ToFileTimeUtc() }; "$($_.ProcessId)`t$($_.ParentProcessId)`t$made`t$($_.Name)`t$($_.ExecutablePath)" }',
-        ],
-        program: join(
-          process.env.SystemRoot ?? process.env.SYSTEMROOT ?? 'C:\\Windows',
-          'System32',
-          'WindowsPowerShell',
-          'v1.0',
-          'powershell.exe'
-        ),
-        windows: true,
-      }
-    : { args: ['-axo', 'pid=,ppid=,command='], program: PS ?? 'ps', windows: false };
+/** Where `bun` is, found before a test puts a `PATH` of its own in place of the real one. */
+const LISTING_BUN = whichSync('bun');
+
+/** The Bun program that prints the table on Windows, from `kernel32`. */
+const PROCESS_TABLE = join(
+  dirname(fileURLToPath(import.meta.url)),
+  '..',
+  '..',
+  'fixtures',
+  'process-table.mjs'
+);
+
+/**
+ * PowerShell's listing, on Windows: its full path, since `PATH` is a test's own, and
+ * `Get-CimInstance Win32_Process`, because `tasklist` has no parent.
+ */
+function powershellListing(): Listing {
+  return {
+    args: [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      // `LISTING_STALL` is the attempt that sleeps before it reads anything, which is how a test
+      // makes a PowerShell that says nothing (the locker's `HOLD_STALL` is the same switch)
+      '$ProgressPreference = "SilentlyContinue"; if ($env:LISTING_STALL -eq $env:LISTING_ATTEMPT) { Start-Sleep -Seconds 600 }; Get-CimInstance Win32_Process | ForEach-Object { $made = 0; if ($_.CreationDate) { $made = $_.CreationDate.ToFileTimeUtc() }; "$($_.ProcessId)`t$($_.ParentProcessId)`t$made`t$($_.Name)`t$($_.ExecutablePath)" }',
+    ],
+    program: join(
+      process.env.SystemRoot ?? process.env.SYSTEMROOT ?? 'C:\\Windows',
+      'System32',
+      'WindowsPowerShell',
+      'v1.0',
+      'powershell.exe'
+    ),
+    windows: true,
+  };
 }
 
-/** What one read of the process table came to: the rows, and how many PowerShells it took. */
+/** Bun's listing, on Windows: the same rows from `kernel32`, with no PowerShell and no WMI (SIG-1166). */
+function bunListing(bun: string): Listing {
+  return { args: [PROCESS_TABLE], program: bun, windows: true };
+}
+
+/**
+ * What the platform lists the process table with. `ps` has no path for a program and a command
+ * line is as good. Windows has no `ps` and `tasklist` has no parent: it is Bun, which every test
+ * that reads the table there has (the real-bun test needs one), and PowerShell where there is none
+ * or where it is a `.cmd` shim, which cannot be started without a shell.
+ */
+function systemListing(): Listing {
+  return process.platform !== 'win32'
+    ? { args: ['-axo', 'pid=,ppid=,command='], program: PS ?? 'ps', windows: false }
+    : LISTING_BUN === undefined || !/\.exe$/i.test(LISTING_BUN)
+      ? powershellListing()
+      : bunListing(LISTING_BUN);
+}
+
+/** What one read of the process table came to: the rows, and how many listings it took. */
 interface Read {
   /** How many were started: 1, unless the first said nothing for `stall` ms and was ended. */
   attempts: number;
@@ -623,6 +674,9 @@ async function readTable(
   const { windows } = listing;
   // what each attempt printed, by attempt: a PowerShell that was ended may still write
   const printed: string[] = [];
+  // and what each was, since a listing is a process of the table it prints, and it is not a row
+  // anybody asked for: Bun's is named `bun.exe`, as is the bun a test started (SIG-1166)
+  const listers: (number | undefined)[] = [];
   const result = await retryStalled({
     attempts,
     deadline,
@@ -638,6 +692,7 @@ async function readTable(
       });
 
       child.stdout.on('data', (chunk: Buffer) => void (printed[attempt] += chunk.toString()));
+      listers[attempt] = child.pid;
 
       return child;
     },
@@ -683,6 +738,7 @@ async function readTable(
           : /^\s*(\d+)\s+(\d+)\s*(.*)$/.exec(line)
       )
       .filter((found) => found !== null)
+      .filter((found) => !listers.includes(Number(found[1])))
       .map((found) =>
         windows
           ? {
@@ -902,7 +958,7 @@ async function stopRealBun(steps: RealBunSteps): Promise<void> {
     socket.on('error', () => undefined);
     socket.once('data', () => {
       // the request is there, so bun and git are running. Reading the table is a program
-      // of its own (PowerShell, on Windows), and one that starts slowly on a loaded runner
+      // of its own, and one that starts slowly on a loaded runner
       // reads it after the stop, when there is no bun to find: so it is read again until
       // it holds the tree, or the install is over (SIG-1123)
       reading ??= (async () => {
@@ -1279,6 +1335,7 @@ describe('a package whose dependencies are not inside it', () => {
       '.yarnrc.yml',
       'bunfig.toml',
       'pnpm-workspace.yaml',
+      '.sigil-scripts-yarnrc',
     ];
 
     await installExtension(
@@ -1318,78 +1375,99 @@ describe('a package whose dependencies are not inside it', () => {
     expect(existsSync(join(installed.dir, 'node_modules', 'left', 'package.json'))).toBe(true);
   });
 
+  /**
+   * Installs with a manager that holds a child and never finishes, stops it at the timeout, and
+   * asks that nothing it started is left. `escapes` is a child the manager started detached.
+   */
+  async function stopsWithEverything(native: boolean, escapes = false): Promise<void> {
+    // the stub starts a child that holds its pipes and waits 30 s for a file that never
+    // comes. Windows ends the tree with `taskkill` and everywhere else it is the process
+    // group, and both are asked the same thing: that nothing is left running when the
+    // install says it was stopped (SIG-1046). The deadline is parked until both pids exist,
+    // so the configured timeout is running time after the tree is up: a slow start is not an
+    // install that took too long, and the message's "was stopped." is what says the kill was
+    // waited for. A kill of the manager alone gives up only after ten seconds more, and that
+    // message has a comma where this one has a period (SIG-1198)
+    const timeout = process.platform === 'win32' ? 6000 : 3000;
+    const pids = join(box, 'pids');
+    const child = join(box, 'child.cjs');
+
+    mkdirSync(pids);
+    writeFileSync(child, CHILD);
+    onPath(
+      manager(
+        'npm',
+        {
+          STUB_CHILD: child,
+          STUB_CHILD_ESCAPES: escapes ? '1' : '',
+          STUB_PIDS: pids,
+          STUB_SAY: 'npm warn still going',
+          STUB_WAIT: join(box, 'never'),
+        },
+        native
+      )
+    );
+    mkdirSync(join(box, 'slow'));
+    writeFileSync(join(box, 'slow', 'package.json'), '{}');
+
+    const held = holdDeadline(timeout);
+    let why: string | undefined;
+
+    try {
+      const installing = installDependencies(
+        join(box, 'slow'),
+        { dependencies: { left: '1' } },
+        { timeout }
+      ).then(
+        () => new Error('the install finished'),
+        (error: Error) => {
+          why = error.message;
+
+          return error;
+        }
+      );
+
+      await pidOf(pids, 'manager', () => why);
+      await pidOf(pids, 'grandchild', () => why);
+      held.release();
+
+      const error = await installing;
+
+      expect(error.message).toMatch(
+        new RegExp(
+          `npm took longer than ${timeout / 1000} seconds to install the package's dependencies and was stopped\\.\\n[\\s\\S]*npm warn still going[\\s\\S]*Nothing was installed`
+        )
+      );
+
+      for (const name of ['manager', 'grandchild']) {
+        await expectGone(await pidOf(pids, name, () => undefined), name);
+      }
+    } finally {
+      held.restore();
+    }
+  }
+
   it.each([
     ['a script or a shim', false],
     ['a program of its own', true],
   ])(
     'should stop a package manager that is %s and takes too long, and everything it started, and say so, with what it printed',
-    async (_kind, native) => {
-      // the stub starts a child that holds its pipes and waits 30 s for a file that never
-      // comes. Windows ends the tree with `taskkill` and everywhere else it is the process
-      // group, and both are asked the same thing: that nothing is left running when the
-      // install says it was stopped (SIG-1046). The deadline is parked until both pids exist,
-      // so the configured timeout is running time after the tree is up: a slow start is not an
-      // install that took too long, and the message's "was stopped." is what says the kill was
-      // waited for. A kill of the manager alone gives up only after ten seconds more, and that
-      // message has a comma where this one has a period (SIG-1198)
-      const timeout = process.platform === 'win32' ? 6000 : 3000;
-      const pids = join(box, 'pids');
-      const child = join(box, 'child.cjs');
-
-      mkdirSync(pids);
-      writeFileSync(child, CHILD);
-      onPath(
-        manager(
-          'npm',
-          {
-            STUB_CHILD: child,
-            STUB_PIDS: pids,
-            STUB_SAY: 'npm warn still going',
-            STUB_WAIT: join(box, 'never'),
-          },
-          native
-        )
-      );
-      mkdirSync(join(box, 'slow'));
-      writeFileSync(join(box, 'slow', 'package.json'), '{}');
-
-      const held = holdDeadline(timeout);
-      let why: string | undefined;
-
-      try {
-        const installing = installDependencies(
-          join(box, 'slow'),
-          { dependencies: { left: '1' } },
-          { timeout }
-        ).then(
-          () => new Error('the install finished'),
-          (error: Error) => {
-            why = error.message;
-
-            return error;
-          }
-        );
-
-        await pidOf(pids, 'manager', () => why);
-        await pidOf(pids, 'grandchild', () => why);
-        held.release();
-
-        const error = await installing;
-
-        expect(error.message).toMatch(
-          new RegExp(
-            `npm took longer than ${timeout / 1000} seconds to install the package's dependencies and was stopped\\.\\n[\\s\\S]*npm warn still going[\\s\\S]*Nothing was installed`
-          )
-        );
-
-        for (const name of ['manager', 'grandchild']) {
-          await expectGone(await pidOf(pids, name, () => undefined), name);
-        }
-      } finally {
-        held.restore();
-      }
-    },
+    (_kind, native) => stopsWithEverything(native),
     // a copy of node.exe is written and started twice, which a scanner looks at first
+    60_000
+  );
+
+  // Windows has no group, so a child that is out of the manager's reach is a child `taskkill /T` has to
+  // walk to: SIG-1084 measured on the hosted runners that ending a manager alone leaves such a child
+  // running, for a `.cmd` shim and for a program of its own, and that `/T` ends it. For a program of
+  // its own, a child that is not detached did not tell the two apart, since a node manager's own job
+  // object ends it either way
+  it.skipIf(process.platform !== 'win32').each([
+    ['a script or a shim', false],
+    ['a program of its own', true],
+  ])(
+    'should end what a package manager that is %s started detached, which only a tree kill reaches',
+    (_kind, native) => stopsWithEverything(native, true),
     60_000
   );
 
@@ -2633,63 +2711,66 @@ describe('--allow-scripts over a user’s own ignore-scripts', () => {
     expect(existsSync(join(at, 'bunfig.toml'))).toBe(false);
   });
 
-  it('should not run yarn a second time when its configuration says to ignore scripts, and say so', async () => {
-    onPath(manager('yarn', { ...SCRIPT, STUB_CONFIG: 'true' }));
-
-    const named: string[][] = [];
-    const installed = await installExtension(pack(), {
-      allowScripts: true,
-      dir,
-      onScripts: (packages) => named.push([...packages]),
-    });
-
-    expect(asked().map(({ argv }) => argv)).toEqual([['config', 'get', 'ignore-scripts']]);
-    expect(runs()).toHaveLength(1);
-    expect(named).toEqual([]);
-    expect(installed.warnings).toEqual([
-      'install scripts were not run: yarn is set to ignore them (ignore-scripts, in a .yarnrc, a .npmrc or the environment), and --allow-scripts has no way to turn that off for yarn. Remove the setting for this install, or use npm, pnpm or bun. These declare one: left@1.0.0.',
-    ]);
-  });
-
-  it('should say a cut-short scan is not the whole list when yarn will not run them either', async () => {
-    onPath(manager('yarn', { ...SCRIPT, STUB_CONFIG: 'true', STUB_DEEP: '13' }));
+  it('should give yarn a .yarnrc and an environment that say scripts are on, for the second install only (SIG-1075)', async () => {
+    // the user's own: Yarn 1 reads `yarn_ignore_scripts`, in any case, and not npm's
+    onPath(manager('yarn', { ...SCRIPT, YARN_IGNORE_SCRIPTS: 'true' }));
+    vi.stubEnv('yarn_ignore_scripts', 'true');
 
     const installed = await installExtension(pack(), { allowScripts: true, dir });
 
-    expect(installed.warnings?.[0]).toMatch(
-      /These declare one: left@1\.0\.0\. The list is incomplete: packages more than 12 levels deep were not read\.$/u
-    );
-  });
-
-  it('should go on as before when yarn cannot say whether it ignores scripts', async () => {
-    onPath(manager('yarn', { ...SCRIPT, STUB_CONFIG: 'fail' }));
-
-    await installExtension(pack(), { allowScripts: true, dir });
-
-    expect(asked()).toHaveLength(1);
     expect(runs()).toHaveLength(2);
+    // the first install is the user's environment untouched, and points at no file of ours
+    expect(runs()[0]?.argv).not.toContain('--use-yarnrc');
+    expect(runs()[0]?.yarnrc).toBeNull();
+    expect(runs()[0]?.yarnEnv.map(([, value]) => value)).toContain('true');
+    // the second is pointed at one that turns every spelling a .yarnrc has off, and its
+    // environment has one entry for the name, whatever the case, and it says false
+    expect(runs()[1]?.argv).toEqual([
+      'install',
+      '--production',
+      '--no-lockfile',
+      '--non-interactive',
+      '--use-yarnrc',
+      '.sigil-scripts-yarnrc',
+    ]);
+    expect(runs()[1]?.yarnrc).toBe(
+      'ignore-scripts false\n--ignore-scripts false\n--install.ignore-scripts false\n'
+    );
+    expect(runs()[1]?.yarnEnv).toHaveLength(1);
+    expect(runs()[1]?.yarnEnv[0]?.[1]).toBe('false');
+    // and the file is not part of what was installed
+    expect(existsSync(join(installed.dir, '.sigil-scripts-yarnrc'))).toBe(false);
+    expect(leftovers()).toEqual([]);
   });
 
-  it('should install yarn again when its configuration does not say so', async () => {
+  it('should take its own .yarnrc away even when the second yarn install fails', async () => {
+    onPath(manager('yarn', SCRIPT));
+
+    const at = bare({ dependencies: { left: '1' } });
+
+    await installDependencies(
+      at,
+      { dependencies: { left: '1' } },
+      {
+        allowScripts: true,
+        onScripts: () => {
+          vi.stubEnv('STUB_EXIT', '3');
+        },
+      }
+    ).catch(() => undefined);
+
+    expect(runs()).toHaveLength(2);
+    expect(runs()[1]?.yarnrc).not.toBeNull();
+    expect(existsSync(join(at, '.sigil-scripts-yarnrc'))).toBe(false);
+  });
+
+  it('should never ask yarn about its configuration, since it is overridden and not asked', async () => {
     onPath(manager('yarn', SCRIPT));
 
     await installExtension(pack(), { allowScripts: true, dir });
 
-    expect(asked()).toHaveLength(1);
+    expect(asked()).toEqual([]);
     expect(runs().map(({ argv }) => argv.includes('--ignore-scripts'))).toEqual([true, false]);
-  });
-
-  it('should not ask a manager that can be overridden, or one that has nothing to run', async () => {
-    onPath(manager('npm', SCRIPT));
-    await installExtension(pack(), { allowScripts: true, dir });
-
-    expect(asked()).toEqual([]);
-
-    vi.unstubAllEnvs();
-    onPath(manager('yarn'));
-    await installExtension(pack({ version: '1.0.1' }), { allowScripts: true, dir });
-
-    expect(asked()).toEqual([]);
   });
 });
 
@@ -3179,9 +3260,31 @@ function scriptRan(installed: string): boolean {
   return at('left/ran') || at(`.pnpm/left@file+vendor+left-1.2.3.tgz/node_modules/left/ran`);
 }
 
+/** A temporary directory for the yarn that is asked its version, removed with the file's others. */
+let yarnTempDir: string | undefined;
+function yarnTemp(): string {
+  return (yarnTempDir ??= tempDir('sigil-ext-deps-yarn-'));
+}
+
+/** Whether this is Yarn 1, which the installer accepts: a Berry on `PATH` is refused, and is not what is measured. */
+function classicYarn(path: string | undefined): boolean {
+  return (
+    path !== undefined &&
+    String(
+      // its bundled v8-compile-cache writes a directory into the temporary one and leaves it, and
+      // this runs while the file is collected, before any test has stubbed TMPDIR
+      spawnSync(path, ['--version'], {
+        encoding: 'utf-8',
+        env: { ...process.env, TMPDIR: yarnTemp(), TEMP: yarnTemp(), TMP: yarnTemp() },
+        timeout: 30_000,
+      }).stdout
+    ).startsWith('1.')
+  );
+}
+
 describe('the real package managers, with the scripts opted into', () => {
   /** What every real manager is given of its own, so nothing reaches the machine's. */
-  function isolate(): void {
+  function isolate(name: string): void {
     const scratch = join(box, 'real');
 
     mkdirSync(scratch, { recursive: true });
@@ -3209,16 +3312,44 @@ describe('the real package managers, with the scripts opted into', () => {
     vi.stubEnv('XDG_CACHE_HOME', join(scratch, 'xdg-cache'));
     vi.stubEnv('XDG_DATA_HOME', join(scratch, 'xdg-data'));
     vi.stubEnv('XDG_STATE_HOME', join(scratch, 'xdg-state'));
+
+    if (name === 'yarn') {
+      // Yarn 1 reads `ignore-scripts` from a `.yarnrc` in the home directory -- in each of the three
+      // spellings -- and from `yarn_ignore_scripts`, and from nothing npm reads (measured, SIG-1075)
+      const home = join(scratch, 'home');
+
+      mkdirSync(home, { recursive: true });
+      writeFileSync(
+        join(home, '.yarnrc'),
+        'ignore-scripts true\n--ignore-scripts true\n--install.ignore-scripts true\n'
+      );
+      vi.stubEnv('HOME', home);
+      vi.stubEnv('yarn_ignore_scripts', 'true');
+      vi.stubEnv('YARN_CACHE_FOLDER', join(scratch, 'yarn-cache'));
+      // Yarn 1 writes a `yarn--<time>-<n>` directory of shims and its bundled v8-compile-cache a
+      // `v8-compile-cache-<uid>` into the temporary directory and leaves both, which is what
+      // `pnpm test:leaks` found on ubuntu: so it is handed one inside the box, removed with it
+      const temp = join(scratch, 'tmp');
+
+      mkdirSync(temp, { recursive: true });
+      vi.stubEnv('TMPDIR', temp);
+      vi.stubEnv('TMP', temp);
+      vi.stubEnv('TEMP', temp);
+    }
   }
 
   // a shell script stands in front of each, and a script is run by `sh`
-  for (const name of ['npm', 'pnpm', 'bun']) {
-    it.skipIf(process.platform === 'win32' || whichSync(name) === undefined)(
+  for (const name of ['npm', 'pnpm', 'bun', 'yarn']) {
+    it.skipIf(
+      process.platform === 'win32' ||
+        whichSync(name) === undefined ||
+        (name === 'yarn' && !classicYarn(whichSync(name)))
+    )(
       `should run a dependency’s install script with ${name} only when asked to`,
       async () => {
         const real = whichSync(name)!;
 
-        isolate();
+        isolate(name);
         // the manager is the first on `PATH` in its own order, so the others are taken off it:
         // this directory holds only the one being tried, then node and what a script needs
         const only = join(box, 'only');
@@ -3340,7 +3471,7 @@ describe('the real bun', () => {
         install: (at, manifest, timeout) => installDependencies(at, manifest, { timeout }),
         spent: budgetOf(BUDGET),
         // a Windows runner starts bun, then git, then reads the process table with
-        // PowerShell, and the tree has to be read before the stop
+        // another bun, and the tree has to be read before the stop
         timeout: process.platform === 'win32' ? INSTALL_WINDOWS : 8000,
       });
     },
@@ -3757,8 +3888,21 @@ describe('the process tree a test reads from the table', () => {
       'should read this process out of the real table',
       async () => {
         const table = await processes();
+        const own = table.find((one) => one.pid === process.pid);
 
-        expect(table.some((one) => one.pid === process.pid)).toBe(true);
+        expect(own).toBeDefined();
+
+        if (process.platform === 'win32') {
+          // a row says what the rest of the test reads: the name, the path it was started as and when
+          // it was created, which is what tells a pid that was given out again from the process
+          // that was asked about, and none of them is something `kernel32` hands over for nothing
+          const name = basename(process.execPath).toLowerCase();
+
+          expect(own?.name.toLowerCase()).toBe(name);
+          expect(own?.command.toLowerCase().endsWith(name), own?.command).toBe(true);
+          expect(own?.started).toBeGreaterThan(0);
+          expect(own?.ppid).toBeGreaterThan(0);
+        }
         // the test's own timeout is above the listing's deadline, or the deadline is not what fails
       },
       LISTING_DEADLINE + 20_000
@@ -3830,21 +3974,40 @@ describe('the process tree a test reads from the table', () => {
       expect(read.table).toHaveLength(1);
     }, 30_000);
 
-    // the real thing, which only a Windows runner can say anything about: the first PowerShell
-    // sleeps before it reads the table, as a hung one does, and the second reads it. Late in the
-    // describe so that the first read of the job, which is the slow one, was another test's
-    it.skipIf(process.platform !== 'win32')(
-      'should end a PowerShell that says nothing and read the table with a second',
-      async () => {
+    it("should leave the listing's own row out of the table (SIG-1166)", async () => {
+      // a listing is a process of the table it prints, and Bun's is named `bun.exe` as the bun a test
+      // started is, so a row that is the listing itself is not one that anybody asked for
+      const read = await readTable(
+        standIn(`console.log(process.pid + ' 1 sh -c x'); console.log('4 1 sh -c y')`),
+        30_000,
+        10_000,
+        2
+      );
+
+      expect(read.table.map((one) => one.pid)).toEqual([4]);
+    }, 30_000);
+
+    // the real thing, which only a Windows runner can say anything about: the first listing
+    // sleeps before it reads the table, as a hung one does, and the second reads it. Each listing
+    // has a window of its own. Bun's is the tests' 10 s, thirty times the slowest Bun read
+    // measured. PowerShell's second attempt is a **cold** WMI read: every other read in this file
+    // goes through Bun, so nothing earlier in the job has warmed it, and the first attempt sleeps
+    // before it asks. Cold first reads were measured at 3.3 to 10.2 s here and 17.2 s once
+    // (SIG-1127), so it has 25 s, and a deadline and a timeout to hold two such windows
+    it.skipIf(process.platform !== 'win32').each([
+      ['the listing the tests use', () => systemListing(), 10_000],
+      ['PowerShell', () => powershellListing(), 25_000],
+    ])(
+      'should end %s when it says nothing and read the table with a second',
+      async (_, listing, window) => {
         vi.stubEnv('LISTING_STALL', '1');
 
-        // ten seconds is more than the slowest warm start measured (0.64 s) a dozen times over
-        const read = await readTable(systemListing(), 45_000, 10_000, 2);
+        const read = await readTable(listing(), 75_000, window, 2);
 
         expect(read.attempts).toBe(2);
         expect(read.table.some((one) => one.pid === process.pid)).toBe(true);
       },
-      60_000
+      90_000
     );
   });
 
@@ -3920,16 +4083,17 @@ describe('the process tree a test reads from the table', () => {
     it('should leave the install its time after a first read that took the whole deadline (SIG-1127)', () => {
       // a read that ends by its own deadline must not be what makes the install refuse to start:
       // the budget leaves the install its stop after the copy, the server and a read that took its
-      // whole deadline, which is what the first read of a Windows runner may do (it took 17 s once,
-      // and more than 20 s). The deadline holds every attempt (SIG-1213): each one's window and the
-      // end that follows it, 2 x (20 s + 5 s), so a read that stalled once and then answered slowly
-      // is inside it, and the sum is 10 + 5 + 50 + 30 + 10 s of the 115 s budget
+      // whole deadline, which is what the first read of a Windows runner may do (PowerShell's took
+      // 17 s once, and more than 20 s; Bun's, which the tests read with now, took 0.3 s at most).
+      // The deadline holds every attempt (SIG-1213): each one's window and the end that follows it,
+      // 2 x (10 s + 5 s), so a read that stalled once and then answered slowly is inside it, and
+      // the sum is 10 + 5 + 30 + 30 + 10 s of the 115 s budget
       expect(LISTING_DEADLINE).toBe(LISTING_ATTEMPTS * (LISTING_STALL + END_WAIT));
       expect(
         COPY_DEADLINE + LISTEN_DEADLINE + LISTING_DEADLINE + INSTALL_WINDOWS + INSTALL_SLACK
-      ).toBe(105_000);
-      // and the 10 s over it, which the steps after the first read use: it is room and not a figure
-      expect(BUDGET - 105_000).toBe(10_000);
+      ).toBe(85_000);
+      // and the 30 s over it, which the steps after the first read use: it is room and not a figure
+      expect(BUDGET - 85_000).toBe(30_000);
     });
 
     it('should name the constants where those notes used to state a 40 s listing deadline', () => {
