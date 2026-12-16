@@ -39,18 +39,21 @@ import { type Painter, selectedStyle } from '../canvas/index.js';
 import { ATTR } from '../canvas/style.js';
 import { type Element, type ElementPropsWithout } from '../element/index.js';
 import type { KeyEvent, MouseEvent, PasteEvent } from '../input/index.js';
-import { onCleanup, trackedRaw } from '../renderer/index.js';
+import { createEffect, onCleanup, trackedRaw } from '../renderer/index.js';
 import { State, untrack } from '../signals/index.js';
 import type { Emulator } from '../vt/emulator.js';
 import { encodeFocus, encodeKey, encodeMouse, encodePaste, type MouseReport } from '../vt/keys.js';
 import { WIDE_TAIL } from '../vt/line.js';
 import {
+  lineAt,
   rowSpan,
   selectedText,
   selectionRange,
   type StreamPoint,
   type StreamSelection,
+  wordAt,
 } from '../vt/selection.js';
+import { controlFlag } from './control.js';
 import { refuseOwnedHooks } from './owned-hooks.js';
 
 /** The size the child is told, in cells. */
@@ -60,6 +63,29 @@ export interface TerminalSize {
 }
 
 export interface TerminalViewProps {
+  /**
+   * Copy mode: whether the mouse and the keys are the view's and not the child's.
+   *
+   * A boolean is where it starts. A `State<boolean>` is the mode itself: an app that writes it
+   * turns it on and off, and the view writes it off when the person leaves with Escape or `q`.
+   * Off by default.
+   *
+   * This is how a child that has taken the mouse is selected from **in every host**. The Shift
+   * a press needs otherwise only reaches the view in iTerm2 and Terminal.app -- in xterm, kitty,
+   * WezTerm and Windows Terminal Shift is the host's own selection, of the screen and without
+   * the history. In copy mode a plain press and drag select as they would over a child that has
+   * not taken the mouse, the wheel reads the history on the main screen, and **nothing is sent to
+   * the child**: not a key, not a paste, not the mouse. Escape or `q` leave, and take the
+   * selection with them; the arrow keys, `j` and `k`, the page keys, `g` and `G` move through
+   * the history. Right-click extends a selection, as in xterm and kitty. It is the model tmux's
+   * copy mode has, with its keyboard cursor left out.
+   *
+   * What turns it on is the app's, for the reason there is no key for copy: every key a focused
+   * view has is the child's, so a key is a binding -- `input.bind('ctrl+]', () =>
+   * copyMode.set(true))`. While it is on the element has the class `is-copying`, which is what
+   * an app styles to say so.
+   */
+  copyMode?: boolean | State<boolean>;
   /**
    * The emulator this draws and sizes. The app writes the child's output to it:
    * the view follows what the emulator says changed.
@@ -95,12 +121,19 @@ export interface TerminalViewProps {
    * the mouse; one that has gets plain presses and moves, and **Shift** with the press selects
    * instead. That only reaches the view where the host terminal passes a shifted press on to
    * the app (iTerm2 and Terminal.app do): in xterm, kitty, WezTerm and Windows Terminal Shift
-   * is the host's own selection, of the screen and without the history. A drag above or below
-   * the view reads the history as it goes. A row that wrapped is joined to the next with no
-   * break, so a line the program printed copies as one line.
+   * is the host's own selection, of the screen and without the history -- which is what
+   * `copyMode` is for. A drag above or below the view reads the history as it goes. A row that
+   * wrapped is joined to the next with no break, so a line the program printed copies as one
+   * line.
+   *
+   * A double-click selects the word and a triple-click the line, and dragging on from either
+   * grows the selection by whole words or lines. Shift-click extends a selection that stands, by
+   * its nearer end, and Shift-drag starts another; right-click extends where the view has the
+   * mouse. Each of them calls this when the button is let go.
    *
    * Without it the view takes no drag, and an app's `enableSelection()` selects the cells
-   * under one as it does anywhere else. Not called for a click, which selects nothing, nor for a selection with no text in it.
+   * under one as it does anywhere else. Not called for a click, which selects nothing, nor for
+   * a selection with no text in it.
    * There is no default key for copying, for the reason `enableSelection()` has none: every
    * key a focused view has is the child's, so a key is the app's binding, and the text is the
    * one this was last called with.
@@ -230,8 +263,30 @@ export function TerminalView(props: TerminalViewProps): Element {
   const selection = new State<StreamSelection | undefined>(undefined);
   /** Who the press in progress belongs to: the selection, or nobody the view needs to follow. */
   let gesture: 'select' | undefined;
-  /** The drag that is making a selection: where it began, and where the pointer is. */
-  let drag: { anchor: StreamPoint; x: number; y: number } | undefined;
+  /** The button that began it, which is the one whose release ends it. */
+  let gestureButton: MouseEvent['button'];
+  /**
+   * The drag that is making a selection: where it began, and where the pointer is.
+   *
+   * `unit` is a drag that began as a double-click or a triple-click, which grows by whole words
+   * or lines from the one that was clicked. `base` is a Shift press over a selection that already
+   * stood: until the pointer moves it is a click, which extends that selection, and once it moves
+   * it is a drag that starts another.
+   */
+  let drag:
+    | {
+        anchor: StreamPoint;
+        base?: StreamSelection | undefined;
+        unit?: { end: StreamPoint; kind: 'line' | 'word'; start: StreamPoint } | undefined;
+        x: number;
+        y: number;
+      }
+    | undefined;
+  /** Copy mode: the mouse and the keys are the view's, and the child hears neither. */
+  const copying = controlFlag(
+    props.copyMode,
+    'Expected terminal view copyMode to be a boolean or a State'
+  );
   /** The timer that reads history while a drag is held past the top or bottom edge. */
   let edgeTimer: ReturnType<typeof setInterval> | undefined;
   /** Which screen the selection is of, since the alternate screen has none of the main one's rows. */
@@ -400,6 +455,9 @@ export function TerminalView(props: TerminalViewProps): Element {
     { focusable: true, ...props.props }
   );
   element.addClass('sigil-terminal-view');
+  createEffect(() => {
+    element.toggleClass('is-copying', copying.get());
+  });
 
   element.onFocusChange = (_, gained): void => {
     focused.set(gained);
@@ -460,8 +518,9 @@ export function TerminalView(props: TerminalViewProps): Element {
   function look(rows: number): void {
     back.set(rows);
     moved();
-    // the pointer has not moved but what is under it has, so a drag in progress follows it
-    if (drag !== undefined) {
+    // the pointer has not moved but what is under it has, so a drag in progress follows it. A
+    // Shift press that is still a click is not one: it has selected nothing to follow
+    if (drag !== undefined && drag.base === undefined) {
       reach(drag.x, drag.y);
     }
   }
@@ -496,14 +555,67 @@ export function TerminalView(props: TerminalViewProps): Element {
     return true;
   }
 
-  /** Moves the end of the selection being dragged to a position in the view. */
+  /** Where a cell is in reading order, which is how near two of them are. */
+  const order = (at: StreamPoint): number => at.row * emulator.cols + at.col;
+
+  /**
+   * Moves one end of a selection to a cell, which is what Shift-click and right-click do.
+   *
+   * The end that moves is the one nearer the cell, as xterm's does: a cell before the selection
+   * extends its start, one after extends its end, and one inside takes whichever end is closer.
+   *
+   * @param base - The selection that stands.
+   * @param to - The cell that was clicked.
+   * @returns The selection, with the end that stayed as its anchor.
+   */
+  function extendTo(base: StreamSelection, to: StreamPoint): StreamSelection {
+    const range = selectionRange(emulator, base);
+    if (range === undefined) {
+      return { anchor: to, focus: to };
+    }
+    const [start, end] = range;
+    const nearStart =
+      order(to) <= order(start) ||
+      (order(to) < order(end) && order(to) - order(start) < order(end) - order(to));
+    return { anchor: nearStart ? end : start, focus: to };
+  }
+
+  /** The word or the line a cell is in, which is what a double-click or a triple-click selects. */
+  function unitAt(at: StreamPoint, kind: 'line' | 'word'): [StreamPoint, StreamPoint] | undefined {
+    return kind === 'word' ? wordAt(emulator, at) : lineAt(emulator, at);
+  }
+
+  /**
+   * Moves the end of the selection being dragged to a position in the view.
+   *
+   * A drag that began as a double-click or a triple-click grows by the word or the line under
+   * the pointer, and keeps the one that was clicked: dragging before it selects back to the start
+   * of that unit, and past it to the end.
+   */
   function reach(x: number, y: number): void {
     if (drag === undefined) {
       return;
     }
     drag.x = x;
     drag.y = y;
-    selection.set({ anchor: drag.anchor, focus: pointAt(x, y) });
+    const at = pointAt(x, y);
+    // a report from the cell the press was on is not a move, and a Shift-click is still a click
+    if (drag.base !== undefined && at.col === drag.anchor.col && at.row === drag.anchor.row) {
+      return;
+    }
+    // it is a drag now, and not the click that would have extended what stood
+    drag.base = undefined;
+    const unit = drag.unit;
+    if (unit === undefined) {
+      selection.set({ anchor: drag.anchor, focus: at });
+      return;
+    }
+    const there = unitAt(at, unit.kind) ?? [at, at];
+    selection.set(
+      order(at) < order(unit.start)
+        ? { anchor: unit.end, focus: there[0] }
+        : { anchor: unit.start, focus: there[1] }
+    );
   }
 
   /** Reads one row of history towards the edge a drag is held past, and keeps on while it is. */
@@ -541,11 +653,80 @@ export function TerminalView(props: TerminalViewProps): Element {
 
   const input = props.onInput;
 
+  /** Leaves copy mode: the selection goes, and the view goes back to the live screen. */
+  function leaveCopyMode(): void {
+    copying.set(false);
+    // not the press, if one is held: it began as the selection's and is swallowed to its release,
+    // where ending it here would send the child the rest of a drag it never saw the start of
+    clearSelection(false);
+    if (untrack(() => back.get()) !== 0) {
+      look(0);
+    }
+  }
+
+  /** What a key does in copy mode: leave, or move through the history. */
+  function copyKey(k: KeyEvent['key']): void {
+    if (k.ctrl || k.meta) {
+      return;
+    }
+    const page = Math.max(1, Math.floor(emulator.rows / 2));
+    // the alternate screen has no history to move through, and only leaving is left
+    const history = !emulator.altScreen;
+    switch (k.name) {
+      case 'escape':
+      case 'q':
+        leaveCopyMode();
+        break;
+      case 'up':
+      case 'k':
+        if (history) {
+          scrollBy(1);
+        }
+        break;
+      case 'down':
+      case 'j':
+        if (history) {
+          scrollBy(-1);
+        }
+        break;
+      case 'pageup':
+        if (history) {
+          scrollBy(page);
+        }
+        break;
+      case 'pagedown':
+        if (history) {
+          scrollBy(-page);
+        }
+        break;
+      case 'home':
+      case 'g':
+        if (history) {
+          scrollBy(emulator.scrollbackLength);
+        }
+        break;
+      case 'end':
+      case 'G':
+        if (history) {
+          look(0);
+        }
+        break;
+      default:
+    }
+  }
+
   element.onKey = (event: KeyEvent): void => {
     if (event.paste) {
       return;
     }
     const k = event.key;
+    // copy mode: the keys are the view's and the child hears none of them. A key it has no use
+    // for is swallowed rather than sent, which is what tmux does with one it has no binding for
+    if (untrack(() => copying.get())) {
+      event.stop();
+      copyKey(k);
+      return;
+    }
     // Shift with the page keys reads the history, as a terminal's own window does.
     // Not on the alternate screen, which has none -- a full-screen program wants them
     if (k.shift && !k.ctrl && !k.meta && (k.name === 'pageup' || k.name === 'pagedown')) {
@@ -571,6 +752,11 @@ export function TerminalView(props: TerminalViewProps): Element {
   };
 
   element.onPaste = (event: PasteEvent): void => {
+    if (untrack(() => copying.get())) {
+      // nothing reaches the child in copy mode, and a paste is not the view's to do anything with
+      event.stop();
+      return;
+    }
     if (input === undefined) {
       return;
     }
@@ -597,6 +783,15 @@ export function TerminalView(props: TerminalViewProps): Element {
     // asked for since and whether or not Shift is still down: deciding at the press is what
     // keeps a release from being sent to a child that never saw the press
     if (gesture === 'select') {
+      // another button is neither the selection's to end nor the child's to be sent: it is swallowed
+      // beside the held press, as a release of it would have been sent for a press the child never saw
+      if (
+        (event.kind === 'mousedown' || event.kind === 'mouseup') &&
+        event.button !== gestureButton
+      ) {
+        event.stop();
+        return;
+      }
       if (event.kind === 'mousemove' && event.button === undefined) {
         // motion with nothing held says the button is up, and the release never came
         gesture = undefined;
@@ -612,6 +807,10 @@ export function TerminalView(props: TerminalViewProps): Element {
         return;
       } else if (event.kind === 'mouseup') {
         event.stop();
+        // a Shift press that never moved is a click, and a click extends what stood
+        if (drag?.base !== undefined) {
+          selection.set(extendTo(drag.base, pointAt(drag.x, drag.y)));
+        }
         const held = drag === undefined ? undefined : untrack(() => selection.get());
         gesture = undefined;
         drag = undefined;
@@ -624,22 +823,71 @@ export function TerminalView(props: TerminalViewProps): Element {
       }
     }
 
-    const forwards = emulator.modes.mouse !== 'none' && input !== undefined;
+    // in copy mode the child has taken nothing: the mouse is the view's, which is the whole of it
+    const copyOn = untrack(() => copying.get());
+    const forwards = !copyOn && emulator.modes.mouse !== 'none' && input !== undefined;
+    const takes =
+      props.onSelect !== undefined &&
+      !event.ctrl &&
+      !event.meta &&
+      (event.shift || !forwards) &&
+      selectable();
     if (event.kind === 'mousedown' && event.button === 'left') {
-      clearSelection();
+      const standing = untrack(() => selection.get());
+      // a Shift press over a selection is a click that extends it, until the pointer moves and
+      // it is a drag that starts another -- so the selection stands for now
+      const extending =
+        takes &&
+        event.shift &&
+        (event.clicks ?? 1) < 2 &&
+        standing !== undefined &&
+        selectionRange(emulator, standing) !== undefined;
+      if (!extending) {
+        clearSelection();
+      }
       // a press with Shift is the selection's wherever it lands, and without it wherever the
       // child has not taken the mouse; Alt and Ctrl are left to the router, which makes a block
       // of them. Not stopped: a click focusing the view is the press's default action
-      if (
-        props.onSelect !== undefined &&
-        !event.ctrl &&
-        !event.meta &&
-        (event.shift || !forwards) &&
-        selectable()
-      ) {
+      if (takes) {
         gesture = 'select';
+        gestureButton = event.button;
+        stopEdge();
         const anchor = pointAt(x, y);
-        drag = { anchor, x, y };
+        drag = { anchor, base: extending ? standing : undefined, x, y };
+        // the second press of a run takes the word under it and the third the line, and the
+        // fourth begins again: a count that keeps going cycles, as kitty and WezTerm do
+        const clicks = event.clicks ?? 1;
+        const kind = clicks % 3 === 2 ? 'word' : clicks % 3 === 0 ? 'line' : undefined;
+        const unit = kind === undefined ? undefined : unitAt(anchor, kind);
+        if (kind !== undefined && unit !== undefined) {
+          drag.unit = { end: unit[1], kind, start: unit[0] };
+          drag.base = undefined;
+          selection.set({ anchor: unit[0], focus: unit[1] });
+        }
+        return;
+      }
+    }
+
+    // right-click extends a selection, as xterm's third button and kitty's right-click do. It is
+    // the view's only where the mouse is: a child that took it is sent the press, and Shift is
+    // spent on reaching the view
+    if (
+      event.kind === 'mousedown' &&
+      event.button === 'right' &&
+      props.onSelect !== undefined &&
+      !forwards &&
+      !event.ctrl &&
+      !event.meta &&
+      selectable()
+    ) {
+      const standing = untrack(() => selection.get());
+      if (standing !== undefined && selectionRange(emulator, standing) !== undefined) {
+        const extended = extendTo(standing, pointAt(x, y));
+        gesture = 'select';
+        gestureButton = event.button;
+        stopEdge();
+        drag = { anchor: extended.anchor, x, y };
+        selection.set(extended);
         return;
       }
     }
@@ -703,6 +951,7 @@ export function TerminalView(props: TerminalViewProps): Element {
     // and the arrows are what it scrolls by. Only when there is a child to send them to
     if (
       event.kind === 'wheel' &&
+      !copyOn &&
       emulator.altScreen &&
       emulator.modes.alternateScroll &&
       emulator.modes.mouse === 'none' &&

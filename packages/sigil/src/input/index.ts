@@ -88,6 +88,8 @@ import {
 export { SEQUENCE_TIMEOUT };
 // and the reader's, for the same reason: defined with the code that waits on them
 export type { FocusRing } from './focus-ring.js';
+// the double-click interval is defined with the router's own click count, which reads it
+export { DOUBLE_CLICK_MS } from './pointer.js';
 export type { MouseEvent, MouseHandler, MouseOptions, MouseSurface } from './pointer.js';
 export { ESCAPE_TIMEOUT, HELD_LIMIT, PASTE_LIMIT, PASTE_TIMEOUT } from './chunk-reader.js';
 export { isAbort, type Key, KEY_NAMES } from '../components/keys.js';
@@ -142,17 +144,6 @@ export {
   TEXT_AREA_PIXELS,
   XTVERSION,
 } from './capabilities.js';
-
-/**
- * Two clicks on one thing this close together are a double-click, in milliseconds.
- *
- * The router reports a `click` and no count, and a count is not worth carrying on
- * every event for the few components that want one -- so a component counts its
- * own, against this. One number for all of them, because a double-click that is
- * 400ms on a pane's edge and something else on a list row is two mice. `Pane`'s
- * edge and `ListView`'s rows read it (SIG-280 moved it here from the pane).
- */
-export const DOUBLE_CLICK_MS: number = 400;
 
 /**
  * Reads the spec of a {@link InputRouter.fallback}, which is exactly one key.

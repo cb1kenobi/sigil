@@ -1,5 +1,10 @@
 import { arrange, box, type Element, resolveStyles } from '../../src/element/index.js';
-import { createInput, type InputRouter, type MouseEvent } from '../../src/input/index.js';
+import {
+  createInput,
+  DOUBLE_CLICK_MS,
+  type InputRouter,
+  type MouseEvent,
+} from '../../src/input/index.js';
 import { Cascade, parseStylesheet, Restyler } from '../../src/style/index.js';
 import { createTerminal, type Terminal } from '../../src/terminal/index.js';
 import {
@@ -10,7 +15,7 @@ import {
   ENABLE_MOUSE_MOTION,
   ENABLE_MOUSE_SGR,
 } from '../../src/terminal/sequences.js';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 /**
  * Where a mouse report goes.
@@ -1431,5 +1436,123 @@ describe('an element that hears drags, at the edges of the capture', () => {
     feed(drag(4, 1));
 
     expect(heard).toEqual([['mousemove', 'left']]);
+  });
+});
+
+describe('a count of presses in a row', () => {
+  /** Every press, release and click one element saw, with the count each carried. */
+  function counted(element: Element): string[] {
+    const seen: string[] = [];
+    element.onMouse = (event: MouseEvent) => {
+      if (event.kind === 'mousedown' || event.kind === 'mouseup' || event.kind === 'click') {
+        seen.push(`${event.kind}:${String(event.clicks)}`);
+      }
+    };
+    return seen;
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('should count two presses on one cell within the double-click interval as a double-click', () => {
+    vi.useFakeTimers({ toFake: ['performance'] });
+    const { feed, terminal } = harness();
+    const { left, root } = tree();
+    const seen = counted(left);
+    createInput({ mouse: { surface: surface() }, root, terminal });
+
+    feed(press(1, 1) + release(1, 1));
+    vi.advanceTimersByTime(DOUBLE_CLICK_MS - 1);
+    feed(press(1, 1) + release(1, 1));
+
+    expect(seen).toEqual([
+      'mousedown:1',
+      'mouseup:1',
+      'click:1',
+      'mousedown:2',
+      'mouseup:2',
+      'click:2',
+    ]);
+  });
+
+  it('should keep counting for a third press and a fourth', () => {
+    vi.useFakeTimers({ toFake: ['performance'] });
+    const { feed, terminal } = harness();
+    const { left, root } = tree();
+    const seen = counted(left);
+    createInput({ mouse: { surface: surface() }, root, terminal });
+
+    for (let i = 0; i < 4; i++) {
+      feed(press(1, 1) + release(1, 1));
+      vi.advanceTimersByTime(100);
+    }
+
+    expect(seen.filter((it) => it.startsWith('mousedown'))).toEqual([
+      'mousedown:1',
+      'mousedown:2',
+      'mousedown:3',
+      'mousedown:4',
+    ]);
+  });
+
+  it('should start again after a pause longer than the interval', () => {
+    vi.useFakeTimers({ toFake: ['performance'] });
+    const { feed, terminal } = harness();
+    const { left, root } = tree();
+    const seen = counted(left);
+    createInput({ mouse: { surface: surface() }, root, terminal });
+
+    feed(press(1, 1) + release(1, 1));
+    vi.advanceTimersByTime(DOUBLE_CLICK_MS + 1);
+    feed(press(1, 1) + release(1, 1));
+
+    expect(seen.filter((it) => it.startsWith('mousedown'))).toEqual(['mousedown:1', 'mousedown:1']);
+  });
+
+  it('should start again on another cell, which is another word', () => {
+    vi.useFakeTimers({ toFake: ['performance'] });
+    const { feed, terminal } = harness();
+    const { left, root } = tree();
+    const seen = counted(left);
+    createInput({ mouse: { surface: surface() }, root, terminal });
+
+    feed(press(1, 1) + release(1, 1));
+    feed(press(2, 1) + release(2, 1));
+
+    expect(seen.filter((it) => it.startsWith('mousedown'))).toEqual(['mousedown:1', 'mousedown:1']);
+  });
+
+  it('should count each button on its own', () => {
+    vi.useFakeTimers({ toFake: ['performance'] });
+    const { feed, terminal } = harness();
+    const { left, root } = tree();
+    const seen = counted(left);
+    createInput({ mouse: { surface: surface() }, root, terminal });
+
+    feed(press(1, 1) + release(1, 1));
+    // a right press on the same cell is the first of its own run
+    feed(sgr(2, 1, 1) + sgr(2, 1, 1, 'm'));
+    feed(press(1, 1) + release(1, 1));
+
+    expect(seen.filter((it) => it.startsWith('mousedown'))).toEqual([
+      'mousedown:1',
+      'mousedown:1',
+      'mousedown:2',
+    ]);
+  });
+
+  it('should carry no count on motion, the wheel, or a release it never saw the press of', () => {
+    const { feed, terminal } = harness();
+    const { left, root } = tree();
+    const clicks: unknown[] = [];
+    left.onMouse = (event: MouseEvent) => void clicks.push(event.clicks);
+    createInput({ mouse: { surface: surface() }, root, terminal });
+
+    feed(release(1, 1));
+    feed(wheelUp(1, 1));
+    feed(drag(1, 1));
+
+    expect(clicks).toEqual([undefined, undefined, undefined]);
   });
 });
