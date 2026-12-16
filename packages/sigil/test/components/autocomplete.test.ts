@@ -26,6 +26,9 @@ async function type(stdin: { send(chunk: string): void }, ...chunks: string[]) {
  *
  * An answer that arrives with no key behind it is drawn by the next frame rather
  * than by the one a key handler forces, and that frame is a timer.
+ *
+ * A fixed wait, so only for a test that says nothing was drawn, which has nothing to wait
+ * for; a test that says something was drawn waits for that with `until()` (SIG-1172).
  */
 async function frame(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 10));
@@ -496,11 +499,10 @@ describe('autocomplete() over a source', () => {
     const source = vi.fn(async (_term: string) => ['one', 'two']);
     const answer = settle(open(ui, { source }));
 
-    await frame();
+    await until(() => expect(rows(ui)).toEqual(['? Pick', '  ❯ one', '    two']));
 
     expect(source).toHaveBeenCalledTimes(1);
     expect(source.mock.calls[0]?.[0]).toBe('');
-    expect(rows(ui)).toEqual(['? Pick', '  ❯ one', '    two']);
 
     await type(ui.stdin, ENTER);
     expect((await answer).value).toBe('one');
@@ -521,7 +523,7 @@ describe('autocomplete() over a source', () => {
     expect(rows(ui)[1]).toBe('  ❯ old-term-row');
 
     next.resolve(['new-term-row']);
-    await frame();
+    await until(() => expect(rows(ui)[1]).toBe('  ❯ new-term-row'));
     await type(ui.stdin, ENTER);
     expect((await answer).value).toBe('new-term-row');
   });
@@ -561,8 +563,7 @@ describe('autocomplete() over a source', () => {
     const pending = deferred<string[]>();
     const answer = settle(open(ui, { source: () => pending.promise }));
 
-    await frame();
-    expect(rows(ui)).toEqual(['? Pick', '  Searching...']);
+    await until(() => expect(rows(ui)).toEqual(['? Pick', '  Searching...']));
 
     pending.resolve(['late']);
     await until(() => expect(rows(ui)).toEqual(['? Pick', '  ❯ late']));
@@ -640,8 +641,7 @@ describe('autocomplete() over a source', () => {
       })
     );
 
-    await frame();
-    expect(signals).toHaveLength(1);
+    await until(() => expect(signals).toHaveLength(1));
     expect(signals[0]?.aborted).toBe(false);
 
     await type(ui.stdin, 'a');
@@ -729,9 +729,7 @@ describe('autocomplete() over a source', () => {
 
     await type(ui.stdin, 'a');
     first.reject(new Error('the old one failed'));
-    await frame();
-
-    expect(rows(ui)).toEqual(['? Pick a', '  ❯ ok']);
+    await until(() => expect(rows(ui)).toEqual(['? Pick a', '  ❯ ok']));
 
     await type(ui.stdin, CTRL_C);
     await answer;
@@ -821,7 +819,7 @@ describe('autocomplete() over a source', () => {
       })
     );
 
-    await frame();
+    await until(() => expect(rows(ui).join('\n')).toContain('Widget'));
     await type(ui.stdin, ENTER);
 
     expect((await answer).value).toEqual({ id: 7 });
@@ -849,7 +847,7 @@ describe('autocomplete() over a source', () => {
       })
     );
 
-    await frame();
+    await until(() => expect(rows(ui).join('\n')).toContain('one'));
     await type(ui.stdin, ENTER);
     await answer;
 
@@ -868,7 +866,7 @@ describe('autocomplete() over a source', () => {
       })
     );
 
-    await frame();
+    await until(() => expect(signals).toHaveLength(1));
     await type(ui.stdin, CTRL_C);
 
     expect((await answer).error?.aborted).toBe(true);
@@ -895,7 +893,7 @@ describe('autocomplete() over a source', () => {
     const ui = screenSetup({ rows: 10 });
     const answer = settle(open(ui, { source: async () => ['one'], validate: () => 'taken' }));
 
-    await frame();
+    await until(() => expect(rows(ui).join('\n')).toContain('one'));
     await type(ui.stdin, ENTER);
     expect(rows(ui)).toContain('  taken');
 
@@ -908,7 +906,7 @@ describe('autocomplete() over a source', () => {
     const source = vi.fn(async (term: string) => (term === '' ? ['react', 'redux'] : [term]));
     const answer = settle(open(ui, { source }));
 
-    await frame();
+    await until(() => expect(rows(ui).join('\n')).toContain('redux'));
     await type(ui.stdin, DOWN, TAB);
 
     expect(source.mock.calls.at(-1)?.[0]).toBe('redux');

@@ -134,6 +134,10 @@ await main({
 });
 ```
 
+The argument is an `AppOptions`, and `(opts: AppOptions) => main({ ...opts, schema })` is
+how a helper that builds the call for a test or a host types it. `locale` is on it too, and is
+what [Which locale](#which-locale) describes.
+
 Resolves with a `RunResult`, so a caller knows whether the run failed without
 reading `process.exitCode`, which every concurrent call shares:
 
@@ -249,6 +253,13 @@ try {
 }
 ```
 
+A `settings.errorHandler` is an `ErrorHandler`, `(err, ctx) => void | Promise<void>`, and
+owns both the output and the exit code. `errorHandler(err, options)` takes an
+`ErrorHandlerOptions`: the `state` and `crashes` of the `ErrorContext` a handler is given, the
+`stderr` stream to write to, and `render`, an `ErrorRenderer` -- `(err, ctx) => string` -- to use
+in place of `renderError()`. A handler that wants other text and nothing else is
+`errorHandler(err, { state: ctx.state, crashes: ctx.crashes, render })`.
+
 ### `CLIError` and `UsageError`
 
 Three things go wrong and they are not the same. The user ran the program
@@ -270,7 +281,8 @@ class NoSuchProject extends CLIError {
 throw new CLIError('The deploy key has expired', { exitCode: 3 });
 ```
 
-A `CLIError` exits with **1**, or with the `exitCode` it was given. Its optional
+The second argument is a `CLIErrorOptions`: `code`, `exitCode` and a `cause` for the
+error this one wraps. A `CLIError` exits with **1**, or with the `exitCode` it was given. Its optional
 `code` is a string of your own choosing, not translated, which a script reads off
 the serialized error (`{ "error": { "code": "no-such-project", ... } }`) where the
 message may be in another language. An app subclasses it for its own deliberate
@@ -790,6 +802,29 @@ none of them. They reach [`schema`](#describing-the-app-to-an-agent) as MCP's
 for the command. Declare them in the command's module: `sigil build` carries
 the module, and warns about one declared on a placeholder in the schema.
 
+### The declaration types, from `@ttylabs/sigil`
+
+A declaration is plain data and needs no type, and `command()` and `options()` give an
+inline one its types. These are for the function or the constant that is written apart from
+the declaration, where it has to say what it is:
+
+| Type                   | What it is                                                                                                         |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `CommandRunHandler`    | a `run`: `(state: ParseState<Argv>) => unknown`, which may return a promise                                        |
+| `CommandLoader`        | a `load`: `() => Promise<unknown>`, whose result is read for a `default` as an imported module is                  |
+| `CommandExample`       | one entry of `examples`, `{ label, text }`                                                                         |
+| `OptionDeclarations`   | what `options` holds: format strings, each with a description, a thunk, an `Option` or `null`                      |
+| `ArgDataType`          | an argument's `type`, the same names as `DataType`                                                                 |
+| `Transformer`          | a `transform`: `(value, state) => unknown`, run before type coercion                                               |
+| `DescThunk`            | a `desc` written as a function, `() => string`, which is resolved once the catalog is loaded                       |
+| `AnyCommand`           | a `Command` of any instantiation, for what holds one without caring what it declared, as `commands` does           |
+| `CompleteSource`       | a `complete`; it is handed a `CompleteContext` and returns `CompleteEntry`s, a string or `{ value, description }`  |
+| `TopicSeparator`       | `topicSeparator`: `' '` or `':'`, and nothing else                                                                 |
+| `ExtensionDeclaration` | one value of `extensions`: a path or a package name, or `{ path, desc, alias, hidden }`                            |
+| `ExtensionKind`        | what a mounted one turned out to be: `'sigil'`, `'node'` or `'executable'`                                         |
+| `MountedExtension`     | `{ kind, path }`, which a command that was mounted keeps under `Internal`                                          |
+| `SkippedExtension`     | an extension that was declared and not mounted: its `name`, the `path` as declared, any `alias`es and the `reason` |
+
 ### A command that claims the rest of argv
 
 A command that is a different program -- a script, an executable, another CLI
@@ -1040,6 +1075,12 @@ registry.get('b'); // → undefined; the raw `Map.get`
 registry.default; // the `default` command, if one is declared
 ```
 
+A command in `state.contexts` is an `InternalCommand`, as `state.cmd` is, and a helper that
+takes one types it so. What it keeps under `Internal` is an `InternalCommandBase`: its
+`aliases`, its built `args` and its registries. The same key on an option holds an
+`InternalOptionBase` and on an argument an `InternalArgumentBase`, each with the `dest` its
+value is written to.
+
 `values()` yields the commands themselves and `keys()` their canonical names, so
 iterating needs no lookup at all. For a lookup, use **`find()`** for a name
 anybody typed or wrote, and `get()` only for one already known to be canonical —
@@ -1143,6 +1184,8 @@ Set `suggestions: false` where something other than a person parses the output.
 ## Hooks
 
 ```js
+import { main } from '@ttylabs/sigil';
+
 await main({
   schema: {
     hooks: {
@@ -1183,6 +1226,23 @@ A hook changes a command through the registries it is handed —
 `await options.add({ format: '--x [v]' })`, `args.push('[entry]')`,
 `await commands.add({ name: 'go', run() {} })` — each takes a declaration, and
 builds it. They take effect immediately.
+
+Each hook has a type, which is what to annotate a function of your own with. The object
+under `hooks` on a command is `CommandHooks`. `init` and `parse` are a `CommandHook`, handed
+a `CommandHookData`: the command's `InternalCommandBase`, with the `cmd` it is about beside it.
+`help` is a `HelpHook`, handed `HelpHookData` -- the `sections` to add to, the command's
+registries, the `cmd` and the `state` -- and `sections.add()` takes a `HelpSection`, a `title`
+with the `options` and `args` under it, on a `HelpSections`. `afterRun` is an `AfterRunHook`
+handed an `AfterRunHookData`, and `beforeError` a `BeforeErrorHook`. `beforeParse` and
+`afterParse`, which only the schema has, are a `SchemaHook`: no argument, or the `ParseState`.
+
+### `subcommandLoaded`
+
+A `SubcommandLoadedHook` fires on the command that declared a subcommand, once that subcommand
+has loaded, and is handed a `SubcommandLoadedHookData`: the `cmd` that loaded and the `parent`
+that declared it. Returning nothing leaves the loaded command alone, which is how an edit in
+place works; returning a command replaces it, the way `beforeError` replaces an error.
+[docs/parser.md](docs/parser.md#the-subcommandloaded-hook) has the rest.
 
 ### `afterRun`
 
@@ -1304,6 +1364,8 @@ command branches on whether JSON was asked for, which is the one thing a
 drift apart.
 
 ```js
+import { command } from '@ttylabs/sigil';
+
 command({
   format: true,
   run: () => ({ items: ['a', 'b'] }),
@@ -1586,6 +1648,8 @@ subcommands has nothing to do without one. An app with a root `run` or a
 `schema.version` does the same for `-v, --version`:
 
 ```js
+import { main } from '@ttylabs/sigil';
+
 await main({
   schema: {
     name: 'mycli',
@@ -1662,6 +1726,11 @@ Writing your own screen for one command:
   help: ({ generated }) => `${generated}\n\nDocs: https://example.com/docs`,
 }
 ```
+
+The function is a `HelpRenderer`. It is handed a `HelpRenderContext` -- the `cmd`, the `generated`
+screen and the `state` -- and returns a string to replace the screen, or anything else to leave
+it alone. A parse that was asked for help sets `state.help` to a `HelpRequest`, which holds the
+`contexts` it describes and `via`, how help was reached: `'option'`, `'command'` or `'empty'`.
 
 ---
 
@@ -2014,11 +2083,12 @@ open; // undefined: nothing is left open
 splitWords('deploy "rel').open; // '"': the line ends inside a double quote
 ```
 
-`splitWords(line)` returns `{ words, open }`. Each word carries `value`, which is
+`splitWords(line)` returns a `Split`, `{ words, open }`, and `wordAt()` a `WordAt`. Each
+word is a `Word` and carries `value`, which is
 what a program would be handed, the `start` and `end` it was read from in the
 line, and `quote`, the quote it opened with (`'`, `"` or `$'`), or `undefined`
-for a bare word. `open` is the quote the line ends inside, or `\` for a backslash
-with nothing after it, and the last word holds what was typed of it. What to do
+for a bare word: a `WordQuote`, the type of the three. `open` is an `Unfinished` -- a
+`WordQuote` the line ends inside, or `\` for a backslash with nothing after it -- and the last word holds what was typed of it. What to do
 with an unfinished line is the caller's decision: an error, or a continuation
 line. A plain argv is `words.map((w) => w.value)`.
 
@@ -3322,6 +3392,19 @@ only the `ESC` form as a sequence and replaces every C1 character, U+0080 to U+0
 `mark`, so no C1 character takes text and an `ESC ]` string is closed by `BEL` or `ESC \`
 alone. The default is unchanged.
 
+`ansiMatcher()` is the pattern `strip()` removes, for code that has to find the
+sequences rather than drop them -- to keep them out of a column count, or out of the
+middle of a word it is cutting. It returns a new global `RegExp` each time, because
+a `g` flag carries `lastIndex` and a shared one answers `test()` differently
+depending on what ran before it.
+
+```js
+import { ansiMatcher } from '@ttylabs/sigil/ansi';
+
+[...'\x1b[31merror\x1b[39m'.matchAll(ansiMatcher())].map((match) => match[0]);
+// ['\x1b[31m', '\x1b[39m']
+```
+
 `hexChannels(digits)` is the hex reader `ansi.hex()` is built on, without the
 `#` and without the throw: three or six hex digits in either case become
 `[r, g, b]` on 0-255, with `abc` read as `aabbcc`, and anything else is
@@ -3407,6 +3490,49 @@ character wider than the room (`日` where there is one column), and starting th
 reads the sequence as indentation. See `createStreamWrapper()` for the caller this
 is written for.
 
+`truncate(text, width, mode, { ascii })` cuts a line to a width and marks the cut with
+`ELLIPSIS`, `…`, or with `ASCII_ELLIPSIS`, `...`, when `ascii` is set, for a component
+drawing where `…` cannot be trusted. The three dots are kept back from the width the way
+the one column of `…` is, so a width of three is the dots alone and a narrower one is
+clipped.
+
+```js
+import { ASCII_ELLIPSIS, truncate } from '@ttylabs/sigil/wrap';
+
+truncate('a long file name', 8); // 'a long …'
+truncate('a long file name', 8, 'ellipsis', { ascii: true }); // 'a lon...'
+ASCII_ELLIPSIS; // '...'
+```
+
+The pieces `wrap()` and `truncate()` are made of are exported for code that has to do the
+same to styled text. `tokenize(text)` splits it into tokens that nothing may break
+inside: a `sequence` takes no columns and has to survive whole, and a `cluster` is one
+thing the terminal draws, of a known `width` and the smallest piece a line can be broken
+between. Segmenting the raw text would count the `[`, `3`, `1` and `m` of a color as
+characters, and stripping first would lose the styling the output is meant to keep.
+`createSgrState()` and `isSgr()` are the other half, for putting the styling back after a
+break. A state holds what a stream of SGR sequences leaves in effect -- one entry per
+slot, because `ESC[31m` followed by `ESC[32m` leaves green and not both -- and
+`isSgr(sequence)` says whether a sequence is one the state models, so that a caller
+dropping text knows which sequences are safe to drop with it and which survive only by
+being written out.
+
+```js
+import { createSgrState, isSgr, tokenize } from '@ttylabs/sigil/wrap';
+
+tokenize('a\x1b[31m日');
+// [{ text: 'a', type: 'cluster', width: 1 },
+//  { text: '\x1b[31m', type: 'sequence', width: 0 },
+//  { text: '日', type: 'cluster', width: 2 }]
+
+const state = createSgrState();
+for (const token of tokenize('\x1b[1m\x1b[31mhello')) {
+  if (token.type === 'sequence' && isSgr(token.text)) state.apply(token.text);
+}
+state.open(); // '\x1b[1;31m': what the next line starts with
+state.close(); // '\x1b[22;39m': what this one ends with
+```
+
 ### `sigil/width`
 
 ```js
@@ -3418,6 +3544,21 @@ stringWidth('🇯🇵'); // 2  — regional indicator pair
 stringWidth('👨‍👩‍👧‍👦'); // 2  — one ZWJ cluster
 graphemes('á日🇯🇵'); // ['á', '日', '🇯🇵']
 unicodeVersion; // '17.0.0'
+```
+
+`charWidth(codePoint)` is the lookup under `stringWidth()`: how many columns one
+code point takes on its own, 0, 1 or 2. It knows nothing about the cluster the code
+point may belong to -- each part of a joined emoji measures by itself, and
+`graphemeWidth()` is the one that sees the whole -- so measure text with
+`stringWidth()` and reach for this only to classify a single code point, as a
+terminal emulator does for each character it is written.
+
+```js
+import { charWidth } from '@ttylabs/sigil/width';
+
+charWidth('e'.codePointAt(0)); // 1
+charWidth('日'.codePointAt(0)); // 2
+charWidth(0x0301); // 0: a combining acute accent
 ```
 
 `maxOf(values, floor)` and `minOf(values, ceiling)` are the largest and the
@@ -3710,6 +3851,31 @@ A name that nearly spells a hook is refused rather than treated as a style
 property: `on-key`, `onkey` and the like say which name to write, and any other
 `on`-prefixed name given a function (`onClick=${fn}`) is "not an event this
 element has". No style property starts with `on`.
+
+### `sigil/jsx-runtime` and `sigil/jsx-dev-runtime`
+
+The JSX frontend, which is a module name rather than something you call. Set
+`"jsx": "react-jsx"` and `"jsxImportSource": "@ttylabs/sigil"` in the app's
+tsconfig (see [Building a full-screen app](docs/full-screen-apps.md)) and any
+TypeScript-aware compiler imports `jsx()`, `jsxs()` and `Fragment` from
+`@ttylabs/sigil/jsx-runtime` for every element; `"jsx": "react-jsxdev"` imports
+`jsxDEV()` from `@ttylabs/sigil/jsx-dev-runtime`, which exports `Fragment` and the
+`JSX` types as well, because that is where the compiler looks them up.
+
+`jsx(type, props, key)` builds one element from a host name or a component, and
+`jsxs()` is the same call for an element with more than one child. They differ in
+what `props.children` is -- a list in `jsxs()`, a single child in `jsx()`, so an
+array that reaches `jsx()` is one child that happens to be an array.
+`jsxDEV()` from `jsx-dev-runtime` does what `jsx()` or `jsxs()` does, by its
+`isStaticChildren` argument, and keeps the source position the development transform
+passes, so a template error can point at the line. `jsx-runtime` exports a `jsxDEV()` too,
+an alias of `jsx()` that keeps no position, for a transform that asks the production
+entry for it. All three build what
+the `ui` tag builds, which is why a template and its JSX cannot disagree.
+
+`Fragment` is exported because the compiler imports it for `<>...</>`, and **it
+throws**: a component produces exactly one node, so the group takes a `<box>` and
+the layout it would have had. The error is `SIGIL_TEMPLATE_ROOT`, and says so.
 
 ### `sigil/layout`
 
@@ -4155,7 +4321,9 @@ not asked for a value.
 
 Editing keys are the usual ones, and the same in every single-line field -- `text()`,
 `number()`, `path()`, `list()`, `autocomplete()`, the palette's query and
-`TextField` -- through `editLine()` in `@ttylabs/sigil/components/editing`:
+`TextField` -- through `editLine()` in `@ttylabs/sigil/components/editing` (its
+`EditLineOptions` is `{ words }`, and `words: false` is how `password()` leaves the
+word keys claimed and doing nothing):
 arrows, Home/End, Ctrl-A/E/U, Backspace and Delete, and by word Ctrl-W, Ctrl-K,
 Alt-B, Alt-F, Alt-D and Alt-Backspace (Ctrl or Alt with an arrow, Backspace or
 Delete is a word too). `password()` keeps to one character at a time, since
@@ -4324,6 +4492,9 @@ typed entry that would leave the range lands on the nearest bound, and an
 line. `validate` is the same as `text()`'s. `initial` defaults to now, truncated
 to what is shown and pulled into the range.
 
+`DateOptions` is what `date()` takes: the prompt's options and `calendar`, `time`,
+`seconds`, `initial`, `value`, `min`, `max` and `validate`.
+
 #### A calendar
 
 ```js
@@ -4381,6 +4552,22 @@ object takes `highlight`, `locale` and `weekStart`. Page Up and Page Down change
 the month, and the field's own keys still work and the grid follows them. It is
 a display that also pages, not a second way to pick: Up and Down step the segment
 you are on, as they always did.
+
+The types of a calendar are published from `@ttylabs/sigil/components/calendar`:
+
+- `CalendarOptions` is what `calendar()` takes and `PickDateOptions` what `pickDate()`
+  takes. Both carry `CalendarGridOptions` -- `highlight`, `locale` and `weekStart` -- and
+  the first the styled options, the second the prompt's.
+- `CalendarGrid` is a grid built once: its `element` to place, its `width`, and
+  `update(view)` to say what to show as often as that changes. `GridView` is what it is
+  told: the `year` and the `month` (1-12), `selected`, `min` and `max` each as a `dayKey()`,
+  and `stable` to keep all six rows.
+- `Day` is `{ year, month, day }`, the month 1-12 as in the parser's `date` type, and
+  `DateParts` is a `Day` with an optional `hour`, `minute` and `second`: the fields a
+  date prompt shows.
+- `DateFormat` is how a date prompt writes, reads and judges those fields, as
+  `dateFormat()` builds it, and `DateCheck` is what an answer is held to besides being a
+  date: `min`, `max` and `validate`.
 
 #### Choices that say more
 
@@ -4457,6 +4644,8 @@ not groups. `a` ticks every choice and `i` flips each one.
 and only the choices under it can be ticked. Groups are listed in the order the
 object holds them, which for JavaScript means a group named like an array index
 (`'1'`) comes before the rest.
+
+`GroupMultiselectOptions<T>` is what `groupMultiselect()` takes.
 
 #### Choosing by a key
 
@@ -4639,6 +4828,9 @@ the code -- `:cq` in vim is that -- and one that dies of SIGINT, or exits 130, i
 cancel (`err.aborted` is `true`). `router` is refused: a router the app owns keeps
 reading stdin, which would take keys out from under the editor.
 
+`EditorOptions` is what `editor()` takes: `default`, `value`, `editor`, `postfix` and
+`validate`.
+
 #### A number
 
 ```js
@@ -4770,6 +4962,13 @@ nothing when stdout or stderr is not a terminal and nothing under `--quiet`
 (`.sigil-accent`, `.sigil-success`, `.sigil-error`) inside a `.sigil-session` row.
 `cancel()` says `Cancelled` when given no message.
 
+`GroupOptions<T>` is what `group()` takes: its `onCancel` is handed the answers so far
+and the `PromptError`, and may return the error to throw in its place. `GroupSteps<T>` is
+the object of named functions a group is made of, each handed the answers before it
+and a `GroupStep<V>`, which is `{ back: true, value }` when the group has come back to the
+step and `value` is what it answered then. `FrameOptions` is what `intro()`, `outro()` and
+`cancel()` take: the styled options, `quiet` and `terminal`.
+
 #### Autocomplete
 
 ```js
@@ -4837,6 +5036,18 @@ await autocomplete({ message: 'Package', source: debounced(search, 150) });
 ```
 
 It rejects with `PromptError` where there is no terminal, like the others.
+
+`AutocompleteOptions<T>` is what `autocomplete()` takes, and `AutocompleteSource<T>` is
+its `source`: `(term, signal)` to the choices, or a promise of them.
+`AutocompleteRange<T>` is what a REPL's `completer` answers -- an
+`AutocompleteRangeSource`, `(line, cursor, signal)`, in place of a `source` -- when the term
+is a place in a longer line: `{ from, to, items }`, where the chosen item replaces
+`line.slice(from, to)`.
+
+`@ttylabs/sigil/components/fuzzy` is the match under the ranking: `fuzzyMatch(query,
+candidate)` returns a `FuzzyMatch` -- a `score`, and `matched`, the code point index of
+each query character -- or nothing, and `highlightRuns(label, matched)` splits a label
+into the `HighlightRun`s that matched and the ones that did not, `{ on, text }` each.
 
 #### A REPL
 
@@ -5144,6 +5355,19 @@ reads the process's code as ever. `end(code)` throws a
 `TypeError` for a code that is not an integer, and so does `app.exit(code)`, so
 `app.exited.then((code) => line.end(code))` never hands `end()` a code it refuses.
 
+`CommandLineOptions` is what `commandLine()` takes, and `CommandReplOptions` what
+`commandRepl()` does: `schema`, `importModule`, `locale` and `settings`, the first also a
+`session` and the second `repl()`'s options but `onSubmit`. `CommandLineSession` is the
+`exit()` and `history()` the REPL's own commands act on, and `CommandLineOutput` is where a run's
+`stdout` and `stderr` go. A run resolves with a `CommandLineResult`, `exitCode` and, where
+there is one, the `value` the command returned and its `format`, and `commandRepl()` with a
+`CommandReplResult`, which is the `exitCode` the session ended on. `CommandLine` is what
+`commandLine()` makes. `at(line, cursor)` returns a `CommandLinePlace`: the `contexts`
+the line reaches, the `argument` or `option` under the cursor, whether it is on a
+`value`, and the `usage` the footer shows, a `Usage` of `parts` -- each a `UsagePart`, its
+`text` and whether the cursor is `current` on it -- and the command's `desc` and the
+`detail` of what the cursor is on.
+
 #### A list
 
 ```js
@@ -5181,6 +5405,9 @@ the prompt, as does an `initial` array that would not come back out of its own l
 `joinList(items, separator)` are exported for applying the same rule to a value that
 did not come from a prompt. A pasted block is flattened onto the line, like
 `text()`'s.
+
+`ListOptions` is what `list()` takes: `default`, `initial`, `value`, `placeholder`,
+`separator` and `validate`.
 
 #### Autocomplete multiselect
 
@@ -5222,6 +5449,10 @@ it again after it was unticked. `validate` is handed the array of values. As wit
 `autocomplete()`, a `disabled` choice is left out, and Space waits for a lookup in
 flight (the rows on screen belong to an earlier term) while Enter does not (it answers
 with what is ticked).
+
+`AutocompleteMultiselectOptions<T>` is what `autocompleteMultiselect()` takes: the
+options of `autocomplete()` less `value` and `validate`, and `min`, `max`, `required`, a
+`value` that is a list and a `validate` that is handed the list of chosen values.
 
 #### A masked text field
 
@@ -5355,6 +5586,9 @@ outside it is followed, so an app that has to refuse a path puts the check in
 `validate`. Each directory is read once per prompt, a directory that cannot be read
 lists nothing, and sizes and types are not shown, as in `path()`. At a file system
 root (`/`, or a Windows drive such as `C:\`) Left has nowhere to go.
+
+`FilePickerOptions` is what `filePicker()` takes: `directory`, `extensions`, `hidden`,
+`root`, `confine`, `loop`, `rows`, `value` and `validate`.
 
 #### Sort
 
@@ -5623,6 +5857,12 @@ for has to happen whether anybody is watching. `live` says whether a readout wou
 be drawn. A pending timer keeps the process alive, because somebody is waiting on
 it; the redraw does not.
 
+`ClockOptions` is what `stopwatch()` and `timer()` take -- `format`, `tick`, `now` and the
+mount options `quiet`, `reducedMotion` and `terminal` -- and `ClockFormat` is the `format`:
+`'clock'`, `'words'` or a function. `Clock` is what the two have in common: `elapsed`,
+`text`, `live`, `running`, `start()`, `pause()`, `reset()` and `view()`. `Stopwatch` is a
+`Clock`, and `Timer` is a `Clock` with `remaining`, `finished`, `done` and `cancel()`.
+
 #### Log
 
 ```js
@@ -5735,9 +5975,24 @@ that settles when the source is drained.
   terminal's colour, a stream keeps the SGR it is given; a terminal with no colour
   gets none.
 - A file is not wrapped, and a line ends where the text says it does.
+- **The wrapper is published on its own.** `createStreamWrapper(width)`, from
+  `@ttylabs/sigil/components/log-stream`, returns a `StreamWrapper`: `push(chunk)`
+  takes the next chunk, cut anywhere, and returns the lines that are final, and
+  `end()` returns what was held back.
 - A **quiet** run drains a stream and writes nothing, except for `warn` and
   `error`. If the source throws, what arrived is written and the promise rejects
   with that error.
+
+`LogOptions` is what `createLog()` takes -- `timestamp`, `now`, `symbols`, `ascii`, `quiet`,
+`terminal` and the styled options -- and `Log` is what it makes, which `log` is one of. A
+`LogTimestamp` is `true`, `'iso'`, `'time'` or a function from a `Date`. `LogFields` are the
+key-value pairs after a message, and `LogMessageOptions` is what `log.message()` takes
+beside its text: `symbol` and `fields`. `LogSymbols` is the glyph in front of each kind of
+line -- `error`, `info`, `step`, `success` and `warn` -- which `LOG_SYMBOLS_ASCII` is the
+plain set of, and `LogExtras` is what `logView()` is given around a message: the `time`
+before it and the `fields` after it, written, and the `width` to lay it out in.
+`LogSource` is what a stream is fed, and `LogStream` is `log.stream`: the six methods,
+each taking one.
 
 #### Tasks
 
@@ -6077,6 +6332,12 @@ included. Plain values start no effect. `colorLevel` is not read, since the
 renderer's level decides, and `class` and `props` are the box's own -- except
 `props.href`, which goes on the label, since a box paints no link.
 
+`BadgeOptions` is what `badge()` takes: the styled options and a `variant`, a
+`BadgeVariant` -- `'neutral'`, `'success'`, `'warning'`, `'error'` or `'info'`.
+`BadgeProps` is what the `Badge` element takes: `label` and `variant`, each a
+`BadgeSource<T>` -- a value, anything with a `get()`, or a function returning one, so a
+badge follows live data -- and `class` and `props` for its box.
+
 #### Rule
 
 ```js
@@ -6237,6 +6498,15 @@ view through the roles and through `.sigil-diff-add`, `.sigil-diff-remove`,
 `.sigil-diff-marker` and `.sigil-diff-hunk`. At colour level 0 the colours and the
 bold are gone and the `+` and `-` markers say which side a line is on.
 
+`DiffOptions` is what `diff()` takes: `context`, `layout`, `width`, `wrap`, `lineNumbers`,
+`intraline`, `lang`, `highlight`, `offset`, `env`, `platform` and the styled options. A `DiffInput` -- two texts, a
+`patch`, or `files` -- is what `diff()` and `diffView()` are asked to show. A patch is read
+into `DiffFile`s, each with its `hunks`; a `DiffHunk` has its `DiffLine`s, and
+`hunkLinesPatch()` takes `HunkLinesOptions`, `{ reverse }`. `diffSequence()` returns the
+edit script as `DiffChange`s, each a `DiffOp` -- `'add'`, `'equal'` or `'remove'` -- and
+the item. `diffView()` returns a `DiffTree`: the `element`, the `layout` it chose, and
+where each hunk was drawn, as `DiffTreeHunk`s.
+
 #### Diff view
 
 ```js
@@ -6336,6 +6606,14 @@ the range of its rows -- which is what the view is built on, rather than on the
 classes of the rows. The theme reaches the view through `.sigil-diff-view`,
 `.sigil-diff-view-line` and `.sigil-diff-view-mark`, which carries `is-current` on
 the current hunk's rows.
+
+`DiffViewProps<T>` is what `DiffView` takes. A `DiffBlock<T>` is one part of its
+`content`, a diff or lines of prose, and a `DiffStop<T>` is a place its cursor stops: a
+hunk, or a block of prose marked `stop`. `DiffViewLines` is the `cursor` and the
+`selected` lines a diff view keeps, which `lines` hands it, and `DiffViewPosition` is where
+it is scrolled to -- `x`, `y`, `maxX` and `width` -- which it writes to `position`.
+`DiffViewDescriber` is the part of a router that `describeDiffView()` needs, a
+`describe(keys, options)`; an `InputRouter` is one.
 
 #### Markdown
 
@@ -6601,6 +6879,10 @@ The module imports nothing at run time, so `@ttylabs/sigil/components/highlight`
 costs its own 14 kB and no component behind it -- a pager or a log viewer that only
 wants spans pays for spans.
 
+`CodeLanguage` is a language `highlightCode()` reads -- `'diff'`, `'js'`, `'json'`,
+`'markdown'`, `'sh'`, `'ts'` or `'yaml'` -- and `CodeHighlighter` is `highlightCode()`
+itself: `(code, lang?)` to its spans, and `lines`, the same a line at a time.
+
 #### A code view
 
 ```js
@@ -6643,6 +6925,9 @@ is built for the `width` it is told.
 `codeRun(text, token, { class, role })` is the one run of cells on its own, for a
 view that arranges its rows differently and wants the same classes: it is what
 `diff()` draws an edited line's stretches with.
+
+`CodeViewOptions` is what `codeView()` takes, `width` required, and `CodeRunOptions` is
+what `codeRun()` takes: `class` and `role`.
 
 #### Outline
 
@@ -6994,6 +7279,24 @@ picture.
 The scale follows what is shown unless `min` and `max` are given, which is how two
 charts are made to mean the same height.
 
+`SparklineOptions`, `BarChartOptions`, `LineChartOptions` and `GaugeOptions` are what the
+four functions take: each is `ChartOptions` -- the styled options and `role`, a
+`ChartRole` of `'accent'`, `'error'`, `'info'`, `'none'`, `'success'` or `'warn'` -- and
+`ScaleOptions`, `min` and `max`. A `ChartView` is what the four `...View()` functions
+return: the `element`, and the `width` it was built for. `BarData` is a list of
+`BarDatum`s (`{ label, value, role }`), a `Map` or an object, and `BarKeep` is which end a
+chart keeps, `'first'` or `'last'`. A `LineChartSeries` is one line -- `data`, `label`,
+`role` and `fill` -- and `LineChartCrosshair` is a crosshair's options: the tooltip's,
+with `text(index, values)` for the readout.
+
+The live charts take `SparklineProps`, `LineChartProps`, `BarChartProps` and `GaugeProps`.
+Each is `ScaleOptions` and `ChartElementProps` (`class`, `ascii`, `props`) beside what the
+chart draws, and a `ChartSource<T>` is where that comes from: a value, anything with a
+`get()`, or a function, which is how a chart follows live data. `LineChartProps` is
+`PlainLineChartProps` -- no crosshair, so `props` may carry an `onKey` -- or
+`CrosshairLineChartProps`, which owns the keys. `LineChartDescriber` is the part of a router
+that `describeLineChart()` needs, a `describe(keys, options)`.
+
 #### An image
 
 ```js
@@ -7042,6 +7345,11 @@ wide as the picture or the terminal, whichever is less, unless `width` or `heigh
 says otherwise -- a height alone gives the width from the proportions, terminal
 or not. `.sigil-image` is the
 class on the element.
+
+`ImageSource` is what `image()` draws: PNG bytes, or the `RgbaImage` a decoder makes.
+`ImageOptions` is its `ImageViewOptions` -- `width`, `height` and `fit`, an `ImageFit` of
+`'contain'`, `'cover'` or `'fill'` -- and the styled options; `imageView()` takes the
+`ImageViewOptions` alone.
 
 #### A treemap
 
@@ -7203,7 +7511,8 @@ const view = TerminalView({
   wheel does too. A child that has taken the mouse is sent the drag; **Shift** with
   the press selects instead, where the host terminal passes a shifted press on to
   the app (iTerm2 and Terminal.app do; xterm, kitty, WezTerm and Windows Terminal keep
-  Shift for their own selection, which is of the screen and has no history). A row the program wrapped is joined to the next with no break, so a long
+  Shift for their own selection, which is of the screen and has no history) -- and
+  **copy mode**, below, is the way in that works in every host. A row the program wrapped is joined to the next with no break, so a long
   command copies as one line. `onSelect(text)` is called when the button is let go,
   which is where the app copies it -- `copyToClipboard(app.terminal, text)`. There is
   no key for copying, because every key the focused view has is the child's; bind
@@ -7213,6 +7522,34 @@ const view = TerminalView({
   under it, as it did. A plain Alt or Ctrl drag over a view whose child has not taken the
   mouse is also left to `enableSelection()`, and `selectable: false` turns the view's
   own selection off.
+- **A double-click selects a word and a triple-click a line**, and dragging on from
+  either grows the selection by whole words or whole lines. A word is letters, digits
+  and the punctuation of a path or a URL (`@-./_~?&=%+#`); a run of spaces, or of any
+  other punctuation, is a word of its own, and a word that wrapped onto the next row
+  is still one word. The fourth click starts again at a plain press. The router counts
+  the presses: `MouseEvent.clicks` is `1`, `2`, `3` on a `mousedown`, a `mouseup` and a
+  `click`, for presses of one button on one cell within `DOUBLE_CLICK_MS`.
+  `enableSelection()` does not read it yet, so a double-click over the rest of the canvas
+  selects what a click and no drag does, which is nothing.
+- **Shift-click extends a selection**, moving the end nearer the click as xterm does,
+  and Shift-drag starts another one. **Right-click extends** it too, wherever the view
+  has the mouse (as xterm and kitty do), which is a way to extend that does not need
+  the host to pass Shift on. Each calls `onSelect` when the button is let go.
+- **Copy mode selects from a child that has taken the mouse, in every host.**
+  `copyMode` is a boolean or a `State<boolean>`, and while it is on the mouse and the
+  keys are the view's and the child is sent none of them: a plain drag selects, the
+  wheel reads the history, and `j`/`k`, the arrow keys, the page keys, `g` and `G`
+  move through it. Escape or `q` leaves, drops the selection and returns to the live
+  screen. It is tmux's copy mode without its keyboard cursor. The key that turns it
+  on is yours, like the key that copies -- every key the focused view has is the
+  child's, so it is a binding, consulted before the view -- and the element has the
+  class `is-copying` while it is on, for the app to say so.
+
+  ```js
+  const copyMode = new State(false);
+  const view = TerminalView({ copyMode, emulator: vt, onInput, onSelect: copy });
+  input.bind('ctrl+]', () => copyMode.set(true));
+  ```
 
 #### A paginator
 
@@ -7321,6 +7658,11 @@ The marker is `.sigil-accent`, and `▸`/`▾` or `>`/`v` where `unicodeSupporte
 says no (or `ascii: true`). A focused title is drawn inverse by the framework
 sheet. `.sigil-collapsible` (with `is-open` while open), `-title`, `-marker`,
 `-label` and `-body` are the theme hooks, and `props` goes on the host.
+
+`CollapsibleProps` is what `Collapsible` takes: `title`, `open`, `children`, `group`, `ascii`
+and `props`. A `CollapsibleGroup` is the exclusive group `collapsibleGroup()` makes, and
+`closeAll()` closes every member. `CollapsibleDescriber` is the part of a router that
+`describeCollapsible()` needs, a `describe(keys, options)`.
 
 #### Tabs
 
@@ -7530,6 +7872,11 @@ the selection on its own -- a current key, a set of selected keys, and the moves
 over whatever rows it was last handed with `setRows(keys, disabled)` -- for a
 component that draws its own rows, a table or a tree, and wants the same answer
 the list gives.
+
+`ListViewProps<T, K>` is what `ListView` takes. `ListSelection<K>` is the current row and
+the selected set over rows identified by key, which `createListSelection()` makes from
+`ListSelectionOptions<K>` -- `current`, `selected`, `multiple` and `follow` -- for a
+list of your own.
 
 #### A tree list view
 
@@ -7744,6 +8091,14 @@ again and rebuilds the rows in view for rows changed in place.
 `describeDataTable(input, ...tables)` describes the list's keys and a digit for
 each column on screen that sorts, which a footer folds into `1/2/3 sort`, and
 takes the same options as `describeListView()` after the tables.
+
+`DataTableProps<T, K>` is what `DataTable` takes. `DataTableColumns<T>` is its
+`columns`, a list of them (a bare string is a column named so) or a signal of one, and a `DataTableColumn<T>` is a column of
+`table()` with a `value`, a `format`, `width`, `minWidth`, `grow`, `priority` and
+`descendingFirst`. `DataTableSort` is `{ column, descending }`, what a table is sorted by.
+`DataTableControl<K>` is what `dataTableControl()` finds for a table, a list's control with the
+`sort` and `sortBy()`, and `DataTableDescriber` is the part of a router that
+`describeDataTable()` needs, a `describe(keys, options)`.
 
 #### A panel
 
@@ -8315,6 +8670,13 @@ your own. The theme hooks are `.sigil-button`
 `.sigil-switch` (`-pointer`, `-label`, `-state`) and `.sigil-radio-set` with
 `.sigil-radio` (`-pointer`, `-mark`, `-label`, `-hint`) per option.
 
+`ButtonProps` is what `Button` takes -- `label`, `onPress`, `disabled` and `props` -- and
+`CheckboxProps` what `Checkbox` does: `label`, `checked`, `onChange`, `disabled` and
+`props`. From `@ttylabs/sigil/components/control`, a `ControlKey` is one key a control
+describes -- `keys`, `description` and `priority` -- which `describeControls()` registers,
+and a `LiveFlag` is anything with a boolean `get()`: a `State`, a `Computed` or anything
+else that has one.
+
 #### A slider
 
 ```js
@@ -8651,6 +9013,9 @@ const css = `
 `.sigil-menu-fill` is what paints the empty cells inside the border, so a
 background meant to fill the menu goes there as well as on the box.
 
+`DropdownProps<T>` is what `Dropdown` takes: `options`, `value`, `onChange`,
+`placeholder`, `width`, `disabled`, `menuClass`, `ascii`, `input` and `props`.
+
 #### A key-help footer
 
 ```js
@@ -8693,6 +9058,8 @@ Key names that are words (`enter`, `esc`, `tab`, ...) and the `ctrl-`/`alt-`/
 whatever the app passes, so it translates them where it writes them. The built-in
 prompts draw this footer too, from a key table of their own rather than from a
 router -- see [Prompts](#prompts).
+
+`KeyHelpOptions` is what `keyHelp()` takes: `expanded`, `width` and `terminal`.
 
 #### A pager
 
@@ -8891,7 +9258,9 @@ there for a component you write yourself too:
   `@ttylabs/sigil/components/border-label`, set a label into a border: a note's
   title and a panel's title, annotation and footer. `fitBorder(width, start, end,
   align)` lays one border row out for a width, dropping the right-hand label
-  first and then cutting the other with an ellipsis.
+  first and then cutting the other with an ellipsis. A `BorderPlace`, which
+  `borderLabel()` takes, is where a label sits: an `align`, or an `offset` in cells
+  from the first label cell.
 - `refusePrompt(message, what)`, from `@ttylabs/sigil/components/prompt`,
   rejects with the `PromptError` a prompt gives for an option it cannot use,
   naming the prompt by its question.
@@ -9014,6 +9383,9 @@ These five are called on their own, rather than being a helper another built-in 
   text: the tree is painted onto a grid of its own and read back as lines.
 - `enableDebugOverlay(view, options)`, from `@ttylabs/sigil/components/debug-overlay`,
   mounts a debug pane over a running renderer, appended to the root and out of flow.
+  `DebugOverlayOptions` is what it takes -- `visible`, `height`, `follow`, `stats`,
+  `input`, `key` and `log` -- and it returns a `DebugOverlayHandle`: `element`, `log`,
+  `visible`, and `show()`, `hide()`, `toggle()` and `dispose()`.
 - `largeText(value, options)`, from `@ttylabs/sigil/components/large-text`, renders
   a string as large text. The tree is painted onto a grid of its own and read back
   as lines, as wide as it came out rather than as wide as the terminal.
@@ -9049,12 +9421,24 @@ and from `@ttylabs/sigil/components`:
   `largeText()` as a tree, and returns `{ element, width }`. The font is required:
   `parseFlf(source)` reads a `.flf` file into one and throws on a file that is not
   one, and `renderFiglet(value, font, options)` is what lays a string out in it,
-  returning one string per row, padded to a rectangle.
+  returning one string per row, padded to a rectangle. `LargeTextOptions` is what
+  `largeText()` and `largeTextView()` take -- the `font`, a `layout` and the styled options -- and
+  `FigletOptions` is what `renderFiglet()` does: a `layout`, a `FigLayoutMode` of
+  `'full'`, `'kern'` or `'smush'`, in place of the font's. A `FigFont` is what `parseFlf()`
+  returns: its `height`, `baseline`, `hardblank`, `comment`, `characters`, a
+  `FigDirection` of `'ltr'` or `'rtl'`, and the `FigLayout` the file asked for, its
+  `mode` and the six rules it smushes by, a `FigSmushRules`.
 - `decryptState(text)`, `decryptView(state)` and `decryptReveal(state, options)`,
   from `@ttylabs/sigil/components/decrypt`, are the three halves of the decrypt
   effect for an app that places it in its own tree: the signals, the tree that reads
   them, and the timer that drives them, called inside a component body.
-  `createDecrypt()` is the three put together. `ASCII` and `CP437` are the
+  `createDecrypt()` is the three put together. `DecryptOptions` is what `decrypt()`
+  and `createDecrypt()` take, and a `Decrypt` is what the second makes. A
+  `DecryptState` is the `text` and the `frame`, a `DecryptFrame` of rows of
+  `DecryptFrameCell`s -- each `text`, `width` and whether it is still `hidden` -- and
+  `masked`. `DecryptRevealOptions` is what `decryptReveal()` takes beside the
+  `animate` that gates it, and it extends `DecryptPlanOptions`: how long each phase
+  lasts, `jumble` and `reveal`, and the `random` source. `ASCII` and `CP437` are the
   `MaskAlphabet`s a cell is hidden with: `CP437`, the default, is the graphic
   characters of code page 437, and `ASCII` is for a terminal that cannot be trusted
   with anything else.
@@ -9602,15 +9986,15 @@ Each of these is a number of milliseconds or of code units, exported so that a
 program that reads stdin the router's way can use the router's figures, and so
 that a test can wait exactly as long as one does.
 
-| Constant           | Value  | What it bounds                                                                                                                                        |
-| ------------------ | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ESCAPE_TIMEOUT`   | 50     | how long a partial escape sequence waits for the rest of itself, so a lone Escape is a key                                                            |
-| `SEQUENCE_TIMEOUT` | 500    | how long a key that is both a binding and a prefix waits for the next one; `createInput({ sequenceTimeout })` overrides it                            |
-| `PASTE_TIMEOUT`    | 1000   | how long a bracketed paste may go quiet before what was held is handed over as the paste and keys are read again                                      |
-| `PASTE_LIMIT`      | 32 MiB | how much of a paste whose end marker has not come is held, in UTF-16 code units, before it is handed over                                             |
-| `HELD_LIMIT`       | 16 KiB | how much of an unfinished escape sequence is held before it is read as it would have been on a timeout, which bounds garbage on stdin                 |
-| `QUERY_TIMEOUT`    | 250    | how long a [capability probe](#asking-the-terminal-what-it-is) waits for a terminal that answers nothing                                              |
-| `DOUBLE_CLICK_MS`  | 400    | two clicks on one thing this close together are a double-click; the router reports a `click` and no count, so a component counts its own against this |
+| Constant           | Value  | What it bounds                                                                                                                                                        |
+| ------------------ | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ESCAPE_TIMEOUT`   | 50     | how long a partial escape sequence waits for the rest of itself, so a lone Escape is a key                                                                            |
+| `SEQUENCE_TIMEOUT` | 500    | how long a key that is both a binding and a prefix waits for the next one; `createInput({ sequenceTimeout })` overrides it                                            |
+| `PASTE_TIMEOUT`    | 1000   | how long a bracketed paste may go quiet before what was held is handed over as the paste and keys are read again                                                      |
+| `PASTE_LIMIT`      | 32 MiB | how much of a paste whose end marker has not come is held, in UTF-16 code units, before it is handed over                                                             |
+| `HELD_LIMIT`       | 16 KiB | how much of an unfinished escape sequence is held before it is read as it would have been on a timeout, which bounds garbage on stdin                                 |
+| `QUERY_TIMEOUT`    | 250    | how long a [capability probe](#asking-the-terminal-what-it-is) waits for a terminal that answers nothing                                                              |
+| `DOUBLE_CLICK_MS`  | 400    | two presses on one cell this close together are a double-click, which is what `MouseEvent.clicks` counts against; a component that counts its own clicks reads it too |
 
 #### The mouse
 
@@ -9632,9 +10016,15 @@ input.onMouse((event) => {
   event.target; // the element hit, if any
   event.origin; // on a click, the element the press landed on
   event.paired; // on a mouseup, false when the router saw no press behind it
+  event.clicks; // on a mousedown, mouseup and click: 1, 2, 3... presses in a row
   event.stop(); // a stopped mousedown suppresses click-to-focus
 });
 ```
+
+`event.clicks` counts presses of one button on one cell, each within `DOUBLE_CLICK_MS` of the
+last, measured press to press: `2` is a double-click and `3` a triple-click, and a release and
+the click it ends carry the count of their press. A press on another cell, or after a pause,
+is `1` again.
 
 `event.stop({ router: true })` ends the walk of the tree and still runs these handlers, for an element that
 keeps the event from everything above it but not from a handler that reads the gesture, such as a
@@ -10705,6 +11095,29 @@ These are pure, with no clock and no element. What runs them between frames -- t
 renderer owns -- is not exported: it has no meaning outside a frame loop, and `Renderer.animating`
 says whether anything is in flight.
 
+### `sigil/theme`
+
+The framework's own stylesheet, and the cascade an app's built-ins are drawn with.
+
+```js
+import { Cascade, parseStylesheet } from '@ttylabs/sigil/style';
+import { FRAMEWORK_CSS, frameworkSheet, themedCascade } from '@ttylabs/sigil/theme';
+
+const mine = parseStylesheet('.sigil-spinner-frame { color: magenta }');
+
+new Cascade([frameworkSheet(), mine]); // the built-ins' defaults, then an app's own sheet
+FRAMEWORK_CSS.includes('.sigil-accent'); // true: the CSS those defaults are written in
+```
+
+`FRAMEWORK_CSS` is that sheet as text, which reads as the list of class names a theme
+may restyle. It sets colors and attributes and never a layout property a component did
+not ask for. `frameworkSheet()` is the same text parsed once, at origin `framework`: the
+origin of a browser's user-agent sheet, below every sheet the app writes, which is why a
+plain rule in an app's own sheet beats a default with no `!important`. Reach for
+`frameworkSheet()` to build a `Cascade` of your own under the defaults, and for
+`themedCascade({ theme })` when what you want is the defaults with a theme between them
+and the app; `FRAMEWORK_CSS` is for showing or checking the defaults.
+
 ### `sigil/theme/presets`
 
 Themes sigil ships, as the CSS an app hands to `themedCascade({ theme })`.
@@ -10973,6 +11386,20 @@ are two functions rather than one `async` body, where everything after the first
 `@ttylabs/sigil/renderer`, which runs the load in the app's scope and aborts it
 when the component goes.
 
+`unowned(fn)` runs `fn` with no owner. An effect created inside a running effect's
+body is normally its child and is disposed when that body runs again; one created
+inside `unowned()` is not, so **what is created in there is yours to dispose** and
+nothing else will do it. It is for a lifetime something else already owns, the way the
+renderer's keyed list owns the rows it moved rather than rebuilt. Inside a component,
+reach for `runWithOwner()` from `@ttylabs/sigil/renderer` instead: it does this and
+hands the result to an owner, so the effect still dies with something.
+
+`sinkCount(signal)` is how many nodes still hold a reference to a `State` or a
+`Computed`, whether or not any of them is live. `hasSinks()` is the proposal's
+question and is about liveness; this one is for a leak test, because a source holds
+its sinks strongly and an edge that outlives its owner is a leak even when nothing
+is listening through it. `introspectSinks()` lists the live ones.
+
 `createEffects()` gives an independent scope — its own watcher, scheduler, queue,
 and error handler — for when one global is not enough: two canvases with
 different frame loops, or a test that wants isolation.
@@ -10982,14 +11409,14 @@ different frame loops, or a test that wants isolation.
 The sharp edges, under the name the proposal gives them. Reaching for one is a
 signal in itself — ordinary code wants `State`, `Computed`, and `effect()`.
 
-| Export                        | What it is                                                                 |
-| ----------------------------- | -------------------------------------------------------------------------- |
-| `Watcher`                     | Notified that a watched signal may have changed. Never what to do about it |
-| `untrack(fn)`                 | Runs `fn` without recording what it reads                                  |
-| `currentComputed()`           | The `Computed` being evaluated, if any                                     |
-| `watched` / `unwatched`       | Option keys, called when a signal becomes live and stops being             |
-| `introspectSources` / `Sinks` | What a node reads, and what reads it                                       |
-| `hasSources` / `hasSinks`     | The same questions, answered cheaply                                       |
+| Export                                  | What it is                                                                 |
+| --------------------------------------- | -------------------------------------------------------------------------- |
+| `Watcher`                               | Notified that a watched signal may have changed. Never what to do about it |
+| `untrack(fn)`                           | Runs `fn` without recording what it reads                                  |
+| `currentComputed()`                     | The `Computed` being evaluated, if any                                     |
+| `watched` / `unwatched`                 | Option keys, called when a signal becomes live and stops being             |
+| `introspectSources` / `introspectSinks` | What a node reads, and what reads it                                       |
+| `hasSources` / `hasSinks`               | The same questions, answered cheaply                                       |
 
 `watched` and `unwatched` are about being **observed**, not about being read: a
 signal read only by a computed that nothing watches is not live, and its
@@ -11332,6 +11759,9 @@ every character `escapeControls()` would escape written as a `\u` escape so it i
 safe to print. A property is named after the `argv` destination, so what a
 caller sends and what `run()` reads are one vocabulary, and a command's schema
 holds the options of every command above it, since those resolve too.
+Each schema's `$schema` is `JSON_SCHEMA_DIALECT`, the 2020-12 dialect's URI
+(`https://json-schema.org/draft/2020-12/schema`), exported so that a validator can be told
+which dialect to read the document as without a second copy of the string.
 
 It describes the **typed** form, which `checkValue()` judges: `int` is an
 `integer` within the safe range, `bool` and `yesno` are `boolean`, `date` is a
@@ -11479,6 +11909,19 @@ process may actually execute, so a directory of the right name is not one.
 
 Pass `path`, `pathExt` or `cwd` to ask about somewhere other than the
 environment.
+
+`candidates(name, opts)` is the list both walks try, as a generator that never
+touches the file system: every path that could be the answer, in the order to try
+them, with `PATHEXT` and the quoted and relative `PATH` entries already applied. It
+takes the same options and is what to read for the order itself -- a test can assert
+on it with no file on disk -- or to run the first candidate that passes a test of
+your own.
+
+```js
+import { candidates } from '@ttylabs/sigil/which';
+
+[...candidates('pnpm', { path: '/a:/b' })]; // ['/a/pnpm', '/b/pnpm']
+```
 
 `processIsGone(pid)` asks the other question about a program, whether one that
 was started has ended:
@@ -11668,7 +12111,10 @@ The download helpers the installer and `sigil package` share are exported with i
 `timedFetch()` (https only, with a deadline and a redirect policy),
 `parseIntegrity()`, `digestOf()`, `matchesIntegrity()`, `formatIntegrity()`,
 `readBody()` and `redactUrl()`, which takes the userinfo, query and fragment out of
-an address so that it can be printed. `removeScratch()` is exported for the same reason: it
+an address so that it can be printed. `INTEGRITY_ALGORITHMS` is the hash functions a
+subresource-integrity string may name, `sha512`, `sha384` and `sha256`, strongest first:
+`parseIntegrity()` reads the strongest one a string carries, and takes a narrower list as
+its second argument for a caller that accepts fewer. `removeScratch()` is exported for the same reason: it
 removes a directory a tool made for itself, retries what a busy file system refuses, and never
 throws, so a `finally` that calls it cannot replace the error it is unwinding. It returns whether
 that removal threw, so a caller can tell a refusal from a directory that is there again because
@@ -11782,7 +12228,7 @@ A file it cannot read in full throws an `Error` that says why, such as
 get part of an image. The size in IHDR caps how much the image data may
 inflate to, so a small file cannot claim an image that fills the machine's
 memory. An image larger than `maxPixels` is refused before any work is done.
-The default is 2^28 pixels, a 16384 by 16384 image:
+The default is `MAX_PIXELS`, 2^28 pixels, a 16384 by 16384 image:
 
 ```js
 decodePng(bytes, { maxPixels: 4096 * 4096 });
@@ -11813,6 +12259,13 @@ vt.text(); // ['bin  lib  src', '', ...]: one string per row, trailing blanks cu
 vt.line(0).fg; // each cell's colour, with `bg`, `attrs`, `link` and `chars` beside it
 vt.cursor; // { x, y, visible, shape, blink }
 ```
+
+`createEmulator(options)` returns an `Emulator`, and `new Emulator(options)` is the same
+call. The class is exported so that a function can name what it takes -- `@ttylabs/pty`'s
+`spawnInEmulator()` is handed one -- and so that a check can ask `instanceof Emulator`.
+`vt.line(y)` is one row of the grid, with a `chars`, `fg`, `bg`, `attrs` and `link` entry
+for each column; its type is exported as `Line` so a function can take one, but the class is
+the emulator's own and is not, since writing to a row from outside is `write()`'s job.
 
 **What it understands.** VT100's cursor movement, erases, scroll regions, tab
 stops, insert and delete, and the DEC line-drawing set; xterm's colours -- the

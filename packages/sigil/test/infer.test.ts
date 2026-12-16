@@ -1,16 +1,10 @@
+import type { CommandDeclaration } from '../src/command-declaration.js';
 import { command } from '../src/command.js';
 import { options } from '../src/options.js';
 import type { CommandRegistry } from '../src/parser/command/command-registry.js';
 import { initCommand } from '../src/parser/command/init-command.js';
 import { parse } from '../src/parser/parse.js';
-import type {
-  AnyCommand,
-  Argument,
-  Command,
-  CommandDeclaration,
-  OptionDeclarations,
-  Schema,
-} from '../src/types.js';
+import type { AnyCommand, Argument, Command, OptionDeclarations, Schema } from '../src/types.js';
 import { describe, expect, it } from 'vitest';
 
 /**

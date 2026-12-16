@@ -60,7 +60,8 @@
  * an app to read, rather than to a function that has one template.
  */
 
-import { type IRElement, type IRNode, textValue } from '@ttylabs/sigil/template';
+import { textValue } from '@ttylabs/sigil/internal/toolchain';
+import type { IRElement, IRNode } from '@ttylabs/sigil/template';
 
 /**
  * Folds the constants out of a template.

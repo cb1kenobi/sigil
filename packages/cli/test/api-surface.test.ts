@@ -99,23 +99,7 @@ interface Pending {
 const PENDING: readonly Pending[] = [
   {
     // covered by no ticket yet: each is a decision, document it or unexport it
-    names: {
-      './ansi': ['ansiMatcher', 'codes'],
-      './extensions/install': ['INTEGRITY_ALGORITHMS'],
-      './help': ['createSections', 'definitions', 'hanging', 'labelLines', 'section'],
-      './jsx-dev-runtime': ['Fragment', 'jsxDEV'],
-      './jsx-runtime': ['Fragment', 'jsx', 'jsxDEV', 'jsxs'],
-      './png': ['MAX_PIXELS'],
-      './reference': ['JSON_SCHEMA_DIALECT'],
-      './signals': ['introspectSinks', 'sinkCount', 'unowned'],
-      './template': ['Expr', 'emit', 'isHost', 'templateDiagnostic', 'templateError', 'textValue'],
-      './theme': ['FRAMEWORK_CSS', 'frameworkSheet'],
-      './updates': ['isNewer', 'versionFrom'],
-      './vt': ['Emulator', 'Line', 'MAX_OSC', 'createParser'],
-      './which': ['candidates'],
-      './width': ['charWidth', 'wideRanges'],
-      './wrap': ['ASCII_ELLIPSIS', 'createSgrState', 'isSgr', 'tokenize'],
-    },
+    names: {},
     ticket: undefined,
   },
 ];
