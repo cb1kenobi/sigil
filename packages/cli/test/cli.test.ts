@@ -352,8 +352,9 @@ describe('@ttylabs/cli', () => {
       // what `sigil.json` bought: the options are facts about the app, so
       // they live beside it rather than in whoever happens to be typing the
       // command. `sigil build` empties the output directory itself, so there
-      // is no `rimraf` either
-      expect(pkg.scripts.build).toBe('node src/sigil.ts build');
+      // is no `rimraf` either. What follows it is the launcher, which cannot be
+      // `sigil build`'s output for the reason `scripts/build-launcher.mjs` gives (SIG-1152)
+      expect(pkg.scripts.build).toBe('node src/sigil.ts build && node scripts/build-launcher.mjs');
     });
 
     it('should declare every dependency it has taken, and no more', () => {
@@ -454,7 +455,9 @@ describe('@ttylabs/cli', () => {
             if (spec.startsWith('workspace:')) {
               continue;
             }
-            if (!/^\d+\.\d+\.\d+(?:-[\w.]+)?$/.test(spec)) {
+            // an npm alias is a name and an exact version, which is what pins the
+            // lowest TypeScript for a test to compile with (SIG-1169)
+            if (!/^(?:npm:[\w@/.-]+@)?\d+\.\d+\.\d+(?:-[\w.]+)?$/.test(spec)) {
               ranged.push(`${path}: ${field}.${name} = ${spec}`);
             }
           }
@@ -470,6 +473,25 @@ describe('@ttylabs/cli', () => {
       // TypeScript -- which is the opposite of the point
       expect(pkg.peerDependencies).toHaveProperty('typescript');
       expect(pkg.peerDependencies.typescript).toMatch(/^>=/);
+    });
+
+    it('should keep the lowest TypeScript a dev-only alias, pinned to the floor of the peer range', () => {
+      // `typescript-5.0.test.ts` compiles with it (SIG-1169). It is installed so a
+      // type-level regression on the floor fails a test, and it is in no `dependencies`
+      // because nothing that ships needs it. `ncu` and Dependabot are told to leave it
+      // alone, since either would otherwise move the floor to whatever is newest
+      const cli = manifests.find(({ path }) => path === 'packages/cli/package.json')?.json;
+      expect(cli?.devDependencies?.['typescript-5.0']).toBe('npm:typescript@5.0.4');
+      expect(cli?.dependencies?.['typescript-5.0']).toBeUndefined();
+      expect(pkg.peerDependencies.typescript).toBe('>=5.0.0');
+      expect(pkg.scripts.ncu).toContain('-x typescript-5.0');
+      // and so is Dependabot, the other thing that moves a version
+      expect(readFileSync(resolve(root, '../../.github/dependabot.yml'), 'utf-8')).toMatch(
+        /^\s+- dependency-name: 'typescript-5\.0'$/m
+      );
+      for (const { json, path } of manifests) {
+        expect(json.dependencies?.['typescript-5.0'], path).toBeUndefined();
+      }
     });
 
     it('should declare the runtime as a peer in every package that is built against it', () => {
@@ -1249,8 +1271,15 @@ describe('@ttylabs/cli', () => {
       // `../sigil/scripts/terminal-probe.d.mts` a `.mjs` import brings in -- are found rather
       // than named, and a hand-kept entry for one could only be a second list. What the
       // compiler does not list is what the build reads besides: the manifest, the toolchain's
-      // own config, and the tsconfig itself
-      '@ttylabs/cli#build': ['package.json', 'sigil.json', 'tsconfig.json'],
+      // own config, and the tsconfig itself -- and since SIG-1152 the second half of the build
+      // script, `scripts/build-launcher.mjs`, which hands rolldown `tsconfig.build.json`
+      '@ttylabs/cli#build': [
+        'package.json',
+        'scripts/build-launcher.mjs',
+        'sigil.json',
+        'tsconfig.build.json',
+        'tsconfig.json',
+      ],
       // `tsdown` over `tsconfig.build.json`, and nothing else: no generator, no
       // registry, and no test read -- which is `@ttylabs/sigil`'s shape with
       // the generator taken out rather than `@ttylabs/cli`'s

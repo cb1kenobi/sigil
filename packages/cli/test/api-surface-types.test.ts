@@ -159,6 +159,27 @@ describe('the published types', () => {
   });
 });
 
+describe('the types of functions that are not exported', () => {
+  const declared = new Map(entries().map((entry) => [entry.subpath, declaredTypes(entry)]));
+
+  it('should not export a type that only an unexported function mentions', () => {
+    // SIG-1239: `selectionRuns()`, `selectionText()`, `paintSelection()` and `selectableAt()` went with
+    // SIG-1224, and a function that is not exported leaves its types with nothing public to describe.
+    // `Selectable` and `SelectionRun` are what they take and return, so they went too: documenting
+    // one would have promised a name nothing a caller can reach produces
+    expect(declared.get('./canvas')).not.toContain('Selectable');
+    expect(declared.get('./canvas')).not.toContain('SelectionRun');
+    expect(declared.get('./element')).not.toContain('Selectable');
+    // and the escape-sequence parser's four, after SIG-1229 unexported `createParser()`: the emulator
+    // holds its parser in a private field, so no public signature reaches one
+    for (const name of ['CsiSequence', 'Param', 'Parser', 'ParserHandler']) {
+      expect(declared.get('./vt'), name).not.toContain(name);
+    }
+    // the canvas's selection that is API stays: `createSelection()` builds one and a renderer takes it
+    expect(declared.get('./canvas')).toContain('Selection');
+  });
+});
+
 describe('registryImports() types', () => {
   const dir = mkdtempSync(join(tmpdir(), 'sigil-api-surface-types-'));
   afterAll(() => {

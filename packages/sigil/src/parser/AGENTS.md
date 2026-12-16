@@ -4367,10 +4367,11 @@ written into the name), and each completion rule dropped (the walk, the spec).
   `[A] extends [never] ? ... : A` and this one give the tuple there, so an edit to
   `Command.args` cannot assume 5.1 reads through a conditional.
 
-  **Not pinned by the suite, and why.** Nothing here runs a second TypeScript and the
-  suite does not install one from the network, so the 5.0 inference itself is a measurement
-  recorded above and not a test. What `infer.test.ts` pins is the thing that differs, which
-  any one TypeScript can see: `command()`'s parameter has `args` as `A | wide`, asserted
+  **Pinned by the suite, in two ways (SIG-1169 is the second).** `infer.test.ts` runs under
+  one TypeScript, so what it pins is the thing that differs, which any one TypeScript can
+  see, and the 5.0 inference itself was a measurement recorded above until SIG-1169 added a
+  test that compiles with 5.0.4 (the entry after
+  SIG-1168's). The first pin is: `command()`'s parameter has `args` as `A | wide`, asserted
   through an instantiation expression over a generic `A`, where the conditional stays
   deferred and is not the union. Sabotaged by writing the parameter `Command<O, A>` again:
   `pnpm check` fails on that assertion (and on nothing else), while the tuple assertion
@@ -4586,9 +4587,9 @@ written into the name), and each completion rule dropped (the walk, the spec).
   stay typed on every version measured, 5.1 included. The second is the args case
   SIG-1170 pins.
 
-  **Not pinned by a second compiler.** The suite does not install one, same as
-  SIG-1155. What `infer.test.ts` pins is the parameter, which any one TypeScript can
-  see. While `O` is a type parameter, indexing `options` prints as the intersected
+  **Pinned by a second compiler since SIG-1169.** `infer.test.ts` pins the parameter,
+  which any one TypeScript can see, and `typescript-5.0.test.ts` is the 5.0 inference
+  itself. While `O` is a type parameter, indexing `options` prints as the intersected
   union and still fails an identity check against a second copy of that spelling, so
   the pin is the whole parameter, written out beside `command` as `CommandParameter`.
   A resolved options object reduces: `options` on `command<Port>` is
@@ -4605,6 +4606,50 @@ written into the name), and each completion rule dropped (the walk, the spec).
   `(Port & OptionDeclarations) | undefined`, and the `argv` union beside the pin
   still passes, which is what 5.3 and later already inferred. That intersection is
   what widens `choices` on 5.0 through 5.2.
+
+- **The lowest TypeScript the peer range accepts is a compiler a test runs, and it is a
+  dev-only alias (SIG-1169).** `@ttylabs/cli` accepts `typescript >=5.0.0` and the
+  repository type-checks on 7.x, so SIG-1155 and SIG-1168 fixed 5.0 by a measurement and
+  nothing failed when a later edit to `command()`'s parameter undid it. The owner decided
+  to add the dependency those two entries ruled out: `"typescript-5.0":
+  "npm:typescript@5.0.4"` in `packages/cli`'s `devDependencies` and nowhere else, an
+  exact version like every other (`pinned dependencies` in `cli.test.ts` reads an
+  `npm:name@x.y.z` alias as exact and nothing looser), and `ncu` is told `-x typescript-5.0`
+  because it would otherwise move the floor to 7.0.2 -- measured, it proposes exactly that --
+  and `.github/dependabot.yml` ignores the alias by name for the same reason (not measured
+  against a live run; ignoring `typescript` itself would freeze the real 7.x). Both packages
+  declare a `tsc` bin and `.bin/tsc` is 7.0.2 by pnpm's higher-version rule, so the test
+  spawns `typescript-5.0/lib/tsc.js` by path.
+  It is in no `dependencies`, so nothing that ships carries it, and `@ttylabs/sigil` still
+  has none at all. It is in `@ttylabs/cli` rather than here because that package already
+  builds first and reads `dist/`, and a compile of what an app sees has to read the built
+  `.d.mts` through the `exports` map and not the source.
+
+  `packages/cli/test/typescript-5.0.test.ts` spawns that compiler's `lib/tsc.js` over
+  `test/typescript-5.0/`, whose `inference.ts` is the probes: `args` as the tuple, with
+  options beside it, object entries, `choices` as the literal union and the readonly map,
+  the data types, an unannotated `transform` in an argument and in an option (arrow and
+  method), a command under `Schema.commands` and assigned to `AnyCommand`, and a list of
+  commands. They are **inference only**: a `transform` is only required to compile, and no
+  probe asserts the type of its parameter, so the change SIG-1154 makes to that type does not
+  reach them. `inference.ts` is also compiled by the repository's own `tsc` as part of
+  `@ttylabs/cli`'s `type-check`, which `include`s `./test`, so a probe wrong about the types
+  is wrong on both and there is no 5.0-only spelling to drift. The tsconfig beside it is
+  `strict`, `types: []` and `skipLibCheck`, as an app's is; a `.d.mts` 5.0 cannot read is
+  not what is being asked. The test also asserts the alias resolves to 5.0.4 and that the
+  peer range starts at its `.0`, so a compiler that quietly became the repository's own
+  cannot pass, and compiles a probe that is wrong on purpose and expects the diagnostic, so a
+  `tsconfig` that compiled nothing is not a clean run.
+
+  **Sabotaged on the built package, restoring after each.** Writing `args` on the first
+  constituent of `command()`'s parameter as `Command`'s conditional again -- SIG-1155's
+  defect -- fails the compile with twelve diagnostics on 5.0.4, `argv.entry` `unknown` and
+  `Command<{}, string[]>` for the tuple among them, and the repository's 7.0.2 compiles the
+  same probes clean, which is what says it is 5.0 the test sees. Intersecting that
+  constituent with the wide options map -- SIG-1168's -- fails three, each `choices`
+  being `string`. It needs `pnpm build` first, like everything in the package, and a build
+  is what `pnpm test` does. The probes are hashed by `@ttylabs/cli`'s `test/**` inputs and
+  the alias by `package.json`, so no `turbo.json` entry was added.
 
 - **`Schema.hooks` is the root command's hooks, and declares the ones the
   root fires (SIG-1118).** The schema is initialized into the root command, so

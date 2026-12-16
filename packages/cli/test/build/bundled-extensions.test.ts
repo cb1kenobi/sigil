@@ -1,5 +1,6 @@
-import { planExtensions, resolution, runtimeVersion } from '../../src/build/bundled-extensions.ts';
+import { planExtensions, resolution } from '../../src/build/bundled-extensions.ts';
 import { generateBin, moduleSpecifier } from '../../src/build/generate.ts';
+import { runtimeVersion } from '../../src/build/runtime.ts';
 import { checkRelativeExtensions } from '../../src/build/schema-extensions.ts';
 import { resolveCommandTree } from '../../src/build/tree.ts';
 import { tempDir } from '../temp.ts';

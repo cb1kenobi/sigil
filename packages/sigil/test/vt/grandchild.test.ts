@@ -1,3 +1,4 @@
+import { until } from '../until.js';
 import { HOLDS_PIPES } from './grandchild.js';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -110,11 +111,19 @@ describe('a flood into a pipe nobody reads', () => {
         }
         await new Promise((resolve) => setTimeout(resolve, 10));
       }
-      // long enough for a pipe to fill many times over, and for a loop that is running to tick
-      await new Promise((resolve) => setTimeout(resolve, 1000));
+      if (process.platform === 'win32') {
+        // the loop is expected to be stopped, so there is no tick to wait for: a second is long
+        // enough for a pipe to fill many times over and for a loop that is running to have ticked
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+      } else {
+        // the loop is expected to tick, so what is waited for is the tick and not a length of
+        // time a loaded runner is free to overrun (SIG-1241)
+        await until(() => expect(existsSync(beat), 'the loop never ticked').toBe(true));
+      }
 
       // a stdout pipe is written with blocking writes on Windows, so the first `write()` that finds
       // the pipe full never returns and the timer is never reached; elsewhere it returns `false`
+      // on POSIX the wait above has asserted it already, so this one is what Windows is held to
       expect(existsSync(beat)).toBe(process.platform !== 'win32');
     } finally {
       child.kill();

@@ -17,6 +17,12 @@
  * other. The toolchain keeps its own exact dependency on the runtime as well, because it
  * runs one itself; the peer says what the *app's* must be.
  *
+ * ## Asked twice
+ *
+ * The published bin asks the same question of the runtime the toolchain is about to load, before it
+ * imports anything from it (`launcher.ts`, SIG-1152), through `refuseRuntime()`; this file is
+ * bundled into that launcher, so it may import nothing that holds a parser or a native binding.
+ *
  * ## What it says to do
  *
  * The install line is the app's package manager's (`package-manager.ts`), read off the app
@@ -36,10 +42,10 @@
  */
 
 import { word } from '../shell.ts';
-import { runtimeVersion } from './bundled-extensions.ts';
 import { displayPath } from './diagnostic.ts';
-import { RUNTIME, type DiscoveredApp } from './discover.ts';
+import type { DiscoveredApp } from './discover.ts';
 import { installCommand, pnpFileOf } from './package-manager.ts';
+import { type AppRoot, RUNTIME, runtimeVersion } from './runtime.ts';
 import { CLIError, escapeControls } from '@ttylabs/sigil/error-handler';
 import { isRange, satisfies } from '@ttylabs/sigil/extensions/install';
 import { readFileSync } from 'node:fs';
@@ -102,11 +108,33 @@ export function checkRuntime(
   app: DiscoveredApp,
   own: RuntimeRange | undefined = ownRuntimeRange()
 ): void {
+  refuseRuntime(app, () => runtimeVersion(app), own);
+}
+
+/**
+ * The judgement `checkRuntime()` makes, over a runtime version that is asked for rather than
+ * read from the app, so that the launcher (`launcher.ts`) asks it of the copy the toolchain is about
+ * to load -- which is the app's under pnpm and not the nearest `node_modules` to a directory --
+ * and says exactly the words the toolchain says (SIG-1152). One function, so the two refusals
+ * cannot come to disagree.
+ *
+ * @param app - The directory the package manager is read from, and the one named when no
+ *   runtime is found.
+ * @param installed - The runtime's version, or `undefined` when it is not installed. Asked
+ *   only after the toolchain's range has been found to be one that can be judged.
+ * @param own - What the toolchain declares.
+ * @throws A `CLIError`, as `checkRuntime()` does.
+ */
+export function refuseRuntime(
+  app: AppRoot,
+  installed: () => string | undefined,
+  own: RuntimeRange | undefined
+): void {
   if (!own || own.range.trim() === '' || !isRange(own.range)) {
     return;
   }
 
-  const found = runtimeVersion(app);
+  const found = installed();
   const toolchain = `${TOOLCHAIN} ${escapeControls(own.version)}`;
   const range = escapeControls(own.range);
 
