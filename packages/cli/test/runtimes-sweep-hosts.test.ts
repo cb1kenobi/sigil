@@ -161,8 +161,43 @@ describe('a download sweeps the other host runtime too (SIG-1181)', () => {
 
     await resolve('node', VERSION, TARGET);
 
+    expect(lstatSync(runtimes('bun', '9.9.1')).isSymbolicLink()).toBe(true);
     expect(existsSync(kept)).toBe(true);
     expect(existsSync(join(kept, MARKER))).toBe(true);
+  });
+
+  it('should download into a linked directory, through the link', COLD, async () => {
+    expect(box.startsWith(tmpdir())).toBe(true);
+
+    const elsewhere = join(box, 'elsewhere');
+    const old = entry(elsewhere, '9.9.1', 90);
+    mkdirSync(runtimes(), { recursive: true });
+    symlinkSync(elsewhere, runtimes('node'), 'junction');
+    hostsOrigin(BUN);
+
+    const path = await resolve('node', VERSION, TARGET);
+
+    expect(lstatSync(runtimes('node')).isSymbolicLink()).toBe(true);
+    expect(existsSync(path)).toBe(true);
+    expect(existsSync(join(elsewhere, VERSION))).toBe(true);
+    expect(existsSync(old)).toBe(false);
+  });
+
+  it('should download into a linked Bun target directory, through the link', COLD, async () => {
+    expect(box.startsWith(tmpdir())).toBe(true);
+
+    const elsewhere = join(box, 'elsewhere');
+    const old = entry(elsewhere, '9.9.1', 90);
+    mkdirSync(runtimes('bun-targets'), { recursive: true });
+    symlinkSync(elsewhere, runtimes('bun-targets', 'bun-linux-x64'), 'junction');
+    hostsOrigin('bun');
+
+    const path = await bunTargetRuntime(VERSION, TARGET);
+
+    expect(lstatSync(runtimes('bun-targets', 'bun-linux-x64')).isSymbolicLink()).toBe(true);
+    expect(existsSync(path)).toBe(true);
+    expect(existsSync(join(elsewhere, VERSION))).toBe(true);
+    expect(existsSync(old)).toBe(false);
   });
 
   it('should not sweep the other directory when nothing is downloaded', COLD, async () => {

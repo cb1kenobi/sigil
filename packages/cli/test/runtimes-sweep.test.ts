@@ -439,7 +439,7 @@ describe('a runtime nothing has used for thirty days (SIG-1134)', () => {
     it('should not remove a linked bun-targets directory that is dormant', COLD, async () => {
       expect(box.startsWith(tmpdir())).toBe(true);
 
-      const elsewhere = join(box, 'elsewhere');
+      const elsewhere = join(box, 'dormant');
       mkdirSync(elsewhere, { recursive: true });
       const when = new Date(Date.now() - 90 * DAY);
       utimesSync(elsewhere, when, when);

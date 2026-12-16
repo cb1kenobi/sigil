@@ -2020,7 +2020,9 @@ function sweepTargets(swept: string): void {
  * thirty days (SIG-1183).
  *
  * `rmdirSync()` and never `rmSync()`: a directory another build has just put something in is
- * refused, and so is one that is not a directory. Best effort and silent, for the caller's catch.
+ * refused, and so is one that is not a directory. The caller does not ask for a triple that is a link
+ * (SIG-1200): removing a junction is what `rmdirSync()` does on Windows. Best effort and silent, for the
+ * caller's catch.
  *
  * @param at - The triple directory, which `sweep()` has just been run over.
  * @throws Whatever the file system throws, for the caller's per-entry catch.

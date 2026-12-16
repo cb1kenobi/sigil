@@ -7886,7 +7886,7 @@ about what a valid app is would be the worse half of the feature.
   entry another build made a moment ago, a file nobody here wrote -- is refused by the file system
   rather than judged by a listing that may be stale; and only after `sweep()` has been run over it.
   **Two:** only a triple that is empty and whose own modification time is more than thirty days old
-  is removed. A directory's modification time moves when an entry is made or removed in it, so the
+  is removed -- and a triple that is a link never is (SIG-1200), since `rmdirSync()` of a junction removes it on Windows. A directory's modification time moves when an entry is made or removed in it, so the
   sweep that empties a triple starts its thirty days instead of ending them, and a target somebody
   built for last week is not a candidate: the only build that can be about to make a triple is one
   reviving a target nobody has built for a month. The cost is that an abandoned target's directory
