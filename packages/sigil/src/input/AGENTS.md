@@ -2724,7 +2724,8 @@ may be copied, `src/terminal/clipboard.ts` is OSC 52, and
   alt-drag never reaches the app, because alt is what gives you the terminal's own
   selection there, which is the terminal doing the job rather than this failing to.
   `block: 'ctrl'` is xterm's spelling, for an app that wants the mode reachable
-  everywhere.
+  everywhere. A `TerminalView` takes a Shift drag over a child that has the mouse itself,
+  and a plain one over a child that has not (SIG-826, in `src/vt/AGENTS.md`).
 - **A press clears and records; the first drag report is what selects.** A click
   with no drag therefore leaves nothing selected, which is what a terminal does --
   and it is why the anchor is kept in the driver rather than as a one-cell selection

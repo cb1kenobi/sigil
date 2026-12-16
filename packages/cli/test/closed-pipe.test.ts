@@ -24,6 +24,20 @@ import { describe, expect, it } from 'vitest';
  * chance.
  */
 
+/**
+ * What a case here is given on a Windows runner that has stalled (SIG-1235).
+ *
+ * A case is one `node` of the toolchain, 0.25 to 0.55 s at the median on Windows (284 jobs of the
+ * 31 runs that kept their durations, read with `scripts/test-durations.mjs` on 2026-12-15), and it
+ * took 13.1 s once, for the first of them, which loads the bundle cold: past vitest's 10 s, on a
+ * PR that did not touch it. Two others passed at 4.7 and 5.1 s. The budget is 90 s as
+ * `GIT_TEST_TIMEOUT` is for a `git` (SIG-1167): about seven times the slowest, and above the
+ * Storage Service burst of SIG-1219 (22 to 56 s). The watchdog on the child is 60 s, below it, so a
+ * child that never finishes is reported by its own message and not by vitest's.
+ */
+const CLOSED_PIPE_TIMEOUT = 90_000;
+const CHILD_TIMEOUT = 60_000;
+
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..');
 const app = join(here, 'fixtures', 'app');
@@ -58,8 +72,8 @@ function runClosed(bin: string, args: string[], closed: 'stderr' | 'stdout'): Pr
     let seen = '';
     const timer = setTimeout(() => {
       child.kill('SIGKILL');
-      fail(new Error(`${args.join(' ')} did not finish within 30s`));
-    }, 30_000);
+      fail(new Error(`${args.join(' ')} did not finish within ${CHILD_TIMEOUT / 1000}s`));
+    }, CHILD_TIMEOUT);
 
     open.on('data', (chunk: Buffer) => void (seen += chunk.toString()));
     child[closed].destroy();
@@ -74,7 +88,7 @@ function runClosed(bin: string, args: string[], closed: 'stderr' | 'stdout'): Pr
   });
 }
 
-describe('a toolchain command whose reader has gone away', () => {
+describe('a toolchain command whose reader has gone away', { timeout: CLOSED_PIPE_TIMEOUT }, () => {
   describe.each(Object.entries(bins))('%s', (_name, bin) => {
     it('should list the registry into a closed stdout without a stack', async () => {
       // 73 lines written in several pieces, which is what made `add` the one
@@ -135,24 +149,28 @@ describe('a toolchain command whose reader has gone away', () => {
  * had. It is `main()`'s now, attached before the parse -- so these are an app that
  * has no guard of its own, run from source with nothing between it and `main()`.
  */
-describe('an app built on main(), whose reader has gone away', () => {
-  const bin = join(here, 'fixtures', 'main-output', 'app.mjs');
+describe(
+  'an app built on main(), whose reader has gone away',
+  { timeout: CLOSED_PIPE_TIMEOUT },
+  () => {
+    const bin = join(here, 'fixtures', 'main-output', 'app.mjs');
 
-  it.each([['--help'], ['--version'], ['list', '--json'], ['lines']])(
-    'should end %s quietly, with the exit code of the command',
-    async (...args) => {
-      const ran = await runClosed(bin, args, 'stdout');
+    it.each([['--help'], ['--version'], ['list', '--json'], ['lines']])(
+      'should end %s quietly, with the exit code of the command',
+      async (...args) => {
+        const ran = await runClosed(bin, args, 'stdout');
 
-      expect(ran.seen).not.toMatch(/EPIPE|Unhandled 'error' event/);
-      expect(ran.seen).not.toMatch(STACK);
-      expect(ran.code).toBe(0);
-    }
-  );
+        expect(ran.seen).not.toMatch(/EPIPE|Unhandled 'error' event/);
+        expect(ran.seen).not.toMatch(STACK);
+        expect(ran.code).toBe(0);
+      }
+    );
 
-  it('should end a listing quietly into a closed stderr, and keep the failing exit code', async () => {
-    // an unknown command is a usage error, 2, rendered to the stream that went away
-    const ran = await runClosed(bin, ['nope'], 'stderr');
+    it('should end a listing quietly into a closed stderr, and keep the failing exit code', async () => {
+      // an unknown command is a usage error, 2, rendered to the stream that went away
+      const ran = await runClosed(bin, ['nope'], 'stderr');
 
-    expect(ran.code).toBe(2);
-  });
-});
+      expect(ran.code).toBe(2);
+    });
+  }
+);

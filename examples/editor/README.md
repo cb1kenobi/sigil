@@ -71,8 +71,8 @@ it; Alt-Backspace still deletes a word.
   `Ln 12, Col 1` follows, because both read that one state. A number past the
   last line goes to the last.
 - **The preview.** `MarkdownViewer` at the width its pane is given, with code
-  blocks highlighted by the same lexer, read again when the source changes. It
-  builds only the part in view, so a key costs a screenful however long the file
+  blocks highlighted by the same lexer, read again when the source changes -- only
+  where it changed. It builds only the part in view, so a key costs a screenful however long the file
   is, and it keeps its place while you type. Its edge drags, and the palette hides
   it.
 
@@ -124,13 +124,13 @@ What a key costs in a long file is what is left once nothing is lexed again. A
 highlighted 50,000-line file spent nearly all of 29.5 ms highlighting the whole
 value again, which the plain-text line beside it showed, and the text area now lexes
 only the lines an edit changed for TypeScript, JavaScript, JSON, the shell (SIG-848),
-YAML and a diff (SIG-382): a highlighted file is within noise of the same file as
+YAML, a diff (SIG-382) and Markdown (SIG-849): a highlighted file is within noise of the same file as
 text, and what both pay is the area's own work on a value of that length. Putting the
 whole value through `highlightCode()` again, which is what `highlight` did with a
 function that carries no `lines`, was 33 ms a key over these 1.9 MB, with the selection count
 below still in it, so the incremental path is about 30 ms of a key and not a rounding. Opening is the
 other half: the first lex of a file is read whole, and is the 37 ms between the two
-50,000-line rows. Markdown files are still read whole.
+50,000-line rows.
 
 Most of the 8 ms a key cost in that file before this change was neither of those.
 The footer's count of what is selected joined and split the whole value on every key
@@ -142,11 +142,16 @@ rows had it too, about 2 ms at the largest, and were measured again without it.
 A preview used to cost what its element count cost, on every key and not only when
 it was rebuilt, because a frame lays the whole tree out again once a text in it
 changes: 105 ms beside the 51 kB file, which is why it waited 200 ms for a pause
-past 16 kB and refused a file past 256 kB. It builds the part in view now, so what
-is left per key is reading the Markdown again -- a few milliseconds a hundred
-kilobytes -- and the preview is drawn as it is typed at any size, up to 2 MB. A
-key is 51 ms at 1.3 MB and about 200 ms at 3.9 MB, so 2 MB, about 100 ms, is where
-the preview says it is too long instead.
+past 16 kB and refused a file past 256 kB. It builds the part in view now, and
+since SIG-839 it reads only the part of the Markdown a key changed, so what is left
+per key is work that is linear in the document and is not the parse -- chiefly
+describing every piece of it to the viewer -- and the preview is drawn as it is
+typed at any size, up to 4 MB. The Markdown rows of the table above, from 136 kB
+up, are the figures from before that change and have not been measured again on a
+quiet machine; what it did is measured, against the whole read it replaced, under
+"A text editor with a Markdown preview" in `examples/AGENTS.md`: a key at 4 MB
+costs what a key at 2 MB did, and 4 MB, where a key is about 80 ms on a loaded
+machine, is where the preview says it is too long instead.
 
 ## Layout
 

@@ -9,7 +9,6 @@ export {
   type LogOptions,
   type LogSource,
   type LogStream,
-  LOG_SYMBOLS,
   LOG_SYMBOLS_ASCII,
   type LogSymbols,
   type LogTimestamp,

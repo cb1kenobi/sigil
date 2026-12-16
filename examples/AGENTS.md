@@ -1633,7 +1633,7 @@ below with the measurements.
   block; `MarkdownViewer` windows by block **and by list item**, builds the pieces
   in view, and holds the rest as spacers ("A Markdown viewer" in
   `packages/sigil/src/components`). `LIVE_LIMIT` and `PAUSE` are gone, and
-  `MAX_PREVIEW` is 2 MB.
+  `MAX_PREVIEW` was 2 MB, and is 4 MB since SIG-839, below.
 
   Measured on arm64 macOS on a quiet machine, a key into the text area with the
   preview showing, the median of forty, four runs each in a process of its own at
@@ -1656,9 +1656,26 @@ below with the measurements.
   to 33 to 34, and the 255 kB file from 646 to 661 to 42 to 43. The 3.9 MB file
   (the decisions file three times over) was 197 to 293 ms a key on a loaded
   machine, and is what 2 MB is extrapolated from: a key is about 100 ms there.
-  What is left per key is `parseMarkdown()` over the whole source, linear and
-  20 to 38 ms a megabyte, which is why there is still a limit and why it is a
+  What was left per key was `parseMarkdown()` over the whole source, linear and
+  20 to 38 ms a megabyte, which is why there was still a limit and why it is a
   megabyte count and not an element count.
+
+  **`MAX_PREVIEW` is 4 MB since the parse became incremental (SIG-839).** The
+  viewer keeps a `markdownParser()` and a key reads the paragraph, list item or
+  table it was typed in, so what is left per key is linear in the document and is
+  not the parse -- chiefly `markdownParts()`, which describes every block to the
+  viewer. Measured on the same build with the two parsers taking turns, the least
+  of three runs of forty keys in a process each, on a machine with a load average
+  of 30 to 100 (so the wall clock moved two to five times from one run to the next,
+  and the CPU time beside it, which moved much less, is what to read): a key was
+  64 ms at 1.3 MB, 87 at 2 MB and 214 at 4 MB, and is 31, 39 and 81 -- the table
+  under "An incremental Markdown parse" in `packages/sigil/src/components` has
+  the rest. A key at 4 MB is what a key at 2 MB was, which is what the old limit
+  was set from, so the limit is where the same key cost is now rather than a
+  guess at it; 8 MB was 144 ms to 414 ms in the one pass it was measured in and is
+  not claimed. Opening is the whole parse and is not what this changed: 260 to 550 ms
+  at 4 MB. `scripts/rows.ts` has rows for 2, 4 and 8 MB, which are the repository's
+  Markdown over again past its 1.9 MB.
 
 - **The preview scrolls to the top for a new document and keeps its place for the
   same one.** The viewer anchors on the piece at the top across a change of

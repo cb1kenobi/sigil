@@ -9,5 +9,4 @@ export {
   type DataTableSort,
   describeDataTable,
   type FitColumn,
-  fitColumns,
 } from '../data-table.js';

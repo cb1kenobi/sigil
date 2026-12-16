@@ -1,15 +1,10 @@
 export {
   createPager,
-  MAX_MATCHES,
   page,
   type PageOptions,
   type Pager,
-  pagerLines,
   type PagerMatch,
   type PagerOptions,
   type PagerSearchMode,
   type PagerSearchResult,
-  searchLines,
-  searchPattern,
-  softWrap,
 } from '../pager.js';
