@@ -123,7 +123,7 @@ describe('options', () => {
         parse({
           schema: {
             options: {
-              '--files': { hint: 'files...' },
+              '--files [x]': { hint: 'files...' },
             },
           },
         })
@@ -161,6 +161,66 @@ describe('options', () => {
           'SIGIL_DECLARATION_TYPE',
           'Expected option environment variable to be a string or array of strings'
         )
+      );
+    });
+  });
+
+  // The format is the only place an option says it takes a value (SIG-1154). A `choices` list,
+  // a `hint` and a `complete` source used to make a flag valued with an implied hint, which no
+  // type could read while the declaration was still being typed.
+  describe('a value property on an option whose format has no value', () => {
+    const complete = (): string[] => ['a'];
+    const stray: [string, Option][] = [
+      ['choices', { choices: ['a', 'b'] }],
+      ['hint', { hint: 'mode' }],
+      ['complete', { complete }],
+    ];
+
+    it.each(stray)(
+      'should refuse `%s` on a bare long name, naming the format to write',
+      async (key, decl) => {
+        await expect(initOption({ ...decl, format: '--mode' })).rejects.toThrow(
+          `Option "mode" declares \`${key}\` but its format has no value: put <${key === 'hint' ? 'mode' : 'value'}> or [${key === 'hint' ? 'mode' : 'value'}] in the format`
+        );
+      }
+    );
+
+    it.each(stray)(
+      'should refuse `%s` in an options map, whatever the key spells',
+      async (_key, decl) => {
+        for (const key of ['--mode', '-m, --mode', 'mode', '--no-mode']) {
+          await expect(parse({ schema: { options: { [key]: decl } } })).rejects.toThrow(
+            'but its format has no value'
+          );
+        }
+      }
+    );
+
+    it('should refuse an option declared by name alone, which has no format either', async () => {
+      await expect(initOption({ choices: ['a'], name: 'mode' })).rejects.toThrow(
+        'Option "mode" declares `choices` but its format has no value'
+      );
+    });
+
+    it('should name every property that was written', async () => {
+      await expect(initOption({ choices: ['a'], complete, format: '--mode' })).rejects.toThrow(
+        'declares `choices` and `complete` but'
+      );
+    });
+
+    it.each(stray)('should take `%s` where the format carries a hint', async (key, decl) => {
+      for (const format of ['--mode <m>', '--mode [m]']) {
+        const opt = await initOption({ ...decl, format });
+        expect(opt[Internal].isFlag).toBe(false);
+        expect(opt.hint).toBe(key === 'hint' ? 'mode' : 'm');
+      }
+    });
+
+    it('should not read a flag any differently for having a default or a type of its own', async () => {
+      const opt = await initOption({ default: true, format: '--mode', type: 'bool' });
+      expect(opt[Internal].isFlag).toBe(true);
+      await expect(initOption({ format: '--mode', type: 'int' })).rejects.toThrow(
+        "Option flags must have type of 'auto', 'bool', 'count', or 'yesno'"
       );
     });
   });
@@ -555,8 +615,8 @@ describe('options', () => {
         'color',
       ],
       [
-        'a bool made valued by its hint',
-        { '--no-color': { env: 'NO_COLOR', hint: 'when', negate: true, type: 'bool' } },
+        'a bool made valued by a hint beside the name',
+        { '--no-color [when]': { env: 'NO_COLOR', negate: true, type: 'bool' } },
         'NO_COLOR',
         '--no-color=1',
         'noColor',

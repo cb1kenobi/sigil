@@ -1,4 +1,5 @@
 import { command } from '../src/command.js';
+import type { ArgInput } from '../src/infer.js';
 import { options } from '../src/options.js';
 import { parse } from '../src/parser/parse.js';
 import type * as Types from '../src/types.js';
@@ -373,14 +374,14 @@ describe('an unannotated transform when A is any or left at its default', () => 
         {
           name: '<n>',
           transform: (v) => {
-            expectType<any>()<typeof v>(true);
+            expectType<string | string[]>()<typeof v>(true);
             return v;
           },
         },
         {
           name: '[rest...]',
           transform(v, state) {
-            expectType<any>()<typeof v>(true);
+            expectType<string | string[]>()<typeof v>(true);
             expectType<ParseState>()<typeof state>(true);
             return v;
           },
@@ -397,7 +398,7 @@ describe('an unannotated transform when A is any or left at its default', () => 
           name: '<n>',
           type: 'int',
           transform: (v) => {
-            expectType<any>()<typeof v>(true);
+            expectType<string | string[]>()<typeof v>(true);
             return Number(v);
           },
         },
@@ -631,33 +632,60 @@ describe('the value a transform is typed with', () => {
     expect(Object.keys(schema.options ?? {})).toHaveLength(3);
   });
 
-  // a format with no hint is a flag, a counter, or an option that `choices`, `hint` or
-  // `complete` made take a value, and that is a property of the declaration beside the
-  // transform, which cannot be read while the transform is still being typed. Pinned so
-  // the day it can be read is a decision somebody makes, with these lines to change
-  it('should leave a key with no hint at any, because the declaration decides what it is', () => {
+  // a format with no hint is a flag, or a counter with `type: 'count'`: `initOption()` refuses
+  // `choices`, `hint` and `complete` on one, so the declaration cannot make it valued (SIG-1154)
+  it('should be a boolean for a flag, and for a key with no hint and no data type', () => {
     command({
       options: {
         '--verbose': {
           transform: (v) => {
-            expectType<any>()<typeof v>(true);
+            expectType<boolean>()<typeof v>(true);
             return v;
           },
         },
+        '-q, --quiet': {
+          type: 'bool',
+          transform(v) {
+            expectType<boolean>()<typeof v>(true);
+            return v;
+          },
+        },
+        '--color': {
+          type: 'yesno',
+          transform: (v) => expectType<boolean>()<typeof v>(true),
+        },
+      },
+    });
+    const schema: Schema = {
+      options: {
+        '--force': {
+          transform: (v) => {
+            expectType<boolean>()<typeof v>(true);
+            return v;
+          },
+        },
+      },
+    };
+    expect(schema.options).toBeDefined();
+  });
+
+  // a literal `type: 'count'` is the one thing that says a key with no hint is a counter, and
+  // TypeScript keeps the flag's signature whenever `type` is absent, so a counter's signature
+  // would be a second one there and neither would type the arrow. It is annotated instead, and
+  // an annotation is accepted as the counter's own
+  it('should take an annotated counter transform, which is handed true or a number', () => {
+    command({
+      options: {
         '-c, --count': {
           type: 'count',
-          transform: (v) => {
-            expectType<any>()<typeof v>(true);
-            return v;
-          },
+          transform: (v: true | number) => (v === true ? 1 : v),
         },
-        '--mode': {
-          choices: ['a', 'b'],
-          transform: (v) => {
-            expectType<any>()<typeof v>(true);
-            return v;
-          },
-        },
+      },
+    });
+    command({
+      options: {
+        // @ts-expect-error -- an unannotated arrow is not typed, which is the cost of the flag's
+        '-n, --num': { type: 'count', transform: (v) => v },
       },
     });
     expect(true).toBe(true);
@@ -748,13 +776,14 @@ describe('the value a transform is typed with', () => {
             },
           ],
         }),
-        // nothing at a bare literal reads its arguments, so the transform stays `any`
+        // nothing at a bare literal reads its arguments, so the transform is handed what it is
+        // handed for an argument that might be either
         bare: {
           args: [
             {
               name: '<n>',
               transform: (v) => {
-                expectType<any>()<typeof v>(true);
+                expectType<string | string[]>()<typeof v>(true);
                 return v;
               },
             },
@@ -765,7 +794,7 @@ describe('the value a transform is typed with', () => {
     expect(schema.commands).toBeDefined();
   });
 
-  it('should leave an argument at any when explicit type arguments stop the names being read', () => {
+  it('should type an argument as either when explicit type arguments stop the names being read', () => {
     command<{}, ['<n>']>({
       args: ['<n>'],
     });
@@ -774,13 +803,46 @@ describe('the value a transform is typed with', () => {
         {
           name: '<n>',
           transform: (v) => {
-            expectType<any>()<typeof v>(true);
+            expectType<string | string[]>()<typeof v>(true);
             return v;
           },
         },
       ],
     });
     expect(true).toBe(true);
+  });
+});
+
+describe('what an argument is handed when a name cannot be read', () => {
+  it('should be a string or an array of strings, which is what it is until a name says which', () => {
+    // a name that widened to `string` has no dots to read, so it is either
+    expectType<string | string[]>()<ArgInput<string>>(true);
+    expectType<string | string[]>()<ArgInput<string, boolean>>(true);
+    // a name that is a literal is read, and so is `multiple`
+    expectType<string>()<ArgInput<'<n>'>>(true);
+    expectType<string[]>()<ArgInput<'[rest...]'>>(true);
+    expectType<string[]>()<ArgInput<'<n>', true>>(true);
+    expectType<string>()<ArgInput<'<n>', false>>(true);
+    expect(true).toBe(true);
+  });
+
+  it('should take a parameter annotated as either, and refuse one that is neither', () => {
+    const schema: Schema = {
+      commands: {
+        a: {
+          args: [{ name: '<n>', transform: (v: string) => v }],
+        },
+        b: {
+          args: [{ name: '<n>', transform: (v: string[]) => v }],
+        },
+      },
+    };
+    const refused: Schema = {
+      // @ts-expect-error -- neither a string nor an array of strings
+      commands: { c: { args: [{ name: '<n>', transform: (v: number) => v }] } },
+    };
+    expect(schema.commands).toBeDefined();
+    expect(refused.commands).toBeDefined();
   });
 });
 

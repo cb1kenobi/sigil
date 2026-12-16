@@ -1540,7 +1540,10 @@ export async function processArgs(state: ParseState): Promise<void> {
         }
 
         if (typeof arg.transform === 'function') {
-          const result = await arg.transform(multiple ? inputs : inputs[0], state);
+          const result = await arg.transform(
+            (multiple ? inputs : inputs[0]) as string | string[],
+            state
+          );
           if (result !== undefined) {
             inputs = multiple && Array.isArray(result) ? result : [result];
           }

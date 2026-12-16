@@ -49,7 +49,9 @@ export async function initOption(it: Option | InternalOption): Promise<InternalO
 
   const long = new Set<string>();
   const short = new Set<string>();
-  let isFlag = !opt.hint && !Array.isArray(opt.choices) && opt.complete === undefined;
+  // whether the format carries a value hint, `<value>` or `[value]`: the one thing that makes an
+  // option take a value. A declaration cannot add one the format lacks (SIG-1154)
+  let isFlag = true;
 
   if (opt.format !== undefined) {
     const parts =
@@ -117,6 +119,22 @@ export async function initOption(it: Option | InternalOption): Promise<InternalO
       'SIGIL_OPTION_FORMAT_INVALID',
       'Expected option name to be a non-empty string'
     );
+  }
+
+  if (isFlag) {
+    // `choices`, `hint` and `complete` each say what the option's value is, and a flag has none.
+    // They used to turn a flag into a valued option with an implied hint, which no type can see
+    // while the declaration is being typed, so the format is where an option says it takes one
+    const stray = (['choices', 'hint', 'complete'] as const).filter((k) => opt[k] !== undefined);
+    if (stray.length > 0) {
+      const name = escapeControls(opt.name);
+      const hint = escapeControls(opt.hint ?? 'value');
+      throw diagnostic(
+        TypeError,
+        'SIGIL_CONTRADICTORY_DECLARATION',
+        `Option "${name}" declares ${stray.map((k) => `\`${k}\``).join(' and ')} but its format has no value: put <${hint}> or [${hint}] in the format, as in \`--${name} <${hint}>\``
+      );
+    }
   }
 
   if (opt.hint?.endsWith('...')) {
@@ -248,10 +266,9 @@ export async function initOption(it: Option | InternalOption): Promise<InternalO
         'Expected option choices to be an array'
       );
     }
-    opt.hint ??= 'value';
   }
 
-  // like `choices`, a source says the option has a value to suggest
+  // a source suggests a value, which only an option that takes one has
   if (opt.complete !== undefined) {
     if (typeof opt.complete !== 'function') {
       throw diagnostic(
@@ -260,7 +277,6 @@ export async function initOption(it: Option | InternalOption): Promise<InternalO
         'Expected option complete to be a function'
       );
     }
-    opt.hint ??= 'value';
   }
 
   if (opt.transform && typeof opt.transform !== 'function') {

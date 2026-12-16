@@ -4,7 +4,7 @@ import { initOption } from '../../src/parser/option/init-option.js';
 import { OptionRegistry } from '../../src/parser/option/option-registry.js';
 import { parse } from '../../src/parser/parse.js';
 import { runCommand } from '../../src/testing/command.js';
-import type { CommandHookData, Schema } from '../../src/types.js';
+import type { Schema } from '../../src/types.js';
 import { splitDiagnostic } from '../../src/util/diagnostic.js';
 import { tempDir } from '../temp.js';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -171,7 +171,7 @@ const sites: Record<string, Site> = {
   },
   'a hint that is variadic': {
     frame: (e) => `Option "x${e}" hint cannot be variadic`,
-    throws: (raw) => initOption({ hint: 'v...', name: `x${raw}` }),
+    throws: (raw) => initOption({ format: '[v]', hint: 'v...', name: `x${raw}` }),
   },
   'a counter that collects': {
     frame: (e) => `Option "x${e}" cannot be a counter and collect`,
@@ -398,27 +398,9 @@ describe('a name `\\s` lets through and a name nothing validates', () => {
     expect(message).toContain('Expected desc for the "[a]\\u{2028}" argument');
   });
 
-  // an option declared by `name` alone is never read against `\\w[\\w-]*`, which
-  // only a `format` is, so its label can hold anything -- reached through the
-  // registry a hook is handed
-  for (const { escaped, kind, raw } of HOSTILE) {
-    it(`should escape ${kind} in the label of a required option declared by name alone`, async () => {
-      const schema: Schema = {
-        hooks: {
-          init: async ({ options }: CommandHookData) => {
-            await options.add({ hint: 'v', name: `x${raw}`, required: true });
-          },
-        },
-        name: 'mycli',
-        run() {},
-      } as never;
-      const ran = await runCommand({ argv: [], schema });
-
-      expect(ran.err).toContain(`Missing required options: --x${escaped}`);
-      // the stack is several lines, and a line break is a control character
-      expect(ran.err.replaceAll('\n', '')).not.toMatch(RAW);
-    });
-  }
+  // a required option declared by `name` alone was the one place a label could hold anything,
+  // and it is gone: a name alone has no format, so no hint, and an option with no hint is a
+  // flag with a default, which is never missing (SIG-1154). `hint` was what made one valued
 });
 
 // a name with a control character in it cannot be made on Windows, so there is

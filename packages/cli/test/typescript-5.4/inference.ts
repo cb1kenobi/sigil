@@ -1,8 +1,8 @@
 import { command } from '@ttylabs/sigil';
 import type { AnyCommand, Command, Schema } from '@ttylabs/sigil';
 
-// Type probes for the lowest TypeScript `@ttylabs/cli` accepts, which is `>=5.0.0`
-// (SIG-1169). `typescript-5.0.test.ts` compiles this file with that compiler and
+// Type probes for the lowest TypeScript `@ttylabs/cli` accepts, which is `>=5.4.0`
+// (SIG-1169). `typescript-5.4.test.ts` compiles this file with that compiler and
 // fails on any diagnostic, and the repository's own `tsc` compiles it too, so it
 // has to be the same answer on both. It is inference only: what the types make of
 // a declaration, and, since SIG-1154, the type of an option's `transform` parameter.
@@ -23,7 +23,7 @@ function expectType<B>(): <A>(check: Exact<A, B>) => void {
 }
 
 // SIG-1155: `args` is the tuple the declaration wrote. 5.0 inferred `string[]` here
-// and `argv.entry` was `unknown`.
+// and `argv.entry` was `unknown`, which the floor now being 5.4 no longer allows, and it stays pinned.
 const args = command({
   args: ['<entry>', '[rest...]'],
   run: ({ argv }) => {
@@ -103,11 +103,22 @@ const _transforms = command({
   },
 });
 
-// SIG-1154: a transform on an option whose key carries a hint is handed the string argv
-// wrote, whatever the declared data type, and 5.0 reads the key patterns as later versions do.
-// An argument's transform is `any` on 5.0 (its names widen to `string` there), which
-// compiles, and is typed on 5.4 and later.
+// SIG-1154: what a `transform` is handed, before type coercion. A key that carries a hint is
+// a string whatever the declared data type, a key with none is a flag and a boolean, and an
+// argument is a string or, when it is variadic, an array of strings. Typed on 5.4, which
+// is the lowest version that keeps an argument's literal name through the mapped type that
+// reads it.
 const _inputs = command({
+  args: [
+    { name: '<n>', type: 'int', transform: (v) => expectType<string>()<typeof v>(true) },
+    {
+      name: '[files...]',
+      transform(v) {
+        expectType<string[]>()<typeof v>(true);
+        return v;
+      },
+    },
+  ],
   options: {
     '--port <n>': { type: 'int', transform: (v) => expectType<string>()<typeof v>(true) },
     '--mode [m]': {
@@ -117,8 +128,45 @@ const _inputs = command({
         return v;
       },
     },
+    '--force': { transform: (v) => expectType<boolean>()<typeof v>(true) },
+    '--no-color': { type: 'bool', transform: (v) => expectType<boolean>()<typeof v>(true) },
+    '-c, --count': { type: 'count', transform: (v: true | number) => v },
   },
 });
+
+// `multiple` written out makes an argument variadic, as the dots do
+const _multiple = command({
+  args: [
+    {
+      name: '<tags>',
+      multiple: true,
+      transform: (v) => expectType<string[]>()<typeof v>(true),
+    },
+  ],
+});
+
+// where no call can read the arguments' names, an argument is a string or an array of strings:
+// a command written as a bare literal, and a call with explicit type arguments
+const _bare = {
+  commands: {
+    deploy: {
+      args: [
+        { name: '<target>', transform: (v) => expectType<string | string[]>()<typeof v>(true) },
+      ],
+    },
+  },
+} satisfies Schema;
+command<{}>({
+  args: [{ name: '<n>', transform: (v) => expectType<string | string[]>()<typeof v>(true) }],
+});
+
+// the same on a plain schema's options, which have no call to read them
+const _plain = {
+  options: {
+    '--port <n>': { transform: (v) => expectType<string>()<typeof v>(true) },
+    '--force': { transform: (v) => expectType<boolean>()<typeof v>(true) },
+  },
+} satisfies Schema;
 
 // a command under `Schema.commands`, and one assigned to `AnyCommand`, where
 // `argv` is still inferred and not widened (SIG-1151)

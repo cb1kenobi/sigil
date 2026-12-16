@@ -4,8 +4,9 @@ import type { Argument, Command, OptionDeclarations } from './types.js';
 
 /**
  * `T`, read by no inference. It is `NoInfer<T>` written out: the built-in is TypeScript
- * 5.4, and the declarations this file emits are read by the TypeScript of an app, where
- * `@ttylabs/cli`'s peer range starts at 5.0. For a type that is not generic it is the
+ * 5.4, which is where `@ttylabs/cli`'s peer range starts since SIG-1154, so it could now be
+ * the built-in; the declarations this file emits are read by the TypeScript of an app, and
+ * moving them is a change nothing asked for. For a type that is not generic it is the
  * type itself, so `typeof held` shows no wrapper (SIG-1151).
  */
 type Uninferred<T> = [T][T extends unknown ? 0 : never];
@@ -24,8 +25,9 @@ export type ArgumentUntyped = Argument & { transform?: undefined };
  * off the arguments by a mapped type of its own, because a mapped type is the one place
  * TypeScript reads a literal out of an entry that holds an unannotated `transform`: the
  * entry as a whole is not inferable while the arrow is untyped, and one property of it is.
- * Where it does not -- TypeScript 5.0 through 5.3 hand back `readonly string[]` -- an entry's
- * name is `string` and the value is `any`, which is what it was before.
+ * Where it does not -- TypeScript 5.0, below the peer range, hands back `readonly string[]` -- an
+ * entry's name is `string` and the value is `string | string[]`, which is what no call that can
+ * read the names is handed either.
  */
 export type ArgumentsOf<N extends readonly unknown[], M extends readonly unknown[]> =
   | {

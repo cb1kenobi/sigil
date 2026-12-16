@@ -1557,7 +1557,7 @@ why rather than what: it is the record of what each round found.
   workspace -- because a setting only the person who ran `pnpm add` sees is a
   setting that drifts, and both ranges this repo has ever had arrived exactly
   that way. A `workspace:` link is not a range and is skipped, and an `npm:` alias to an
-  exact version is exact (`typescript-5.0` in `packages/cli`, SIG-1169); a **peer**
+  exact version is exact (`typescript-5.4` in `packages/cli`, SIG-1169); a **peer**
   dependency is deliberately left one, since it declares what the toolchain
   accepts from an app rather than what it installs, and pinning `typescript`
   would refuse every app on a different one.
@@ -1603,8 +1603,9 @@ why rather than what: it is the record of what each round found.
   `AnyCommand = Command<any, any>`, whose `options` was `any` and so a contextual type
   for nothing; `options` and `args` are now the wide declarations when the parameter is `any`, which also
   means `AnyCommand['options']` reads as `OptionDeclarations | undefined` and no longer as
-  `any`. The parameter is
-  `any`, **not** typed from the declared data type, because a transform runs before type
+  `any`. The parameter was
+  `any`, and since SIG-1154 it is the raw input (`string`, `boolean`, `string | string[]`), **not**
+  typed from the declared data type, because a transform runs before type
   coercion: an `int`'s transform is handed the string argv wrote. `transform-types.test.ts`
   has no annotation left in its SIG-1121 test and pins the arrow, the method form and a
   command under `Schema.commands` (map and array), so `pnpm type-check` is the sabotage. An

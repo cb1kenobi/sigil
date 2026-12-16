@@ -170,6 +170,9 @@ not "fix" them. The full list is
   untouched. An empty environment variable counts as unset.
 - **`bool` is strict.** `true`, `t`, `yes`, `y`, `on`, `1` and `false`, `f`,
   `no`, `n`, `off`, `0`, the empty string, in any case. Anything else throws.
+- **An option takes a value only if its format says so.** `'--mode [m]'` takes
+  one and `'--mode'` is a flag, so `choices`, `hint` and `complete` on a format
+  with no `<value>` or `[value]` are refused rather than making the option valued.
 - **An option takes one value per use.** `multiple: true` collects repeated
   uses (`--tag a --tag b`), and `--tag a b` leaves `b` positional. Only an
   argument is variadic (`<files...>`); a `...` hint on an option is refused,
@@ -184,7 +187,8 @@ not "fix" them. The full list is
 - **Precedence is argv, then `env`, then `default`.** `transform` runs on argv
   values only, before coercion, so an `int` option's transform is handed the
   string argv wrote. Its parameter is typed `string` on an option whose format
-  has a hint, and `any` where the type cannot tell.
+  has a hint, `boolean` on a flag, and `string | string[]` on an argument that
+  no call can read the name of.
 - **Dashed names are camel-cased:** `--dry-run` is `argv.dryRun`.
 - **Options resolve across the whole command chain**, so a subcommand sees its
   parents' options. Its `command()` types do not, because a command does not

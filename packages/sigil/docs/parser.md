@@ -848,8 +848,14 @@ part is interpreted by shape:
 | `<hint>` | Takes a value, and the **option is required**  |
 | `[hint]` | Takes a value                                  |
 
-An option with no hint and no `choices` is a **flag**. A hint ending in `...`
-is rejected — only a positional argument can be variadic. See
+An option with no hint is a **flag**, or a counter with `type: 'count'`. The format
+is the only place an option says it takes a value, so `choices`, `hint` and
+`complete` on an option whose format has no `<value>` or `[value]` are refused
+when the schema is built: `'--mode': { choices: ['a', 'b'] }` throws, and
+`'--mode [m]': { choices: ['a', 'b'] }` is the option it looked like. Commander
+and yargs let a `choices` list make a flag valued; this does not, because nothing
+then has to read the declaration to know what the option is -- the types included.
+A hint ending in `...` is rejected — only a positional argument can be variadic. See
 [Repeatable options](#repeatable-options).
 
 > [!IMPORTANT]
@@ -1183,21 +1189,21 @@ declared, `-vXY=z` sets `-v` and leaves the positional `-XY=z`.
 
 ### Option properties
 
-| Property    | Type                    | Notes                                        |
-| ----------- | ----------------------- | -------------------------------------------- |
-| `alias`     | `string \| string[]`    | Extra short or long names                    |
-| `choices`   | `unknown[]`             | Allowed values; implies the option takes one |
-| `complete`  | `function`              | Suggests values; implies a value             |
-| `default`   | `unknown`               | Used when absent                             |
-| `desc`      | `string`                | Description for help                         |
-| `env`       | `string \| string[]`    | Environment fallback; first defined wins     |
-| `hidden`    | `boolean`               | Omit from help                               |
-| `hint`      | `string`                | Value placeholder                            |
-| `multiple`  | `boolean`               | Repeatable; collects into an array           |
-| `negate`    | `boolean`               | Force or suppress negation                   |
-| `required`  | `boolean`               | Option must be present                       |
-| `transform` | `(value, state) => any` | Runs before coercion, on the raw input       |
-| `type`      | `OptionDataType`        | Defaults to `bool` for flags, else `string`  |
+| Property    | Type                    | Notes                                       |
+| ----------- | ----------------------- | ------------------------------------------- |
+| `alias`     | `string \| string[]`    | Extra short or long names                   |
+| `choices`   | `unknown[]`             | Allowed values; the format needs a hint     |
+| `complete`  | `function`              | Suggests values; the format needs a hint    |
+| `default`   | `unknown`               | Used when absent                            |
+| `desc`      | `string`                | Description for help                        |
+| `env`       | `string \| string[]`    | Environment fallback; first defined wins    |
+| `hidden`    | `boolean`               | Omit from help                              |
+| `hint`      | `string`                | Renames the format's own hint               |
+| `multiple`  | `boolean`               | Repeatable; collects into an array          |
+| `negate`    | `boolean`               | Force or suppress negation                  |
+| `required`  | `boolean`               | Option must be present                      |
+| `transform` | `(value, state) => any` | Runs before coercion, on the raw input      |
+| `type`      | `OptionDataType`        | Defaults to `bool` for flags, else `string` |
 
 ## Data types
 
@@ -1307,15 +1313,18 @@ as argv wrote it, so an `int` option's transform receives the string `'8080'`:
 | an argument                                    | a string                                                            |
 | a variadic argument (`<files...>`, `multiple`) | the array of strings, once                                          |
 
-`type` and `choices` apply afterward, so neither changes it. The types say so where
-they can: a `transform` written on an option whose format carries a hint
-(`'--port <n>'`, `'--name [n]'`) takes a `string`, in `command()`, in `options()` and in a
-plain schema, and a `transform` on an argument in a `command()` call takes a `string` or a
-`string[]` by its name and `multiple`. A parameter annotated as something else, such as
-`(v: number)` on `'--port <n>'`, is an error. A flag, a counter, an option made to take a
-value by `choices`, `hint` or `complete` alone, and an argument in a plain schema keep
-`any`: which of those a declaration is depends on the properties beside the
-`transform`, which the type cannot read while it is still typing the `transform`.
+`type` and `choices` apply afterward, so neither changes it. The types say so:
+
+- a `transform` on an option whose format carries a hint (`'--port <n>'`, `'--name [n]'`) takes
+  a `string`, in `command()`, in `options()` and in a plain schema. A parameter annotated as
+  something else, such as `(v: number)` on `'--port <n>'`, is an error;
+- a `transform` on an option whose format has none takes a `boolean`, which is a flag. A
+  counter's takes `true | number` and is annotated, `(v: true | number) => ...`, because the
+  literal `type: 'count'` is all that tells it from a flag and TypeScript cannot give one
+  and not the other a type;
+- a `transform` on an argument takes a `string` or a `string[]` by its name and `multiple`
+  in a `command()` call, and `string | string[]` where nothing can read them: an argument in
+  a plain schema, and a `command<...>()` with explicit type arguments.
 
 ## Terminator and leftovers
 

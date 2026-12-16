@@ -267,22 +267,31 @@ describe('a complete source beside choices', () => {
 });
 
 describe('the declaration', () => {
-  it('should make an option with a source a valued one', async () => {
+  it('should take a source on an option whose format says it has a value', async () => {
     const state = await parse({
       argv: ['go', '--name', 'zed'],
       schema: {
-        commands: { go: { options: { '--name': { complete: () => ['a'] } } } },
+        commands: { go: { options: { '--name <n>': { complete: () => ['a'] } } } },
         name: 'live',
       },
     });
     expect(state.argv).toEqual({ name: 'zed' });
   });
 
+  it('should refuse a source on an option whose format has no value (SIG-1154)', async () => {
+    await expect(
+      parse({
+        argv: [],
+        schema: { name: 'live', options: { '--name': { complete: () => ['a'] } } },
+      })
+    ).rejects.toThrow('Option "name" declares `complete` but its format has no value');
+  });
+
   it('should refuse a source that is not a function, on an option and an argument', async () => {
     await expect(
       parse({
         argv: [],
-        schema: { name: 'live', options: { '--x': { complete: 'nope' as never } } },
+        schema: { name: 'live', options: { '--x <v>': { complete: 'nope' as never } } },
       })
     ).rejects.toThrow('Expected option complete to be a function');
     await expect(

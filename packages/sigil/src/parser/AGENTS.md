@@ -4312,7 +4312,7 @@ written into the name), and each completion rule dropped (the walk, the spec).
   comes from the list itself, and the runtime reads the list, not `A`.
 
   **On TypeScript 5.0 a `command()` with `args` inferred `string[]`, and the floor
-  stays 5.0 (SIG-1155).** `@ttylabs/cli` accepts `>=5.0.0`, and on 5.0.4
+  stays 5.0 (SIG-1155; it moved to 5.4 with SIG-1154, below).** `@ttylabs/cli` accepts `>=5.0.0`, and on 5.0.4
   `command({ args: ['<entry>'], run({ argv }) { argv.entry } })` made `A` `string[]`
   and `argv.entry` `unknown`, where 5.1.6, 5.2.2, 5.3.3, 5.9.3 and 7.0.2 infer
   `readonly ['<entry>']`. It predates SIG-1151: SIG-1151's second review saw it on
@@ -4606,14 +4606,42 @@ written into the name), and each completion rule dropped (the walk, the spec).
   still passes, which is what 5.3 and later already inferred. That intersection is
   what widens `choices` on 5.0 through 5.2.
 
-- **A `transform`'s value is typed from the raw input where the declaration lets a type
-  read it, and is `any` where it does not (SIG-1154).** The owner decided on 2026-12-16 to
-  type it before 1.0 rather than after, because afterward it breaks apps: `string` for an
-  option that takes a value, `boolean` for a flag, `number` for a counter, an array under
-  `multiple`, and arguments likewise. **Never from the declared `type`** (SIG-1136): a
-  transform runs before coercion, so an `int` option's is handed `'8080'`. What a parse
-  hands it was measured on `dist` before a type was chosen, and two rows differ from the
-  ticket.
+- **An option takes a value only if its format says so, so `choices`, `hint` and `complete`
+  on a format with no `<value>` or `[value]` are refused (SIG-1154).** `'--mode': { choices:
+  ['a', 'b'] }` used to be a valued option: `initOption()` gave any option with a `choices`
+  list, a `complete` source or a `hint` an implied hint of `value`, and `IsFlag` in `infer.ts`
+  read the same three properties to match. It was the rule most easily missed -- the
+  declaration looks like a flag and is not one -- and it is what made a `transform` on a
+  key with no hint untypeable (below): which of a flag, a counter and a valued option a
+  key is became a property of the declaration beside the arrow being typed, which no type
+  can read. The owner decided on 2026-12-16 to make the format the one place: a flag has no
+  `choices` or `hint` to have, and a source suggests a value that a flag does not take. Now
+  `initOption()` throws `SIGIL_CONTRADICTORY_DECLARATION` -- `Option "mode" declares
+  `choices`but its format has no value: put <value> or [value] in the format, as in`--mode <value>`` -- naming every one of the three that was written. It diverges from
+  Commander and yargs, where a `choices` list on a bare flag is its value's check, and
+  that is the reason it is written down. A `hint` is still accepted beside a format that
+  has one, where it renames the hint and adds none. Nothing else on a hint-less format
+  implies a value: a `type` other than `auto`, `bool`, `count` and `yesno` was already
+  refused there (`Option flags must have type of ...`), and `default`, `env`, `multiple`
+  and `required` are what a flag has too. `IsFlag` is now the format's hint alone, so
+  `argv` and the transform's value are typed from one fact. A declaration outside the
+  type-checker -- a hook's `options.add({ name, hint })` -- is refused at run time, and a
+  `name` with no format is a flag, which is why the "label of a required option declared by
+  name alone" tests are gone: `hint` was the only thing that made one valued. The sweep
+  over `src/`, `test/`, `demos/`, `examples/`, the website, the registry, the docs and the
+  skills found three declarations (`infer.test.ts`, `options.test.ts`,
+  `transform-types.test.ts`) and the prose in `README.md` and `docs/parser.md` that said
+  `choices` makes a flag valued; a hook that adds `choices` to an option after it was built is
+  still not turned into a valued option, as before. Covered by `a value property on an
+  option whose format has no value` in `test/parser/options.test.ts`, which fails with the
+  refusal removed.
+
+- **A `transform`'s value is typed from the raw input: a string for an option with a hint, a
+  boolean for a flag, and a string or an array of strings for an argument (SIG-1154).** The
+  owner decided on 2026-12-16 to type it before 1.0 rather than after, because afterward it
+  breaks apps. **Never from the declared `type`** (SIG-1136): a transform runs before
+  coercion, so an `int` option's is handed `'8080'`. What a parse hands it was measured on
+  `dist` before a type was chosen, and two rows differ from the ticket.
 
   | Declaration                                                  | Handed                                                                      |
   | ------------------------------------------------------------ | --------------------------------------------------------------------------- |
@@ -4625,93 +4653,87 @@ written into the name), and each completion rule dropped (the walk, the spec).
 
   An environment value and a `default` never reach a transform, so neither is a path a
   type has to cover. The ticket's array under `multiple` is true of an argument and false
-  of an option, so an option under `multiple` is typed a string. A counter is `any`, not
-  `number`, for the reason below, and the row is the record of what it is handed.
+  of an option, so an option under `multiple` is typed a string.
 
-  **Typed: an option whose key carries a hint, and an argument in a `command()` call.**
-  `OptionDeclarations` has two template-literal pattern index signatures, one for a key
-  with `<...>` and one for `[...]`, whose value is `Option<string>`. `Option`, `Argument`
-  and `Transformer` take the value's type as a parameter that defaults to `any`, so every
-  existing use of the bare names is what it was. A pattern index signature is the
-  contextual type of an object literal's property whose name it matches, so this needs no
-  inference and holds in `command()`, `options()`, `Schema.options` and a bare nested
-  command alike. An annotation that contradicts it is TS2322: `(v: number)` on
-  `'--port <n>'`, `(v: boolean)` on a `bool` option, `(v: string[])` on a `multiple` one;
-  `(v: string)`, `any` and `unknown` are not. A wide `Record<string, Option>` is still
-  assignable, since `any` is assignable to `string` (see the break below for one that is not). An argument is read by `ArgInput` in
-  `infer.ts` -- the dots in the name, then `multiple` written out, the rule `ArgVariadic`
-  already says for the destination -- over two type parameters of `command()`, `N` and `M`,
-  the tuples of the entries' `name` and `multiple`. A mapped tuple is the one place
-  TypeScript reads a literal out of an entry whose `transform` is still untyped: the entry
-  as a whole is flagged non-inferrable, and one property of it, reached through a mapped
-  type, is not. `M` is its own member of a union beside the one that types the value,
-  because intersecting the two gave the element an index signature, `unknown` joined the
-  contextual type of `transform`, and nothing was typed. The other constituent of
+  **A key with a hint is `string`.** `OptionDeclarations` has two template-literal pattern
+  index signatures, one for a key with `<...>` and one for `[...]`, whose value is
+  `Option<string>`. `Option`, `Argument` and `Transformer` take the value's type as a
+  parameter, so every existing use of the bare names is what it was. A pattern index
+  signature is the contextual type of an object literal's property whose name it matches,
+  so this needs no inference and holds in `command()`, `options()`, `Schema.options` and a
+  bare nested command alike. An annotation that contradicts it is TS2322: `(v: number)` on
+  `'--port <n>'`, `(v: boolean)` on a `bool` option, `(v: string[])` on a `multiple` one.
+
+  **A key without one is `boolean`, and a counter is annotated.** The string index signature
+  is the fallback for every key that matches neither pattern, and its value is a union of
+  `Option<boolean, 'auto' | 'bool' | 'yesno'>` -- the flag -- and `WideOption`, whose
+  `transform` is `unknown` and so contributes no signature. That is the shape a union of
+  declarations has to take, because a contextual signature comes from a union of function
+  types only when every member that has one gives an _identical_ one, and the members that
+  have none are ignored. Everything else is measured on 5.4.5, 5.9.3 and 7.0.2 and was not
+  possible with the rule above absent. The flag and a counter cannot both be typed: a
+  counter's key is the same `'-c, --count'` and only a literal `type: 'count'` tells them
+  apart, and a literal discriminates a union only by what it _has_ -- never by what is
+  absent when a shorthand, `null` or `undefined` is a member of the union, which they have
+  to be -- so with `type` absent the flag's signature and a counter's would both survive and
+  disagree. The flag keeps the boolean and a counter's `transform` is annotated,
+  `(v: true | number) => ...`; an unannotated one is TS7006, pinned with a `@ts-expect-error`.
+  `WideOption` also keeps a wide `Record<string, Option>` assignable to the map, since a wide
+  `Option` has a `type` that is not one of the flag's three, and it is why an annotation on a
+  flag is not refused: the declaration is assignable to the union through `WideOption`
+  whatever its parameter is. The type is for the author who does not annotate. `(v: boolean)`
+  is accepted and `(v: number)` is too, on a key with no hint; it is refused on a key with one,
+  because that key's pattern has no `WideOption`.
+
+  **An argument is read by `ArgInput`, and is `string | string[]` where nothing reads it.**
+  `ArgInput` in `infer.ts` takes the dots in the name, then `multiple` written out -- the
+  rule `ArgVariadic` already says for the destination -- over two type parameters of
+  `command()`, `N` and `M`, the tuples of the entries' `name` and `multiple`. A mapped tuple
+  is the one place TypeScript reads a literal out of an entry whose `transform` is still
+  untyped: the entry as a whole is flagged non-inferrable, and one property of it, reached
+  through a mapped type, is not. `M` is its own member of a union beside the one that types
+  the value, because intersecting the two gave the element an index signature, `unknown`
+  joined the contextual type of `transform`, and nothing was typed. The other constituent of
   `command()`'s parameter spells the wide list with `ArgumentUntyped`, whose `transform` is
-  `undefined`, so it adds no signature to the one the typed constituent gives: two
-  constituents that each give one leave the arrow no contextual signature (TS7006),
-  because a union of function types is a signature only when they are identical.
+  `undefined`, so it adds no signature to the one the typed constituent gives. A command
+  written as a plain object under `Schema.commands` has no generic call to read the
+  names in, and `command<{}>(...)` names `O` and leaves `N` and `M` at their wide defaults, so
+  both are `string | string[]`: `Argument`'s `In` defaults to it and `ArgInput` answers it
+  for a name that is not a literal, since "a name with no dots" is a type nothing can write
+  and the argument really is either. `Argument.transform` is declared as a method for that
+  reason, so `(v: string)` is accepted where the value is `string | string[]`, as a method's
+  parameter always is, and `(v: number)` still is not. The floor of the peer range is 5.4
+  (below), and that is the owner's choice rather than what this needed: on 5.0.4 the names
+  come back as `string`, so every argument is `string | string[]` there and nothing is an
+  error, and 5.1.6, 5.2.2 and 5.3.3 type arguments and options exactly as 5.4.5 does. The
+  built declarations were compiled by a consumer on 5.0.4, 5.1.6, 5.2.2, 5.3.3, 5.4.5, 5.6.3,
+  5.9.3 and 7.0.2, and the probes under `packages/cli/test/typescript-5.4/` do it for the
+  floor on every `pnpm test`.
 
-  **Not typed, and that is the finding rather than a gap: a key with no hint.** A flag, a
-  counter, and an option that `choices`, `hint` or `complete` made take a value are one
-  spelling, `'--mode'`, and which of them it is is a property of the declaration beside
-  the `transform`. Three ways to read it were measured and none works while the arrow is
-  untyped. **Inference:** the literal holding an unannotated arrow is flagged
-  non-inferrable, so `O` has no candidate when the arrow's parameter is typed, and a mapped
-  type over it sees the keys and not what is under them -- `'--mode': { choices }` and
-  `'--verbose'` read the same, and intersecting the template with `O[K]` leaves the arrow
-  with no type at all. **Discriminating a union of declarations:** a literal is
-  discriminated by the properties it has when their values are literals (`type: 'count'`),
-  never when they are an array or a function (`choices`, `complete`), and by the optional
-  properties it lacks only when every member of the union has them, which `string` and
-  `DescThunk` -- the shorthands -- do not. Measured on 5.0.4 and 7.0.2: a union of two
-  objects works, the same with `string`, `null` or a function added is TS7006. And a flag
-  and a counter cannot be told apart by `type: 'count'` anyway, because a flag's `type` is
-  `'bool' | (string & {})`, which accepts `'count'`, so both survive and their signatures
-  are not identical. **A parameter typed as what it could be** (`string | boolean |
-  number`) is the only honest type left, and it rejects `(v) => v.toUpperCase()` on a
-  `choices` option, which is correct at run time: a loss for the author that `any` does not
-  have. So these stay `any`. The one case typed wrongly rather than loosely is a key with a
-  hint whose `format` overrides it into a flag: `{ '--x <n>': { format: '--x' } }` is handed
-  `true` and typed a string. Rare enough to write down and not worth a type.
-  `test/transform-types.test.ts` pins the `any`, so the day a type can read it is a decision
-  with the lines to change. One extra type parameter per property, as `N` and `M` are for an
-  argument, was sketched and not built: five more parameters on `command()` and on
-  `options()`, and an absent property cannot be told from an inference that failed on 5.0.
-
-  **What does not type an argument: a bare literal, explicit type arguments, TypeScript 5.0.**
-  A command written as a plain object under `Schema.commands` has no generic call to infer
-  `N` and `M` in, so its arguments stay `any` (pinned beside the wrapped one that is typed).
-  `command<{}>(...)` names `O` and leaves the rest at their defaults, the wide tuples, so it
-  is `any` too: `ArgInput` answers `any` for a name that is not a literal, which is what
-  makes a version that cannot read them degrade rather than guess. The built declarations
-  were compiled by a consumer on 5.0.4, 5.1.6, 5.2.2, 5.3.3, 5.4.5, 5.6.3, 5.9.3 and
-  7.0.2: an option's value is `string` on all eight, and an argument's is typed on every one
-  but 5.0.4, where it is `any` and nothing is an error. An annotation on an argument that
-  contradicts its name is not refused: `command()`'s two constituents are a union, the one
-  that carries `A` accepts whatever `A` was inferred as, and a union passes on either, so
-  `(v: number)` on `'<n>'` compiles. The type is for the author who does not annotate. An
-  option is refused, because its key's pattern is in the constraint `O` is checked against.
-
-  **A breaking change, accepted.** A map with non-literal keys is checked against both
-  patterns whatever its keys turn out to be, so a `Record<string, Option<boolean>>`, a record
-  of flags annotated `(v: boolean)`, or a computed key whose transform is annotated as
-  something other than a string no longer assigns to `OptionDeclarations` (`Record<string,
-  Option>` still does); the same literal no-hint keys still compile. Pinned both ways in
-  `transform-types.test.ts`. A `multiple` that is `boolean` rather than a literal reads as
-  `string | string[]`, which is honest. A transform on a key with a hint that calls a number's or
-  a boolean's method on its value (`(v) => v.toFixed()`), or annotates its parameter as
-  something a string is not, no longer compiles; and an unannotated transform on an argument
-  has `v: string` or `string[]` where it had `any`. Nothing in the repository wrote one:
-  `pnpm type-check` over every package, example and the website passed with the change in.
-  `test/transform-types.test.ts` pins the string and the array (`expectType`), the refusals
-  (`@ts-expect-error`, which fails when it stops erroring), the annotations that stay legal,
-  the `any` that stays, and the run-time table above through `parse()`. Sabotaged three
-  ways, each failing `pnpm type-check` and nothing else: with the two patterns removed from
-  `OptionDeclarations` (the option lines, and every `@ts-expect-error` above unused); with
-  `ArgInput` answering `any` (the argument lines); and with the second constituent's `args`
-  the wide list again (the argument lines and the `CommandParameter` pin in
-  `infer.test.ts`).
+  **A breaking change, accepted, and the migration for each.** (1) A key with no hint and
+  `choices`, `hint` or `complete` throws where it used to be a valued option: put `<name>` or
+  `[name]` in the key. (2) A map with non-literal keys is checked against both patterns
+  whatever its keys turn out to be, so a `Record<string, Option<boolean>>`, a record of flags
+  annotated `(v: boolean)`, or a computed key whose transform is annotated as something other
+  than a string no longer assigns to `OptionDeclarations` (`Record<string, Option>` still
+  does): annotate `Option<string>` or `Option`, or declare the option with a literal key. (3) A
+  transform on a key with a hint that calls a number's or a boolean's method on its value
+  (`(v) => v.toFixed()`), or annotates its parameter as something a string is not, no longer
+  compiles: the value was always a string, so convert it. (4) An unannotated transform on a flag
+  is a `boolean`, on a counter it is an error until annotated, and on an argument it is
+  `string`, `string[]` or `string | string[]` where it was `any`. (5) The floor, below. Nothing in the
+  repository wrote one of them but the three sites in (1): `pnpm type-check` over every package,
+  example and the website passed with the change in. One case is typed wrongly rather than
+  loosely, a key with a hint whose `format` overrides it into a flag: `{ '--x <n>': { format:
+  '--x' } }` is handed `true` and typed a string. Rare enough to write down and not worth a
+  type. `test/transform-types.test.ts` pins the types (`expectType`), the refusals
+  (`@ts-expect-error`, which fails when it stops erroring), the annotations that stay legal
+  and the run-time table above through `parse()`. Sabotaged: with the two hint patterns
+  removed from `OptionDeclarations` (the option lines, and every `@ts-expect-error` above
+  unused); with the flag removed from the fallback (the flag lines); with `ArgInput`
+  answering `any` (the argument lines); with the second constituent's `args` the wide list
+  again (the argument lines and the `CommandParameter` pin in `infer.test.ts`); and with the
+  refusal taken out of `initOption()` (the run-time tests above, and nothing else).
 
 - **The lowest TypeScript the peer range accepts is a compiler a test runs, and it is a
   dev-only alias (SIG-1169).** `@ttylabs/cli` accepts `typescript >=5.0.0` and the
@@ -4756,6 +4778,19 @@ written into the name), and each completion rule dropped (the walk, the spec).
   being `string`. It needs `pnpm build` first, like everything in the package, and a build
   is what `pnpm test` does. The probes are hashed by `@ttylabs/cli`'s `test/**` inputs and
   the alias by `package.json`, so no `turbo.json` entry was added.
+
+  **Moved to 5.4.5 by SIG-1154, and the floor with it.** The owner decided on 2026-12-16 to
+  raise `@ttylabs/cli`'s peer range from `>=5.0.0` to `>=5.4.0`, so that an argument's
+  `transform` is typed on every version the toolchain accepts: on 5.0.4 the argument names
+  widen to `string` through the mapped tuple that reads them and `ArgInput` answers
+  `string | string[]`. Measured, 5.1.6 and later all type it, so 5.4 is a larger step than the
+  measurement needed; it is also the version that has `NoInfer`, so `Uninferred` could now be
+  the built-in, which it was not changed to here. The alias is `typescript-5.4` (`npm:typescript@5.4.5`),
+  the test is `typescript-5.4.test.ts`, the probes are in `test/typescript-5.4/`, and `ncu`,
+  Dependabot and `pinned dependencies` name the new alias. The older entries in this file that say the
+  floor stays 5.0 describe what was true when they were written, and the measurements in them are on
+  versions below the floor now. A breaking change for an app on TypeScript 5.0 through 5.3, whose
+  `sigil build` type check now refuses the peer range at install; migrate by upgrading TypeScript.
 
 - **`Schema.hooks` is the root command's hooks, and declares the ones the
   root fires (SIG-1118).** The schema is initialized into the root command, so

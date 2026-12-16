@@ -11,7 +11,8 @@ the files shown here, so if sigil's behaviour changes, the test fails until this
 page is updated.
 
 You need Node.js 22.19.0 or newer. That version can run TypeScript directly, so
-nothing is compiled while you develop.
+nothing is compiled while you develop. An app written in TypeScript is type
+checked by its own `tsc`, and `@ttylabs/cli` accepts TypeScript 5.4 or newer.
 
 ## Create the app
 

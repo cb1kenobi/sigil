@@ -175,11 +175,11 @@ export type ArgDataType = DataType;
  * a string for an option that takes a value, once per use, and for an argument; the
  * whole array of strings for a variadic argument; a boolean for a flag; a boolean for
  * a counter with no value after it and a number for one given a value. An environment
- * value and a `default` never reach a transform. `In` is that type, for the declarations
- * whose type can be read at the point the `transform` is written (SIG-1154): an option
- * whose format carries a hint, in any options map, and an argument in a `command()`
- * call, by its name and `multiple`. Where nothing can be read it is `any`, as it was
- * before -- see {@link OptionDeclarations}.
+ * value and a `default` never reach a transform. `In` is that type (SIG-1154): a string for
+ * an option whose format carries a hint, a boolean for a flag, and for an argument a string,
+ * an array of strings or either, by its name and `multiple` where a `command()` call can read
+ * them -- see {@link OptionDeclarations}. It is `any` only for a bare `Transformer` or `Option`,
+ * which is what a wide declaration is.
  *
  * The value is `any` by default and not `unknown`: a transform is written against the
  * type its declaration hands it, `(v: string) => v.trim()`, and a parameter annotated
@@ -267,7 +267,7 @@ export type CompleteSource = (
   ctx: CompleteContext
 ) => readonly CompleteEntry[] | Promise<readonly CompleteEntry[]>;
 
-export interface Argument<In = any> {
+export interface Argument<In = string | string[]> {
   [key: string]: unknown; // custom data
   choices?: readonly unknown[];
   /**
@@ -283,7 +283,14 @@ export interface Argument<In = any> {
   multiple?: boolean;
   name: string;
   required?: boolean;
-  transform?: Transformer<In>;
+  /**
+   * Runs on the raw value before type coercion: a string, or an array of strings for a
+   * variadic argument, which is the default of `In` where nothing says which (SIG-1154).
+   * Declared as a method so a parameter annotated as one of the two -- `(v: string)` -- is
+   * accepted where `In` is both, the way a method's parameter always is; `Transformer` is
+   * what an option's is, and an option's value has one type.
+   */
+  transform?(value: In, state: ParseState): unknown;
   /**
    * An argument's data type's name. Written `| (string & {})` and not `| string` so the
    * names still complete in an editor -- a bare `string` absorbs them -- while a
@@ -675,27 +682,45 @@ export type OptionDataType = DataType | 'count';
  *
  * A key that carries a hint -- `'--port <n>'`, `'--name [n]'` -- is an option that takes a
  * value, and a `transform` on it is handed a string: the value argv wrote, before type
- * coercion (SIG-1154). That is the key's own pattern, so it holds in every place an
- * options map is written, `command()`, `options()` and a bare literal alike. A key with no
- * hint is not typed by the key: it is a flag, a counter, or a valued option whose
- * `choices`, `hint` or `complete` made it one, and which of those is a property of the
- * declaration that no type can read while the `transform` beside it is still being typed.
- * Its transform is handed `any`.
+ * coercion (SIG-1154). That is the key's own pattern, so it holds in every place an options map
+ * is written, `command()`, `options()` and a bare literal alike. A key with no hint is a flag,
+ * or a counter with `type: 'count'`: the format is the only place an option says it takes a
+ * value, and `initOption()` refuses `choices`, `hint` and `complete` on one that does not. A
+ * flag's `transform` is handed a boolean. A counter's is handed `true` for a bare `-v` and a
+ * number for `-v=3`, and it is not typed by what is written beside it: it is annotated, as
+ * `(v: true | number)`, because a literal `type: 'count'` is the one thing that tells it from a
+ * flag and TypeScript will not drop the flag's signature for it without dropping it for the
+ * flag too.
  */
 export type OptionDeclarations = {
   [format: `${string}<${string}>${string}`]: OptionEntry<string>;
   [format: `${string}[${string}]${string}`]: OptionEntry<string>;
-  [format: string]: OptionEntry;
+  [format: string]: FlagEntry;
 };
 
 /** One value of an options map: the declaration, or a shorthand for its description. */
 type OptionEntry<In = any> = string | DescThunk | Option<In> | undefined | null;
 
 /**
+ * One value of an options map under a key with no hint (SIG-1154). A flag is typed: its
+ * `transform` is handed a boolean. `WideOption` is every other declaration -- a counter, and an
+ * `Option` whose `type` is not a literal -- and gives a `transform` no signature, so the flag's
+ * is the only one in the union and the contextual type of an unannotated arrow. It is also what
+ * keeps a wide `Record<string, Option>` assignable to the map.
+ */
+type FlagEntry =
+  | string
+  | DescThunk
+  | Option<boolean, 'auto' | 'bool' | 'yesno'>
+  | WideOption
+  | undefined
+  | null;
+
+/**
  * All properties are optional because most of them can be populated by the
  * format key of the `Command.options`.
  */
-export interface Option<In = any> {
+interface OptionBase {
   [key: string]: unknown; // custom data
   alias?: string | string[];
   choices?: readonly unknown[];
@@ -725,6 +750,16 @@ export interface Option<In = any> {
   name?: string;
   negate?: boolean;
   required?: boolean;
+}
+
+/**
+ * `In` is what a `transform` is handed (see {@link Transformer}) and `Type` the data types the
+ * declaration may name, which a flag narrows to the three it takes.
+ */
+export interface Option<
+  In = any,
+  Type extends string = OptionDataType | (string & {}),
+> extends OptionBase {
   transform?: Transformer<In>;
   /**
    * An option's data type's name. Written `| (string & {})` and not `| string` so the
@@ -733,6 +768,17 @@ export interface Option<In = any> {
    * `string`, still type-checks. A name that is not a data type is refused when the
    * declaration is initialized, with a message that says so (SIG-1105).
    */
+  type?: Type;
+}
+
+/**
+ * An option whose `transform` has no type to contribute. Everything `Option` has but the
+ * signature, so that a declaration with a literal `type: 'count'`, or a wide `Option`, is
+ * still a valid entry in a map without adding a second signature for the contextual type of an
+ * unannotated arrow to choose between (SIG-1154).
+ */
+interface WideOption extends OptionBase {
+  transform?: unknown;
   type?: OptionDataType | (string & {});
 }
 
