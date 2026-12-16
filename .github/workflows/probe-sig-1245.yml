@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: [22, 24, 26]
+        node: [24, 26]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -28,12 +28,12 @@ jobs:
         run: |
           node -v
           mkdir -p probe
-          for i in 1 2 3 4; do timeout 900 sh -c 'while :; do :; done' & done
+          for i in 1 2 3 4 5 6 7 8; do timeout 900 sh -c 'while :; do :; done' & done
           one() {
             if pnpm exec vitest run packages/pty/test/spawn.test.ts -t "just ended" > "probe/out-$1.log" 2>&1; then echo ok > "probe/res-$1"; else echo FAIL > "probe/res-$1"; fi
           }
           export -f one
-          seq 1 200 | xargs -P 4 -I{} bash -c 'one {}'
+          seq 1 600 | xargs -P 8 -I{} bash -c 'one {}'
           ok=$(cat probe/res-* | grep -c '^ok' || true)
           bad=$(cat probe/res-* | grep -c '^FAIL' || true)
           echo "passed=$ok failed=$bad"
