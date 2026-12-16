@@ -23,7 +23,7 @@ jobs:
           node-version: ${{ matrix.node }}
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - run: pnpm install
-      - run: pnpm exec turbo run build --filter=@ttylabs/sigil
+      - run: pnpm exec turbo run build --filter=@ttylabs/sigil --filter=@ttylabs/pty
       - name: Run the deterministic test, idle
         if: always()
         run: |
@@ -39,7 +39,7 @@ jobs:
           mkdir -p probe
           for i in 1 2 3 4 5 6 7 8; do timeout 900 sh -c 'while :; do :; done' & done
           one() {
-            if pnpm exec vitest run packages/pty/test/spawn.test.ts -t "ended" > "probe/out-$1.log" 2>&1; then echo ok > "probe/res-$1"; else echo FAIL > "probe/res-$1"; fi
+            if pnpm exec vitest run packages/pty/test/spawn.test.ts -t "just ended" > "probe/out-$1.log" 2>&1; then echo ok > "probe/res-$1"; else echo FAIL > "probe/res-$1"; fi
           }
           export -f one
           seq 1 $COUNT | xargs -P 8 -I{} bash -c 'one {}'
@@ -49,4 +49,4 @@ jobs:
           for f in $(grep -l "expected" probe/out-*.log | head -3); do echo "== $f"; grep -m3 -A3 "expected" "$f"; done
           [ "$bad" = 0 ]
         env:
-          COUNT: ${{ vars.PROBE_COUNT || '40' }}
+          COUNT: ${{ vars.PROBE_COUNT || '600' }}
