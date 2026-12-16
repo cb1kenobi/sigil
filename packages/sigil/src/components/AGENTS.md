@@ -14623,13 +14623,13 @@ there is the bars, which are drawn on every line.
   generation of SIG-1143.
 
   **The change is in `growthOf()` and `growthOfAsync()` and nowhere else.** The small
-  side is read `samplesOf()` times to a sample: at least `factor`, so that a sample of
+  side is read `smallReadsFor()` reads to a sample: at least `factor`, so that a sample of
   the large side is never longer than a sample of the small one. Where a small read
-  fills the span in `factor` reads or more nothing changes -- 8 reads of a read under
-  about 0.4 ms is what `SPAN` already was -- and where it fills it in fewer, as `> a`
+  fills the span in `factor` reads or more nothing changes -- a read under
+  about 0.75 ms already took 8 reads or more -- and where it fills it in fewer, as `> a`
   does on a Windows runner, the sample is 8 reads (35 ms) and the large side's one read
   is 35 ms, so a cut is equally likely on both and the ratio is the work's. It costs
-  the checks whose small read is over about 0.4 ms up to eight times the small side
+  the checks whose small read is over about 0.75 ms up to eight times the small side
   per sample, and `> a` took 386 to 591 ms in the real order on the three jobs, where it took
   988 ms in a passing job before and 2201 ms in the failing one. A quadratic is still sixty-four:
   its large read is the same read it was and its small sample is a longer one.
@@ -14644,7 +14644,7 @@ there is the bars, which are drawn on every line.
   large read are the measured 4.3 ms and eight times that, the slice is Windows' 15.6
   ms rounded down, and the 40 ms wait is a round number -- and the new reads it near
   8 in both. A
-  quadratic under the same scheduler is over 24. Sabotaged: with `samplesOf()` taking
+  quadratic under the same scheduler is over 24. Sabotaged: with `smallReadsFor()` taking
   the span's count as it was, both linear tests fail at 26.60 and the quadratic one
   passes, which is what it should.
 
@@ -14665,7 +14665,8 @@ there is the bars, which are drawn on every line.
   a slice or two long is the cost here and no more. **Fewer workers** is the owner's
   to decide, as it was there. `markdown-malformed.test.ts` and `highlight-shell.test.ts`
   read through the same function and take the same change; across the ten files that call
-  it on a Mac, the four checks that slowed down did so by 200 to 260 ms each.
+  it on a Mac, one check slowed by about 230 ms (five
+  `growthOf()` calls) and about fifteen by 35 to 70 ms each.
 
 - **The timing checks outside `growthOf()` were listed again against SIG-1140's load,
   and one needed changing (SIG-1144).** SIG-1140 measured a read waiting two to
@@ -20027,7 +20028,7 @@ is where a schema meets it.
   each a `sync()`, the lock cycle and the write -- and the trim beside it. Node 22: append
   median 1.14 ms, p95 6.58 ms, max 31.1 ms; trim of 1,500 entries median 8.5 ms, max 13.0 ms.
   Node 24: append 2.09 / 5.23 / 16.3 ms; trim 12.0 / 93.3 ms. Node 26: append 2.44 / 17.3 /
-  35.2 ms; trim 14.2 / 41.3 ms. Against macOS on APFS, about 0.4 ms median per append, that is
+  35.2 ms; trim 14.2 / 41.3 ms. Against macOS on APFS, about 0.75 ms median per append, that is
   three to six times the median and a worst case of 35 ms, which is a hundredth of
   `STALE_LOCK` and not the margin to watch. The trim's worst case, 93 ms, is three percent of it.
   One run of each, on shared runners: the shape of the cost and not a benchmark. The test

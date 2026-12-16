@@ -33,12 +33,13 @@
  * - **More samples where the ratio is over what the caller will accept**
  *   (SIG-681), for the clock that cannot be fixed. On the wall clock a stall costs
  *   a sample its whole wait, and the two sides are not always exposed to it alike.
- *   A sample is the same work on both sides, except where a small read fills the
- *   span in fewer reads than the factor and the large side's count is rounded up
- *   to one: then a sample of the large side is a whole read of eight times the
+ *   A sample was the same work on both sides, except where a small read filled the
+ *   span in fewer reads than the factor and the large side's count was rounded up
+ *   to one: then a sample of the large side was a whole read of eight times the
  *   text, several milliseconds, cut by the scheduler's slice on a runner with more
  *   work than cores, against a small one of a few tenths that fits between two
- *   preemptions. `](` repeated is that case, with one read on each side. A best of
+ *   preemptions. `](` repeated was that case, with one read on each side, until the
+ *   small side was given at least the factor's reads (SIG-1251, below). A best of
  *   seven does not help when all seven of the large side are cut, and `](`
  *   repeated read 25.07 against 24 on an Ubuntu job whose file took 11.9 s where
  *   it takes 0.7 s idle. But a stall only ever adds: noise puts time into a sample
@@ -105,7 +106,7 @@
  *   taken and the best of the small side is not. `> a` repeated read 26.64 and `- a`
  *   repeated 25.84 against 24 on GitHub's Windows runners, each after the whole of its
  *   two extra seconds, where a small read is 4.3 ms and a large one 34. The small side
- *   is therefore read {@link samplesOf} reads to a sample, never fewer than the factor,
+ *   is therefore read {@link smallReadsFor} reads to a sample, never fewer than the factor,
  *   and both sides are cut alike.
  */
 
@@ -281,11 +282,12 @@ const largeReadsFor = (smallReads: number, factor: number): number =>
  * How many reads of the small side make a sample, given how many filled the span
  * (SIG-1251): never fewer than `factor`, so that a sample of the large side, which
  * is at least one read of `factor` times the text, is no longer than a sample of the
- * small one. A read that fills the span in fewer than `factor` reads leaves the large
+ * small one -- exactly the same work for a factor that is a power of two, which every
+ * caller's is. A read that fills the span in fewer than `factor` reads leaves the large
  * side's count rounded up to one, and then a sample of the large side takes
  * `factor` times what a sample of the small side does.
  */
-const samplesOf = (smallReads: number, factor: number): number => Math.max(smallReads, factor);
+const smallReadsFor = (smallReads: number, factor: number): number => Math.max(smallReads, factor);
 
 /**
  * Whether a measured batch of the small side is too short to be a span and the
@@ -403,7 +405,7 @@ export function growthOf<Input = string>(
     while (time(small, smallReads) < wide && smallReads < MOST_READS) {
       smallReads *= 2;
     }
-    smallReads = samplesOf(smallReads, factor);
+    smallReads = smallReadsFor(smallReads, factor);
     let largeReads = largeReadsFor(smallReads, factor);
     let bestSmall = Infinity;
     let bestLarge = Infinity;
@@ -421,7 +423,7 @@ export function growthOf<Input = string>(
         while (time(small, smallReads) < wide && smallReads < MOST_READS) {
           smallReads *= 2;
         }
-        smallReads = samplesOf(smallReads, factor);
+        smallReads = smallReadsFor(smallReads, factor);
         if (run < RUNS) {
           until = performance.now() + extra;
         }
@@ -504,7 +506,7 @@ export async function growthOfAsync<Input = string>(
     while ((await time(small, smallReads)) < wide && smallReads < MOST_READS) {
       smallReads *= 2;
     }
-    smallReads = samplesOf(smallReads, factor);
+    smallReads = smallReadsFor(smallReads, factor);
     let largeReads = largeReadsFor(smallReads, factor);
     let bestSmall = Infinity;
     let bestLarge = Infinity;
@@ -520,7 +522,7 @@ export async function growthOfAsync<Input = string>(
         while ((await time(small, smallReads)) < wide && smallReads < MOST_READS) {
           smallReads *= 2;
         }
-        smallReads = samplesOf(smallReads, factor);
+        smallReads = smallReadsFor(smallReads, factor);
         if (run < RUNS) {
           until = performance.now() + extra;
         }
