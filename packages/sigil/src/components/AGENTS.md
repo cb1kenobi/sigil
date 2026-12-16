@@ -14267,8 +14267,8 @@ there is the bars, which are drawn on every line.
   ratio `growthOf()` returned for a limit of 24 and all three passed; whether any
   sample was taken past the seventh run was not logged). So, before the limit below,
   the check was at a median of 23 against 24 on node 22 on the CPU clock, over it in 7
-  of 20 first looks, and it passed on what `growthOf()` does past the seventh run. Nothing here was measured on
-  an idle machine.
+  of 20 first looks, and it passed on what `growthOf()` does past the seventh run.
+  Nothing here was measured on an idle machine.
 
   **On the wall clock node 22 is also worse everywhere else, by less.** Without that
   shape it has 40 of 1,220 first looks over 14 (3.3%) against 13 on 24 and 12 on 26
