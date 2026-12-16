@@ -1402,8 +1402,9 @@ describe('a package whose dependencies are not inside it', () => {
 
   // Windows has no group, so a child that is out of the manager's reach is a child `taskkill /T` has to
   // walk to: SIG-1084 measured on the hosted runners that ending a manager alone leaves such a child
-  // running, for a `.cmd` shim and for a program of its own, and that `/T` ends it. A child that is
-  // not detached did not tell the two apart, since a node manager's own job object ends it either way
+  // running, for a `.cmd` shim and for a program of its own, and that `/T` ends it. For a program of
+  // its own, a child that is not detached did not tell the two apart, since a node manager's own job
+  // object ends it either way
   it.skipIf(process.platform !== 'win32').each([
     ['a script or a shim', false],
     ['a program of its own', true],

@@ -693,7 +693,7 @@ scripts it will not run are something a caller has to be told; they arrive as
     `<bin>/npm.exe` (`npm` off Windows) and preloads a file through `NODE_OPTIONS` that makes
     it the stub when it was started the way a manager is -- a word where a script would be --
     and plain `node` when it was started with a script, which is what the child the stub
-    starts is. Two tests use it, on every platform and not only Windows: one that the install
+    starts is. Three tests use it, the third on Windows only (SIG-1084): one that the install
     runs and the stub's `process.execPath` is that executable, and the timeout test over both
     kinds of manager, asserting the manager **and** the child holding its pipes are gone by pid.
     On Windows that is `taskkill /T /F` against a process node started without a shell. What it
@@ -706,8 +706,8 @@ scripts it will not run are something a caller has to be told; they arrive as
     adds nothing the shell shim does not cover, since both are started directly in a group of
     their own: it is there so the helper is exercised wherever the suite runs.
     Sabotaged on POSIX by dropping
-    `detached`, which fails both timeout cases; the Windows half is proven only by the
-    Windows jobs' log.
+    `detached`, which fails both timeout cases; the Windows half was sabotaged on a Windows runner
+    in SIG-1084, by removing `/T`, which fails the detached cases and the shim case.
     **The real one is `should stop a real bun that takes too long, and the git it started, and
     say so`**, on every job (`bun-version` is the workflow's, which is the pin; a job with no
     `bun` or no `git` fails it on CI rather than skipping it, as `bunPty()` does for the pty
@@ -1093,15 +1093,15 @@ scripts it will not run are something a caller has to be told; they arrive as
     **Limit, measured:** a launcher that starts the real manager detached and leaves is not
     reached by `/T` either (`taskkill` answers `exit 128: ERROR: The process "<pid>" not found.`
     and the child kept running), and nothing in the five trees did it.
-  - **2. PowerShell's cold start was real, and SIG-1166 answered it, so nothing is done here.**
-    The read of the process table was the one step of the Windows test that varied: nine cold
-    first reads on three nodes were 3.3 to 10.2 s with PowerShell and `Get-CimInstance`, against
-    0.4 to 1.26 s for the later ones, and the same read through Bun's FFI over `kernel32` is 32 to
-    53 ms in the real-bun test and 0.12 to 0.34 s over 336 samples (SIG-1166, pull request 1184,
-    which also owns the figures and the sabotage). Starting PowerShell before the install and
-    having it wait for a trigger was the ticket's alternative and is not needed: with a `bun`
-    on the job, which every CI job has, there is no PowerShell start inside the window, and
-    where there is none the retry in `readTable()` is what remains. This ticket's own probes read the
+  - **2. PowerShell's cold start was real, and SIG-1166 is the answer, so nothing is done here.**
+    The measurement and the change are SIG-1166's, in pull request 1184, **which was not merged when
+    this was written**; until it is, the Windows read in this file is still PowerShell with the retry
+    in `readTable()`. What it measured: nine cold first reads on three nodes were 3.3 to 10.2 s with
+    PowerShell and `Get-CimInstance`, against 0.4 to 1.26 s for the later ones, and the same read
+    through Bun's FFI over `kernel32` is 32 to 53 ms in the real-bun test and 0.12 to 0.34 s over 336
+    samples. Starting PowerShell before the install and having it wait for a trigger was the
+    ticket's alternative, and it is not needed once the read is not PowerShell: every CI job has a
+    `bun`, so there is no PowerShell start inside the window. This ticket's own probes read the
     table with PowerShell, tolerated 25 s on the Windows job, and were not used to time it.
   - **3. The kill path does not vary by manager, and it is not Bun's alone.** The tree each one
     has when git is under it is the same shape: the manager (behind `cmd.exe` for npm, the pnpm
@@ -1115,7 +1115,7 @@ scripts it will not run are something a caller has to be told; they arrive as
     `127.0.0.1:2222` (`UsePAM no`, `PerSourcePenalties no`, which 10.x otherwise answers by refusing
     the second failed connection from one address), an ed25519 key with a passphrase, git 2.56.1,
     a bare repository holding one package. A git started as a manager starts it (`detached`, no
-    terminal): with nothing set it fails in 60 to 270 ms with `read_passphrase: can't open /dev/tty:
+    terminal): with nothing set it fails in under half a second with `read_passphrase: can't open /dev/tty:
     No such device or address` and `Permission denied (publickey)`. `SSH_ASKPASS` alone
     is **not used**; with `DISPLAY` set, or with `SSH_ASKPASS_REQUIRE=force`, ssh runs it and the
     clone succeeds (the program is asked `Enter passphrase for key '...'`). `prefer` without a
@@ -1124,13 +1124,13 @@ scripts it will not run are something a caller has to be told; they arrive as
     prompt, takes the passphrase typed to it and succeeds, and the same git under `setsid -w`
     cannot open `/dev/tty` and fails -- which is the `ENXIO` above, now seen from a real ssh. Through
     the installer, with the manager started as `run()` starts it and the user's environment passed on:
-    npm, pnpm (shim and standalone), Yarn and Bun each failed in 95 to 310 ms with no way to a prompt, and
+    npm, pnpm (shim and standalone), Yarn and Bun each failed in under half a second with no way to a prompt, and
     each **succeeded** with `SSH_ASKPASS` and either `DISPLAY` or `SSH_ASKPASS_REQUIRE=force` (the
     program called 1 to 8 times, depending on how many git commands the manager runs). pnpm names
     the cause itself: `Make sure ssh-agent has a key for that host loaded: ssh-add -l`.
     **A limit, not a fix**: nothing here sets `SSH_ASKPASS`, since the program that answers a
     passphrase is the user's, and `SSH_ASKPASS_REQUIRE` is theirs to set; the environment is passed on,
-    which is what makes the second row work. **Not measured:** macOS and Windows OpenSSH, `ssh-agent`,
+    which is what makes the `SSH_ASKPASS` with `DISPLAY` or `SSH_ASKPASS_REQUIRE=force` case work. **Not measured:** macOS and Windows OpenSSH, `ssh-agent`,
     a host key that is not yet known (the probe turned its check off), and a password prompt.
   - **What stays on CI as a test** is item 1's two cases. Items 3 and 4 were measured and are
     recorded here and not kept running: a test would install four managers and an `sshd` on every job
