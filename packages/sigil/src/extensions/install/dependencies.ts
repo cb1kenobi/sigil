@@ -28,6 +28,13 @@ import {
 } from 'node:fs';
 import { isAbsolute, join, relative, sep } from 'node:path';
 
+/** The file the second yarn install is pointed at with `--use-yarnrc`, written beside the manifest and taken away again. */
+const YARN_SCRIPTS_FILE = '.sigil-scripts-yarnrc';
+
+/** What it says: every spelling a `.yarnrc` can turn scripts off with, turned on (SIG-1075). */
+const YARN_SCRIPTS_RC =
+  'ignore-scripts false\n--ignore-scripts false\n--install.ignore-scripts false\n';
+
 /** The package managers that are tried, in order: npm ships with node. */
 interface Manager {
   /** What it is called on `PATH`. */
@@ -44,11 +51,6 @@ interface Manager {
   readonly allowFiles?: Readonly<Record<string, string>>;
   /** What the second install's environment says instead of the user's. */
   readonly allowEnv?: Readonly<Record<string, string>>;
-  /**
-   * What it is asked to say whether the user's own configuration turns scripts off, for a
-   * manager with no override to give: the answer is `true` when it does.
-   */
-  readonly asksScripts?: readonly string[];
 }
 
 /**
@@ -110,10 +112,16 @@ const MANAGERS: readonly Manager[] = [
     name: 'bun',
   },
   {
-    // Yarn 1 reads `ignore-scripts` from `.yarnrc` and `.npmrc` and the environment and was
-    // not run here: no override is known, so what is asked is whether it is set
+    // Yarn 1 reads `ignore-scripts` from a `.yarnrc` -- as `ignore-scripts true`, or as the
+    // command line's default, `--ignore-scripts true` and `--install.ignore-scripts true` -- and
+    // from `yarn_ignore_scripts`, and from nothing that npm reads (measured, SIG-1075). It has no
+    // flag that turns scripts on (`--ignore-scripts=false` is an install of a package called
+    // `false`), and the only thing that beats every one of those at once is the environment
+    // variable *and* a `.yarnrc` it is pointed at, written with all three spellings
+    allow: ['--use-yarnrc', YARN_SCRIPTS_FILE],
+    allowEnv: { yarn_ignore_scripts: 'false' },
+    allowFiles: { [YARN_SCRIPTS_FILE]: YARN_SCRIPTS_RC },
     args: ['install', '--production', '--ignore-scripts', '--no-lockfile', '--non-interactive'],
-    asksScripts: ['config', 'get', 'ignore-scripts'],
     name: 'yarn',
   },
 ];
@@ -260,23 +268,6 @@ export async function installDependencies(
     // is not one the scan can name: it is in the checkout, which is not installed yet
     if (remote.length > 0) {
       throw refuseRemote(remote);
-    }
-
-    // a manager with no override to give is asked whether the user's setting stands in the way
-    if (manager.asksScripts !== undefined) {
-      // a manager that cannot say is the install as it was: no override was claimed
-      const said = await run(
-        manager,
-        manager.asksScripts,
-        dir,
-        Math.min(timeout, 60_000),
-        'report whether it runs scripts',
-        progress
-      ).catch(() => '');
-
-      if (/^\s*true\s*$/mu.test(said)) {
-        return [noOverride(manager.name, named, incomplete)];
-      }
     }
 
     // named before it runs: the line is the user's one chance to see what they opted into,
@@ -1243,21 +1234,6 @@ function refuseRemote(remote: readonly Remote[]): CLIError {
   return new CLIError(
     `--allow-scripts cannot be used here: ${shown}${more}. npm, pnpm and yarn run a dependency from git through its \`prepare\` script, after installing its devDependencies and running theirs, and none of that can be named before it runs. Install without --allow-scripts, or depend on published versions.\n  Nothing was installed.`
   );
-}
-
-/** What is said when a manager's own setting turns scripts off and nothing can turn them on. */
-function noOverride(
-  manager: string,
-  found: readonly string[],
-  incomplete: string | undefined
-): string {
-  const named =
-    found.length === 0
-      ? ''
-      : ` These declare one: ${found.slice(0, NAMED).map(escapeControls).join(', ')}${found.length > NAMED ? ` and ${found.length - NAMED} more` : ''}.`;
-  const limit = incompleteNote(incomplete);
-
-  return `install scripts were not run: ${manager} is set to ignore them (ignore-scripts, in a .yarnrc, a .npmrc or the environment), and --allow-scripts has no way to turn that off for ${manager}. Remove the setting for this install, or use npm, pnpm or bun.${named}${limit}`;
 }
 
 /**

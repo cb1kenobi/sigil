@@ -5,27 +5,36 @@ on:
 permissions:
   contents: read
 jobs:
-  probe:
+  real:
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
-        manager: ['yarn@1.22.22']
-        node: [22]
+        os: [ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: ${{ matrix.node }}
-      - name: Install the manager into a prefix
+          node-version: 26
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          dest: ${{ runner.temp }}/setup-pnpm
+      - run: pnpm install
+      - name: Which yarn
         shell: bash
         run: |
-          npm install --prefix "$RUNNER_TEMP/mgr" "${{ matrix.manager }}"
-          echo "$RUNNER_TEMP/mgr/node_modules/.bin" >> "$GITHUB_PATH"
-      - name: Probe
+          which yarn; yarn --version
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        env:
+          HOME: ${{ runner.temp }}
+        with:
+          bun-version: 1.4.4
+      - name: The real managers
+        shell: bash
+        run: pnpm vitest run packages/sigil/test/extensions/install/dependencies.test.ts -t "opted into" --reporter=verbose 2>&1 | grep -a "install script\|Tests\|FAIL\|✓\|×\|↓\|skipped" | head -30
+      - name: Sabotage, the yarn override removed
         shell: bash
         run: |
-          kind=$(echo "${{ matrix.manager }}" | cut -d@ -f1)
-          bash .github/sig-1075-probe3.sh
-          
+          sed -i.bak "/allowEnv: { yarn_ignore_scripts: 'false' }/d" packages/sigil/src/extensions/install/dependencies.ts
+          git diff --stat
+          pnpm vitest run packages/sigil/test/extensions/install/dependencies.test.ts -t "opted into" --reporter=verbose 2>&1 | grep -a "install script\|Tests\|FAIL\|✓\|×\|↓\|skipped\|AssertionError" | head -30

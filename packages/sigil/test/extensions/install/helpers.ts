@@ -217,6 +217,8 @@ appendFileSync(env.STUB_LOG, JSON.stringify({
   manifest: existsSync('package.json') ? JSON.parse(readFileSync('package.json', 'utf8')) : null,
   bunfig: existsSync('bunfig.toml') ? readFileSync('bunfig.toml', 'utf8') : null,
   scriptEnv: Object.entries(env).filter(([key]) => key.toLowerCase() === 'npm_config_ignore_scripts'),
+  yarnEnv: Object.entries(env).filter(([key]) => key.toLowerCase() === 'yarn_ignore_scripts'),
+  yarnrc: process.argv.includes('--use-yarnrc') && existsSync(process.argv[process.argv.indexOf('--use-yarnrc') + 1]) ? readFileSync(process.argv[process.argv.indexOf('--use-yarnrc') + 1], 'utf8') : null,
   modules: existsSync('node_modules') ? require('node:fs').readdirSync('node_modules').sort() : null,
   registry: Object.fromEntries(Object.entries(env).filter(([key]) => /^(npm|pnpm|bun)_config_registry$/i.test(key))),
 }) + '\\n');
