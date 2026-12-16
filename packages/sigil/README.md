@@ -3595,6 +3595,36 @@ tree.take().layout.size; // 1: the text is marked, and taking the marks empties 
 `arrange()` also takes two collectors a frame loop passes -- the elements to tell they were
 resized, and the viewports that moved. A caller drawing once leaves them out.
 
+#### The types
+
+Each shape above is exported as a type.
+
+- `ElementType` is the three host types an element is made as: `'box'`, `'text'` and `'raw'`.
+  Everything else a template names, a component included, resolves to one of them.
+- `PropValue` is what a style prop or an attribute may be set to: a `boolean`, a `number`, a
+  `string` or `undefined`. `setProp()` takes one, and `element.props` holds them.
+- `TextRun` is `{ text, class? }`, one run of a `paragraph()`: the words, and the class they wear.
+  A bare string in `runs` is a run with no class.
+- `WrappedText` is what `element.wrapped(width)` returns: the `lines` a text wraps to at that
+  width, each line's display `widths`, and the `measurement` they add up to.
+- `RawOptions` is what `raw()` takes before its props: `measure(availableWidth)` to say how big
+  it is, `paint(painter, box, element)` to draw into the cells the layout gave it, and
+  `drawsText`, which says whether those cells are text and so may be selected.
+- The hooks an element carries are one function each, and each has a type. `ScrollHandler` is
+  `onScroll`, `(viewport) => void`; `FocusChangeHandler` is `onFocusChange`,
+  `(element, focused) => void`; `ResizeHandler` is `onResize` and `LayoutHandler` is `onLayout`,
+  both `(element) => boolean`, where the boolean is whether the handler changed the tree -- `false`
+  is what keeps a frame at one layout.
+- `Marks` is what a `Tree` records between frames: eight sets of elements, by the question each
+  one answers -- `classes`, `within`, `children`, `layout`, `paint`, `props`, `scrolled` and
+  `removed`. `tree.marks` reads them and `tree.take()` returns them and empties them, as above.
+- `Placed` is `{ box, clip }`, where a viewport was before a layout moved it: the type of the
+  `shifted` map that `arrange()` fills in.
+- `RenderStringOptions` is what `renderToString()` and `renderToLines()` take: `width`, which is
+  required, and the optional `height`, `cascade`, `colorLevel` and `colorScheme`.
+- `ScrollIntoViewOptions` is `{ margin? }`, how many cells `scrollIntoView()` keeps visible past
+  the element on every side.
+
 ### `sigil/template`
 
 The `ui` tag, its parser `parse()`, and the emitter's leaves -- `applyProp()`,
@@ -3710,6 +3740,23 @@ A name that nearly spells a hook is refused rather than treated as a style
 property: `on-key`, `onkey` and the like say which name to write, and any other
 `on`-prefixed name given a function (`onClick=${fn}`) is "not an event this
 element has". No style property starts with `on`.
+
+#### The types: what `parse()` returns
+
+`parse(strings, values)` returns the template's **IR**, a tree of three kinds of node that every
+frontend builds and the emitter turns into elements. Each is exported as a type.
+
+- `IRNode` is `IRElement | IRSlot | IRText`, one node of a template.
+- `IRElement` is `{ kind: 'element', type, props, children, loc? }`: a host element or a
+  component with its props and its children. `type` is the tag name, a `ComponentRef`, or an
+  interpolated expression that is not yet known to be one.
+- `IRProp` is `{ name, value }`, one prop before anything has decided whether it is static or a
+  reactive thunk.
+- `IRSlot` is `{ kind: 'slot', value, loc? }`, a value the frontend interpolated: it stays static
+  unless it is a function.
+- `IRText` is `{ kind: 'text', value, loc? }`, literal text the template carried.
+- `ComponentRef` is `(props: Record<string, unknown>) => Element`, a component as the IR holds it:
+  a function of props that produces one element.
 
 ### `sigil/layout`
 
@@ -9344,6 +9391,42 @@ last thing written was a row's final column and the terminal's deferred wrap is
 armed; any cursor movement clears it, so only a backend that writes immediately
 afterwards has to care.
 
+#### The types
+
+Every shape the section above takes or hands back is exported as a type, and is covered by the
+package's semver as the functions are.
+
+- `CanvasOptions` is `{ height, width }`, the size of a canvas in cells: what `createCanvas()` takes.
+- `Canvas` is what `createCanvas()` returns: `paint()`, `present()`, `snapshot()`, `painter()`,
+  `clear()` and `resize()`, the `layers` array, `toString()`, and `cells`, the grid the last frame
+  was painted into, for reading.
+- `CanvasStats` is `canvas.stats`: `bytes` the last `present()` wrote, `cells` it drew, how many
+  `styles` are interned and how many `sweeps` the table has had. Every number is one the canvas
+  already had, so reading it costs nothing.
+- `Clip` is a rectangle of cells, `{ height, width, x, y }`, which `painter.clip(box, draw)`
+  confines a draw to. It is the canvas's own four numbers rather than the layout engine's `Box`,
+  because the canvas sits below layout.
+- `CursorPlacement` is where a frame asked the terminal's own cursor to be -- `{ blink, shape, x, y }`
+  -- which `painter.cursor()` records on the grid and a backend reads after the frame.
+- `Layer` is one entry of `canvas.layers`: `{ cells, mask?, x, y }`, a grid, the canvas-relative
+  position of its top-left, and the mask that says which of its cells show.
+- `Mask` is `{ height, width, values, threshold }`: a byte per cell saying when that cell shows, and
+  the threshold a frame ramps. `IrisOptions` is what `irisMask()` takes, `{ aspect?, x?, y? }` --
+  where the circle opens from, and how many rows a column is worth -- and `WipeDirection` is which
+  edge `wipeMask()` starts from, `'up'`, `'down'`, `'left'` or `'right'`.
+- `DiffOptions` is `{ styles, full? }`, what `diffCells()` takes: the `StyleTable` both grids were
+  painted with, and whether to repaint every cell. `present()` builds one for you.
+- `Cell` is `{ x, y }` in the canvas's own zero-based coordinates, and `Selection` is
+  `{ anchor, focus, mode }` of two of them. `SelectionMode` is `'linear'` or `'block'`.
+- `PixelsBlitOptions` is `{ colorLevel? }`, what `pixels.blit()` takes as its fourth argument.
+- `ImageRect` is a rectangle of a picture in its own pixels, `{ height, width, x, y }`, fractional
+  where it needs to be: the `from` of `resampleImage()`.
+- `CanvasBackend` is documented above. Each backend is made from its own options:
+  `InlineCanvasOptions` is `{ height?, terminal?, width? }`, `FullscreenCanvasOptions` is
+  `{ terminal? }`, `Draw` is `(painter, canvas) => void`, the callback `render()` takes, and
+  `CursorProbe` is the `() => Promise<{ column, row } | undefined>` that `locate()` is handed to
+  ask the terminal where its cursor is.
+
 ### `sigil/input`
 
 One thing owns stdin: a router that reads it, decodes it, and dispatches.
@@ -10147,6 +10230,34 @@ load starts in the app's scope, and unmounting aborts the one in flight.
 `enableSelection()` wires a drag over the painted frame to the input router and the
 clipboard.
 
+#### The types
+
+- `Component<P>` is `(props: P) => Element`: a function of props that builds one element, once.
+- `RenderOptions` is what `render()` takes. `backend` is where frames go, an inline canvas that
+  follows its content when it is left out, with `height` and `width` (a number or `'auto'`)
+  sizing that canvas. `cascade`, `colorLevel`, `colorScheme` and `reducedMotion` say what to
+  resolve styles for, and `pinColorLevel` says the level is yours to decide, so a terminal's
+  reply may not raise it. `frameMs` paces the loop, `now` is the clock it reads, `effects` is the
+  effect scope (one of its own by default), and `gatherStats` turns on the `FrameStats` a frame
+  hands `onFrame()`. `onError` hears an error an effect threw and `onReady` is called with the
+  `Renderer` once it exists.
+- `FrameHandler` is `(stats: FrameStats | undefined) => void`, what `renderer.onFrame()` takes. It
+  is called at the top of every frame, before the effects run, with the stats of the frame
+  before it, or `undefined` when there are none.
+- `ShowProps<T>`, `ForProps<T>` and `LoadingProps<V>` are what `Show`, `For` and `Loading` take.
+  `Show` takes `when`, `children(value)` and an optional `fallback`; `For` takes `each`,
+  `children(item, index)` and an optional `fallback`; `Loading` takes `resource`, `children`,
+  `fallback` and the optional `error` and `reload`. Each takes `props` for the host box it
+  builds.
+- `Context<T>` is what `createContext()` returns and `provideContext()` and `useContext()` take:
+  an opaque key with the `defaultValue` a lookup falls back to when nothing above provided one.
+- `EffectFactory` is `(fn, options?) => Cleanup`, how an owner tree makes its effects. It is the
+  second argument of `createRoot()`: pass the `effect` of your own `Effects` to run a root's
+  effects through that scope.
+- `SelectionOptions` is what `enableSelection()` takes: `block`, the `BlockModifier` that makes a
+  drag rectangular, `'alt'` unless you say `'ctrl'` or `'none'`; `keys`, whether to bind keys; `clipboard`, the options a copy is made with; and `copyOnRelease`. `SelectionHandle` is
+  what it returns: `current`, `begin()`, `extend()`, `clear()`, `stop()`, `text()` and `copy()`.
+
 ### `sigil/style`
 
 The property set: every property a terminal can express, what it starts as, and
@@ -10693,6 +10804,92 @@ These are pure, with no clock and no element. What runs them between frames -- t
 renderer owns -- is not exported: it has no meaning outside a frame loop, and `Renderer.animating`
 says whether anything is in flight.
 
+#### The types
+
+**The property values.** `Style` is the resolved style: one field for every property, in the order
+`PROPERTIES` documents them. Each keyword property has a type of its own, and a field that holds
+a number or a `Length` has none beyond those.
+
+| Type                 | Property             | Values                                                                                          |
+| -------------------- | -------------------- | ----------------------------------------------------------------------------------------------- |
+| `Display`            | `display`            | `'flex'`, `'none'`                                                                              |
+| `FlexDirection`      | `flexDirection`      | `'row'`, `'row-reverse'`, `'column'`, `'column-reverse'`                                        |
+| `FlexWrap`           | `flexWrap`           | `'nowrap'`, `'wrap'`, `'wrap-reverse'`                                                          |
+| `JustifyContent`     | `justifyContent`     | `'flex-start'`, `'flex-end'`, `'center'`, `'space-between'`, `'space-around'`, `'space-evenly'` |
+| `AlignItems`         | `alignItems`         | `'flex-start'`, `'flex-end'`, `'center'`, `'stretch'`                                           |
+| `AlignSelf`          | `alignSelf`          | an `AlignItems` value, or `'auto'` to take the container's                                      |
+| `AlignContent`       | `alignContent`       | `'flex-start'`, `'flex-end'`, `'center'`, `'stretch'`, `'space-between'`, `'space-around'`      |
+| `BoxSizing`          | `boxSizing`          | `'border-box'` (the default here), `'content-box'`                                              |
+| `BorderStyle`        | `borderStyle`        | `'none'`, `'single'`, `'double'`, `'round'`, `'bold'`, `'ascii'`                                |
+| `Position`           | `position`           | `'static'`, `'relative'`, `'absolute'`, `'fixed'`                                               |
+| `Overflow`           | `overflow`           | `'visible'`, `'hidden'`, `'scroll'`, `'auto'`                                                   |
+| `Visibility`         | `visibility`         | `'visible'`, `'hidden'`                                                                         |
+| `TextAlign`          | `textAlign`          | `'left'`, `'center'`, `'right'`                                                                 |
+| `TextTransform`      | `textTransform`      | `'none'`, `'uppercase'`, `'lowercase'`, `'capitalize'`                                          |
+| `TextOverflow`       | `textOverflow`       | `'clip'`, `'ellipsis'`, `'ellipsis-start'`, `'ellipsis-middle'`                                 |
+| `WhiteSpace`         | `whiteSpace`         | `'normal'`, `'pre'`, `'nowrap'`                                                                 |
+| `AnimationDirection` | `animationDirection` | `'normal'`, `'reverse'`, `'alternate'`, `'alternate-reverse'`                                   |
+| `AnimationFillMode`  | `animationFillMode`  | `'none'`, `'forwards'`, `'backwards'`, `'both'`                                                 |
+| `TransitionProperty` | `transitionProperty` | a list of `PropertyName`, or `'all'`                                                            |
+
+`PropertyName` is `keyof Style`, a longhand as the interface spells it (`paddingLeft`), which is
+what `PROPERTY_NAMES` lists and `parseDeclaration()` returns. `ShorthandName` is the nine
+shorthands `SHORTHAND_NAMES` lists, and `AliasName` is the three spellings that stand for a
+longhand's own -- `font-style`, `font-weight` and `text-decoration`. Both are written out as
+unions rather than read off their tables, so that a misspelled JSX prop is a type error.
+`Interpolation` is the six ways `INTERPOLATION` says a property moves between two values:
+`'color'`, `'length'`, `'integer'`, `'number'`, `'discrete'` and `'none'`, which is not
+animatable and is a different answer from `discrete`, which flips at the midpoint.
+
+**Lengths and declarations.** `Length` is a length as the cascade holds it: `{ type: 'cells', value }`,
+`{ type: 'percent', value }`, `{ type: 'auto' }` or `{ type: 'none' }`, which is what `cells()`,
+`percent()`, `parseLength()` and `NONE` build. `Declarations` is `Record<string, string>`, one
+property or shorthand to its value as written, which `declare()` and `readDeclarations()` take.
+`PropValues` is the same for props -- `Record<string, boolean | number | string | undefined>`, read
+as source text, so `width={10}` and `width="10"` are one declaration -- and an `undefined` is a
+prop nobody set, which is skipped.
+
+**Easing.** `Easing` is a timing function as `parseEasing()` returns it and `ease()` takes, with
+the `source` it was written as: `{ kind: 'linear' }`, `{ kind: 'cubic', points }` for the four
+numbers of a `cubic-bezier()`, or `{ kind: 'steps', count, position }`, where `StepPosition` is
+`'jump-start'`, `'jump-end'`, `'jump-none'` or `'jump-both'`.
+
+**Stylesheets.** `Stylesheet` is what `parseStylesheet()` returns: its `rules`, its `keyframes`
+by name, and its `origin`. `StylesheetOptions` is the second argument, `{ origin?, layer? }`.
+`Origin` is `'framework'`, `'theme'` or `'app'`, as `ORIGINS` lists them, and `Layer` is
+`'base'`, `'components'` or `'utilities'`, as `LAYERS` does. A `Rule` is `{ selectors,
+declarations, layer, media, order }`, and each `RuleDeclaration` is one longhand with whether it
+was `!important`. `Keyframes` is a named animation's `Keyframe[]`, each `{ offset, declarations }`,
+in offset order.
+
+**Media queries.** `MediaQueryList` is what `parseMediaQueryList()` returns: the comma-separated
+alternatives, any of which may hold. Each `MediaQuery` is the tests joined by `and`, all of which
+must, and each `MediaCondition` is `{ feature, kind, value }` with a `keyword` where the feature
+takes one. `kind` is `'boolean'` for a bare `(color-level)`, `'exact'`, `'min'` or `'max'`, and
+`MediaFeature` is `'width'`, `'height'`, `'color-level'`, `'prefers-color-scheme'` or
+`'prefers-reduced-motion'`. `ColorScheme` is `'light'` or `'dark'` and `ReducedMotion` is
+`'no-preference'` or `'reduce'`, the two vocabularies those last two features take.
+
+**Selectors.** `Selector` is what `parseSelector()` returns: its `source`, its `specificity`, the
+`steps` it is matched in, and the `key` it is filed under. A `Step` is a `Compound` -- the
+`simples` that must all match one element -- and the `Combinator` that relates it to the compound
+on its left: `'child'`, `'descendant'`, `'next-sibling'` or `'later-sibling'`. A `Simple` is
+one of `universal`, `type`, `id`, `class`, `state`, `first-child`, `last-child`, `nth-child` and
+`not`, discriminated by its `kind`, and a `state` names a `StyleState`, one of `STATES`.
+`Specificity` is the triple `[ids, classes, types]` that `compareSpecificity()` orders.
+
+**The cascade.** `ResolveOptions` is what `cascade.resolve()` takes after the node: the `parent`'s
+resolved `Style` to inherit from, and the element's own `props`. `Matched` is a rule that matched
+a node, with the `specificity` of the selector that did, its `origin` and its source `order`: what
+the cascade sorts.
+
+**Output.** `OutputLevel` is what `resolveOutput()` answers: `'live'`, `'reduce'` or `'quiet'`.
+
+**Gradients.** `GradientOptions` is `{ level? }`, the color level to render for, and
+`GradientBoxOptions` adds `border` and `padding`. `GradientBorder` is the border sets a box takes,
+`'round'`, `'single'`, `'double'`, `'bold'` or `'ascii'`, and `GradientStop` is a stop: a hex or
+`rgb()` string, or a color built with `rgb()`.
+
 ### `sigil/theme/presets`
 
 Themes sigil ships, as the CSS an app hands to `themedCascade({ theme })`.
@@ -10800,6 +10997,11 @@ renderer mounted on it restyles on its own: it subscribes with
 origin, which is what sits it between the framework's sheet and the app's wherever
 it was added; `parseTheme()` is what makes one. `demos/style/04-theme-switcher.js`
 is both: a theme switcher whose whole switch is one `replace()`.
+
+`ThemeOptions` is `{ theme?, sheets? }` from `@ttylabs/sigil/theme`: the two ways to restyle a
+built-in, which the options of `themedCascade()` extend. `theme` is a `Stylesheet` or its source
+text, whose rules sit at origin `theme`, over the framework's defaults and under the app's own;
+`sheets` are extra ones, read at origin `app`, which beat both.
 
 ### `sigil/signals`
 
@@ -11017,6 +11219,32 @@ later.
 
 An error thrown by a `Computed` is cached the way a value is, rethrown on every
 read until something it depends on changes.
+
+#### The types
+
+- `SignalNamespace` is the type of `Signal`: `State`, `Computed` and `subtle`. `SignalSubtle` is the
+  type of `Signal.subtle`, the table above: `Watcher`, `untrack`, `currentComputed`, `watched`,
+  `unwatched`, `hasSources`, `hasSinks` and the two introspection functions.
+- `SignalOptions<T>` is the second argument of `new State(value, options)` and of
+  `new Computed(fn, options)`: `equals(a, b)`, which decides whether a write is a change, and the
+  `watched` and `unwatched` keys, called when the signal gains its first watcher and loses its last.
+- `Scheduler` is `(flush) => void`, what `setScheduler()` takes: it asks for the queued work to be
+  run later, and it is called only when the queue goes from empty to not empty, so a burst of
+  writes asks once. `Flush` is the `() => void` it is handed, which runs the queue. A scheduler
+  may call it synchronously.
+- `EffectErrorHandler` is `(error) => void`, what `setErrorHandler()` takes and returns: where an
+  error an effect threw goes.
+- `EffectOptions` is the second argument of `effect()`: `adopt(dispose)`, which hands the disposer to
+  its caller before the first run. An effect whose first run throws is torn down, because nothing
+  could dispose it; one whose caller took the disposer here stays live instead.
+- `Effects` is what `createEffects()` returns, an independent scope: `effect()`, `flush()`,
+  `setScheduler()` and `setErrorHandler()`, each acting on that scope's own queue.
+- `Resource<V>` is what `resource()` returns: `get()`, `latest()`, `pending()`, `error()` and
+  `dispose()`, every one a closure, so `res.get` can be passed on bare. `ResourceOptions<K, V>`
+  is its third argument: `initial`, the value to hold before the first load settles; `equals`,
+  how two keys compare; and `effect`, a `MakeEffect`, the function the loads run from. Both
+  `effect()` and `createEffect()` from [`sigil/renderer`](#sigilrenderer) fit it, which is how
+  `createResource()` runs a load in the app's scope.
 
 ### `sigil/paths`
 
@@ -11862,6 +12090,37 @@ the size to. [`@ttylabs/pty`](https://github.com/cb1kenobi/sigil/tree/main/packa
 not sent the host's Ctrl-C or a hung-up terminal by the kernel and has no controlling terminal;
 instead the host hangs up every child it still holds when it exits or is sent `SIGINT`,
 `SIGTERM` or `SIGHUP`. A host killed with `SIGKILL` leaves them running.
+
+#### The types
+
+- `EmulatorOptions` is what `createEmulator()` takes: `cols`, `rows`, and how much `scrollback` to
+  keep.
+- `EmulatorCursor` is `vt.cursor`, `{ x, y, visible, shape, blink }`, and `CursorShape` is the
+  `'block'`, `'underline'` or `'bar'` a program asked for.
+- `EmulatorModes` is `vt.modes`, what the program has switched on, which is what decides how keys
+  and the mouse are sent: `appCursor`, `appKeypad`, `bracketedPaste`, `focusEvents`,
+  `alternateScroll`, `lineFeedNewLine`, `reverseVideo`, `syncOutput`, `keyboard` (the Kitty
+  keyboard protocol's flags in effect), `mouse` and `mouseEncoding`. `MouseTracking` is which
+  events the program asked to be told about -- `'none'`, `'x10'`, `'normal'`, `'button'` or
+  `'any'` -- and `MouseEncoding` is how a report is written: `'x10'`, `'utf8'` or `'sgr'`.
+- `EmulatorEvents` is what `vt.on()` listens for, with what each is called: `bell`, `change`,
+  `reply(data)` and `title(title)`.
+- `KeyModes` is the part of the modes `encodeKey()` reads, `appCursor` and an optional `keyboard`:
+  `vt.modes` fits it, and so does a literal. `MouseReport` is what `encodeMouse()` takes, a pointer
+  event for the child in the terminal's own cells: `kind` (`'press'`, `'release'`, `'move'` or
+  `'wheel'`), `x` and `y`, and the optional `button`, `wheel` direction and `ctrl`, `meta` and
+  `shift` modifiers.
+- `SpawnInEmulatorOptions` is the fourth argument of `spawnInEmulator()`: `cwd`, `env`, and
+  `shell`, whether the command is a line for the platform's shell. It returns an `EmulatorChild`,
+  `{ process, exited, kill(), resize(cols, rows), write(data) }`, the four things a pty gives
+  too, and `exited` resolves with a `ChildExit`, `{ code, signal }`, one of which is `null`.
+- The escape-sequence parser the emulator is built on is exported as well. A `Parser` is
+  `{ write(text), reset() }`, and it calls a `ParserHandler` back, one optional method for each
+  kind of thing it recognizes: `print(text)`, `control(code)`, `escape(intermediates, final)`,
+  `osc(data)` and `csi(sequence)`. A `CsiSequence` is `{ final, intermediates, marker, params }`,
+  and each of its `params` is a `Param`: an array of numbers, a value and then any
+  colon-separated sub-parameters, with `-1` for one that was left empty so `38:2::255:0:0` keeps
+  its empty color-space slot.
 
 ### `sigil/updates`
 

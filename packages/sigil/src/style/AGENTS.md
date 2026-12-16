@@ -2897,11 +2897,25 @@ layers" says what each layer is and how they stack; this is how a name was sorte
   being given one -- so reading it is `(error as { code?: string }).code`. Declaring it
   would mean changing that constraint, which is the coded-diagnostics design (SIG-534) and
   not a documentation ticket; it is listed as a follow-up on the PR.
-- **Types were left as they were.** `SelectionRun` and `Selectable` are still exported
-  with no function left to return them, and `ReducedMotion`, `Update` and the rest are
-  exported with the functions that use them. SIG-1220's check is on values, and a type
-  follows the function that takes or returns it, so sorting them is the follow-up that
-  adds a type check.
+- **Types were left as they were, and SIG-1239 sorted them.** `SelectionRun` and `Selectable`
+  were still exported with no function left to return them, and `ReducedMotion`, `Update`
+  and the rest were exported with the functions that use them. SIG-1220's check was on
+  values, and SIG-1231 added the type check; SIG-1239 took the layers' share of it, 137
+  names across `./canvas`, `./element`, `./renderer`, `./signals`, `./style`,
+  `./template`, `./theme` and `./vt`. **A type follows the function that takes or returns
+  it, and that is the rule it was sorted by**: a type that something public mentions is
+  documented in a `#### The types` section at the end of the README's section for that
+  subpath, one line each, with the shape and what it is for; a type that only an unexported
+  function mentions is unexported with it. That is exactly three names, and each was
+  verified to have no reader outside its own file: `Selectable` from `./canvas` (taken by
+  `selectionText()` and `paintSelection()`), `SelectionRun` (returned by
+  `selectionRuns()`), and `Selectable` from `./element` (returned by `selectableAt()`).
+  Nothing was put on `ALLOWED_TYPES`: every other name is in a signature a caller writes
+  or reads -- an option bag, a handler an element hook takes, a value of a property or a
+  piece of the model the README already explains (`Marks` is what `tree.take()` returns and
+  `Placed` is the type of the `shifted` collector `arrange()` keeps, which is the next
+  entry's). `should not export a type that only an unexported function mentions` in
+  `packages/cli/test/api-surface-types.test.ts` holds the three off the declarations.
 - **`arrange()` keeps two parameters that are the frame loop's.** `resized` and `shifted`
   are collectors the renderer passes, and they are in a public signature. They are not
   documented beyond one sentence saying a caller drawing once leaves them out; changing

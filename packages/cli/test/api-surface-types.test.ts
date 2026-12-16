@@ -159,6 +159,22 @@ describe('the published types', () => {
   });
 });
 
+describe('the types of the frame loop steps', () => {
+  const declared = new Map(entries().map((entry) => [entry.subpath, declaredTypes(entry)]));
+
+  it('should not export a type that only an unexported function mentions', () => {
+    // SIG-1239: `selectionRuns()`, `selectionText()`, `paintSelection()` and `selectableAt()` went with
+    // SIG-1224, and a function that is not exported leaves its types with nothing public to describe.
+    // `Selectable` and `SelectionRun` are what they take and return, so they went too: documenting
+    // one would have promised a name nothing a caller can reach produces
+    expect(declared.get('./canvas')).not.toContain('Selectable');
+    expect(declared.get('./canvas')).not.toContain('SelectionRun');
+    expect(declared.get('./element')).not.toContain('Selectable');
+    // the canvas's selection that is API stays: `createSelection()` builds one and a renderer takes it
+    expect(declared.get('./canvas')).toContain('Selection');
+  });
+});
+
 describe('registryImports() types', () => {
   const dir = mkdtempSync(join(tmpdir(), 'sigil-api-surface-types-'));
   afterAll(() => {

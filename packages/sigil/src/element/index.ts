@@ -2089,5 +2089,4 @@ export function createTree(root: Element, onMark?: () => void): Tree {
 
 export { scrollBy, scrollIntoView, type ScrollIntoViewOptions, scrollRange } from './scroll.js';
 export { arrange, cellStyle, paint, type Placed, resolveStyles } from './paint.js';
-export type { Selectable } from './selection.js';
 export { renderToLines, renderToString, type RenderStringOptions } from './string.js';

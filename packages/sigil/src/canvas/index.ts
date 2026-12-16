@@ -80,10 +80,8 @@ export {
 export {
   type Cell,
   createSelection,
-  type Selectable,
   type Selection,
   type SelectionMode,
-  type SelectionRun,
   selectedStyle,
 } from './selection.js';
 export { type ImageRect, resampleImage } from './image.js';
