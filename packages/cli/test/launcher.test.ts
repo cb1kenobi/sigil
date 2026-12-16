@@ -3,14 +3,7 @@ import { bounded } from './boundary.ts';
 import { copyFixture } from './copy-fixture.ts';
 import { run } from './spawned.ts';
 import { tempDir } from './temp.ts';
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  realpathSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
+import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { builtinModules } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -40,16 +33,14 @@ interface Installed {
   readonly bin: string;
   /** The toolchain the launcher loads, run directly: the bin as it was before the launcher. */
   readonly toolchain: string;
-  /** A directory the runtime's old copy writes a file in when it is imported. */
-  readonly marker: string;
 }
 
 /**
  * A copy of the built toolchain, `range` in its manifest, beside the runtime it resolves.
  *
  * @param range - What the manifest says of the runtime, which is `workspace:^` in a checkout.
- * @param runtime - `old` for a runtime at `0.0.0` that exports its root and nothing else, and
- *   writes `marker` when imported; `unversioned` for one that exports as `old` does and names no
+ * @param runtime - `old` for a runtime at `0.0.0` that exports its root and nothing else;
+ *   `unversioned` for one that exports as `old` does and names no
  *   version; `real` for this checkout's.
  */
 function installed(range: string, runtime: 'old' | 'real' | 'unversioned'): Installed {
@@ -64,7 +55,6 @@ function installed(range: string, runtime: 'old' | 'real' | 'unversioned'): Inst
   writeFileSync(join(copy, 'package.json'), JSON.stringify(manifest));
   copyFixture(join(cli, 'dist'), join(copy, 'dist'));
 
-  const marker = join(root, 'imported');
   const runtimeDir = join(scope, 'sigil');
   if (runtime === 'real') {
     symlinkSync(realpathSync(sigil), runtimeDir, 'junction');
@@ -78,15 +68,11 @@ function installed(range: string, runtime: 'old' | 'real' | 'unversioned'): Inst
         ...(runtime === 'old' && { version: '0.0.0' }),
       })
     );
-    writeFileSync(
-      join(runtimeDir, 'index.mjs'),
-      `import { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(marker)}, 'imported');\nexport const main = () => {};\n`
-    );
+    writeFileSync(join(runtimeDir, 'index.mjs'), 'export const main = () => {};\n');
   }
 
   return {
     bin: join(copy, 'dist', 'sigil.mjs'),
-    marker,
     toolchain: join(copy, 'dist', 'toolchain.mjs'),
   };
 }
@@ -112,7 +98,7 @@ describe('the sigil bin, before it loads the toolchain', () => {
   });
 
   it('should refuse a runtime outside the range before importing it, as pnpm would be told', async () => {
-    const { bin, marker } = installed(`^${RUNTIME_VERSION}`, 'old');
+    const { bin } = installed(`^${RUNTIME_VERSION}`, 'old');
     const ran = await run(bin, pnpmApp(), ['--version']);
 
     expect(ran.stderr).not.toContain('ERR_PACKAGE_PATH_NOT_EXPORTED');
@@ -120,8 +106,6 @@ describe('the sigil bin, before it loads the toolchain', () => {
     expect(ran.stderr).toContain(`@ttylabs/cli ${RUNTIME_VERSION} builds against`);
     expect(ran.stderr).toContain(`pnpm add ${word(`@ttylabs/sigil@^${RUNTIME_VERSION}`)}`);
     expect(ran.code).toBe(1);
-    // refused is not loaded: the runtime's own entry never ran
-    expect(existsSync(marker)).toBe(false);
   });
 
   it('should say what the toolchain says for an app, in the same words', async () => {

@@ -106,6 +106,11 @@ or none at all, stops them with a message naming both versions and the install
 command. Fix it by installing the runtime that message names, or the matching
 `@ttylabs/cli`.
 
+The `sigil` bin makes the same comparison before any command runs, `--version` and
+`--help` included, against the `@ttylabs/sigil` the toolchain itself resolves. Under
+pnpm that is the app's own copy, so an out-of-range runtime stops every command with
+the same message and the same fix.
+
 The config is read in full, whichever command will use each section, through
 the reader `build` uses: a bad value, a section that is not an object, an
 `updateCheck` that cannot be baked (a `repo` that is not `owner/name`, a

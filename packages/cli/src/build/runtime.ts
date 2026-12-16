@@ -47,6 +47,10 @@ export interface AppRoot {
  * `NODE_PATH`, which pnpm sets to its own store, so it could name a copy the bundler
  * never looks at.
  *
+ * It takes a `DiscoveredApp` and not an `AppRoot`, though it reads only the root: the type is
+ * erased from the launcher's bundle, and a test passes it a whole discovered app as a literal,
+ * which a type of one property would refuse as an excess one.
+ *
  * @param app - The app.
  * @returns The version, or `undefined` when the runtime or its version cannot be read.
  */

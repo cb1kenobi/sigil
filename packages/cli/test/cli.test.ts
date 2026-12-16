@@ -1250,8 +1250,15 @@ describe('@ttylabs/cli', () => {
       // `../sigil/scripts/terminal-probe.d.mts` a `.mjs` import brings in -- are found rather
       // than named, and a hand-kept entry for one could only be a second list. What the
       // compiler does not list is what the build reads besides: the manifest, the toolchain's
-      // own config, and the tsconfig itself
-      '@ttylabs/cli#build': ['package.json', 'sigil.json', 'tsconfig.json'],
+      // own config, and the tsconfig itself -- and since SIG-1152 the second half of the build
+      // script, `scripts/build-launcher.mjs`, which hands rolldown `tsconfig.build.json`
+      '@ttylabs/cli#build': [
+        'package.json',
+        'scripts/build-launcher.mjs',
+        'sigil.json',
+        'tsconfig.build.json',
+        'tsconfig.json',
+      ],
       // `tsdown` over `tsconfig.build.json`, and nothing else: no generator, no
       // registry, and no test read -- which is `@ttylabs/sigil`'s shape with
       // the generator taken out rather than `@ttylabs/cli`'s

@@ -4564,7 +4564,8 @@ other is refused with numbers.
   range that is not one (`workspace:^` in a checkout) says nothing, as in `checkRuntime()`. The
   directory the package manager is read from is `process.cwd()`: no command has been read yet,
   and `sigil build ./other` names an app only after the toolchain has loaded -- so a workspace
-  root run against a member is told the root's manager, which is the member's. **`--version` and
+  root run against a member is told the root's manager, which is the member's, and a directory
+  outside the app (`sigil build ../app`) is told `npm`, whatever the app uses. **`--version` and
   `--help` are refused too**, which they were not before: under pnpm with an out-of-range
   runtime the toolchain could not print either, and the refusal names both versions. Built apps
   get no launcher, because `sigil build` has already judged the range, and `pnpm --filter
@@ -4592,8 +4593,7 @@ other is refused with numbers.
   does -- the toolchain and the runtime side by side in one `node_modules` -- with a runtime that
   exports its root and nothing else: the toolchain run directly fails with
   `ERR_PACKAGE_PATH_NOT_EXPORTED` (the control, so the layout cannot stop reproducing it
-  unnoticed), the bin prints the refusal naming `pnpm add` and never imports the runtime (a file
-  the fake would write), a runtime in range and a `workspace:^` range load the toolchain, and a
+  unnoticed), the bin prints the refusal naming `pnpm add`, a runtime in range and a `workspace:^` range load the toolchain, and a
   runtime with no version is left to the import. Sabotaged by taking the `refuseRuntime()` call out
   of `launcher.ts` and rebuilding: the two refusal tests fail and the others pass.
   `runtime-range.test.ts` spawns `dist/toolchain.mjs` and not the bin, because the launcher
