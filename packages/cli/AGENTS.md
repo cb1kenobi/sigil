@@ -7803,7 +7803,9 @@ about what a valid app is would be the worse half of the feature.
   `distrust()` removes it through `removeScratch()` and answers "not usable" whether or not
   that worked; it never throws, so it cannot replace an error a caller is already failing with.
   The entry is safe to leave because every use asks `distrust()` again and a download renames over it,
-  and the sweep above removes it once it has gone thirty days unused. Recorded in the "A cached runtime that failed its check and could not be removed is unused" entry of
+  and the sweep above removes it once it has gone thirty days unused. The second removal of one entry in a build -- the rename `catch`'s, after `resolve()`'s was refused -- is
+  tried once and not retried (SIG-1161), which cut the Windows flow from 13.4 s to 7.4 s on node 22 and from about 5.5 s to 3.5 s
+  on 24 and 26; the measurements and what keeps its retries are in the same `packages/sigil/src/extensions/install/AGENTS.md` entry. Recorded in the "A cached runtime that failed its check and could not be removed is unused" entry of
   `packages/sigil/src/extensions/install/AGENTS.md`.
 
   **A download writes the record before the executable, and that order stays (SIG-1133).** The
