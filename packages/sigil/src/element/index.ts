@@ -47,6 +47,7 @@ import type { ColorLevel } from '../ansi/color-support.js';
 import type { Painter } from '../canvas/index.js';
 import type { KeyHandler, MouseHandler, PasteHandler } from '../input/index.js';
 import type { Box, LayoutNode, Measurement } from '../layout/index.js';
+import { noteAttached } from '../layout/node.js';
 import { raise } from '../signals/raise.js';
 import type { PropValues, Style, StyleState } from '../style/index.js';
 import { declare } from '../style/index.js';
@@ -55,6 +56,7 @@ import { graphemes, maxOf, stringWidth } from '../width/index.js';
 import { words as wordsOf } from '../wrap/breaks.js';
 import { wrap } from '../wrap/index.js';
 import { announceFocus, checkFocusWrite } from './focus.js';
+import { handlersMoved } from './handler-epoch.js';
 
 /** The host types. Everything above resolves to these three. */
 export type ElementType = 'box' | 'raw' | 'text';
@@ -549,6 +551,8 @@ export class Element implements LayoutNode {
   scroll: { x: number; y: number } | undefined;
 
   #children: Element[] = [];
+  #onLayout: LayoutHandler | undefined;
+  #onResize: ResizeHandler | undefined;
   #parent: Element | undefined;
   #tree: TreeImpl | undefined;
   #classes: string[] = [];
@@ -774,6 +778,9 @@ export class Element implements LayoutNode {
     }
     this.#children.splice(at, 0, child);
     child.#parent = this;
+    // what a layout kept of it is checked against this: a child taken out, changed and put back
+    // where it was before the next frame is, by its place alone, a child that never left
+    noteAttached(child);
     child.#adopt(this.#tree);
     if (child.#focusedIn > 0) {
       this.#light(this.#carry(child.#focusedIn));
@@ -1296,7 +1303,18 @@ export class Element implements LayoutNode {
    *
    * A throw propagates to whatever was laying out, as `onScroll`'s does.
    */
-  onResize: ResizeHandler | undefined;
+  get onResize(): ResizeHandler | undefined {
+    return this.#onResize;
+  }
+
+  set onResize(handler: ResizeHandler | undefined) {
+    this.#onResize = handler;
+    // an incremental layout looks for hooks only in what it lays out again (SIG-771), so one put
+    // on an element that was already placed has to say so
+    if (this.box !== undefined) {
+      handlersMoved();
+    }
+  }
 
   /**
    * What this element does after **every** layout that reached it.
@@ -1320,7 +1338,16 @@ export class Element implements LayoutNode {
    *
    * A throw propagates to whatever was laying out, as `onResize`'s does.
    */
-  onLayout: LayoutHandler | undefined;
+  get onLayout(): LayoutHandler | undefined {
+    return this.#onLayout;
+  }
+
+  set onLayout(handler: LayoutHandler | undefined) {
+    this.#onLayout = handler;
+    if (this.box !== undefined) {
+      handlersMoved();
+    }
+  }
 
   /** A `raw` element's painter, for the paint walk. */
   get rawPaint(): RawPaint | undefined {

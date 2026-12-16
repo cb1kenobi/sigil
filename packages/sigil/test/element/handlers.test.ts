@@ -15,7 +15,14 @@ describe('an element built with handler props', () => {
     // The class's own `on*` fields are what an `Element` is built with, so
     // reading them off an instance means a hook it gains is one this fails for --
     // and a name in the list that is not a field fails the other way
-    const fields = Object.keys(box())
+    //
+    // `onLayout` and `onResize` are accessors on the prototype and not fields, because an
+    // incremental layout has to hear that one was assigned to an element it had already placed
+    // (SIG-771) -- so they are read from there, and a hook that is neither is still not named
+    const accessors = Object.getOwnPropertyNames(Element.prototype).filter(
+      (name) => typeof Object.getOwnPropertyDescriptor(Element.prototype, name)?.set === 'function'
+    );
+    const fields = [...Object.keys(box()), ...accessors]
       .filter((name) => /^on[A-Z]/.test(name))
       .toSorted();
     expect([...HANDLER_PROPS].toSorted()).toEqual(fields);

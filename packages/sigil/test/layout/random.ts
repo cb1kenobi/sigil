@@ -210,6 +210,29 @@ function containerDeclarations(random: () => number): Declarations {
   return out;
 }
 
+/**
+ * What a node declares, drawn on its own: how it sits in its parent's line, and how it lays its
+ * own children out. For a style *edit*, which has to put a new declaration on a node that is
+ * already in a tree (SIG-771) -- `generate()` draws a whole tree and a changed style is one node.
+ *
+ * @param random - The seeded source.
+ * @param opts - How wild.
+ * @param container - Whether to include what a container declares.
+ * @returns The declarations.
+ */
+export function randomDeclarations(
+  random: () => number,
+  opts: Options,
+  container: boolean
+): Declarations {
+  return { ...(container ? containerDeclarations(random) : {}), ...itemDeclarations(random, opts) };
+}
+
+/** Words for a text edit: the same ones a generated text is made of. */
+export function randomText(random: () => number): string {
+  return Array.from({ length: 1 + Math.floor(random() * 4) }, () => pick(random, WORDS)).join(' ');
+}
+
 export interface Options {
   /** The most children a node may have. */
   breadth: number;
