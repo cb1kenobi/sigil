@@ -518,7 +518,12 @@ describe('highlightCode()', () => {
     const SIZE = 32 * 1024;
 
     /** How much more a document `factor` times the size costs to highlight. */
-    const growth = (lang: string, make: (size: number) => string, factor: number): number =>
+    const growth = (
+      lang: string,
+      make: (size: number) => string,
+      factor: number,
+      limit: number
+    ): number =>
       growthOf(
         (code) => highlightCode(code, lang),
         make(SIZE),
@@ -526,7 +531,7 @@ describe('highlightCode()', () => {
         factor,
         `${lang}: ${make(12).slice(0, 12)}...`,
         undefined,
-        3 * factor
+        limit
       );
 
     const repeat =
@@ -535,7 +540,8 @@ describe('highlightCode()', () => {
         unit.repeat(Math.ceil(size / unit.length));
     const opened = (opener: string) => (size: number) => `${opener}${'a'.repeat(size)}`;
 
-    const PATHOLOGICAL: [string, (size: number) => string, number?][] = [
+    // [language, text of a size, factor (8), the ratio it must stay under (3 times the factor)]
+    const PATHOLOGICAL: [string, (size: number) => string, number?, number?][] = [
       ['js', opened('/*')],
       ['js', opened("'")],
       ['js', opened('`')],
@@ -559,7 +565,15 @@ describe('highlightCode()', () => {
       ['sh', repeat('a \\\n')],
       ['sh', repeat('if a\n')],
       ['sh', repeat('<<a\na\n')],
-      ['sh', repeat('(\n')],
+      // A subshell on every line keeps one state per line alive, and a read of 256 KB of
+      // them is scavenged more than linearly where the young generation is small:
+      // node 22 starts this shape with a 32 MB new space, node 26 with 64 and node 24
+      // with 128, and its first look read a median of 23.0 on node 22 (11.8 to 29.6, 7 of
+      // 20 over 24), 19.1 on 26 and 8.0 on 24, and 8 to 10 on every node when read alone
+      // (SIG-1143). A growth that is a heap's and not the lexer's is not the check's to
+      // call, so this shape alone is allowed 40, where a quadratic is 64 and read 57 to 61
+      // with one planted in the paren stack. Every other shape keeps three times its factor.
+      ['sh', repeat('(\n'), 8, 40],
       // every here-document queued on one line, and then closed by a line each
       [
         'sh',
@@ -622,12 +636,16 @@ describe('highlightCode()', () => {
       ['diff', repeat('@@ -1 +1 @@\n')],
     ];
 
-    it.each(PATHOLOGICAL)('should read %s %#  in linear time', (lang, make, factor = 8) => {
-      // the bound is what `growth()` samples towards (SIG-681), so it is one number
-      expect(growth(lang, make, factor), `${lang}: ${make(12).slice(0, 12)}...`).toBeLessThan(
-        3 * factor
-      );
-    });
+    it.each(PATHOLOGICAL)(
+      'should read %s %#  in linear time',
+      (lang, make, factor = 8, limit = 3 * factor) => {
+        // the bound is what `growth()` samples towards (SIG-681), so it is one number
+        expect(
+          growth(lang, make, factor, limit),
+          `${lang}: ${make(12).slice(0, 12)}...`
+        ).toBeLessThan(limit);
+      }
+    );
   });
 });
 

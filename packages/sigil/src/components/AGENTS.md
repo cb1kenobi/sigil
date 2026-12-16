@@ -14234,7 +14234,8 @@ there is the bars, which are drawn on every line.
   of 117 first looks were over 14 on node 22, 8 on node 24 and 3 on node 26, so the
   direction is the same; a read is not slower on 22 (a small read cost 1.09 times
   node 26's on 22 and 1.18 times on 24), so it is not that its reads are longer
-  and therefore cut more. It is one run.
+  and therefore cut more. It is one run. It was measured properly afterwards, and
+  it is real and mostly one shape: see the entry after this one (SIG-1143).
 
   **Proved.** `on a clock that bills in steps of a millisecond` in `growth.test.ts`
   makes both clocks by hand -- the CPU clock in whole steps, the wall clock by that
@@ -14257,6 +14258,93 @@ there is the bars, which are drawn on every line.
   the smaller of the two clocks, and that the second look has the extra two seconds
   -- the fake CPU clock is an exact floor, with no stale reading to be under and no
   noise to sample past.
+
+- **Node 22 is worse at one linear-time check, and the cause is the size of the young
+  generation, not the clock or the lexer (SIG-1143).** SIG-1140 had seven of its eight
+  failures on node 22 and one run of 117 first looks to go on. This is 20 rounds of
+  all 62 `PATHOLOGICAL` shapes of `highlight.test.ts` through `growthOf()` with no
+  `limit`, so each ratio is a first look (seven runs and no more), on node 22.23.5,
+  24.18.0 and 26.14.0 taking turns within a round at the same load (a one-minute load
+  average of 26 to 244 over the run, on a Mac with 18 cores that other builds were
+  using), 1,240 first looks per node and clock. Each was taken twice over: on the CPU
+  clock as `growth.ts` reads it on macOS, and on the wall clock, by the same file with
+  `step` fixed at `Infinity` so that it reads as the Linux runners' does. Read from
+  `dist/` and not from `src/`, since node cannot import the `.js` specifiers. Ratios
+  below are normalized to a factor of 8, where linear is 8 and the limit is 24.
+
+  | first looks     | over 14, CPU clock | over 14, wall clock | over 24, wall clock | GC pause per shape, CPU runs |
+  | --------------- | ------------------ | ------------------- | ------------------- | ---------------------------- |
+  | node 22, all 62 | 18 (1.45%)         | 59 (4.76%)          | 21                  | 51.8 ms                      |
+  | node 24, all 62 | 1 (0.08%)          | 15 (1.21%)          | 6                   | 14.5 ms                      |
+  | node 26, all 62 | 19 (1.53%)         | 30 (2.42%)          | 7                   | 22.1 ms                      |
+
+  **It is one shape on the CPU clock.** Leave out `['sh', repeat('(\n')]` and node 22
+  has no first look over 14 on the CPU clock at all (0 of 1,220, the same as 26 and 1
+  on 24), and a mean of 8.38 against 8.20 on 24 and 8.10 on 26. That shape reads **23.0**
+  at the median on node 22 (11.8 to 29.6, 7 of 20 over 24), **19.1** on node 26 (2 of
+  20 over 24) and **8.0** on node 24 (7.4 to 9.6) -- and it reads 8 to 10 on every node
+  when it is run alone, so what it needs is the heap the shapes before it left.
+  Shapes 0 through 19 in order reproduce it in a bare script, and the same file under
+  `vitest` read 22.9, 22.0 and 20.1 on node 22 in three runs (each of those is the
+  ratio `growthOf()` returned for a limit of 24 and all three passed; whether any
+  sample was taken past the seventh run was not logged). So, before the limit below,
+  the check was at a median of 23 against 24 on node 22 on the CPU clock, over it in 7
+  of 20 first looks, and it passed on what `growthOf()` does past the seventh run.
+  Nothing here was measured on an idle machine.
+
+  **On the wall clock node 22 is also worse everywhere else, by less.** Without that
+  shape it has 40 of 1,220 first looks over 14 (3.3%) against 13 on 24 and 12 on 26
+  (1.0%), the same direction as the eight failures and a smaller excess than their
+  seven in eight. Those are not one shape: 22 shapes over six of the seven languages
+  (no JSON shape reads over 14 on any node), and the mean GC pause during the call was
+  175 ms for the ones that read over 14 and 48 ms for the rest. So the wall clock adds a
+  GC pause that lands on the large side, and node 22 has more of them. The runs are not
+  independent of order -- node 22 went first in each round, and load drifted -- so read
+  the wall numbers as the direction and the CPU ones as the measurement.
+
+  **The cause, narrowed to the young generation.** The heap's new space when the
+  shape starts was 32 MB on node 22, 64 on node 26 and 128 on 24
+  (`v8.getHeapSpaceStatistics()`), and the ratio follows it. `--trace-gc` over the
+  shape shows node 22 doing 26 scavenges and no Mark-Compact, each over a heap of 40 to
+  60 MB with a young generation of about 16 MB, and each one copying what a large read
+  keeps alive (an `O(n)` structure of one state per line), where node 24 spends it on
+  one Mark-Compact and 8 scavenges. Setting the semi-space size moves it, both ways:
+  `--min-semi-space-size=64 --max-semi-space-size=64` takes node 22 from 22 to 26 down
+  to **8.0**; 16, which is what node 22 has, reads the same as its default (15 to 26);
+  and node 24 with `--max-semi-space-size=8` goes from **8** up to **12.5 to 16.3**, and
+  with a maximum of 16 reads 8.2 once and 18 and 20 twice.
+  `NODE_OPTIONS=--max-semi-space-size=128` under `vitest` on node 22 read that shape at
+  8.1 and 7.5, and three other shapes over 14 in the same two runs (16.9, 16.7 and
+  15.1, of 124 ratios) where the three default runs had none outside that shape and the
+  probe had none in 1,220 first looks on the CPU clock; two runs, so a hint and not a
+  rate. A warm-up read of the large side as well as the small one was tried and does
+  nothing (node 22 read 17 to 25 with it, 12 to 25 without): the cost is not the first
+  read, it is every one. Which structure the highlighter keeps alive, and why
+  scavenging it is more than linear, was not traced further.
+
+  **Decided: that one shape is allowed 40, and every other keeps 24.** A fourth element
+  of the shape's entry in `PATHOLOGICAL` is the limit, `3 * factor` where it is absent,
+  and `['sh', repeat('(\n'), 8, 40]` is the only one that gives it, with the reason
+  beside it. The owner chose that over a harness-wide `--max-semi-space-size`, which
+  would hide this by giving every worker a young generation that no user's process has
+  (and moved three other shapes over 14 in the two runs above). 40 is above everything
+  the CPU clock read for the shape (29.6 at most on node 22, 25.9 on 26, 0 of 60 first
+  looks over 40) and well under a quadratic, which is 64 and read **61.3** here, and 57.5
+  and 60.6 on a reviewer's two runs, with the shell lexer's paren stack walked in full
+  every 64th push (`pushParen()`, sabotaged
+  and restored: `sh: (\n...: expected 61.26 to be less than 40`; a walk on every push
+  was quadratic as well and too slow to wait for). It is not above a loaded wall clock's
+  first look, which read over 40 in 2 of 20 on node 22 and 1 of 20 on 26 (72.8 and 80.2
+  at most), and that is what the extra samples past the seventh run and the second look
+  on a tick clock are for, as they are for every shape.
+
+  **What it costs.** A read of that shape that grows as `n^p` is `8^p` at eight times the
+  size, so 24 caught `p` over 1.53 and 40 catches `p` over 1.77: growth between `n^1.5`
+  and `n^1.77` on this shape no longer fails, where on every other shape it still does.
+  That is the price of not being able to tell a heap's growth from the lexer's with a
+  ratio, and a quadratic or worse, which is what the check exists for, is caught as
+  before. The probe is not kept: it needs a built `dist/` and reads a bound that is a
+  number in a test.
 
 - **The timing checks outside `growthOf()` were listed again against SIG-1140's load,
   and one needed changing (SIG-1144).** SIG-1140 measured a read waiting two to
