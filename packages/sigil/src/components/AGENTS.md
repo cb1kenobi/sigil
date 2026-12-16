@@ -2174,6 +2174,26 @@ decided once, for all of them. The runs and the sabotage passes are in
   lost the same names, because `website/test/components.test.ts` holds it to the
   barrel exactly.
 
+- **A component's types are written in the README section about that component, and
+  a type no public signature reaches is not exported (SIG-1238, autocomplete to
+  log-stream).** `PENDING_TYPES` in `packages/cli/test/api-surface-types.ts` held 138
+  types of these components, each twice, on its own subpath and on the barrel. They
+  are settled once: a section about a component imports its leaf subpath, so a span
+  in it documents the name for that subpath and, through the heading, for
+  `./components` -- there is nothing to write for the barrel. A subpath with no section
+  of its own (`border-label`, `control`, `editing`, `fuzzy`, `log-stream`) is documented
+  by a block that names it in a span, which is where its functions already were. What
+  is written is what each type _is_ -- what a function takes, what it returns, what a
+  hook is handed -- and not a restatement of the declaration. Five were unexported
+  instead, for the reason SIG-1229 gave for their functions, which this check is what
+  said was left over: `DecryptPlan` and `DecryptCell` (the plan `decryptPlan()` builds
+  and `decryptFrameAt()` reads), `FitColumn` (`fitColumns()`), `KeyHelpEntry`
+  (`keyHelpEntries()`) and `FilePickerFlavour` (`parentOf()` and `entryPath()`, which
+  take a test's stand-in for `node:path`). Each is still exported from its own module,
+  which is what the suite imports. A type that **is** reachable stays and is
+  documented even when its function is not: `DecryptFrame` and `DecryptFrameCell` are
+  `DecryptState['frame']`, which an app that builds its own tree reads.
+
 ### The built-in components
 
 - **Importing `@ttylabs/sigil` loads no component, and that is now pinned rather
@@ -6396,8 +6416,9 @@ owns its own edge. `paneControl(host)` is its handle.
   found the first; the second turned up writing its test.
 
 - **A double-click is two clicks of the edge inside 400 ms, counted here.** The router
-  reports `click` and has no count, and a count is not worth adding to every event for
-  one component. The click that ends a drag is not a click on anything -- the edge moved
+  reported `click` and had no count, and a count was not worth adding to every event for
+  one component; it counts presses now (`MouseEvent.clicks`, SIG-1242) and the pane still
+  counts its own. The click that ends a drag is not a click on anything -- the edge moved
   under the pointer and came back to it, so the release lands on the edge -- and is
   discarded. Enter and Space do the same from the keyboard.
 - **The handle is `paneControl(host)`, which is how `scrollControl()` and `tabsActive()`
@@ -19136,8 +19157,8 @@ A list calls its `onActivate` on Enter and on a double click; the map's double
 click was two single clicks, so it picked the tile twice and activated nothing.
 
 - **Counted against `DOUBLE_CLICK_MS`, by the map, as a list counts its own.** The
-  router reports a `click` and no count, and "There is no double-click event" in
-  `src/input` is why: one number, each component counting. A second left click on
+  router counts presses (`MouseEvent.clicks`, SIG-1242) and "There is no double-click event" in
+  `src/input` is why a component still counts its own clicks: one number, each component counting. A second left click on
   the tile the first one picked -- the same key, so anywhere on the tile -- within
   that time, with `onActivate` given, is the double click. A third starts again,
   so it picks, as a list's does.

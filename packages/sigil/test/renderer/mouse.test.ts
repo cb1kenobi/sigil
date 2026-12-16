@@ -371,6 +371,23 @@ describe('selection over a terminal view', () => {
     m.stop();
   });
 
+  it('should select a word with a double-click and the line with a triple-click, counted by the router', async () => {
+    const picked: string[] = [];
+    const m = await mountView((text) => picked.push(text));
+
+    // the report is the terminal's own, so a double-click is two presses and two releases
+    // on one cell and nothing in the bytes says so: the router counted them
+    for (let i = 0; i < 3; i++) {
+      m.h.feed(`${ESC}[<0;7;2M`);
+      m.h.feed(`${ESC}[<0;7;2m`);
+    }
+    m.view.frame();
+
+    expect(picked).toEqual(['world', 'hello world']);
+    expect(m.h.screen.clipboard).toEqual([]);
+    m.stop();
+  });
+
   it('should select with Shift over a child that has the mouse, and the router still has none', async () => {
     const picked: string[] = [];
     const m = await mountView((text) => picked.push(text));

@@ -21,10 +21,16 @@
  *
  * A name added here is not public until it is added to this file, and a new one
  * argues for itself in the ticket that adds it.
+ *
+ * The template names (`Expr`, `emit()`, `templateError()`, `templateDiagnostic()` and
+ * `textValue()`, SIG-1229) bring the renderer's graph with them, which the lighter names
+ * above do not, and the ceiling for this entry in `dist.test.ts` says why that was accepted.
  */
 
 export { inEnglish } from '../i18n/engine.js';
 export { commandSlotIsOptional, usageTakesOptions } from '../help/command-slot.js';
 export { descriptionLine } from '../util/description-line.js';
 export { type DiagnosticParts, splitDiagnostic } from '../util/diagnostic.js';
+// the template emitter and what the build emitter shares with it (SIG-1229)
+export { emit, Expr, templateDiagnostic, templateError, textValue } from '../template/ir.js';
 export { sleepSync } from '../util/sleep-sync.js';

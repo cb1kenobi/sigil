@@ -8,7 +8,8 @@
  * this is the second thing that reads it.
  *
  * ```js
- * import { parse, Expr } from '@ttylabs/sigil/template';
+ * import { Expr } from '@ttylabs/sigil/internal/toolchain';
+ * import { parse } from '@ttylabs/sigil/template';
  * import { analyze, compile, renderImports } from '@ttylabs/cli/template';
  *
  * const found = findTemplates(file, source); // '@ttylabs/cli/build'

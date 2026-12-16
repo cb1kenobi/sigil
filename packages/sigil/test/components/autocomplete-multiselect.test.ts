@@ -3,7 +3,7 @@ import {
   type AutocompleteMultiselectOptions,
 } from '../../src/components/autocomplete.js';
 import { PromptError } from '../../src/components/prompt.js';
-import { type ScreenHarness, screenSetup, tick } from './helpers.js';
+import { type ScreenHarness, screenSetup, tick, until } from './helpers.js';
 import { describe, expect, it, vi } from 'vitest';
 
 const ENTER = '\r';
@@ -20,12 +20,6 @@ async function type(stdin: { send(chunk: string): void }, ...chunks: string[]) {
     stdin.send(chunk);
     await tick();
   }
-}
-
-/** Waits for a frame the renderer paced itself, for an answer with no key behind it. */
-async function frame(): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, 10));
-  await tick();
 }
 
 /** Starts the prompt and reports how it settled, with the handler attached first. */
@@ -401,16 +395,16 @@ describe('autocompleteMultiselect() over a source', () => {
     const ui = screenSetup({ rows: 10 });
     const answer = settle(open(ui, { source: (term) => lookup(term) }));
 
-    await frame();
+    await until(() => expect(rows(ui).join('\n')).toContain('react'));
     await type(ui.stdin, SPACE);
     await type(ui.stdin, 'e', 'x');
-    await frame();
 
-    expect(rows(ui)).toEqual(['? Pick ex', '  ❯ ◯ express', '  Selected: 1, 1 not shown', FOOTER]);
+    await until(() =>
+      expect(rows(ui)).toEqual(['? Pick ex', '  ❯ ◯ express', '  Selected: 1, 1 not shown', FOOTER])
+    );
 
     await type(ui.stdin, BACKSPACE);
-    await frame();
-    expect(rows(ui).slice(1, 2)).toEqual(['  ❯ ◉ react']);
+    await until(() => expect(rows(ui).slice(1, 2)).toEqual(['  ❯ ◉ react']));
 
     await type(ui.stdin, ENTER);
     expect((await answer).value).toEqual(['react']);
@@ -420,7 +414,7 @@ describe('autocompleteMultiselect() over a source', () => {
     const ui = screenSetup({ rows: 10 });
     const answer = settle(open(ui, { source: (term) => lookup(term) }));
 
-    await frame();
+    await until(() => expect(rows(ui).join('\n')).toContain('axios'));
     await type(ui.stdin, DOWN, DOWN, SPACE, UP, UP, SPACE, ENTER);
 
     expect((await answer).value).toEqual(['express', 'react']);
@@ -440,7 +434,7 @@ describe('autocompleteMultiselect() over a source', () => {
       })
     );
 
-    await frame();
+    await until(() => expect(rows(ui).join('\n')).toContain('axios'));
     await type(ui.stdin, SPACE, 'x');
     // the list on screen is the empty term's, and its first row is not what is
     // being looked at any more: a second Space would untick it if it counted
@@ -461,8 +455,7 @@ describe('autocompleteMultiselect() over a source', () => {
     const ui = screenSetup({ rows: 10 });
     const answer = settle(open(ui, { source: () => [{ label: 'a', selected: true }, 'b'] }));
 
-    await frame();
-    expect(rows(ui).slice(1, 3)).toEqual(['  ❯ ◯ a', '    ◯ b']);
+    await until(() => expect(rows(ui).slice(1, 3)).toEqual(['  ❯ ◯ a', '    ◯ b']));
 
     await type(ui.stdin, ENTER);
     expect((await answer).value).toEqual([]);
