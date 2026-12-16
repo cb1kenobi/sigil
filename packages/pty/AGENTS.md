@@ -124,9 +124,10 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   (`xxxxxxxxxxENDzz\r\nzz\r\n...`, on Node 22 on `ubuntu-latest`, found by review and
   confirmed on CI by `should not give back as output what is written to a child that has
   just ended`). `write()` therefore asks `kill(pid, 0)` first and drops the write for a
-  child that has gone, only where the terminal is held; a write in the moment between the
-  child's end and that question is still echoed, as it would be to a terminal whose child
-  is alive. The question is `processIsGone()` from `@ttylabs/sigil/which`, the one definition the
+  child that has gone -- only where the terminal is held at first, and on every Node since
+  SIG-1245, in the entry below; a write in the moment between the child's end and that
+  question is still echoed, as it would be to a terminal whose child is alive. The
+  question is `processIsGone()` from `@ttylabs/sigil/which`, the one definition the
   extension installer's lock also asks. It began in that lock and was copied here as
   `gone()` at first, because it was exported from no published entry; it moved to
   `./which`, an existing subpath that is already about programs, rather than being
@@ -221,6 +222,51 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   above 65,535 is 65,535, which is what the kernel's `winsize` holds: node-pty wrapped
   70,000 columns round to 4,464 and Bun ignored the size whole. On Windows it is 32,767,
   because ConPTY's `COORD` is signed.
+- **A write to a child that has ended is dropped on every Node, because the terminal
+  outlives the child until the host has read the hangup (SIG-1245).** The test above that
+  the terminal's echo must not come back as output failed three times on 2026-12-16, on
+  Node 24 and `ubuntu-latest`, with `xxxxxxxxxxENDzz\r\n` for `xxxxxxxxxxEND`. SIG-1203's
+  guard in `write()` was written for the held terminal and gated on it
+  (`release !== undefined`), which is Node 22 alone, so Node 24 and 26 had none -- and
+  they needed it as much. What was measured is that the slave side keeps its line
+  discipline for as long as the **master** is open, not only until the child's last
+  descriptor to it closes, and the host closes the master only when it has read the
+  hangup, which is a turn of the event loop after node-pty has reaped the child on its
+  thread and `kill(pid, 0)` has begun to say `ESRCH`. A child that left the terminal cooked still
+  has echo in that window, and what is written to the master comes back out of it as
+  output. Measured on `ubuntu-latest` with node-pty directly: with the loop blocked from
+  the reap until after a write, **98 to 100 of 100** writes were echoed, at 0 to 10 ms
+  after the pid went and 74 at 50 ms; with one loop turn between the reap and the write,
+  **0 to 2 of 100**, idle -- and 9 to 31 of 100 at either under eight busy loops, which is
+  the window being wide enough to hit when the host is slow. A user typing as a program
+  ends is the ordinary way into it: their key was given back to them as the program's
+  last words.
+
+  The package was the gap and the assertion was right, so the guard is not gated any more:
+  `write()` asks `processIsGone()` first on every platform but Windows, where there is no
+  line discipline to echo and node-pty's own failure is already dropped. It is what the
+  test's own check had always been, so a write the test makes when its `alive()` says no
+  is now one `write()` has already refused. What is still echoed is the write that lands
+  between the child's end and the question, as before -- and the child's zombie, which
+  `kill(pid, 0)` still answers for and a `/proc` read would not, is not asked about:
+  that is the microseconds between the kernel closing the child's descriptors and
+  `waitpid` returning in node-pty's thread, nothing a typing user reaches, and a second
+  mechanism per write for it was refused.
+
+  What pins it is `should drop a write to a child that has ended before this process was
+  told, on every Node`, which holds the window open instead of waiting to fall into it:
+  the loop is blocked synchronously until `kill(pid, 0)` fails, the write is made, and
+  the loop stays blocked for 100 ms more so that node-pty's thread-pool write has landed
+  before the hangup is read. On a runner too busy to run the write in that time it
+  passes having asked nothing, which is the one way it can be quiet and wrong. Without
+  the fix it failed **30 of 30** on Node 24.22.3 and on 26.13.1 and passed on 22.23.5,
+  where the held terminal had the guard already; with it, **30 of 30** on each of 22, 24 and 26. The race itself, the
+  loop `should not give back as output what is written to a child that has just ended`
+  has always run, was measured on a probe workflow (removed before review) at 600 runs
+  with eight busy loops and eight vitest processes at a time: without the fix **1 in 200**
+  on 26, and **2 in 600** on 24 and **4 in 600** on 26 with the load raised; with it,
+  **0 in 600** on each of 22, 24 and 26, and 0 in 1,200 more on 24 and 26 before the test was changed.
+
 - **A write as the child exits can print `Unhandled pty write error` under Node, and
   that is node-pty's.** Its writer is `fs.write()` on the terminal's descriptor, and an
   error other than `EAGAIN` is `console.error()`ed from inside it, where nothing outside

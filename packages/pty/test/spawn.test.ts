@@ -223,10 +223,12 @@ describe('spawn() under Node', () => {
   it.skipIf(process.platform !== 'linux')(
     'should not give back as output what is written to a child that has just ended (SIG-1203)',
     async () => {
-      // the terminal is held open under Node 22 on Linux until the output has been read, and a
-      // child that left it in its cooked mode has the line discipline echo what is written to
-      // it. A key typed as the child ends is the ordinary case, and it must not come back
-      // through onData as though the child had written it
+      // a terminal stays until the host has read the hangup -- held open until the output has
+      // been read under Node 22 on Linux -- and a child that left it in its cooked mode has
+      // the line discipline echo what is written to it. A key typed as the child ends is the
+      // ordinary case, and it must not come back through onData as though the child had
+      // written it. Whether it does is a race with the loop, which is what the test below
+      // holds open (SIG-1245)
       const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
       try {
         const pty = spawn(process.execPath, [fixture('flood.mjs'), '10']);
