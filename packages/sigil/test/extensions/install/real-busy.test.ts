@@ -198,12 +198,15 @@ async function told(path: string, within = 60_000): Promise<string> {
  * How long vitest gives each case below before it calls it hung (SIG-1131 gave them all 90 s, and
  * SIG-1216 named it): twice `LOCK_WAIT`, which is the longest a case waits for a PowerShell it started.
  * The arithmetic, with `PS_WAIT` 15 s, `ATTEMPTS` 2 and `END_WAIT` 5 s: `LOCK_WAIT` is
- * 2 x (15 s + 5 s) + 5 s, 45 s, so this is 90 s. All six cases are this one budget and not six,
+ * 2 x (15 s + 5 s) + 5 s, 45 s, so this is 90 s. All eight cases are this one budget and not eight,
  * because they share the reason, that every wait ends before vitest does, and differ only in how long the wait is:
  *
  * - the write and the three package manager cases wait `LOCK_WAIT` for the locker or the holder
  *   (the wrapper's `waited()` and `lockedByLocker()`), 45 s;
  * - the stall case waits `lockWait(STALL_WAIT)`, 2 x (8 s + 5 s) + 5 s, 31 s;
+ * - the two git cases wait `LOCK_WAIT` for the holder the stand-in `git`'s `init` starts (the
+ *   preload's wait for `HOLD_READY`), and then pay two refused removals, about 5 s on node 24 and
+ *   26 (SIG-1163): inside 90 s with 40 s to spare;
  * - the removal case waits for a plain `node`, which is no PowerShell, for up to `told()`'s 60 s
  *   (a default of its own, not derived from `LOCK_WAIT`), and then removes with node's linear
  *   backoff of at most 1.5 s: the one wait that is not `LOCK_WAIT`, and it leaves 28 s.
@@ -381,8 +384,9 @@ describe.runIf(WINDOWS)('a scratch directory a process still holds', () => {
  * shell, and `fetchedGit()` starts none. So this is a program of its own, a copy of `node` named
  * `git` that a preload turns into the stand-in when it was started the way `git` is (a word where a
  * script would be), as `stubManager()` does for a native manager. `fetch` starts with `-c`, which
- * node reads as its own `--check`; what is wanted of the arguments is only which of `init`, `fetch`
- * and `rev-parse` was asked, so the preload looks for the word.
+ * node reads as its own `--check`; what is wanted of the arguments is only which of `init`, `fetch`,
+ * `rev-parse` and `config` was asked (`config` exits 1, as git does for a `core.sshCommand` nobody
+ * set), so the preload looks for the word.
  *
  * `init` starts the holder and waits for it to say that it holds the directory, since a handle
  * taken after `git` had returned would be taken after the removal was asked for. `fetch` fails

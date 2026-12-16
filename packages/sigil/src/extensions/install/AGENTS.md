@@ -2751,13 +2751,16 @@ asserted by reading the record and the mount's directory back.
       reads as its own `--check`, so the preload looks for the word `fetch`, `init`, `rev-parse` or
       `config` among the arguments and not at a position; the stand-in was run on macOS, where only
       the assertions that need a held directory fail. With `removeScratch()` replaced by a bare
-      `rmSync()` in `fetchedGit()`'s `finally` (the sabotage, run 49727535988, node 24 and 26, which
-      node 22 was still running when it was read), both cases fail on Windows for the right reason: the
-      first is handed `EPERM, Permission denied` where it expects the `CLIError`, and the second
-      rejects with it where it expects the commit. The three mock cases of `scratch-removal.test.ts`
+      `rmSync()` in `fetchedGit()`'s `finally` (the sabotage, run 49727535988, all three Windows jobs), both cases fail for the right reason: the
+      first is handed the removal's error where it expects the `CLIError`, and the second
+      rejects with it where it expects the commit (`EPERM, Permission denied` on node 24 and 26,
+      `EBUSY ... rm` on node 22). The three mock cases of `scratch-removal.test.ts`
       that keep the error or the success fail with it too, which is what `removeScratch()` being
-      one definition predicts and not a second proof. Each case took about 3 s with the bare call
-      (its own five retries) and about 1 s as written.
+      one definition predicts and not a second proof. Measured per case in those two runs: as written, 0.8 to 0.9 s on node 22
+      and 5.1 to 5.5 s on node 24 and 26; with the bare call, 1.0 s on node 22 and 3.0 to 3.1 s on
+      node 24 and 26. The case as written pays two refused removals with their retries (the
+      fetch's and the test's own `refusedRemoval()`), which is a guess at why node 24 and 26 take
+      longer, and not measured. All are far inside `CASE_TIMEOUT`.
 
       **A PowerShell that says nothing is ended and started again by one helper, for the locker
       and the process listing alike (SIG-1213).** The locker's retry (above) and the listing's
