@@ -924,16 +924,6 @@ export interface InternalOptionBase extends InternalBase {
   skipDefault: boolean;
 }
 
-export interface ParseOptions {
-  argv?: string[];
-  env?: Record<string, string | undefined>;
-  cwd?: string;
-  /** See {@link AppOptions.input}. */
-  input?: Record<string, unknown>;
-  schema?: Schema;
-  settings?: Settings;
-}
-
 export type ParsedType =
   | 'Command'
   | 'Extra'

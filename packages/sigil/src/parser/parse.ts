@@ -13,9 +13,9 @@ import {
   ParsedOption,
   ParsedUnknownOption,
   ParsedValue,
-  ParseOptions,
   ParseState,
   Schema,
+  Settings,
 } from '../types.js';
 import { camelCase } from '../util/camel-case.js';
 import { diagnostic } from '../util/diagnostic.js';
@@ -68,6 +68,20 @@ function fromArgv<T>(fn: () => T): T {
   } catch (err) {
     throw asUsageError(err, 'invalid-value');
   }
+}
+
+/**
+ * What `parse()` is given. Not exported from the package: `main()` is the entry an app calls,
+ * and `AppOptions` is what it takes (SIG-1237).
+ */
+export interface ParseOptions {
+  argv?: string[];
+  env?: Record<string, string | undefined>;
+  cwd?: string;
+  /** See `AppOptions.input`. */
+  input?: Record<string, unknown>;
+  schema?: Schema;
+  settings?: Settings;
 }
 
 /**

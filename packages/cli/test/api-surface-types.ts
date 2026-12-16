@@ -27,72 +27,6 @@ export interface PendingTypes {
 
 export const PENDING_TYPES: readonly PendingTypes[] = [
   {
-    group: 'the root entry',
-    names: {
-      '.': [
-        'AfterRunHook',
-        'AfterRunHookData',
-        'AnyCommand',
-        'AppOptions',
-        'ArgDataType',
-        'BeforeErrorHook',
-        'CLIErrorOptions',
-        'CommandDeclaration',
-        'CommandExample',
-        'CommandHook',
-        'CommandHookData',
-        'CommandHooks',
-        'CommandLoader',
-        'CommandRunHandler',
-        'CompleteContext',
-        'CompleteEntry',
-        'CompleteSource',
-        'DescThunk',
-        'ErrorHandler',
-        'ErrorHandlerOptions',
-        'ErrorRenderer',
-        'ExtensionDeclaration',
-        'ExtensionKind',
-        'HelpHook',
-        'HelpHookData',
-        'HelpRenderContext',
-        'HelpRenderer',
-        'HelpRequest',
-        'HelpSection',
-        'HelpSections',
-        'InternalArgumentBase',
-        'InternalCommand',
-        'InternalCommandBase',
-        'InternalOptionBase',
-        'MountedExtension',
-        'OptionDeclarations',
-        'OutputFormat',
-        'ParseOptions',
-        'ParsedBase',
-        'ParsedCommand',
-        'ParsedExtra',
-        'ParsedPassthrough',
-        'ParsedType',
-        'ParsedUnknown',
-        'ParsedUnknownOption',
-        'ParsedValue',
-        'SchemaHook',
-        'SerializedError',
-        'SkippedExtension',
-        'Split',
-        'SubcommandLoadedHook',
-        'SubcommandLoadedHookData',
-        'TopicSeparator',
-        'Transformer',
-        'Unfinished',
-        'Word',
-        'WordAt',
-        'WordQuote',
-      ],
-    },
-    ticket: 'SIG-1237',
-  },
-  {
     group: 'the components: the barrel and each component',
     names: {
       './components': [
@@ -956,4 +890,11 @@ export const ALLOWED_TYPES: readonly {
   readonly name: string;
   readonly reason: string;
   readonly subpath: string;
-}[] = [];
+}[] = [
+  {
+    name: 'CommandDeclaration',
+    reason:
+      "the parameter type of `command()`, which a declaration file has to be able to name: the declarations an app's own build emits for a `command()` call spell it out. It is not for an app to write, and `Command` is the type to annotate with (SIG-1168, SIG-1237).",
+    subpath: '.',
+  },
+];
