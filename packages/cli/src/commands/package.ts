@@ -57,15 +57,19 @@ import {
   type Runtime,
   RUNTIMES,
   type Target,
+  assertAddonsFit,
   canBuildSea,
   choices,
   hash,
+  inlinedDirectories,
+  strayAddons,
   installed,
   WORK_DIR,
   latest,
   local,
   parseSpec,
   resolve,
+  type BundleResult,
   type Lease,
   type Spec,
   fetchNote,
@@ -301,6 +305,8 @@ const pkg: AnyCommand = command({
     // happens, which is `entryLocation()`'s rule for the generated entry
     try {
       const result = await bundleApp({
+        // a binary can carry a native addon, which a directory of modules cannot (SIG-1246)
+        addons: runtime,
         app: found.app,
         binName: name,
         crashes: sigilConfig.crashes,
@@ -350,6 +356,9 @@ const pkg: AnyCommand = command({
       // a question about the graph too, and refused here for the same reason: before
       // the compile writes a binary that would fail on first use (SIG-1090)
       assertInlinable(result.inlined, runtime);
+      // and the addons it carries: whether they are for what is being built, and whether any is
+      // left in a package where the bundle could not see it loaded (SIG-1246)
+      assertAddonsCarried(result, targets, found.app.root);
       // the schema's checker serves the automatic check and a hand-called
       // `check()` reads `sigil.json` (SIG-609), and a checker named through a
       // call may not come back from it (SIG-593, SIG-676)
@@ -407,6 +416,8 @@ const pkg: AnyCommand = command({
       }
 
       const compiled = await compileAll(runtime, {
+        // by the name the bundle reads each under, which is how a Node single executable is given them
+        assets: Object.fromEntries(result.addons.map((addon) => [addon.key, addon.file])),
         embeds,
         entry: result.bin,
         exec,
@@ -497,7 +508,48 @@ function assertSelfContained(external: readonly string[]): void {
   const named = external.map((pkg) => `"${escapeControls(pkg)}"`).join(', ');
 
   throw new CLIError(
-    `Cannot package an app with external packages: ${named}.\n  An external is the app saying that package must be installed where it runs, and a single binary is the app saying nothing has to be installed -- so the binary could not work. On the node runtime it would be built and reported successfully and then fail on first use, because a single executable cannot resolve anything outside itself.\n  A package carrying a native binding cannot be inlined at all, so an app with one is a "sigil build" plus its node_modules rather than a binary.`
+    `Cannot package an app with external packages: ${named}.\n  An external is the app saying that package must be installed where it runs, and a single binary is the app saying nothing has to be installed -- so the binary could not work. On the node runtime it would be built and reported successfully and then fail on first use, because a single executable cannot resolve anything outside itself.\n  A native addon is carried in the binary when the bundle reaches it, so a package that loads an N-API addon needs no external here -- leave it out. A package that cannot work that way, because it loads its addon by a path the bundler cannot follow, is a "sigil build" plus its node_modules rather than a binary.`
+  );
+}
+
+/**
+ * Refuses the addons a bundle carries that cannot work in what is being built, and the ones it
+ * could not carry (SIG-1246).
+ *
+ * Two things, both known only from the bundle. An addon for another platform than a target is a
+ * binary that fails on its first use there, so it is refused naming the target and the addons the
+ * bundle has. And a `.node` file in a package the bundle inlined that nothing in the bundle reaches
+ * is a package that loads it by a path computed at run time -- `bindings`, `node-gyp-build`, a
+ * `require()` of a variable -- which no bundler follows, so the binary would carry the package and
+ * not its addon and fail the same way. There is no flag past either: the binary could not work.
+ *
+ * @param result - What the bundle came to.
+ * @param targets - What is being built.
+ * @param root - The app's root.
+ * @throws If an addon is for another target, or one is where the bundle cannot see it loaded.
+ */
+function assertAddonsCarried(
+  result: Pick<BundleResult, 'addons' | 'modules'>,
+  targets: readonly Target[],
+  root: string
+): void {
+  assertAddonsFit(result.addons, targets);
+
+  const stray = strayAddons(inlinedDirectories(root, result.modules), result.addons);
+  const first = stray[0];
+
+  if (!first) {
+    return;
+  }
+
+  const files = stray.map(
+    (one) =>
+      `"${escapeControls(displayPath(relative(one.directory, one.file)))}" in ${escapeControls(one.name)}`
+  );
+  const shown = files.slice(0, 3).join(', ');
+
+  throw new CLIError(
+    `Cannot package ${escapeControls(first.name)}: it holds a native addon the bundle cannot see being loaded -- ${shown}${files.length > 3 ? `, and ${files.length - 3} more` : ''}.\n  Only an addon that a literal require() or import reaches is carried in a binary. A package that finds its addon by a path worked out at run time -- through bindings, node-gyp-build or a require() of a variable -- would be packaged without it and fail the first time it is used. Ship what "sigil build" writes with ${escapeControls(word(first.name))} left as an external (--external ${escapeControls(word(first.name))}) and its node_modules.`
   );
 }
 
@@ -885,6 +937,7 @@ async function resolveEmbeds(
 async function compileAll(
   runtime: Runtime,
   options: {
+    readonly assets: Readonly<Record<string, string>>;
     readonly embeds: ReadonlyMap<string, Lease>;
     readonly entry: string;
     readonly exec: Lease;
@@ -894,7 +947,7 @@ async function compileAll(
     readonly targets: readonly Target[];
   }
 ): Promise<Built[]> {
-  const { embeds, entry, exec, identity, name, out, targets } = options;
+  const { assets, embeds, entry, exec, identity, name, out, targets } = options;
   const compiled: Built[] = [];
 
   for (const target of targets) {
@@ -909,6 +962,7 @@ async function compileAll(
       // cache entry another build removed in between is fetched again, once (SIG-1156)
       const result = await holding(embed ? [exec, embed] : [exec], () =>
         one({
+          assets,
           embed: embed?.path,
           entry,
           exec: exec.path,

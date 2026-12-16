@@ -30,9 +30,21 @@ import { describe, it } from 'node:test';
 const REPO = join(process.cwd(), '..');
 const EXAMPLES = join(REPO, 'examples');
 
-/** The directories of `examples/` that are examples, which is those with a manifest. */
+/**
+ * The directories of `examples/` that are examples, which is those with a manifest, and that take a
+ * screen: `"sigil": { "screen": false }` marks a command-line one, which has nothing to record
+ * and nothing to show in a player (SIG-1246).
+ */
 const found = readdirSync(EXAMPLES, { withFileTypes: true })
   .filter((entry) => entry.isDirectory() && existsSync(join(EXAMPLES, entry.name, 'package.json')))
+  .filter(
+    (entry) =>
+      (
+        JSON.parse(readFileSync(join(EXAMPLES, entry.name, 'package.json'), 'utf-8')) as {
+          sigil?: { screen?: boolean };
+        }
+      ).sigil?.screen !== false
+  )
   .map((entry) => entry.name)
   .toSorted();
 

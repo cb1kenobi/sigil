@@ -206,10 +206,20 @@ a release is `mycli-linux-x64` and `mycli-windows-x64.exe`.
 An app that declares `external` packages **cannot** be packaged, and
 `sigil package` refuses rather than producing a binary that would die on first
 use. An external says that package must be installed where the app runs, and a
-binary says nothing has to be — a package carrying a native binding cannot be
-inlined at all, so such an app ships as `sigil build` output plus its
-`node_modules`. This is why the `sigil` CLI itself cannot be packaged: it
-depends on two native bindings.
+binary says nothing has to be, so such an app ships as `sigil build` output plus
+its `node_modules`. This is why the `sigil` CLI itself cannot be packaged: it
+declares two native bindings external.
+
+A native addon does not need an external. A package that loads a `.node` file
+with a literal `require()` or `import` -- the napi-rs shape, as in
+`@node-rs/xxhash` -- is packaged with the addon inside the binary: it is
+written to your cache directory the first time the binary runs, checked against
+its SHA-256 on every start, and loaded from there. Pin the package's version
+exactly, because it is the addon installed on the machine that packages that
+ships. A target other than that machine's is refused when the addon installed
+is not for it, and so is a package that finds its addon by a path worked out at
+run time (`bindings`, `node-gyp-build`); neither is downloaded or guessed at.
+`examples/xxhash` is a complete one.
 
 A dependency can say for itself that it cannot be inlined under one runtime, with
 `"sigil": { "external": ["node"] }` in its own `package.json`. `@ttylabs/pty`

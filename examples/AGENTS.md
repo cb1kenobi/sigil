@@ -3120,3 +3120,46 @@ throwing `Error` for everything and leaving the class to the one place it matter
   both entries -- the built `bin` and `src/ui.ts` -- with a file that is not there and reads stderr:
   the message, no stack, no generic line, exit `1`. Both fail when the class is wrong: the built one
   for the missing message and the generic line, the source one for the stack under it.
+
+### A command-line example, with a native addon inside its binary (SIG-1246)
+
+`examples/xxhash` is the first example that is not a full-screen app: a command
+that hashes files and standard input with `@node-rs/xxhash`, a napi-rs package
+that is JavaScript around a prebuilt `.node` file. It exists to prove that
+`sigil package` can make a working binary of an app that depends on one, and
+the proof is what the example is for, so it is not a TUI and is kept out of
+everything that assumes one.
+
+- **A manifest says so: `"sigil": { "screen": false }`.** The contract above
+  (an `App`, a `stylesheet`, a `ui` entry, a `test/` of frames) and everything
+  built on it -- `examples.test.ts`'s per-example loop, the recordings for the
+  website gallery, the gallery page -- describe a full-screen app, and an
+  example with no screen has none of it. `hasNoScreen()` in
+  `packages/cli/test/recordings/examples.ts` reads the field, and the three
+  consumers (`examples.test.ts`, `recordings.test.ts`, `website/test/gallery.test.ts`)
+  skip such an example from the screen checks. It is **a field the example
+  declares** and not a list in a test, so the next command-line example joins
+  by saying what it is, and `examples.test.ts` checks it against a contract of
+  its own: private, ESM, the workspace's `@ttylabs/sigil`, `src/index.ts`
+  exporting the schema, one `bin` named for the example, a `dev` script that
+  runs it from source, and `package:node` and `package:bun` scripts.
+- **It has no `build` script, and that is deliberate.** `sigil build` cannot
+  make this app: the addon is a `.node` file and `sigil build` writes a
+  directory of modules with nowhere to put one (`UNLOADABLE_DEPENDENCY`, with
+  a hint that says `sigil package`). The scripts that run the example are
+  `package:node` and `package:bun`. Having no `build` is also what keeps it out
+  of the two `--filter` lists in the root manifest, which name exactly the
+  packages and examples that have one, so nothing in the root changed to add it.
+- **Its dependency is pinned exactly** (`@node-rs/xxhash` `1.7.8`), like every
+  dependency in the workspace, and for a stronger reason than most: it is the
+  addon installed on the machine that packages the app that ships in the
+  binary. `1.7.8` and not a later major because it is the napi-rs loader shape
+  the ticket named -- a `require()` of `./xxhash.<platform>.node`, then of
+  `@node-rs/xxhash-<platform>`, each in a `try` -- which is the case the
+  unresolved-import gate has to be left on for.
+- **The tests run the app, and `packages/cli/test/package-addon.test.ts` runs
+  the binary.** `test/app.test.ts` calls the schema through `main()` with a
+  file of `hello` and checks the three digests, so the example is correct
+  before it is packaged; the binary's tests are in the toolchain's package
+  because they need `sigil package` and a compiler, and say what they prove
+  there.

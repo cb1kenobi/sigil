@@ -166,6 +166,7 @@ const config: UserConfig = defineConfig({
     help: './src/help/index.ts',
     i18n: './src/i18n/index.ts',
     input: './src/input/index.ts',
+    'internal/addon': './src/internal/addon.ts',
     'internal/i18n-keys': './src/i18n/keys.ts',
     'internal/routes': './src/parser/command/routes.ts',
     'internal/toolchain': './src/internal/toolchain.ts',
