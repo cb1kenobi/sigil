@@ -3,6 +3,7 @@ import { LINUX as TARGET, VERSION, hostsOrigin, runtimeName, sha256 } from './ru
 import { tempDir } from './temp.js';
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   rmSync,
   statSync,
@@ -10,6 +11,7 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -115,16 +117,87 @@ describe('a download sweeps the other host runtime too (SIG-1181)', () => {
     }
   );
 
-  it('should not follow a link where the other directory belongs', COLD, async () => {
-    const outside = join(box, 'outside');
-    const kept = entry(outside, '9.9.1', 90);
+  it('should sweep a linked other directory through the link', COLD, async () => {
+    expect(box.startsWith(tmpdir())).toBe(true);
+
+    const elsewhere = join(box, 'elsewhere');
+    const old = entry(elsewhere, '9.9.1', 90);
+    const recent = entry(elsewhere, '9.9.2', 5);
     mkdirSync(runtimes(), { recursive: true });
-    symlinkSync(outside, runtimes('bun'), 'junction');
+    symlinkSync(elsewhere, runtimes('bun'), 'junction');
     hostsOrigin(BUN);
 
     await resolve('node', VERSION, TARGET);
 
+    expect(lstatSync(runtimes('bun')).isSymbolicLink()).toBe(true);
+    expect(existsSync(old)).toBe(false);
+    expect(existsSync(recent)).toBe(true);
+  });
+
+  it('should sweep a linked Bun target directory through the link', COLD, async () => {
+    expect(box.startsWith(tmpdir())).toBe(true);
+
+    const elsewhere = join(box, 'elsewhere');
+    const old = entry(elsewhere, '9.9.1', 90);
+    const recent = entry(elsewhere, '9.9.2', 5);
+    mkdirSync(runtimes('bun-targets'), { recursive: true });
+    symlinkSync(elsewhere, runtimes('bun-targets', 'bun-darwin-arm64'), 'junction');
+    hostsOrigin(BUN);
+
+    await resolve('node', VERSION, TARGET);
+
+    expect(existsSync(old)).toBe(false);
+    expect(existsSync(recent)).toBe(true);
+  });
+
+  it('should still not follow a link below the directory it sweeps', COLD, async () => {
+    expect(box.startsWith(tmpdir())).toBe(true);
+
+    const outside = join(box, 'outside');
+    const kept = entry(outside, '9.9.1', 90);
+    mkdirSync(runtimes('bun'), { recursive: true });
+    symlinkSync(kept, runtimes('bun', '9.9.1'), 'junction');
+    hostsOrigin(BUN);
+
+    await resolve('node', VERSION, TARGET);
+
+    expect(lstatSync(runtimes('bun', '9.9.1')).isSymbolicLink()).toBe(true);
     expect(existsSync(kept)).toBe(true);
+    expect(existsSync(join(kept, MARKER))).toBe(true);
+  });
+
+  it('should download into a linked directory, through the link', COLD, async () => {
+    expect(box.startsWith(tmpdir())).toBe(true);
+
+    const elsewhere = join(box, 'elsewhere');
+    const old = entry(elsewhere, '9.9.1', 90);
+    mkdirSync(runtimes(), { recursive: true });
+    symlinkSync(elsewhere, runtimes('node'), 'junction');
+    hostsOrigin(BUN);
+
+    const path = await resolve('node', VERSION, TARGET);
+
+    expect(lstatSync(runtimes('node')).isSymbolicLink()).toBe(true);
+    expect(existsSync(path)).toBe(true);
+    expect(existsSync(join(elsewhere, VERSION))).toBe(true);
+    expect(existsSync(old)).toBe(false);
+  });
+
+  it('should download into a linked Bun target directory, through the link', COLD, async () => {
+    expect(box.startsWith(tmpdir())).toBe(true);
+
+    const elsewhere = join(box, 'elsewhere');
+    const old = entry(elsewhere, '9.9.1', 90);
+    mkdirSync(runtimes('bun-targets'), { recursive: true });
+    symlinkSync(elsewhere, runtimes('bun-targets', 'bun-linux-x64'), 'junction');
+    hostsOrigin('bun');
+
+    const path = await bunTargetRuntime(VERSION, TARGET);
+
+    expect(lstatSync(runtimes('bun-targets', 'bun-linux-x64')).isSymbolicLink()).toBe(true);
+    expect(existsSync(path)).toBe(true);
+    expect(existsSync(join(elsewhere, VERSION))).toBe(true);
+    expect(existsSync(old)).toBe(false);
   });
 
   it('should not sweep the other directory when nothing is downloaded', COLD, async () => {

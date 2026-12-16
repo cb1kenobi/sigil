@@ -30,10 +30,10 @@
  * breaks the host.
  */
 
-import { runtimeVersion } from './bundled-extensions.ts';
 import type { Diagnostic } from './diagnostic.ts';
-import { RUNTIME, type DiscoveredApp } from './discover.ts';
+import { type DiscoveredApp } from './discover.ts';
 import { readAppCatalogs } from './i18n.ts';
+import { RUNTIME, runtimeVersion } from './runtime.ts';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { isRange } from '@ttylabs/sigil/extensions/install';
 import { isAbsolute, relative, resolve, sep } from 'node:path';

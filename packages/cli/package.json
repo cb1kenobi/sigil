@@ -29,10 +29,10 @@
     "access": "public"
   },
   "scripts": {
-    "build": "node src/sigil.ts build",
+    "build": "node src/sigil.ts build && node scripts/build-launcher.mjs",
     "coverage": "vitest --coverage",
     "dev": "node ./src/sigil.ts",
-    "ncu": "ncu -c 1d",
+    "ncu": "ncu -c 1d -x typescript-5.0",
     "reference": "node src/sigil.ts reference && node src/sigil.ts reference --json",
     "prepublishOnly": "pnpm run build",
     "test": "vitest",
@@ -54,6 +54,7 @@
     "rimraf": "6.1.5",
     "tsdown": "0.23.10",
     "typescript": "7.0.2",
+    "typescript-5.0": "npm:typescript@5.0.4",
     "unified": "11.0.5",
     "vitest": "5.1.2",
     "yaml": "2.9.1"

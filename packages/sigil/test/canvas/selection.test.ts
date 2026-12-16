@@ -5,7 +5,6 @@ import {
   createSelection,
   Painter,
   palette,
-  type Selectable,
   selectedStyle,
   type Selection,
   StyleTable,
@@ -13,6 +12,7 @@ import {
 import {
   inSelection,
   paintSelection,
+  type Selectable,
   selectionRuns,
   selectionText,
 } from '../../src/canvas/selection.js';

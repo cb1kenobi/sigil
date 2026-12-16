@@ -313,7 +313,11 @@ describe('extensions upgrade, an npm record', () => {
       upgrade = upgradeExtension('deploy', { dir }).catch((error: unknown) => error);
 
       await vi.waitFor(() => expect(downloads()).not.toEqual([]));
-      // past its first check, which comes after the bytes are read, and into the wait
+      // past its first check, which comes after the bytes are read, and into the wait. A fixed
+      // time, and on purpose: nothing reports that a caller is waiting for the lock, and a seam to
+      // say so would be an option on `upgradeExtension()` that no app has any use for. What a
+      // runner too slow for it costs is a pass that asked less -- the first check refuses a
+      // removed record with these same words -- and never a failure (SIG-1241)
       await new Promise((done) => setTimeout(done, 150));
       rmSync(join(dir, 'deploy', 'extension.json'));
     });

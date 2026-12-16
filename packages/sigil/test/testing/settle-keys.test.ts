@@ -43,6 +43,9 @@ describe('waiting for the router to decide a key', () => {
     input.bind((event) => void seen.push(event.key.name));
 
     await ui.press(KEYS.escape);
+    // the sleep is the thing being shown not to work, so it stays a sleep: the router's timer was
+    // armed for six times the timeout above, and a runner as slow as that is made here rather
+    // than hoped for (SIG-1241)
     await new Promise((resolve) => setTimeout(resolve, ESCAPE_TIMEOUT + 30));
 
     expect(seen).toEqual([]);

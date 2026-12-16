@@ -2690,6 +2690,62 @@ live region, and what a line prints goes into the scrollback above them.
   there is no file name completion. A `.` line in a loaded file is TypeScript like any other
   (`.help` is a syntax error) since the file is the program's and not the REPL's.
 
+  **A load listens for `SIGINT` for the whole of it, because a signal between two of its
+  lines ended the REPL (SIG-1248).** `should stop a synchronous loop in a loaded file`
+  failed twice on CI, on Linux and on macOS, with `the program exited before the screen
+  showed /^42$/m` and a screen that read `> .load loop.ts` and `undefined`. That
+  `undefined` is the file's first line: `.load` runs a line at a time, and the test's file
+  wrote its marker on line one and looped on line two, so the marker said the load had
+  begun and not that the loop was running. A line listens for `SIGINT` only while it runs
+  (`interruptible()`, and `breakOnSigint` for a script), and between two lines the
+  terminal is cooked with nothing listening, so a signal sent in that gap has no handler and
+  ends the process by signal -- Ctrl-C ending the REPL and not the load. Reproduced under
+  load on macOS before changing anything: 5 failures in 210 runs of the test with 18 busy
+  loops running, always with that screen. Made deterministic with a long second line (a
+  200,000-element array literal) and a signal sent as soon as the marker exists, which lands in
+  the REPL's own bookkeeping before that line runs: the entry exits, every time, and with the change it
+  does not. So both halves were true, and it is not only the test: `.load` of a long file
+  ended the REPL on a Ctrl-C that landed between any two of its lines.
+
+  What changed is two things. **The test's file marks the loop from the line that loops**
+  (`writeFileSync(...); for (;;) {}` is one line), so a signal sent on the marker meets
+  `breakOnSigint` and not the gap. And **`load()` subscribes through `interrupts` for the
+  whole load**, remembers what it hears between lines, and before each line says
+  `Interrupted by SIGINT: the rest of the file is not loaded.` and stops. It yields a
+  turn of the event loop (`setImmediate`) before each line, because a signal is heard on a
+  turn and a file of lines that print at once is microtasks end to end: without it a signal
+  sent mid-load was heard when the load had finished, and every later line ran. While a
+  synchronous script runs, `breakOnSigint` disables the listener and stops the script
+  itself, as before.
+
+  **What is left, measured after review, and it is most of what a real Ctrl-C meets in a file
+  of short lines.** Once any `SIGINT` listener is attached, `vm` takes every listener off for
+  the length of a `breakOnSigint` script and puts them back, and taking the last one off closes
+  the libuv signal handle, so **a signal that libuv has caught and not yet dispatched is
+  thrown away** (fifteen lines of `process.kill` and `new vm.Script('1+1')` show it). Before
+  this change a line's script ran with no listener, so that path was never taken; now every
+  line of a load takes it, and `session.run()` strips and compiles before it runs the script,
+  which is most of a short line's time. So a signal that lands in that stretch is dropped:
+  with a real signal, twenty runs over a file of 20,000 short lines, the REPL was killed 16
+  times on `main` and 6 times with this change, the signal was ignored and the whole file
+  loaded 5 times, and `breakOnSigint` stopped the load 9; the between-lines message was
+  heard none of the twenty. A file of 3,000 lines that each `await` a timer did better: no
+  deaths, 9 stops by the new message, 11 ignored. Node's own, on top: a signal that reaches
+  a watched script too late to terminate it is swallowed with no error and no listener call,
+  and one that lands as a line's watchdog starts or stops can end the process by signal even
+  with a listener attached. **So the change turns most deaths into a stop or an ignored
+  Ctrl-C and does not make Ctrl-C on a `.load` reliable**, and the README does not say that
+  it is. The deterministic probe above is an instance of where the change works and not a
+  proof of the general claim: its signal landed in the gap before the line ran, which is
+  where a listener helps. Narrowing the rest wants `session.run()` split into a compile step
+  and a run step so that the check sits directly before the script; a rough version, a yield
+  and check inside `session.run()` before `runInContext`, was no better on the short-line
+  file and is not made. Pinned by `test/repl.test.ts`, with a fake source of interrupts that
+  fires when a line has just ended (and one that delivers on a turn, which is what fails
+  without the `setImmediate`): exact where a real signal cannot be. A real one was tried as a
+  test, as two long lines and as twenty thousand short ones, and failed between one run in
+  thirteen and one in seven under load whichever way it was aimed. That test is not kept.
+
 - **Not done:** type checking of any kind, so no error until the line runs; `.editor` and
   `.break`; completion inside a call (`foo(`'s parameter names); and a Node `--experimental`
   flag for anything.
