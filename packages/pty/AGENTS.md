@@ -93,7 +93,7 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   moment, which is why it was seen in a full suite. `should hand over what the child
   wrote while the host was too busy to read it` makes it certain: a pty holds about
   12 KB (a flip buffer limited to 8 KB, and the line discipline's 4 KB), so the child
-  writes 6,000 bytes, which fit, and the host waits synchronously until the child is a
+  writes 6,000 bytes, which fit, and the host waits synchronously until the child is
   gone (`/proc/<pid>/stat`: node-pty waits for a child in a thread of its own and
   reports only on the event loop, so the child is a zombie or already reaped while the
   host has been told nothing) before it reads anything. With the hold taken
@@ -113,20 +113,29 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   that is reported. That is the cost: **`exited` is 200 ms late under Node 22 on Linux**
   where it was immediate, and it is paid on every exit rather than only the ones that
   would have lost something, since nothing can tell those apart beforehand. It is gated
-  by `endsReadAtHangup()` on the platform and the libuv version, so a Node with libuv 1.52 or
-  later (24.22 and 26 on CI) keeps the immediate exit, and an earlier 24.x does not; a name from node-pty that is not a string, or a device that will
-  not open, leaves things as they were. The terminal that is held also stays a terminal for those 200 ms: the
-  line discipline of a child that left it cooked echoes what is written to it, so a key
-  typed after the child ended came back through `onData` as the child's own output
+  by `endsReadAtHangup()` on the platform and the libuv version, so a Node with libuv
+  1.52 or later (24.22 and 26 on CI) keeps the immediate exit, and an earlier 24.x does
+  not. A name from node-pty that is not a string, or a device that will not open, leaves
+  things as they were.
+
+  The terminal that is held also stays a terminal for those 200 ms: the line discipline
+  of a child that left it cooked echoes what is written to it, so a key typed after the
+  child ended came back through `onData` as the child's own output
   (`xxxxxxxxxxENDzz\r\nzz\r\n...`, on Node 22 on `ubuntu-latest`, found by review and
   confirmed on CI by `should not give back as output what is written to a child that has
   just ended`). `write()` therefore asks `kill(pid, 0)` first and drops the write for a
-  child that has gone, only where the terminal is held; a write in the moment between
-  the child's end and that question is still echoed, as it would be to a terminal whose
-  child is alive. The alternatives were a poll of the pid to hand
-  the descriptor back sooner, which is a timer per child for a latency nobody has asked
-  for and which brings the hangup back the moment the descriptor is closed, so the
-  backlog would have to be read first, and writing the limit down and asserting less, which leaves `exited`'s promise
+  child that has gone, only where the terminal is held; a write in the moment between the
+  child's end and that question is still echoed, as it would be to a terminal whose child
+  is alive. The question is `gone()` in `node.ts`, which is `processIsGone()` in
+  `packages/sigil/src/extensions/install/lock.ts` written again on purpose: it is six
+  lines, that one is not exported from any published entry, and a pty importing from the
+  extension installer to ask it would be the wrong dependency; exporting it for this
+  alone would be a new subpath for one function.
+
+  The alternatives were a poll of the pid to hand the descriptor back sooner, which is a
+  timer per child for a latency nobody has asked for and which brings the hangup back the
+  moment the descriptor is closed, so the backlog would have to be read first, and
+  writing the limit down and asserting less, which leaves `exited`'s promise
   false for a child that writes a screenful and exits. Whether it holds is measured
   where it can be: the test above on a Node 22 runner, which failed there with the hold
   taken out and passes with it. The size of the loss without the hold is measured above;
@@ -167,7 +176,7 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   `CreateProcess` drops them from the last part of a path, so `run.cmd.` would start
   `run.cmd` -- the way round Node's first fix, CVE-2024-36138. Here the lookup refuses
   such a name before the check is reached, measured on CI as `ENOENT`: Node's `fs` asks
-  Windows with a `\\?` path, which is not normalized, and `.` is no extension
+  Windows with a `\\?\` path, which is not normalized, and `.` is no extension
   `PATHEXT` names, so `whichSync()` finds nothing. The pattern allows for them anyway,
   as Node's check does, because that is the lookup's behaviour rather than a promise of
   it; the test asserts only that such a name never starts.
