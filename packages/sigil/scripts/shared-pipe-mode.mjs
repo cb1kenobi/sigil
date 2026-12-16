@@ -49,10 +49,13 @@
  *   --terminal` and is not run under node. A terminal is read by nothing while a trial runs,
  *   which is what a pipe nobody reads is, and a seventh trial is a reader instead of a writer.
  * - `--read` is the other side of the pipe: a node process that reads its own stdin as a pipe,
- *   spawns a child with `stdio: 'inherit'` or without, and is then sent bytes. `'inherit'` clears
- *   `O_NONBLOCK` on a shared stdin as it does on a shared stdout, and what a blocking file does
- *   to libuv's read loop is what this looks at: whether the process's own event loop keeps
- *   running (a timer every 20 ms) once the bytes have been read and nothing more has come.
+ *   spawns a child with `stdio: 'inherit'` or without, and is then sent bytes. SIG-1180 added the
+ *   mixes the docs tell an app to use, `['ignore', 'inherit', 'inherit']` (over a shell pipe and a
+ *   socketpair) and `['pipe', 'inherit', 'inherit']`, which leave descriptor 0 to a child of its
+ *   own and are expected not to stall. `'inherit'` clears `O_NONBLOCK` on a shared stdin as it
+ *   does on a shared stdout, and what a blocking file does to libuv's read loop is what this looks
+ *   at: whether the process's own event loop keeps running (a timer every 20 ms) once the bytes
+ *   have been read and nothing more has come.
  */
 import { spawn } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';

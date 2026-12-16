@@ -759,14 +759,14 @@ interface rather than inventing one. They are written for the surface
     fed 65,536 bytes a second in and one byte two seconds later, which stalls with the plain
     `'inherit'`: `stdio: ['ignore', 'inherit', 'inherit']` over a shell pipe and over a
     socketpair, and `['pipe', 'inherit', 'inherit']` over a shell pipe. In each the reader read
-    65,536, its timer ran while nothing more came and ran after the extra byte, as with no child and
-    with `'ignore'` for every descriptor, and the plain `'inherit'` trials beside them in the same
-    runs stalled as before. Descriptor 0 is the child's own (`/dev/null` or a pipe), so the
+    65,536, its timer ran while nothing more came and ran after the extra byte, as with no child
+    and with `'ignore'` for every descriptor, and the plain `'inherit'` trials beside them in the
+    same runs stalled as before. Descriptor 0 is the child's own (`/dev/null` or a pipe), so the
     consistent reading is that libuv has nothing to clear on the file the reader shares (not read
-    off the source). Measured on macOS (node 26.14, two runs, the
-    second at load 120) and on Linux (GitHub `ubuntu-latest`, x64, run 49724413921: node 22.23.5 on
-    kernel 7.0.0-1018-aws, 24.22.3 and 26.13.1 on 7.0.0-1020-azure, two runs of the probe in each of
-    three jobs), the same in all eight runs. A throwaway test printed the Linux ones and is not kept.
+    off the source). Measured on macOS (node 26.14, two runs, the second at load 120) and on Linux
+    (GitHub `ubuntu-latest`, x64, run 49724413921: node 22.23.5 on kernel 7.0.0-1018-aws, 24.22.3
+    and 26.13.1 on 7.0.0-1020-azure, two runs of the probe in each of three jobs), the same in all
+    eight runs. A throwaway test printed the Linux ones and is not kept.
 
   - **What reads a piped stdin in this repository, and spawns `inherit` afterwards.** Searched
     over tracked files for `process.stdin`, `createInterface`, `stdin` options and every
@@ -796,7 +796,8 @@ interface rather than inventing one. They are written for the surface
     An app that has to run an inheriting child under a piped REPL gives it
     `stdio: ['ignore', 'inherit', 'inherit']` or a pipe of its own for stdin, which leaves
     the descriptor alone (`'ignore'` for every descriptor and this array were measured on both
-    platforms, by the probe's `--read` trials, as was `['pipe', 'inherit', 'inherit']`). That is written for an app's author under
+    platforms, by the probe's `--read` trials, as was `['pipe', 'inherit', 'inherit']`). That is
+    written for an app's author under
     "A REPL over the app's own commands" in the package README, and the extensions guide
     points there. A test of it would be a test of libuv's read loop, which is the reason SIG-1099 chose not to have one; the probe is run by
     hand.
