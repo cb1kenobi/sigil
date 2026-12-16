@@ -1095,9 +1095,8 @@ scripts it will not run are something a caller has to be told; they arrive as
     reached by `/T` either (`taskkill` answers `exit 128: ERROR: The process "<pid>" not found.`
     and the child kept running), and nothing in the five trees did it.
   - **2. PowerShell's cold start was real, and SIG-1166 is the answer, so nothing is done here.**
-    The measurement and the change are SIG-1166's, in pull request 1184, **which was not merged when
-    this was written**; until it is, the Windows read in this file is still PowerShell with the retry
-    in `readTable()`. What it measured: nine cold first reads on three nodes were 3.3 to 10.2 s with
+    The measurement and the change are SIG-1166's, and the Windows read in the tests is Bun's now
+    ("The listing is read with Bun on Windows", below). What it measured: nine cold first reads on three nodes were 3.3 to 10.2 s with
     PowerShell and `Get-CimInstance`, against 0.4 to 1.26 s for the later ones, and the same read
     through Bun's FFI over `kernel32` is 32 to 53 ms in the real-bun test and 0.12 to 0.34 s over 336
     samples. Starting PowerShell before the install and having it wait for a trigger was the
