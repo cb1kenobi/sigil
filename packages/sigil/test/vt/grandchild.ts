@@ -2,7 +2,9 @@
  * The `child_process.spawn()` option a test's parent gives the grandchild it means to leave
  * holding the host's pipes (SIG-833).
  *
- * On Windows a grandchild that is not `detached` is ended with its parent: measured on
+ * On Windows a grandchild that a **node** parent starts and does not `detach` is ended with its
+ * parent, which is all that was measured -- a parent that is not a libuv program (`cmd.exe`, which
+ * `shell: true` runs, or a native one) has no such job and was not tried: measured on
  * GitHub's runners, its heartbeat had stopped before the parent's `exit` event and it was not
  * running 1.5 s after, so the pipes closed with the child and nothing was left to hold them,
  * which is what SIG-287's CI run saw and skipped these tests for. That is libuv's doing as

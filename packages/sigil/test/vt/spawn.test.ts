@@ -51,7 +51,8 @@ afterEach(async () => {
     closes.delete(child);
   }
   // a Windows grandchild is not in a group `kill()` signals, since there is none there, so it runs to
-  // the end of its own life, which is `CHATTER_MS` for the longest, and `close` waits for it (SIG-833)
+  // the end of its own life, which is `CHATTER_MS` for the longest, and `close` waits for it: one test pays
+  // the whole of it (SIG-833)
 }, 30_000);
 
 /** How long `bun-quiet-host.ts` is given: it takes about 2.6 s, and a host that never finishes is a hang. */
@@ -229,8 +230,9 @@ describe('spawnInEmulator', () => {
     expect(vt.text().join('\n')).toContain('typed');
   });
 
-  // every grandchild below is started with `HOLDS_PIPES`: on Windows one that is not `detached` dies
-  // with its parent and the pipes close with the child, which is why these were skipped there (SIG-833)
+  // the grandchildren below are started with `HOLDS_PIPES`: on Windows one that a node parent starts and
+  // does not `detach` dies with it and the pipes close with the child, which is why these were skipped
+  // there (SIG-833)
   it('should report an exit although a grandchild still holds its pipes, and let go of them', async () => {
     // it lives for a few seconds and no longer: the assertions below are about the
     // order of events, so how long it takes does not matter as long as it outlasts
@@ -536,8 +538,10 @@ describe('spawnInEmulator', () => {
   //
   // Not on Windows (SIG-833): a node process's stdout pipe is written with blocking writes there,
   // so a grandchild that has filled the pipe is stopped in `write()` and its loop ticks no more --
-  // it can never say it is full, and `holdUntilFull()` gives up. The cap itself is measured on
-  // Windows by the real-clock test above
+  // it can never say it is full, and `holdUntilFull()` gives up. Nor does its grandchild's wait for
+  // its parent work there: `process.ppid` keeps the pid of a parent that has gone, so a version that
+  // runs on Windows has to ask `process.kill(outer, 0)` (a run got as far as `never ready`, SIG-833).
+  // The cap itself is measured on Windows by the real-clock test above
   it.skipIf(process.platform === 'win32')(
     'should report the exit at the cap although the pipes never go quiet',
     async () => {
@@ -579,17 +583,14 @@ describe('spawnInEmulator', () => {
         // rest, has found the pipe full with nothing having read it since: that is `full`.
         //
         // It does not start writing until its parent has gone, which is when `process.ppid` is no
-        // longer `outer`, the pid the parent gives it -- or, on Windows, where a process keeps the pid
-        // of a parent that has gone, when `process.kill(outer, 0)` finds nobody there (SIG-833).
-        // A pipe's blocking mode belongs to the open file the two processes share, and a node that
+        // longer `outer`, the pid the parent gives it. A pipe's blocking mode belongs to the open file the two processes share, and a node that
         // exits puts back the mode it started with: the parent's exit, landing after this process
         // opened its stdout, made it block, and a process blocked in `write()` on a full pipe ticks no
         // more -- so it could never say so. It is already so when the parent was quick, and the wait
         // is then no wait at all.
         const chatter = [
           `const fs = require('node:fs');`,
-          `const parentHere = () => { if (process.platform !== 'win32') return process.ppid === outer; try { process.kill(outer, 0); return true; } catch { return false; } };`,
-          `while (parentHere()) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1);`,
+          `while (process.ppid === outer) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1);`,
           `const b = 'x'.repeat(4096); const go = () => { while (process.stdout.write(b)); };`,
           `process.stdout.on('drain', go); go();`,
           `let stuck = 0;`,
@@ -601,7 +602,7 @@ describe('spawnInEmulator', () => {
         ].join('\n');
         const child = spawnInEmulator(vt, process.execPath, [
           '-e',
-          `require('node:child_process').spawn(process.execPath, ['-e', 'const outer = ' + process.pid + ';\\n' + ${JSON.stringify(chatter)}], { ${HOLDS_PIPES}stdio: 'inherit' }).unref()`,
+          `require('node:child_process').spawn(process.execPath, ['-e', 'const outer = ' + process.pid + ';\\n' + ${JSON.stringify(chatter)}], { stdio: 'inherit' }).unref()`,
         ]);
         track(child);
         let reported = false;

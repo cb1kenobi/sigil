@@ -198,7 +198,9 @@ export interface EmulatorChild {
    * to the child's whole process group, so a runner a script launched is hung up with
    * it, as closing a pty would. A platform with no signals ends the process the one
    * way it can, which is the child alone: Windows has no group to signal, so what a
-   * child started there outlives it.
+   * child started there may outlive it: a grandchild a node child starts without
+   * `detached` is ended with it there, and one that is `detached`, or that a shell
+   * started, is not (SIG-833).
    */
   kill(): void;
   /**

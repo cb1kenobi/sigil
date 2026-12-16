@@ -1,4 +1,3 @@
-import { HOLDS_PIPES } from './grandchild.js';
 /**
  * A grandchild that never stops writing, and does not start until its host has seen the
  * exit (SIG-1079, SIG-1144, SIG-1202).
@@ -6,6 +5,8 @@ import { HOLDS_PIPES } from './grandchild.js';
  * It is a module of its own because two cap tests run it: `spawn.test.ts` under Node, and
  * `bun-quiet-host.ts` under Bun, so one definition of the scenario is what both measure.
  */
+
+import { HOLDS_PIPES } from './grandchild.js';
 
 /**
  * The script of a parent that starts a grandchild, waits to hear that it is up, and leaves.

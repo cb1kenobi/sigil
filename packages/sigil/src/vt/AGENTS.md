@@ -445,9 +445,9 @@ interface rather than inventing one. They are written for the surface
   There is no cheap check that would be right, and it is a limit rather than a bug. `resize()` still signals the child alone, which is
   all `SIGWINCH` was ever for here.
   **Windows has no group to signal, and `kill()` ends the child alone there.**
-  `taskkill /T` is the equivalent and was not taken, because nothing here can measure
-  Windows and what it kills (and whether `shell: true`'s `cmd.exe` takes the real
-  program with it) is a thing to measure rather than assume; `detached` is not set
+  `taskkill /T` is the equivalent and was not taken, because what it kills (and whether
+  `shell: true`'s `cmd.exe` takes the real program with it) was not measured, and is a
+  thing to measure rather than assume; `detached` is not set
   there either, since on Windows it opens a console of its own. What a grandchild
   does on that platform, and what it means for `kill()`, is measured under "A
   grandchild holds the host's pipes on Windows only if it is `detached`" below
@@ -533,8 +533,8 @@ interface rather than inventing one. They are written for the surface
   second letter, and a stalled loop no longer changes the answer. The product behaviour
   behind the flake is the next entry's.
 
-- **A grandchild holds the host's pipes on Windows only if it is `detached`, and the
-  tests that need one say so** (SIG-833). SIG-287 skipped every test with a grandchild
+- **A grandchild a node parent starts holds the host's pipes on Windows only if it is
+  `detached`, and the tests that need one say so** (SIG-833). SIG-287 skipped every test with a grandchild
   on Windows because CI saw the pipes close with the child, which was one observation
   and not a measurement. Measured on GitHub's runners, through this PR's CI
   (node 22, 24 and 26 on `windows-latest`): a grandchild started with
@@ -549,7 +549,15 @@ interface rather than inventing one. They are written for the surface
   the cap behave as they do on POSIX. The reading that fits is libuv's: `uv_spawn()`
   puts a child that is not `UV_PROCESS_DETACHED` into a job object of the spawning
   process that ends what is in it when it closes. That is read from the measurement and
-  not from libuv's source, which is not in this repository.
+  and not from libuv's source, which is not in this repository.
+
+  **What this does not say is that Windows cannot leave a grandchild holding the pipes**:
+  every measurement has a node process as the grandchild's parent, and the job is that
+  parent's. A child that is `cmd.exe` (what `shell: true` starts, and what `npm.cmd` runs
+  through), PowerShell or a native program starts its own children with no such job, so
+  a grandchild of one of those is expected to hold the pipes with nobody having asked
+  for `detached`. That was not measured, and the grace and the cap are the answer to it
+  as they are on POSIX.
 
   Seven of the eight tests that were skipped are enabled, and what changed is the
   fixture, never the subject: `test/vt/grandchild.ts` exports `HOLDS_PIPES`, the text
@@ -559,18 +567,18 @@ interface rather than inventing one. They are written for the surface
   `setsid()`, which moves the grandchild out of the group `kill()` signals. The premise
   is pinned in `test/vt/grandchild.test.ts`, which runs everywhere: a detached
   grandchild is still running 500 ms after its parent, and on Windows one that is not is
-  not. Before the fixture was changed the eight failed on node 22 on Windows
-  (run 49724373070); with it seven pass on node 22, 24 and 26 and the eighth is skipped
+  not. Before the fixture was changed the eight failed on node 22, 24 and 26 on
+  Windows (run 49724373070); with it seven pass on node 22, 24 and 26 and the eighth is skipped
   (run 49736890962, the whole suite green on all three).
 
   Three Windows differences came out of enabling them, and each is a line of the fixture
   or the test rather than of the product. **`process.ppid` does not change when the
   parent leaves**: the flooding grandchild of the cap test waits for its parent to be
   gone by `ppid`, and a Windows process keeps the pid of a parent that has gone, so it
-  waited for ever and never wrote (`never ready`, run 49726233398); it asks `process.kill(outer, 0)`
-  there. **`kill()` does not reach a detached grandchild**, since there is no group, so
-  `close` waits for it to end by itself: 15 s for the tests whose grandchild lives
-  `CHATTER_MS`, which is why `afterEach` has a hook timeout of 30 s. That is the
+  waited for ever and never wrote (`never ready`, run 49726233398). A version of that test for Windows has to ask
+  `process.kill(outer, 0)`, and the skipped test says so. **`kill()` does not reach a detached grandchild**, since there is no group, so
+  `close` waits for it to end by itself: 15 s (`CHATTER_MS`) in
+  `should report the exit 250 ms after the pipes went quiet`, which is why `afterEach` has a hook timeout of 30 s. That is the
   limit the entry above states, measured and not changed -- `taskkill /T` is still not
   taken. **A stdout pipe is written with blocking writes on Windows**, so the
   grandchild of `should report the exit at the cap although the pipes never go quiet`

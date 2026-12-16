@@ -7,8 +7,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 /**
  * What a grandchild does when its parent leaves, which is what `HOLDS_PIPES` is for (SIG-833):
- * on Windows one that is not `detached` is killed with its parent, so it cannot hold a pipe
- * past the child's exit, and one that is `detached` goes on.
+ * on Windows one that a node parent starts without `detached` is killed with that parent, so it
+ * cannot hold a pipe past the child's exit, and one that is `detached` goes on. A parent that is not
+ * node (a shell) was not measured.
  */
 
 const dirs: string[] = [];
