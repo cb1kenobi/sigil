@@ -36,15 +36,7 @@ export {
   type KeyModes,
   type MouseReport,
 } from './keys.js';
-export { Line } from './line.js';
-export {
-  type CsiSequence,
-  createParser,
-  MAX_OSC,
-  type Param,
-  type Parser,
-  type ParserHandler,
-} from './parser.js';
+export { type CsiSequence, type Param, type Parser, type ParserHandler } from './parser.js';
 export {
   type ChildExit,
   type EmulatorChild,

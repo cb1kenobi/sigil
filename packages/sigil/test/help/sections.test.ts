@@ -1,5 +1,6 @@
 import { ansi } from '../../src/ansi/index.js';
-import { createSections, renderHelp, resolveHelp } from '../../src/help/index.js';
+import { renderHelp, resolveHelp } from '../../src/help/index.js';
+import { createSections } from '../../src/help/sections.js';
 import { initCommand } from '../../src/parser/command/init-command.js';
 import { parse } from '../../src/parser/parse.js';
 import { Internal, type HelpSection, type Schema } from '../../src/types.js';

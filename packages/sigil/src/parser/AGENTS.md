@@ -2537,7 +2537,10 @@ from `help/index.ts`: re-exporting it made the entry's graph the help screen's,
 201,390 B against 7,242 B as of this change, which is what the ceiling in
 `dist.test.ts` records. `the toolchain's names` there reads every built entry and
 asks that each name is on this one and no other; it is the guard that a name does not
-quietly come back to a public subpath through a barrel. The internal modules that
+quietly come back to a public subpath through a barrel. SIG-1229 later put five template names here
+that bring the renderer's graph with them, which overturned the 7,242 B -- see "The
+non-component half of the no-ticket group" in `packages/cli/AGENTS.md` for why that was
+accepted. The internal modules that
 need `inEnglish()` (`parse.ts`, `routes.ts`) import it from `i18n/engine.ts`, since
 the barrel no longer names it.
 

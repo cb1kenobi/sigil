@@ -165,16 +165,6 @@ export type IRNode = IRElement | IRSlot | IRText;
 const HOSTS = new Set(['box', 'raw', 'text']);
 
 /**
- * Whether a name is one of the three host types.
- *
- * @param name - The tag name.
- * @returns True for `box`, `raw` and `text`.
- */
-export function isHost(name: string): boolean {
-  return HOSTS.has(name);
-}
-
-/**
  * An error about a template, pointed at the template.
  *
  * @param message - What is wrong.
