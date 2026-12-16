@@ -1966,8 +1966,9 @@ function sweepUnused(at: string): void {
  * downloaded into -- the app stopped targeting it -- would otherwise keep its last runtimes for
  * good. So any download, for the host or for a target, also sweeps the other triples with the same
  * rule, the same best effort and the same silence. The triple that was just swept is skipped, and
- * so is anything in `bun-targets/` that is not a real directory: a link there is not followed,
- * because the sweep writes into and removes what it finds.
+ * so is anything in `bun-targets/` that is not a directory. A link to one is followed to where it
+ * points (SIG-1200), as a download into it is, so linking a target to another disk is supported;
+ * what is below it is not (SIG-1182), and the link itself is never removed as dormant.
  *
  * A triple directory that is empty once it has been swept, and has not changed for thirty days, is
  * removed (SIG-1183), with `rmdirSync()`, which refuses a directory that holds anything. The
@@ -1998,11 +1999,15 @@ function sweepTargets(swept: string): void {
     const at = join(root, triple);
 
     try {
-      // `lstatSync()`, so a link that somebody put in `bun-targets/` is not followed out of the
-      // cache: the sweep writes a marker into what it finds and removes what has gone stale
-      if (at !== swept && lstatSync(at).isDirectory()) {
+      // `statSync()`, so a triple directory that is a link is followed to where it points, as a
+      // download into it is (SIG-1200): linking one to another disk is supported. What is below it
+      // is still not followed (SIG-1182), and the link itself is never removed as dormant
+      if (at !== swept && statSync(at).isDirectory()) {
         sweep(at);
-        removeDormant(at);
+
+        if (!lstatSync(at).isSymbolicLink()) {
+          removeDormant(at);
+        }
       }
     } catch {
       // tidying is not the job
@@ -2033,8 +2038,8 @@ function removeDormant(at: string): void {
  * An app that moves from Node to Bun, or back, downloads into one of the two only and would
  * otherwise keep the other's last runtimes for ever, which is the case `sweepTargets()` closes for
  * the cross targets. Same rule, same best effort, same silence, no setting; the directory that was
- * just swept is skipped, and one that is not a real directory is not followed, for the reason
- * `sweepTargets()` gives.
+ * just swept is skipped, and a link where one belongs is followed to where it points, because a
+ * download into it is (SIG-1200).
  *
  * @param swept - The directory `sweep()` has just been run over, which is not swept again.
  */
@@ -2043,7 +2048,9 @@ function sweepHosts(swept: string): void {
     const at = cache(CACHE, runtime);
 
     try {
-      if (at && at !== swept && lstatSync(at).isDirectory()) {
+      // `statSync()`: a `node/` or `bun/` that is a link is followed to where it points, as a
+      // download into it is (SIG-1200)
+      if (at && at !== swept && statSync(at).isDirectory()) {
         sweep(at);
       }
     } catch {
