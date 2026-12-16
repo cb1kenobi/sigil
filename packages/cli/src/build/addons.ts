@@ -440,7 +440,14 @@ export function strayAddons(
     // loader the bundle failed to follow
     const prefix = `${resolve(directory)}${sep}`;
 
-    if ([...held].some((file) => file.startsWith(prefix))) {
+    // owned by this package, and not by one installed below it: what is under a `node_modules` is a
+    // package of its own, as the walk below treats it
+    if (
+      [...held].some(
+        (file) =>
+          file.startsWith(prefix) && !file.slice(prefix.length).split(sep).includes('node_modules')
+      )
+    ) {
       continue;
     }
 

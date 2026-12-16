@@ -9308,8 +9308,14 @@ about what a valid app is would be the worse half of the feature.
   verbatim, never re-signed: an addon that ships signed keeps its signature, an
   unsigned one on Apple silicon is the package's problem exactly as it is with
   `node_modules` (and the binary around it is signed by `signed()`, as before).
-  Windows: the rename-over-a-loaded-file case is handled as above, and it is
-  a verified file is never replaced, so no test makes Windows refuse a rename over a mapped file, and that branch is reasoned rather than observed. What CI did observe, on `windows-latest` with Node 26 and Bun 1.4.4, on `ubuntu-latest` and on `macos-latest`: `examples/xxhash` packaged for each runtime hashes from an empty directory, reuses its cached file, rewrites a truncated one and a same-size corrupt one, and six simultaneous starts on an empty cache all succeed with one file left (SIG-1246's first push). The cache is **not**
+  Windows: the rename-over-a-loaded-file case is handled as above. A verified
+  file is never replaced, so no test makes Windows refuse a rename over a mapped
+  file, and that branch is reasoned rather than observed. What CI did observe, on
+  `windows-latest`, `ubuntu-latest` and `macos-latest` with Node 26 and Bun 1.4.4
+  (the second push of SIG-1246): `examples/xxhash` packaged for each runtime
+  hashes from an empty directory, reuses its cached file, rewrites a truncated
+  one and a same-size corrupt one, and six simultaneous starts on an empty cache
+  all succeed with one file left. The cache is **not**
   cleaned: a hash-named file is small and an old one is harmless, and deleting
   a file another binary of the same app may be loading is the worse bug.
 
@@ -9339,7 +9345,8 @@ about what a valid app is would be the worse half of the feature.
   read, and not what is installed below them. It is an inference from a file's
   presence, so it is held to what it can know: a file whose bytes are an addon
   the bundle carries is not stray (node-gyp leaves a second copy under
-  `build/Release/obj.target/`), and a package with **any** addon carried is not
+  `build/Release/obj.target/`), and a package with **any** addon of its own carried (not one
+  installed below it, which is a package of its own) is not
   scanned, because it has shown it loads by a literal path and another `.node`
   in it is another platform's build or a fixture. The message says the bundle
   "does not reach" the file and says "if" about how the package loads it,
