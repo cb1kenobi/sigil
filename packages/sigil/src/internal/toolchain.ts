@@ -15,6 +15,10 @@
  * documented instead; `byCodeUnit()` and `escapeRegExp()` on `./reference` are the
  * two the toolchain also uses, and stay.
  *
+ * `sleepSync()` is the one name here that was never public: the toolchain's runtime cache
+ * waits out a Windows removal in progress and has no way to block without it, and a fourth
+ * `Atomics.wait` of its own is what SIG-741 removed three of (SIG-1197).
+ *
  * A name added here is not public until it is added to this file, and a new one
  * argues for itself in the ticket that adds it.
  */
@@ -23,3 +27,4 @@ export { inEnglish } from '../i18n/engine.js';
 export { commandSlotIsOptional, usageTakesOptions } from '../help/command-slot.js';
 export { descriptionLine } from '../util/description-line.js';
 export { type DiagnosticParts, splitDiagnostic } from '../util/diagnostic.js';
+export { sleepSync } from '../util/sleep-sync.js';

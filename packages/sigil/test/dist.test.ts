@@ -194,7 +194,7 @@ describe('what importing the package costs', () => {
     'createSpinner',
     'createProgress',
     'createMultiProgress',
-    'clockView',
+    'stopwatch',
     'createTypewriter',
     'largeTextView',
     'createDecrypt',
@@ -1973,6 +1973,7 @@ const TOOLCHAIN = [
   'commandSlotIsOptional',
   'descriptionLine',
   'inEnglish',
+  'sleepSync',
   'splitDiagnostic',
   'usageTakesOptions',
 ];

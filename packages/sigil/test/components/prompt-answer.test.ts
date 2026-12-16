@@ -9,7 +9,6 @@ import {
   number,
   password,
   path,
-  promptAnswerFits,
   select,
   selectKey,
   selectRow,
@@ -18,6 +17,7 @@ import {
   text,
 } from '../../src/components/index.js';
 import { commandPalette } from '../../src/components/palette.js';
+import { promptAnswerFits } from '../../src/components/prompt.js';
 import { parse } from '../../src/parser/parse.js';
 import { type PromptName, type ScreenHarness, screenSetup, tick } from './helpers.js';
 import { describe, expect, expectTypeOf, it } from 'vitest';

@@ -115,7 +115,9 @@ and is refused too. `write()`, `resize()` and
 
 ## Platforms
 
-- **macOS and Linux**, on x64 and arm64, under Node and under Bun.
+- **macOS and Linux**, on x64 and arm64, under Node and under Bun. Under a Node whose libuv
+  is older than 1.52 (Node 22) on Linux, `exited` resolves about 200 ms after the child
+  has gone, because the terminal is kept open until its output has been read.
 - **Windows 10 1809 or newer**, through ConPTY, under Node and under Bun. `exited`
   resolves about a second after the child has gone, because ConPTY's output is
   drained first. There are no signals, so `kill()` ends the child: the exit is code

@@ -777,8 +777,8 @@ scripts it will not run are something a caller has to be told; they arrive as
       this process's number is not asked about (found in review: real output has it, and a stand-in
       that printed pid 4 hid that). The numbers are read out of the text with a pattern for digits and not for its sentences,
       because the sentences are translated and the numbers are not (a French run is a test). They
-      are asked about with `process.kill(pid, 0)`, which is `processIsGone()` in `lock.ts`, the
-      one definition the lock's holder check shares; on Windows libuv answers it from
+      are asked about with `process.kill(pid, 0)`, which is `processIsGone()` from `which.ts`, the
+      one definition the lock's holder check and `@ttylabs/pty` share; on Windows libuv answers it from
       `GetExitCodeProcess`. A process it cannot ask about reads as running, which keeps the
       message. Anything else -- a refusal that names nobody, a non-zero exit that names nobody but the
       manager, a survivor, a `taskkill` that cannot be started -- says "did not end" as before, **and now
@@ -955,10 +955,25 @@ scripts it will not run are something a caller has to be told; they arrive as
       left, at most `COPY_DEADLINE` (10 s) or `LISTEN_DEADLINE` (5 s), and fails as `<step> failed
       after it was given N ms: ...` naming itself. `copyExecutable()` blocks this process (a
       `spawnSync` of `cp`), so no timer can end it and it is **told** its limit: its fourth argument
-      is the `timeout` of that `spawnSync`, an `ETIMEDOUT` that `given()` names. **Not bounded:**
-      Windows copies in process (`copyFileSync`), which nothing in this process can end, so a hang
-      there is still vitest's timeout, and a listening that errors rather than waits is not caught
-      either. The two limits are the rest of the budget: `COPY_DEADLINE` + `LISTEN_DEADLINE` +
+      is the `timeout` of that `spawnSync`, an `ETIMEDOUT` that `given()` names. **Both of the steps
+      left unbounded here have limits since SIG-1165:** Windows copied in process
+      (`copyFileSync`), which nothing in this process can end, so a hang there was vitest's timeout;
+      given a limit it now copies in a child `node` that `spawnSync` kills at the timeout
+      (`copyInChild()`, in `executable.ts`, which is the only way to bound a synchronous call: a
+      worker or a process that can be ended from outside), and with none it copies in place as
+      before, so `compile-real-busy.test.ts`'s copy of `node.exe` costs no extra start. And a
+      `listen` that errored rather than waited (`EADDRINUSE`, `EACCES`) emitted an `error` event with
+      no listener, an uncaught exception that vitest reports against the run and not against the
+      step; `listenOnLoopback()` rejects on it, so `given()` names `starting the server` with the
+      reason. **Proved** on POSIX, where both are reachable: the child copy against a named pipe that
+      nothing writes to for three seconds (`copyFileSync()` blocks opening it, as `cp` does), by
+      itself and as the copy of `stopRealBun()`; and the listen error with a port a second server
+      holds, through `stopRealBun()`'s `port`. **Sabotaged** each: the child's `timeout` removed fails
+      those two copy tests (a copy that ends at three seconds and not at the limit), and the
+      listener removed fails the listen test as `it did not finish` plus the uncaught `EADDRINUSE`.
+      **Not shown:** that Windows takes the child path, since `copyExecutable()` reads
+      `process.platform` and only a Windows run reaches it; the real-bun test is what runs it
+      there. The two limits are the rest of the budget: `COPY_DEADLINE` + `LISTEN_DEADLINE` +
       `LISTING_DEADLINE` + the install's stop and slack is a sum `should leave the install its time
       after a first read that took the whole deadline` holds, and it leaves 10 s of `BUDGET` over.
       That over is room and not a figure to spend. The same sum was 75 s of a 75 s budget when the
@@ -2623,13 +2638,60 @@ asserted by reading the record and the mount's directory back.
       directory for each caller and asserts the error kept (the refusal, or the rename's `EPERM`,
       never `EBUSY`), that the leftover was not returned (twice running for the refusal, which is
       the case where a leftover is looked at again), and the success. With the bare `rmSync` put
-      back all four fail. What it costs: `removeScratch()`'s five retries are about 1.5 s of blocking
-      for an entry that really is held, where the bare call gave up at once. SIG-1131's Windows jobs
-      suggest that holds on node 24 and 26 and not on node 22: the files that refuse three or more
-      removals took about 9 s there against 2 s on 22 (inferred from timings, not measured per call).
-      The Windows flow asks twice (`resolve()`, then the `catch`); not measured on Windows. Not run against a real refusal: SIG-1131's tests hold a scratch
-      directory and a file, and not a cached runtime's entry, so that real answer (`EBUSY` on node 22,
-      `EPERM` on 24 and 26) is the same removal's and is not this site's own.
+      back all four fail.
+    - **What a refused removal costs on Windows, measured per call site, and the one place the retries
+      are cut (SIG-1161).** `removeScratch()` retries a refusal five times, and what that is depends on
+      the node and on what refuses it. Measured on `windows-latest` with a real holder and nothing
+      mocked (PR #1172, a probe since removed; node 22.23.5, 24.23.0 and 26.15.0). `rmSync()` straight
+      over a directory a process has as its working directory, `maxRetries` 0 / 1 / 5 with a
+      100 ms delay: node 22 refuses with `EBUSY` at **0 ms in all three** -- its `rmdir` is not
+      retried -- while node 24 and 26 take **about 105 ms, 305 ms and 2,110 ms**. A refusal that is
+      retried is therefore about **2.1 s** on 24 and later (the ticket's 1.5 s was an estimate),
+      and nothing on 22. Per site: `compile.ts`'s `sigil-compile-*` directory 2.11 to 2.13 s on 24 and
+      26, 0 ms on 22; `fromTarball()`'s staging directory 2.12 s on both and 0 ms on 22;
+      `distrust()`'s entry, held by **a running executable** (a copy of `node.exe` that is running, which
+      is what another build using that runtime is), **2.12 to 2.15 s on 24 and 26 and 6.07 s on 22** --
+      the removal of a file in use is `EPERM`, which node 22 does retry, with a longer back-off than
+      24's. `fetchedGit()`'s and the runtime download's `.partial-*` directory were not given a real
+      holder (SIG-1163 is doing the git one) and are the same `rmSync()` over a directory, so they cost
+      what the first two do. **Retries earn their cost for a holder that lets go.** A directory held
+      for 250 ms is removed after about 0.3 to 0.6 s with the retries (302 to 607 ms over two runs) and not removed without them, and one
+      held for 1,000 ms after 1.51 to 1.54 s, on 24 and 26. On node 22 neither is removed whatever the
+      retries are. So a scanner, or a handle that outlives its child, is the case they serve, and
+      there is no way to tell from the error whether it is the case in hand: `EPERM` reads the same
+      for a scanner and for a program that will run for an hour.
+      **Where they are cut: the second removal of the same entry in one build.** The Windows flow asks
+      twice -- `resolve()` or `bunTargetRuntime()` at the check, and `download()`'s rename `catch`
+      after the rename over the leftover executable is refused -- and measured end to end it was
+      **13.4 s on node 22 and 5.4 to 5.6 s on 24 and 26** before this, of which the two removals were 12.2 s
+      and 4.2 s. When this build was **just refused** the entry (`left` of `true` from the first),
+      what refused it is the same thing the rename was refused by, so `download()` is told
+      (`held`) and the `catch` asks `distrustOnce()` with `retry` false, which is
+      `removeScratch(entry, { retry: false })`: the removal is **still tried, once** -- the holder may
+      have gone in the seconds a download takes, which is why it is not skipped. After: **7.4 s on
+      22 (the first removal's 6.1 s and about 1.3 s of the renames' own retries) and 3.5 s on 24 and
+      26**, the second removal costing about 0.1 s where it cost 2.1 s. An entry this build has not been
+      refused (the first removal worked, or there was none, and the rename was refused anyway) keeps the
+      five retries, since nothing is known about what holds it. **What is not cut, and why.** The
+      first removal of an entry keeps its retries for the reason above, though it is the larger half on node
+      22: cutting it would put a one-shot removal in front of a scanner and leave an entry that
+      the download then has to rename over. `compile.ts`, the staging directories and the runtime's
+      `.partial-*` keep theirs too: each is paid only when the removal is refused, a leftover there is
+      reclaimed by something else, and the 250 ms and 1 s holds above are what the retries are
+      rescuing. The cost is **accepted** at those sites, and recorded here as 2.1 s on node 24 and later
+      and nothing on 22, once per refusal. The `renameWithRetrySync()` calls in `download()` retry too and
+      are about 1.3 s of the totals above; they are not `removeScratch()`'s and were left alone.
+      `removeScratch()`'s `retry` is `remove-scratch-retry.test.ts` (asks `maxRetries` 5, 0, and swallows
+      both ways) and `runtimes-integrity.test.ts` holds the flow: the entry's removals are
+      `[5, 0]` for a refused entry that the rename then refuses, and `[5]` when the entry was not refused
+      first. Sabotaged by ignoring `retry` in `removeScratch()` and by passing `true` where the `catch`
+      passes `!held`: each fails its own test and nothing else. Not run against a real refusal in a
+      test that stays: the numbers above are from a probe, and a test that held a real executable and
+      asserted a time would be a timing test on a runner that stalls (see "A Windows runner stalls once" in
+      `packages/sigil/src/testing/AGENTS.md`). SIG-1131's tests hold a scratch directory and a file, and not
+      a cached runtime's entry, so that real answer (`EBUSY` on node 22, `EPERM` on 24 and 26 for a
+      directory; `EPERM` on all three for a running executable) is the same removal's and is not this site's
+      own.
     - Tests: `dependencies-restore.test.ts` replaces `node:fs`'s `writeFileSync` and `rmSync` for
       the manifest and the `bunfig.toml`; `runtimes-integrity.test.ts` and
       `compile-cleanup.test.ts` in `packages/cli` replace `rmSync` for the scratch directories, and
@@ -2680,8 +2742,8 @@ asserted by reading the record and the mount's directory back.
       too, so an install that works leaves nothing to remove and one that cannot move fails with the
       mount's `CLIError`. The decision is reachable only where nothing is moved -- an upgrade that
       finds nothing newer, and a dry run -- and neither runs a package manager to start a holder, so
-      those two stay mock-only (`scratch-removal.test.ts`). `fetchedGit()` is the same
-      `removeScratch()` behind a `git` child and was not given a case of its own. **How a holder is
+      those two stay mock-only (`scratch-removal.test.ts`). `fetchedGit()` is the exception, and it
+      was first left out: see "A `git` that leaves a process behind" below. **How a holder is
       kept honest.** A process has its working directory only once it has started, and Windows opens
       that handle after `spawn()` returns, so the first run saw the removal succeed on node 26: every
       holder writes `HOLD_READY` and its starter waits for it. PowerShell started detached with no
@@ -2725,8 +2787,42 @@ asserted by reading the record and the mount's directory back.
       preload stop with `the holder never started` and exit 5 rather than go on with nothing held,
       which would have failed later on an assertion about a leftover that was never there.
       **What stays mock-only:** a removal
-      that is refused after a success, for the two reasons above, and every platform that is not
-      Windows.
+      that is refused after a success of `fromTarball()`, for the two reasons above, and every
+      platform that is not Windows.
+
+      **A `git` that leaves a process behind, and what `fetchedGit()` does about it (SIG-1163).**
+      `fetchedGit()` was the one site SIG-1131 did not give a real holder, on the reading that it is
+      `removeScratch()` behind a `git` child and the shared removal's test covers it. It does not: the
+      decision at this site is the `finally` that calls `removeScratch()` and what the error path
+      throws around it, and a bare `rmSync()` put there passes every test of `removeScratch()`.
+      `real-busy.test.ts` has two Windows cases (`describe.runIf(win32)`). The stand-in `git` is a
+      copy of `node` named `git.exe` that a `--require` preload in `NODE_OPTIONS` turns into the
+      stand-in when it was started with a word where a script would be, as `stubManager()`'s native
+      manager is; a `git.cmd` is refused by node without a shell (`notAProgram()`), and `fetchedGit()`
+      starts none. Its `init` starts the holder (`HOLD`, with the repository as its working directory)
+      and waits for `HOLD_READY`, so the handle is the child's before git returns. One case makes
+      `fetch` fail, and asserts that `fetchGit()` throws `git fetch failed ... the remote hung up`
+      with nothing of the removal in it (`REMOVAL_LEAK` and the codes), that one `.partial-*` is left
+      and nothing else, and that the removal of it is really refused. The other is a `resolveGit()`
+      whose fetch worked: **this site can reach the success path with a real refusal, which
+      `fromTarball()` cannot**, because no archive is moved, so the commit is answered and the
+      directory is left for the sweep. What the real refusal answered, in the log of PR #1170's first
+      run: `EBUSY` from `rmdir` on the `repo` directory (errno -4082) on node 22, and `EPERM` from
+      `rm` (errno 1, `Permission denied`) on the scratch directory on node 24 and 26, which is
+      the answer the section above records for the other sites. `fetch` starts with `-c`, which node
+      reads as its own `--check`, so the preload looks for the word `fetch`, `init`, `rev-parse` or
+      `config` among the arguments and not at a position; the stand-in was run on macOS, where only
+      the assertions that need a held directory fail. With `removeScratch()` replaced by a bare
+      `rmSync()` in `fetchedGit()`'s `finally` (the sabotage, run 49727535988, all three Windows jobs), both cases fail for the right reason: the
+      first is handed the removal's error where it expects the `CLIError`, and the second
+      rejects with it where it expects the commit (`EPERM, Permission denied` on node 24 and 26,
+      `EBUSY ... rm` on node 22). The three mock cases of `scratch-removal.test.ts`
+      that keep the error or the success fail with it too, which is what `removeScratch()` being
+      one definition predicts and not a second proof. Measured per case in those two runs: as written, 0.8 to 0.9 s on node 22
+      and 5.1 to 5.5 s on node 24 and 26; with the bare call, 1.0 s on node 22 and 3.0 to 3.1 s on
+      node 24 and 26. The case as written pays two refused removals with their retries (the
+      fetch's and the test's own `refusedRemoval()`), which is a guess at why node 24 and 26 take
+      longer, and not measured. All are far inside `CASE_TIMEOUT`.
 
       **A PowerShell that says nothing is ended and started again by one helper, for the locker
       and the process listing alike (SIG-1213).** The locker's retry (above) and the listing's

@@ -674,23 +674,21 @@ function deferred<T>(): {
 
 describe('overlapping setLocale() calls let the slower loader win', () => {
   it('should end with the later call in effect when the earlier loader is slower', async () => {
-    // the reported shape, with real timers: `fr` resolves after `de` does. After it is
-    // observed to, and not after a longer delay: two timers a few tens of milliseconds
-    // apart can fire the other way round on a loaded runner (SIG-1172)
-    const landed = deferred<void>();
+    // the reported shape, with real timers: `fr` resolves after `de` does. After
+    // `setLocale('de')` has settled, and not after a longer delay or after `de`'s loader
+    // alone: two timers a few tens of milliseconds apart can fire the other way round on a
+    // loaded runner, and `fr` landing between `de`'s loader and `de` taking effect is a
+    // different order from the one reported (SIG-1172)
+    const settled = deferred<void>();
     const de = (): Promise<Catalog> =>
-      new Promise((resolve) =>
-        setTimeout(() => {
-          resolve({ Options: 'de' });
-          landed.resolve();
-        }, 5)
-      );
-    const fr = (): Promise<Catalog> => landed.promise.then(() => ({ Options: 'fr' }));
+      new Promise((resolve) => setTimeout(() => resolve({ Options: 'de' }), 5));
+    const fr = (): Promise<Catalog> => settled.promise.then(() => ({ Options: 'fr' }));
 
     await loadCatalog({ de, fr }, {});
 
     const a = setLocale('fr');
     const b = setLocale('de');
+    void b.then(() => settled.resolve());
     await Promise.all([a, b]);
 
     expect(locale()).toBe('de');

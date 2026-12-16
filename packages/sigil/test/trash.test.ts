@@ -19,7 +19,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { lstat, rm } from 'node:fs/promises';
-import { cpus, freemem, tmpdir } from 'node:os';
+import { cpus, freemem } from 'node:os';
 import { basename, dirname, join, sep } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -652,6 +652,22 @@ describe('trash()', () => {
         'namespace SigilTrash { public static class Bin { public static string Recycle(string path) { return "{\\"path\\":null}"; } } }';
       const POWERSHELL = `${process.env.SystemRoot ?? 'C:\\Windows'}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
 
+      /**
+       * Points the temp directory, which PowerShell reads from `TEMP` and `TMP`, at a
+       * directory of this test's own. A call in compile mode loads its library from a
+       * directory it makes under that one, and nothing removes it until the sweep a call
+       * an hour later makes -- so left in the runner's own, each such call left one
+       * behind, which `pnpm test:leaks` found on Windows (SIG-1164). Here it goes with
+       * the rest, once the PowerShell that held it open has exited. `afterEach` above
+       * puts both variables back.
+       */
+      function ownTemp(): string {
+        const dir = made('sigil-trash-temp-');
+        vi.stubEnv('TEMP', dir);
+        vi.stubEnv('TMP', dir);
+        return dir;
+      }
+
       /** Trashes a fresh file through `recycle()` with this cache, and takes it back out. */
       async function once(
         file: string | undefined,
@@ -839,11 +855,12 @@ describe('trash()', () => {
       it(
         'should sweep the directories an earlier compile left, and only those',
         async () => {
+          const temp = ownTemp();
           const hex = () => randomBytes(16).toString('hex');
-          const old = join(tmpdir(), `sigil-trash-${hex()}`);
-          const fresh = join(tmpdir(), `sigil-trash-${hex()}`);
+          const old = join(temp, `sigil-trash-${hex()}`);
+          const fresh = join(temp, `sigil-trash-${hex()}`);
           // old enough, and not a name the compile makes: someone else's directory
-          const other = join(tmpdir(), `sigil-trash-not-ours-${hex()}`);
+          const other = join(temp, `sigil-trash-not-ours-${hex()}`);
           const dirs = [old, fresh, other];
           try {
             for (const dir of dirs) {
@@ -870,6 +887,7 @@ describe('trash()', () => {
       it(
         'should still trash from a file, and touch no cache, where the helper cannot be loaded from bytes',
         async () => {
+          ownTemp();
           const file = join(made('sigil-trash-refused-'), 'sigil', 'trash.bin');
 
           // what a refused `Assembly.Load(byte[])` falls back to -- the library loaded from a file -- asked for directly:

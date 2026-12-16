@@ -780,6 +780,10 @@ describe('the disk usage visualizer', () => {
       await m.term.press('r');
       // the scan is held, so the counts are read on the progress timer
       await until(() => expect(m.screen()).toMatch(/scanning \d+ files/));
+      // and still there a progress tick later: a line that showed and was then cleared is
+      // the bug, and nothing marks the moment it would have gone, so this one is a fixed wait
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      expect(m.screen()).toMatch(/scanning \d+ files/);
       await m.term.press(KEYS.down);
       // not waited for: the key was handled when it returned, and the line is meant to survive it
       expect(m.screen()).toMatch(/scanning \d+ files/);

@@ -336,7 +336,7 @@ SIG-329. `fonts/DejaVuSans.ttf` is looked in after every face and every
 - **The guard derives what the components draw rather than listing it.** Two
   halves. Every data export of `@ttylabs/sigil/components` is walked for its
   strings -- the spinner sets, `OUTCOME_SYMBOLS`, `PROMPT_SYMBOLS`,
-  `LOG_SYMBOLS`, `CP437`, `ASCII` -- with `treeGlyphs()` in each style and the
+  `CP437`, `ASCII` -- with `treeGlyphs()` in each style and the
   registry's `spinner-frames.ts`, which ships as a file for `sigil add` rather
   than as an export; a new export is covered without being named. Then the
   string and template literals of `packages/sigil/src/components/*.ts`, parsed
