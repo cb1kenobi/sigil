@@ -40,6 +40,12 @@ export class Line {
    * back together; nothing reflows on it.
    */
   wrapped = false;
+  /**
+   * Whether the last column is padding: a wide character did not fit in it, so it was left
+   * blank and the character began the next row. Only meaningful with `wrapped`, and a copy
+   * leaves that blank out, since the program never wrote it.
+   */
+  padded = false;
   readonly width: number;
 
   constructor(width: number, bg: number = DEFAULT_COLOR) {
@@ -73,6 +79,7 @@ export class Line {
     }
     if (from <= 0 && end >= this.width) {
       this.wrapped = false;
+      this.padded = false;
     }
   }
 
@@ -139,6 +146,8 @@ export class Line {
       next.clear(keep - 1, keep, bg);
     }
     next.wrapped = this.wrapped;
+    // a row cut shorter no longer ends in the padding, and one padded wider is not it either
+    next.padded = this.padded && width === this.width;
     return next;
   }
 

@@ -1,10 +1,12 @@
 import { createInlineCanvas } from '../../src/canvas/index.js';
+import { TerminalView } from '../../src/components/terminal-view.js';
 import { box, type Element, text } from '../../src/element/index.js';
 import { createInput } from '../../src/input/index.js';
 import { enableSelection, render } from '../../src/renderer/index.js';
 import { Cascade, parseStylesheet } from '../../src/style/index.js';
 import { createTerminal, type Terminal } from '../../src/terminal/index.js';
 import { Screen, screenStream } from '../../src/testing/screen.js';
+import { createEmulator } from '../../src/vt/emulator.js';
 import { describe, expect, it } from 'vitest';
 
 /**
@@ -296,5 +298,91 @@ describe('selection over a rendered tree', () => {
     expect(h.screen.clipboard).toEqual([]);
     input.stop();
     view.dispose();
+  });
+});
+
+describe('selection over a terminal view', () => {
+  /** A view over an emulator with two lines in it, and the app's own selection wired up beside it. */
+  async function mountView(onSelect?: (text: string) => void) {
+    const h = harness();
+    h.terminal.write('building...\r\n');
+    const vt = createEmulator({ cols: 12, rows: 2 });
+    vt.write('hello world\r\nsecond line');
+    const backend = createInlineCanvas({ height: 2, terminal: h.terminal, width: 12 });
+    const view = render(
+      () =>
+        TerminalView({
+          emulator: vt,
+          onInput: () => {},
+          onSelect,
+          props: { height: 2, width: 12 },
+        }),
+      { backend, colorLevel: 3, terminal: h.terminal }
+    );
+    const input = createInput({
+      mouse: { surface: view.backend },
+      root: view.root,
+      terminal: h.terminal,
+    });
+    const selection = enableSelection(view, input, { copyOnRelease: true });
+    answerCursor(h);
+    await flush();
+    view.frame();
+    return {
+      h,
+      selection,
+      stop() {
+        input.stop();
+        view.dispose();
+      },
+      vt,
+      view,
+    };
+  }
+
+  it('should select in the view and leave the app-wide selection with nothing to copy', async () => {
+    // the view takes the drag, so the router's own driver never sees a move to make a
+    // selection of: one highlight, one copy, and nothing written to the clipboard behind it
+    const picked: string[] = [];
+    const m = await mountView((text) => picked.push(text));
+
+    m.h.feed(`${ESC}[<0;7;2M`);
+    m.h.feed(`${ESC}[<32;11;2M`);
+    m.h.feed(`${ESC}[<0;11;2m`);
+    m.view.frame();
+
+    expect(picked).toEqual(['world']);
+    expect(m.selection.current).toBeUndefined();
+    expect(m.h.screen.clipboard).toEqual([]);
+    m.stop();
+  });
+
+  it('should leave the drag to the app-wide selection when the view has no onSelect', async () => {
+    // the text would have nowhere to go, and an app that copies through `enableSelection()` is the
+    // one that had a selection over the view before it could select for itself
+    const m = await mountView();
+
+    m.h.feed(`${ESC}[<0;7;2M`);
+    m.h.feed(`${ESC}[<32;11;2M`);
+    m.h.feed(`${ESC}[<0;11;2m`);
+    m.view.frame();
+
+    expect(m.h.screen.clipboard).toEqual([{ selection: 'c', text: 'world' }]);
+    m.stop();
+  });
+
+  it('should select with Shift over a child that has the mouse, and the router still has none', async () => {
+    const picked: string[] = [];
+    const m = await mountView((text) => picked.push(text));
+    m.vt.write('\x1b[?1002h\x1b[?1006h');
+
+    m.h.feed(`${ESC}[<4;7;2M`);
+    m.h.feed(`${ESC}[<36;11;2M`);
+    m.h.feed(`${ESC}[<4;11;2m`);
+    m.view.frame();
+
+    expect(picked).toEqual(['world']);
+    expect(m.selection.current).toBeUndefined();
+    m.stop();
   });
 });

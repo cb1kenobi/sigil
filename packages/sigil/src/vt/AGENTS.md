@@ -166,7 +166,8 @@ and `TextDecoder`, which is what the zero-dependency rule asks of it.
   century does. The tracking mode decides what is sent: X10 a press alone, normal adds
   the release and the wheel, button adds motion with a button held, and any adds motion
   with none. Shift is how a terminal lets a person select over a program that has the
-  mouse, so a shifted event is not sent and the router's own selection gets it.
+  mouse, so a shifted press is not sent: the view's own selection takes it (SIG-826,
+  below).
   A drag that began in the view and left it is still the child's: its moves and its
   release are held to the nearest edge cell, as xterm holds them, rather than dropped.
   Dropping the release left the child with the button down, so vim stayed in its drag
@@ -202,7 +203,7 @@ and `TextDecoder`, which is what the zero-dependency rule asks of it.
   respected, and `WHEEL_ROWS` times, the count the history scrolls by. Only on the
   alternate screen -- the main screen's wheel is still the history -- only while
   `mouse` is `'none'` (a child that tracks the mouse is sent the report, and Shift over
-  it is still the router's selection, not arrows), and only with an `onInput` to send
+  it is still the view's selection, not arrows), and only with an `onInput` to send
   them to. The wheel left and right is nothing.
 
 - **The link table is swept when it grows, and nothing a cell holds is ever moved or
@@ -291,6 +292,94 @@ and `TextDecoder`, which is what the zero-dependency rule asks of it.
   appends clears a selection over it on every line, as the renderer's rule already
   says of a log that follows its tail. See `a selection over a terminal view` in
   `test/components/selection-under-movement.test.ts`.
+
+- **A drag selects in the view, over the stream and not over the screen, and Shift is how
+  a child that has the mouse is selected from (SIG-826).** The router's selection is two
+  cells of the painted grid, which is why a scroll drops it (the entry above) and why it
+  could not reach a row that is not on the screen: copying from the history was not a
+  missing key but a model with no such row. So the view keeps its own, in
+  `src/vt/selection.ts`, whose cells are named by **stream row** -- `emulator.scrolled`
+  plus the index `Emulator.line()` takes -- which a row keeps as it moves from the screen
+  into the history. Output arriving, a page key, the wheel and a drag held past the edge
+  all leave it on its text -- where there is a history for the rows to go into: a
+  `scrollback` of 0, or a scroll region that does not begin at the top, redraws in place and
+  `scrolled` does not move, so the highlight stays over cells that now hold other text -- and the paint highlights what is on screen of it with
+  `Painter.overlay()` and `selectedStyle()`, the renderer's own toggle of reverse video,
+  so colour level 0 draws none and copies the same. Modelled on kitty and WezTerm
+  (selection anchored to the scrollback, joined across wraps, Shift the bypass for a
+  program that grabs the mouse), on xterm and Windows Terminal for the Shift convention,
+  and on iTerm2 for scrolling by dragging past an edge. Where those disagree the choices
+  below are the ones the disagreement left. **The Shift path is only as good as the host:**
+  a sigil app has mouse tracking on at its own terminal, and in xterm, kitty, WezTerm and
+  Windows Terminal Shift-drag is then the host's selection and the report never arrives (see
+  "Selection and the clipboard" in `src/input/AGENTS.md`); it reaches the view where the host
+  passes it on, iTerm2 and Terminal.app. Selecting a tracking child's history from the others
+  needs a way in that does not depend on the host, which is a ticket of its own.
+
+  **Who gets a press is decided once, at the press, and the drag stays with it.** The view
+  takes none without `onSelect`: its text has nowhere to go, and a view that took the drag
+  would draw a highlight nobody could copy and leave an app's `enableSelection()` copy
+  nothing. With it, a left press with no Ctrl or Alt is the view's selection when the child has not taken the mouse
+  (or there is no `onInput` to send it to, which makes the view read-only) and when Shift is
+  down, and the child's otherwise. Moves and the release follow the press: a Shift let go
+  mid-drag does not turn the rest of it into reports for a child that never saw the press,
+  and a child that turns tracking on mid-drag is not sent a release for a press it never saw,
+  which includes the screen switching or resizing under the drag: it drops the selection
+  and keeps swallowing the drag to its release. A press the view
+  takes is **not stopped**, because a click focusing the view is the press's default action
+  and `stop()` suppresses it; its moves and its release **are** stopped, so that
+  `enableSelection()` over the whole canvas does not also select the cells under a drag the
+  view is making, which would draw two highlights and copy twice. Alt and Ctrl presses are
+  left to the router, which makes a block of them: a rectangle of the screen is a thing the
+  grid model is right about. `selectable: false`, on the view or the nearest ancestor that
+  says anything, turns the view's selection off for the reason it turns the router's off.
+
+  **What a copy holds.** A row that ended in a break is followed by a newline and a row that
+  **wrapped** (`Line.wrapped`, which the emulator kept and nothing read until this) is not, so a
+  line a program printed copies as one line however many rows it took, history included.
+  The cells at the end of a wrapped row are text -- a space the wrap fell after was written
+  by the program, bar the one column a wide character did not fit in, which the emulator
+  left blank and marked (`Line.padded`) -- so only a row that did not wrap is cut at its last written cell, where
+  the blanks are an erased row's. The second column of a wide character is nothing, and a
+  range beginning on one begins on the first column, so a cluster is copied whole. Both ends
+  are inclusive and a click selects nothing, as the router's do. `onSelect(text)` is called
+  when the button is let go, and not for an empty text -- a drag over one blank row -- for
+  the reason `copy()` refuses one: an OSC 52 of nothing clears a clipboard. **There is no
+  key for copy**, for the reason `enableSelection()` has none and a sharper one: every key
+  a focused view has is the child's.
+
+  The flag is cleared where a row stops running on: an erase that reaches the last column
+  does it, as xterm's `ClearRight()` does, so a shell that redraws a shorter command copies as
+  the new text and not as the old row with its blanks; a cell written to the last column clears
+  `padded`, so a space the program wrote over padding is kept. Nothing reflows, so a wrapped row
+  that is on the screen when the view is widened keeps its old margin in a copy
+  (`abcde   fgh`) and loses `padded`; rows already in the history keep their own width.
+
+  **Dragging past an edge reads the history.** A move above the view goes back one row, and
+  a timer (60 ms) goes on doing it while the pointer is held there (moves along the edge
+  add no more notches: the clock reads the rows once it is running), since a held button
+  sends nothing while the pointer is still; below the view goes forward, and coming back
+  inside stops the timer, as do the release and the view being disposed. The wheel while a
+  drag is held scrolls as it always does and the focus end follows the pointer, which has
+  not moved but is now over other text -- while output arriving does **not** move it, which
+  is the difference between a pointer and a stream position and what a terminal does. The
+  alternate screen has no history, so there is no edge scroll there.
+
+  **When it is dropped.** A left press, the program switching between the main and the
+  alternate screen, and the screen changing size: the cells it names are a screen that is
+  not there. Rows the history has since cut are read as what is left, and a range wholly
+  before the oldest row as nothing. A program redrawing a row in place under it does not
+  drop it -- the rule for any text that changes in place -- and neither does typing.
+
+  **Left for later.** Double-click for a word and triple-click for a line need a click
+  count the router does not carry (`MouseEvent` has none, and a timer here would be a second
+  definition of "double"); a block selection and Shift-click to extend are in every
+  terminal and in no ticket; and a router selection overlapping the view's toggles the
+  highlight twice where they meet. Pinned by
+  `test/components/terminal-view-selection.test.ts`, two wire tests in
+  `terminal-view.test.ts`, and `selection over a terminal view` in
+  `test/renderer/mouse.test.ts`, which fails if the view stops taking the moves from the
+  router.
 
 ### The Kitty keyboard protocol, as the child's side of it (SIG-829, SIG-867)
 
@@ -995,5 +1084,5 @@ interface rather than inventing one. They are written for the surface
 - **The Kitty keyboard protocol's event types and alternate keys (flags 2 and 4)**, which
   need a router that decodes a release and a `Key` that carries the shifted and base-layout
   keys. See "The Kitty keyboard protocol" above.
-- **Selection over a program that tracks the mouse**, beyond Shift handing the events
-  back, and copying from the history.
+- **Selecting by word and by line**, a block selection and Shift-click to extend, which
+  SIG-826 left out: see "A drag selects in the view" above.
