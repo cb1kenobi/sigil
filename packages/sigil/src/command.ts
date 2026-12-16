@@ -130,7 +130,8 @@ export type ArgumentsOf<N extends readonly unknown[], M extends readonly unknown
  * `N` and `M` exist for one thing, the type of an argument `transform`'s value (SIG-1154):
  * the names and the `multiple` flags of `args`, read by a mapped tuple each in the constituent
  * that carries `ArgumentsOf`. Nothing returns them, and an explicit type argument list stops them
- * being inferred, so the value is `any` there. The other constituent spells the wide list with
+ * being inferred, so the value is `string | string[]` there, as it is for a bare `Schema.commands`
+ * literal. The other constituent spells the wide list with
  * `ArgumentUntyped`, which has no signature to add: two constituents that each gave one would
  * leave the arrow no contextual signature at all. An option's value is typed by its key, which is
  * `OptionDeclarations`' own pattern and needs nothing here.
