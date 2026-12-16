@@ -42,13 +42,13 @@
  * measured. Run it with nothing else on the machine and compare ranges rather than single numbers.
  */
 import { join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const args = process.argv.slice(2);
 const distAt = args.indexOf('--dist');
 const DIST =
   distAt === -1
-    ? new URL('../dist/', import.meta.url).pathname
+    ? fileURLToPath(new URL('../dist/', import.meta.url))
     : resolve(args.splice(distAt, 2)[1] ?? '');
 const SIZES = args.length > 0 ? args.map(Number) : [1000, 4000, 16000];
 const SAMPLES = 7;
