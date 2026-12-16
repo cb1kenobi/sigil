@@ -115,7 +115,15 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   would have lost something, since nothing can tell those apart beforehand. It is gated
   by `endsReadAtHangup()` on the platform and the libuv version, so a Node with libuv 1.52 or
   later (24.22 and 26 on CI) keeps the immediate exit, and an earlier 24.x does not; a name from node-pty that is not a string, or a device that will
-  not open, leaves things as they were. The alternatives were a poll of the pid to hand
+  not open, leaves things as they were. The terminal that is held also stays a terminal for those 200 ms: the
+  line discipline of a child that left it cooked echoes what is written to it, so a key
+  typed after the child ended came back through `onData` as the child's own output
+  (`xxxxxxxxxxENDzz\r\nzz\r\n...`, on Node 22 on `ubuntu-latest`, found by review and
+  confirmed on CI by `should not give back as output what is written to a child that has
+  just ended`). `write()` therefore asks `kill(pid, 0)` first and drops the write for a
+  child that has gone, only where the terminal is held; a write in the moment between
+  the child's end and that question is still echoed, as it would be to a terminal whose
+  child is alive. The alternatives were a poll of the pid to hand
   the descriptor back sooner, which is a timer per child for a latency nobody has asked
   for and which brings the hangup back the moment the descriptor is closed, so the
   backlog would have to be read first, and writing the limit down and asserting less, which leaves `exited`'s promise
@@ -159,7 +167,7 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   `CreateProcess` drops them from the last part of a path, so `run.cmd.` would start
   `run.cmd` -- the way round Node's first fix, CVE-2024-36138. Here the lookup refuses
   such a name before the check is reached, measured on CI as `ENOENT`: Node's `fs` asks
-  Windows with a `\\?\` path, which is not normalized, and `.` is no extension
+  Windows with a `\\?` path, which is not normalized, and `.` is no extension
   `PATHEXT` names, so `whichSync()` finds nothing. The pattern allows for them anyway,
   as Node's check does, because that is the lookup's behaviour rather than a promise of
   it; the test asserts only that such a name never starts.

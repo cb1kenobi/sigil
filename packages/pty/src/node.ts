@@ -106,18 +106,19 @@ export function endsReadAtHangup(uv: string | undefined, platform: string): bool
  * it does not give, or a device that cannot be opened, leaves things as they were.
  * `O_NOCTTY` keeps a process with no terminal of its own from taking this one.
  *
- * @returns What closes it, which is to be called once the exit has been reported.
+ * @returns What closes it, which is to be called once the exit has been reported, or
+ * nothing where it could not be held.
  */
-function holdSlave(child: NodePtyChild): () => void {
+function holdSlave(child: NodePtyChild): (() => void) | undefined {
   const name = (child as { ptsName?: unknown }).ptsName;
   if (typeof name !== 'string' || name === '') {
-    return () => {};
+    return undefined;
   }
   let fd: number;
   try {
     fd = openSync(name, fsConstants.O_RDWR | fsConstants.O_NOCTTY);
   } catch {
-    return () => {};
+    return undefined;
   }
   let held = true;
   return () => {
@@ -131,6 +132,16 @@ function holdSlave(child: NodePtyChild): () => void {
       }
     }
   };
+}
+
+/** Whether a process has ended and been reaped, which node-pty does in a thread of its own. */
+function gone(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (e: unknown) {
+    return (e as NodeJS.ErrnoException).code === 'ESRCH';
+  }
 }
 
 /** A signal's name from its number, as `ChildProcess` reports one. */
@@ -189,7 +200,7 @@ export function spawnNode(launch: Launch, deliver: (data: Uint8Array) => void): 
   // ended can be seen: the kernel asks whether the terminal is hung up when it is polled
   const release = endsReadAtHangup(process.versions.uv, process.platform)
     ? holdSlave(child)
-    : () => {};
+    : undefined;
   const encoder = new TextEncoder();
   child.onData((data) => {
     deliver(typeof data === 'string' ? encoder.encode(data) : data);
@@ -198,7 +209,7 @@ export function spawnNode(launch: Launch, deliver: (data: Uint8Array) => void): 
     // node-pty reports the exit once the terminal's output has been read to its end,
     // so nothing the child wrote is still on its way
     child.onExit((exit) => {
-      release();
+      release?.();
       resolve(nodeExit(exit));
       if (windows) {
         // node-pty on Windows closes nothing when a child ends by itself: the pseudoconsole
@@ -236,6 +247,13 @@ export function spawnNode(launch: Launch, deliver: (data: Uint8Array) => void): 
       }
     },
     write(data) {
+      // with the terminal held open after the child has gone, its line discipline is still
+      // there, and echoes what is written to it back as though the child had written it:
+      // a key typed as the child ends has nowhere to go. The child is asked about only
+      // then, and a write in the moment between its end and this question is echoed
+      if (release !== undefined && gone(child.pid)) {
+        return;
+      }
       child.write(data);
     },
   };

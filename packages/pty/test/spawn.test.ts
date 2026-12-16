@@ -237,9 +237,9 @@ describe('spawn() under Node', () => {
         });
         await out.until('END');
         // written only once the child is gone, since while it is alive its terminal echoes
-        // what is written to it, as any terminal does: `/proc` is what says so
+        // what is written to it, as any terminal does
         while (!done) {
-          if (ended(pty.pid)) {
+          if (!alive(pty.pid)) {
             pty.write('zz\r');
           }
           await new Promise((resolve) => setImmediate(resolve));
