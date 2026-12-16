@@ -1948,6 +1948,12 @@ All figures are as of 2026-12-14.
   timing fits, and no probe reproduced those symptoms. SIG-1162 was not this either, and was
   explained: it is a PowerShell started detached, which ends at once (the entry on it in
   `packages/sigil/src/extensions/install/AGENTS.md`).
+  The four slow first reads of the process listing that SIG-1127 and SIG-1213 recorded (17.2 s, past 20 s and
+  two of 40 s) were 9.5 to 12.9 minutes into their jobs, beside files that ran at 1.5 to 31 times their
+  usual duration in the same minutes, one of the four on node 24; two start inside the 3 to 11
+  minutes this entry found, and two are later and unattributed. The tests read the table with Bun now
+  (SIG-1166), which does not ask WMI, and "The listing is read with Bun on Windows" in
+  `packages/sigil/src/extensions/install/AGENTS.md` has the figures.
 - **The two files that failed on a spawn are given the budget a `git` test is
   (SIG-1235).** `spawn.test.ts` (`runOnTerminal()`) and the `closed-pipe.test.ts` of
   `@ttylabs/cli` kept vitest's 10 s, and five runs of four cases failed in three PRs on
