@@ -254,6 +254,36 @@ describe('spawn() under Node', () => {
     }
   );
 
+  it.skipIf(process.platform !== 'linux')(
+    'should drop a write to a child that has ended before this process was told, on every Node (SIG-1245)',
+    async () => {
+      // the terminal is not held open under Node 24 and 26, so nothing here reads the hangup
+      // until the loop turns: a write in between is to a terminal whose line discipline is
+      // still there, and was echoed. Blocked synchronously until the child is gone, which
+      // is what a loop that is busy for a moment is, so that it is certain rather than a
+      // race the test hopes to lose. node-pty waits for a child in a thread of its own, so
+      // the pid goes while nothing here has been told
+      const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        const pty = spawn(process.execPath, [fixture('flood.mjs'), '10']);
+        const out = read(pty);
+        const pause = new Int32Array(new SharedArrayBuffer(4));
+        const start = Date.now();
+        while (alive(pty.pid) && Date.now() < start + 10_000) {
+          Atomics.wait(pause, 0, 0, 5);
+        }
+        expect(alive(pty.pid)).toBe(false);
+        pty.write('zz\r');
+        await pty.exited;
+        await sleep(250);
+
+        expect(out.text()).toBe('xxxxxxxxxxEND');
+      } finally {
+        quiet.mockRestore();
+      }
+    }
+  );
+
   it('should stop calling a listener once it has been removed', async () => {
     const pty = spawn(process.execPath, [fixture('wait.mjs')]);
     const out = read(pty);

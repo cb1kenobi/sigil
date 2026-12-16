@@ -39,3 +39,7 @@ jobs:
           echo "passed=$ok failed=$bad"
           for f in $(grep -l "expected" probe/out-*.log | head -3); do echo "== $f"; grep -m3 -A3 "expected" "$f"; done
           [ "$bad" = 0 ]
+      - name: Run the deterministic test
+        if: always()
+        run: |
+          for i in $(seq 1 20); do pnpm exec vitest run packages/pty/test/spawn.test.ts -t "SIG-1245" 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | grep -E "Tests |expected" ; done | sort | uniq -c
