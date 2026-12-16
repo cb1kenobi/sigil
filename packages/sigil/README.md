@@ -4394,8 +4394,8 @@ The types of a calendar are published from `@ttylabs/sigil/components/calendar`:
   the first the styled options, the second the prompt's.
 - `CalendarGrid` is a grid built once: its `element` to place, its `width`, and
   `update(view)` to say what to show as often as that changes. `GridView` is what it is
-  told: `year`, `month`, `selected`, `min` and `max` as `dayKey()`s, and `stable` to keep
-  all six rows.
+  told: the `year` and the `month` (1-12), `selected`, `min` and `max` each as a `dayKey()`,
+  and `stable` to keep all six rows.
 - `Day` is `{ year, month, day }`, the month 1-12 as in the parser's `date` type, and
   `DateParts` is a `Day` with an optional `hour`, `minute` and `second`: the fields a
   date prompt shows.
@@ -4873,8 +4873,9 @@ It rejects with `PromptError` where there is no terminal, like the others.
 
 `AutocompleteOptions<T>` is what `autocomplete()` takes, and `AutocompleteSource<T>` is
 its `source`: `(term, signal)` to the choices, or a promise of them.
-`AutocompleteRange<T>` is what a source answers when the term is a place in a longer
-line, as a REPL's completion is: `{ from, to, items }`, where the chosen item replaces
+`AutocompleteRange<T>` is what a REPL's `completer` answers -- an
+`AutocompleteRangeSource`, `(line, cursor, signal)`, in place of a `source` -- when the term
+is a place in a longer line: `{ from, to, items }`, where the chosen item replaces
 `line.slice(from, to)`.
 
 `@ttylabs/sigil/components/fuzzy` is the match under the ranking: `fuzzyMatch(query,
@@ -5189,9 +5190,9 @@ reads the process's code as ever. `end(code)` throws a
 `app.exited.then((code) => line.end(code))` never hands `end()` a code it refuses.
 
 `CommandLineOptions` is what `commandLine()` takes, and `CommandReplOptions` what
-`commandRepl()` does: `schema`, `importModule`, `locale` and `settings`, and the latter
-also `repl()`'s options but `onSubmit`. `CommandLineSession` is the `exit()` and
-`history()` the REPL's own commands act on, and `CommandLineOutput` is where a run's
+`commandRepl()` does: `schema`, `importModule`, `locale` and `settings`, the first also a
+`session` and the second `repl()`'s options but `onSubmit`. `CommandLineSession` is the
+`exit()` and `history()` the REPL's own commands act on, and `CommandLineOutput` is where a run's
 `stdout` and `stderr` go. A run resolves with a `CommandLineResult`, `exitCode` and, where
 there is one, the `value` the command returned and its `format`, and `commandRepl()` with a
 `CommandReplResult`, which is the `exitCode` the session ended on. `CommandLine` is what
@@ -6332,7 +6333,7 @@ view through the roles and through `.sigil-diff-add`, `.sigil-diff-remove`,
 bold are gone and the `+` and `-` markers say which side a line is on.
 
 `DiffOptions` is what `diff()` takes: `context`, `layout`, `width`, `wrap`, `lineNumbers`,
-`intraline`, `lang`, `highlight` and the styled options. A `DiffInput` -- two texts, a
+`intraline`, `lang`, `highlight`, `offset`, `env`, `platform` and the styled options. A `DiffInput` -- two texts, a
 `patch`, or `files` -- is what `diff()` and `diffView()` are asked to show. A patch is read
 into `DiffFile`s, each with its `hunks`; a `DiffHunk` has its `DiffLine`s, and
 `hunkLinesPatch()` takes `HunkLinesOptions`, `{ reverse }`. `diffSequence()` returns the
@@ -7181,7 +7182,8 @@ class on the element.
 
 `ImageSource` is what `image()` draws: PNG bytes, or the `RgbaImage` a decoder makes.
 `ImageOptions` is its `ImageViewOptions` -- `width`, `height` and `fit`, an `ImageFit` of
-`'contain'`, `'cover'` or `'fill'` -- and the styled options; `imageView()` takes the `ImageViewOptions` alone.
+`'contain'`, `'cover'` or `'fill'` -- and the styled options; `imageView()` takes the
+`ImageViewOptions` alone.
 
 #### A treemap
 
@@ -7884,10 +7886,10 @@ each column on screen that sorts, which a footer folds into `1/2/3 sort`, and
 takes the same options as `describeListView()` after the tables.
 
 `DataTableProps<T, K>` is what `DataTable` takes. `DataTableColumns<T>` is its
-`columns`, a list of them or a signal of one, and a `DataTableColumn<T>` is a column of
+`columns`, a list of them (a bare string is a column named so) or a signal of one, and a `DataTableColumn<T>` is a column of
 `table()` with a `value`, a `format`, `width`, `minWidth`, `grow`, `priority` and
 `descendingFirst`. `DataTableSort` is `{ column, descending }`, what a table is sorted by.
-`DataTableControl<K>` is what `dataTableControl()` makes, a list's control with the
+`DataTableControl<K>` is what `dataTableControl()` finds for a table, a list's control with the
 `sort` and `sortBy()`, and `DataTableDescriber` is the part of a router that
 `describeDataTable()` needs, a `describe(keys, options)`.
 
@@ -8805,7 +8807,7 @@ const css = `
 background meant to fill the menu goes there as well as on the box.
 
 `DropdownProps<T>` is what `Dropdown` takes: `options`, `value`, `onChange`,
-`placeholder`, `width`, `disabled`, `menuClass`, `input` and `props`.
+`placeholder`, `width`, `disabled`, `menuClass`, `ascii`, `input` and `props`.
 
 #### A key-help footer
 
@@ -9213,7 +9215,7 @@ and from `@ttylabs/sigil/components`:
   `parseFlf(source)` reads a `.flf` file into one and throws on a file that is not
   one, and `renderFiglet(value, font, options)` is what lays a string out in it,
   returning one string per row, padded to a rectangle. `LargeTextOptions` is what
-  `largeText()` and `largeTextView()` take -- the `font` and the styled options -- and
+  `largeText()` and `largeTextView()` take -- the `font`, a `layout` and the styled options -- and
   `FigletOptions` is what `renderFiglet()` does: a `layout`, a `FigLayoutMode` of
   `'full'`, `'kern'` or `'smush'`, in place of the font's. A `FigFont` is what `parseFlf()`
   returns: its `height`, `baseline`, `hardblank`, `comment`, `characters`, a
