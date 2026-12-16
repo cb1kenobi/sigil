@@ -194,7 +194,7 @@ describe('what importing the package costs', () => {
     'createSpinner',
     'createProgress',
     'createMultiProgress',
-    'clockView',
+    'stopwatch',
     'createTypewriter',
     'largeTextView',
     'createDecrypt',
