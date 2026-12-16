@@ -1,0 +1,30 @@
+name: SIG-1075 probe (temporary, removed before ready)
+on:
+  pull_request:
+    paths: ['.github/sig-1075-probe.sh', '.github/workflows/sig-1075-probe.yml']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        manager: ['yarn@1.22.22', 'yarn@1.22.19', 'pnpm@9.15.9', 'pnpm@8.15.9', 'pnpm@7.33.7']
+        node: [22]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Install the manager into a prefix
+        shell: bash
+        run: |
+          npm install --prefix "$RUNNER_TEMP/mgr" "${{ matrix.manager }}"
+          echo "$RUNNER_TEMP/mgr/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Probe
+        shell: bash
+        run: |
+          kind=$(echo "${{ matrix.manager }}" | cut -d@ -f1)
+          bash .github/sig-1075-probe.sh "$kind"
