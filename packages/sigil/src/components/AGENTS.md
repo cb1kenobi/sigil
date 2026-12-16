@@ -17149,8 +17149,7 @@ was reached, the measurements and the sabotage pass are in
   claimed, the prompt's own case. Three more on `pastedBlock()`'s pattern -- a tab
   dropped, a line break dropped, nothing dropped -- each fail the prompt's tests.
 - **Not done:** undo; soft wrap; `charLimit`; select-all, a double-click word and
-  a scroll bar; indenting a selection with Tab; an incremental highlight for
-  Markdown (SIG-382 and SIG-848 did the rest); and `multiline()` onto the element.
+  a scroll bar; indenting a selection with Tab; and `multiline()` onto the element.
 
 - **A selection over a component that moves its own content (SIG-883).** The renderer drops
   a selection when a box under it scrolls, and hears it through `Element.scrollTo()`'s mark
@@ -17309,10 +17308,12 @@ measurements, the review findings and the sabotage pass are in
   that line; a search for a closing delimiter is a `finder()` that remembers where
   it found the next one, or that there is none, for searches that only move
   forward; a line's backtick runs are read once and a code span's closer found by a
-  cursor per run length; and Markdown's searches are made once per document rather
+  cursor per run length; and Markdown's searches were made once per document rather
   than per line. That last one was a review finding before any test ran: per line,
   a `[` with no `]` after it scanned to the end of the document from every line
-  that had one. `linear time` in `test/components/highlight.test.ts` reads sixty-two
+  that had one. Markdown is read a line at a time now (SIG-849) and a search is over
+  the line's own text, so there is no scan past the line left for `finder()` to
+  remember. `linear time` in `test/components/highlight.test.ts` reads sixty-two
   pathological inputs at 32K characters and at eight times that, best of seven
   with the sizes taking turns, and asks that the larger cost less than three times
   eight -- linear is eight and quadratic sixty-four. The backtick runs are read at
@@ -17384,8 +17385,8 @@ measurements, the review findings and the sabotage pass are in
     time**, and the area then asks the whole function, as it always did. That is
     what lets one highlighter be incremental for some languages and whole for
     the rest, which `highlightCode()` is today: JavaScript, TypeScript, JSON, the
-    shell (SIG-848), YAML and a diff are read a line at a time and Markdown is one
-    pass over the value, below.
+    shell (SIG-848), YAML, a diff and Markdown (SIG-849) are all read a line at a time
+    now, and a language it does not read still answers `undefined` and is read whole.
   - **A line's spans are offsets into the line, and one past its end is its line
     break.** Line-relative is the point: an edit above a line moves nothing the
     area has filed for it, where a span into the whole value shifts every offset
@@ -17396,7 +17397,7 @@ measurements, the review findings and the sabotage pass are in
     `highlightCode(code)` is byte for byte what it was. That is the contract an
     external highlighter writes to, and it is the whole of it.
   - **The whole-value answer is the line answer folded, so they cannot disagree.**
-    `highlightCode()` for those six languages is `lexLines()` over their
+    `highlightCode()` for those seven languages is `lexLines()` over their
     `LineLexer`, the one definition: there is no second lexer to drift from the
     first, which is the failure `scanQuoted` and `calledAt` being shared already
     avoid. Checked against the old whole-document lexers kept in a scratch copy:
@@ -17486,7 +17487,8 @@ measurements, the review findings and the sabotage pass are in
     default sheet shares seven roles among eighteen names and a token labelled as its
     sibling draws the same picture there. A name the fuzz's languages emit that the sheet
     does not list fails the second run, so a new token kind has to join the list;
-    a name only Markdown emits (`emphasis`, `strong`) is not fuzzed.
+    `emphasis` and `strong`, which Markdown emits and no role covers, are given a colour
+    of their own in the same sheet (SIG-849), so they are fuzzed like the rest.
   - **The area keeps one state and one list of spans per line, spliced on an
     edit.** `begun[i]` is the state line `i` starts in, `spans[i]` is what was said
     of it. An edit that replaces `n` lines with `m` splices both -- a `concat` over
@@ -17604,11 +17606,63 @@ measurements, the review findings and the sabotage pass are in
     case needed its own pin, and `pattern` left out of the state's identity
     survived until a line that changes only it was written.
 
-  - **Not done: Markdown.** `start()` answers `undefined` for it and a text area
-    over one is read whole, as before. It embeds the other lexers in a fence, so its
-    state is a fence and the _inner_ lexer's state, which the shell now has; and
-    its HTML comment and inline scans read across lines. It is the next ticket, a
-    port of one function to the same protocol with the same differential check.
+  - **Markdown, a line at a time (SIG-849), and what it carries.** A fenced block
+    runs another language's lexer inside it, so the state is the fence -- its
+    character, its length, the lexer its info string names and **that lexer's own
+    state** -- or an HTML comment that began a line and has not been closed, and
+    nothing else. `equal()` is the fence's three plain fields and then the inner
+    lexer's `equal`, so a string left open in a fenced `js` block is carried down
+    the block and an edit reads on only as far as it stays open. The ticket expected
+    the inline scans to read across lines too, and they do not: every search
+    `inline()` makes is bounded by its line, so each line is lexed from its own text
+    and `closers()` is made per line, over that line. The old per-document
+    `finder()` memo existed only because it searched the document; it still gives a
+    line's `*`s one scan between them.
+    - **A line in a fence peeks at the one after it, and that is what a break costs.**
+      The break before a closing fence is the fence's and not the body's -- the old
+      lexer clipped the body at `close - 1` -- so the last line of a body ends its spans
+      where the line does and not one past, and it cannot know it is the last without
+      the next line. `peeks()` is therefore true inside a fence and nowhere else, and
+      the area lexes the line above a key typed in a fence body: **2 lines** for a key
+      on the second line of a body where it is 1 in a paragraph or on a body's first
+      line. A span an inner lexer carries over that break is clamped to the line with
+      `Spans.limit`, lowered for that one line and put back. Without the peek both
+      the fold and the area agree with each other and are wrong by one cell of
+      break, which no frame test can see -- only the pinned spans and the old lexer
+      do.
+    - **The inner lexer is handed no `next` on a body's last line, which is
+      unreachable today.** A body is a value of its own, so a lexer that peeks
+      (JSON, a diff) has nothing after its last line; but a closing fence never
+      begins with `:` or `+++`, so passing it changes no output and the guard
+      survived a sabotage. It is kept for the next inner lexer that peeks at
+      something a fence could be.
+    - **An HTML comment is read as it was.** One that begins a line (after any
+      space) runs to the next `-->` at any column of a later line, and what follows
+      the `-->` on its line is not read -- a fence or a second comment there is not
+      one. A fence inside it is not a fence, and a comment inside a fence is code.
+      An unclosed one, like an unclosed fence, runs to the end of the value.
+    - **Checked against the whole-value lexer it replaced, kept in a scratch copy:
+      identical, with no deliberate difference.** Every tracked Markdown, text,
+      TypeScript, JSON and shell file under 400 kB read as Markdown (2,110), and 1.2
+      million random documents of up to 200 pieces built from the lexer's own
+      punctuation (fences of both characters and several lengths, with and without
+      each language, comments, quotes, `\r`): span for span. That copy is not kept.
+      What stands in its place is `test/components/highlight-markdown.test.ts`: the
+      carried state pinned a field at a time, an edit read from its first changed
+      line and compared with a fresh read for 1,500 random documents of six edits
+      each, the text area's own keystroke fuzz (also in `text-area-highlight.test.ts`
+      with the others), and the per-key line counts -- a paragraph is 1, a fence
+      opened above a section's own runs 6 lines to its closing fence and stops.
+      Sabotaged: `peeks()` false, an `equal()` that ignores the inner state or the
+      fence's length, a comment that is not carried past its second line, and the
+      clamp of a body's last line, each failing a named test; the guard above is
+      the one that survived.
+    - **Measured, as of this change, on node 26.10 on arm64 macOS, under load.** This
+      file, 1.49 MB, read whole: **8.9 to 10.6 ms** as one pass and **10.6 to 12.5 ms**
+      as a fold, the minimum of fifteen reads, three runs each -- the 20% a
+      per-line protocol costs, paid by the seams that read a value once. A keystroke
+      is counted and not timed.
+
   - **Measured, as of this change, on node 26.10 on arm64 macOS, under load.** A
     keystroke in the middle of the editor example's 50,000-line TypeScript file:
     **median 24.0 ms** before (23.9 to 24.4 over five runs of forty, floor 23.0)
@@ -17634,7 +17688,8 @@ measurements, the review findings and the sabotage pass are in
   coverage: the regular-expression memo, `finder()`'s memo, Markdown's closers made
   per line, and a backtick search per run all fail it, at 34 to 66 times for the
   first three against 24 and 509 times for the last against 192, while the guarded
-  lexers grow at most 8.6 times.
+  lexers grow at most 8.6 times. SIG-849 made the closers per line on purpose, over a
+  line's own text, so that one sabotage is the design now and no longer a guard.
 
 ### A code view: highlighted lines with a gutter, defined once (SIG-465)
 
