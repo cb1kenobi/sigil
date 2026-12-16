@@ -1662,8 +1662,8 @@ reporter's summary, and a run with no timeout has none of them.
 - **It changes nothing about a result and prints nothing on a passing run,
   and both are asserted.** `timeout-report.test.ts` runs a vitest of its own
   over `test/fixtures/timeout-report/`, whose limits are 300 ms (one hook has its own)
-  and all but one of which stall on purpose, with the setup file and without it, and compares the two
-  runs' results test by test; a run of a passing file asserts that no line was
+  and all but one of which stall on purpose, with the setup file and without it, and
+  compares the two runs' results test by test; a run of a passing file asserts that no line was
   written. The same comparison is made for one example, `@ttylabs/example-hello`,
   through the root config, and a run of that example with its limit cut to 1 ms
   has to print the lines, which is what fails if the inline projects stop naming

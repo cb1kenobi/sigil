@@ -12,7 +12,7 @@ const HOOK_MS = 800;
 // the test passes and leaves the child running. The suite's afterAll is what
 // waits for it, and that hook is what times out. The hook has a limit of its own,
 // unlike the rest of the file's 300 ms, because it falls well into the child's
-// life: a figure counted from the stop and not from the spawn is then 0.5 s short
+// life: a figure counted from the stop and not from the spawn is then 0.8 s short
 // of the right one, which the test can tell apart and the config's 300 ms could not.
 //
 // The fixture also times the child itself, from the line after `spawn()` returns
