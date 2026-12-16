@@ -7807,7 +7807,7 @@ about what a valid app is would be the worse half of the feature.
   second build downloading a different version in that instant. If it lands between the record and the
   executable, SIG-1133's `ENOENT` path puts both down again; if it lands before the first `lay()`'s
   record rename, that is retried the same way (SIG-1159, below). Nothing
-  unverified is used either way. Two more limits, both costing a re-download and nothing else: a cache restored from CI carries its old modification times, so an entry restored at over thirty days is swept by the first download in that run; and `utimes` with an explicit time is the file's owner's to do, so in a cache shared between users a marker the other user owns cannot be touched, and that entry is swept thirty days after the last use by its owner. A
+  unverified is used either way. Two more limits, both costing a re-download and nothing else: a cache restored from CI carries its old modification times, so an entry restored at over thirty days is swept by the first download in that run; and `utimes` with an explicit time is the file's owner's to do, so in a cache shared between users a marker the other user owns cannot be touched, and that entry is swept thirty days after the last use by its owner -- except by a build that was refused the mark, which leaves the entry alone while it runs (SIG-1196, under SIG-1181 below). A
   user can clear the whole cache by hand at any time -- it is only ever a re-download -- and
   the README's "Packaging a binary" says where it is.
 
@@ -7841,12 +7841,16 @@ about what a valid app is would be the worse half of the feature.
   in the same way: a sweep reading an entry in `node/` or `bun/` stale and removing it just after
   another build marked it could be opened only by a download into that directory, and now any
   download can open it -- the same microseconds, costing the other build a rerun. One case is new and
-  is recorded rather than guarded: `package` resolves its bundler from `bun/` and then downloads a
+  is guarded (SIG-1196, which began as a recorded limit): `package` resolves its bundler from `bun/` and then downloads a
   cross target's runtime, which now sweeps `bun/`; the bundler was marked a moment before, so it is
   fresh, unless the mark could not be written (a cache shared between users, SIG-1134) and the entry
-  is already stale, when the build removes the bundler it is about to use and fails once -- a rerun
-  fetches it again. A build that finds its runtime cached still
-  sweeps nothing. Tested in `runtimes-sweep-hosts.test.ts` both ways, sabotaged by removing the
+  is already stale -- when the build used to remove the bundler it was about to use and fail once. A cache shared between
+  users is a supported setup, so `markUsed()` now remembers, for the life of the process, every entry whose mark it tried and failed to write
+  (`unmarked`), and `sweepUnused()` leaves such an entry alone, however old its marker says it is: the marker's age is
+  the other user's, and what this build is using is the one thing it can say. It is per process and not on disk, because a second
+  marker would be exactly what the first could not be written; a mark that later succeeds forgets it, and an entry a different
+  process was refused a mark for is swept as before, thirty days after its owner's last use. A build that finds its runtime cached still
+  sweeps nothing. The refused-mark guard is tested in `runtimes-sweep.test.ts` ("should keep an entry whose use this build was refused a mark for", the cross-target schedule above; sabotaged by making the check in `sweepUnused()` never true). Tested in `runtimes-sweep-hosts.test.ts` both ways, sabotaged by removing the
   call and, for the link, by `lstatSync()` (SIG-1200 reversed what the test asserts: the linked directory is swept through the link); the SIG-1134 test "should sweep only the runtime it is
   downloading into" asserted the opposite and was removed from `runtimes-sweep.test.ts`.
 
@@ -8089,6 +8093,15 @@ about what a valid app is would be the worse half of the feature.
   `package-bun-lost.test.ts` (SIG-1188, below). A refetch inside `compileAll()` happens after `clean()` has emptied `--out`,
   where the first fetch is before it, so a refetch that fails (offline) fails over an emptied directory;
   before this the same schedule failed with `ENOENT` at the same point. SIG-1190 moved the first look before `clean()` (below).
+
+  **The refetch stays once per use, and a use holding two runtimes that both go is the case that is accepted (SIG-1189).** The
+  budget above is one per `holding()` call and shared by the leases in it, so when a use holds two cached runtimes and both are
+  removed during that one use, the second is reported removed instead of fetched. A budget per lease was considered and left. It
+  needs two entries deleted in the same moment, on top of the one deletion the budget already covers; the error names what
+  happened and what to do ("The node 25.6.0 runtime was removed from sigil's runtime cache while it was in use ... Run this again.");
+  and a rerun fixes it, since the first run's refetch left one of the two cached and the rerun's own look at its leases fetches the
+  other. A second refetch would also give a build that is losing runtimes over and over more of the thing that is
+  doing it, which is the reason the budget is not a loop.
 
   **A runtime is looked at once more before `--out` is emptied (SIG-1190).** The paragraph above ends on
   a refetch that fails over an emptied `--out`, and that was the larger half of it: the runtimes are
