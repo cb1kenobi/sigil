@@ -3201,6 +3201,14 @@ declarations and its runtime exports disagree, or when a copied component import
 `internal/*`. A new export therefore costs a line of documentation, or a decision not to
 export it.
 
+**Types are covered the same way.** Renaming or removing an exported interface or type alias
+breaks an app's type check as surely as removing a function breaks its run, so
+`packages/cli/test/api-surface-types.test.ts` reads each entry's published `.d.mts` and asks
+of every name it declares as a type what the test above asks of a value: documented for that
+subpath, imported by a copied component (as a type, which is how a component imports one),
+on a list of exceptions with the reason, or on a list of types still to be decided, which
+only shrinks. A name that is both a type and a value is a value, and is asked about once.
+
 ---
 
 ## Subpath modules
