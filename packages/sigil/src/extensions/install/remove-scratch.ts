@@ -34,12 +34,22 @@ import { rmSync } from 'node:fs';
  *   path that is there again may be another build's (SIG-1195).
  */
 export function removeScratch(scratch: string): boolean {
+  const PROBE_START = performance.now();
+
   try {
     rmSync(scratch, { force: true, maxRetries: 5, recursive: true, retryDelay: 100 });
 
+    console.info(
+      `PROBE removeScratch removed in ${Math.round(performance.now() - PROBE_START)} ms: ${scratch}`
+    );
+
     return false;
-  } catch {
+  } catch (error) {
     // left for whatever reclaims it
+    console.info(
+      `PROBE removeScratch refused after ${Math.round(performance.now() - PROBE_START)} ms (${(error as NodeJS.ErrnoException).code}): ${scratch}`
+    );
+
     return true;
   }
 }
