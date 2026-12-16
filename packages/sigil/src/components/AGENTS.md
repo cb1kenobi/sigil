@@ -10544,13 +10544,13 @@ does.
   it.** `space`, `b`, `d`, `u` and the wheel scroll as they always did, and `clampCursor()`
   puts a cursor they left behind on the nearest line that **starts** in the window -- the
   first one for a window moved past it, the last for one moved before it. Done where the
-  box tells the pager the offset changed (`scrolled()`), so the wheel, the thumb and a
-  refold are covered by one place and not one per key. A window with no line start in it,
+  box tells the pager the offset changed (`scrolled()`), so the wheel and the thumb are
+  covered by one place and not one per key. A window with no line start in it,
   one line folded across more rows than the window has, leaves the cursor where it is.
   `syncCursor()` is the whole of it: settle onto a line that is shown, clamp unless
   following, redraw the classes. It runs at the end of `add()`, `refilter()`,
-  `resized()` and `scrolled()`, which are every way the lines shown or the window can
-  move.
+  `resized()` and `scrolled()`, and after `F` and a write to an app's `tail`, which are every
+  way the lines shown, the window or the follow can change.
 
   **Enter is not claimed with a cursor, because it is the app's.** Without one Enter
   scrolls a row, as it does in `less`; with one, a row-scroll is what `j` already is, and the
@@ -10568,7 +10568,16 @@ does.
   `clampCursor()` then carried the cursor onto whatever line now started in the window --
   picked as `line 35` under a filter, `line 9` after clearing it. `holdPlace()` is the
   anchor now: the cursor's line and how far down the window it was, falling back to the top
-  line where there is no cursor. `clampCursor()` is for the paging keys, the wheel and the
+  line where there is no cursor, and only where the cursor is in the window -- a reader inside a
+  line taller than the window is not holding the cursor's row. `reanchor()` puts the cursor
+  back as well as the follow: with a `tail` the new row is usually past the old range's end,
+  the box hears the end, resumes the follow and puts the cursor on the newest line, and the
+  follow was restored while the cursor stayed there and was then clamped to another line (a
+  second round found it; the first round's tests had no `tail`, which the log browser has). A
+  window made shorter with its width unchanged takes the least scroll that keeps the cursor's
+  line, since a terminal resized is under the reader's feet. A move that lands on the newest
+  line by a search, a mark or the app writing the `State` does not resume a follow; only the
+  key moves that ask to do. `clampCursor()` is for the paging keys, the wheel and the
   thumb, which move the window by intent and not under a reader's feet. The same anchor is why
   a `State` that already holds a line opens on it: the first layout is a refold. Three
   smaller things came with it. `F` and an app writing `true` to its `tail` put the cursor
@@ -10611,7 +10620,11 @@ does.
   (that is `ListView`), and moving the cursor by a count (`5j`). `page()` takes the option
   and has only a `State` to report through, since it returns when the reader leaves.
 
-  **Twenty-two sabotages of the cursor, nineteen caught the first time.** One survived and
+  **Twenty-six sabotages of the cursor, twenty-two caught the first time.** The second review's four
+  (the cursor not put back by `reanchor()`, the height-only reveal, a cursor held inside a tall line, a
+  landing on the newest line resuming) are in that, and the height one survived until its test
+  changed the height and not only the width. Of the first twenty-two,
+  nineteen caught the first time. One survived and
   was fixed (a search's first match, below), and two were the same dead code. Six of them are the
   review's fixes above, each caught by its own test (the anchor on the window top for the
   refilter and for the refold, `F`, the `tail` `State`, the pause after the reveal, the empty write).

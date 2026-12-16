@@ -8773,7 +8773,8 @@ chosen, drawn in the focus role, that the arrows and `j` and `k` move and the wi
 follows. `pager.cursor` is its line, counted as `lineClass` and `accept` count -- from the
 first line ever added -- and `pager.lineAt(pager.cursor)` is the text to act on. Pass a
 `State` instead of `true` to read it reactively or to move it, the way `tail` takes one.
-Enter is not claimed, so it is yours; the paging keys and the wheel move the window and the
+Enter is not claimed, so it is yours; a search, `n` and a mark's `'` put the cursor on the line
+they land on, and `m` marks the cursor's line; the paging keys and the wheel move the window and the
 cursor stays on screen; and while the pager is following the cursor is the newest line, a
 cursor moved off it pauses the follow and `j` or `G` back onto it resumes. The status line
 says `line 40 of 500`. A list whose rows have a selection of their own, marks and a

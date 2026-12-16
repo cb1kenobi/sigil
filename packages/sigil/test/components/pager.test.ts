@@ -2393,6 +2393,66 @@ describe('a pager with a cursor (SIG-806)', () => {
       expect(pager.lineAt(pager.cursor as number)).to.equal(was);
     });
 
+    it('should keep a paused reader on their line through a filter cleared or widened, with a tail', () => {
+      const widened = growing({ accept: (l) => l.endsWith('0'), cursor: true, tail: true }, 200);
+      widened.key('g');
+      for (let i = 0; i < 3; i++) {
+        widened.key('j');
+      }
+      const was = widened.pager.lineAt(widened.pager.cursor as number);
+      widened.pager.accept(undefined);
+      expect(widened.pager.lineAt(widened.pager.cursor as number)).to.equal(was);
+      expect(widened.pager.following).to.equal(false);
+
+      const cleared = growing({ cursor: true, tail: true }, 200);
+      cleared.pager.filter('7');
+      cleared.draw();
+      for (let i = 0; i < 3; i++) {
+        cleared.key('k');
+      }
+      const picked = cleared.pager.lineAt(cleared.pager.cursor as number);
+      cleared.pager.filter('');
+      expect(cleared.pager.lineAt(cleared.pager.cursor as number)).to.equal(picked);
+      expect(cleared.pager.following).to.equal(false);
+    });
+
+    it('should stay on its line when the window is made shorter and nothing else changes', () => {
+      const { pager, key } = growing({ cursor: true }, 100, { height: 12 });
+      for (let i = 0; i < 9; i++) {
+        key('j');
+      }
+      expect(pager.cursor).to.equal(9);
+      // the same width, so only the height moves
+      pager.element.setProps({ height: 6 });
+      renderToLines(pager.element, { cascade: themedCascade(), height: 6, width: 30 });
+      expect(pager.cursor).to.equal(9);
+    });
+
+    it('should not hold the cursor as the place while the reader is inside a line taller than the window', () => {
+      const content = ['a', 'b', 'c', 'x'.repeat(120), 'e', 'f', 'g'];
+      const { pager, key, top } = growing({ content, cursor: true, wrap: true }, 7, {
+        height: 5,
+        width: 14,
+      });
+      key('j');
+      key('space');
+      key('space');
+      const before = top();
+      pager.accept((l) => l !== 'g');
+      expect(top()).to.equal(before);
+    });
+
+    it('should not resume a follow when the app writes the State to the newest line', async () => {
+      const at = new State<number | undefined>(undefined);
+      const { pager, key } = growing({ cursor: at, tail: true }, 40);
+      key('g');
+      expect(pager.following).to.equal(false);
+      at.set(39);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(pager.cursor).to.equal(39);
+      expect(pager.following).to.equal(false);
+    });
+
     it('should open on the line a State already holds, and on one written before a layout', async () => {
       const held = growing({ cursor: new State<number | undefined>(15) }, 20);
       expect(held.pager.cursor).to.equal(15);

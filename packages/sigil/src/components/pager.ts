@@ -1326,7 +1326,7 @@ export function createPager(opts: PagerOptions): Pager {
    * Brings a cursor the window has left back into it, on the nearest line that starts
    * in the window.
    *
-   * What the paging keys, the wheel and a refold do: they move the window and not the
+   * What the paging keys, the wheel and the thumb do: they move the window and not the
    * cursor, and a cursor out of sight is one the next key would move from nowhere. A line
    * counts as in the window when its first row is; a window with no line start in it, which
    * is one line folded across more rows than the window has, leaves the cursor where it is.
@@ -1384,7 +1384,13 @@ export function createPager(opts: PagerOptions): Pager {
     const line = cursorDoc === undefined ? -1 : cursorDoc - dropped;
     const first = firstRow[line] ?? -1;
     const height = view();
-    if (first >= 0 && height > 0) {
+    let size = 1;
+    while (first >= 0 && rows[first + size]?.line === line) {
+      size++;
+    }
+    // not the place to hold where the window starts inside the cursor's line, which is a reader
+    // reading a line taller than the window and not looking at the line's first row
+    if (first >= 0 && height > 0 && !(first < top() && top() < first + size)) {
       return { anchor: { line, start: 0 }, lead: Math.max(0, Math.min(height - 1, first - top())) };
     }
     const at = place();
@@ -1392,7 +1398,7 @@ export function createPager(opts: PagerOptions): Pager {
   };
 
   /** Scrolls the window the least that shows the cursor's line, and its rows if they fit. */
-  const revealCursor = (): void => {
+  const revealCursor = (go: (y: number) => void = goTo): void => {
     const height = view();
     const line = cursorDoc === undefined ? -1 : cursorDoc - dropped;
     const first = firstRow[line] ?? -1;
@@ -1405,9 +1411,9 @@ export function createPager(opts: PagerOptions): Pager {
     }
     const from = top();
     if (first < from) {
-      goTo(first);
+      go(first);
     } else if (first + size > from + height) {
-      goTo(Math.min(first, first + size - height));
+      go(Math.min(first, first + size - height));
     }
   };
 
@@ -1424,6 +1430,7 @@ export function createPager(opts: PagerOptions): Pager {
     if (count === 0) {
       return;
     }
+    const was = following();
     const target = Math.max(0, Math.min(count - 1, at));
     const line = shownAt(target);
     const onNewest = target === count - 1;
@@ -1440,6 +1447,9 @@ export function createPager(opts: PagerOptions): Pager {
       // the box judges the end against the last layout's range, which does not know what was
       // appended since, so a reveal that lands on that stale end resumes the follow and has the
       // cursor put on the newest line. The reader asked for this line: put it and the pause back
+      tailState.set(false);
+    } else if (tailState !== undefined && onNewest && !resume && !was && following()) {
+      // landing on the newest line by a search, a mark or the app's write is not asking to follow
       tailState.set(false);
     }
     publish(dropped + line);
@@ -1634,9 +1644,15 @@ export function createPager(opts: PagerOptions): Pager {
    */
   const reanchor = (to: number): void => {
     const was = following();
+    const at = cursorDoc;
     goTo(to);
     if (tailState !== undefined && following() !== was) {
       tailState.set(was);
+      // the box heard the end and called `scrolled()`, which put a cursor on the newest line
+      // for a follow that has just been taken back: the reader's line is where it was
+      if (cursorState !== undefined) {
+        publish(at);
+      }
     }
   };
 
@@ -1705,8 +1721,14 @@ export function createPager(opts: PagerOptions): Pager {
     if (width !== textWidth) {
       reflow(width);
       changed = true;
-    } else if (top() > maxTop()) {
-      goTo(maxTop());
+    } else {
+      if (top() > maxTop()) {
+        goTo(maxTop());
+      }
+      if (cursorState !== undefined && !following()) {
+        // a window made shorter is under the reader's feet: the least scroll that keeps their line
+        revealCursor(reanchor);
+      }
     }
     // asked even where the re-anchor scrolled, which re-windowed already: a
     // re-anchor that lands on the row the window was on writes no offset, and the
