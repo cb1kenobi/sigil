@@ -735,8 +735,8 @@ export const PENDING_TYPES: readonly PendingTypes[] = [
         'TextRun',
         'WrappedText',
       ],
-      './jsx-dev-runtime': ['Children', 'HostProps', 'JSX', 'Reactive'],
-      './jsx-runtime': ['Children', 'JSX', 'JsxFactory', 'Reactive'],
+      './jsx-dev-runtime': ['Children', 'HostProps', 'Reactive'],
+      './jsx-runtime': ['Children', 'JsxFactory', 'Reactive'],
       './renderer': [
         'BlockModifier',
         'Component',
