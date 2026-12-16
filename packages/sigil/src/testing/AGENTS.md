@@ -1863,7 +1863,7 @@ passes on the author's machine and on nine CI combinations, and fails on the
 tenth. `until()` in `test/until.ts` is the replacement: `vi.waitFor()` at a 5 ms
 interval, bounded at 8,000 ms so that it ends under `testTimeout` and a check
 that never holds fails with the assertion last seen. It is the one definition;
-`components/helpers.ts` re-exports the 2,000 ms one it replaced, so every earlier
+`components/helpers.ts` re-exports it in place of its own 2,000 ms copy, so every earlier
 caller got the wider bound. The examples cannot import from `packages/sigil/test`
 and say the same thing with `vi.waitFor()` in their own file.
 
@@ -1879,8 +1879,9 @@ What stays fixed, and is meant to:
   yield after a `frameMs: 0` frame: timers run in order of expiry, so a timer set
   after the one under test cannot fire before it.
 - **A guard against a hang**, which is only ever waited out by the defect. These
-  were one second and are five, with the timer `unref()`'d (`completion-live-hosts`,
-  `command-line`, `pager`'s `settled()`): a run that comes back does so in
+  were one second (`completion-live-hosts`, `command-line`) and 200 ms (`pager`'s
+  `settled()`), and are five seconds, with the timer `unref()`'d in the first two and
+  cleared in the third: a run that comes back does so in
   milliseconds, so the longer bound costs a passing run nothing and stops a slow
   runner being reported as a hang.
 

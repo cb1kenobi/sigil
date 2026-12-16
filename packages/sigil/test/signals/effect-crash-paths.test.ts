@@ -151,7 +151,8 @@ const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 /**
  * Waits for the frame a write asked for to have reported what it threw, and then for whatever
- * that report queued, so an expectation of the exact text still sees a second line.
+ * that report queued, so an expectation of the exact text still sees a second line that the report itself
+ * queued. One written by a later frame is not waited for, which is the absence half and not this one.
  *
  * A fixed wait for the frame timer is a guess a loaded runner overruns (SIG-1172): the report is
  * what is observable, so it is what is waited for.

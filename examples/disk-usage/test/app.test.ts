@@ -781,7 +781,8 @@ describe('the disk usage visualizer', () => {
       // the scan is held, so the counts are read on the progress timer
       await until(() => expect(m.screen()).toMatch(/scanning \d+ files/));
       await m.term.press(KEYS.down);
-      await until(() => expect(m.screen()).toMatch(/scanning \d+ files/));
+      // not waited for: the key was handled when it returned, and the line is meant to survive it
+      expect(m.screen()).toMatch(/scanning \d+ files/);
       await m.term.press('d');
       await until(() => expect(m.screen()).toMatch(/Wait for the scan to finish/));
       release();

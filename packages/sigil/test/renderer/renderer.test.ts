@@ -4297,7 +4297,7 @@ describe('where the scheme comes from', () => {
 
   async function schemeOf(
     env: Record<string, string | undefined>,
-    opts: { background?: string; colorScheme?: 'dark' | 'light' } = {}
+    opts: { background?: string; colorScheme?: 'dark' | 'light'; moves?: 'dark' | 'light' } = {}
   ) {
     const before = { ...process.env };
     for (const key of ['COLORFGBG', 'SIGIL_COLOR_SCHEME']) {
@@ -4324,7 +4324,16 @@ describe('where the scheme comes from', () => {
       );
       if (opts.background) {
         await view.detect(answering(opts.background), { background: true });
-        await new Promise((resolve) => setTimeout(resolve, 5));
+        // `moves` is the scheme a reply is expected to bring about, which is waited for; where
+        // nothing is meant to move there is nothing to wait for and a short wait is the point
+        if (opts.moves) {
+          const expected = opts.moves;
+          await until(() =>
+            expect(root?.style.color === COLOR.light ? 'light' : 'dark').toBe(expected)
+          );
+        } else {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        }
       }
       const found = root?.style.color === COLOR.light ? 'light' : 'dark';
       view.dispose();
@@ -4349,7 +4358,9 @@ describe('where the scheme comes from', () => {
   });
 
   it('should let a reply beat COLORFGBG', async () => {
-    expect(await schemeOf({ COLORFGBG: '0;15' }, { background: BLACK })).to.equal('dark');
+    expect(await schemeOf({ COLORFGBG: '0;15' }, { background: BLACK, moves: 'dark' })).to.equal(
+      'dark'
+    );
   });
 
   // the bug round one found: the reply was above the override rather than below it
