@@ -468,6 +468,10 @@ export interface Records {
    * has any use for, which is a sign the answers are piling up.
    */
   ambiguous: boolean;
+  /** Whether the layout running is one from nothing, which is what `most` is taken over. */
+  cold: boolean;
+  /** The most questions one node was asked in the last layout from nothing. */
+  most: number;
   pass: number;
   table: WeakMap<LayoutNode, NodeRecord>;
 }
@@ -544,8 +548,10 @@ function record(
 }
 
 /**
- * How many different questions one node may have been asked before a persistent layout starts
- * again (SIG-771). A node has one to three in an ordinary layout.
+ * The fewest different questions one node may have been asked before a persistent layout starts
+ * again (SIG-771). The bound is twice what a layout from nothing asked of its busiest node, and
+ * not less than this: a node asked one question for each level of row nesting above it needs a
+ * dozen of them in a deep tree before anything has changed.
  */
 const MOST_QUESTIONS = 12;
 
@@ -661,7 +667,16 @@ export function layoutTreeInto(
   }
   try {
     state?.reset();
-    return placeTree(root, opts, state);
+    if (state) {
+      state.records.cold = true;
+    }
+    try {
+      return placeTree(root, opts, state);
+    } finally {
+      if (state) {
+        state.records.cold = false;
+      }
+    }
   } catch (error) {
     throw deepTreeError(error);
   }
@@ -987,13 +1002,16 @@ export function measure(node: LayoutNode, asked: MeasureAt, cache: MeasureCache)
 
   const result = measureUncached(node, at, cache);
   taken.push({ at, result });
-  if (taken.length > MOST_QUESTIONS && cache.records) {
+  const records = cache.records;
+  if (records?.cold) {
+    records.most = Math.max(records.most, taken.length);
+  } else if (records && taken.length > Math.max(MOST_QUESTIONS, 2 * records.most)) {
     // a measure that outlives its layout is asked a new question every time a sibling's size
     // moves, and a node nothing dropped keeps every answer it ever gave. Pruning the old ones
     // is not sound -- an ancestor's answer that was derived from one stays, and `tellsTheSame()`
     // would no longer check it -- so what is done is to stop trusting all of it: the next layout
     // is a whole one, from nothing, which is what a layout without a state always was
-    cache.records.ambiguous = true;
+    records.ambiguous = true;
   }
   return result;
 }

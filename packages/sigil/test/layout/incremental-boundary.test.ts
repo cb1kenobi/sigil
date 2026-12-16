@@ -6,6 +6,7 @@ import {
   differ,
   editable,
   type Editable,
+  nodesOf,
   parents,
   restyle,
   setContent,
@@ -136,5 +137,38 @@ describe('an incremental layout', () => {
     }
     expect(again, 'a layout from nothing').toBeGreaterThan(0);
     expect(most).toBeLessThan(15);
+  });
+
+  it('should stay incremental when a layout from nothing already asks a node many questions', () => {
+    // a row that centers a text and a bordered column, again and again: each level asks the node
+    // beneath it about one more width
+    let inner: Spec = { children: [], declarations: {}, text: 'deep text' };
+    for (let level = 0; level < 12; level++) {
+      inner = {
+        children: [
+          { children: [], declarations: {}, text: 'x' },
+          {
+            children: [inner],
+            declarations: { border: 'single', 'flex-direction': 'column' },
+          },
+        ],
+        declarations: { 'align-items': 'center', 'flex-direction': 'row' },
+      };
+    }
+    const spec = transcript(50);
+    spec.children.push(inner);
+    const root = editable(spec);
+    const state = new LayoutState();
+    layoutTreeInto(root, SIZE, state);
+    // the premise: a layout from nothing has already asked some node more than the fixed floor
+    const most = Math.max(
+      ...nodesOf(root).map((node) => state.cache.measured.get(node)?.length ?? 0)
+    );
+    expect(most).toBeGreaterThan(12);
+    const row = (root.children as Editable[])[25] as Editable;
+    const leaf = row.children?.[0] as Editable;
+    setContent(leaf, 'row 25 says hallo');
+    const relaid = relayoutTree(state, root, SIZE, new Map([[leaf, false]]), parents(root));
+    expect(relaid?.starts[0]?.node).toBe(leaf);
   });
 });

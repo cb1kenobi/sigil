@@ -3552,13 +3552,17 @@ the entry it belongs to.
   every layout), and prunes the ones that lost the hook or left the tree. A hook
   assigned to an element already laid out cannot be seen by marking -- it is a plain
   assignment -- so the setter moves a counter and the next layout is a whole one.
-- **A node that has been asked a dozen different questions starts the state again.** The
+- **A node that has been asked far more questions than a layout from nothing needed
+  starts the state again.** The
   measurements outlive a layout, so a node a change does not reach keeps an answer for every
   width its siblings ever offered it: sweeping a pane edge across 3,000 rows kept 284 of them per
   text and 388 MB, and a frame ended slower than a whole layout. Pruning old answers is unsound --
   an ancestor's answer derived from one stays, and the check that stops a climb would no longer
-  look at it -- so past twelve the next layout is a whole one from nothing (`MOST_QUESTIONS`), which
-  is what it was before this entry. Pinned by `should start again when a node has been asked too
+  look at it -- so past twice what the layout from nothing asked of its busiest node, and not
+  fewer than twelve (`MOST_QUESTIONS`), the next layout is a whole one from nothing, which is
+  what it was before this entry. It is relative because a node asked one question for each level
+  of row nesting above it needs a dozen in a deep tree before anything has changed, and an
+  absolute bound turned incremental layout off for that whole screen. Pinned by `should start again when a node has been asked too
   many questions`.
 - **Hooks run in the order the registry holds them, which is not document order.** A whole walk
   finds them in document order; a part of the tree finds the ones it walked first and the

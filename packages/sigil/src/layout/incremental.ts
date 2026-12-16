@@ -45,13 +45,13 @@ export class LayoutState {
   root: LayoutNode | undefined;
 
   constructor() {
-    this.records = { ambiguous: false, pass: 0, table: new WeakMap() };
+    this.records = { ambiguous: false, cold: false, most: 0, pass: 0, table: new WeakMap() };
     this.cache = newCache(this.records);
   }
 
   /** Forgets everything: the next layout is the whole tree, from nothing. */
   reset(): void {
-    this.records = { ambiguous: false, pass: 0, table: new WeakMap() };
+    this.records = { ambiguous: false, cold: false, most: 0, pass: 0, table: new WeakMap() };
     this.cache = newCache(this.records);
     this.opts = undefined;
     this.result = undefined;
