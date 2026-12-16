@@ -29,7 +29,7 @@ chmodSync(join(root, 'authorized_keys'), 0o600);
 const port = 2222;
 writeFileSync(
   join(root, 'sshd_config'),
-  [`Port ${port}`, 'ListenAddress 127.0.0.1', `HostKey ${host}`, `PidFile ${join(root, 'sshd.pid')}`, `AuthorizedKeysFile ${join(root, 'authorized_keys')}`, 'PasswordAuthentication no', 'KbdInteractiveAuthentication no', 'UsePAM no', 'StrictModes no', 'LogLevel VERBOSE', ''].join('\n')
+  [`Port ${port}`, 'ListenAddress 127.0.0.1', `HostKey ${host}`, `PidFile ${join(root, 'sshd.pid')}`, `AuthorizedKeysFile ${join(root, 'authorized_keys')}`, 'PasswordAuthentication no', 'KbdInteractiveAuthentication no', 'UsePAM no', 'PerSourcePenalties no', 'MaxStartups 100:30:200', 'StrictModes no', 'LogLevel VERBOSE', ''].join('\n')
 );
 run('sudo', ['mkdir', '-p', '/run/sshd']);
 const log = join(root, 'sshd.log');

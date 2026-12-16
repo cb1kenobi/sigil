@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 
 const file = process.env.PROBE_SSH_ENV;
 const REAL_GIT = spawnSync('/usr/bin/which', ['git'], { encoding: 'utf8' }).stdout.trim();
+const REAL_SSH = spawnSync('/usr/bin/which', ['ssh'], { encoding: 'utf8' }).stdout.trim();
 const dirs: Record<string, string> = JSON.parse(process.env.PROBE_MANAGERS ?? '{}');
 const say = (line: unknown): void => {
   const text = `PROBE4 ${JSON.stringify(line)}`;
@@ -45,6 +46,7 @@ describe.skipIf(file === undefined)('probe: a manager over ssh', () => {
           mkdirSync(gitBin);
           const real = REAL_GIT;
           writeFileSync(join(gitBin, 'git'), `#!/bin/sh\nexec "${real}" "$@"\n`, { mode: 0o755 });
+          writeFileSync(join(gitBin, 'ssh'), `#!/bin/sh\nexec "${REAL_SSH}" "$@"\n`, { mode: 0o755 });
           const keep = ['PATH', 'BUN_INSTALL_CACHE_DIR', 'XDG_CACHE_HOME', 'npm_config_cache', 'PNPM_HOME', 'YARN_CACHE_FOLDER', 'GIT_SSH_COMMAND', 'GIT_TERMINAL_PROMPT', 'SSH_ASKPASS', 'SSH_ASKPASS_REQUIRE', 'DISPLAY', 'SSH_AUTH_SOCK'];
           const saved = Object.fromEntries(keep.map((k) => [k, process.env[k]]));
           process.env.PATH = [dirs[label]!, ...(name === 'npm' ? [] : [bin]), gitBin].join(delimiter);
