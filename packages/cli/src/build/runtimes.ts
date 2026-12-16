@@ -729,7 +729,8 @@ export async function resolve(
 
   onFetch?.(version, discarded?.why, discarded?.left);
 
-  return download(runtime, version);
+  // a removal of this entry that was refused is the download's to know about (SIG-1161)
+  return download(runtime, version, undefined, discarded?.left === true);
 }
 
 /**
@@ -832,7 +833,7 @@ export async function bunTargetRuntime(
 
   onFetch?.(version, discarded?.why, discarded?.left);
 
-  return download('bun', version, target);
+  return download('bun', version, target, discarded?.left === true);
 }
 
 /**
@@ -975,10 +976,18 @@ export async function holding<T>(leases: readonly Lease[], run: () => T): Promis
  *   a Bun cross target's runtime is fetched, checked and cached by exactly the
  *   same steps, under a directory of its own so that it is never offered as a
  *   bundler this machine could run.
+ * @param held - Whether this build was just refused the removal of this entry (SIG-1161), so
+ *   that the removal in the rename `catch` is tried once and not retried: what refused it a
+ *   moment ago is, by the look of it, still there.
  * @returns The executable.
  * @throws If the download, the verification or the extraction failed.
  */
-async function download(runtime: Runtime, version: string, target?: Target): Promise<string> {
+async function download(
+  runtime: Runtime,
+  version: string,
+  target?: Target,
+  held = false
+): Promise<string> {
   const root = target ? cache(CACHE, TARGETS, bunTriple(target)) : cache(CACHE, runtime);
 
   if (!root) {
@@ -1126,7 +1135,10 @@ async function download(runtime: Runtime, version: string, target?: Target): Pro
       // Otherwise its removal is attempted (unless another build changed it
       // meanwhile, SIG-1148), and this fails with the rename's own error, whether
       // or not the removal worked (SIG-1129)
-      if (existsSync(binary) && distrustOnce(runtime, version, binary, target) === undefined) {
+      if (
+        existsSync(binary) &&
+        distrustOnce(runtime, version, binary, target, !held) === undefined
+      ) {
         return binary;
       }
 
@@ -1559,6 +1571,7 @@ interface Distrusted {
  * @param version - The version.
  * @param path - The cached executable.
  * @param target - The platform it is for, when it is a cross target's.
+ * @param retry - `false` to try the removal once and not retry it (SIG-1161).
  * @returns `undefined` when it may be used; otherwise what was wrong with it, and whether
  *   removing it threw.
  */
@@ -1566,7 +1579,8 @@ function distrust(
   runtime: Runtime,
   version: string,
   path: string,
-  target?: Target
+  target?: Target,
+  retry = true
 ): Distrusted | undefined {
   let why = 'has no verification record';
   const before = observe(path);
@@ -1620,7 +1634,7 @@ function distrust(
 
   // the removal's own answer, not a look afterwards: another build can recreate the entry
   // between the two, and that path is not one this removal failed to take (SIG-1195)
-  return { left: removeScratch(entry), why };
+  return { left: removeScratch(entry, { retry }), why };
 }
 
 /**
@@ -1648,6 +1662,7 @@ function distrust(
  * @param version - The version.
  * @param path - The cached executable.
  * @param target - The platform it is for, when it is a cross target's.
+ * @param retry - `false` to try each removal once and not retry it (SIG-1161).
  * @returns `undefined` when it may be used, whether at once or on the second look; otherwise
  *   what `distrust()` first said, or what the second look said when it could not remove the entry.
  */
@@ -1655,15 +1670,16 @@ function distrustOnce(
   runtime: Runtime,
   version: string,
   path: string,
-  target?: Target
+  target?: Target,
+  retry = true
 ): Distrusted | undefined {
-  const first = distrust(runtime, version, path, target);
+  const first = distrust(runtime, version, path, target, retry);
 
   if (first?.left !== 'replaced') {
     return first;
   }
 
-  const second = distrust(runtime, version, path, target);
+  const second = distrust(runtime, version, path, target, retry);
 
   if (second === undefined) {
     return undefined;

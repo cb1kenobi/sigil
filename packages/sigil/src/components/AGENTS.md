@@ -1198,19 +1198,41 @@ not building it addresses the 72ms." This is not building it.
   The ticket said to pick an opt-in or an export only if a component or an app has a
   box that scrolls itself and can draw blank, and the audit found none. Every
   component that holds a scrolled list is built on `ScrollBox`: `Pager`, `DiffView`,
-  `MarkdownViewer`, `ListView`, and through it `CodeView` and `DataTable`, whose own
-  offset is the scroll box's. The boxes that scroll without one are `TextField` and the
-  `Repl` line, which pass the end on purpose, `TerminalView`, which owns a scrollback
-  of its own, and `Menu`, which clamps in `reveal()` over a row count that cannot
-  change while it is open. In the demos, `element/02-overlay.js` and `element/06-panes.js` scroll a box of a fixed
-  height over a constant row count. In the examples, the chat and the cloud shell move a
-  `ScrollBox`'s viewport with `scrollBy()`, the system monitor clamps its own
-  `scrollTop()`, and the file manager and the editor preview scroll to the top.
-  When an app does have a box of its own that scrolls to the end, the shape is the one
-  this entry already records: the clamp is asked in the viewport's `onLayout`, after a
-  layout, and answers `true` for another one -- and the box has to see the same
-  offset and range on two layouts in a row before it corrects, keep a `display: none`
-  box's offset, and read a non-finite offset as the end or the start.
+  `MarkdownViewer` and `ListView`, which `DataTable` is built on. `ListView` (and so
+  `DataTable`) also clamps a list that shrank in `rekey()`, so a swapped `State` never
+  reaches the box's rule. `CodeView` does not scroll at all: it is a column of rows with
+  no clip and no offset, and what scrolls it is the box a pager, a diff or a markdown
+  block puts it in. The boxes that scroll without a `ScrollBox` are `TextField`, the
+  `Repl` line and `TextArea`, which pass the end on purpose or draw their own rows;
+  `TerminalView`, which owns a scrollback of its own clamped to `scrollbackLength`; and
+  `Menu`, which clamps in `reveal()` -- run from the popup's `onLayout`, so every layout
+  -- and closes on a resize, so its screen cannot change under an offset. In the demos,
+  `element/02-overlay.js` and `element/06-panes.js` scroll a box of a fixed height over
+  a constant row count. In the examples, the chat moves a `ScrollBox`'s viewport with
+  `scrollBy()`, which clamps where it writes; the cloud shell restores a remembered
+  offset with `scrollTo()` on one, which is safe only because the viewport is a
+  `ScrollBox`'s and the rule is the box's; the system monitor clamps its own
+  `scrollTop()` over a hand-rolled window; and the file manager and the editor preview
+  scroll to the top. `scrollIntoView()` clamps to `scrollRange()` where it writes, so
+  the focus ring and the debug overlay cannot leave one either.
+
+  **The case that remains is an app's own clipping box** (`overflow: hidden`, `scroll`
+  or `auto`) that it scrolls with `scrollTo()` and never clamps. Nothing here is one, so
+  there was no failing reproduction to show and none was invented. The answer for such
+  an app is `ScrollBox`, a `children` box with the same clip, keys and wheel, or
+  `scrollBy()` for a move. When one does turn up, the shape is the one this section
+  already records: the clamp is asked in the viewport's `onLayout`, after a layout, and
+  answers `true` for another one -- and the box has to see the same offset and range
+  on two layouts in a row before it corrects, keep a `display: none` box's offset, and
+  read a non-finite offset as the end or the start. Take `keepInRange()` itself rather
+  than a second copy of those three.
+
+  Pinned by `test/components/scroll-past-end.test.ts`, which drives `ListView`,
+  `DataTable`, `Pager`, `DiffView` and `MarkdownViewer` into the state the rule is
+  for. Sabotaged by making `keepInRange()` answer `false`: the list view given a
+  number past the end, the filtered pager, the shrunk markdown viewer and the shrunk
+  diff view fail with a blank view, and the list view and data table whose rows
+  shrank still pass, which is `rekey()` clamping on its own.
 
 - **A box squeezed to no rows draws no bar (SIG-893).** The track and the thumb are
   `position: absolute` with all four insets, so each is exactly the bar's own box -- and
@@ -14212,7 +14234,8 @@ there is the bars, which are drawn on every line.
   of 117 first looks were over 14 on node 22, 8 on node 24 and 3 on node 26, so the
   direction is the same; a read is not slower on 22 (a small read cost 1.09 times
   node 26's on 22 and 1.18 times on 24), so it is not that its reads are longer
-  and therefore cut more. It is one run.
+  and therefore cut more. It is one run. It was measured properly afterwards, and
+  it is real and mostly one shape: see the entry after this one (SIG-1143).
 
   **Proved.** `on a clock that bills in steps of a millisecond` in `growth.test.ts`
   makes both clocks by hand -- the CPU clock in whole steps, the wall clock by that
@@ -14235,6 +14258,93 @@ there is the bars, which are drawn on every line.
   the smaller of the two clocks, and that the second look has the extra two seconds
   -- the fake CPU clock is an exact floor, with no stale reading to be under and no
   noise to sample past.
+
+- **Node 22 is worse at one linear-time check, and the cause is the size of the young
+  generation, not the clock or the lexer (SIG-1143).** SIG-1140 had seven of its eight
+  failures on node 22 and one run of 117 first looks to go on. This is 20 rounds of
+  all 62 `PATHOLOGICAL` shapes of `highlight.test.ts` through `growthOf()` with no
+  `limit`, so each ratio is a first look (seven runs and no more), on node 22.23.5,
+  24.18.0 and 26.14.0 taking turns within a round at the same load (a one-minute load
+  average of 26 to 244 over the run, on a Mac with 18 cores that other builds were
+  using), 1,240 first looks per node and clock. Each was taken twice over: on the CPU
+  clock as `growth.ts` reads it on macOS, and on the wall clock, by the same file with
+  `step` fixed at `Infinity` so that it reads as the Linux runners' does. Read from
+  `dist/` and not from `src/`, since node cannot import the `.js` specifiers. Ratios
+  below are normalized to a factor of 8, where linear is 8 and the limit is 24.
+
+  | first looks     | over 14, CPU clock | over 14, wall clock | over 24, wall clock | GC pause per shape, CPU runs |
+  | --------------- | ------------------ | ------------------- | ------------------- | ---------------------------- |
+  | node 22, all 62 | 18 (1.45%)         | 59 (4.76%)          | 21                  | 51.8 ms                      |
+  | node 24, all 62 | 1 (0.08%)          | 15 (1.21%)          | 6                   | 14.5 ms                      |
+  | node 26, all 62 | 19 (1.53%)         | 30 (2.42%)          | 7                   | 22.1 ms                      |
+
+  **It is one shape on the CPU clock.** Leave out `['sh', repeat('(\n')]` and node 22
+  has no first look over 14 on the CPU clock at all (0 of 1,220, the same as 26 and 1
+  on 24), and a mean of 8.38 against 8.20 on 24 and 8.10 on 26. That shape reads **23.0**
+  at the median on node 22 (11.8 to 29.6, 7 of 20 over 24), **19.1** on node 26 (2 of
+  20 over 24) and **8.0** on node 24 (7.4 to 9.6) -- and it reads 8 to 10 on every node
+  when it is run alone, so what it needs is the heap the shapes before it left.
+  Shapes 0 through 19 in order reproduce it in a bare script, and the same file under
+  `vitest` read 22.9, 22.0 and 20.1 on node 22 in three runs (each of those is the
+  ratio `growthOf()` returned for a limit of 24 and all three passed; whether any
+  sample was taken past the seventh run was not logged). So, before the limit below,
+  the check was at a median of 23 against 24 on node 22 on the CPU clock, over it in 7
+  of 20 first looks, and it passed on what `growthOf()` does past the seventh run.
+  Nothing here was measured on an idle machine.
+
+  **On the wall clock node 22 is also worse everywhere else, by less.** Without that
+  shape it has 40 of 1,220 first looks over 14 (3.3%) against 13 on 24 and 12 on 26
+  (1.0%), the same direction as the eight failures and a smaller excess than their
+  seven in eight. Those are not one shape: 22 shapes over six of the seven languages
+  (no JSON shape reads over 14 on any node), and the mean GC pause during the call was
+  175 ms for the ones that read over 14 and 48 ms for the rest. So the wall clock adds a
+  GC pause that lands on the large side, and node 22 has more of them. The runs are not
+  independent of order -- node 22 went first in each round, and load drifted -- so read
+  the wall numbers as the direction and the CPU ones as the measurement.
+
+  **The cause, narrowed to the young generation.** The heap's new space when the
+  shape starts was 32 MB on node 22, 64 on node 26 and 128 on 24
+  (`v8.getHeapSpaceStatistics()`), and the ratio follows it. `--trace-gc` over the
+  shape shows node 22 doing 26 scavenges and no Mark-Compact, each over a heap of 40 to
+  60 MB with a young generation of about 16 MB, and each one copying what a large read
+  keeps alive (an `O(n)` structure of one state per line), where node 24 spends it on
+  one Mark-Compact and 8 scavenges. Setting the semi-space size moves it, both ways:
+  `--min-semi-space-size=64 --max-semi-space-size=64` takes node 22 from 22 to 26 down
+  to **8.0**; 16, which is what node 22 has, reads the same as its default (15 to 26);
+  and node 24 with `--max-semi-space-size=8` goes from **8** up to **12.5 to 16.3**, and
+  with a maximum of 16 reads 8.2 once and 18 and 20 twice.
+  `NODE_OPTIONS=--max-semi-space-size=128` under `vitest` on node 22 read that shape at
+  8.1 and 7.5, and three other shapes over 14 in the same two runs (16.9, 16.7 and
+  15.1, of 124 ratios) where the three default runs had none outside that shape and the
+  probe had none in 1,220 first looks on the CPU clock; two runs, so a hint and not a
+  rate. A warm-up read of the large side as well as the small one was tried and does
+  nothing (node 22 read 17 to 25 with it, 12 to 25 without): the cost is not the first
+  read, it is every one. Which structure the highlighter keeps alive, and why
+  scavenging it is more than linear, was not traced further.
+
+  **Decided: that one shape is allowed 40, and every other keeps 24.** A fourth element
+  of the shape's entry in `PATHOLOGICAL` is the limit, `3 * factor` where it is absent,
+  and `['sh', repeat('(\n'), 8, 40]` is the only one that gives it, with the reason
+  beside it. The owner chose that over a harness-wide `--max-semi-space-size`, which
+  would hide this by giving every worker a young generation that no user's process has
+  (and moved three other shapes over 14 in the two runs above). 40 is above everything
+  the CPU clock read for the shape (29.6 at most on node 22, 25.9 on 26, 0 of 60 first
+  looks over 40) and well under a quadratic, which is 64 and read **61.3** here, and 57.5
+  and 60.6 on a reviewer's two runs, with the shell lexer's paren stack walked in full
+  every 64th push (`pushParen()`, sabotaged
+  and restored: `sh: (\n...: expected 61.26 to be less than 40`; a walk on every push
+  was quadratic as well and too slow to wait for). It is not above a loaded wall clock's
+  first look, which read over 40 in 2 of 20 on node 22 and 1 of 20 on 26 (72.8 and 80.2
+  at most), and that is what the extra samples past the seventh run and the second look
+  on a tick clock are for, as they are for every shape.
+
+  **What it costs.** A read of that shape that grows as `n^p` is `8^p` at eight times the
+  size, so 24 caught `p` over 1.53 and 40 catches `p` over 1.77: growth between `n^1.5`
+  and `n^1.77` on this shape no longer fails, where on every other shape it still does.
+  That is the price of not being able to tell a heap's growth from the lexer's with a
+  ratio, and a quadratic or worse, which is what the check exists for, is caught as
+  before. The probe is not kept: it needs a built `dist/` and reads a bound that is a
+  number in a test.
 
 - **The timing checks outside `growthOf()` were listed again against SIG-1140's load,
   and one needed changing (SIG-1144).** SIG-1140 measured a read waiting two to
@@ -16990,7 +17100,7 @@ was reached, the measurements and the sabotage pass are in
   `tokensOf()` itself. Over 50,000 lines with a regex highlighter a keystroke costs
   **about 20ms**, half of it the hook: a whole-value hook is O(value) by
   definition. A highlighter that carries `lines` -- `highlightCode()` does, for
-  JavaScript, TypeScript, JSON, the shell, YAML and a diff -- is driven a line at a time
+  JavaScript, TypeScript, JSON, the shell, YAML, a diff and Markdown -- is driven a line at a time
   instead: the area keeps the state each line starts in and the spans of each line
   as offsets into the line, and an edit lexes the lines it changed and as many
   after as it takes to reach one that ends in the state it ended in before
@@ -17149,8 +17259,7 @@ was reached, the measurements and the sabotage pass are in
   claimed, the prompt's own case. Three more on `pastedBlock()`'s pattern -- a tab
   dropped, a line break dropped, nothing dropped -- each fail the prompt's tests.
 - **Not done:** undo; soft wrap; `charLimit`; select-all, a double-click word and
-  a scroll bar; indenting a selection with Tab; an incremental highlight for
-  Markdown (SIG-382 and SIG-848 did the rest); and `multiline()` onto the element.
+  a scroll bar; indenting a selection with Tab; and `multiline()` onto the element.
 
 - **A selection over a component that moves its own content (SIG-883).** The renderer drops
   a selection when a box under it scrolls, and hears it through `Element.scrollTo()`'s mark
@@ -17309,10 +17418,12 @@ measurements, the review findings and the sabotage pass are in
   that line; a search for a closing delimiter is a `finder()` that remembers where
   it found the next one, or that there is none, for searches that only move
   forward; a line's backtick runs are read once and a code span's closer found by a
-  cursor per run length; and Markdown's searches are made once per document rather
+  cursor per run length; and Markdown's searches were made once per document rather
   than per line. That last one was a review finding before any test ran: per line,
   a `[` with no `]` after it scanned to the end of the document from every line
-  that had one. `linear time` in `test/components/highlight.test.ts` reads sixty-two
+  that had one. Markdown is read a line at a time now (SIG-849) and a search is over
+  the line's own text, so there is no scan past the line left for `finder()` to
+  remember. `linear time` in `test/components/highlight.test.ts` reads sixty-two
   pathological inputs at 32K characters and at eight times that, best of seven
   with the sizes taking turns, and asks that the larger cost less than three times
   eight -- linear is eight and quadratic sixty-four. The backtick runs are read at
@@ -17384,8 +17495,8 @@ measurements, the review findings and the sabotage pass are in
     time**, and the area then asks the whole function, as it always did. That is
     what lets one highlighter be incremental for some languages and whole for
     the rest, which `highlightCode()` is today: JavaScript, TypeScript, JSON, the
-    shell (SIG-848), YAML and a diff are read a line at a time and Markdown is one
-    pass over the value, below.
+    shell (SIG-848), YAML, a diff and Markdown (SIG-849) are all read a line at a time
+    now, and a language it does not read still answers `undefined` and is read whole.
   - **A line's spans are offsets into the line, and one past its end is its line
     break.** Line-relative is the point: an edit above a line moves nothing the
     area has filed for it, where a span into the whole value shifts every offset
@@ -17396,7 +17507,7 @@ measurements, the review findings and the sabotage pass are in
     `highlightCode(code)` is byte for byte what it was. That is the contract an
     external highlighter writes to, and it is the whole of it.
   - **The whole-value answer is the line answer folded, so they cannot disagree.**
-    `highlightCode()` for those six languages is `lexLines()` over their
+    `highlightCode()` for those seven languages is `lexLines()` over their
     `LineLexer`, the one definition: there is no second lexer to drift from the
     first, which is the failure `scanQuoted` and `calledAt` being shared already
     avoid. Checked against the old whole-document lexers kept in a scratch copy:
@@ -17486,7 +17597,8 @@ measurements, the review findings and the sabotage pass are in
     default sheet shares seven roles among eighteen names and a token labelled as its
     sibling draws the same picture there. A name the fuzz's languages emit that the sheet
     does not list fails the second run, so a new token kind has to join the list;
-    a name only Markdown emits (`emphasis`, `strong`) is not fuzzed.
+    `emphasis` and `strong`, which Markdown emits and no role covers, are given a colour
+    of their own in the same sheet (SIG-849), so they are fuzzed like the rest.
   - **The area keeps one state and one list of spans per line, spliced on an
     edit.** `begun[i]` is the state line `i` starts in, `spans[i]` is what was said
     of it. An edit that replaces `n` lines with `m` splices both -- a `concat` over
@@ -17604,11 +17716,63 @@ measurements, the review findings and the sabotage pass are in
     case needed its own pin, and `pattern` left out of the state's identity
     survived until a line that changes only it was written.
 
-  - **Not done: Markdown.** `start()` answers `undefined` for it and a text area
-    over one is read whole, as before. It embeds the other lexers in a fence, so its
-    state is a fence and the _inner_ lexer's state, which the shell now has; and
-    its HTML comment and inline scans read across lines. It is the next ticket, a
-    port of one function to the same protocol with the same differential check.
+  - **Markdown, a line at a time (SIG-849), and what it carries.** A fenced block
+    runs another language's lexer inside it, so the state is the fence -- its
+    character, its length, the lexer its info string names and **that lexer's own
+    state** -- or an HTML comment that began a line and has not been closed, and
+    nothing else. `equal()` is the fence's three plain fields and then the inner
+    lexer's `equal`, so a string left open in a fenced `js` block is carried down
+    the block and an edit reads on only as far as it stays open. The ticket expected
+    the inline scans to read across lines too, and they do not: every search
+    `inline()` makes is bounded by its line, so each line is lexed from its own text
+    and `closers()` is made per line, over that line. The old per-document
+    `finder()` memo existed only because it searched the document; it still gives a
+    line's `*`s one scan between them.
+    - **A line in a fence peeks at the one after it, and that is what a break costs.**
+      The break before a closing fence is the fence's and not the body's -- the old
+      lexer clipped the body at `close - 1` -- so the last line of a body ends its spans
+      where the line does and not one past, and it cannot know it is the last without
+      the next line. `peeks()` is therefore true inside a fence and nowhere else, and
+      the area lexes the line above a key typed in a fence body: **2 lines** for a key
+      on the second line of a body where it is 1 in a paragraph or on a body's first
+      line. A span an inner lexer carries over that break is clamped to the line with
+      `Spans.limit`, lowered for that one line and put back. Without the peek both
+      the fold and the area agree with each other and are wrong by one cell of
+      break, which no frame test can see -- only the pinned spans and the old lexer
+      do.
+    - **The inner lexer is handed no `next` on a body's last line, which is
+      unreachable today.** A body is a value of its own, so a lexer that peeks
+      (JSON, a diff) has nothing after its last line; but a closing fence never
+      begins with `:` or `+++`, so passing it changes no output and the guard
+      survived a sabotage. It is kept for the next inner lexer that peeks at
+      something a fence could be.
+    - **An HTML comment is read as it was.** One that begins a line (after any
+      space) runs to the next `-->` at any column of a later line, and what follows
+      the `-->` on its line is not read -- a fence or a second comment there is not
+      one. A fence inside it is not a fence, and a comment inside a fence is code.
+      An unclosed one, like an unclosed fence, runs to the end of the value.
+    - **Checked against the whole-value lexer it replaced, kept in a scratch copy:
+      identical, with no deliberate difference.** Every tracked Markdown, text,
+      TypeScript, JSON and shell file under 400 kB read as Markdown (2,110), and 1.2
+      million random documents of up to 200 pieces built from the lexer's own
+      punctuation (fences of both characters and several lengths, with and without
+      each language, comments, quotes, `\r`): span for span. That copy is not kept.
+      What stands in its place is `test/components/highlight-markdown.test.ts`: the
+      carried state pinned a field at a time, an edit read from its first changed
+      line and compared with a fresh read for 1,500 random documents of six edits
+      each, the text area's own keystroke fuzz (also in `text-area-highlight.test.ts`
+      with the others), and the per-key line counts -- a paragraph is 1, a fence
+      opened above a section's own runs 6 lines to its closing fence and stops.
+      Sabotaged: `peeks()` false, an `equal()` that ignores the inner state or the
+      fence's length, a comment that is not carried past its second line, and the
+      clamp of a body's last line, each failing a named test; the guard above is
+      the one that survived.
+    - **Measured, as of this change, on node 26.10 on arm64 macOS, under load.** This
+      file, 1.49 MB, read whole: **8.9 to 10.6 ms** as one pass and **10.6 to 12.5 ms**
+      as a fold, the minimum of fifteen reads, three runs each -- the 20% a
+      per-line protocol costs, paid by the seams that read a value once. A keystroke
+      is counted and not timed.
+
   - **Measured, as of this change, on node 26.10 on arm64 macOS, under load.** A
     keystroke in the middle of the editor example's 50,000-line TypeScript file:
     **median 24.0 ms** before (23.9 to 24.4 over five runs of forty, floor 23.0)
@@ -17634,7 +17798,8 @@ measurements, the review findings and the sabotage pass are in
   coverage: the regular-expression memo, `finder()`'s memo, Markdown's closers made
   per line, and a backtick search per run all fail it, at 34 to 66 times for the
   first three against 24 and 509 times for the last against 192, while the guarded
-  lexers grow at most 8.6 times.
+  lexers grow at most 8.6 times. SIG-849 made the closers per line on purpose, over a
+  line's own text, so that one sabotage is the design now and no longer a guard.
 
 ### A code view: highlighted lines with a gutter, defined once (SIG-465)
 

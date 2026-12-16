@@ -2639,13 +2639,60 @@ asserted by reading the record and the mount's directory back.
       directory for each caller and asserts the error kept (the refusal, or the rename's `EPERM`,
       never `EBUSY`), that the leftover was not returned (twice running for the refusal, which is
       the case where a leftover is looked at again), and the success. With the bare `rmSync` put
-      back all four fail. What it costs: `removeScratch()`'s five retries are about 1.5 s of blocking
-      for an entry that really is held, where the bare call gave up at once. SIG-1131's Windows jobs
-      suggest that holds on node 24 and 26 and not on node 22: the files that refuse three or more
-      removals took about 9 s there against 2 s on 22 (inferred from timings, not measured per call).
-      The Windows flow asks twice (`resolve()`, then the `catch`); not measured on Windows. Not run against a real refusal: SIG-1131's tests hold a scratch
-      directory and a file, and not a cached runtime's entry, so that real answer (`EBUSY` on node 22,
-      `EPERM` on 24 and 26) is the same removal's and is not this site's own.
+      back all four fail.
+    - **What a refused removal costs on Windows, measured per call site, and the one place the retries
+      are cut (SIG-1161).** `removeScratch()` retries a refusal five times, and what that is depends on
+      the node and on what refuses it. Measured on `windows-latest` with a real holder and nothing
+      mocked (PR #1172, a probe since removed; node 22.23.5, 24.23.0 and 26.15.0). `rmSync()` straight
+      over a directory a process has as its working directory, `maxRetries` 0 / 1 / 5 with a
+      100 ms delay: node 22 refuses with `EBUSY` at **0 ms in all three** -- its `rmdir` is not
+      retried -- while node 24 and 26 take **about 105 ms, 305 ms and 2,110 ms**. A refusal that is
+      retried is therefore about **2.1 s** on 24 and later (the ticket's 1.5 s was an estimate),
+      and nothing on 22. Per site: `compile.ts`'s `sigil-compile-*` directory 2.11 to 2.13 s on 24 and
+      26, 0 ms on 22; `fromTarball()`'s staging directory 2.12 s on both and 0 ms on 22;
+      `distrust()`'s entry, held by **a running executable** (a copy of `node.exe` that is running, which
+      is what another build using that runtime is), **2.12 to 2.15 s on 24 and 26 and 6.07 s on 22** --
+      the removal of a file in use is `EPERM`, which node 22 does retry, with a longer back-off than
+      24's. `fetchedGit()`'s and the runtime download's `.partial-*` directory were not given a real
+      holder (SIG-1163 is doing the git one) and are the same `rmSync()` over a directory, so they cost
+      what the first two do. **Retries earn their cost for a holder that lets go.** A directory held
+      for 250 ms is removed after about 0.3 to 0.6 s with the retries (302 to 607 ms over two runs) and not removed without them, and one
+      held for 1,000 ms after 1.51 to 1.54 s, on 24 and 26. On node 22 neither is removed whatever the
+      retries are. So a scanner, or a handle that outlives its child, is the case they serve, and
+      there is no way to tell from the error whether it is the case in hand: `EPERM` reads the same
+      for a scanner and for a program that will run for an hour.
+      **Where they are cut: the second removal of the same entry in one build.** The Windows flow asks
+      twice -- `resolve()` or `bunTargetRuntime()` at the check, and `download()`'s rename `catch`
+      after the rename over the leftover executable is refused -- and measured end to end it was
+      **13.4 s on node 22 and 5.4 to 5.6 s on 24 and 26** before this, of which the two removals were 12.2 s
+      and 4.2 s. When this build was **just refused** the entry (`left` of `true` from the first),
+      what refused it is the same thing the rename was refused by, so `download()` is told
+      (`held`) and the `catch` asks `distrustOnce()` with `retry` false, which is
+      `removeScratch(entry, { retry: false })`: the removal is **still tried, once** -- the holder may
+      have gone in the seconds a download takes, which is why it is not skipped. After: **7.4 s on
+      22 (the first removal's 6.1 s and about 1.3 s of the renames' own retries) and 3.5 s on 24 and
+      26**, the second removal costing about 0.1 s where it cost 2.1 s. An entry this build has not been
+      refused (the first removal worked, or there was none, and the rename was refused anyway) keeps the
+      five retries, since nothing is known about what holds it. **What is not cut, and why.** The
+      first removal of an entry keeps its retries for the reason above, though it is the larger half on node
+      22: cutting it would put a one-shot removal in front of a scanner and leave an entry that
+      the download then has to rename over. `compile.ts`, the staging directories and the runtime's
+      `.partial-*` keep theirs too: each is paid only when the removal is refused, a leftover there is
+      reclaimed by something else, and the 250 ms and 1 s holds above are what the retries are
+      rescuing. The cost is **accepted** at those sites, and recorded here as 2.1 s on node 24 and later
+      and nothing on 22, once per refusal. The `renameWithRetrySync()` calls in `download()` retry too and
+      are about 1.3 s of the totals above; they are not `removeScratch()`'s and were left alone.
+      `removeScratch()`'s `retry` is `remove-scratch-retry.test.ts` (asks `maxRetries` 5, 0, and swallows
+      both ways) and `runtimes-integrity.test.ts` holds the flow: the entry's removals are
+      `[5, 0]` for a refused entry that the rename then refuses, and `[5]` when the entry was not refused
+      first. Sabotaged by ignoring `retry` in `removeScratch()` and by passing `true` where the `catch`
+      passes `!held`: each fails its own test and nothing else. Not run against a real refusal in a
+      test that stays: the numbers above are from a probe, and a test that held a real executable and
+      asserted a time would be a timing test on a runner that stalls (see "A Windows runner stalls once" in
+      `packages/sigil/src/testing/AGENTS.md`). SIG-1131's tests hold a scratch directory and a file, and not
+      a cached runtime's entry, so that real answer (`EBUSY` on node 22, `EPERM` on 24 and 26 for a
+      directory; `EPERM` on all three for a running executable) is the same removal's and is not this site's
+      own.
     - Tests: `dependencies-restore.test.ts` replaces `node:fs`'s `writeFileSync` and `rmSync` for
       the manifest and the `bunfig.toml`; `runtimes-integrity.test.ts` and
       `compile-cleanup.test.ts` in `packages/cli` replace `rmSync` for the scratch directories, and
