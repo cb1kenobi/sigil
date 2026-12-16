@@ -10,10 +10,9 @@
 import type { OutputStream } from '../../terminal/index.js';
 import { CLIError } from '../../util/cli-error.js';
 import { escapeControls } from '../../util/escape-controls.js';
-import { which } from '../../which.js';
+import { processIsGone, which } from '../../which.js';
 import { redactGitUrl, urlFragment } from './download.js';
 import { track } from './live.js';
-import { processIsGone } from './lock.js';
 import type { Manifest } from './package.js';
 import { registryFor } from './registry.js';
 import type { ChildProcess, spawn as spawnProcess } from 'node:child_process';

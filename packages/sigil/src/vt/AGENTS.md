@@ -166,7 +166,8 @@ and `TextDecoder`, which is what the zero-dependency rule asks of it.
   century does. The tracking mode decides what is sent: X10 a press alone, normal adds
   the release and the wheel, button adds motion with a button held, and any adds motion
   with none. Shift is how a terminal lets a person select over a program that has the
-  mouse, so a shifted event is not sent and the router's own selection gets it.
+  mouse, so a shifted press is not sent: the view's own selection takes it (SIG-826,
+  below).
   A drag that began in the view and left it is still the child's: its moves and its
   release are held to the nearest edge cell, as xterm holds them, rather than dropped.
   Dropping the release left the child with the button down, so vim stayed in its drag
@@ -202,7 +203,7 @@ and `TextDecoder`, which is what the zero-dependency rule asks of it.
   respected, and `WHEEL_ROWS` times, the count the history scrolls by. Only on the
   alternate screen -- the main screen's wheel is still the history -- only while
   `mouse` is `'none'` (a child that tracks the mouse is sent the report, and Shift over
-  it is still the router's selection, not arrows), and only with an `onInput` to send
+  it is still the view's selection, not arrows), and only with an `onInput` to send
   them to. The wheel left and right is nothing.
 
 - **The link table is swept when it grows, and nothing a cell holds is ever moved or
@@ -291,6 +292,94 @@ and `TextDecoder`, which is what the zero-dependency rule asks of it.
   appends clears a selection over it on every line, as the renderer's rule already
   says of a log that follows its tail. See `a selection over a terminal view` in
   `test/components/selection-under-movement.test.ts`.
+
+- **A drag selects in the view, over the stream and not over the screen, and Shift is how
+  a child that has the mouse is selected from (SIG-826).** The router's selection is two
+  cells of the painted grid, which is why a scroll drops it (the entry above) and why it
+  could not reach a row that is not on the screen: copying from the history was not a
+  missing key but a model with no such row. So the view keeps its own, in
+  `src/vt/selection.ts`, whose cells are named by **stream row** -- `emulator.scrolled`
+  plus the index `Emulator.line()` takes -- which a row keeps as it moves from the screen
+  into the history. Output arriving, a page key, the wheel and a drag held past the edge
+  all leave it on its text -- where there is a history for the rows to go into: a
+  `scrollback` of 0, or a scroll region that does not begin at the top, redraws in place and
+  `scrolled` does not move, so the highlight stays over cells that now hold other text -- and the paint highlights what is on screen of it with
+  `Painter.overlay()` and `selectedStyle()`, the renderer's own toggle of reverse video,
+  so colour level 0 draws none and copies the same. Modelled on kitty and WezTerm
+  (selection anchored to the scrollback, joined across wraps, Shift the bypass for a
+  program that grabs the mouse), on xterm and Windows Terminal for the Shift convention,
+  and on iTerm2 for scrolling by dragging past an edge. Where those disagree the choices
+  below are the ones the disagreement left. **The Shift path is only as good as the host:**
+  a sigil app has mouse tracking on at its own terminal, and in xterm, kitty, WezTerm and
+  Windows Terminal Shift-drag is then the host's selection and the report never arrives (see
+  "Selection and the clipboard" in `src/input/AGENTS.md`); it reaches the view where the host
+  passes it on, iTerm2 and Terminal.app. Selecting a tracking child's history from the others
+  needs a way in that does not depend on the host, which is a ticket of its own.
+
+  **Who gets a press is decided once, at the press, and the drag stays with it.** The view
+  takes none without `onSelect`: its text has nowhere to go, and a view that took the drag
+  would draw a highlight nobody could copy and leave an app's `enableSelection()` copy
+  nothing. With it, a left press with no Ctrl or Alt is the view's selection when the child has not taken the mouse
+  (or there is no `onInput` to send it to, which makes the view read-only) and when Shift is
+  down, and the child's otherwise. Moves and the release follow the press: a Shift let go
+  mid-drag does not turn the rest of it into reports for a child that never saw the press,
+  and a child that turns tracking on mid-drag is not sent a release for a press it never saw,
+  which includes the screen switching or resizing under the drag: it drops the selection
+  and keeps swallowing the drag to its release. A press the view
+  takes is **not stopped**, because a click focusing the view is the press's default action
+  and `stop()` suppresses it; its moves and its release **are** stopped, so that
+  `enableSelection()` over the whole canvas does not also select the cells under a drag the
+  view is making, which would draw two highlights and copy twice. Alt and Ctrl presses are
+  left to the router, which makes a block of them: a rectangle of the screen is a thing the
+  grid model is right about. `selectable: false`, on the view or the nearest ancestor that
+  says anything, turns the view's selection off for the reason it turns the router's off.
+
+  **What a copy holds.** A row that ended in a break is followed by a newline and a row that
+  **wrapped** (`Line.wrapped`, which the emulator kept and nothing read until this) is not, so a
+  line a program printed copies as one line however many rows it took, history included.
+  The cells at the end of a wrapped row are text -- a space the wrap fell after was written
+  by the program, bar the one column a wide character did not fit in, which the emulator
+  left blank and marked (`Line.padded`) -- so only a row that did not wrap is cut at its last written cell, where
+  the blanks are an erased row's. The second column of a wide character is nothing, and a
+  range beginning on one begins on the first column, so a cluster is copied whole. Both ends
+  are inclusive and a click selects nothing, as the router's do. `onSelect(text)` is called
+  when the button is let go, and not for an empty text -- a drag over one blank row -- for
+  the reason `copy()` refuses one: an OSC 52 of nothing clears a clipboard. **There is no
+  key for copy**, for the reason `enableSelection()` has none and a sharper one: every key
+  a focused view has is the child's.
+
+  The flag is cleared where a row stops running on: an erase that reaches the last column
+  does it, as xterm's `ClearRight()` does, so a shell that redraws a shorter command copies as
+  the new text and not as the old row with its blanks; a cell written to the last column clears
+  `padded`, so a space the program wrote over padding is kept. Nothing reflows, so a wrapped row
+  that is on the screen when the view is widened keeps its old margin in a copy
+  (`abcde   fgh`) and loses `padded`; rows already in the history keep their own width.
+
+  **Dragging past an edge reads the history.** A move above the view goes back one row, and
+  a timer (60 ms) goes on doing it while the pointer is held there (moves along the edge
+  add no more notches: the clock reads the rows once it is running), since a held button
+  sends nothing while the pointer is still; below the view goes forward, and coming back
+  inside stops the timer, as do the release and the view being disposed. The wheel while a
+  drag is held scrolls as it always does and the focus end follows the pointer, which has
+  not moved but is now over other text -- while output arriving does **not** move it, which
+  is the difference between a pointer and a stream position and what a terminal does. The
+  alternate screen has no history, so there is no edge scroll there.
+
+  **When it is dropped.** A left press, the program switching between the main and the
+  alternate screen, and the screen changing size: the cells it names are a screen that is
+  not there. Rows the history has since cut are read as what is left, and a range wholly
+  before the oldest row as nothing. A program redrawing a row in place under it does not
+  drop it -- the rule for any text that changes in place -- and neither does typing.
+
+  **Left for later.** Double-click for a word and triple-click for a line need a click
+  count the router does not carry (`MouseEvent` has none, and a timer here would be a second
+  definition of "double"); a block selection and Shift-click to extend are in every
+  terminal and in no ticket; and a router selection overlapping the view's toggles the
+  highlight twice where they meet. Pinned by
+  `test/components/terminal-view-selection.test.ts`, two wire tests in
+  `terminal-view.test.ts`, and `selection over a terminal view` in
+  `test/renderer/mouse.test.ts`, which fails if the view stops taking the moves from the
+  router.
 
 ### The Kitty keyboard protocol, as the child's side of it (SIG-829, SIG-867)
 
@@ -445,11 +534,13 @@ interface rather than inventing one. They are written for the surface
   There is no cheap check that would be right, and it is a limit rather than a bug. `resize()` still signals the child alone, which is
   all `SIGWINCH` was ever for here.
   **Windows has no group to signal, and `kill()` ends the child alone there.**
-  `taskkill /T` is the equivalent and was not taken, because nothing here can measure
-  Windows and what it kills (and whether `shell: true`'s `cmd.exe` takes the real
-  program with it) is a thing to measure rather than assume; `detached` is not set
-  there either, since on Windows it opens a console of its own. A follow-up, with
-  SIG-833, which measures the pipes a grandchild holds on that platform. The tests
+  `taskkill /T` is the equivalent and was not taken, because what it kills (and whether
+  `shell: true`'s `cmd.exe` takes the real program with it) was not measured, and is a
+  thing to measure rather than assume; `detached` is not set
+  there either, since on Windows it opens a console of its own. What a grandchild
+  does on that platform, and what it means for `kill()`, is measured under "A
+  grandchild holds the host's pipes on Windows only if it is `detached`" below
+  (SIG-833). The tests
   that need a host to end run it as a process over the built `dist/vt.mjs`, because
   what happens to a child when its host is gone cannot be asked of the suite's own.
 - **The element owns the resize, and the app delivers it.** `TerminalView` is the only
@@ -530,6 +621,63 @@ interface rather than inventing one. They are written for the surface
   restart is still what is pinned: with `reading = settle` removed the test fails on the
   second letter, and a stalled loop no longer changes the answer. The product behaviour
   behind the flake is the next entry's.
+
+- **A grandchild a node parent starts holds the host's pipes on Windows only if it is
+  `detached`, and the tests that need one say so** (SIG-833). SIG-287 skipped every test with a grandchild
+  on Windows because CI saw the pipes close with the child, which was one observation
+  and not a measurement. Measured on GitHub's runners, through this PR's CI
+  (node 22, 24 and 26 on `windows-latest`): a grandchild started with
+  `stdio: 'inherit'` and no more is **gone before its parent's `exit` event** -- its
+  heartbeat file had stopped 22 ms before it and the pid was not running 1.5 s after --
+  so `close` came 1 ms after `exit` (59 ms for a raw `spawn()`, 64 ms for
+  `spawnInEmulator()`, with `exited` at the same instant) and the screen held the
+  parent's words alone. With `detached: true` the same grandchild lives on: the raw
+  pipe closed at 3,090 ms with the grandchild, `spawnInEmulator()` reported `exited` at
+  2,069 ms, which is the cap, for a grandchild that wrote every 100 ms, with its output
+  on the screen, and `close` at 3,096 ms. So the case **can** happen, and the grace and
+  the cap behave as they do on POSIX. The reading that fits is libuv's: `uv_spawn()`
+  puts a child that is not `UV_PROCESS_DETACHED` into a job object of the spawning
+  process that ends what is in it when it closes. That is read from the measurement and
+  and not from libuv's source, which is not in this repository.
+
+  **What this does not say is that Windows cannot leave a grandchild holding the pipes**:
+  every measurement has a node process as the grandchild's parent, and the job is that
+  parent's. A child that is `cmd.exe` (what `shell: true` starts, and what `npm.cmd` runs
+  through), PowerShell or a native program starts its own children with no such job, so
+  a grandchild of one of those is expected to hold the pipes with nobody having asked
+  for `detached`. That was not measured, and the grace and the cap are the answer to it
+  as they are on POSIX.
+
+  Seven of the eight tests that were skipped are enabled, and what changed is the
+  fixture, never the subject: `test/vt/grandchild.ts` exports `HOLDS_PIPES`, the text
+  `detached: true, ` on Windows and nothing elsewhere, and every script that starts a
+  grandchild to hold the pipes puts it in its options (`spawn.test.ts`,
+  `stall-host.ts`, `flood.ts`). POSIX is left alone on purpose: `detached` there is
+  `setsid()`, which moves the grandchild out of the group `kill()` signals. The premise
+  is pinned in `test/vt/grandchild.test.ts`, which runs everywhere: a detached
+  grandchild is still running 500 ms after its parent, and on Windows one that is not is
+  not. Before the fixture was changed the eight failed on node 22, 24 and 26 on
+  Windows (run 49724373070); with it seven pass on node 22, 24 and 26 and the eighth is skipped
+  (run 49736890962, the whole suite green on all three).
+
+  Three Windows differences came out of enabling them, and each is a line of the fixture
+  or the test rather than of the product. **`process.ppid` does not change when the
+  parent leaves**: the flooding grandchild of the cap test waits for its parent to be
+  gone by `ppid`, and a Windows process keeps the pid of a parent that has gone, so it
+  waited for ever and never wrote (`never ready`, run 49726233398). A version of that test for Windows has to ask
+  `process.kill(outer, 0)`, and the skipped test says so. **`kill()` does not reach a detached grandchild**, since there is no group, so
+  `close` waits for it to end by itself: 15 s (`CHATTER_MS`) in
+  `should report the exit 250 ms after the pipes went quiet`, which is why `afterEach` has a hook timeout of 30 s. That is the
+  limit the entry above states, measured and not changed -- `taskkill /T` is still not
+  taken. **A stdout pipe is written with blocking writes on Windows**, so the
+  grandchild of `should report the exit at the cap although the pipes never go quiet`
+  is stopped inside `write()` when the pipe is full and cannot tick to say so
+  (`holdUntilFull()`: `the pipe was not full 5000 ms after the host was held`, node 24
+  and 26, run 49729696828). That test is the one still skipped there. What it measures
+  is the cap with a pipe that is full at the yield, and the cap itself is measured on
+  Windows by the real-clock test, which floods the same way and passes. The blocking
+  write is pinned by `should stop the loop of the process writing it` in
+  `grandchild.test.ts`, which expects the loop to stop on Windows and to go on elsewhere.
 
 - **The grace looks at the pipes before it gives up, so a host that was stalled does not
   lose what the child wrote meanwhile** (SIG-1065). A loop held for longer than the
@@ -881,10 +1029,11 @@ interface rather than inventing one. They are written for the surface
   a saturating flood reached the hook in nine runs of nine and `exited` was at 2500 ms
   every time, so "about 2.2 s as the median" above is what the hook replaced. A
   grandchild writing 4 kB every millisecond, or twenty lines every 10 ms, does not
-  saturate the pipe and is unaffected on both runtimes. **Windows** was not measured:
-  the path is not platform-gated, there is no process group to hang up there, and what a
-  grandchild holding a destroyed pipe does is the platform's (the Node test is skipped
-  there, the Bun test has no Windows job).
+  saturate the pipe and is unaffected on both runtimes. **Windows** was measured by
+  SIG-833: the Node test runs there and passes on node 22, 24 and 26 -- the exit is
+  reported past 1,900 ms and under 5,000, and `close` follows once the pipes are
+  destroyed -- so a grandchild holding a pipe the host has destroyed does not hold the
+  child's `close` up. The Bun test has no Windows job, because `bunPty()` skips there.
 
   **A Bun host does not hear a child exit once a pipe it reads is flooded, and the cap test
   holds the flood back until it has** (SIG-1202). SIG-1144 made the parent of the never-quiet
@@ -935,5 +1084,5 @@ interface rather than inventing one. They are written for the surface
 - **The Kitty keyboard protocol's event types and alternate keys (flags 2 and 4)**, which
   need a router that decodes a release and a `Key` that carries the shifted and base-layout
   keys. See "The Kitty keyboard protocol" above.
-- **Selection over a program that tracks the mouse**, beyond Shift handing the events
-  back, and copying from the history.
+- **Selecting by word and by line**, a block selection and Shift-click to extend, which
+  SIG-826 left out: see "A drag selects in the view" above.

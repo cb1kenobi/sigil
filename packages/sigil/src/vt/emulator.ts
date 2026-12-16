@@ -713,6 +713,12 @@ export class Emulator {
       line.clear(end, end + 1, this.#pen.bg);
     }
     line.clear(from, end, this.#pen.bg);
+    // an erase that reaches the last column ends the row there: it no longer runs on into the
+    // next, which is what xterm's own `ClearRight()` says
+    if (end >= this.#cols) {
+      line.wrapped = false;
+      line.padded = false;
+    }
   }
 
   /** Blanks the other half of a wide character that is about to lose one half. */
@@ -746,11 +752,16 @@ export class Emulator {
       this.#breakWide(this.#lines[this.#y], this.#x);
       this.#lines[this.#y].clear(this.#x, this.#x + 1, this.#pen.bg);
       this.#lines[this.#y].wrapped = true;
+      this.#lines[this.#y].padded = true;
       this.#x = 0;
       this.#index();
     }
 
     const line = this.#lines[this.#y];
+    if (this.#x + width >= this.#cols) {
+      // a cell written in the last column is the program's, so it is no padding
+      line.padded = false;
+    }
     if (this.#insert) {
       line.insert(this.#x, width, this.#pen.bg);
     }

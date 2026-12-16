@@ -444,7 +444,8 @@ function bunIn(
  * millisecond, and a retry of that waits on the same thing. `ps` on macOS answered in 154 ms at the
  * median and 221 ms at the worst of 120 reads at a load of 4.5. A 10 s silence cannot be told from
  * here to be a stall or a slow machine, and nothing claims it: the attempt count is printed and is
- * in the failure (SIG-1162 is the open question of why a PowerShell says nothing).
+ * in the failure (why a PowerShell that is running says
+ * nothing for that long is not known: SIG-1131).
  */
 const LISTING_STALL = 10_000;
 

@@ -49,7 +49,7 @@ export * from './subpaths/spinner.js';
 export * from './subpaths/tasks.js';
 // `isAbort` is on `./components/keys` because copied menus and modals import it from there, and is
 // `./input`'s; the barrel is not a third place for it (SIG-1226)
-export { decodeKeys, type Key, pendingLength } from './subpaths/keys.js';
+export { decodeKeys, type Key } from './subpaths/keys.js';
 export * from './subpaths/owned-hooks.js';
 export * from './subpaths/control-character.js';
 export * from './subpaths/qrcode.js';

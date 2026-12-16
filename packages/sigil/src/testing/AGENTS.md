@@ -1405,6 +1405,53 @@ it exits 1. One project at a time, so that a leak is charged to the package that
 made it. The measurements and the sabotage passes are in
 [docs/history/the-suite-removes-every-directory-it-makes.md](../../../../docs/history/the-suite-removes-every-directory-it-makes.md).
 
+**CI runs `pnpm test:leaks`, in a job of its own on Linux and Windows
+(SIG-1164).** The script existed and no workflow ran it, so a leak was found
+only by whoever ran it by hand -- SIG-1131 found one that way. The `leaks` job
+in `.github/workflows/test.yml` runs it on `ubuntu-latest` and
+`windows-latest`, on node 26, with `fail-fast: false`, and the job fails
+because the script exits 1. It is not a step in the nine-job matrix: a leak is a
+missing cleanup, which is missing on every node version, so nine runs would
+answer one question nine times. The two platforms are the ones whose cleanup
+differs -- Windows refuses to remove what something still has open -- and macOS
+is left out, as the slowest of the hosted runners and one whose cleanup is
+Linux's. It runs on GitHub's runners only, so nothing in it needs the
+self-hosted rules the matrix job follows. `should run pnpm test:leaks in a job
+that fails the workflow on a leak` in `packages/cli/test/cli.test.ts` holds
+the job to that: the command, both platforms, and no `continue-on-error`.
+
+- **The job is red for a failing test as well as a leak.** The script exits 1
+  when a project leaks or its run fails, since a failed run's count cannot be
+  trusted, and the log says which: `the run failed` against `N left behind`. So
+  it is two more runs of the suite that a timing test can fail under load.
+- **Cost, measured on the PR's own runs.** The job takes 8.3 to 10.2 minutes on
+  Linux and 9.5 to 9.8 on Windows, against 8.8 to 9.8 and 11.0 to 11.1 for a
+  matrix job on the same two platforms, and about 19 runner-minutes together on
+  top of the matrix's roughly 83 (about 23%). It runs beside the matrix, and
+  each of its two jobs is shorter than the slowest matrix job on the same
+  platform, so the wall clock of a run does not move while runners are free.
+  The suite runs once more because the script runs without coverage and one
+  project at a time, which is what makes its count exact.
+- **The first run found three leaks, and they were real.** All on Windows.
+  `compile-cleanup.test.ts` and `completion-live-interrupt.test.ts` made a
+  directory at module level in a file whose tests are all skipped there, and a
+  file with no test to run runs none of its hooks either -- `setup.ts`'s
+  `afterAll` included, and an `afterAll` of the file's own -- so nothing removed
+  it. Reproduced on macOS with a file of one `describe.skip`: the directory
+  stayed. Each now makes it only where something runs. The third is
+  `trash.test.ts` calling `recycle()` in compile mode, which loads its library
+  from a directory of its own under the temp directory and leaves it to the sweep
+  an hour later, so every such call left one (four, in two tests). Those two tests
+  now point `TEMP` and `TMP` at a directory of their own, which is also where the
+  sweep test now makes the directories it plants, rather than the runner's.
+- **The script read its own summary through a colour escape.** CI sets
+  `FORCE_COLOR`, which wrapped `Tests` in an escape, so every project printed
+  `(no summary)` and a run that passed nothing looked the same as one that passed
+  everything. It runs vitest with colour off now.
+- **Sabotaged on the PR:** a test that `mkdtempSync()`s a directory and never
+  removes it failed the job on both platforms, naming
+  `@ttylabs/mcp: 1 left behind` and the prefix (run 49729014866).
+
 **A spawned tool's compile cache is the leak no test writes (SIG-422).**
 `pnpm test:leaks @ttylabs/cli` reported one `node-compile-cache` left behind,
 and no test in the repository makes one. The suite spawns package managers:
@@ -1441,9 +1488,9 @@ tsdown through it.
   `npm --version` from 51 to 54 ms, across the dozen or so such spawns in a
   run.
 - **`compile-cache.test.ts` in each of the two packages is the regression
-  test, and it reads the config rather than trusting a child.** CI does not
-  run `test:leaks`, so without it the config line could go missing with
-  nothing failing. CI runs `pnpm coverage`, where vitest disables the cache on
+  test, and it reads the config rather than trusting a child.** The `leaks`
+  job runs `test:leaks` now (SIG-1164), but this test is the one that names the
+  config line, so it stays. CI's matrix runs `pnpm coverage`, where vitest disables the cache on
   its own, so a child reports `DISABLED` whether or not the config says so. The
   first version of the test only spawned a child, and review round 1 found it
   could not fail in CI. So the first case imports the package's own
@@ -1661,9 +1708,9 @@ reporter's summary, and a run with no timeout has none of them.
   `exit` event and makes a child look as long as the stretch.
 - **It changes nothing about a result and prints nothing on a passing run,
   and both are asserted.** `timeout-report.test.ts` runs a vitest of its own
-  over `test/fixtures/timeout-report/`, whose limits are 300 ms and all but one of
-  which stall on purpose, with the setup file and without it, and compares the two
-  runs' results test by test; a run of a passing file asserts that no line was
+  over `test/fixtures/timeout-report/`, whose limits are 300 ms (one hook has its own)
+  and all but one of which stall on purpose, with the setup file and without it, and
+  compares the two runs' results test by test; a run of a passing file asserts that no line was
   written. The same comparison is made for one example, `@ttylabs/example-hello`,
   through the root config, and a run of that example with its limit cut to 1 ms
   has to print the lines, which is what fails if the inline projects stop naming
@@ -1683,6 +1730,35 @@ reporter's summary, and a run with no timeout has none of them.
   1.24 s without; 1.17, 1.05 and 1.00 s with) and on three spawning files (35.77,
   35.85 and 35.72 s without; 35.75, 35.90 and 35.60 s with); the difference is
   smaller than the spread.
+- **A child's figure counts from when `spawn()` returned, so a test of it cannot
+  ask for the child's length (SIG-1244).** `child.start` is read after
+  `ChildProcess.prototype.spawn` has returned, which is after the child has begun:
+  the child's own timer starts once node has booted in it, and the figure is short
+  by however much longer than that boot the loaded parent took to reach its next
+  line. On a loaded macOS runner that was long enough for a child told to run 1.2 s
+  to be reported as running 1.1 s, twice on one day, against a floor of 1.2. The
+  figure is printed to a tenth, so nothing finer is asked of it. Not reproduced
+  locally: 30 children at once under 150 busy loops on 18 cores came out at 1195 to
+  1272 ms for a 1200 ms child, so the cause is read from the code and not from a
+  measurement of the runner, and the lag has no bound a test can name.
+
+  So the check that matters does not name one. `afterall.fixture.ts` times its own
+  child from the line after `spawn()` returns to an `exit` listener it prepends, which
+  runs before the report's, and writes that to stderr; that interval is inside the
+  report's whatever the load, and the test requires the report's figure to reach it
+  to within the tenth. Its hook has a limit of 800 ms where the config's is 300 ms,
+  and its child runs 1.5 s, so a figure counted from the stop is 0.8 s short of the
+  fixture's own, which a tenth cannot hide and 300 ms nearly could. The other
+  tests of an exit line take `atLeastRunning(ms)`, the child's length less 0.3 s,
+  where they had the length itself with 50 ms and a boot to spare. Those are
+  presence checks with a loose floor now, and the afterAll check is the one that
+  catches a figure counted from the wrong place. Sabotaged: counting from the stop
+  (`- watched.limit`) failed it alone, with `expected 0.7 to be greater than or equal
+  to 1.432`. A real 150 ms stall before the report reads its clock left every test
+  passing, and a 600 ms one failed four siblings and not this check, whose floor is
+  the fixture's own interval and moves with the stall. (Adding 150 to the clock
+  without stalling is not a lag, since the fixture's interval does not shrink with it.)
+
 - **A decision to confirm: the hold.** Without it the worker is gone before most
   stalls end, and a stall that ends after the file has is the usual case.
   Dropping it leaves the line at "stopped at its limit" plus a floor. `WAIT` is
@@ -1868,8 +1944,10 @@ All figures are as of 2026-12-14.
   be there. A budget of under a minute is below a stall, which is what
   SIG-1198's failed attempt looked like (a timeout at 10.2 minutes into the job
   beside two detected windows, though a second at 13.4 minutes was not
-  explained). SIG-1162, SIG-1212 and SIG-1213 were not shown to be this: their
-  timing fits, and no probe reproduced those symptoms.
+  explained). SIG-1212 and SIG-1213 were not shown to be this: their
+  timing fits, and no probe reproduced those symptoms. SIG-1162 was not this either, and was
+  explained: it is a PowerShell started detached, which ends at once (the entry on it in
+  `packages/sigil/src/extensions/install/AGENTS.md`).
   The four slow first reads of the process listing that SIG-1127 and SIG-1213 recorded (17.2 s, past 20 s and
   two of 40 s) were 9.5 to 12.9 minutes into their jobs, beside files that ran at 1.5 to 31 times their
   usual duration in the same minutes, one of the four on node 24; two start inside the 3 to 11

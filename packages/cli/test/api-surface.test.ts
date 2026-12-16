@@ -46,9 +46,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
  *
  * ## What it decides, and where it is deliberately loose
  *
- * - **Values only.** A type follows the function that takes or returns it, so checking
- *   types would ask a second time what the first answer already settled. A type check
- *   is a follow-up.
+ * - **Values only, here.** The types are asked the same question by
+ *   `api-surface-types.test.ts` (SIG-1231), with a pending list of their own in
+ *   `api-surface-types.ts`, so that the two lists shrink separately.
  * - **"Documented" is a name in a code span or a code block of the section about
  *   that subpath** -- see `documentedIn()`. A section runs from a heading to the
  *   next of the same rank or higher, and it is about every subpath its heading
@@ -101,100 +101,6 @@ const PENDING: readonly Pending[] = [
     // covered by no ticket yet: each is a decision, document it or unexport it
     names: {
       './ansi': ['ansiMatcher', 'codes'],
-      './components': [
-        'ASCII',
-        'BORDER_RUN_MIN',
-        'CP437',
-        'LOG_SYMBOLS',
-        'MAX_MATCHES',
-        'SPARK_ASCII',
-        'SPARK_BLOCKS',
-        'borderRun',
-        'byLine',
-        'byWord',
-        'calendarView',
-        'checkSlotValue',
-        'clockView',
-        'createRepl',
-        'createTypewriter',
-        'decryptFrameAt',
-        'decryptPlan',
-        'decryptState',
-        'decryptView',
-        'decryptedFrame',
-        'encodeQr',
-        'entryPath',
-        'fitColumns',
-        'fitKeyHelp',
-        'formatClock',
-        'isTableCellView',
-        'keyHelpEntries',
-        'largeTextView',
-        'multiProgressView',
-        'pagerLines',
-        'parentOf',
-        'parseFlf',
-        'pendingLength',
-        'promptAnswerFits',
-        'promptRowCap',
-        'qrLines',
-        'qrcodeView',
-        'renderFiglet',
-        'resolveEditor',
-        'revealSteps',
-        'searchLines',
-        'searchPattern',
-        'slotsFor',
-        'softWrap',
-        'thumbExtent',
-        'typewriterReveal',
-        'typewriterState',
-        'typewriterView',
-      ],
-      './components/border-label': ['BORDER_RUN_MIN', 'borderRun'],
-      './components/calendar': ['calendarView'],
-      './components/catalog': ['slotsFor'],
-      './components/chart': ['SPARK_ASCII', 'SPARK_BLOCKS'],
-      './components/clock': ['clockView', 'formatClock'],
-      './components/data-table': ['fitColumns'],
-      './components/decrypt': [
-        'ASCII',
-        'CP437',
-        'decryptFrameAt',
-        'decryptPlan',
-        'decryptState',
-        'decryptView',
-        'decryptedFrame',
-      ],
-      './components/editor': ['resolveEditor'],
-      './components/file-picker': ['entryPath', 'parentOf'],
-      './components/key-help': ['fitKeyHelp', 'keyHelpEntries'],
-      './components/keys': ['pendingLength'],
-      './components/large-text': ['largeTextView', 'parseFlf', 'renderFiglet'],
-      './components/log': ['LOG_SYMBOLS'],
-      './components/multi-progress': ['multiProgressView'],
-      './components/pager': [
-        'MAX_MATCHES',
-        'pagerLines',
-        'searchLines',
-        'searchPattern',
-        'softWrap',
-      ],
-      './components/palette': ['checkSlotValue'],
-      './components/prompt': ['promptAnswerFits', 'promptRowCap'],
-      './components/qrcode': ['encodeQr', 'qrLines', 'qrcodeView'],
-      './components/repl': ['createRepl'],
-      './components/scroll-box': ['thumbExtent'],
-      './components/table': ['isTableCellView'],
-      './components/typewriter': [
-        'byLine',
-        'byWord',
-        'createTypewriter',
-        'revealSteps',
-        'typewriterReveal',
-        'typewriterState',
-        'typewriterView',
-      ],
       './extensions/install': ['INTEGRITY_ALGORITHMS'],
       './help': ['createSections', 'definitions', 'hanging', 'labelLines', 'section'],
       './jsx-dev-runtime': ['Fragment', 'jsxDEV'],
@@ -575,6 +481,7 @@ describe('isDecided()', () => {
     internal: [],
     names: new Map([['./ansi', new Set(['default', 'bold'])]]),
     namespaces: new Set(['./canvas']),
+    types: new Map(),
   };
   const documented = new Map<string, ReadonlySet<string>>();
 
@@ -592,7 +499,12 @@ describe('isDecided()', () => {
 });
 
 describe('documentedIn()', () => {
-  const none = { internal: [], names: new Map(), namespaces: new Set<string>() };
+  const none = {
+    internal: [],
+    names: new Map(),
+    namespaces: new Set<string>(),
+    types: new Map(),
+  };
 
   it('should not count a name documented under one subpath as documented under another', () => {
     const documented = documentedIn(

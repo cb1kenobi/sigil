@@ -7044,9 +7044,34 @@ export became API by default and was found at the release that had to keep it.
   a copied component imports it, **or** it is on `ALLOWED` with a reason, **or** it is on
   `PENDING` with the ticket that will settle it. Anything else fails, naming the subpath
   and the name. `./internal/*` is exempt: it is outside semver.
-- **Values only, for now.** A type follows the function that takes or returns it, so a
-  type check would ask a second time what the first answer settled. A type check is a
-  follow-up. The planner's decision, 2026-12-14.
+- **Every public type is decided the same way (SIG-1231).** The first version asked
+  values only, on the reading that a type follows the function that takes or returns
+  it and so asks a second time what the first answer settled. It does not: a type is
+  covered by semver as a function is, because renaming or removing an exported
+  interface breaks an app's type check as surely as removing a function breaks its run,
+  and an interface that no exported function mentions (a hook's argument, a settings
+  shape) is settled by nothing the value check reads. `test/api-surface-types.test.ts`
+  asks of every name a built `.d.mts` declares as a **type** what the value check asks of
+  a value: shown as code in the part of the README or `docs/` that is about that subpath
+  (the same `documentedBySubpath()`, so the two cannot disagree about "documented"),
+  imported by a copied component, on `ALLOWED_TYPES` with a reason, or on
+  `PENDING_TYPES`, whose group names the ticket that will settle it (SIG-1237 to SIG-1240). The lists are in
+  `test/api-surface-types.ts`, apart from `PENDING` and `ALLOWED`, so a ticket that
+  shrinks one does not edit the other's array. The ratchet is the same: an entry fails
+  once the type is documented, imported by a component, no longer exported as a type, or
+  listed twice. Three details are not the value check's. A name that is **both** a type
+  and a value is a value, as `declaredExports()` reads it, and the value check asks about
+  it. A component's import decides a type **on every subpath that re-exports the same
+  binding**, and not by spelling as it does a value. A type name is more generic than a
+  function's, and `DiffOptions`, `Layer`, `ListOptions` and `Selectable` are each declared
+  separately on more than one subpath, so matching by spelling would let a component's import
+  of one settle the other with nobody having decided it. `declaredOrigins()` follows each
+  export through the chunks to the declaration it names, so a barrel and the subpath it
+  re-exports agree and two declarations of one spelling do not. A component's `import type` and `{ type X }` count -- `registryImports()` records
+  them in `types`, apart from `names` so a type import never settles a value of the
+  same spelling -- while `import type * as ns` is a namespace of types and settles
+  nothing. And `default` is never a type. `PENDING_TYPES` is grouped by what one
+  follow-up would take on rather than by owner.
 - **"Documented" is an identifier in a code span or a code block of the section
   about that subpath (SIG-1230).** `codeIdentifiers()` still reads a fenced block
   whole and a backtick span anywhere else, and **never prose**, one block at a time
@@ -7776,11 +7801,54 @@ about what a valid app is would be the worse half of the feature.
   record and an executable into an entry: this retries the creation of an empty directory, so
   nothing in it needs the entry's record put down again, and the two do not share a helper -- they
   guard different steps, and the only line they share is "once". Nothing unverified is used either
-  way. **Not verified:** Windows. A directory removed while another process holds it open can linger
-  as delete-pending, in which case creating inside it fails with `EPERM` rather than `ENOENT` and is
-  not retried; the dormancy rule is what keeps that to a target revived after a month at the very
-  moment another build lists the same empty directory, and CI's three Windows jobs only prove the
-  ordinary path. Nor does the second rule hold on a file system that does not move a directory's
+  way. **Windows, measured (SIG-1197): a make answers `EPERM` while the removal is in progress, and
+  `scratch()` waits it out.** The worry recorded here was a directory removed while another
+  process holds it lingering as delete-pending and refusing a new entry with `EPERM`. Two probes on
+  the three Windows jobs (node 22, 24, 26, `windows-latest`) split it in two, and the first answer
+  alone was the wrong one to stop at. **Finished:** one process holds the directory and another
+  removes it, and only then something is made inside. A process whose working directory it is
+  refuses the removal, `EBUSY` from `rmdir`, and the directory stays usable. A process that holds it
+  with `fs.opendirSync()` or `fs.watch()` does not refuse: `rmdir` succeeds, `stat` and
+  `existsSync()` say it is gone at once, `mkdir` and `mkdtemp` inside it answer `ENOENT`, and
+  `mkdir` with `recursive` makes it again while the old one is still held -- which is what
+  `scratch()` already did, so `ENOENT` is not the problem. **In progress:** one process loops
+  `mkdir -p` and `rmdir` of a directory (optionally holding it with `opendirSync()`) for eight
+  seconds while another loops `mkdtemp` inside it, scratch()'s own retry included, and a tally of
+  every code the second saw has `EPERM` in it on every node and both holders: 0.4 to 3.7 percent of
+  the first `mkdtemp`s (node 22: 214 of 5,829 with no holder and 29 of 6,782 with one; node 24:
+  260 of 9,016 and 165 of 13,590; node 26: 34 of 4,478 and 34 of 5,585), and the `mkdir -p` of the
+  directory itself answered it too (136, 156 and 46 times without a holder). It is the window
+  between a remover asking for the removal and closing its handle, in which Windows reports the
+  directory delete-pending; the repl-history lock records the same answer for a name another
+  process had just unlinked (`contended()`, in `packages/sigil/src/components/AGENTS.md`). It
+  needs a loop of thousands of removals to see, which is why nothing before this saw it, and the
+  dormancy rule is what keeps a real build from meeting it more than rarely.
+
+  So `scratch()` makes both the cache directory and the scratch directory through
+  `whileBeingRemoved()`: an `EPERM` **on Windows only** is tried again after 10, 20, 40, 80 and 160
+  ms, the last attempt's own error is thrown if it persists, and every other code goes straight
+  through to the `ENOENT` rule above -- which now wraps the make of the cache directory as well as
+  the make inside it. The same tally had a third answer: the recursive `mkdir` of the directory
+  itself answered `ENOENT` 380 to 739 times per job without a holder (11 to 18 percent of the
+  `mkdtemp`s that had failed with it first), because a recursive `mkdir` is not atomic and a removal
+  can land while it looks; it reproduces on macOS (two processes, 224,899 `ok` to 66,711 `ENOENT`).
+  It was outside the `try` and escaped raw, so it is inside it now, on every platform, and a second
+  loss is the same "removed twice" error. On every other platform `EPERM` is a permission the user
+  lacks and waiting changes nothing; on Windows it can be that too, and costs 310 ms before the
+  same error. The wait is `sleepSync()`, which the toolchain imports from
+  `@ttylabs/sigil/internal/toolchain` rather than writing a fourth `Atomics.wait` (SIG-741 is why
+  there is one). `renameWithRetrySync()`'s set of three codes and 1,000 ms schedule were not reused: a
+  rename is held by a scanner for as long as it likes, and this is a window of microseconds, so
+  `EBUSY` and `EACCES` stay unretried here. A remover that does not use POSIX delete semantics
+  (an older Windows, a volume that is not NTFS, another program) is not measured. Tested in
+  `runtimes-triples.test.ts` with the platform set to `win32` and the `node:fs` seam throwing
+  `EPERM`, and sabotaged two ways: the platform check turned off (three failures) and turned on
+  everywhere (the "anywhere else" test fails). The real race is not pinned: it is a loop
+  that sees the answer in a few percent of its tries and a test must not depend on that.
+  `runtimes-held-directory.test.ts` pins the finished half with real holders, on Windows only, and
+  touches no cache: every path in it is the file's own temporary directory.
+
+  Nor does the second rule hold on a file system that does not move a directory's
   modification time when an entry is made or removed (FAT, some network mounts): there the sweep that
   empties a triple removes it in the same pass, which is still safe, because of the first and third
   rules, and only costs the build the retry. `node/` and `bun/` are never removed: they are not triples and each is the cache

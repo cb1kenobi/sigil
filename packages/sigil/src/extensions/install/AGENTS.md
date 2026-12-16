@@ -778,8 +778,8 @@ scripts it will not run are something a caller has to be told; they arrive as
       this process's number is not asked about (found in review: real output has it, and a stand-in
       that printed pid 4 hid that). The numbers are read out of the text with a pattern for digits and not for its sentences,
       because the sentences are translated and the numbers are not (a French run is a test). They
-      are asked about with `process.kill(pid, 0)`, which is `processIsGone()` in `lock.ts`, the
-      one definition the lock's holder check shares; on Windows libuv answers it from
+      are asked about with `process.kill(pid, 0)`, which is `processIsGone()` from `which.ts`, the
+      one definition the lock's holder check and `@ttylabs/pty` share; on Windows libuv answers it from
       `GetExitCodeProcess`. A process it cannot ask about reads as running, which keeps the
       message. Anything else -- a refusal that names nobody, a non-zero exit that names nobody but the
       manager, a survivor, a `taskkill` that cannot be started -- says "did not end" as before, **and now
@@ -2743,16 +2743,65 @@ asserted by reading the record and the mount's directory back.
       too, so an install that works leaves nothing to remove and one that cannot move fails with the
       mount's `CLIError`. The decision is reachable only where nothing is moved -- an upgrade that
       finds nothing newer, and a dry run -- and neither runs a package manager to start a holder, so
-      those two stay mock-only (`scratch-removal.test.ts`). `fetchedGit()` is the same
-      `removeScratch()` behind a `git` child and was not given a case of its own. **How a holder is
+      those two stay mock-only (`scratch-removal.test.ts`). `fetchedGit()` is the exception, and it
+      was first left out: see "A `git` that leaves a process behind" below. **How a holder is
       kept honest.** A process has its working directory only once it has started, and Windows opens
       that handle after `spawn()` returns, so the first run saw the removal succeed on node 26: every
       holder writes `HOLD_READY` and its starter waits for it. PowerShell started detached with no
       output of its own wrote nothing on any of the three jobs, with `-Command` and `-File` both, and
-      started not detached with its output in a file it worked on all three (why is not known); it
+      started not detached with its output in a file it worked on all three (the cause is recorded
+      below, SIG-1162: it was `detached`, and the output file was never the difference); it
       is started by a small node program of its own so that `taskkill /T` ends the pair, which
       `releaseHolders()` does before the directory is removed.
-      **A PowerShell that reports nothing is named and ended (SIG-1131, SIG-1162).** On PR #1086's
+
+      **A PowerShell started detached ends with status 0 before it runs a line, whatever its
+      streams are (SIG-1162).** `detached: true` is `DETACHED_PROCESS` on Windows, a process with no
+      console, and Windows PowerShell 5.1 (`5.1.26100.34029`) and PowerShell 7 both exit `0` 59 to
+      151 ms after they start and run **nothing**: not the script, not a `-Command` that writes a
+      file, not `-Command 'exit 7'` (which exits `0`, so the command was never evaluated), and not
+      `-?`, which prints nothing. Nothing reaches an error stream, so a holder written that way
+      holds nothing and says nothing, which is what the ticket saw. Measured on `windows-latest`
+      (`windows-2025-vs2026`) with temporary probes on PR #1169. The first run was cancelled by the next push on two of its three
+      jobs, so the rows down to `windowsHide` off (detached or not, the four `stdio` shapes, the
+      controls) were measured on node 22, 24 and 26 and agree, and `-WindowStyle`, `-Command`, `pwsh.exe`, the cmdlet, the minimal
+      environment and the child of a detached node on node 26 only; nothing measured disagrees:
+
+      | how PowerShell was started (`powershell.exe -NoProfile -NonInteractive -File`)                  | answer                                     |
+      | ----------------------------------------------------------------------------------------------- | ------------------------------------------ |
+      | not detached, `stdio: 'ignore'`, `'file'` or `'pipe'`                                           | script ran, mark written in 130 to 310 ms  |
+      | **detached**, `stdio: 'ignore'`, a file, a pipe or inherited                                    | exit 0 in 59 to 139 ms, mark never written |
+      | detached, `windowsHide` off, `-WindowStyle Hidden`, `-Command`, a cmdlet, a minimal environment | the same                                   |
+      | detached, `pwsh.exe` (PowerShell 7)                                                             | the same, exit 0 in 112 ms                 |
+      | **not detached, but a child of a detached node with no streams**                                | script ran                                 |
+      | the controls, detached: `node -e` and `cmd /c`                                                  | ran                                        |
+
+      Which flag it is was isolated by calling `CreateProcess` from a PowerShell (itself attached) with
+      each creation flag, once with its standard handles opened on `nul` and inherited and once with none: `0`,
+      `CREATE_NO_WINDOW`, `CREATE_NEW_PROCESS_GROUP`, `CREATE_NEW_CONSOLE` and
+      `CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP` all ran the script and were still running when
+      the probe ended them at 4 s; `DETACHED_PROCESS` and `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP`
+      each exited `0` in 104 to 151 ms with no mark, with handles to `nul` and with none. So it is the
+      missing console and nothing else, and that is what `stdio` could never change. **Why**
+      PowerShell ends quietly rather than failing is PowerShell's and was not measured: no exit code
+      other than `0`, no output and no event-log probe says. Runs: 49724535296 (jobs 153175880285,
+      153175880177, 153175880327: the table above), 49728765401 (job 153191014886: `exit 7` and
+      `-?`) and 49734565412 (jobs 153208885883, 153208885824: the flags).
+
+      **What follows, and what does not.** The locker is the answer and was already the right shape:
+      a detached node that starts PowerShell **not** detached with `windowsHide`, which is
+      `CREATE_NO_WINDOW` and so a hidden console of its own. `PS_FLAGS` in `locker.ts` says so where
+      the arguments are, and the file the locker gives PowerShell for its output is for reading what it
+      printed, and not what makes it run (it was thought to be). The workaround is kept because it
+      **is** the thing a holder needs: `detached` is the only way node has to ask for a process that
+      outlives its parent without being its child, and for PowerShell it does not work.
+      `should end a PowerShell started detached before it runs a line, and run one that is not` in
+      `real-busy.test.ts` asserts the table's two halves on every Windows job, so a PowerShell or an
+      image that changes the answer is a failure that says which half moved, and not a holder that
+      holds nothing in silence. It **does not explain the stalls** below: a PowerShell that stalls is a
+      running one that says nothing for 15 s, seen once in twelve jobs, with a console; the cause of that is
+      still not known and this finding is not it.
+
+      **A PowerShell that reports nothing is named and ended (SIG-1131).** On PR #1086's
       first attempt (run 49206822455, node 22) the premise "should refuse the write to a file opened
       with no sharing" waited its 60 s and read an empty `locked` file and an empty log: no `locked`,
       no `failed:`, no exit, no spawn `error`, on a runner that ran 217 other tests at their usual
@@ -2781,15 +2830,50 @@ asserted by reading the record and the mount's directory back.
       line (a hung one, as far as anything outside can tell), with a `wait` of 8 s, and asserts two
       were spawned, only the second `began`, the locker saw the first go and the write is refused. The
       locker's logic was also run on macOS against a stand-in that stalls, to see it end the first and
-      give up after the second. **The cause is not known** and nothing here claims one: the first
-      time a CI log carries `spawned` with no `began` it is PowerShell not reaching its script, and
-      `began` with no `said` is the open itself (SIG-1162 is the open question). A holder of a
+      give up after the second. **The cause of the stall is not known** and nothing here claims one (a detached PowerShell, SIG-1162
+      above, ends rather than stalls and is not it): the first time a CI log carries `spawned` with no
+      `began` it is PowerShell not reaching its script, and `began` with no `said` is the open
+      itself. A holder of a
       directory that never writes `HOLD_READY` is named the same way: the wrapper and the compile
       preload stop with `the holder never started` and exit 5 rather than go on with nothing held,
       which would have failed later on an assertion about a leftover that was never there.
       **What stays mock-only:** a removal
-      that is refused after a success, for the two reasons above, and every platform that is not
-      Windows.
+      that is refused after a success of `fromTarball()`, for the two reasons above, and every
+      platform that is not Windows.
+
+      **A `git` that leaves a process behind, and what `fetchedGit()` does about it (SIG-1163).**
+      `fetchedGit()` was the one site SIG-1131 did not give a real holder, on the reading that it is
+      `removeScratch()` behind a `git` child and the shared removal's test covers it. It does not: the
+      decision at this site is the `finally` that calls `removeScratch()` and what the error path
+      throws around it, and a bare `rmSync()` put there passes every test of `removeScratch()`.
+      `real-busy.test.ts` has two Windows cases (`describe.runIf(win32)`). The stand-in `git` is a
+      copy of `node` named `git.exe` that a `--require` preload in `NODE_OPTIONS` turns into the
+      stand-in when it was started with a word where a script would be, as `stubManager()`'s native
+      manager is; a `git.cmd` is refused by node without a shell (`notAProgram()`), and `fetchedGit()`
+      starts none. Its `init` starts the holder (`HOLD`, with the repository as its working directory)
+      and waits for `HOLD_READY`, so the handle is the child's before git returns. One case makes
+      `fetch` fail, and asserts that `fetchGit()` throws `git fetch failed ... the remote hung up`
+      with nothing of the removal in it (`REMOVAL_LEAK` and the codes), that one `.partial-*` is left
+      and nothing else, and that the removal of it is really refused. The other is a `resolveGit()`
+      whose fetch worked: **this site can reach the success path with a real refusal, which
+      `fromTarball()` cannot**, because no archive is moved, so the commit is answered and the
+      directory is left for the sweep. What the real refusal answered, in the log of PR #1170's first
+      run: `EBUSY` from `rmdir` on the `repo` directory (errno -4082) on node 22, and `EPERM` from
+      `rm` (errno 1, `Permission denied`) on the scratch directory on node 24 and 26, which is
+      the answer the section above records for the other sites. `fetch` starts with `-c`, which node
+      reads as its own `--check`, so the preload looks for the word `fetch`, `init`, `rev-parse` or
+      `config` among the arguments and not at a position; the stand-in was run on macOS, where only
+      the assertions that need a held directory fail. With `removeScratch()` replaced by a bare
+      `rmSync()` in `fetchedGit()`'s `finally` (the sabotage, run 49727535988, all three Windows jobs), both cases fail for the right reason: the
+      first is handed the removal's error where it expects the `CLIError`, and the second
+      rejects with it where it expects the commit (`EPERM, Permission denied` on node 24 and 26,
+      `EBUSY ... rm` on node 22). The three mock cases of `scratch-removal.test.ts`
+      that keep the error or the success fail with it too, which is what `removeScratch()` being
+      one definition predicts and not a second proof. Measured per case in those two runs: as written, 0.8 to 0.9 s on node 22
+      and 5.1 to 5.5 s on node 24 and 26; with the bare call, 1.0 s on node 22 and 3.0 to 3.1 s on
+      node 24 and 26. The case as written pays two refused removals with their retries (the
+      fetch's and the test's own `refusedRemoval()`), which is a guess at why node 24 and 26 take
+      longer, and not measured. All are far inside `CASE_TIMEOUT`.
 
       **A PowerShell that says nothing is ended and started again by one helper, for the locker
       and the process listing alike (SIG-1213).** The locker's retry (above) and the listing's

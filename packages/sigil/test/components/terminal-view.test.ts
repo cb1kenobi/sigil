@@ -32,6 +32,7 @@ async function mount(
 ) {
   const sent: string[] = [];
   const sizes: { cols: number; rows: number }[] = [];
+  const selected: string[] = [];
   const vt = opts.vt ?? createEmulator({ cols: 10, rows: 3 });
   const term = createTestTerminal({
     colorLevel: opts.colorLevel ?? 0,
@@ -45,6 +46,7 @@ async function mount(
         emulator: vt,
         onInput: opts.onInput ?? ((data) => sent.push(data)),
         onResize: (size) => sizes.push(size),
+        onSelect: (text) => selected.push(text),
         props: opts.props ?? { 'flex-grow': 1 },
         ...(opts.onInput === undefined && 'onInput' in opts ? { onInput: undefined } : {}),
       })),
@@ -64,6 +66,7 @@ async function mount(
       await term.press(...chunks);
       await frame(app);
     },
+    selected,
     sent,
     sizes,
     term,
@@ -456,6 +459,34 @@ describe('TerminalView', () => {
     await m.press('\x1b[<4;5;3M', '\x1b[<4;5;3m');
 
     expect(m.sent).toEqual([]);
+  });
+
+  it('should select with a Shift drag over a child that has the mouse, and send it nothing', async () => {
+    const m = await mount({ columns: 20, rows: 6 });
+    await m.write('hello\r\nworld\x1b[?1002h\x1b[?1006h');
+    // Shift is bit 4 and motion is 32: a left press, a move, and the release, at columns 1 to 3
+    await m.press('\x1b[<4;1;1M', '\x1b[<36;3;2M', '\x1b[<4;3;2m');
+
+    expect(m.selected).toEqual(['hello\nwor']);
+    expect(m.sent).toEqual([]);
+  });
+
+  it('should select with a plain drag over a child that has not taken the mouse', async () => {
+    const m = await mount({ columns: 20, rows: 6 });
+    await m.write('hello\r\nworld');
+    await m.press('\x1b[<0;1;1M', '\x1b[<32;3;2M', '\x1b[<0;3;2m');
+
+    expect(m.selected).toEqual(['hello\nwor']);
+    expect(m.sent).toEqual([]);
+  });
+
+  it('should focus the view when a press begins a selection', async () => {
+    const m = await mount({ columns: 20, rows: 6 });
+    await m.write('hello\x1b[?25h');
+    await m.press('\x1b[<0;1;1M', '\x1b[<0;1;1m');
+
+    // the cursor is the terminal's own while the view has the focus
+    expect(m.term.screen.cursorHidden).toBe(false);
   });
 
   describe('synchronized output', () => {
