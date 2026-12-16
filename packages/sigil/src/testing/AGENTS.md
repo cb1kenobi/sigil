@@ -1405,6 +1405,49 @@ it exits 1. One project at a time, so that a leak is charged to the package that
 made it. The measurements and the sabotage passes are in
 [docs/history/the-suite-removes-every-directory-it-makes.md](../../../../docs/history/the-suite-removes-every-directory-it-makes.md).
 
+**CI runs `pnpm test:leaks`, in a job of its own on Linux and Windows
+(SIG-1164).** The script existed and no workflow ran it, so a leak was found
+only by whoever ran it by hand -- SIG-1131 found one that way. The `leaks` job
+in `.github/workflows/test.yml` runs it on `ubuntu-latest` and
+`windows-latest`, on node 26, with `fail-fast: false`, and the job fails
+because the script exits 1. It is not a step in the nine-job matrix: a leak is a
+missing cleanup, which is missing on every node version, so nine runs would
+answer one question nine times. The two platforms are the ones whose cleanup
+differs -- Windows refuses to remove what something still has open -- and macOS
+is left out, as the slowest of the hosted runners and one whose cleanup is
+Linux's. It runs on GitHub's runners only, so nothing in it needs the
+self-hosted rules the matrix job follows. `should run pnpm test:leaks in a job
+that fails the workflow on a leak` in `packages/cli/test/cli.test.ts` holds
+the job to that: the command, both platforms, and no `continue-on-error`.
+
+- **Cost, measured on the PR's own runs.** The job takes 8.3 to 10.2 minutes on
+  Linux and 9.5 to 9.8 on Windows, against 8.8 to 9.8 and 11.0 to 11.1 for a
+  matrix job on the same two platforms, and about 19 runner-minutes together on
+  top of the matrix's roughly 83 (about 23%). It runs beside the matrix, and
+  each of its two jobs is shorter than the slowest matrix job on the same
+  platform, so the wall clock of a run does not move while runners are free.
+  The suite runs once more because the script runs without coverage and one
+  project at a time, which is what makes its count exact.
+- **The first run found three leaks, and they were real.** All on Windows.
+  `compile-cleanup.test.ts` and `completion-live-interrupt.test.ts` made a
+  directory at module level in a file whose tests are all skipped there, and a
+  file with no test to run runs none of its hooks either -- `setup.ts`'s
+  `afterAll` included, and an `afterAll` of the file's own -- so nothing removed
+  it. Reproduced on macOS with a file of one `describe.skip`: the directory
+  stayed. Each now makes it only where something runs. The third is
+  `trash.test.ts` calling `recycle()` in compile mode, which loads its library
+  from a directory of its own under the temp directory and leaves it to the sweep
+  an hour later, so every such call left one (four, in two tests). Those two tests
+  now point `TEMP` and `TMP` at a directory of their own, which is also where the
+  sweep test now makes the directories it plants, rather than the runner's.
+- **The script read its own summary through a colour escape.** CI sets
+  `FORCE_COLOR`, which wrapped `Tests` in an escape, so every project printed
+  `(no summary)` and a run that passed nothing looked the same as one that passed
+  everything. It runs vitest with colour off now.
+- **Sabotaged on the PR:** a test that `mkdtempSync()`s a directory and never
+  removes it failed the job on both platforms, naming
+  `@ttylabs/mcp: 1 left behind` and the prefix (run 49729014866).
+
 **A spawned tool's compile cache is the leak no test writes (SIG-422).**
 `pnpm test:leaks @ttylabs/cli` reported one `node-compile-cache` left behind,
 and no test in the repository makes one. The suite spawns package managers:
