@@ -27,8 +27,8 @@ import { rmSync } from 'node:fs';
  * that failed its check, and an entry it could not remove is never used, because every use asks
  * `distrust()` first and a download renames over it.
  *
- * It retries a refusal five times, which is about 1.5 s of blocking on Windows when the holder
- * stays (SIG-1161). That is right for a holder that is about to let go, which a scanner or a
+ * It retries a refusal five times, which is about 2.1 s of blocking on Windows with node 24 and
+ * later when the holder stays, and about 6 s on node 22 for a file in use (SIG-1161). That is right for a holder that is about to let go, which a scanner or a
  * handle outliving a child is, and wasted on one the caller already knows is not: pass
  * `{ retry: false }` for a directory that **this** process has just been refused the removal of,
  * and the removal is still tried, once.

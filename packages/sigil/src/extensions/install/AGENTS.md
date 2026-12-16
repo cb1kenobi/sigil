@@ -2640,7 +2640,7 @@ asserted by reading the record and the mount's directory back.
       24's. `fetchedGit()`'s and the runtime download's `.partial-*` directory were not given a real
       holder (SIG-1163 is doing the git one) and are the same `rmSync()` over a directory, so they cost
       what the first two do. **Retries earn their cost for a holder that lets go.** A directory held
-      for 250 ms is removed after 302 to 309 ms with the retries and not removed without them, and one
+      for 250 ms is removed after about 0.3 to 0.6 s with the retries (302 to 607 ms over two runs) and not removed without them, and one
       held for 1,000 ms after 1.51 to 1.54 s, on 24 and 26. On node 22 neither is removed whatever the
       retries are. So a scanner, or a handle that outlives its child, is the case they serve, and
       there is no way to tell from the error whether it is the case in hand: `EPERM` reads the same

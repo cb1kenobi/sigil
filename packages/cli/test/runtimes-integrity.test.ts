@@ -731,8 +731,8 @@ describe('verifying a runtime against its own origin', () => {
         }
       });
 
-      // SIG-1161. On Windows each refused removal that is retried is about 1.5 s of blocking, and
-      // this flow asks twice: the entry that is refused at the check is the same entry, held by the
+      // SIG-1161. On Windows each refused removal that is retried is about 2.1 s of blocking (node 24 and
+      // later; about 6 s on node 22 for an executable in use), and this flow asks twice: the entry that is refused at the check is the same entry, held by the
       // same thing, that the rename's `catch` asks about a moment later, so the second is tried once
       it('should retry the first removal of an entry and try the second once, not five times (SIG-1161)', async () => {
         const path = await seed();
@@ -812,6 +812,33 @@ describe('verifying a runtime against its own origin', () => {
             );
             expect((refusal as Error).message).not.toMatch(REMOVAL_LEAK);
           }
+        }
+      );
+
+      // the other producer of `held`, which the two cases above reach only through `resolve()`
+      it.skipIf(process.platform === 'win32')(
+        'should try the second removal once for a Bun cross target too (SIG-1161)',
+        async () => {
+          const bytes = archive('bun', 'REAL');
+          origin({ bytes, digest: sha512(bytes) });
+          const first = await bunTargetRuntime(VERSION, TARGET);
+
+          writeFileSync(first, 'TAMPERED');
+          unremovable.removing = (path) => path === dirname(first);
+          beforeRename = (to) => {
+            if (to === first) {
+              throw Object.assign(new Error('EPERM: operation not permitted, rename'), {
+                code: 'EPERM',
+              });
+            }
+          };
+          removals.length = 0;
+
+          await expect(bunTargetRuntime(VERSION, TARGET)).rejects.toThrow(/EPERM/);
+
+          expect(
+            removals.filter((one) => one.path === dirname(first)).map((one) => one.maxRetries)
+          ).toEqual([5, 0]);
         }
       );
     });
