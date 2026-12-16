@@ -38,6 +38,13 @@ if (mode === 'grand') {
   } else if (variant === 'cmd') {
     // a launcher that is not node: cmd.exe starts it
     spawn(`"${process.execPath}" "${self}" grand "${dir}"`, [], { ...options, shell: true });
+  } else if (variant === 'ping-inherit' || variant === 'ping-pipe' || variant === 'node-pipe') {
+    // a program that is not node, and the stdio a manager gives a git (pipes)
+    const piped = variant !== 'ping-inherit';
+    const argv = variant === 'node-pipe' ? [process.execPath, [self, 'grand', dir]] : win ? ['ping', ['-n', '300', '127.0.0.1']] : ['sleep', ['300']];
+    const g = spawn(argv[0], argv[1], { ...options, stdio: piped ? ['ignore', 'pipe', 'pipe'] : options.stdio });
+    if (piped) { g.stdout.resume(); g.stderr.resume(); }
+    writeFileSync(join(dir, 'grand.pid'), String(g.pid));
   } else if (variant === 'launcher') {
     // a launcher that starts the real thing and leaves: the grandchild is orphaned
     spawn(process.execPath, [self, 'grand', dir], { ...options, detached: true }).unref();
@@ -84,8 +91,8 @@ if (mode === 'grand') {
 } else {
   const root = mkdtempSync(join(tmpdir(), 'probe1-'));
   console.log(`PROBE1 env ${JSON.stringify({ platform: process.platform, node: process.version, release: process.release.name })}`);
-  const variants = win ? ['inherit', 'detached', 'cmd', 'launcher'] : ['inherit', 'detached', 'cmd', 'launcher'];
-  const actions = ['kill-manager', 'tree', 'host-exits', 'host-killed'];
+  const variants = ['ping-inherit', 'ping-pipe', 'node-pipe', 'inherit'];
+  const actions = ['kill-manager', 'host-killed'];
   for (const variant of variants) {
     for (const action of actions) {
       const dir = join(root, `${variant}-${action}`);

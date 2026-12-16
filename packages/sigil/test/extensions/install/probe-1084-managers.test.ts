@@ -186,7 +186,7 @@ describe.skipIf(NAMES.length === 0)('probe: real managers', () => {
                 cwd: app,
                 detached: !win && !shell,
                 env: process.env,
-                shell: shell ? (process.env.ComSpec ?? 'cmd.exe') : false,
+                shell: shell ? (process.env.ComSpec ?? process.env.COMSPEC ?? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "cmd.exe")) : false,
                 stdio: ['ignore', 'pipe', 'pipe'],
                 windowsHide: true,
               });
