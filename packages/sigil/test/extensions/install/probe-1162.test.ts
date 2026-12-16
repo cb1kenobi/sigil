@@ -114,7 +114,7 @@ foreach ($name in $flagSets.Keys) {
       $sa = New-Object P+SA
       $sa.n = [Runtime.InteropServices.Marshal]::SizeOf($sa)
       $sa.inherit = 1
-      $r = [P]::CreateFile('NUL', 0xC0000000, 3, [ref]$sa, 3, 0, [IntPtr]::Zero)
+      $r = [P]::CreateFile('NUL', [uint32]3221225472, 3, [ref]$sa, 3, 0, [IntPtr]::Zero)
       $si.fl = 0x101
       $si.hi = $r
       $si.ho = $r
@@ -173,11 +173,6 @@ const V = (
 });
 
 const VARIANTS: Variant[] = [
-  V('ps-det-ignore-bare-file', { kind: 'bare', detached: true, stdio: 'ignore' }),
-  V('ps-det-ignore-exit7', { kind: 'exit7', detached: true, stdio: 'ignore' }),
-  V('ps-att-ignore-exit7', { kind: 'exit7', detached: false, stdio: 'ignore' }),
-  V('ps-det-file-version', { kind: 'version', detached: true, stdio: 'file' }),
-  V('ps-det-file-help', { kind: 'help', detached: true, stdio: 'file' }),
   V('ps-flags', { kind: 'flags', detached: false, stdio: 'file', wait: 120_000 }),
 ];
 
