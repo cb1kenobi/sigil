@@ -257,12 +257,15 @@ describe('spawn() under Node', () => {
   it.skipIf(process.platform !== 'linux')(
     'should drop a write to a child that has ended before this process was told, on every Node (SIG-1245)',
     async () => {
-      // the terminal is not held open under Node 24 and 26, so nothing here reads the hangup
-      // until the loop turns: a write in between is to a terminal whose line discipline is
-      // still there, and was echoed. Blocked synchronously until the child is gone, which
-      // is what a loop that is busy for a moment is, so that it is certain rather than a
-      // race the test hopes to lose. node-pty waits for a child in a thread of its own, so
-      // the pid goes while nothing here has been told
+      // the terminal is not held open under Node 24 and 26, so nothing reads the hangup
+      // until the loop turns, and a terminal stays until its master is closed, which is
+      // after that: a write in between is to a line discipline that is still there, and
+      // it was echoed. Blocked synchronously until the child is gone, which is what a loop
+      // that is busy for a moment is, so that this is the race held open rather than one
+      // the test hopes to lose. node-pty waits for a child in a thread of its own, so the
+      // pid goes while nothing here has been told. The write is a thread-pool one, so it
+      // is given time to land before the loop turns: on a machine too busy to run it in
+      // that time the test passes without having asked anything
       const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
       try {
         const pty = spawn(process.execPath, [fixture('flood.mjs'), '10']);
@@ -274,6 +277,7 @@ describe('spawn() under Node', () => {
         }
         expect(alive(pty.pid)).toBe(false);
         pty.write('zz\r');
+        Atomics.wait(pause, 0, 0, 100);
         await pty.exited;
         await sleep(250);
 
