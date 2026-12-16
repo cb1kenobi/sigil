@@ -38,11 +38,21 @@ export function firstRow(emulator: Emulator): number {
 }
 
 /**
- * The first row a word or a line may reach: the top of the screen on the alternate screen, which
- * has no history of its own and where the rows above are the main screen's.
+ * The rows a word or a line that includes one row may reach: first and last, inclusive.
+ *
+ * All of them, but on the alternate screen the program's rows and the main screen's history are
+ * two things that happen to be adjacent -- `Emulator.line(-1)` is still the main screen's newest
+ * row there, and a view that was scrolled back keeps showing it -- so a walk stays on the side of
+ * `emulator.scrolled` its row is on. Otherwise a wrapped newest history row would join the
+ * program's first row, and `onSelect` would be handed text that is not on the screen.
  */
-function topRow(emulator: Emulator): number {
-  return emulator.altScreen ? emulator.scrolled : firstRow(emulator);
+function reach(emulator: Emulator, row: number): [number, number] {
+  const first = firstRow(emulator);
+  const last = lastRow(emulator);
+  if (!emulator.altScreen) {
+    return [first, last];
+  }
+  return row >= emulator.scrolled ? [emulator.scrolled, last] : [first, emulator.scrolled - 1];
 }
 
 /** The last stream row, which is the bottom of the screen. */
@@ -214,7 +224,7 @@ function before(emulator: Emulator, at: StreamPoint): StreamPoint | undefined {
     };
   }
   const above = emulator.line(at.row - 1 - emulator.scrolled);
-  return above?.wrapped === true && at.row - 1 >= topRow(emulator)
+  return above?.wrapped === true && at.row - 1 >= reach(emulator, at.row)[0]
     ? { col: leadOf(above.chars, textWidth(above) - 1), row: at.row - 1 }
     : undefined;
 }
@@ -233,7 +243,9 @@ function after(emulator: Emulator, at: StreamPoint): StreamPoint | undefined {
   if (col < width) {
     return { col, row: at.row };
   }
-  return line.wrapped && at.row + 1 <= lastRow(emulator) ? { col: 0, row: at.row + 1 } : undefined;
+  return line.wrapped && at.row + 1 <= reach(emulator, at.row)[1]
+    ? { col: 0, row: at.row + 1 }
+    : undefined;
 }
 
 /**
@@ -255,7 +267,7 @@ export function wordAt(
   point: StreamPoint
 ): [StreamPoint, StreamPoint] | undefined {
   const line = emulator.line(point.row - emulator.scrolled);
-  if (line === undefined || point.row < topRow(emulator)) {
+  if (line === undefined || point.row < reach(emulator, point.row)[0]) {
     return undefined;
   }
   const kind = (at: StreamPoint): CellClass =>
@@ -299,15 +311,16 @@ export function lineAt(
   emulator: Emulator,
   point: StreamPoint
 ): [StreamPoint, StreamPoint] | undefined {
-  if (emulator.line(point.row - emulator.scrolled) === undefined || point.row < topRow(emulator)) {
+  const [top, bottom] = reach(emulator, point.row);
+  if (emulator.line(point.row - emulator.scrolled) === undefined || point.row < top) {
     return undefined;
   }
   let first = point.row;
-  while (first - 1 >= topRow(emulator) && emulator.line(first - 1 - emulator.scrolled)?.wrapped) {
+  while (first - 1 >= top && emulator.line(first - 1 - emulator.scrolled)?.wrapped) {
     first--;
   }
   let last = point.row;
-  while (last + 1 <= lastRow(emulator) && emulator.line(last - emulator.scrolled)?.wrapped) {
+  while (last + 1 <= bottom && emulator.line(last - emulator.scrolled)?.wrapped) {
     last++;
   }
   return [

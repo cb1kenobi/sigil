@@ -263,6 +263,8 @@ export function TerminalView(props: TerminalViewProps): Element {
   const selection = new State<StreamSelection | undefined>(undefined);
   /** Who the press in progress belongs to: the selection, or nobody the view needs to follow. */
   let gesture: 'select' | undefined;
+  /** The button that began it, which is the one whose release ends it. */
+  let gestureButton: MouseEvent['button'];
   /**
    * The drag that is making a selection: where it began, and where the pointer is.
    *
@@ -781,6 +783,15 @@ export function TerminalView(props: TerminalViewProps): Element {
     // asked for since and whether or not Shift is still down: deciding at the press is what
     // keeps a release from being sent to a child that never saw the press
     if (gesture === 'select') {
+      // another button is neither the selection's to end nor the child's to be sent: it is swallowed
+      // beside the held press, as a release of it would have been sent for a press the child never saw
+      if (
+        (event.kind === 'mousedown' || event.kind === 'mouseup') &&
+        event.button !== gestureButton
+      ) {
+        event.stop();
+        return;
+      }
       if (event.kind === 'mousemove' && event.button === undefined) {
         // motion with nothing held says the button is up, and the release never came
         gesture = undefined;
@@ -839,6 +850,7 @@ export function TerminalView(props: TerminalViewProps): Element {
       // of them. Not stopped: a click focusing the view is the press's default action
       if (takes) {
         gesture = 'select';
+        gestureButton = event.button;
         stopEdge();
         const anchor = pointAt(x, y);
         drag = { anchor, base: extending ? standing : undefined, x, y };
@@ -872,6 +884,7 @@ export function TerminalView(props: TerminalViewProps): Element {
       if (standing !== undefined && selectionRange(emulator, standing) !== undefined) {
         const extended = extendTo(standing, pointAt(x, y));
         gesture = 'select';
+        gestureButton = event.button;
         stopEdge();
         drag = { anchor: extended.anchor, x, y };
         selection.set(extended);

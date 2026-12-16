@@ -384,10 +384,11 @@ and `TextDecoder`, which is what the zero-dependency rule asks of it.
   a setting is a second definition of a word, and kitty's list is the one a terminal user already has.
   A run does not stop at the end of a row that wrapped into the next, for the reason a copy joins them, and
   the second column of a wide character is its first; the blank a wide character left at the end of a wrapped
-  row (`Line.padded`) is not a cell of the word, so a word steps over it as a copy does. **Neither reaches above
-  the screen on the alternate screen** (`topRow()`): `Emulator.line(-1)` is still the main screen's newest history
-  row there, and a wrapped one would otherwise join to the program's first row and hand `onSelect` text that is
-  not on the screen. A **line** (`lineAt()`) is every row of a wrapped
+  row (`Line.padded`) is not a cell of the word, so a word steps over it as a copy does. **Neither crosses between history and the
+  alternate screen** (`reach()`): `Emulator.line(-1)` is still the main screen's newest history row there, and a
+  wrapped one would otherwise join the program's first row and hand `onSelect` text that is not on the screen. A
+  walk stays on the side of `emulator.scrolled` its row is on, so a view still scrolled back over history when a
+  program takes the alternate screen selects words and lines of that history as before. A **line** (`lineAt()`) is every row of a wrapped
   run, to the last column of the last, which a copy cuts at its last written cell. A run of blanks selected
   in the middle of a row copies as nothing, as any selection of only blanks does: a copy cuts the blanks off
   the end of what it holds, and `onSelect` is not called for an empty text.

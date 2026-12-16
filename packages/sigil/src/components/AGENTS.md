@@ -6398,7 +6398,7 @@ owns its own edge. `paneControl(host)` is its handle.
 - **A double-click is two clicks of the edge inside 400 ms, counted here.** The router
   reported `click` and had no count, and a count was not worth adding to every event for
   one component; it counts presses now (`MouseEvent.clicks`, SIG-1242) and the pane still
-  counts its own, because the click that ends a drag is not one. The click that ends a drag is not a click on anything -- the edge moved
+  counts its own. The click that ends a drag is not a click on anything -- the edge moved
   under the pointer and came back to it, so the release lands on the edge -- and is
   discarded. Enter and Space do the same from the keyboard.
 - **The handle is `paneControl(host)`, which is how `scrollControl()` and `tabsActive()`

@@ -707,6 +707,30 @@ describe('selecting by word and by line', () => {
     expect(m.selected).toEqual(['vim', 'vim']);
   });
 
+  it('should still select words and lines of history a view shows when a program takes the alternate screen', () => {
+    const m = mount({ cols: 10 });
+    m.vt.write('h1 aa\r\nh2 bb\r\nh3 cc\r\nh4 dd\r\nh5 ee\r\n');
+    m.wheel('up');
+    m.vt.write('\u001b[?1049h\u001b[H\u001b[2Jvim file');
+    m.click(4, 0, 2);
+    m.click(4, 0, 3);
+
+    expect(m.selected).toEqual(['aa', 'h1 aa']);
+  });
+
+  it('should not join the newest history row to the alternate screen from the history side either', () => {
+    const m = mount({ cols: 5 });
+    m.vt.write('x\r\ny\r\nSECRETtail\r\nlast\r\n');
+    // the view is reading the history when the program takes the alternate screen, and the last
+    // row it shows is the newest of the history: SECRE, which wrapped
+    m.wheel('up');
+    m.vt.write('\u001b[?1049h\u001b[H\u001b[2Jvim');
+    m.click(1, 2, 2);
+    m.click(1, 2, 3);
+
+    expect(m.selected).toEqual(['SECRE', 'SECRE']);
+  });
+
   it('should join a word across the padding a wide character left at the end of a wrapped row', () => {
     const m = mount({ cols: 5 });
     m.vt.write('ab\u4e2d\u6587\u5b57x');
@@ -1004,6 +1028,20 @@ describe('copy mode', () => {
     m.release(4, 0);
 
     expect(mode.get()).toBe(false);
+    expect(m.sent).toEqual([]);
+  });
+
+  it('should not let another button end a held drag, or send it to the child', () => {
+    const m = mount({ cols: 20, copyMode: true });
+    m.vt.write(`${track}hello world`);
+    m.press(0, 0);
+    m.move(3, 0);
+    m.other('right', 8, 0, 'mousedown');
+    m.other('right', 8, 0, 'mouseup');
+    m.move(4, 0);
+    m.release(4, 0);
+
+    expect(m.selected).toEqual(['hello']);
     expect(m.sent).toEqual([]);
   });
 
