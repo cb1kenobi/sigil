@@ -1,6 +1,6 @@
 import { HOLDS_PIPES } from './grandchild.js';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -79,4 +79,45 @@ describe('a grandchild its parent has left', () => {
     },
     15_000
   );
+});
+
+describe('a flood into a pipe nobody reads', () => {
+  // which is why `should report the exit at the cap although the pipes never go quiet` is skipped
+  // on Windows: it needs a grandchild that can say its pipe is full, and one there cannot (SIG-833)
+  it(`should ${process.platform === 'win32' ? 'stop' : 'not stop'} the loop of the process writing it`, async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sigil-flood-'));
+    dirs.push(dir);
+    const started = join(dir, 'started');
+    const beat = join(dir, 'beat');
+    const script = [
+      `const fs = require('node:fs');`,
+      `fs.writeFileSync(${JSON.stringify(started)}, '');`,
+      `const b = 'x'.repeat(4096); const go = () => { while (process.stdout.write(b)); };`,
+      `process.stdout.on('drain', go);`,
+      `setInterval(() => fs.writeFileSync(${JSON.stringify(beat)}, ''), 5);`,
+      `go();`,
+      `setTimeout(() => process.exit(0), 10000);`,
+    ].join('\n');
+    const child = spawn(process.execPath, ['-e', script], { stdio: ['ignore', 'pipe', 'ignore'] });
+    // nothing reads it, so the pipe fills
+    child.stdout.pause();
+    try {
+      const giveUp = performance.now() + 5000;
+      while (!existsSync(started)) {
+        if (performance.now() > giveUp) {
+          throw new Error('the process never started');
+        }
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      // long enough for a pipe to fill many times over, and for a loop that is running to tick
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+
+      // a stdout pipe is written with blocking writes on Windows, so the first `write()` that finds
+      // the pipe full never returns and the timer is never reached; elsewhere it returns `false`
+      expect(existsSync(beat)).toBe(process.platform !== 'win32');
+    } finally {
+      child.kill();
+      child.stdout.destroy();
+    }
+  }, 15_000);
 });
