@@ -1,1 +1,1 @@
-export { decodeKeys, isAbort, type Key, pendingLength } from '../keys.js';
+export { decodeKeys, isAbort, type Key } from '../keys.js';

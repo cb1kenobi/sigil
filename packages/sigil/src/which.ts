@@ -26,6 +26,13 @@
  * *first* means first in `PATH` -- and a `PATH` is a few dozen entries, so
  * racing them would buy microseconds in exchange for having to sort the winners
  * back into the order they were already in.
+ *
+ * ## Whether a process is gone
+ *
+ * `processIsGone()` is the other question about a program: not where it is but
+ * whether one that was started has ended. It lives here because both the
+ * extension installer's lock and `@ttylabs/pty` ask it, and one definition has
+ * to be on a published subpath for the second to reach it.
  */
 
 import { accessSync, constants, promises as fs, statSync } from 'node:fs';
@@ -287,4 +294,21 @@ export async function whichAll(name: string, opts: WhichOptions = {}): Promise<s
   }
 
   return [...found];
+}
+
+/**
+ * Whether there is known to be no process with this number, which `process.kill(pid, 0)` asks
+ * without sending anything: `ESRCH` is none, and anything else (`EPERM` is somebody else's
+ * process, and Windows has its own refusals for one it will not open) is one that may be there.
+ * A number that has been given out again is somebody else's and reads as there, which errs
+ * toward the process still running.
+ */
+export function processIsGone(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+
+    return false;
+  } catch (error) {
+    return (error as { code?: string }).code === 'ESRCH';
+  }
 }

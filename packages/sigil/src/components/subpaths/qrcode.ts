@@ -10,5 +10,4 @@ export {
   qrcode,
   type QrcodeOptions,
   qrcodeView,
-  qrLines,
 } from '../qrcode.js';

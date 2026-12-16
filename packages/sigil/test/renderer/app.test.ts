@@ -1,5 +1,5 @@
 import { createSinkCanvas } from '../../src/canvas/index.js';
-import { keyHelpEntries } from '../../src/components/index.js';
+import { keyHelpEntries } from '../../src/components/key-help.js';
 import { Pane, paneControl } from '../../src/components/pane.js';
 import { box, type Element, text } from '../../src/element/index.js';
 import { CLIError } from '../../src/error-handler.js';

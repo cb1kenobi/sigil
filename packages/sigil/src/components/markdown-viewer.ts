@@ -24,7 +24,7 @@
 import { box, type Element, type ElementPropsWithout } from '../element/index.js';
 import { createEffect } from '../renderer/index.js';
 import { State, untrack } from '../signals/index.js';
-import { type MarkdownBlock, parseMarkdown } from './markdown-parse.js';
+import { type MarkdownBlock, markdownParser } from './markdown-parse.js';
 import {
   type Context,
   type MarkdownOptions,
@@ -154,6 +154,8 @@ export function MarkdownViewer(props: MarkdownViewerProps): Element {
   /** The columns the layout gave the pieces, or 0 before it has. */
   let width = 0;
   let document: readonly MarkdownBlock[] = [];
+  // a key reads the blocks it changed, and hands back the rest as they were
+  const parse = markdownParser();
   let units: Unit[] = [];
   /** Where each unit starts, and the height of the whole after the last: one more than there are units. */
   let tops: number[] = [0];
@@ -617,7 +619,7 @@ export function MarkdownViewer(props: MarkdownViewerProps): Element {
   createEffect(() => {
     const text = read();
     untrack(() => {
-      document = text === undefined ? [] : parseMarkdown(text);
+      document = text === undefined ? [] : parse(text);
       if (width > 0) {
         reflow(true);
       }

@@ -2,10 +2,11 @@
  * The Markdown preview: the source drawn by `MarkdownViewer` in a scroll box,
  * built again as it is typed.
  *
- * The viewer builds only the part of the document in view, so what a key costs
- * is reading the Markdown again and drawing a screenful, and does not grow with
- * the length of the file. This is what a preview used to wait for a pause over
- * 16 kB for, and refuse past 256 kB.
+ * The viewer builds only the part of the document in view, and reads only the
+ * part of the Markdown a key changed, so what a key costs is a screenful and the
+ * work that is left over the whole document, which is a fraction of what reading
+ * it again was. This is what a preview used to wait for a pause over 16 kB for,
+ * and refuse past 256 kB.
  */
 
 import { highlightCode, type ScrollControl, scrollControl } from '@ttylabs/sigil/components';
@@ -25,12 +26,14 @@ export interface PreviewProps {
  * The longest source previewed at all, in UTF-16 code units.
  *
  * It is no longer about the element count: the viewer draws a screenful of any
- * document. What a key still costs is reading the whole of it again -- the parse,
- * which is linear and a few milliseconds a hundred kilobytes -- so this is where
- * that stops being a keystroke. The number and what it was measured at are under
- * "A text editor with a Markdown preview" in `examples/AGENTS.md`.
+ * document, and no longer about the parse, which reads what a key changed
+ * (SIG-839). What a key still costs is the work that is linear in the document
+ * and is not the parse -- chiefly describing every piece of it for the viewer,
+ * which is `markdownParts()` -- so this is where that stops being a keystroke.
+ * The number and what it was measured at are under "A text editor with a
+ * Markdown preview" in `examples/AGENTS.md`.
  */
-export const MAX_PREVIEW: number = 2 * 1024 * 1024;
+export const MAX_PREVIEW: number = 4 * 1024 * 1024;
 
 /**
  * Builds the preview.

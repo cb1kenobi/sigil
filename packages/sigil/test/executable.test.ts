@@ -1,4 +1,4 @@
-import { copyExecutable, writeExecutable } from './executable.js';
+import { copyExecutable, copyInChild, writeExecutable } from './executable.js';
 import { tempDir } from './temp.js';
 import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -165,6 +165,47 @@ describe('writeExecutable()', () => {
       /spawnSync \/bin\/sh ENOTCONN/
     );
   });
+
+  it('should copy in a child process, and name both files when it cannot (SIG-1165)', () => {
+    // the copy Windows makes when it is given a limit, which runs on every platform
+    const dir = tempDir('sigil-executable-');
+    const bytes = Buffer.from(Array.from({ length: 256 }, (_, i) => i));
+
+    writeFileSync(join(dir, 'binary'), bytes);
+    copyInChild(join(dir, 'binary'), join(dir, 'copy'), 30_000);
+
+    expect(readFileSync(join(dir, 'copy')).equals(bytes)).toBe(true);
+    expect(() => copyInChild(join(dir, 'no-such-source'), join(dir, 'copy'), 30_000)).toThrow(
+      /^Could not copy .*no-such-source.* to .*copy: ENOENT[^\n]*$/
+    );
+  });
+
+  it.skipIf(!POSIX)(
+    'should end a copy made in a child process that takes longer than its timeout (SIG-1165)',
+    () => {
+      const dir = tempDir('sigil-executable-');
+      const fifo = join(dir, 'fifo');
+
+      // `copyFileSync()` blocks opening a named pipe until something writes to it, which is a
+      // hung copy that nothing in the process making it can end. The writer is what ends one
+      // that was given no limit, so that a copy that ignores its timeout fails here instead of
+      // hanging this worker
+      expect(spawnSync('mkfifo', [fifo]).status).toBe(0);
+
+      const writer = spawn(process.execPath, [
+        '-e',
+        `setTimeout(() => require('fs').writeFileSync(${JSON.stringify(fifo)}, 'late'), 3000)`,
+      ]);
+      const started = Date.now();
+
+      try {
+        expect(() => copyInChild(fifo, join(dir, 'copy'), 500)).toThrow(/ETIMEDOUT/);
+        expect(Date.now() - started).toBeLessThan(2500);
+      } finally {
+        writer.kill('SIGKILL');
+      }
+    }
+  );
 
   it.skipIf(!POSIX)('should end with the mode it was asked for, and run', () => {
     const dir = tempDir('sigil-executable-');

@@ -5,7 +5,6 @@ export {
   createTypewriter,
   type Pace,
   type RevealStep,
-  revealSteps,
   type Typewriter,
   type TypewriterOptions,
   type TypewriterRevealOptions,

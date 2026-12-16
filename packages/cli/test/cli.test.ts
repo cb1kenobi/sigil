@@ -596,6 +596,30 @@ describe('@ttylabs/cli', () => {
       }
     });
 
+    it('should run pnpm test:leaks in a job that fails the workflow on a leak', () => {
+      // a leaked temp directory is a test that passes and leaves something
+      // behind, so nothing in the matrix fails on it; only the script that
+      // counts what a run left does, and it did not run anywhere until SIG-1164
+      const jobs = [...(workflows.find(({ file }) => file === 'test.yml')?.workflow.jobs ?? [])];
+      const leaks = jobs.filter(([, job]) =>
+        runBlocks(job.lines).some((block) => /^\s*pnpm test:leaks\s*$/m.test(block))
+      );
+
+      expect(leaks.map(([id]) => id)).toStrictEqual(['leaks']);
+      const [, job] = leaks[0];
+      // on both platforms a cleanup behaves differently on, and a step that
+      // may fail without failing the job would make the check a report
+      const text = job.lines.join('\n');
+      expect(text).toMatch(/os: \[ubuntu-latest, windows-latest\]/);
+      expect(text).not.toMatch(/continue-on-error/);
+      // the root script is what the job names: a rename has to reach both
+      expect(
+        JSON.parse(readFileSync(resolve(root, '../../package.json'), 'utf-8')).scripts
+      ).toMatchObject({
+        'test:leaks': 'node scripts/temp-leaks.mjs',
+      });
+    });
+
     it('should put no expression inside a run block', () => {
       // an expression is pasted into the script text before the shell parses
       // it, so a value holding a quote becomes shell; pass it through `env`

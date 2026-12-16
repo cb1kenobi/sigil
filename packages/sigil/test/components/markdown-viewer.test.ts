@@ -673,6 +673,27 @@ describe('MarkdownViewer', () => {
       expect(view.draw(width)).toStrictEqual(before);
     });
 
+    it('should draw what the whole document draws after each of a run of edits', () => {
+      // read incrementally (SIG-839): what an edit leaves alone is not read again,
+      // so what it changes elsewhere -- a definition a reference above it uses, a
+      // footnote's number, a list that grows -- has to be read again anyway
+      const steps = [
+        'A [reference][r] and a note[^1] and [^2].\n\n- one\n- two\n\n[^1]: First.\n\n[^2]: Second.\n',
+        'A [reference][r] and a note[^1] and [^2].\n\n- one\n- two\n- three\n\n[^1]: First.\n\n[^2]: Second.\n',
+        'A [reference][r] and a note[^1] and [^2].\n\n- one\n- two\n- three\n\n[r]: https://example.com\n\n[^1]: First.\n\n[^2]: Second.\n',
+        'A [reference][r] and a note[^2] and [^1].\n\n- one\n\n- two\n- three\n\n[r]: https://example.com\n\n[^1]: First.\n\n[^2]: Second.\n',
+        '# A title\n\nA [reference][r] and a note[^2] and [^1].\n\n- one\n\n- two\n- three\n\n[r]: https://example.com\n\n[^1]: First.\n\n[^2]: Second.\n',
+        'A title\n',
+      ];
+      const source = new State(steps[0] as string);
+      const view = mount(source, 30);
+      for (const step of steps) {
+        source.set(step);
+        flush();
+        expect(view.draw(40), step).toStrictEqual(slice(whole(step, 40), 0, 30));
+      }
+    });
+
     it('should keep what it measured of a piece an edit changed, until it draws it again', () => {
       // ten words that cannot share a row at this width, which is more rows than
       // their characters over the room make: a guess is wrong about this paragraph

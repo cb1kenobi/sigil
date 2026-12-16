@@ -21,6 +21,12 @@
         "type": "(size: TerminalSize) => void"
       },
       {
+        "description": "Called with the selected text when a drag that selected something is let go, which is where an app puts it on the clipboard -- `copyToClipboard(app.terminal, text)`.",
+        "name": "onSelect",
+        "optional": true,
+        "type": "(text: string) => void"
+      },
+      {
         "description": "Style props, plus `class`, `id` and `key`.",
         "name": "props",
         "optional": true,

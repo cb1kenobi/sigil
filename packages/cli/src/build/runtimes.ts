@@ -69,6 +69,7 @@ import {
   removeScratch,
   timedFetch,
 } from '@ttylabs/sigil/extensions/install';
+import { sleepSync } from '@ttylabs/sigil/internal/toolchain';
 import { cache, isInside } from '@ttylabs/sigil/paths';
 import { isFreshStamp } from '@ttylabs/sigil/updates';
 import { whichSync } from '@ttylabs/sigil/which';
@@ -729,7 +730,8 @@ export async function resolve(
 
   onFetch?.(version, discarded?.why, discarded?.left);
 
-  return download(runtime, version);
+  // a removal of this entry that was refused is the download's to know about (SIG-1161)
+  return download(runtime, version, undefined, discarded?.left === true);
 }
 
 /**
@@ -832,7 +834,7 @@ export async function bunTargetRuntime(
 
   onFetch?.(version, discarded?.why, discarded?.left);
 
-  return download('bun', version, target);
+  return download('bun', version, target, discarded?.left === true);
 }
 
 /**
@@ -975,10 +977,18 @@ export async function holding<T>(leases: readonly Lease[], run: () => T): Promis
  *   a Bun cross target's runtime is fetched, checked and cached by exactly the
  *   same steps, under a directory of its own so that it is never offered as a
  *   bundler this machine could run.
+ * @param held - Whether this build was just refused the removal of this entry (SIG-1161), so
+ *   that the removal in the rename `catch` is tried once and not retried: what refused it a
+ *   moment ago is, by the look of it, still there.
  * @returns The executable.
  * @throws If the download, the verification or the extraction failed.
  */
-async function download(runtime: Runtime, version: string, target?: Target): Promise<string> {
+async function download(
+  runtime: Runtime,
+  version: string,
+  target?: Target,
+  held = false
+): Promise<string> {
   const root = target ? cache(CACHE, TARGETS, bunTriple(target)) : cache(CACHE, runtime);
 
   if (!root) {
@@ -1126,7 +1136,10 @@ async function download(runtime: Runtime, version: string, target?: Target): Pro
       // Otherwise its removal is attempted (unless another build changed it
       // meanwhile, SIG-1148), and this fails with the rename's own error, whether
       // or not the removal worked (SIG-1129)
-      if (existsSync(binary) && distrustOnce(runtime, version, binary, target) === undefined) {
+      if (
+        existsSync(binary) &&
+        distrustOnce(runtime, version, binary, target, !held) === undefined
+      ) {
         return binary;
       }
 
@@ -1253,7 +1266,11 @@ export function removeHint(path: string): string {
  * a sweep that reads it afresh would not take it for dormant; a second loss is a third build that
  * had read the old directory's age before the first removal, and is an error that says so rather
  * than a loop. Nothing unverified is used either way: what is retried is the
- * creation of an empty directory.
+ * creation of an empty directory. A make that answers `EPERM` on Windows while the other build's
+ * removal is still in progress is waited out first, by `whileBeingRemoved()` (SIG-1197). The make
+ * of the cache directory is inside the same retry as the make inside it: a recursive `mkdir` is
+ * not atomic, so it can answer `ENOENT` for a directory removed while it was looking at it, which
+ * is the same loss and gets the same one retry (SIG-1197).
  *
  * @param runtime - Which runtime, for the message.
  * @param version - The version, for the message.
@@ -1263,20 +1280,22 @@ export function removeHint(path: string): string {
  * @throws If the cache directory was removed twice while it was being filled.
  */
 function scratch(runtime: Runtime, version: string, root: string, prefix: string): string {
-  mkdirSync(root, { recursive: true });
+  const make = (): string => {
+    whileBeingRemoved(() => mkdirSync(root, { recursive: true }));
+
+    return whileBeingRemoved(() => mkdtempSync(prefix));
+  };
 
   try {
-    return mkdtempSync(prefix);
+    return make();
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
       throw error;
     }
   }
 
-  mkdirSync(root, { recursive: true });
-
   try {
-    return mkdtempSync(prefix);
+    return make();
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
       throw error;
@@ -1285,6 +1304,50 @@ function scratch(runtime: Runtime, version: string, root: string, prefix: string
     throw new CLIError(
       `Could not cache ${runtime} ${version}: another build removed its cache directory twice while this one was making it.\n  Nothing was downloaded. Run it again.`
     );
+  }
+}
+
+/**
+ * How long `whileBeingRemoved()` waits before each retry, in milliseconds. Its length is the
+ * number of retries and its sum, 310, is the bound.
+ */
+const REMOVAL_BACKOFF_MS: readonly number[] = [10, 20, 40, 80, 160];
+
+/**
+ * Makes something inside a directory another build may be removing, and tries again for as long as
+ * Windows says the removal is in progress (SIG-1197).
+ *
+ * A directory whose removal has finished answers `ENOENT` to a make inside it, which `scratch()`
+ * handles by making the directory again. While the removal is **in progress** -- the remover has
+ * asked for it and not yet closed its handle -- Windows answers `EPERM` to the make instead, to
+ * the make of the directory itself as well, and the answer is gone once the handle is closed. Two
+ * processes in a tight loop, one making and removing a directory and the other making inside it,
+ * got it on 0.4 to 3.7 percent of the makes on node 22, 24 and 26; see `packages/cli/AGENTS.md`. Only `EPERM`
+ * and only on `win32`, read per call so the half that runs there can be tested elsewhere: on
+ * every other platform `EPERM` is a permission the user lacks, which waiting does not change. On
+ * Windows it can be that too, and then it costs the 310 ms before the same error is thrown.
+ *
+ * @param make - The make, which may be called again.
+ * @returns What `make` returned.
+ * @throws What `make` raised on its last attempt, as Node said it.
+ */
+function whileBeingRemoved<T>(make: () => T): T {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return make();
+    } catch (error) {
+      const wait = REMOVAL_BACKOFF_MS[attempt];
+
+      if (
+        wait === undefined ||
+        process.platform !== 'win32' ||
+        (error as NodeJS.ErrnoException).code !== 'EPERM'
+      ) {
+        throw error;
+      }
+
+      sleepSync(wait);
+    }
   }
 }
 
@@ -1559,6 +1622,7 @@ interface Distrusted {
  * @param version - The version.
  * @param path - The cached executable.
  * @param target - The platform it is for, when it is a cross target's.
+ * @param retry - `false` to try the removal once and not retry it (SIG-1161).
  * @returns `undefined` when it may be used; otherwise what was wrong with it, and whether
  *   removing it threw.
  */
@@ -1566,7 +1630,8 @@ function distrust(
   runtime: Runtime,
   version: string,
   path: string,
-  target?: Target
+  target?: Target,
+  retry = true
 ): Distrusted | undefined {
   let why = 'has no verification record';
   const before = observe(path);
@@ -1620,7 +1685,7 @@ function distrust(
 
   // the removal's own answer, not a look afterwards: another build can recreate the entry
   // between the two, and that path is not one this removal failed to take (SIG-1195)
-  return { left: removeScratch(entry), why };
+  return { left: removeScratch(entry, { retry }), why };
 }
 
 /**
@@ -1648,6 +1713,7 @@ function distrust(
  * @param version - The version.
  * @param path - The cached executable.
  * @param target - The platform it is for, when it is a cross target's.
+ * @param retry - `false` to try each removal once and not retry it (SIG-1161).
  * @returns `undefined` when it may be used, whether at once or on the second look; otherwise
  *   what `distrust()` first said, or what the second look said when it could not remove the entry.
  */
@@ -1655,15 +1721,16 @@ function distrustOnce(
   runtime: Runtime,
   version: string,
   path: string,
-  target?: Target
+  target?: Target,
+  retry = true
 ): Distrusted | undefined {
-  const first = distrust(runtime, version, path, target);
+  const first = distrust(runtime, version, path, target, retry);
 
   if (first?.left !== 'replaced') {
     return first;
   }
 
-  const second = distrust(runtime, version, path, target);
+  const second = distrust(runtime, version, path, target, retry);
 
   if (second === undefined) {
     return undefined;

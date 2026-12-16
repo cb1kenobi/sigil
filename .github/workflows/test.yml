@@ -262,3 +262,73 @@ jobs:
           path: ${{ runner.temp }}/test-durations.json
           if-no-files-found: ignore
           retention-days: 14
+
+  # `pnpm test:leaks` (SIG-1164): runs each package's tests against a temp
+  # directory of its own and fails when one leaves anything in it
+  # (`scripts/temp-leaks.mjs`, and "The suite removes every directory it makes"
+  # in `packages/sigil/src/testing/AGENTS.md`). A cleanup that fails is silent
+  # in the matrix above -- the test passes and a directory stays -- so a leak
+  # was found only by whoever happened to run the script by hand.
+  #
+  # It is a job of its own and not a step in the matrix, because what it asks is
+  # not what a node version changes: a leak is a missing cleanup, and a missing
+  # cleanup is missing on all three versions. Nine more runs of it would be nine
+  # answers to a question the first one settles. The two platforms are the ones
+  # a cleanup behaves differently on, though -- Windows refuses to remove a
+  # directory something still has open (`EBUSY`), which is the case the leak
+  # check was missing when SIG-1131 went looking -- so it runs on both, on the
+  # newest node. macOS is left out: its cleanup is Linux's, and GitHub's macOS
+  # runners were the slowest of the matrix by far. Both are GitHub's runners
+  # rather than the self-hosted machine, so nothing here shares a home
+  # directory with another job.
+  #
+  # It runs the suite without coverage and one project at a time, so it costs
+  # about as much as a matrix job, and that is the price of being exact: a
+  # project run beside another would charge its leak to whichever finished
+  # last. Its steps are the matrix job's up to the tests, which are the ones the
+  # suite needs to run its pty, shell and Windows cases the way CI does.
+  leaks:
+    name: Temp directory leaks on ${{ matrix.os }}
+    needs: changes
+    if: needs.changes.outputs.packages == 'true'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # see the matrix job's step of the same name (SIG-1219)
+      - name: Stop the Windows Storage Service
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          sc.exe config StorSvc start= disabled
+          Stop-Service -Name StorSvc -Force
+          Get-Service -Name StorSvc | Format-Table Name, Status, StartType
+
+      - name: Use Node.js 26
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Install dependencies
+        run: pnpm install
+
+      - name: Install zsh
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y zsh
+
+      - name: Install Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - name: Check for leaked temp directories
+        run: pnpm test:leaks

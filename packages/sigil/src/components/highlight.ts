@@ -128,14 +128,13 @@ function stepLexer<State>(
 }
 
 /**
- * The languages that are read a line at a time: JavaScript and TypeScript, JSON, the
- * shell, a diff and YAML. Each is one lexer that `highlightCode()` folds over the
+ * Every language, read a line at a time: JavaScript and TypeScript, JSON, the shell,
+ * a diff, YAML and Markdown. Each is one lexer that `highlightCode()` folds over the
  * lines of a value, so the whole answer and the incremental one are the same code and
- * cannot disagree. Markdown embeds the others in a fence and reads across lines in its
- * inline scans -- see "Syntax highlighting" in `src/components/AGENTS.md` -- and is
- * still one pass over the whole value.
+ * cannot disagree. Markdown carries a fence and the state of the lexer inside it --
+ * see "Syntax highlighting" in `src/components/AGENTS.md`.
  */
-const LINE_LEXERS: Partial<Record<CodeLanguage, StepLexer>> = {
+const LINE_LEXERS: Record<CodeLanguage, StepLexer> = {
   diff: stepLexer({
     peeks: () => true,
     start: () => false,
@@ -150,6 +149,12 @@ const LINE_LEXERS: Partial<Record<CodeLanguage, StepLexer>> = {
     peeks: () => true,
     start: () => false,
     step: (text, comment: boolean, next, out) => lexJsonLine(text, comment, next, out),
+  }),
+  markdown: stepLexer({
+    equal: sameMarkdown,
+    peeks: (state: MarkdownState) => state.fence !== null,
+    start: () => MARKDOWN_START,
+    step: (text, state: MarkdownState, next, out) => lexMarkdownLine(text, state, next, out),
   }),
   sh: stepLexer({
     equal: sameShell,
@@ -167,14 +172,14 @@ const LINE_LEXERS: Partial<Record<CodeLanguage, StepLexer>> = {
   }),
 };
 
-const WHOLE_LEXERS: Partial<Record<CodeLanguage, (code: string) => HighlightSpan[]>> = {
-  markdown: lexMarkdown,
-};
-
 /** The spans of a whole value in a language this module reads. */
 function lexWhole(language: CodeLanguage, code: string): HighlightSpan[] {
-  const lexer = LINE_LEXERS[language];
-  return lexer === undefined ? WHOLE_LEXERS[language]!(code) : lexLines(lexer, code);
+  return lexLines(LINE_LEXERS[language], code);
+}
+
+/** Whether two states of one lexer are the same, which is what its `equal` or `Object.is` says. */
+function sameState(lexer: LineLexer, a: unknown, b: unknown): boolean {
+  return lexer.equal === undefined ? Object.is(a, b) : lexer.equal(a, b);
 }
 
 /**
@@ -210,18 +215,13 @@ interface LexState {
 }
 
 /**
- * `highlightCode()` a line at a time, for the languages that can: the `lines` a text
- * area drives, so that typing in a long TypeScript file lexes the line typed on and
- * not the file. The other languages answer no state, and the area asks for the whole
- * value as it did before.
+ * `highlightCode()` a line at a time: the `lines` a text area drives, so that typing in
+ * a long TypeScript file lexes the line typed on and not the file. A language it does
+ * not read answers no state, and the area asks for the whole value as it did before.
  */
 const LINES: LineLexer = {
   equal: (a: LexState, b: LexState) =>
-    a === b ||
-    (a.lexer === b.lexer &&
-      (a.lexer.equal === undefined
-        ? Object.is(a.state, b.state)
-        : a.lexer.equal(a.state, b.state))),
+    a === b || (a.lexer === b.lexer && sameState(a.lexer, a.state, b.state)),
   line: (text: string, from: LexState, next?: string) => {
     const done = from.lexer.line(text, from.state, next);
     return {
@@ -283,8 +283,11 @@ class Spans {
   /** Added to every offset. */
   base = 0;
   readonly list: HighlightSpan[] = [];
-  /** The offset no span goes past. */
-  readonly limit: number;
+  /**
+   * The offset no span goes past. A fold lowers it for a line that ends something, and
+   * puts it back.
+   */
+  limit: number;
 
   constructor(limit = Infinity) {
     this.limit = limit;
@@ -1875,7 +1878,63 @@ const MD_LIST = /^[ \t]*(?:[-*+]|\d{1,9}[.)])(?=[ \t]|$)/;
 const MD_AUTOLINK = /<[A-Za-z][\w+.-]*:[^\s<>]*>/y;
 
 /**
- * Markdown source, which is what an editor for a README shows.
+ * What a line of Markdown leaves to the next: a fence, and the lexer inside it, or an
+ * HTML comment still open. Immutable, like every state a `LineLexer` carries.
+ */
+interface MarkdownState {
+  /** Inside a comment that began at the start of a line and has not been closed. */
+  readonly comment: boolean;
+  /** Inside a fenced block, or `null`. */
+  readonly fence: MarkdownFence | null;
+}
+
+/** A fenced block that is open: what closes it, and how its body is read. */
+interface MarkdownFence {
+  /** A backtick or a `~`, which is the only character that closes it. */
+  readonly char: string;
+  /** How many of them opened it, which is the fewest that close it. */
+  readonly length: number;
+  /** The lexer of the language the info string names, or `undefined` where the body is `code`. */
+  readonly lexer: StepLexer | undefined;
+  /** What the lexer is in, at the start of the next line. */
+  readonly state: unknown;
+}
+
+const MARKDOWN_START: MarkdownState = { comment: false, fence: null };
+
+function sameMarkdown(a: MarkdownState, b: MarkdownState): boolean {
+  if (a === b) {
+    return true;
+  }
+  const x = a.fence;
+  const y = b.fence;
+  if (a.comment !== b.comment || (x === null) !== (y === null)) {
+    return false;
+  }
+  return (
+    x === y ||
+    (x!.char === y!.char &&
+      x!.length === y!.length &&
+      x!.lexer === y!.lexer &&
+      (x!.lexer === undefined || sameState(x!.lexer, x!.state, y!.state)))
+  );
+}
+
+/** Whether a line, trimmed, is the end of the fence that is open. */
+function endsFence(trimmed: string, fence: MarkdownFence): boolean {
+  if (trimmed.length < fence.length || trimmed[0] !== fence.char) {
+    return false;
+  }
+  for (let i = 1; i < trimmed.length; i++) {
+    if (trimmed[i] !== fence.char) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * One line of Markdown source, which is what an editor for a README shows.
  *
  * A heading line is a `heading`, a thematic break or a setext underline a `meta`, a
  * fenced block's fences `meta` and its body `code` -- or the body highlighted in its
@@ -1886,112 +1945,132 @@ const MD_AUTOLINK = /<[A-Za-z][\w+.-]*:[^\s<>]*>/y;
  * are left plain. Indented code is not told from a list's continuation and is left
  * as text.
  *
- * @param code - The Markdown.
- * @returns The spans.
+ * What crosses a line break is a fenced block, which runs to its closing fence or to
+ * the end of the value, with the lexer of its language and that lexer's own state;
+ * and an HTML comment that begins a line, which runs to its `-->`. Every inline scan
+ * is bounded by its line, so the rest of a line is read from the line alone.
+ *
+ * @param text - The line.
+ * @param from - What the line before it left.
+ * @param next - The line after it, read only inside a fence, to know it is the last.
+ * @param out - Where its spans go.
+ * @returns What it leaves.
  */
-function lexMarkdown(code: string): HighlightSpan[] {
-  const out = new Spans();
-  const n = code.length;
-  const next = closers(code);
-  let start = 0;
-
-  while (start <= n) {
-    const end = lineEnd(code, start);
-    const line = code.slice(start, end);
-
-    const fence = MD_FENCE.exec(line);
-    if (fence) {
-      start = fencedBlock(code, start, end, fence[1]!, out);
-      continue;
-    }
-
-    if (line.trimStart().startsWith('<!--')) {
-      const open = start + line.indexOf('<!--');
-      const close = code.indexOf('-->', open + 4);
-      const stop = close === -1 ? n : close + 3;
-      out.add(open, stop, 'comment');
-      start = lineEnd(code, stop) + 1;
-      continue;
-    }
-
-    if (MD_HEADING.test(line)) {
-      out.add(start, end, 'heading');
-    } else if (MD_RULE.test(line)) {
-      out.add(start + line.length - line.trimStart().length, end, 'meta');
-    } else {
-      // the quote markers, then the list marker, are skipped as plain
-      let at = start;
-      while (code[at] === ' ' || code[at] === '>') {
-        at++;
-      }
-      const list = MD_LIST.exec(code.slice(at, end));
-      if (list) {
-        at += list[0].length;
-      }
-      inline(code, at, end, out, next);
-    }
-    start = end + 1;
+function lexMarkdownLine(
+  text: string,
+  from: MarkdownState,
+  next: string | undefined,
+  out: Spans
+): MarkdownState {
+  const fence = from.fence;
+  if (fence !== null) {
+    return fencedLine(text, from, fence, next, out);
   }
 
-  return out.list;
+  if (from.comment) {
+    const close = text.indexOf('-->');
+    if (close === -1) {
+      out.add(0, text.length + 1, 'comment');
+      return from;
+    }
+    out.add(0, close + 3, 'comment');
+    return MARKDOWN_START;
+  }
+
+  const opener = MD_FENCE.exec(text);
+  if (opener) {
+    const marker = opener[1]!;
+    const info = text.trim().slice(marker.length).trim().split(/\s/, 1)[0];
+    const language = codeLanguage(info);
+    // a fence of Markdown in Markdown is code, which is not read again
+    const lexer =
+      language === undefined || language === 'markdown' ? undefined : LINE_LEXERS[language];
+    out.add(0, text.length, 'meta');
+    return {
+      comment: false,
+      fence: { char: marker[0]!, length: marker.length, lexer, state: lexer?.start() },
+    };
+  }
+
+  if (text.trimStart().startsWith('<!--')) {
+    const open = text.indexOf('<!--');
+    const close = text.indexOf('-->', open + 4);
+    if (close === -1) {
+      out.add(open, text.length + 1, 'comment');
+      return { comment: true, fence: null };
+    }
+    // what follows the comment on its line is not read
+    out.add(open, close + 3, 'comment');
+    return MARKDOWN_START;
+  }
+
+  if (MD_HEADING.test(text)) {
+    out.add(0, text.length, 'heading');
+  } else if (MD_RULE.test(text)) {
+    out.add(text.length - text.trimStart().length, text.length, 'meta');
+  } else {
+    // the quote markers, then the list marker, are skipped as plain
+    let at = 0;
+    while (text[at] === ' ' || text[at] === '>') {
+      at++;
+    }
+    const list = MD_LIST.exec(text.slice(at));
+    if (list) {
+      at += list[0].length;
+    }
+    inline(text, at, text.length, out, closers(text));
+  }
+  return from;
 }
 
 /**
- * A fenced block from its opening fence, and the offset of the line after it.
+ * A line inside a fenced block: its closing fence, or a line of its body.
  *
  * The fences are `meta`; the body is highlighted in the language the info string
  * names, where this module reads it and it is not Markdown again, and is `code`
- * otherwise. A fence that never closes runs to the end, as CommonMark says.
+ * otherwise. A fence that never closes runs to the end, as CommonMark says. The break
+ * before the closing fence is the fence's and not the body's, which is why the last
+ * line of a body has to know the line after it is the fence -- `peeks()` -- and ends
+ * its spans where the line does and not one past.
  */
-function fencedBlock(code: string, start: number, end: number, fence: string, out: Spans): number {
-  const n = code.length;
-  const info = code.slice(start, end).trim().slice(fence.length).trim().split(/\s/, 1)[0];
-  const language = codeLanguage(info);
-  out.add(start, end, 'meta');
-
-  const bodyStart = Math.min(n, end + 1);
-  let at = bodyStart;
-  let close = -1;
-  while (at < n) {
-    const stop = lineEnd(code, at);
-    const trimmed = code.slice(at, stop).trim();
-    if (
-      trimmed.length >= fence.length &&
-      trimmed[0] === fence[0] &&
-      [...trimmed].every((c) => c === fence[0])
-    ) {
-      close = at;
-      break;
-    }
-    at = stop + 1;
+function fencedLine(
+  text: string,
+  from: MarkdownState,
+  fence: MarkdownFence,
+  next: string | undefined,
+  out: Spans
+): MarkdownState {
+  if (endsFence(text.trim(), fence)) {
+    out.add(0, text.length, 'meta');
+    return MARKDOWN_START;
   }
 
-  const bodyEnd = close === -1 ? n : Math.max(bodyStart, close - 1);
-  if (language !== undefined && language !== 'markdown') {
-    for (const span of lexWhole(language, code.slice(bodyStart, bodyEnd))) {
-      out.add(bodyStart + span.start, bodyStart + span.end, span.token);
-    }
+  const last = next !== undefined && endsFence(next.trim(), fence);
+  const limit = out.limit;
+  if (last) {
+    out.limit = Math.min(limit, out.base + text.length);
+  }
+  let state = fence.state;
+  if (fence.lexer === undefined) {
+    out.add(0, text.length + 1, 'code');
   } else {
-    out.add(bodyStart, bodyEnd, 'code');
+    // the body is a value of its own, so its last line has no line after it
+    const peek = !last && fence.lexer.peeks?.(state) === true ? next : undefined;
+    state = fence.lexer.step(text, state, peek, out);
   }
-
-  if (close === -1) {
-    return n + 1;
-  }
-  const closeEnd = lineEnd(code, close);
-  out.add(close, closeEnd, 'meta');
-  return closeEnd + 1;
+  out.limit = limit;
+  return state === fence.state ? from : { comment: false, fence: { ...fence, state } };
 }
 
 /** Where the next `needle` is at or after `at` and before `end`, or -1. */
 type Closer = (needle: string, at: number, end: number) => number;
 
 /**
- * The searches for a closing delimiter, one per delimiter for the whole document.
+ * The searches for a closing delimiter, one per delimiter, over the text it is made for.
  *
- * One per document rather than per line, which is the difference that matters: a
- * search that finds nothing on its line runs on to the next occurrence, and per line
- * that is a scan to the end of the document from every line that asks.
+ * Made once per line, over that line's own text: a search that finds nothing is
+ * remembered, so a line of a thousand unclosed `*`s costs one scan for a `*` and not a
+ * thousand, and no search can run past the line it was asked about.
  */
 function closers(code: string): Closer {
   const finders = new Map<string, (at: number) => number>();
