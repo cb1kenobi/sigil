@@ -3926,13 +3926,14 @@ the layout it would have had. The error is `SIGIL_TEMPLATE_ROOT`, and says so.
 
 #### The types
 
-`Children` is what may appear as a child: an element, a string, a number, a boolean, `null` or
+`Children`, `HostProps` and `Reactive` are exported by both runtimes, and `JsxFactory` by `jsx-runtime`
+alone. `Children` is what may appear as a child: an element, a string, a number, a boolean, `null` or
 `undefined` (the last three draw nothing), an array of children, or a function, which is reactive
-text. `HostProps` (from `jsx-dev-runtime`) is what a host element takes, its `children` and every
-style property in both spellings, with no index signature, so a misspelled name is a type error.
-`Reactive<T>` is `T | (() => T)`: a prop typed with it may be a value or a thunk, and a thunk is
-what makes it reactive. `JsxFactory` is the signature of `jsx()` and `jsxs()`,
-`(type, props, key?) => Element`, where `type` is a host name or a component.
+text. `HostProps` is what a host element takes: its `children`, `ref`, the reserved props (`class`,
+`id`, `key`, `href`, the event hooks) and every style property in both spellings, with no index
+signature, so a misspelled name is a type error. `Reactive<T>` is `T | (() => T)`: a prop typed with
+it may be a value or a thunk, and a thunk is what makes it reactive. `JsxFactory` is the signature of
+`jsx()` and `jsxs()`, `(type, props, key?) => Element`, where `type` is a host name or a component.
 
 ### `sigil/layout`
 

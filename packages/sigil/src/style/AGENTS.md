@@ -2902,30 +2902,28 @@ layers" says what each layer is and how they stack; this is how a name was sorte
   and the rest were exported with the functions that use them. SIG-1220's check was on
   values, and SIG-1231 added the type check; SIG-1239 took the layers' share of it, 145
   names across `./canvas`, `./element`, `./renderer`, `./signals`, `./style`,
-  `./template`, `./theme`, `./vt` and the two JSX runtimes. **A type follows the function that takes or returns
-  it, and that is the rule it was sorted by**: a type that something public mentions is
-  documented in a `#### The types` section at the end of the README's section for that
-  subpath, one line each, with the shape and what it is for; a type that only an unexported
-  function mentions is unexported with it. That is three names from the selection functions, and each was
-  verified to have no reader outside its own file: `Selectable` from `./canvas` (taken by
-  `selectionText()` and `paintSelection()`), `SelectionRun` (returned by
-  `selectionRuns()`), and `Selectable` from `./element` (returned by `selectableAt()`).
+  `./template`, `./theme`, `./vt` and the two JSX runtimes. **A type follows the function that
+  takes or returns it, and that is the rule it was sorted by**: a type that something public
+  mentions is documented in a `#### The types` section at the end of the README's section for that
+  subpath, an entry each with the shape and what it is for; a type that only an unexported
+  function mentions is unexported with it. That is **seven** names, each verified to have no reader
+  outside its own file. Three are the selection functions': `Selectable` from `./canvas` (taken
+  by `selectionText()` and `paintSelection()`), `SelectionRun` (returned by `selectionRuns()`),
+  and `Selectable` from `./element` (returned by `selectableAt()`). Four are the `./vt` parser's,
+  `Parser`, `ParserHandler`, `CsiSequence` and `Param`, whose only function was `createParser()`,
+  which SIG-1229 unexported: they went with it rather than being documented as a promise about a
+  function nobody decided to keep. No public signature reaches one -- `Emulator` holds its parser in
+  a `#parser` field and reads `CsiSequence` only in private methods, which a declaration file
+  writes as `#private` -- so do not re-export them for completeness.
   Nothing was put on `ALLOWED_TYPES`: every other name is in a signature a caller writes
   or reads -- an option bag, a handler an element hook takes, a value of a property or a
   piece of the model the README already explains (`Marks` is what `tree.take()` returns and
   `Placed` is the type of the `shifted` collector `arrange()` keeps, which is the next
   entry's). `should not export a type that only an unexported function mentions` in
-  `packages/cli/test/api-surface-types.test.ts` holds the three off the declarations.
-  The `./vt` parser types (`Parser`, `ParserHandler`, `CsiSequence` and `Param`) are the same
-  case one step behind, so that is **seven** unexported rather than three: the only function that
-  takes or returns them was `createParser()`, which SIG-1229 unexported, so they went with it rather
-  than being documented as a promise about a function nobody decided to keep. Checked rather than
-  assumed that no public signature reaches one: `Emulator` holds its parser in a `#parser` field
-  and reads `CsiSequence` only in private methods, which a declaration file writes as
-  `#private`. The test holds the four off the declarations too.
-  **The JSX runtimes' `Children`, `HostProps`, `Reactive` and `JsxFactory` are documented**, in a
-  `#### The types` paragraph on the page `./jsx-runtime` and `./jsx-dev-runtime` share, once
-  SIG-1229 had written that page. The group in `PENDING_TYPES` is empty and removed.
+  `packages/cli/test/api-surface-types.test.ts` holds all seven off the declarations. The JSX
+  runtimes' `Children`, `HostProps`, `Reactive` and `JsxFactory` are documented in a
+  `#### The types` paragraph on the page `./jsx-runtime` and `./jsx-dev-runtime` share. The
+  SIG-1239 group in `PENDING_TYPES` is empty and removed.
 - **`arrange()` keeps two parameters that are the frame loop's.** `resized` and `shifted`
   are collectors the renderer passes, and they are in a public signature. They are not
   documented beyond one sentence saying a caller drawing once leaves them out; changing

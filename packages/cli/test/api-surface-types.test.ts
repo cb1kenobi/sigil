@@ -159,7 +159,7 @@ describe('the published types', () => {
   });
 });
 
-describe('the types of the frame loop steps', () => {
+describe('the types of functions that are not exported', () => {
   const declared = new Map(entries().map((entry) => [entry.subpath, declaredTypes(entry)]));
 
   it('should not export a type that only an unexported function mentions', () => {
