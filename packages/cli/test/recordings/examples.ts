@@ -1,4 +1,5 @@
 import type { Element } from '@ttylabs/sigil/element';
+import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -7,6 +8,19 @@ export const EXAMPLES: string = resolve(
   dirname(fileURLToPath(import.meta.url)),
   '../../../../examples'
 );
+
+/**
+ * Whether an example is a command-line program that takes no screen, from its manifest (SIG-1246).
+ * Read there so that the examples test, the recordings test and the website's gallery test leave
+ * out the same ones -- `"sigil": { "screen": false }`.
+ */
+export function hasNoScreen(name: string): boolean {
+  const manifest = JSON.parse(readFileSync(join(EXAMPLES, name, 'package.json'), 'utf-8')) as {
+    sigil?: { screen?: boolean };
+  };
+
+  return manifest.sigil?.screen === false;
+}
 
 /** A path inside one example. */
 export function examplePath(name: string, ...rest: string[]): string {

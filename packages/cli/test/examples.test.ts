@@ -1,3 +1,4 @@
+import { hasNoScreen } from './recordings/examples.ts';
 import { type Ran, run, STACK } from './spawned.ts';
 import { tempDir } from './temp.ts';
 import { type App, runApp } from '@ttylabs/sigil/app';
@@ -505,7 +506,36 @@ describe('the examples', () => {
     });
   }
 
-  for (const example of found.filter(({ name }) => !INLINE.has(name))) {
+  // `"sigil": { "screen": false }` in the manifest (SIG-1246): a command-line program, which takes no
+  // screen, so nothing below that is about one applies. Read off the manifest rather than listed, so
+  // that the recordings test and the website's gallery test leave out the same ones
+  for (const example of found.filter(({ name }) => hasNoScreen(name))) {
+    describe(`${example.name} (command line)`, () => {
+      it('should follow the command-line contract', () => {
+        const { manifest } = example;
+        expect(manifest.name, 'the package name').toBe(`@ttylabs/example-${example.name}`);
+        expect(manifest.private, 'an example is never published').toBe(true);
+        expect(manifest.type, 'an example is an ES module').toBe('module');
+        expect(manifest.dependencies?.['@ttylabs/sigil']).toBe('workspace:*');
+        expect(example.roots, 'it takes no screen, so it has no root component').toEqual([]);
+        expect(existsSync(join(example.dir, 'src', 'index.ts')), 'src/index.ts').toBe(true);
+        // a build would write a directory of modules, and an app with a native addon has none to
+        // write: `sigil build` cannot inline it. `sigil package` is the build
+        expect(
+          manifest.scripts?.build,
+          'an example that carries an addon is not built'
+        ).toBeUndefined();
+        expect(manifest.scripts?.['package:node'], 'and is packaged').toBe(
+          'sigil package --runtime node'
+        );
+        expect(manifest.scripts?.['package:bun']).toBe('sigil package --runtime bun');
+        expect(manifest.scripts?.dev, 'run from source by node').toBe('node src/dev.ts');
+        expect(Object.keys(manifest.bin ?? {}), 'named for the binary').toEqual([example.name]);
+      });
+    });
+  }
+
+  for (const example of found.filter(({ name }) => !INLINE.has(name) && !hasNoScreen(name))) {
     describe(example.name, () => {
       // the cold import, paid here and not inside whichever test happens to be
       // first. `within()` is what names the hang -- the hook's own timeout is a

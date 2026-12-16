@@ -1,5 +1,5 @@
 import { POSTER, readCast, writeCast } from './recordings/cast.ts';
-import { EXAMPLES } from './recordings/examples.ts';
+import { EXAMPLES, hasNoScreen } from './recordings/examples.ts';
 import { SCRIPTS } from './recordings/index.ts';
 import { record, type Recorder, type Script } from './recordings/recorder.ts';
 import { useApp } from '@ttylabs/sigil/app';
@@ -89,6 +89,8 @@ describe('the recordings of the examples', () => {
   it('should be one for every example, and nothing else', () => {
     const examples = readdirSync(EXAMPLES, { withFileTypes: true })
       .filter((entry) => entry.isDirectory())
+      // a command-line example takes no screen, so there is nothing to record (SIG-1246)
+      .filter((entry) => !hasNoScreen(entry.name))
       .map((entry) => entry.name)
       .toSorted();
 

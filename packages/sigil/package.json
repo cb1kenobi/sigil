@@ -461,6 +461,10 @@
       "types": "./dist/input.d.mts",
       "default": "./dist/input.mjs"
     },
+    "./internal/addon": {
+      "types": "./dist/internal/addon.d.mts",
+      "default": "./dist/internal/addon.mjs"
+    },
     "./internal/i18n-keys": {
       "types": "./dist/internal/i18n-keys.d.mts",
       "default": "./dist/internal/i18n-keys.mjs"

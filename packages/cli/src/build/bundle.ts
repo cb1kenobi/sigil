@@ -31,6 +31,7 @@
  * input and ignored by every repository already.
  */
 
+import { addonPlugin, type Addon } from './addons.ts';
 import { planExtensions } from './bundled-extensions.ts';
 import {
   compileTemplates,
@@ -273,6 +274,16 @@ export interface BundleOptions {
    * rather than debugging it can say no.
    */
   readonly sourcemap?: boolean;
+  /**
+   * Carry each native addon the graph reaches, for the runtime a binary is made with (SIG-1246).
+   *
+   * Set by `sigil package` and by nothing else. Without it a `.node` file is what it always was --
+   * a module rolldown cannot load, which fails the build and is what `external` is for -- because
+   * `sigil build` writes a directory of modules and an addon in it has nowhere to be. With it, each
+   * addon becomes a module that loads it from inside the binary, and what the bundle holds is on
+   * `BundleResult.addons`. See `addons.ts`.
+   */
+  readonly addons?: Runtime;
   /** The tree to bake into the generated entry. */
   readonly tree: ResolvedTree;
   /**
@@ -342,6 +353,8 @@ export interface InlinedPackage {
 
 /** What the nearest manifest above a module says, as `inlinedPackages()` asks it. */
 interface Owner {
+  /** The directory that holds the manifest. */
+  readonly directory: string;
   readonly name: string;
   readonly externalOn: readonly Runtime[];
 }
@@ -360,6 +373,11 @@ export interface ShakenStyles {
 
 /** What the build produced. */
 export interface BundleResult {
+  /**
+   * The native addons the bundle carries, when `BundleOptions.addons` asked for them; none
+   * otherwise (SIG-1246).
+   */
+  readonly addons: readonly Addon[];
   /** The executable, as an absolute path. */
   readonly bin: string;
   /** The module a host mounts, as an absolute path, when one was asked for. */
@@ -461,6 +479,7 @@ export interface BundleResult {
 export async function bundleApp(options: BundleOptions): Promise<BundleResult> {
   const restoreNames = nameRestorer(COMPONENT_NAMES);
   const {
+    addons: addonRuntime,
     app,
     beforeWrite,
     bin,
@@ -556,6 +575,8 @@ export async function bundleApp(options: BundleOptions): Promise<BundleResult> {
     ...(plan?.commands ?? []).flatMap((it) => it.sites.flatMap((site) => site.bundled)),
   ].flatMap((it) => (it.scope === undefined ? [] : [it.scope]));
 
+  // what the bundle carries of native addons: nothing unless a binary is being made
+  const carrying = addonRuntime ? addonPlugin({ input, runtime: addonRuntime }) : undefined;
   const unresolved: RolldownLog[] = [];
   // a template that cannot be compiled, collected rather than thrown out of the
   // hook: rolldown folds a hook's throw into an aggregated message with the
@@ -659,6 +680,7 @@ export async function bundleApp(options: BundleOptions): Promise<BundleResult> {
     },
     platform: 'node',
     plugins: [
+      ...(carrying ? [carrying.plugin] : []),
       ...(scopes.length && generated ? [sharedRuntime(scopes, generated.file)] : []),
       {
         name: 'sigil:update-check',
@@ -1133,6 +1155,7 @@ export async function bundleApp(options: BundleOptions): Promise<BundleResult> {
     }
 
     return {
+      addons: carrying?.addons() ?? [],
       bin: executable,
       chunks,
       ...(generated?.extension && !shared && { extension: join(out, EXTENSION_FILE) }),
@@ -1372,7 +1395,14 @@ export function bundleError(error: unknown): Error {
             log.code === 'UNRESOLVED_IMPORT' && log.exporter !== undefined
               ? unresolvedImport(log)
               : firstLine(log.message);
-          return logDiagnostic(log, log.frame ? `${message}\n${log.frame}` : message, '');
+          // a native addon, which is what a package carrying one gets from `sigil build` and what
+          // `sigil package` carries in a binary instead (SIG-1246). Said once, after the line
+          // rolldown wrote, rather than the line rewritten
+          const hint =
+            log.code === 'UNLOADABLE_DEPENDENCY' && message.trimEnd().endsWith('.node')
+              ? '\n  A native addon cannot be inlined into the files "sigil build" writes. Name its package with --external, or run "sigil package", which carries the addon inside the binary.'
+              : '';
+          return logDiagnostic(log, `${message}${hint}${log.frame ? `\n${log.frame}` : ''}`, '');
         })
         .toSorted(byLocation)
     );
@@ -1567,6 +1597,37 @@ export function inlinedPackages(
 }
 
 /**
+ * The directory of every package the bundle took code from, which is the set `inlinedPackages()`
+ * counts and is asked for a different thing: where each one is, not what it came to (SIG-1246).
+ *
+ * @param root - The app's root.
+ * @param modules - The physical path of every module in the graph, as `BundleResult.modules`.
+ * @returns The directories, sorted.
+ */
+export function inlinedDirectories(root: string, modules: readonly string[]): string[] {
+  const owners = new Map<string, Owner | undefined>();
+  const app = resolve(root);
+  const directories = new Set<string>();
+
+  for (const id of modules) {
+    const file = resolve(id);
+
+    if (isAppsOwn(file, app)) {
+      continue;
+    }
+
+    // the generated entry sits under `node_modules/.sigil`, so it is not the app's own and the
+    // manifest above it is -- the app, which is not a package it inlined
+    const owner = packageOf(dirname(file), owners);
+    if (owner !== undefined && resolve(owner.directory) !== app) {
+      directories.add(owner.directory);
+    }
+  }
+
+  return [...directories].sort(byCodeUnit);
+}
+
+/**
  * Whether a module is the app's own code rather than something it depends on.
  *
  * Inside the app root **and** under no `node_modules`. Both halves are
@@ -1659,7 +1720,7 @@ function packageOf(from: string, cache: Map<string, Owner | undefined>): Owner |
       // on rather than stopping at it
       owner =
         typeof declared === 'string' && declared
-          ? { externalOn: externalOn(manifest), name: declared }
+          ? { directory: at, externalOn: externalOn(manifest), name: declared }
           : undefined;
     } catch {
       owner = undefined;

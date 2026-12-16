@@ -1,0 +1,30 @@
+{
+  "name": "@ttylabs/example-xxhash",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Hashes files with xxhash, through a prebuilt N-API addon, and packages into a binary that carries it",
+  "bin": {
+    "xxhash": "./dist/xxhash.mjs"
+  },
+  "type": "module",
+  "scripts": {
+    "dev": "node src/dev.ts",
+    "package:bun": "sigil package --runtime bun",
+    "package:node": "sigil package --runtime node",
+    "test": "vitest run",
+    "type-check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@node-rs/xxhash": "1.7.8",
+    "@ttylabs/sigil": "workspace:*"
+  },
+  "devDependencies": {
+    "@ttylabs/cli": "workspace:*",
+    "@types/node": "26.6.12",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  },
+  "sigil": {
+    "screen": false
+  }
+}

@@ -406,6 +406,8 @@ export const NOT_MODULES: Readonly<Record<string, string>> = {
   'components/*': 'one component each, on its page under /docs/components',
   'extensions/install':
     'the extension installer, on the Letting users install extensions guide at /docs/installing-extensions: a module page is addressed by one word and this subpath has a slash in it',
+  'internal/addon':
+    "the run-time half of a native addon carried in a packaged binary, which `sigil package` writes calls to and an app never does: not an app's API",
   'internal/i18n-keys':
     "sigil's own message keys, read by `sigil check` and `sigil build` to say which an app's catalogs leave untranslated: not an app's API",
   'internal/routes':

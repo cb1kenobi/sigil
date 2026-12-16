@@ -3057,7 +3057,8 @@ makes it testable with a fixture directory and no bundler at all.
   error.
 - **A package carrying a native binding is left as an import, and the build says
   so.** Nothing inlines a `.node`, and a package like `oxc-parser` or `rolldown`
-  is JavaScript around one: the JavaScript resolves perfectly well, gets
+  is JavaScript around one (`sigil package` now carries one a literal `require()`
+  reaches, which `sigil build` cannot -- see SIG-1246 under `sigil package`): the JavaScript resolves perfectly well, gets
   inlined, and then looks for a binary beside a file that is no longer there.
   The build could not see it coming -- the _specifier_ resolved, so there was no
   unresolved import to raise -- and the result was a build that reported success
@@ -9367,8 +9368,9 @@ about what a valid app is would be the worse half of the feature.
 - **An app with an `external` cannot be packaged, and it is a refusal because
   Node happily produced a binary that could not work.** Found by dogfooding --
   `sigil package .` in `packages/cli`, which declares `@ttylabs/sigil`,
-  `oxc-parser` and `rolldown` external, two of them native bindings nothing can
-  inline. `external` means "this package must be installed where the app runs"
+  `oxc-parser` and `rolldown` external, two of them native bindings nothing could
+  inline then (SIG-1246 carries one in a binary now, and the entry below says
+  what it does not). `external` means "this package must be installed where the app runs"
   and a single binary means "nothing has to be installed": contradictory claims
   about one app, so the contradiction is the message.
 
@@ -9389,6 +9391,204 @@ about what a valid app is would be the worse half of the feature.
   `node_modules`, which is what externals are for -- and it is why **this
   toolchain cannot package itself**, exactly as the entry under "rolldown is a
   devDependency of the app" already says about building itself.
+
+- **A native addon is carried in the binary, and written to the user's cache on
+  first use (SIG-1246).** The entry above refuses an app with an `external`
+  because a binary's `require` resolves builtins and nothing else, and said a
+  package carrying a native binding "cannot be inlined at all". That is still
+  true of the **file** -- no bundler inlines a `.node` -- and is no longer true
+  of the **package**: `sigil package` now carries the file beside the code. The
+  bundle's `sigil:addons` plugin (`src/build/addons.ts`) turns each `.node` a
+  literal `require()` or `import` reaches into a module that hands its bytes to
+  `loadAddon()` in `@ttylabs/sigil/internal/addon` and exports the loaded
+  addon as `module.exports`, so the package's own `require('./x.node')` is
+  answered by it unchanged. `examples/xxhash` is the proof: `@node-rs/xxhash`,
+  a napi-rs package, packaged and run from an empty directory.
+
+  Both runtimes go through the one helper, and that is a decision with a
+  measurement behind it. Under **Node** the bytes are a single-executable asset
+  (`assets` in the SEA config, read with `node:sea`'s `getRawAsset()`; measured
+  on 26.14.0: a file written from it and `process.dlopen()`ed loads, on macOS
+  once it is ad-hoc signed like the binary). Under **Bun** the file is imported
+  `with { type: 'file' }`, which `bun build --compile` embeds under
+  `/$bunfs/`, and read with `readFileSync()`. Plain `require('./x.node')` under
+  `bun build --compile` also works and was **not** used: measured on 1.4.4 it
+  extracts to `$TMPDIR` (else `/tmp`) as `.bun-<uid>-<hash>.node`, mode `0600`,
+  reuses it, rewrites a truncated one -- and loads a corrupted file of the
+  right size without looking, since its check is the size. A cache the user
+  cannot see, in a directory that is not theirs, with a check that does not
+  check is the opposite of what the ticket asked for, and a second mechanism
+  for the other runtime is how the two would come to disagree. Written down
+  because the next reader will find `require()` working and wonder.
+
+  **What `loadAddon()` does at run time.** The file is
+  `<cache>/sigil/addons/<name>-<hash16>.node`, where `<cache>` is
+  `paths.cache()` -- so `XDG_CACHE_HOME`, `~/Library/Caches` and
+  `%LOCALAPPDATA%` as for everything else -- and the name carries the first 16
+  hex digits of the SHA-256, so two versions of one addon never meet. Every
+  start asks whether the file is there **and is the right size and the right
+  SHA-256**, and loads it only if it is; hashing a few megabytes on each start
+  is the price of "a corrupt or truncated file is detected and rewritten, not
+  loaded", which a size check cannot give (the same-size test fails without
+  it). Otherwise it is written to a temporary name beside it (`wx`, mode
+  `0700`) and `rename`d over, so a reader never sees half a file and two
+  starts racing on an empty cache both end with one file. If the rename is
+  refused -- Windows, when another process has the target mapped -- and the
+  file now verifies, that is accepted: a concurrent writer put the same bytes
+  there. The embedded copy is checked against the hash it was built with before
+  it is written, so a binary that was patched says so rather than writing the
+  patch. **There is no fallback to a temp directory**: a machine with no cache
+  directory gets a `CLIError` naming the addon, because a fresh temp directory
+  per run is the thing the ticket ruled out and a shared one is a place another
+  user can plant a file.
+
+  **What is decided and not measured everywhere.** The bytes are copied
+  verbatim, never re-signed: an addon that ships signed keeps its signature, an
+  unsigned one on Apple silicon is the package's problem exactly as it is with
+  `node_modules` (and the binary around it is signed by `signed()`, as before).
+  Windows: the rename-over-a-loaded-file case is handled as above. A verified
+  file is never replaced, so no test makes Windows refuse a rename over a mapped
+  file, and that branch is reasoned rather than observed. What CI did observe, on
+  `windows-latest`, `ubuntu-latest` and `macos-latest` with Node 26 and Bun 1.4.4
+  (the second push of SIG-1246): `examples/xxhash` packaged for each runtime
+  hashes from an empty directory, reuses its cached file, rewrites a truncated
+  one and a same-size corrupt one, and six simultaneous starts on an empty cache
+  all succeed with one file left. The cache is **not**
+  cleaned: a hash-named file is small and an old one is harmless, and deleting
+  a file another binary of the same app may be loading is the worse bug.
+
+  **Cross-targets.** A bundle holds the addons installed on the machine that
+  built it, and a package manager installs this platform's alone, so a target
+  that is not the host's has no addon of its own unless somebody installed it.
+  `assertAddonsFit()` refuses that, naming the target, the package whose loader
+  asks and the addons the bundle has, and **nothing is downloaded** -- for the
+  reason a runtime is verified before it is embedded. **One case is warned about
+  instead: a package that is the only `optionalDependencies` entry of every
+  module's package importing it.** `fsevents` under chokidar 3 is macOS-only, loaded in
+  a `try`, and has no Linux build to install, so `--target linux-x64` from a Mac
+  refused and told the user to install what does not exist. The signal is the
+  manifests', and it was chosen over two others. It is not the shape of the
+  loader: da7b533e4 warned for any loader that names one addon, and a plain
+  node-gyp package that loads its addon with one literal, unguarded
+  `require('../build/Release/x.node')` (`keytar`) has that shape too -- on the
+  target its first `require` fails to `dlopen` with nothing around it, so the
+  binary dies at start and the warning's "the package's own fallback is what
+  runs" had no fallback to name. It is not a `require` inside a `try`: that
+  needs the loader's syntax tree, which this plugin never builds, and a `try`
+  around a require says the _author_ expected it to fail, not that the _app_
+  copes -- `optionalDependencies` is the package manager's own statement that
+  the package may be absent, which is the thing that has to be true. The
+  plugin records, for each addon, the modules outside the loader's package that
+  import it (`dependents`: the importers of the loader's modules, climbed past
+  any module of the same package), and `isOptional()` reads each one's
+  manifest. Every dependent has to list the package, and list it **alone**: a package that picks by platform names its platform packages there, several, and one with a
+  JavaScript wrapper of its own would otherwise be the loader with the picker as
+  its dependent -- the target's package missing and the warning saying it may be.
+  Only static and dynamic imports are read, so a package reached some other way
+  is refused. The warning says the addon cannot load on the target and not that it
+  is not carried: under Bun the file is embedded regardless, and a package that
+  reaches it with no platform check of its own would write it to the cache before
+  the `dlopen` fails. No dependent known is
+  refused, and so is a manifest that does not read: what cannot be told is the
+  refusal it was. Pinned by `should refuse a loader that reaches one addon with
+  one unguarded require, as `keytar` does` (real `sigil package`, no binary
+  written), `should warn, and not refuse, an addon for another platform in a
+  package its importer lists as optional` (a chokidar-shaped `watcher` over
+  the loader) and the unit cases beside them, each sabotaged both ways -- an
+  `isOptional()` that is always true fails the refusals, always false fails
+  the warnings. The refusal's advice to install the other platform's addon is
+  written for a napi-rs loader; for one that has no other platform to install,
+  packaging on a machine of the target's kind is the other half of it, and the
+  message says both. It reads the file's
+  header (ELF, thin and universal Mach-O, PE) per **loader module**, so one
+  package's addon is no answer for another's, and a file whose header says
+  nothing is not counted for or against. The libc a Linux file was linked
+  against is not in a header worth reading, so a musl addon packaged for a
+  glibc target is not caught. Under Bun every addon the bundle holds is
+  embedded, including those for other platforms, since the loader that picks
+  between them runs on the target. Node builds only for the machine it runs on,
+  so it never has the question.
+
+  **What stays refused, what is only warned about, and why.**
+  `assertAddonsCarried()` runs after the bundle and before the compile, with
+  `assertInlinable()`. An addon for no target, in a package that is not an
+  optional dependency, is refused (above). A `.node` file sitting in a package the bundle took code
+  from that **nothing in the graph reaches** is a **warning**, naming the file
+  and saying the binary does not carry it, so what runs is the package's
+  fallback if it has one. It was a refusal in the first version, on the
+  inference that such a package computes its addon's path and dies on first
+  use -- and that inference is wrong for the packages that ship a JavaScript
+  fallback: `ws` loads `bufferutil` in a `try`, and `bufferutil` loads its
+  prebuild through `node-gyp-build` in another and falls back to `./fallback`.
+  That app packaged and ran before this ticket, using the fallback, and the
+  refusal made it unpackageable -- with `--external` refused too, there was
+  nothing to do. A false refusal that stops a correct build is the worse
+  error, as the checker-through-a-call entry says. There is **no escape hatch
+  and no refusal left** for it, deliberately: whether the loss matters is the
+  package's, and a binary that needs the addon fails with the package's own
+  error. Only the inlined packages' own directories are read, and not what is
+  installed below them. It is an inference from a file's presence, so it is held
+  to what it can know: a file whose bytes are an addon the bundle carries is
+  not stray (node-gyp leaves a second copy under `build/Release/obj.target/`),
+  and a package with **any** addon of its own carried (not one installed below
+  it, which is a package of its own) is not scanned, because it has shown it
+  loads by a literal path and another `.node` in it is another platform's
+  build or a fixture. The warning goes through `writeNote()`, so `--quiet`
+  silences it. `--external` itself is still refused for a binary
+  (`assertSelfContained()`), and its message says an addon is carried when the
+  bundle reaches it, so the way to package such an app is to leave the
+  `--external` out. Pinned by `should warn about an addon the bundle does not
+  reach, and package a package that has a fallback` -- a ws-and-bufferutil-shaped
+  fixture, packaged and **run** on Node and on Bun to print the fallback's
+  output -- and by the fsevents-shaped and keytar-shaped cases beside it,
+  each sabotaged.
+
+  **The plugin's own import is the only `./addons/` it leaves alone.** Under Bun
+  the generated module imports the emitted file as `./addons/<name>-<hash>.node`
+  and the plugin marks that external so `bun build --compile` sees and embeds it.
+  The first version filtered on the specifier `./addons/` alone, which took an
+  **app's own** `src/addons/` directory for it: packaged with no native addon
+  anywhere, a Node binary was written, reported and died at start
+  (`ERR_UNKNOWN_BUILTIN_MODULE`), and a Bun compile refused. It now matches
+  only from a module the plugin loaded, for that module's own file, and is not
+  registered under Node at all. Found by review; `should not take an addons
+  directory of the app for the addon plugin's own` runs the Node binary, since
+  packaging succeeded.
+
+  **The unresolved-import gate is untouched.** napi-rs's loader `require()`s a
+  `.node` per platform inside a `try` for every platform, so on any one machine
+  most of them do not resolve, and the ticket asked that this not turn the gate
+  off. It did not need to: rolldown reports no `UNRESOLVED_IMPORT` for a
+  `require()` inside a `try` (measured, and pinned through the real example),
+  while one outside it still is, which `should keep refusing an import nothing
+  resolves in an app that carries an addon` holds. A `.node` that a loader
+  reaches **without** a `try` and cannot find is `UNLOADABLE_DEPENDENCY`, a
+  different code.
+
+  **`sigil build` does not carry addons.** Its output is a directory of
+  modules, with no asset to put a file in, and a `.node` there still fails as
+  `UNLOADABLE_DEPENDENCY`; the error now says to use `--external` or
+  `sigil package`. Whether `build` should copy addons beside `dist/` is
+  its own ticket.
+
+  **`@ttylabs/pty` keeps `"sigil": { "external": ["node"] }`, and that is the
+  answer to SIG-1246's question.** It reaches node-pty through a run-time
+  `createRequire()` of a package, which the bundler never follows, so there is
+  no `.node` the graph reaches and nothing here can carry; and under Bun the
+  package does not load node-pty at all, on purpose. Carrying node-pty would
+  need the loader to be a literal `require()`, which would also put node-pty in
+  every Bun binary. Unchanged, and the refusal stands.
+
+  Pinned by `packages/sigil/test/addon.test.ts` (the helper: reuse, truncated,
+  same-size corrupt, empty, concurrent writer, the cache directory, the
+  mismatched embedded copy) and `packages/cli/test/package-addon.test.ts`: the
+  header reader, the fit check, the stray scan, the refusals through a real
+  `sigil package`, and `examples/xxhash` packaged for each runtime the machine
+  has and run from an empty directory with every cache variable pointed at a
+  directory of the test's own -- reuse by inode and mtime, a truncated file, a
+  same-size corrupt file, six simultaneous starts. Sabotaged: size-only check
+  fails the same-size tests, without `assertAddonsFit()` the three refusals
+  fail, without the stray scan its refusal fails.
 
 - **A lone binary is not named after the machine it was built for.** One target
   is the ordinary case and `myapp` is what its users type; several at once is a

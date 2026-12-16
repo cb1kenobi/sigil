@@ -54,6 +54,7 @@ vi.mock('../src/build/bundle.ts', async (original) => ({
     plan.afterBundle?.();
 
     return Promise.resolve({
+      addons: [],
       bin: join(options.out, 'bin.cjs'),
       chunks: [],
       external: [],
