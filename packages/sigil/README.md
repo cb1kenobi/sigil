@@ -7609,11 +7609,11 @@ content)` is the list's hook for a tree: it is handed the new node, what `row` i
 it and the element the row drew in the text's place (the text node, for a string `row`),
 and rewrites that element. It is asked only for a node that is the same shape as the row
 built for it -- the same depth, open or closed, branch or leaf, guide and disabled -- so
-the guide and the twisty are never its to write; a node that moved or changed shape, or
-one the hook declines with `false`, is built again. A row that is not on screen has
-nothing to update and takes the node. A tree keeps its rows by value, as it always has, so
-opening a branch moves no row; what it does not do is keep one when a reading re-sorts
-siblings, which is built again.
+the guide and the twisty are never its to write; a node of another shape, or one the
+hook declines with `false`, is built again. A row that is not on screen has nothing to
+update and takes the node. A tree keeps its rows by value, as it always has, so opening a
+branch moves no row, and siblings a reading re-sorts keep theirs and are asked; the list
+moves them, which restyles the window, so a re-sort is not made cheaper.
 
 #### A data table
 

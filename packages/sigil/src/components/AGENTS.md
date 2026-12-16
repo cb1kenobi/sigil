@@ -15857,7 +15857,7 @@ How each question was settled, the probes and the sabotage pass are in
   this does not buy, and the answer for it is the table's, rows by place, which a
   tree cannot give without owning what the guide and the twisty show. Covered by
   `should write a replaced node into the row it has, building nothing` and the
-  nine after it in `test/components/tree-list-view.test.ts`, sabotaged one at a time
+  rest of `TreeListView() with an updateRow (SIG-816)` in `test/components/tree-list-view.test.ts`, sabotaged one at a time
   (the shape check, the `disabled` check, the release of `content`, taking the
   node into the row, and the whole of `refresh()`), each failing the test named for
   it.

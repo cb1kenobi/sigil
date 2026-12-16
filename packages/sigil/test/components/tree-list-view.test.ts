@@ -2587,13 +2587,33 @@ describe('TreeListView() with an updateRow (SIG-816)', () => {
 
   it('should find a node by the text it has now', () => {
     const items = new State(reading(1));
-    const { host } = procs(items, { find: true });
+    const { built, host } = procs(items, { find: true });
+    built.length = 0;
 
-    items.set([proc('init', 1, [proc('sshd', 2), proc('cron', 3)]), proc('zsh', 4)]);
+    // the same values with new text: `kthreadd` is now called `zsh`
+    items.set([
+      proc('init', 1, [proc('sshd', 2), proc('cron', 3)]),
+      { text: 'zsh 4%', value: 'kthreadd' },
+    ]);
     flush();
     press(host, 'z');
 
-    expect(control(host).current.get()).toBe('zsh');
+    expect(built).toEqual([]);
+    expect(control(host).current.get()).toBe('kthreadd');
+  });
+
+  it('should keep the rows of siblings a reading re-sorted, and ask the hook for each', () => {
+    const items = new State<TreeChoiceItem[]>([proc('a', 1), proc('b', 2), proc('c', 3)]);
+    const { built, host, updated } = procs(items, { expanded: [] });
+    built.length = 0;
+
+    items.set([proc('c', 30), proc('a', 10), proc('b', 20)]);
+    flush();
+
+    // the list moves a row by its value and the hook writes its text: nothing is built
+    expect(picture(host)).toEqual(['  ├──   c 30%', '❯ ├──   a 10%', '  └──   b 20%']);
+    expect(built).toEqual([]);
+    expect(updated.sort()).toEqual(['a 10%', 'b 20%', 'c 30%']);
   });
 
   it('should report a hook that throws, and take the readings after it', () => {

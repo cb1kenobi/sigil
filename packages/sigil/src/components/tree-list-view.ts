@@ -149,11 +149,12 @@ export interface TreeListViewProps<T = string> {
    * row, its guide and its twisty, and builds nothing; `false` builds the row
    * again, which is what a tree with no `updateRow` does for every replaced node.
    *
-   * It is asked only where the node's place in the tree did not change: the same
-   * depth, open or closed, branch or leaf, read the same way, with the same guide
-   * and disabled the same way. A row that moved or changed shape is built again
-   * without asking, since the hook is for the text and a guide and a twisty are not
-   * its to write. A row that is not on screen has nothing to update and takes the
+   * It is asked only where the node is the same shape as the row built for it: the
+   * same depth, open or closed, branch or leaf, read the same way, with a guide or
+   * none, and disabled the same way. A row of another shape is built again without
+   * asking, since the hook is for the text and a guide and a twisty are not its to
+   * write. Order is not shape: siblings re-sorted, or a node under another parent at
+   * the same depth, keep their rows and are asked, and the list moves them. A row that is not on screen has nothing to update and takes the
    * node. So the hook must rewrite **everything** the element shows, and a `row`
    * whose own effects close over its first node is the app's to avoid. A hook that
    * throws is the walk's throw, as `row`'s is.

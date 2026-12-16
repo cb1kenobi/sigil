@@ -20,8 +20,7 @@
  * Reported per reading, as the median of the frames that follow `items.set()` and
  * a settled frame: the milliseconds, the rows `row` built, and -- from a second pass
  * with `gatherStats` on, which costs a walk of the tree and so is not the timed one --
- * how many elements the frame changed and restyled. A third pass changes the tree's
- * shape, a branch opened and closed, which the hook must not make slower.
+ * how many elements the frame changed and restyled.
  *
  * Interleaved rather than batched, for the reason `benchmark-frame.mjs` gives.
  * Imports `dist/` rather than `src/`: what ships is what should be measured.
