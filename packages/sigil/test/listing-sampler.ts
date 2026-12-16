@@ -9,7 +9,7 @@ import { join } from 'node:path';
 // `listing-probe.test.ts` prints once it is done.
 
 export const SAMPLER_LOG: string = join(tmpdir(), 'sigil-1166-sampler.log');
-const ORDER: string = 'A';
+const ORDER: string = 'C';
 
 export const FFI: string = String.raw`
 import { dlopen, FFIType, ptr } from 'bun:ffi';
