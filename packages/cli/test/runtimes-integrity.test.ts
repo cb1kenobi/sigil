@@ -58,6 +58,9 @@ const renames: { record: boolean; to: string }[] = [];
 /** The delays `Atomics.wait` was asked for, which is how the retry is observed without sleeping. */
 const waited: number[] = [];
 
+/** Every removal `rmSync` was asked for, and how many retries it was allowed (SIG-1161). */
+const removals: { maxRetries: number | undefined; path: string }[] = [];
+
 /** Runs before each rename, so a test can make one fail the way Windows does. */
 let beforeRename: ((to: string) => void) | undefined;
 
@@ -89,6 +92,8 @@ vi.mock('node:fs', async (original) => {
       return actual.renameSync(from, to);
     },
     rmSync: (path: string, options?: Parameters<typeof actual.rmSync>[1]) => {
+      removals.push({ maxRetries: options?.maxRetries, path: String(path) });
+
       if (unremovable.removing(String(path))) {
         throw refusedRemoval(String(path));
       }
@@ -118,6 +123,7 @@ describe('verifying a runtime against its own origin', () => {
   beforeEach(() => {
     rmSync(join(box, 'cache'), { force: true, recursive: true });
     renames.length = 0;
+    removals.length = 0;
     beforeRename = undefined;
     afterRead.current = undefined;
     waited.length = 0;
@@ -723,6 +729,52 @@ describe('verifying a runtime against its own origin', () => {
           });
           expect(readFileSync(path, 'utf-8'), `attempt ${attempt}`).toBe('TAMPERED');
         }
+      });
+
+      // SIG-1161. On Windows each refused removal that is retried is about 1.5 s of blocking, and
+      // this flow asks twice: the entry that is refused at the check is the same entry, held by the
+      // same thing, that the rename's `catch` asks about a moment later, so the second is tried once
+      it('should retry the first removal of an entry and try the second once, not five times (SIG-1161)', async () => {
+        const path = await seed();
+        writeFileSync(path, 'TAMPERED');
+
+        const bytes = archive('node', 'FRESH');
+        origin({ bytes, digest: sha256(bytes) });
+        unremovable.removing = entry;
+        beforeRename = (to) => {
+          if (to === path) {
+            throw Object.assign(new Error('EPERM: operation not permitted, rename'), {
+              code: 'EPERM',
+            });
+          }
+        };
+        removals.length = 0;
+
+        await expect(resolve('node', VERSION, TARGET)).rejects.toThrow(/EPERM/);
+
+        // the removals of the entry itself, in the order they were asked for
+        expect(removals.filter((one) => entry(one.path)).map((one) => one.maxRetries)).toEqual([
+          5, 0,
+        ]);
+      });
+
+      // the other half, so that the cut is only where this build was refused: an entry it has not
+      // been refused keeps its retries, since what held the rename may let go
+      it("should retry the rename `catch`'s removal when this build was not refused the entry before (SIG-1161)", async () => {
+        const bytes = archive('node', 'REAL');
+        origin({ bytes, digest: sha256(bytes) });
+        beforeRename = (to) => {
+          if (to === join(cached('node'), NAME('node'))) {
+            writeFileSync(to, 'SOMETHING ELSE');
+            throw Object.assign(new Error('EPERM: operation not permitted, rename'), {
+              code: 'EPERM',
+            });
+          }
+        };
+
+        await expect(resolve('node', VERSION, TARGET)).rejects.toThrow(/EPERM/);
+
+        expect(removals.filter((one) => entry(one.path)).map((one) => one.maxRetries)).toEqual([5]);
       });
 
       // POSIX only, as `runtimes-target.test.ts` is: the fixture archive names the host's executable

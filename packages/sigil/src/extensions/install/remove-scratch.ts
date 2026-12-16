@@ -27,29 +27,32 @@ import { rmSync } from 'node:fs';
  * that failed its check, and an entry it could not remove is never used, because every use asks
  * `distrust()` first and a download renames over it.
  *
+ * It retries a refusal five times, which is about 1.5 s of blocking on Windows when the holder
+ * stays (SIG-1161). That is right for a holder that is about to let go, which a scanner or a
+ * handle outliving a child is, and wasted on one the caller already knows is not: pass
+ * `{ retry: false }` for a directory that **this** process has just been refused the removal of,
+ * and the removal is still tried, once.
+ *
  * @param scratch - The directory, which is everything under it as well.
+ * @param options - `retry: false` to try once and not five times. A removal that is not given it
+ *   retries, as it always has.
  * @returns `true` if the removal threw and the directory may still be there, `false` if it was
  *   removed. A caller that only needed the directory gone ignores it. `distrust()` is the one
  *   that reports the answer, rather than looking to see whether the path is there afterwards: a
  *   path that is there again may be another build's (SIG-1195).
  */
-export function removeScratch(scratch: string): boolean {
-  const PROBE_START = performance.now();
-
+export function removeScratch(scratch: string, options: { retry?: boolean } = {}): boolean {
   try {
-    rmSync(scratch, { force: true, maxRetries: 5, recursive: true, retryDelay: 100 });
-
-    console.info(
-      `PROBE removeScratch removed in ${Math.round(performance.now() - PROBE_START)} ms: ${scratch}`
-    );
+    rmSync(scratch, {
+      force: true,
+      maxRetries: options.retry === false ? 0 : 5,
+      recursive: true,
+      retryDelay: 100,
+    });
 
     return false;
-  } catch (error) {
+  } catch {
     // left for whatever reclaims it
-    console.info(
-      `PROBE removeScratch refused after ${Math.round(performance.now() - PROBE_START)} ms (${(error as NodeJS.ErrnoException).code}): ${scratch}`
-    );
-
     return true;
   }
 }
