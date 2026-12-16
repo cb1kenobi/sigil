@@ -3392,6 +3392,19 @@ only the `ESC` form as a sequence and replaces every C1 character, U+0080 to U+0
 `mark`, so no C1 character takes text and an `ESC ]` string is closed by `BEL` or `ESC \`
 alone. The default is unchanged.
 
+`ansiMatcher()` is the pattern `strip()` removes, for code that has to find the
+sequences rather than drop them -- to keep them out of a column count, or out of the
+middle of a word it is cutting. It returns a new global `RegExp` each time, because
+a `g` flag carries `lastIndex` and a shared one answers `test()` differently
+depending on what ran before it.
+
+```js
+import { ansiMatcher } from '@ttylabs/sigil/ansi';
+
+[...'\x1b[31merror\x1b[39m'.matchAll(ansiMatcher())].map((match) => match[0]);
+// ['\x1b[31m', '\x1b[39m']
+```
+
 `hexChannels(digits)` is the hex reader `ansi.hex()` is built on, without the
 `#` and without the throw: three or six hex digits in either case become
 `[r, g, b]` on 0-255, with `abc` read as `aabbcc`, and anything else is
@@ -3477,6 +3490,49 @@ character wider than the room (`日` where there is one column), and starting th
 reads the sequence as indentation. See `createStreamWrapper()` for the caller this
 is written for.
 
+`truncate(text, width, mode, { ascii })` cuts a line to a width and marks the cut with
+`ELLIPSIS`, `…`, or with `ASCII_ELLIPSIS`, `...`, when `ascii` is set, for a component
+drawing where `…` cannot be trusted. The three dots are kept back from the width the way
+the one column of `…` is, so a width of three is the dots alone and a narrower one is
+clipped.
+
+```js
+import { ASCII_ELLIPSIS, truncate } from '@ttylabs/sigil/wrap';
+
+truncate('a long file name', 8); // 'a long …'
+truncate('a long file name', 8, 'ellipsis', { ascii: true }); // 'a lon...'
+ASCII_ELLIPSIS; // '...'
+```
+
+The pieces `wrap()` and `truncate()` are made of are exported for code that has to do the
+same to styled text. `tokenize(text)` splits it into tokens that nothing may break
+inside: a `sequence` takes no columns and has to survive whole, and a `cluster` is one
+thing the terminal draws, of a known `width` and the smallest piece a line can be broken
+between. Segmenting the raw text would count the `[`, `3`, `1` and `m` of a color as
+characters, and stripping first would lose the styling the output is meant to keep.
+`createSgrState()` and `isSgr()` are the other half, for putting the styling back after a
+break. A state holds what a stream of SGR sequences leaves in effect -- one entry per
+slot, because `ESC[31m` followed by `ESC[32m` leaves green and not both -- and
+`isSgr(sequence)` says whether a sequence is one the state models, so that a caller
+dropping text knows which sequences are safe to drop with it and which survive only by
+being written out.
+
+```js
+import { createSgrState, isSgr, tokenize } from '@ttylabs/sigil/wrap';
+
+tokenize('a\x1b[31m日');
+// [{ text: 'a', type: 'cluster', width: 1 },
+//  { text: '\x1b[31m', type: 'sequence', width: 0 },
+//  { text: '日', type: 'cluster', width: 2 }]
+
+const state = createSgrState();
+for (const token of tokenize('\x1b[1m\x1b[31mhello')) {
+  if (token.type === 'sequence' && isSgr(token.text)) state.apply(token.text);
+}
+state.open(); // '\x1b[1;31m': what the next line starts with
+state.close(); // '\x1b[22;39m': what this one ends with
+```
+
 ### `sigil/width`
 
 ```js
@@ -3488,6 +3544,21 @@ stringWidth('🇯🇵'); // 2  — regional indicator pair
 stringWidth('👨‍👩‍👧‍👦'); // 2  — one ZWJ cluster
 graphemes('á日🇯🇵'); // ['á', '日', '🇯🇵']
 unicodeVersion; // '17.0.0'
+```
+
+`charWidth(codePoint)` is the lookup under `stringWidth()`: how many columns one
+code point takes on its own, 0, 1 or 2. It knows nothing about the cluster the code
+point may belong to -- each part of a joined emoji measures by itself, and
+`graphemeWidth()` is the one that sees the whole -- so measure text with
+`stringWidth()` and reach for this only to classify a single code point, as a
+terminal emulator does for each character it is written.
+
+```js
+import { charWidth } from '@ttylabs/sigil/width';
+
+charWidth('e'.codePointAt(0)); // 1
+charWidth('日'.codePointAt(0)); // 2
+charWidth(0x0301); // 0: a combining acute accent
 ```
 
 `maxOf(values, floor)` and `minOf(values, ceiling)` are the largest and the
@@ -3780,6 +3851,31 @@ A name that nearly spells a hook is refused rather than treated as a style
 property: `on-key`, `onkey` and the like say which name to write, and any other
 `on`-prefixed name given a function (`onClick=${fn}`) is "not an event this
 element has". No style property starts with `on`.
+
+### `sigil/jsx-runtime` and `sigil/jsx-dev-runtime`
+
+The JSX frontend, which is a module name rather than something you call. Set
+`"jsx": "react-jsx"` and `"jsxImportSource": "@ttylabs/sigil"` in the app's
+tsconfig (see [Building a full-screen app](docs/full-screen-apps.md)) and any
+TypeScript-aware compiler imports `jsx()`, `jsxs()` and `Fragment` from
+`@ttylabs/sigil/jsx-runtime` for every element; `"jsx": "react-jsxdev"` imports
+`jsxDEV()` from `@ttylabs/sigil/jsx-dev-runtime`, which exports `Fragment` and the
+`JSX` types as well, because that is where the compiler looks them up.
+
+`jsx(type, props, key)` builds one element from a host name or a component, and
+`jsxs()` is the same call for an element with more than one child. They differ in
+what `props.children` is -- a list in `jsxs()`, a single child in `jsx()`, so an
+array that reaches `jsx()` is one child that happens to be an array.
+`jsxDEV()` from `jsx-dev-runtime` does what `jsx()` or `jsxs()` does, by its
+`isStaticChildren` argument, and keeps the source position the development transform
+passes, so a template error can point at the line. `jsx-runtime` exports a `jsxDEV()` too,
+an alias of `jsx()` that keeps no position, for a transform that asks the production
+entry for it. All three build what
+the `ui` tag builds, which is why a template and its JSX cannot disagree.
+
+`Fragment` is exported because the compiler imports it for `<>...</>`, and **it
+throws**: a component produces exactly one node, so the group takes a `<box>` and
+the layout it would have had. The error is `SIGIL_TEMPLATE_ROOT`, and says so.
 
 ### `sigil/layout`
 
@@ -10999,6 +11095,29 @@ These are pure, with no clock and no element. What runs them between frames -- t
 renderer owns -- is not exported: it has no meaning outside a frame loop, and `Renderer.animating`
 says whether anything is in flight.
 
+### `sigil/theme`
+
+The framework's own stylesheet, and the cascade an app's built-ins are drawn with.
+
+```js
+import { Cascade, parseStylesheet } from '@ttylabs/sigil/style';
+import { FRAMEWORK_CSS, frameworkSheet, themedCascade } from '@ttylabs/sigil/theme';
+
+const mine = parseStylesheet('.sigil-spinner-frame { color: magenta }');
+
+new Cascade([frameworkSheet(), mine]); // the built-ins' defaults, then an app's own sheet
+FRAMEWORK_CSS.includes('.sigil-accent'); // true: the CSS those defaults are written in
+```
+
+`FRAMEWORK_CSS` is that sheet as text, which reads as the list of class names a theme
+may restyle. It sets colors and attributes and never a layout property a component did
+not ask for. `frameworkSheet()` is the same text parsed once, at origin `framework`: the
+origin of a browser's user-agent sheet, below every sheet the app writes, which is why a
+plain rule in an app's own sheet beats a default with no `!important`. Reach for
+`frameworkSheet()` to build a `Cascade` of your own under the defaults, and for
+`themedCascade({ theme })` when what you want is the defaults with a theme between them
+and the app; `FRAMEWORK_CSS` is for showing or checking the defaults.
+
 ### `sigil/theme/presets`
 
 Themes sigil ships, as the CSS an app hands to `themedCascade({ theme })`.
@@ -11267,6 +11386,20 @@ are two functions rather than one `async` body, where everything after the first
 `@ttylabs/sigil/renderer`, which runs the load in the app's scope and aborts it
 when the component goes.
 
+`unowned(fn)` runs `fn` with no owner. An effect created inside a running effect's
+body is normally its child and is disposed when that body runs again; one created
+inside `unowned()` is not, so **what is created in there is yours to dispose** and
+nothing else will do it. It is for a lifetime something else already owns, the way the
+renderer's keyed list owns the rows it moved rather than rebuilt. Inside a component,
+reach for `runWithOwner()` from `@ttylabs/sigil/renderer` instead: it does this and
+hands the result to an owner, so the effect still dies with something.
+
+`sinkCount(signal)` is how many nodes still hold a reference to a `State` or a
+`Computed`, whether or not any of them is live. `hasSinks()` is the proposal's
+question and is about liveness; this one is for a leak test, because a source holds
+its sinks strongly and an edge that outlives its owner is a leak even when nothing
+is listening through it. `introspectSinks()` lists the live ones.
+
 `createEffects()` gives an independent scope — its own watcher, scheduler, queue,
 and error handler — for when one global is not enough: two canvases with
 different frame loops, or a test that wants isolation.
@@ -11276,14 +11409,14 @@ different frame loops, or a test that wants isolation.
 The sharp edges, under the name the proposal gives them. Reaching for one is a
 signal in itself — ordinary code wants `State`, `Computed`, and `effect()`.
 
-| Export                        | What it is                                                                 |
-| ----------------------------- | -------------------------------------------------------------------------- |
-| `Watcher`                     | Notified that a watched signal may have changed. Never what to do about it |
-| `untrack(fn)`                 | Runs `fn` without recording what it reads                                  |
-| `currentComputed()`           | The `Computed` being evaluated, if any                                     |
-| `watched` / `unwatched`       | Option keys, called when a signal becomes live and stops being             |
-| `introspectSources` / `Sinks` | What a node reads, and what reads it                                       |
-| `hasSources` / `hasSinks`     | The same questions, answered cheaply                                       |
+| Export                                  | What it is                                                                 |
+| --------------------------------------- | -------------------------------------------------------------------------- |
+| `Watcher`                               | Notified that a watched signal may have changed. Never what to do about it |
+| `untrack(fn)`                           | Runs `fn` without recording what it reads                                  |
+| `currentComputed()`                     | The `Computed` being evaluated, if any                                     |
+| `watched` / `unwatched`                 | Option keys, called when a signal becomes live and stops being             |
+| `introspectSources` / `introspectSinks` | What a node reads, and what reads it                                       |
+| `hasSources` / `hasSinks`               | The same questions, answered cheaply                                       |
 
 `watched` and `unwatched` are about being **observed**, not about being read: a
 signal read only by a computed that nothing watches is not live, and its
@@ -11626,6 +11759,9 @@ every character `escapeControls()` would escape written as a `\u` escape so it i
 safe to print. A property is named after the `argv` destination, so what a
 caller sends and what `run()` reads are one vocabulary, and a command's schema
 holds the options of every command above it, since those resolve too.
+Each schema's `$schema` is `JSON_SCHEMA_DIALECT`, the 2020-12 dialect's URI
+(`https://json-schema.org/draft/2020-12/schema`), exported so that a validator can be told
+which dialect to read the document as without a second copy of the string.
 
 It describes the **typed** form, which `checkValue()` judges: `int` is an
 `integer` within the safe range, `bool` and `yesno` are `boolean`, `date` is a
@@ -11773,6 +11909,19 @@ process may actually execute, so a directory of the right name is not one.
 
 Pass `path`, `pathExt` or `cwd` to ask about somewhere other than the
 environment.
+
+`candidates(name, opts)` is the list both walks try, as a generator that never
+touches the file system: every path that could be the answer, in the order to try
+them, with `PATHEXT` and the quoted and relative `PATH` entries already applied. It
+takes the same options and is what to read for the order itself -- a test can assert
+on it with no file on disk -- or to run the first candidate that passes a test of
+your own.
+
+```js
+import { candidates } from '@ttylabs/sigil/which';
+
+[...candidates('pnpm', { path: '/a:/b' })]; // ['/a/pnpm', '/b/pnpm']
+```
 
 `processIsGone(pid)` asks the other question about a program, whether one that
 was started has ended:
@@ -11962,7 +12111,10 @@ The download helpers the installer and `sigil package` share are exported with i
 `timedFetch()` (https only, with a deadline and a redirect policy),
 `parseIntegrity()`, `digestOf()`, `matchesIntegrity()`, `formatIntegrity()`,
 `readBody()` and `redactUrl()`, which takes the userinfo, query and fragment out of
-an address so that it can be printed. `removeScratch()` is exported for the same reason: it
+an address so that it can be printed. `INTEGRITY_ALGORITHMS` is the hash functions a
+subresource-integrity string may name, `sha512`, `sha384` and `sha256`, strongest first:
+`parseIntegrity()` reads the strongest one a string carries, and takes a narrower list as
+its second argument for a caller that accepts fewer. `removeScratch()` is exported for the same reason: it
 removes a directory a tool made for itself, retries what a busy file system refuses, and never
 throws, so a `finally` that calls it cannot replace the error it is unwinding. It returns whether
 that removal threw, so a caller can tell a refusal from a directory that is there again because
@@ -12076,7 +12228,7 @@ A file it cannot read in full throws an `Error` that says why, such as
 get part of an image. The size in IHDR caps how much the image data may
 inflate to, so a small file cannot claim an image that fills the machine's
 memory. An image larger than `maxPixels` is refused before any work is done.
-The default is 2^28 pixels, a 16384 by 16384 image:
+The default is `MAX_PIXELS`, 2^28 pixels, a 16384 by 16384 image:
 
 ```js
 decodePng(bytes, { maxPixels: 4096 * 4096 });
@@ -12107,6 +12259,13 @@ vt.text(); // ['bin  lib  src', '', ...]: one string per row, trailing blanks cu
 vt.line(0).fg; // each cell's colour, with `bg`, `attrs`, `link` and `chars` beside it
 vt.cursor; // { x, y, visible, shape, blink }
 ```
+
+`createEmulator(options)` returns an `Emulator`, and `new Emulator(options)` is the same
+call. The class is exported so that a function can name what it takes -- `@ttylabs/pty`'s
+`spawnInEmulator()` is handed one -- and so that a check can ask `instanceof Emulator`.
+`vt.line(y)` is one row of the grid, with a `chars`, `fg`, `bg`, `attrs` and `link` entry
+for each column; its type is exported as `Line` so a function can take one, but the class is
+the emulator's own and is not, since writing to a row from outside is `write()`'s job.
 
 **What it understands.** VT100's cursor movement, erases, scroll regions, tab
 stops, insert and delete, and the DEC line-drawing set; xterm's colours -- the
