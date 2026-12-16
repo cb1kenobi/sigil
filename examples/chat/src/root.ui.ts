@@ -13,9 +13,9 @@
 
 import { AssistantBody } from './body.ts';
 import { type Chat, linesOf, type Message, useChat, whoLabel } from './chat.ts';
+import { Messages } from './transcript.ts';
 import { ScrollBox } from '@ttylabs/sigil/components';
 import type { Element } from '@ttylabs/sigil/element';
-import { For } from '@ttylabs/sigil/renderer';
 import { ui } from '@ttylabs/sigil/template';
 
 export { stylesheet } from './common.ts';
@@ -53,13 +53,15 @@ function MessageView(props: { chat: Chat; message: Message }): Element {
 export function App(): Element {
   const chat: Chat = useChat();
 
-  const messages = ui`<${For} each=${() => chat.messages.get()} props=${{ class: 'messages' }}>${(
-    message: Message
-  ) => ui`<${MessageView} chat=${chat} message=${message} />`}</>`;
+  const messages = ui`<${Messages}
+    row=${(message: Message) => ui`<${MessageView} chat=${chat} message=${message} />`}
+    transcript=${chat.transcript}
+  />`;
   const transcript = ui`<${ScrollBox}
     props=${{ class: 'transcript' }}
     children=${() => messages}
     onResize=${chat.onResize}
+    onScroll=${chat.onScroll}
     tail=${chat.following}
   />`;
 

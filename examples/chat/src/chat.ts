@@ -14,6 +14,7 @@
  */
 
 import { MODELS, streamReply, type Turn } from './assistant.ts';
+import { createTranscript, type Transcript } from './transcript.ts';
 import { useApp } from '@ttylabs/sigil/app';
 import {
   type AutocompleteRangeSource,
@@ -113,8 +114,12 @@ export interface Chat {
   readonly model: State<string>;
   /** The scroll box's own `onResize`, which is how the width is learned. */
   onResize(control: ScrollControl): boolean;
+  /** The scroll box's own `onScroll`, which is where the window of built messages moves. */
+  onScroll(control: ScrollControl): void;
   /** What `createRepl()` returned: its `element` is the prompt a root places. */
   readonly repl: ReplController;
+  /** Which of the messages are built, and the rows that stand in for the rest. */
+  readonly transcript: Transcript;
 }
 
 /**
@@ -270,7 +275,14 @@ export function useChat(): Chat {
   const following = new State(true);
   const replying = new State(false);
   const columns = new State(app.terminal.width);
-  let transcript: Element | undefined;
+  let scrolled: Element | undefined;
+  // only what is in view is built (SIG-857): a long conversation is thousands of elements,
+  // and a frame lays all of them out whenever one piece of a reply lands
+  const transcript = createTranscript({
+    fallback: { columns: app.terminal.width, rows: app.terminal.height },
+    following,
+    messages,
+  });
 
   const add = (message: Message): void => {
     messages.set([...messages.get(), message]);
@@ -483,7 +495,7 @@ export function useChat(): Chat {
   // --- the keys ---
 
   const scroll = (pages: number): void => {
-    const viewport = transcript === undefined ? undefined : scrollControl(transcript)?.viewport;
+    const viewport = scrolled === undefined ? undefined : scrollControl(scrolled)?.viewport;
     if (viewport !== undefined) {
       const page = Math.max(1, (viewport.box?.height ?? 8) - 1);
       // the box follows the end and pauses when this scrolls up, so reaching the bottom
@@ -511,7 +523,7 @@ export function useChat(): Chat {
 
   return {
     attach(parts: Parts): void {
-      transcript = parts.transcript;
+      scrolled = parts.transcript;
       app.input?.focus.focus(repl.element);
     },
     columns,
@@ -521,13 +533,22 @@ export function useChat(): Chat {
     onResize(control: ScrollControl): boolean {
       const viewport = control.viewport;
       const next = viewport.content?.width ?? viewport.box?.width ?? 0;
-      if (next <= 0 || next === columns.get()) {
+      if (next <= 0) {
         return false;
       }
-      columns.set(next);
-      return true;
+      // the window is told first, so that it places what was measured at the old width
+      // before the bubbles are built again for the new one
+      const changed = transcript.onResize(control, next);
+      if (next !== columns.get()) {
+        columns.set(next);
+      }
+      return changed;
+    },
+    onScroll(control: ScrollControl): void {
+      transcript.onScroll(control);
     },
     repl,
+    transcript,
   };
 }
 
