@@ -18,7 +18,7 @@ import { createSpinner } from '../../src/components/spinner.js';
 import { observeProgress, type ProgressUpdate } from '../../src/output.js';
 import { parse } from '../../src/parser/parse.js';
 import type { ParseState } from '../../src/types.js';
-import { screenSetup } from './helpers.js';
+import { screenSetup, until } from './helpers.js';
 import { afterEach, describe, expect, it } from 'vitest';
 
 const stops: (() => void)[] = [];
@@ -190,7 +190,7 @@ describe('a prompt asked remotely', () => {
     const ui = screenSetup();
 
     const answer = text({ message: 'Name?', terminal: ui.terminal });
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await until(() => expect(ui.output).toContain('Name?'));
     ui.stdin.send('local\r');
     expect(await answer).toBe('local');
     expect(asked).toEqual([]);
