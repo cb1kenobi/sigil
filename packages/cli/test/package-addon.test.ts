@@ -268,6 +268,55 @@ describe('which addons fit a target', () => {
   });
 });
 
+describe('a loader that picks its addon by platform', () => {
+  const windows = parseTarget('windows-x64');
+  const linux = parseTarget('linux-x64');
+
+  /** A loader file with this source, and an addon beside it for `bytes`. */
+  function loaderWith(source: string, bytes: Buffer) {
+    const dir = tempDir('sigil-addon-loader-');
+    writeFileSync(join(dir, 'index.js'), source);
+    writeFileSync(join(dir, 'x.node'), bytes);
+    return addon(join(dir, 'x.node'), bytes, [join(dir, 'index.js')]);
+  }
+
+  it('should be refused a target none of its installed addons is for', () => {
+    const one = loaderWith(
+      "try { require('./x.linux-x64-gnu.node') } catch {}\ntry { require('./x.win32-x64-msvc.node') } catch {}",
+      header('elf', 0x3e)
+    );
+
+    expect(() => assertAddonsFit([one], [windows])).toThrow(/Cannot package for windows-x64/);
+  });
+
+  it('should be refused when it names its platform packages rather than files', () => {
+    const one = loaderWith(
+      "try { require('@scope/x-linux-x64-gnu') } catch {}\ntry { require('@scope/x-darwin-arm64') } catch {}",
+      header('elf', 0x3e)
+    );
+
+    expect(() => assertAddonsFit([one], [windows])).toThrow(/Cannot package for windows-x64/);
+  });
+
+  it('should only be warned about when it reaches the one addon', () => {
+    const one = loaderWith(
+      "try { module.exports = require('./x.node') } catch {}",
+      header('elf', 0x3e)
+    );
+
+    const warnings = assertAddonsFit([one], [windows, linux]);
+
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatch(/is for another platform than windows-x64.*x\.node \(linux-x64\)/s);
+  });
+
+  it('should be refused, when it cannot be read, as it would have been', () => {
+    const one = addon('/gone/x.node', header('elf', 0x3e), ['/gone/index.js']);
+
+    expect(() => assertAddonsFit([one], [windows])).toThrow(/Cannot package for windows-x64/);
+  });
+});
+
 describe('an addon the bundle cannot see being loaded', () => {
   it("should not let an addon carried in a nested package hide the outer one's own", () => {
     const root = tempDir('sigil-addon-nested-');
@@ -403,45 +452,111 @@ export default {
     process.exitCode = exitCode;
   });
 
+  /** A loader that names an addon for more than one platform, as a napi-rs one does. */
+  const PICKS = `let addon = null;
+try { addon = require('./native.win32-x64.node'); } catch {}
+try { addon = require('./native.linux-x64.node'); } catch {}
+module.exports = addon;`;
+
   it('should refuse an addon for another platform than the target, naming it', async () => {
-    const root = app({
-      'index.js':
-        "try { module.exports = require('./native.node'); } catch { module.exports = null; }",
-      'native.node': foreign(),
-    });
+    const root = app({ 'index.js': PICKS, 'native.win32-x64.node': foreign() });
 
     const { err } = await pack(root);
 
     expect(err).toMatch(
       /Cannot package for \S+: the native addon loader loads is for another platform/
     );
-    expect(err).toContain('native.node');
+    expect(err).toContain('native.win32-x64.node');
     expect(process.exitCode).toBeTruthy();
   }, 60_000);
 
-  it('should refuse a package that loads its addon by a path the bundle cannot see, naming the addon', async () => {
+  it('should warn, and not refuse, an addon that is for another platform when its loader reaches only that one', async () => {
+    // `fsevents` under chokidar: one addon, one platform, optional everywhere else, with no build
+    // of it for the target to install
     const root = app({
       'index.js':
-        "const { join } = require('node:path'); module.exports = () => require(join(__dirname, 'prebuilds', process.platform + '.node'));",
-      'prebuilds/other.node': header('elf', 0x3e),
+        "try { module.exports = require('./fsevents.node'); } catch { module.exports = null; }",
+      'fsevents.node': foreign(),
     });
 
-    const { err } = await pack(root);
+    const { dir, err } = await pack(root);
 
-    expect(err).toContain(
-      'Cannot package loader: it holds a native addon file the bundle does not reach'
+    expect(err).toContain('The native addon loader loads is for another platform than');
+    expect(err).toContain('fsevents.node');
+    expect(err.replace(/\s+/g, ' ')).toContain("the package's own fallback is what runs");
+    expect(err).not.toMatch(/Cannot package/);
+    expect(process.exitCode).toBeFalsy();
+    expect(readdirSync(dir)).toHaveLength(1);
+  }, 120_000);
+
+  /**
+   * `ws` over `bufferutil`: the first loads the second in a `try`, the second loads its prebuild by
+   * a path it works out in another and falls back to JavaScript. It packaged and ran before an
+   * addon was carried, and has to still.
+   */
+  function wsLikeApp(): string {
+    const root = app({
+      'index.js':
+        "let b; try { b = require('bufferutil'); } catch { b = 'MISSING'; } module.exports = b;",
+    });
+    const dir = join(root, 'node_modules', 'bufferutil');
+    const prebuilds = join(dir, 'prebuilds', `${process.platform}-${process.arch}`);
+    mkdirSync(prebuilds, { recursive: true });
+    writeFileSync(
+      join(dir, 'package.json'),
+      '{"name":"bufferutil","version":"1.0.0","main":"index.js"}'
     );
-    expect(err).toContain('other.node');
-    expect(err).toContain('--external loader');
-    expect(process.exitCode).toBeTruthy();
-  }, 60_000);
+    writeFileSync(
+      join(dir, 'index.js'),
+      "try { module.exports = require(require('node:path').join(__dirname, 'prebuilds', process.platform + '-' + process.arch, 'bufferutil.node')); } catch { module.exports = require('./fallback'); }"
+    );
+    writeFileSync(join(dir, 'fallback.js'), "module.exports = 'FALLBACK';");
+    writeFileSync(join(prebuilds, 'bufferutil.node'), header('elf', 0x3e));
+
+    return root;
+  }
+
+  it('should warn about an addon the bundle does not reach, and package a package that has a fallback', async () => {
+    const { dir, err } = await pack(wsLikeApp());
+
+    expect(err).toContain('bufferutil holds a native addon file the bundle does not reach');
+    expect(err).toContain('bufferutil.node');
+    expect(err.replace(/\s+/g, ' ')).toContain('The binary does not carry it');
+    expect(err).not.toMatch(/Cannot package|^Error:/m);
+    expect(process.exitCode).toBeFalsy();
+
+    // the claim is that it runs, on the fallback: a stub `bun` writes a placeholder
+    if (hasBuildSea) {
+      const ran = spawnSync(join(dir, binaryName('buildable', hostTarget())), ['--help'], {
+        encoding: 'utf-8',
+      });
+
+      expect(ran.status, ran.stderr).toBe(0);
+      expect(ran.stdout).toContain('FALLBACK');
+    }
+  }, 120_000);
+
+  it.skipIf(!hasBun)(
+    'should run a package with a fallback, over an addon the bundle does not reach, on bun',
+    async () => {
+      const out = tempDir('sigil-addon-out-');
+      const { err } = await sigil('package', wsLikeApp(), '--out', out, '--runtime', 'bun');
+
+      expect(err).toContain('bufferutil holds a native addon file the bundle does not reach');
+      expect(process.exitCode).toBeFalsy();
+
+      const ran = spawnSync(join(out, binaryName('buildable', hostTarget())), ['--help'], {
+        encoding: 'utf-8',
+      });
+
+      expect(ran.status, ran.stderr).toBe(0);
+      expect(ran.stdout).toContain('FALLBACK');
+    },
+    120_000
+  );
 
   it('should write no binary when it refuses', async () => {
-    const root = app({
-      'index.js':
-        "try { module.exports = require('./native.node'); } catch { module.exports = null; }",
-      'native.node': foreign(),
-    });
+    const root = app({ 'index.js': PICKS, 'native.win32-x64.node': foreign() });
     const out = tempDir('sigil-addon-none-');
 
     await (hasBuildSea

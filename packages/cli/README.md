@@ -216,9 +216,12 @@ with a literal `require()` or `import` -- the napi-rs shape, as in
 written to your cache directory the first time the binary runs, checked against
 its SHA-256 on every start, and loaded from there. Pin the package's version
 exactly, because it is the addon installed on the machine that packages that
-ships. A target other than that machine's is refused when the addon installed
-is not for it, and so is a package that finds its addon by a path worked out at
-run time (`bindings`, `node-gyp-build`); neither is downloaded or guessed at.
+ships. A target other than that machine's is refused when a package that picks its
+addon by platform has none installed for it, and nothing is downloaded. A
+package that reaches one addon for one platform (`fsevents`), and a `.node` file
+the bundle does not reach (`bindings`, `node-gyp-build`, a prebuild with a
+JavaScript fallback), are warned about instead: the binary does not carry
+them, and the package's own fallback is what runs.
 `examples/xxhash` is a complete one.
 
 A dependency can say for itself that it cannot be inlined under one runtime, with

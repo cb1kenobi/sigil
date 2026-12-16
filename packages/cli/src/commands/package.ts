@@ -513,44 +513,50 @@ function assertSelfContained(external: readonly string[]): void {
 }
 
 /**
- * Refuses the addons a bundle carries that cannot work in what is being built, and the ones it
+ * Refuses the addons a bundle carries that cannot work in what is being built, and says what it
  * could not carry (SIG-1246).
  *
- * Two things, both known only from the bundle. An addon for another platform than a target is a
- * binary that fails on its first use there, so it is refused naming the target and the addons the
- * bundle has. And a `.node` file in a package the bundle inlined that nothing in the bundle reaches
- * is a package that loads it by a path computed at run time -- `bindings`, `node-gyp-build`, a
- * `require()` of a variable -- which no bundler follows, so the binary would carry the package and
- * not its addon and fail the same way. There is no flag past either: the binary could not work.
+ * An addon for another platform than a target, **where its loader picks by platform**, is a binary
+ * that fails on its first use there, so it is refused naming the target and the addons the bundle
+ * has. A loader that reaches one addon for one platform (`fsevents`) is a warning, and so is a
+ * `.node` file in a package the bundle inlined that nothing in the bundle reaches. That one is a
+ * package that loads it by a path computed at run time -- `bindings`, `node-gyp-build`, a
+ * `require()` of a variable -- which no bundler follows, and the binary does not carry it. Whether
+ * that matters is the package's: `ws` loads `bufferutil` in a `try`, and `bufferutil` loads its
+ * prebuild in another and falls back to JavaScript, an app that packaged and ran before the addon
+ * was carried and has to go on doing so. A refusal there would leave nothing to do, since
+ * `--external` is refused too.
  *
  * @param result - What the bundle came to.
  * @param targets - What is being built.
  * @param root - The app's root.
- * @throws If an addon is for another target, or one is where the bundle cannot see it loaded.
+ * @throws If a platform-picking loader has no addon for a target.
  */
 function assertAddonsCarried(
   result: Pick<BundleResult, 'addons' | 'modules'>,
   targets: readonly Target[],
   root: string
 ): void {
-  assertAddonsFit(result.addons, targets);
+  const notes: string[] = assertAddonsFit(result.addons, targets);
 
   const stray = strayAddons(inlinedDirectories(root, result.modules), result.addons);
   const first = stray[0];
 
-  if (!first) {
-    return;
+  if (first) {
+    const files = stray.map(
+      (one) =>
+        `"${escapeControls(displayPath(relative(one.directory, one.file)))}" in ${escapeControls(one.name)}`
+    );
+    const shown = files.slice(0, 3).join(', ');
+
+    notes.push(
+      `${escapeControls(first.name)} holds a native addon file the bundle does not reach -- ${shown}${files.length > 3 ? `, and ${files.length - 3} more` : ''}. The binary does not carry it. If the package finds its addon by a path worked out at run time -- through bindings, node-gyp-build or a require() of a variable -- then that load fails in the binary, and whatever fallback the package has is what runs.`
+    );
   }
 
-  const files = stray.map(
-    (one) =>
-      `"${escapeControls(displayPath(relative(one.directory, one.file)))}" in ${escapeControls(one.name)}`
-  );
-  const shown = files.slice(0, 3).join(', ');
-
-  throw new CLIError(
-    `Cannot package ${escapeControls(first.name)}: it holds a native addon file the bundle does not reach -- ${shown}${files.length > 3 ? `, and ${files.length - 3} more` : ''}.\n  Only an addon that a literal require() or import reaches is carried in a binary. If this package finds its addon by a path worked out at run time -- through bindings, node-gyp-build or a require() of a variable -- it would be packaged without it and fail the first time it is used. Ship what "sigil build" writes with ${escapeControls(word(first.name))} left as an external (--external ${escapeControls(word(first.name))}) and its node_modules.`
-  );
+  for (const note of notes) {
+    writeNote([note], process.stderr);
+  }
 }
 
 /**

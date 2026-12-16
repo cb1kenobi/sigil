@@ -9322,9 +9322,19 @@ about what a valid app is would be the worse half of the feature.
   **Cross-targets.** A bundle holds the addons installed on the machine that
   built it, and a package manager installs this platform's alone, so a target
   that is not the host's has no addon of its own unless somebody installed it.
-  `assertAddonsFit()` refuses that, naming the target, the package whose loader
-  asks and the addons the bundle has, and **nothing is downloaded** -- for the
-  reason a runtime is verified before it is embedded. It reads the file's
+  `assertAddonsFit()` refuses that **for a loader that picks by platform**,
+  naming the target, the package whose loader asks and the addons the bundle has,
+  and **nothing is downloaded** -- for the reason a runtime is verified before
+  it is embedded. A loader that reaches one addon, for one platform, is
+  **warned about** and not refused: `fsevents` under chokidar 3 is macOS-only,
+  loaded in a `try`, and has no Linux build to install, so `--target linux-x64`
+  from a Mac refused and told the user to install what does not exist. Which a
+  loader is, is read from its own source, because the bundler never resolved
+  the addons nobody installed: a loader naming two or more distinct specifiers
+  with a platform in them (`./x.darwin-arm64.node`, `@scope/x-linux-x64-gnu`),
+  or whose installed addons span two platforms, picks; one it cannot read is
+  taken to, which is the refusal it was. The word list is `PLATFORM` in
+  `addons.ts` and is a heuristic, which is why the unknown case refuses. It reads the file's
   header (ELF, thin and universal Mach-O, PE) per **loader module**, so one
   package's addon is no answer for another's, and a file whose header says
   nothing is not counted for or against. The libc a Linux file was linked
@@ -9334,26 +9344,39 @@ about what a valid app is would be the worse half of the feature.
   between them runs on the target. Node builds only for the machine it runs on,
   so it never has the question.
 
-  **What stays refused, and by which message.** `assertAddonsCarried()` runs
-  after the bundle and before the compile, with `assertInlinable()`. A `.node`
-  file sitting in a package the bundle took code from that **nothing in the
-  graph reaches** is a package that finds its addon by a path computed at run
-  time -- `bindings`, `node-gyp-build`, a `require()` of a variable -- which no
-  bundler follows; the binary would carry the code and not the addon and fail
-  on first use, so it is refused naming the package and the file, with
-  `--external` as the way out. Only the inlined packages' own directories are
-  read, and not what is installed below them. It is an inference from a file's
-  presence, so it is held to what it can know: a file whose bytes are an addon
-  the bundle carries is not stray (node-gyp leaves a second copy under
-  `build/Release/obj.target/`), and a package with **any** addon of its own carried (not one
-  installed below it, which is a package of its own) is not
-  scanned, because it has shown it loads by a literal path and another `.node`
-  in it is another platform's build or a fixture. The message says the bundle
-  "does not reach" the file and says "if" about how the package loads it,
-  because that is all that is known. `--external` itself is still
-  refused for a binary (`assertSelfContained()`), and its message now says an
-  addon is carried when the bundle reaches it, so the way to package such an app
-  is to leave the `--external` out.
+  **What stays refused, what is only warned about, and why.**
+  `assertAddonsCarried()` runs after the bundle and before the compile, with
+  `assertInlinable()`. A platform-picking loader with no addon for a target is
+  refused (above). A `.node` file sitting in a package the bundle took code
+  from that **nothing in the graph reaches** is a **warning**, naming the file
+  and saying the binary does not carry it, so what runs is the package's
+  fallback if it has one. It was a refusal in the first version, on the
+  inference that such a package computes its addon's path and dies on first
+  use -- and that inference is wrong for the packages that ship a JavaScript
+  fallback: `ws` loads `bufferutil` in a `try`, and `bufferutil` loads its
+  prebuild through `node-gyp-build` in another and falls back to `./fallback`.
+  That app packaged and ran before this ticket, using the fallback, and the
+  refusal made it unpackageable -- with `--external` refused too, there was
+  nothing to do. A false refusal that stops a correct build is the worse
+  error, as the checker-through-a-call entry says. There is **no escape hatch
+  and no refusal left** for it, deliberately: whether the loss matters is the
+  package's, and a binary that needs the addon fails with the package's own
+  error. Only the inlined packages' own directories are read, and not what is
+  installed below them. It is an inference from a file's presence, so it is held
+  to what it can know: a file whose bytes are an addon the bundle carries is
+  not stray (node-gyp leaves a second copy under `build/Release/obj.target/`),
+  and a package with **any** addon of its own carried (not one installed below
+  it, which is a package of its own) is not scanned, because it has shown it
+  loads by a literal path and another `.node` in it is another platform's
+  build or a fixture. The warning goes through `writeNote()`, so `--quiet`
+  silences it. `--external` itself is still refused for a binary
+  (`assertSelfContained()`), and its message says an addon is carried when the
+  bundle reaches it, so the way to package such an app is to leave the
+  `--external` out. Pinned by `should warn about an addon the bundle does not
+  reach, and package a package that has a fallback` -- a ws-and-bufferutil-shaped
+  fixture, packaged and **run** on Node and on Bun to print the fallback's
+  output -- and by the fsevents-shaped and platform-picking cases beside it,
+  each sabotaged.
 
   **The plugin's own import is the only `./addons/` it leaves alone.** Under Bun
   the generated module imports the emitted file as `./addons/<name>-<hash>.node`

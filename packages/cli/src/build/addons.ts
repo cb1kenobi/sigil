@@ -9,9 +9,10 @@
  * happens at run time is that helper's, and is recorded beside it.
  *
  * This file is the build's half: the plugin that makes those modules, a reader for what platform a
- * `.node` file is for, and the two refusals that follow from knowing what the bundle holds -- an
- * addon for another platform than the target, and a `.node` file in an inlined package that nothing
- * in the bundle reaches by a path the build can see.
+ * `.node` file is for, and the two checks that follow from knowing what the bundle holds -- an
+ * addon for another platform than the target (a refusal where the loader picks by platform, a
+ * warning where it does not), and a `.node` file in an inlined package that nothing in the bundle
+ * reaches by a path the build can see (a warning: the package may have a fallback).
  */
 
 import type { Runtime, Target } from './compile.ts';
@@ -282,7 +283,8 @@ export function addonPlugin(options: AddonPluginOptions): {
 }
 
 /**
- * Refuses a target that no addon the bundle carries is for.
+ * Refuses a target that no addon a platform-picking loader reaches is for, and warns about the
+ * rest.
  *
  * What a bundle holds is what is installed on the machine that built it, which is the host's, so
  * a target that is not the host's has its own addon only when somebody installed it -- and it is
@@ -291,11 +293,20 @@ export function addonPlugin(options: AddonPluginOptions): {
  * another package's is no answer for it. An addon whose header says nothing the toolchain can read
  * is not counted for or against.
  *
+ * Only a loader that **picks by platform** is refused. A napi-rs loader names an addon for every
+ * platform and takes the one that loads, so a target none of the installed addons is for is a
+ * binary that cannot work there, and the answer is to install the other one. A loader that reaches
+ * one addon, for one platform, is `fsevents` under chokidar: a dependency that is optional where
+ * it does not exist, loaded in a `try`, with no build for the other platforms to install. That is
+ * a warning that the addon is not for the target, and the package's own fallback is what runs.
+ *
  * @param addons - What the bundle holds.
  * @param targets - What it is being packaged for.
+ * @returns The warnings, one to a loader and target.
  * @throws A `CLIError` naming the target, the loader and the addons it has.
  */
-export function assertAddonsFit(addons: readonly Addon[], targets: readonly Target[]): void {
+export function assertAddonsFit(addons: readonly Addon[], targets: readonly Target[]): string[] {
+  const warnings: string[] = [];
   const loaders = new Map<string, Addon[]>();
 
   for (const addon of addons) {
@@ -320,12 +331,56 @@ export function assertAddonsFit(addons: readonly Addon[], targets: readonly Targ
         .map((addon) => `${escapeControls(basename(addon.file))} (${describe(addon)})`)
         .join(', ');
 
+      if (!picksByPlatform(loader, known)) {
+        warnings.push(
+          `The native addon ${escapeControls(ownerOf(loader))} loads is for another platform than ${target.platform}-${target.arch}: the bundle has ${has}. It is not carried for that target, so on it the package's own fallback is what runs, if it has one.`
+        );
+        continue;
+      }
+
       throw new CLIError(
         `Cannot package for ${target.platform}-${target.arch}: the native addon ${escapeControls(ownerOf(loader))} loads is for another platform. The bundle has ${has}.\n  A binary carries the addons installed on the machine that packages it, and an addon for ${target.platform}-${target.arch} is not one of them. Install it too -- the package's other platforms are optional dependencies, and a package manager installs only this machine's unless it is told otherwise -- or package on a ${target.platform}-${target.arch} machine. It is not downloaded.`
       );
     }
   }
+
+  return warnings;
 }
+
+/**
+ * Whether a loader names addons for more than one platform, which is how it says it picks.
+ *
+ * Read from the loader's own source, because the bundle cannot say: an addon for a platform nobody
+ * installed is a `require()` the bundler never resolved. A loader that names two or more distinct
+ * specifiers with a platform in them -- `./x.darwin-arm64.node`, `@scope/x-linux-x64-gnu` -- picks
+ * by platform. One it cannot read is taken to, which is the refusal this was before there was a
+ * warning, and the safe side of a guess: a binary that cannot work is the worse one to ship.
+ */
+function picksByPlatform(loader: string, known: readonly Addon[]): boolean {
+  if (new Set(known.map((addon) => addon.platform)).size > 1) {
+    return true;
+  }
+
+  let source: string;
+  try {
+    source = readFileSync(loader, 'utf-8');
+  } catch {
+    return true;
+  }
+
+  const named = new Set<string>();
+
+  for (const match of source.matchAll(/(?:require\(|from\s|import\()\s*['"]([^'"]+)['"]/g)) {
+    if (PLATFORM.test(match[1] as string)) {
+      named.add(match[1] as string);
+    }
+  }
+
+  return named.size > 1;
+}
+
+/** A platform or libc named in a specifier. */
+const PLATFORM = /darwin|linux|win32|windows|android|freebsd|musl|gnu|msvc/i;
 
 /** Whether an addon is for a target. */
 function fits(addon: Addon, target: Target): boolean {
