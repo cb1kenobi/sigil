@@ -2,9 +2,9 @@
 
 /**
  * Runs a program, and if it says nothing within a window, ends it and its tree and starts it
- * again (SIG-1213). This is the one definition of that, for the two places a test starts a
- * PowerShell that may stall: the process-table listing in `dependencies.test.ts` and the locker in
- * `locker.ts`. `retry-stalled.d.cts` has the types.
+ * again (SIG-1213). This is the one definition of that, for the places a test starts a
+ * PowerShell that may stall: the process-table listing in `dependencies.test.ts`, the locker in
+ * `locker.ts` and `startedBy()` in `real-busy.test.ts`. `retry-stalled.d.cts` has the types.
  *
  * It is a plain CommonJS file and not a TypeScript module because the locker is a program of its
  * own, started by node with no transform, and it has to be able to `require()` the same file the

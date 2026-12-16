@@ -2698,7 +2698,10 @@ asserted by reading the record and the mount's directory back.
       file, not `-Command 'exit 7'` (which exits `0`, so the command was never evaluated), and not
       `-?`, which prints nothing. Nothing reaches an error stream, so a holder written that way
       holds nothing and says nothing, which is what the ticket saw. Measured on `windows-latest`
-      (`windows-2025-vs2026`) with temporary probes on PR #1169, node 22, 24 and 26, which agree:
+      (`windows-2025-vs2026`) with temporary probes on PR #1169. The first run was cancelled by the next push on two of its three
+      jobs, so the rows down to `windowsHide` off (detached or not, the four `stdio` shapes, the
+      controls) were measured on node 22, 24 and 26 and agree, and `-WindowStyle`, `-Command`, `pwsh.exe`, the cmdlet, the minimal
+      environment and the child of a detached node on node 26 only; nothing measured disagrees:
 
       | how PowerShell was started (`powershell.exe -NoProfile -NonInteractive -File`)                  | answer                                     |
       | ----------------------------------------------------------------------------------------------- | ------------------------------------------ |

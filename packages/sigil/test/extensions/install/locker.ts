@@ -60,8 +60,9 @@ export const LOCK_WAIT: number = lockWait(PS_WAIT);
  * after starting, without running a statement of the script, a `-Command` or even an `exit 7`: it
  * is `CreateProcess` with that one flag that does it (not the process group, not the streams: the
  * same PowerShell given a file, a pipe or `nul` for each of them ends the same way, and given
- * `stdio: 'ignore'` without `detached` runs the script). The measurements are XX, and `real-busy.test.ts` asserts them on
- * every Windows job.
+ * `stdio: 'ignore'` without `detached` runs the script). The measurements are in `packages/sigil/src/extensions/install/AGENTS.md`
+ * ("A PowerShell started detached ends with status 0 before it runs a line"), and
+ * `real-busy.test.ts` asserts them on every Windows job.
  */
 export const PS_FLAGS: readonly string[] = [
   '-NoProfile',
