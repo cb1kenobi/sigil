@@ -245,6 +245,22 @@ describe('a frame that lays out part of the tree', () => {
     view.dispose();
   });
 
+  it('should lay out what was edited while it was out of the tree, when it is back in the same frame', () => {
+    // taken out, edited and put back where it was before the next frame: the parent's last
+    // layout still has the row at that index, so only the attach says the row is not as measured
+    const rows = ['one', 'two', 'three'].map((word) => box({ 'flex-shrink': 0 }, text(word)));
+    const list = box({ 'flex-direction': 'column', width: 20 }, ...rows);
+    const root = box({ height: 10, width: 20 }, list);
+    const { h, view } = mounted(root);
+    const row = rows[1] as Element;
+    row.remove();
+    (row.children[0] as Element).setText('two, and a good deal wider than it was, so it wraps');
+    list.insertBefore(row, rows[2]);
+    view.frame();
+    expect(agrees(root, h.terminal.width, h.terminal.height)).toEqual([]);
+    view.dispose();
+  });
+
   it('should call an onLayout assigned after the first layout', () => {
     const other = text('one');
     const target = box({ width: 4, height: 1 });

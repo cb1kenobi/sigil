@@ -1,5 +1,33 @@
 import type { Length, Style } from '../style/index.js';
 
+/** How many times each node has been put into a parent, for the nodes something told (SIG-771). */
+const attaches = new WeakMap<LayoutNode, number>();
+
+/**
+ * Records that a node was put into a parent (SIG-771).
+ *
+ * What an incremental layout kept of a node is only true while the node stayed where it was
+ * placed, and what is done to an element out of a tree is marked nowhere. A node taken out,
+ * changed and put back at the same index before the next layout looks, from its parent's
+ * record, as if it never left -- so the count is what tells them apart. Kept here rather than
+ * on the node, so that it is no member of an element's API.
+ *
+ * @param node - The node that was attached.
+ */
+export function noteAttached(node: LayoutNode): void {
+  attaches.set(node, (attaches.get(node) ?? 0) + 1);
+}
+
+/**
+ * How many times a node has been put into a parent, as `noteAttached()` was told.
+ *
+ * @param node - The node.
+ * @returns The count, or `undefined` for a node nothing told, which is judged by its place alone.
+ */
+export function attachCount(node: LayoutNode): number | undefined {
+  return attaches.get(node);
+}
+
 /**
  * What the layout engine needs from a node, and nothing more.
  *

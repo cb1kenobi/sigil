@@ -1,6 +1,7 @@
 import { layoutTreeInto } from '../../src/layout/flex.js';
 import { LayoutState, relayoutTree } from '../../src/layout/incremental.js';
 import { layoutTree } from '../../src/layout/index.js';
+import { noteAttached } from '../../src/layout/node.js';
 import {
   type Changes,
   differ,
@@ -93,6 +94,25 @@ describe('an incremental layout', () => {
     root.children = rows;
     changes = new Map([[root, false]]);
     const relaid = relayoutTree(state, root, SIZE, changes, parents(root));
+    expect(relaid).toBeDefined();
+    expect(differ(relaid?.result as never, layoutTree(root, SIZE))).toBeUndefined();
+  });
+
+  it('should lay out again what was taken out, edited and put back at its index before a layout', () => {
+    // the root's last result still has the row at index 5, so its place says it never left:
+    // the attach count is what says it did
+    const root = editable(transcript(12));
+    const state = new LayoutState();
+    layoutTreeInto(root, SIZE, state);
+    const rows = root.children as Editable[];
+    const row = rows[5] as Editable;
+    const leaf = row.children?.[0] as Editable;
+
+    root.children = rows.filter((one) => one !== row);
+    setContent(leaf, 'row 5 says something considerably longer than it did');
+    root.children = rows;
+    noteAttached(row);
+    const relaid = relayoutTree(state, root, SIZE, new Map([[root, false]]), parents(root));
     expect(relaid).toBeDefined();
     expect(differ(relaid?.result as never, layoutTree(root, SIZE))).toBeUndefined();
   });

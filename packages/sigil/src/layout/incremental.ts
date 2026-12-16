@@ -16,7 +16,7 @@ import {
   type Reuse,
   shift,
 } from './flex.js';
-import type { LayoutNode, LayoutResult } from './node.js';
+import { attachCount, type LayoutNode, type LayoutResult } from './node.js';
 
 // -- incremental layout (SIG-771) -------------------------------------------------------------
 
@@ -338,12 +338,15 @@ function relayout(
     for (const child of node.children ?? []) {
       const was = records.table.get(child);
       // not where it was placed: new, moved in, or put back after it was out of the tree --
-      // when what was done to it is not marked anywhere, so what it measured is not to be believed
+      // when what was done to it is not marked anywhere, so what it measured is not to be believed.
+      // Put back at the very index it left, before the parent was laid out again, is only told
+      // apart by the attach count
       if (
         !was ||
         !holder ||
         was.parent !== holder ||
-        holder.result.children[was.index] !== was.result
+        holder.result.children[was.index] !== was.result ||
+        was.attached !== attachCount(child)
       ) {
         forget(cache, child);
       }

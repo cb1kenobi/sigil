@@ -3522,7 +3522,14 @@ the entry it belongs to.
   an ancestor's scroll offset moved (its box is no longer where it was asked for),
   or one that was out of the tree or somewhere else in it when it last was placed:
   an element edited while detached records no mark, so what was measured of it
-  cannot be believed. A shift for a scroll **copies** the box it moves, in a
+  cannot be believed. Where it was is not enough to tell: an element taken out, edited and put back
+  at the same index before the next frame finds its parent's last result still holding it
+  there (found in review). So `insertBefore()` counts each attach with `noteAttached()`, and a
+  record keeps the count it placed the node at; a count that moved since is a node that left.
+  The count is in a `WeakMap` in `layout/node.ts` rather than on the node, so that it is no
+  member of an element's API -- a symbol-keyed field was tried first, and `isolatedDeclarations`
+  refuses a computed member on a class. A node nothing counts, a literal in a test, is judged by
+  its place alone. A shift for a scroll **copies** the box it moves, in a
   persistent layout, so that an element's `box` is never mutated under the walk
   that compares it against the next one.
 - **What is incremental, and what is not.** Incremental: a text edit that keeps
@@ -3592,9 +3599,9 @@ the entry it belongs to.
   against `layoutTree()`, box for box, over random text, style, scroll, append, remove and move
   edits, which also counts that reuse was reached), `test/layout/incremental-boundary.test.ts`
   (the text edit stops at the text, a climb hands back every row it did not touch, an element
-  edited while out of the tree), and `test/renderer/incremental-layout.test.ts` (the same through
+  edited while out of the tree, and one put back at its index before a layout), and `test/renderer/incremental-layout.test.ts` (the same through
   the element API and `view.frame()`, comparing what the walk wrote). Each was sabotaged: a
   `tellsTheSame()` that always says so, a reuse that ignores width, the dirty set, the scroll
   check or the containing blocks, a walk that ignores the clip, a hook assignment that does not
-  count, and a purge of what was out of the tree each fail for their own reason. The differential
+  count, a purge of what was out of the tree, and a check that ignores the attach count each fail for their own reason. The differential
   is the thing to widen first when a layout property is added.

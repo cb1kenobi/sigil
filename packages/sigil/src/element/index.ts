@@ -47,6 +47,7 @@ import type { ColorLevel } from '../ansi/color-support.js';
 import type { Painter } from '../canvas/index.js';
 import type { KeyHandler, MouseHandler, PasteHandler } from '../input/index.js';
 import type { Box, LayoutNode, Measurement } from '../layout/index.js';
+import { noteAttached } from '../layout/node.js';
 import { raise } from '../signals/raise.js';
 import type { PropValues, Style, StyleState } from '../style/index.js';
 import { declare } from '../style/index.js';
@@ -777,6 +778,9 @@ export class Element implements LayoutNode {
     }
     this.#children.splice(at, 0, child);
     child.#parent = this;
+    // what a layout kept of it is checked against this: a child taken out, changed and put back
+    // where it was before the next frame is, by its place alone, a child that never left
+    noteAttached(child);
     child.#adopt(this.#tree);
     if (child.#focusedIn > 0) {
       this.#light(this.#carry(child.#focusedIn));

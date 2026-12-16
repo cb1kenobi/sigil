@@ -3,6 +3,7 @@ import { diagnostic } from '../util/diagnostic.js';
 import { maxOf } from '../util/extent.js';
 import type { LayoutState } from './incremental.js';
 import {
+  attachCount,
   type Box,
   borderCells,
   clampSize,
@@ -445,6 +446,8 @@ export function newCache(records?: Records): MeasureCache {
  * it, which is why they are kept apart from `result.box`: the difference is the shift to put back.
  */
 export interface NodeRecord {
+  /** The node's attach count when it was placed, which a re-attach since then has moved. */
+  attached: number | undefined;
   frames: Frames;
   height: number;
   /** Where this node's result sits in its parent's `children`, which is the matching index. */
@@ -505,6 +508,7 @@ function record(
       // to it would be applied to whichever it said
       records.ambiguous = true;
     }
+    own.attached = attachCount(node);
     own.frames = frames;
     own.height = height;
     own.index = 0;
@@ -517,6 +521,7 @@ function record(
     own.y = y;
   } else {
     own = {
+      attached: attachCount(node),
       frames,
       height,
       index: 0,
