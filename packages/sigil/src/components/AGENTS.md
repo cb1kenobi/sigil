@@ -2140,6 +2140,40 @@ decided once, for all of them. The runs and the sabotage passes are in
   barrel's module count back down -- grouping its chunks -- would move bytes onto
   every subpath, and is a measurement of its own.
 
+- **A subpath exports what an app can use, and a helper that only a sibling or a
+  test reads is not exported (SIG-1229).** The `subpaths/<name>.ts` file is the
+  decision, so a name stays on it only if it is documented in the README or
+  imported by a component `sigil add` copies, and `PENDING` in
+  `packages/cli/test/api-surface.test.ts` has no component entry left. Kept and
+  documented, under "The element form of a component, and what it is made of":
+  the only tree an app can place for a component (`calendarView`,
+  `qrcodeView`, `largeTextView`) and the three halves of the decrypt and the
+  typewriter effects (`decryptState`, `decryptView`, `typewriterState`,
+  `typewriterView`, `typewriterReveal`), `createTypewriter()` and its two
+  `chunk` functions, `createRepl()`, `encodeQr()`, `parseFlf()` and
+  `renderFiglet()`, and the two mask alphabets. Most are imported by a demo, an
+  example or the website's pages; the views, the states and `typewriterReveal()`
+  have no importer outside the package today and are kept on purpose, as the
+  halves an app that builds its own tree needs. Unexported: the layout and measuring helpers that were public
+  only because the modules exported them to each other and to their tests
+  (`clockView()`, whose clock already has a `view()`, `multiProgressView()`,
+  `borderRun()`, `fitColumns()`, `pagerLines()` with `softWrap()` and the
+  two search helpers, `thumbExtent()`, `qrLines()`, `formatClock()`, `entryPath()`
+  and `parentOf()`, `resolveEditor()`, `pendingLength()`, `slotsFor()`,
+  `checkSlotValue()`, the key help's two, `isTableCellView()`, the decrypt plan
+  and frame readers, `revealSteps()`, `promptAnswerFits()` and
+  `promptRowCap()`) and the constants that nothing outside their module and its test reads
+  (`BORDER_RUN_MIN`, `MAX_MATCHES`, `SPARK_ASCII`, `SPARK_BLOCKS`, `LOG_SYMBOLS`). They are still exported from their own modules, which is what
+  the suite imports -- `src/components/index.ts` is the published barrel, so a
+  test of one imports its module -- and `prompt.ts` still exports the two prompt
+  helpers for its siblings. The type that follows an unexported function stays
+  where it is: a type is not checked yet (see `api-surface.test.ts`). The
+  screenshot package's glyph guard reads a constant by walking the barrel and the
+  source's own literals, and `CP437` is the one it names from the barrel, which
+  is why that one is documented rather than dropped. The website's `HELPERS` list
+  lost the same names, because `website/test/components.test.ts` holds it to the
+  barrel exactly.
+
 ### The built-in components
 
 - **Importing `@ttylabs/sigil` loads no component, and that is now pinned rather

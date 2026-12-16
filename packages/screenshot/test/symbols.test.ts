@@ -21,8 +21,7 @@ import { parseAst } from 'vitest/node';
  *
  * - **What the components export.** Every data export of
  *   `@ttylabs/sigil/components` is walked for its strings -- the spinner sets,
- *   `OUTCOME_SYMBOLS`, `PROMPT_SYMBOLS`, `LOG_SYMBOLS`, decrypt's `CP437` and
- *   `ASCII`, `SPARK_BLOCKS` -- along with `treeGlyphs()` in every style, and the
+ *   `OUTCOME_SYMBOLS`, `PROMPT_SYMBOLS`, decrypt's `CP437` and `ASCII` -- along with `treeGlyphs()` in every style, and the
  *   registry's `spinner-frames.ts`, the long tail of spinner sets that ships as a
  *   file for `sigil add` rather than as an export. Walked rather than named, so a
  *   new export is covered without anybody remembering to list it here.
