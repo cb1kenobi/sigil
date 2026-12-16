@@ -7162,8 +7162,7 @@ const view = TerminalView({
   the terminal's own background shows the view's, so a theme shows through. While
   the view has the focus the terminal's own cursor is put where the program's is,
   with the shape and blink it asked for (so `vim` shows which mode it is in), and
-  it goes back to the app when the focus leaves or the program hides it. The text can be selected and
-  copied like any other. It asks for 80 by 24 and takes what the layout gives it,
+  it goes back to the app when the focus leaves or the program hides it. It asks for 80 by 24 and takes what the layout gives it,
   down to nothing; `flex-grow: 1` fills a panel.
 - **It sizes the emulator to its box** and calls `onResize` with the new size the
   first time it knows one and whenever the box changes. The view does not hold the
@@ -7174,7 +7173,8 @@ const view = TerminalView({
   them. A paste is bracketed when the child turned that on, and a mouse press, a
   release, a drag and the wheel go to a child that asked for them, in the encoding
   it asked for. Hold **Shift** to take the mouse back from a program that has it,
-  as in a terminal. Without `onInput` the view claims no key and is read-only.
+  as in a terminal, and drag to select. Without `onInput` the view claims no key
+  and is read-only.
 - **Keep the keys that are yours as bindings**, `input.bind('ctrl+q', quit)`:
   bindings are consulted before the focused element, so a view can never swallow
   the one that quits the app.
@@ -7188,6 +7188,20 @@ const view = TerminalView({
   program turns it off with `ESC [ ? 1007 l`.
 - **It follows the focus for a program that asked.** A child that turned on focus
   reporting is sent `ESC [ I` and `ESC [ O`.
+- **A drag selects, and the selection is of the history as well as the screen.** It
+  is anchored to rows of the output and not to cells of the screen, as in kitty,
+  WezTerm and iTerm2: it stays with its text as the view scrolls and as output
+  arrives, a drag held above or below the view reads the history as it goes, and the
+  wheel does too. A child that has taken the mouse is sent the drag; **Shift** with
+  the press selects instead, in kitty, WezTerm, xterm and Windows Terminal's
+  spelling. A row the program wrapped is joined to the next with no break, so a long
+  command copies as one line. `onSelect(text)` is called when the button is let go,
+  which is where the app copies it -- `copyToClipboard(app.terminal, text)`. There is
+  no key for copying, because every key the focused view has is the child's; bind
+  one and copy what `onSelect` last gave. A click clears the selection, and so does
+  the program switching to the alternate screen or the view being resized. Alt and
+  Ctrl drags are left to the app's `enableSelection()`, which makes a block of them,
+  and `selectable: false` turns the view's own selection off.
 
 #### A paginator
 

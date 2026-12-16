@@ -22,18 +22,20 @@
  * });
  * ```
  *
- * It owns three things and nothing else. It **draws** the emulator's grid -- what
+ * It owns four things and nothing else. It **draws** the emulator's grid -- what
  * is on the screen, or what is scrolled back to -- through the canvas, so a
  * theme's background shows through a cell the program left default. It **sizes**
  * the emulator to the box the layout gives it and says so, once, when that
- * changes. And it **encodes** what the person does -- keys, a paste, the mouse --
- * as the bytes a terminal would send, and hands them to `onInput`. It does not
+ * changes. It **encodes** what the person does -- keys, a paste, the mouse --
+ * as the bytes a terminal would send, and hands them to `onInput`. And it
+ * **selects**: a drag over the screen and the history, which `onSelect` is handed
+ * the text of, with Shift to select from a child that has taken the mouse. It does not
  * start a program or hold a pipe: `spawnInEmulator()` does that over pipes, and
  * `@ttylabs/pty`'s `spawnInEmulator()` does it over a terminal. `AGENTS.md` has the
  * reasons, and the answers to what the pty package had to match.
  */
 
-import type { Painter } from '../canvas/index.js';
+import { type Painter, selectedStyle } from '../canvas/index.js';
 import { ATTR } from '../canvas/style.js';
 import { type Element, type ElementPropsWithout } from '../element/index.js';
 import type { KeyEvent, MouseEvent, PasteEvent } from '../input/index.js';
@@ -42,6 +44,13 @@ import { State, untrack } from '../signals/index.js';
 import type { Emulator } from '../vt/emulator.js';
 import { encodeFocus, encodeKey, encodeMouse, encodePaste, type MouseReport } from '../vt/keys.js';
 import { WIDE_TAIL } from '../vt/line.js';
+import {
+  rowSpan,
+  selectedText,
+  selectionRange,
+  type StreamPoint,
+  type StreamSelection,
+} from '../vt/selection.js';
 import { refuseOwnedHooks } from './owned-hooks.js';
 
 /** The size the child is told, in cells. */
@@ -76,6 +85,24 @@ export interface TerminalViewProps {
    * a `SIGWINCH` -- is the app's, because the view does not hold the child.
    */
   onResize?: (size: TerminalSize) => void;
+  /**
+   * Called with the selected text when a drag that selected something is let go, which is
+   * where an app puts it on the clipboard -- `copyToClipboard(app.terminal, text)`.
+   *
+   * A drag over the view selects, as it does in a terminal, and the selection is of the
+   * **stream**: it follows its text into the history, reaches rows that have scrolled off, and
+   * is still there when the view scrolls back. A drag selects while the child has not taken
+   * the mouse; one that has gets plain presses and moves, and **Shift** with the press is what
+   * selects instead -- the convention of kitty, WezTerm, xterm and Windows Terminal. A drag
+   * above or below the view reads the history as it goes. A row that wrapped is joined to the
+   * next with no break, so a line the program printed copies as one line.
+   *
+   * Not called for a click, which selects nothing, nor for a selection with no text in it.
+   * There is no default key for copying, for the reason `enableSelection()` has none: every
+   * key a focused view has is the child's, so a key is the app's binding, and the text is the
+   * one this was last called with.
+   */
+  onSelect?: (text: string) => void;
   /** Style props, plus `class`, `id` and `key`. */
   props?: ElementPropsWithout<'onFocusChange' | 'onKey' | 'onMouse' | 'onPaste' | 'onResize'>;
 }
@@ -85,6 +112,9 @@ const MAX = 1000;
 
 /** How many rows one turn of the wheel scrolls the history by, or how many arrows it sends. */
 const WHEEL_ROWS = 3;
+
+/** How often a drag held above or below the view reads another row of history, in milliseconds. */
+const EDGE_SCROLL = 60;
 
 /** An unmodified key, to give a name to: what the wheel is turned into on the alternate screen. */
 const ARROW = { ctrl: false, meta: false, name: 'up', sequence: '', shift: false } as const;
@@ -193,6 +223,16 @@ export function TerminalView(props: TerminalViewProps): Element {
   let history = emulator.scrolled;
   /** Where the view was in the stream when it last said so, which is what a move is measured from. */
   let placed: number | undefined;
+  /** What is selected, in rows of the stream: which is why it stays with its text as the view moves. */
+  const selection = new State<StreamSelection | undefined>(undefined);
+  /** Who the press in progress belongs to: the selection, or nobody the view needs to follow. */
+  let gesture: 'select' | undefined;
+  /** The drag that is making a selection: where it began, and where the pointer is. */
+  let drag: { anchor: StreamPoint; x: number; y: number } | undefined;
+  /** The timer that reads history while a drag is held past the top or bottom edge. */
+  let edgeTimer: ReturnType<typeof setInterval> | undefined;
+  /** Which screen the selection is of, since the alternate screen has none of the main one's rows. */
+  let alt = emulator.altScreen;
   /** The timer that ends a held frame, while one is held. */
   let syncTimer: ReturnType<typeof setTimeout> | undefined;
   /** Whether the hold timed out, which keeps the rest of that frame from being held again. */
@@ -207,6 +247,24 @@ export function TerminalView(props: TerminalViewProps): Element {
     }
   };
   onCleanup(stopSync);
+
+  const stopEdge = (): void => {
+    if (edgeTimer !== undefined) {
+      clearInterval(edgeTimer);
+      edgeTimer = undefined;
+    }
+  };
+  onCleanup(stopEdge);
+
+  /** Drops the selection and the drag making it. */
+  function clearSelection(): void {
+    gesture = undefined;
+    drag = undefined;
+    stopEdge();
+    if (untrack(() => selection.get()) !== undefined) {
+      selection.set(undefined);
+    }
+  }
 
   /**
    * Paints what the emulator holds now, and says where that puts the view.
@@ -223,6 +281,11 @@ export function TerminalView(props: TerminalViewProps): Element {
 
   onCleanup(
     emulator.on('change', () => {
+      // the alternate screen is another set of rows altogether, and nothing carries across
+      if (emulator.altScreen !== alt) {
+        alt = emulator.altScreen;
+        clearSelection();
+      }
       // output that arrives while the person is reading history must not drag
       // the view along with it: each row that scrolled off pushes what was on
       // the screen up by one, so keeping the same rows in view means going back
@@ -286,6 +349,20 @@ export function TerminalView(props: TerminalViewProps): Element {
           paintRow(painter, emulator, row - offset, box.x, box.y + row, box.width, flip);
         }
 
+        // what is selected is drawn over the rows as a style override, the way the renderer's
+        // selection is: nothing is written into the cells
+        const selected = selection.get();
+        const range = selected && selectionRange(emulator, selected);
+        if (range) {
+          const columns = Math.min(box.width, emulator.cols);
+          for (let row = 0; row < rows; row++) {
+            const span = rowSpan(range, emulator.scrolled + row - offset, columns);
+            if (span !== undefined) {
+              painter.overlay(box.x + span[0], box.y + row, span[1] - span[0] + 1, selectedStyle);
+            }
+          }
+        }
+
         // the terminal's own cursor goes where the child's is, in the shape and blink it
         // asked for, while this has the focus and the live screen is showing. Nothing is
         // painted for it: the cell stays as drawn, and a frame that does not ask is a
@@ -333,7 +410,12 @@ export function TerminalView(props: TerminalViewProps): Element {
       cols: Math.min(Math.floor(area.width), MAX),
       rows: Math.min(Math.floor(area.height), MAX),
     };
+    const [cols, rows] = [emulator.cols, emulator.rows];
     emulator.resize(size.cols, size.rows);
+    if (emulator.cols !== cols || emulator.rows !== rows) {
+      // a screen of another size is not the one that was pointed at
+      clearSelection();
+    }
     if (told === undefined || told.cols !== size.cols || told.rows !== size.rows) {
       told = size;
       props.onResize?.(size);
@@ -368,6 +450,64 @@ export function TerminalView(props: TerminalViewProps): Element {
   function look(rows: number): void {
     back.set(rows);
     moved();
+    // the pointer has not moved but what is under it has, so a drag in progress follows it
+    if (drag !== undefined) {
+      reach(drag.x, drag.y);
+    }
+  }
+
+  /**
+   * The cell of the stream under a position in the view.
+   *
+   * A position outside is held to the nearest cell, which is what a drag past the edge means.
+   *
+   * @param x - The column in the view.
+   * @param y - The row in the view.
+   * @returns A column and a stream row.
+   */
+  function pointAt(x: number, y: number): StreamPoint {
+    const offset = Math.min(
+      untrack(() => back.get()),
+      emulator.scrollbackLength
+    );
+    return {
+      col: Math.max(0, Math.min(x, emulator.cols - 1)),
+      row: emulator.scrolled + Math.max(0, Math.min(y, emulator.rows - 1)) - offset,
+    };
+  }
+
+  /** Whether the person may select here: the nearest `selectable` that says anything decides. */
+  function selectable(): boolean {
+    for (let at: Element | undefined = element; at !== undefined; at = at.parent) {
+      if (at.selectable !== undefined) {
+        return at.selectable;
+      }
+    }
+    return true;
+  }
+
+  /** Moves the end of the selection being dragged to a position in the view. */
+  function reach(x: number, y: number): void {
+    if (drag === undefined) {
+      return;
+    }
+    drag.x = x;
+    drag.y = y;
+    selection.set({ anchor: drag.anchor, focus: pointAt(x, y) });
+  }
+
+  /** Reads one row of history towards the edge a drag is held past, and keeps on while it is. */
+  function edgeScroll(): void {
+    const edge = drag === undefined ? 0 : drag.y < 0 ? 1 : drag.y >= emulator.rows ? -1 : 0;
+    if (edge === 0 || emulator.altScreen) {
+      stopEdge();
+      return;
+    }
+    scrollBy(edge);
+    // started by the move that crossed the edge, and kept by the clock: a held button sends
+    // nothing while the pointer is still, and the history goes on being read
+    edgeTimer ??= setInterval(edgeScroll, EDGE_SCROLL);
+    edgeTimer.unref?.();
   }
 
   // the place it starts at is not a move: there is nothing to have moved from
@@ -432,9 +572,52 @@ export function TerminalView(props: TerminalViewProps): Element {
     let x = event.x - area.x;
     let y = event.y - area.y;
 
-    if (emulator.modes.mouse !== 'none' && !event.shift && input !== undefined) {
+    // a drag that began as a selection is the selection's to the end, whatever the child has
+    // asked for since and whether or not Shift is still down: deciding at the press is what
+    // keeps a release from being sent to a child that never saw the press
+    if (gesture === 'select' && drag !== undefined) {
+      if (event.kind === 'mousemove' && event.button === undefined) {
+        // motion with nothing held says the button is up, and the release never came
+        gesture = undefined;
+        drag = undefined;
+        stopEdge();
+      } else if (event.kind === 'mousemove') {
+        event.stop();
+        reach(x, y);
+        edgeScroll();
+        return;
+      } else if (event.kind === 'mouseup') {
+        event.stop();
+        const held = untrack(() => selection.get());
+        gesture = undefined;
+        drag = undefined;
+        stopEdge();
+        const text = held === undefined ? '' : selectedText(emulator, held);
+        if (text !== '') {
+          props.onSelect?.(text);
+        }
+        return;
+      }
+    }
+
+    const forwards = emulator.modes.mouse !== 'none' && input !== undefined;
+    if (event.kind === 'mousedown' && event.button === 'left') {
+      clearSelection();
+      // a press with Shift is the selection's wherever it lands, and without it wherever the
+      // child has not taken the mouse; Alt and Ctrl are left to the router, which makes a block
+      // of them. Not stopped: a click focusing the view is the press's default action
+      if (!event.ctrl && !event.meta && (event.shift || !forwards) && selectable()) {
+        gesture = 'select';
+        const anchor = pointAt(x, y);
+        drag = { anchor, x, y };
+        return;
+      }
+    }
+
+    if (forwards && !event.shift) {
       // shift is how a terminal lets a person select over a program that has
-      // taken the mouse, and so it is here: the router's own selection gets it
+      // taken the mouse, and so it is here: a shifted press began the view's selection above,
+      // and any other shifted event (the wheel, motion with nothing held) is nobody's
       if (x < 0 || y < 0 || x >= emulator.cols || y >= emulator.rows) {
         // a press or a wheel outside the screen is not the child's; a drag that left it
         // is, and is held to its edge the way xterm holds it -- dropping the release
