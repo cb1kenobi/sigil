@@ -37,12 +37,12 @@ import {
 import { locate, parseModule } from './parse-module.ts';
 import { schemaModule } from './schema-module.ts';
 import { CLIError } from '@ttylabs/sigil/error-handler';
+import type { BakedUpdateConfig } from '@ttylabs/sigil/internal/toolchain';
 import {
   checkedChecker,
   customChecker,
   githubChecker,
   npmChecker,
-  type BakedUpdateConfig,
   type UpdateChecker,
 } from '@ttylabs/sigil/updates';
 import { readFileSync } from 'node:fs';

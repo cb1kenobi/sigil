@@ -3339,6 +3339,30 @@ hexChannels('f00'); // [255, 0, 0]
 hexChannels('ff00'); // undefined
 ```
 
+**The types.** `Styler` is what `ansi` and every link of a chain is: callable with the text
+to style, with a method for each color that takes arguments (`hex()`, `rgb()`, `ansi256()` and
+their `bg` forms) and a property for every name in `Styles`, which is the same list as a
+`Styler` that is already one. `StyleName` is the union of those names, `'bold' | 'red' |
+'bgBlue' | ...`, for a function that takes a style by name and wants the compiler to check
+it. `createAnsi()` takes `CreateAnsiOptions`, which is `ColorSupportOptions` -- `env`,
+`isTTY`, `platform` and `stream`, the same four `supportsColor()` and `supportsHyperlinks()`
+read, so a test can ask about a destination it does not have -- and a `level` to render at in
+place of detecting one. `stripWellFormed()` takes `StripWellFormedOptions` as its third
+argument, which is `{ c1?: 'sequence' | 'text' }`.
+
+```ts
+import {
+  createAnsi,
+  type CreateAnsiOptions,
+  type StyleName,
+  type Styler,
+} from '@ttylabs/sigil/ansi';
+
+const options: CreateAnsiOptions = { level: 1, stream: process.stderr };
+const name: StyleName = 'bold';
+const err: Styler = createAnsi(options)[name];
+```
+
 ### `sigil/wrap`
 
 ```js
@@ -3365,6 +3389,17 @@ for a stream that is a live terminal: its width is read before `COLUMNS`, which
 is then only what is used when it reports none. `Terminal.width` does that for
 a TTY, so an exported `COLUMNS` cannot freeze a full-screen app at a width the
 window has since left.
+
+**The types.** `wrap()` and `wrapRows()` take `WrapOptions`, or a bare width:
+`{ width, indent, hangingIndent, hard, continued }`. `wrapRows()` answers with
+`WrappedRows`, `{ rows, ends }`. `terminalWidth()` takes `TerminalWidthOptions`, which
+is the `env`, `fallback`, `max`, `stream` and `streamFirst` described above.
+`truncate()` takes `TruncateOptions`, `{ ascii?: boolean }`, as does `cutAt()`, which
+answers with a `Cut`: `{ head, marker, tail }`, the columns kept from each end of a line and
+what goes between them, for a caller that draws by cell and cannot hand `truncate()` a string.
+The tokenizer that `wrap()` is built on returns a list of `Token`, `{ text, type, width }`, and the
+state it keeps the styling in is an `SgrState`: `apply(sequence)`, `open()`, `close()`, `reset()`
+and `active`.
 
 Wrapping is ANSI-aware and grapheme-aware: a style open at a line break is
 closed and reopened, so a background color never bleeds into the margin.
@@ -3767,6 +3802,13 @@ renderHelp(state, { width: 100 }); // renders a context chain directly
 and `width`. `heading(title)` is a section heading with its punctuation included,
 so the colon is part of the one string a translation can change.
 
+`renderHelp()` takes a `HelpTarget`, which is no more than `{ contexts, schema? }`: the
+command chain, innermost first, ending at the schema's root, and the schema for the
+program's name. `ParseState` satisfies it, so the state a parse produced, or the one an error
+carries, is handed straight over. `sections` in the options is a list of `BuiltSection`,
+`{ title, args, options }` -- a titled block with its declarations built, the options as a
+registry so that a negated flag is paired with its twin as the command's own are.
+
 Five of help's own rules are published for anything else that lists a command:
 `formatValue(value)` is how a default or a choice reads in help -- a string as it
 stands unless that would show nothing or hide where it ends, anything else as
@@ -3822,6 +3864,23 @@ another copy of `@ttylabs/sigil` built; it is here so that a copy of the prompt 
 app can ask it too. The options are `render`, to replace the default renderer,
 `stderr`, and the `ErrorContext` the renderer is given.
 
+**The types.** `errorHandler()` takes `ErrorHandlerOptions`, which is the `ErrorContext` plus
+`render` and `stderr`. `render` is an `ErrorRenderer`, `(err, ctx) => string`, the text that
+goes to stderr; `ErrorHandler`, `(err, ctx) => void | Promise<void>`, is the whole of it, which
+owns the output and the exit code and is what `Settings.errorHandler` takes in place of this one.
+`new CLIError(message, options)` takes `CLIErrorOptions`, `{ code, cause, exitCode }`, and
+`UsageErrorCode` is the closed list a `UsageError`'s `code` is one of: `extra-arguments`,
+`invalid-value`, `missing-argument`, `missing-option`, `missing-value`, `unexpected-argument`,
+`unknown-command`, `unknown-option` and `unsupported-format`.
+
+```ts
+import { errorHandler, type ErrorRenderer, UsageError } from '@ttylabs/sigil/error-handler';
+
+const render: ErrorRenderer = (err) => `fatal: ${err instanceof Error ? err.message : err}\n`;
+
+errorHandler(new UsageError('Port 80 is reserved', 'invalid-value'), { render });
+```
+
 ### `sigil/i18n`
 
 ```js
@@ -3835,6 +3894,25 @@ locale(); // 'de', or undefined for English
 
 See [Translating](#translating). Also `loadCatalog()`, `resolveLocale()`,
 `normalizeLocale()`, `localeChain()`, `templateKey()` and `loadMountedCatalog()`.
+
+**The types.** A `Catalog` is flat and keyed by the English sentence: `Record<string, string |
+PluralForms>`, with `{0}` and `{1}` where the values go. A `PluralForms` has one string for each
+`PluralCategory` the locale uses -- `'zero' | 'one' | 'two' | 'few' | 'many' | 'other'` -- and
+`other`, the one every locale has, is the one that is required. A `LocaleLoader` is the function
+that fetches one catalog when something asks for it, `() => import('./de.json', { with: { type:
+'json' } })`, and `Locales` is the map of those that an app declares as `Schema.locales`, by tag.
+`confirmKeys(pair, { fallback })` answers with `ConfirmKeys`, `{ hint, yes, no }`: the hint a
+yes-or-no prompt draws and every key it accepts, both halves of one answer so that a translated
+hint cannot come apart from the keys. `loadMountedCatalog(context, locales)` takes the
+`MountContext` a host hands the module of an extension it mounts, `{ copy, locale? }`, which
+is plain data because it is what crosses between two copies of this module.
+
+```ts
+import type { Catalog, Locales } from '@ttylabs/sigil/i18n';
+
+const de: Catalog = { 'Unknown option "{0}"': 'Unbekannte Option "{0}"' };
+const locales: Locales = { de: async () => de };
+```
 
 ### `sigil/terminal`
 
@@ -9919,6 +9997,12 @@ process.exitCode = await runApp(App, { sheets: ['.title { font-weight: bold }'] 
 | `onError`                      | one line      | Where a failure goes; by default one line on stderr, after the screen is back                                                                        |
 | `terminal`, `stdin`, `backend` | the process's | Injected for a test or an unusual destination                                                                                                        |
 
+The table is `AppOptions`, the second argument of `runApp()`, and it is the type to reach
+for in a function that builds options for one -- a shell that runs a different app per
+command, or a test helper that adds a `backend` -- as `const opts: AppOptions = { sheets }`.
+It also takes the `Renderer`'s own `colorLevel`, `colorScheme`, `effects`, `frameMs`,
+`gatherStats`, `now` and `reducedMotion`, under the names `render()` gives them.
+
 `runApp()` returns an `App`: `exit(code = 0)` (an integer, or it throws), `exited`, `ready()`,
 `whenReady`, `input`, `view` (the `Renderer`), `cascade`, `setTheme()`, `logs`, `terminal`,
 `interactive` and `running`.
@@ -11085,7 +11169,8 @@ inside `C:\App` on Windows, and a case-insensitive macOS volume is not
 folded. A relative argument is resolved against the working
 directory, and a path on another drive is outside. A symlink is not followed: the
 guard is about what a path _says_. The third argument takes another platform's
-`node:path`, which is how both are tested on one machine.
+`node:path`, which is how both are tested on one machine. What it takes of that module is
+`InsideRules`: `isAbsolute`, `relative`, `resolve` and `sep`, so `path.win32` is one.
 
 `configHome()` reads `XDG_CONFIG_HOME` and `configDirs()` reads
 `XDG_CONFIG_DIRS`, so each is named for its own variable. It was called
@@ -11248,6 +11333,27 @@ and no other, and treats a check that throws as one that failed, with its messag
 under the field. `commit()` does not look at `valid`, so ask it first, which is
 false while a check is pending. `form.pending` says whether any field is waiting.
 
+**The types.** `createForm<V>()` returns a `Form<V>` over an object of primitives, and
+`form.fields.email` is a `Field<string>`: `value`, `error`, `message`, `changed`, `pending`
+and `touched`, which are the `State`s and `Computed`s above. A synchronous check is a
+`Check<V, K>`, `(value, values) => string | undefined`, for the field `K` of the values `V`,
+and is handed every value. An `AsyncCheck<V, K>` is `(value, signal) => string | undefined`
+or a promise of one. `FormOptions<V>` is the third argument, `{ asyncChecks }`, with an
+`AsyncCheck` for each field that has one. They are what a function that builds a form's
+checks away from the form takes and returns:
+
+```ts
+import { type AsyncCheck, type Check, createForm } from '@ttylabs/sigil/form';
+
+type Values = { user: string };
+
+const present: Check<Values, 'user'> = (user) => (user.trim() === '' ? 'Enter a name' : undefined);
+const free: AsyncCheck<Values, 'user'> = async (user, signal) =>
+  (await fetch(`/users/${user}`, { signal })).ok ? 'Taken' : undefined;
+
+const form = createForm({ user: '' }, { user: present }, { asyncChecks: { user: free } });
+```
+
 `touchOnLeave(focus, form, fields)` touches a field when the focus leaves its
 control. `focus` is anything with a `get()` that answers the focused element --
 `input.focus.current` -- and `fields` maps each control to the key it edits. Call
@@ -11264,6 +11370,21 @@ modules as of SIG-338, so a form that never draws one does not pay for the rende
 see the **[Testing guide](docs/testing.md)**, which is where the argument for each
 of them is. Listed here so that this section is the whole catalogue of subpaths
 rather than most of it.
+
+**The types**, which a helper of your own takes and returns. `runCommand()` resolves to a
+`RanCommand`: `{ code, out, err, argv, error, state }`, what the run came to.
+`runOnTerminal()` takes `TerminalRunOptions` -- `argv`, `color`, `columns`, `cwd`, `env`,
+`rows`, `stdin`, `tty` and the `run` module or the `source` to run -- and returns a `TerminalRun`, which is a promise of a
+`RanOnTerminal`, `{ code, signal, out, err }`, with `press()`, `paste()`, `waitFor()` and
+`kill()` on it. `tty` takes a boolean or a list of `FakeableStream`, `'stdout' | 'stderr'`, for
+the streams that should claim to be a terminal. `createTestTerminal()` takes
+`TestTerminalOptions`, `{ colorLevel, columns, rows, env, inputTTY, ... }`, and returns a
+`TestTerminal`: the `terminal` to hand a component, its `screen`, `lines`, `viewport` and
+`output`, and `stdin`, which is a `TestInput` -- a `PassThrough` with `isTTY` and a
+`setRawMode()` that records whether raw mode is on. `KEYS` is keyed by `TestKeyName`, so a
+misspelled key is a type error. `screenStream(screen)` returns a `ScreenStream`, a TTY write
+stream over a `Screen` with a `resize()`, and `frame()` takes a `Framed`: the `App` that
+`runApp()` returns, or the `Renderer` that `render()` does.
 
 ### `sigil/reference`
 
@@ -11335,6 +11456,18 @@ declaration adds are left out, since they never reach `argv`.
 [`sigil reference --json-schema`](https://github.com/cb1kenobi/sigil/tree/main/packages/cli#the-command-reference-and-the-surface-snapshot)
 prints the document.
 
+**The types.** `commandSurface()` returns a `CommandSurface`, `{ program, commands }`, and each
+of `commands` is a `SurfaceCommand`: `path`, `tokens` and `listed`, `args` and `options` -- a
+`SurfaceArgument` and a `SurfaceOption` each, with `name`, `dest`, `type`, `required`,
+`multiple`, `env`, `choices` and `choiceValues`, and for an option its `short` and `long`
+spellings, `negate`, `takesValue` and `group` -- and `examples`, a list of `SurfaceExample`,
+`{ label?, text }`, besides `default`, `hidden`, `runnable`, `passthrough` and the hints a
+command declared. `inputSchemas()` returns an `InputSchemaDocument`, `{ program, commands }`,
+of `CommandInputSchema`: `{ path, description?, annotations?, inputSchema }`, where
+`annotations` is MCP's `ToolAnnotations`, `{ destructiveHint?, idempotentHint?, readOnlyHint? }`,
+and `inputSchema` is a `JsonSchema`, the subset of JSON Schema that is written. What
+`inputSchema()` and `inputSchemas()` may be told is `InputSchemaOptions`: `{ hidden?, under? }`.
+
 `byCodeUnit(a, b)` is the order the surface is written in: two strings compared
 by UTF-16 code unit, so `B` comes before `a` and the result is the same on every
 machine. Sort anything you print beside the surface with it, rather than with
@@ -11376,7 +11509,9 @@ terminal that hung up (on a file it is the disk failing, and is thrown) -- and
 reader leaves, later writes land nowhere and the exit code is whatever the
 command's own result was; it is not `141`, and it is not a stack trace. Pass
 streams to guard others. It is never taken off, because the `EPIPE` for the last
-write arrives after the program has finished.
+write arrives after the program has finished. A stream to guard is a `GuardableStream`,
+which is only what a guard asks of one -- `isTTY`, `listeners('error')` and
+`on('error', listener)` -- so a test can hand it a fake.
 
 **`isStreamGone()`** is the question `guardOutput()` and the terminal's own listener
 both ask, and is what to ask in a listener of your own.
@@ -11405,7 +11540,8 @@ capture, and is left to the capture) and **a stream you opened yourself**. An
 descriptor would put the text ahead of what it still holds and, for one opened
 with `start`, at the wrong offset -- so a short write there is the stream's to
 report, as its `error` event. `writeFully(text, write)` is the loop on its own,
-over any sink that says how many bytes it took.
+over any sink that says how many bytes it took, which is a `WriteBytes`:
+`(bytes, offset) => number`, the shape of `fs.writeSync()`.
 
 `main()` writes `--help`, `--version` and a command's serialized output through
 `writeOut()`; a command that prints its own document is the one to change.
@@ -11416,7 +11552,9 @@ message }` on every change, and a spinner `{ progress, message }` with a count o
 its updates as the progress. A report is not output, so a quiet run still makes
 one, and an observer that throws is skipped without failing the work. It is what
 [`@ttylabs/mcp`](https://github.com/cb1kenobi/sigil/tree/main/packages/mcp) forwards to a client as MCP progress; `reportProgress()`
-is the other half, for work of your own.
+is the other half, for work of your own. A report is a `ProgressUpdate`,
+`{ progress, total?, message? }`, and what hears one is a `ProgressObserver`,
+`(update) => void`.
 
 ### `sigil/extensions`
 
@@ -11445,6 +11583,26 @@ programKind('./scripts/lint.mjs'); // 'node'; 'executable', or undefined for a .
 installer that records one; the `ExtensionRecord` type is the record it writes.
 `extensionPackageName()` says whether a declared value is a package name by the rule a mount
 reads it with, which is how `sigil build` knows to look one up.
+
+**The types.** A value of `Schema.extensions` is an `ExtensionDeclaration`: a string -- a path
+or a package name -- or `{ path, alias?, desc?, hidden? }`, and the key it is declared under
+is what names the mount. `ExtensionKind` is `'sigil' | 'node' | 'executable'`, what
+`programKind()` answers and what a mounted extension runs as. `inspectExtension()` answers with
+an `ExtensionProgram`, `{ kind, name, path, desc?, module?, program?, shared?, peer? }`: what a path is,
+read off disk and never imported. `skippedExtensions()` lists `SkippedExtension`, `{ name,
+path, alias?, reason }`, one for each extension a command declared and the tree did not get.
+`ExtensionSource` is where an installed extension came from, as its record keeps it -- a
+`type` of `'link'`, `'file'`, `'npm'`, `'url'` or `'git'` and what that type needs to fetch
+it again.
+
+```ts
+import type { ExtensionDeclaration } from '@ttylabs/sigil/extensions';
+
+const extensions: Record<string, ExtensionDeclaration> = {
+  deploy: '@acme/deploy',
+  lint: { path: './tools/lint.mjs', desc: 'Lint the project', alias: ['check'] },
+};
+```
 
 ### `sigil/which`
 
@@ -11480,6 +11638,8 @@ processIsGone(child.pid); // true once there is no such process
 It sends nothing: `process.kill(pid, 0)` answering `ESRCH` is `true`, and any
 other answer, `EPERM` for somebody else's process included, is `false`. A
 number the system has given out again reads as a process still running.
+
+The options every one of those takes are `WhichOptions`: `{ cwd?, path?, pathExt? }`.
 
 ### `sigil/trash`
 
@@ -11537,8 +11697,9 @@ writes over what is there now -- and the item stays in the trash; the error's
 has gone. It takes the trash's own record of the item with it, and a path that
 is not in a trash, beside such a record where the platform keeps one, is refused.
 
-`listTrash()` is everything in the trash, newest first, with where each item came
-from and when, whichever program put it there. On Linux it reads the
+`listTrash()` is everything in the trash, newest first, as `TrashItem`s -- `{ original, path,
+deleted? }`, where each item came from, where it is now and when, if the record says -- whichever
+program put it there. `restoreFromTrash()` takes the `original` and `path` of one. On Linux it reads the
 `.trashinfo` files of the home trash and of the trash at the top of each mount;
 on Windows the `$I` records of each drive's Recycle Bin. On macOS it throws, and
 says why: a program can read the Trash only with Full Disk Access, and even then
@@ -11648,6 +11809,18 @@ that name. The mount name is the package's name with its scope removed, unless
 `name` gives one; a name held by a **different** package is refused unless
 `force` is set, and the same package is an upgrade.
 
+**The types.** `installExtension()` takes `InstallOptions`, the
+`{ dir, name?, integrity?, force?, registry?, allowScripts?, onScripts?, progress?, cwd? }` above,
+and resolves, as `linkExtension()` does, to an `InstalledExtension`, `{ mount, record, dir, warnings? }`.
+`upgradeExtension()` takes `UpgradeOptions`, `{ dir, dryRun? }`, and resolves to an
+`UpgradedExtension`, which is told apart by its `status`: `'current'`, `'skipped'`,
+`'would-upgrade'` or `'upgraded'`, each with the fields that status has -- `from` and `to`
+for the last two, a `reason` for a skip. The download helpers have theirs. A `RedirectPolicy`
+is `'error'`, `'follow'` or `'manual'`, and `timedFetch(url, options)` takes
+`TimedFetchOptions`, `{ redirect, timeout, headers?, bearer? }`. An `Integrity` is the
+`{ algorithm, hex }` that `parseIntegrity()` reads out of an SRI string and `matchesIntegrity()`
+checks bytes against, where the `IntegrityAlgorithm` is `'sha512'`, `'sha384'` or `'sha256'`.
+
 The path that **mounts** what this writes -- `@ttylabs/sigil/extensions` -- never
 imports this one, so an app that only mounts loads no fetch, no tar reader and no
 zlib. The functions load the installer when they are first called.
@@ -11716,8 +11889,8 @@ as near if it is at most one slip per three characters of the shorter string
 away, measured by Damerau-Levenshtein distance, and shares at least something
 with what was typed. When two candidates are equally near there is no
 suggestion, because a wrong suggestion sends the reader somewhere. The third
-argument says what each side is compared as; the parser strips an option's
-leading dashes with it. Case is folded on both sides.
+argument is a `SuggestKey`, `(candidate) => string`, and says what each side is compared as;
+the parser strips an option's leading dashes with it. Case is folded on both sides.
 
 It imports nothing from Node, so it also runs in a browser: the sigil website
 suggests the nearest page on its 404 with it.
@@ -11747,7 +11920,8 @@ with something else and pass the pixels to `encodePng()`.
 throws a `TypeError` that says what is wrong: a width or height that is not a
 whole number from `min` (0 unless given) to 2^31-1, `data` that is not a
 `Uint8Array` or a `Uint8ClampedArray`, or `data` that is not exactly
-`width * height * 4` bytes. `name` opens the message, so a function taking
+`width * height * 4` bytes. Its second argument is `AssertRgbaImageOptions`, `{ name?, min? }`,
+and `name` opens the message, so a function taking
 pixels can check them in its own words:
 
 ```js
@@ -11775,6 +11949,8 @@ The default is 2^28 pixels, a 16384 by 16384 image:
 ```js
 decodePng(bytes, { maxPixels: 4096 * 4096 });
 ```
+
+That object is `DecodePngOptions`, and `maxPixels` is the one option it has.
 
 `encodePng()` writes a palette when the image has 256 colours or fewer, using
 the smallest bit depth that fits, with a `tRNS` chunk when any of those colours
@@ -11883,6 +12059,16 @@ const { current, latest } = await check({
 
 By default it returns immediately with whatever the cache already had and lets
 the worker refresh it for next time.
+
+**The types.** `check()` takes `CheckOptions`: `packageName`, `packageVersion`, `cacheDir`,
+`checkInterval`, `distTag`, `checker`, `force`, `linger`, `wait`, `timeout` and `registryURL`. A
+checker is an `UpdateChecker`, `{ type, url, path, headers?, prefix? }`: where to look and how to read
+the answer out of it, as plain data, because the worker is handed it through its environment.
+The three builders each take their own options -- `NpmCheckerOptions`
+(`{ packageName, distTag?, registryURL? }`), `GithubCheckerOptions` (`{ repo, prefix?, apiURL? }`) and
+`CustomCheckerOptions` (`{ url, path, headers?, prefix? }`) -- and each returns an `UpdateChecker`.
+`Schema.updateCheck` takes `true`, a checker, or `UpdateCheckOptions`, which is `CheckOptions` without
+what the schema already knows, and a `message`.
 
 #### Turning it on for the whole app
 

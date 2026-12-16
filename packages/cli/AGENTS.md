@@ -7072,6 +7072,35 @@ export became API by default and was found at the release that had to keep it.
   same spelling -- while `import type * as ns` is a namespace of types and settles
   nothing. And `default` is never a type. `PENDING_TYPES` is grouped by what one
   follow-up would take on rather than by owner.
+- **The other subpaths' types are decided, and almost all of them by being written down
+  (SIG-1240).** Eighty-six names on eighteen subpaths were the group `every other subpath`,
+  and it is gone from `PENDING_TYPES`. Eighty-three are shown as code in the README section
+  of their own subpath, and the evidence is the one the value half used: each is the type of
+  an argument or a result of a function that section already documents -- `WrapOptions` of
+  `wrap()`, `InstalledExtension` of `installExtension()`, `Check` and `AsyncCheck` of
+  `createForm()` -- so an app that wants to write one into its own signature reads its shape
+  beside the call and nowhere else. Each section got one paragraph that begins **The types.**
+  and names them with the call that takes or returns them, and a short snippet where an app
+  would write one (`Styler`, `ErrorRenderer`, `ExtensionDeclaration`, `Check`, `Catalog`).
+  `ALLOWED_TYPES` is still empty: nothing here was public on purpose without a function
+  to show it with. Two were **unexported**, `Definition` and `ListOptions` on `./help`,
+  because the only exported functions that took them -- `definitions()`, `section()`,
+  `labelLines()` and `hanging()` -- are the layout of the help screen that SIG-1229 took off
+  the subpath, and a type nothing public takes is a type nobody can use (nothing outside
+  `src/` imported either). One was **moved**, `BakedUpdateConfig` on `./updates` to
+  `./internal/toolchain`: it is what `sigil build` writes into a bundle and `check()` reads
+  back, and `packages/cli/src/build/` is the only importer, which is the rule SIG-1222 used
+  for a value. A type export costs the entry's graph nothing, unlike SIG-1229's template
+  names. Prose is not read, so a name documented with a sentence has to be in a code span, and
+  a name another ticket is about to document is left out of the sentence: writing
+  `INTEGRITY_ALGORITHMS`, `tokenize()` or `createSgrState()` here failed the value check's
+  `should keep the pending list to names that are still undecided` until SIG-1229 merges.
+  `./testing` is documented in the README rather than in `docs/testing.md`, because
+  `guides.test.ts` writes the files that page shows into a generated app and runs them, which a
+  block added only to document a type would join. Sabotaged by
+  renaming `WhichOptions` in the README paragraph, which fails `should document, allowlist,
+  or list as pending every type a public subpath exports` naming `./which exports the type
+  WhichOptions`.
 - **"Documented" is an identifier in a code span or a code block of the section
   about that subpath (SIG-1230).** `codeIdentifiers()` still reads a fenced block
   whole and a backtick span anywhere else, and **never prose**, one block at a time
