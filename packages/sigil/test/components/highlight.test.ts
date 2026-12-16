@@ -7,7 +7,9 @@ import { renderToString } from '../../src/element/index.js';
 import { FRAMEWORK_CSS, TOKEN_ROLE, themedCascade } from '../../src/theme/index.js';
 import { growthOf } from '../growth.js';
 import { screenSetup, tick } from './helpers.js';
-import { describe, expect, it } from 'vitest';
+import { PerformanceObserver, performance } from 'node:perf_hooks';
+import v8 from 'node:v8';
+import { afterAll, describe, expect, it } from 'vitest';
 
 /**
  * `highlightCode()`: a lexer per language, and the four seams it feeds.
@@ -517,22 +519,57 @@ describe('highlightCode()', () => {
     // there, beside the code they are about.
     const SIZE = 32 * 1024;
 
+    // SIG-1251 DIAGNOSTIC
+    const gcs: { at: number; ms: number; kind: number }[] = [];
+    const rows: string[] = [];
+    const obs = new PerformanceObserver((list) => {
+      for (const e of list.getEntries()) {
+        gcs.push({
+          at: e.startTime,
+          ms: e.duration,
+          kind: (e as unknown as { detail: { kind: number } }).detail?.kind,
+        });
+      }
+    });
+    obs.observe({ entryTypes: ['gc'] });
+    const windows: { row: number; t0: number; t1: number }[] = [];
+    afterAll(async () => {
+      await new Promise((r) => setTimeout(r, 100));
+      const lines = rows.map((row, i) => {
+        const w = windows[i]!;
+        const inside = gcs.filter((g) => g.at >= w.t0 && g.at <= w.t1);
+        const major = inside.filter((g) => g.kind === 4 || g.kind === 2);
+        return `${row} gc ${inside.length}/${inside.reduce((a, g) => a + g.ms, 0).toFixed(0)}ms major ${major.length}/${major.reduce((a, g) => a + g.ms, 0).toFixed(0)}ms`;
+      });
+      console.log(`DIAG-1251\n${lines.join('\n')}`);
+    });
+
     /** How much more a document `factor` times the size costs to highlight. */
     const growth = (
       lang: string,
       make: (size: number) => string,
       factor: number,
       limit: number
-    ): number =>
-      growthOf(
-        (code) => highlightCode(code, lang),
+    ): number => {
+      const args = [
+        (code: string) => highlightCode(code, lang),
         make(SIZE),
         make(SIZE * factor),
         factor,
         `${lang}: ${make(12).slice(0, 12)}...`,
         undefined,
-        limit
+      ] as const;
+      const heap = v8.getHeapStatistics();
+      const t0 = performance.now();
+      const real = growthOf(...args, limit);
+      const t1 = performance.now();
+      const firsts = [growthOf(...args, Infinity), growthOf(...args, Infinity)];
+      windows.push({ row: rows.length, t0, t1 });
+      rows.push(
+        `${(rows.length + '').padStart(2)} ${lang} ${JSON.stringify(make(12).slice(0, 8))} limit ${limit} real ${real.toFixed(1)} in ${Math.round(t1 - t0)}ms, first looks ${firsts.map((f) => f.toFixed(1)).join(' ')}, heap used ${(heap.used_heap_size / 1048576).toFixed(0)}MB total ${(heap.total_heap_size / 1048576).toFixed(0)}MB`
       );
+      return real;
+    };
 
     const repeat =
       (unit: string) =>

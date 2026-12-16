@@ -266,6 +266,16 @@ const largeReadsFor = (smallReads: number, factor: number): number =>
   Math.max(1, Math.round(smallReads / factor));
 
 /**
+ * How many reads of the small side make a sample, given how many filled the span
+ * (SIG-1251): never fewer than `factor`, so that a sample of the large side, which
+ * is at least one read of `factor` times the text, is no longer than a sample of the
+ * small one. A read that fills the span in fewer than `factor` reads leaves the large
+ * side's count rounded up to one, and then a sample of the large side takes
+ * `factor` times what a sample of the small side does.
+ */
+const samplesOf = (smallReads: number, factor: number): number => Math.max(smallReads, factor);
+
+/**
  * Whether a measured batch of the small side is too short to be a span and the
  * count can still grow (SIG-727), in which case the count is sized again and what
  * was sampled is thrown away: the best of a side is a minimum, and a zero in it is
@@ -381,6 +391,7 @@ export function growthOf<Input = string>(
     while (time(small, smallReads) < wide && smallReads < MOST_READS) {
       smallReads *= 2;
     }
+    smallReads = samplesOf(smallReads, factor);
     let largeReads = largeReadsFor(smallReads, factor);
     let bestSmall = Infinity;
     let bestLarge = Infinity;
@@ -398,6 +409,7 @@ export function growthOf<Input = string>(
         while (time(small, smallReads) < wide && smallReads < MOST_READS) {
           smallReads *= 2;
         }
+        smallReads = samplesOf(smallReads, factor);
         if (run < RUNS) {
           until = performance.now() + extra;
         }
@@ -480,6 +492,7 @@ export async function growthOfAsync<Input = string>(
     while ((await time(small, smallReads)) < wide && smallReads < MOST_READS) {
       smallReads *= 2;
     }
+    smallReads = samplesOf(smallReads, factor);
     let largeReads = largeReadsFor(smallReads, factor);
     let bestSmall = Infinity;
     let bestLarge = Infinity;
@@ -495,6 +508,7 @@ export async function growthOfAsync<Input = string>(
         while ((await time(small, smallReads)) < wide && smallReads < MOST_READS) {
           smallReads *= 2;
         }
+        smallReads = samplesOf(smallReads, factor);
         if (run < RUNS) {
           until = performance.now() + extra;
         }
