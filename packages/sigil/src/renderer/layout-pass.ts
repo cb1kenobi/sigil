@@ -25,7 +25,7 @@
 
 import type { CanvasBackend } from '../canvas/index.js';
 import { arrange, type Element, type Placed } from '../element/index.js';
-import { arrangedExtent } from '../element/paint.js';
+import { Arrangement, arrangeChanged, arrangedExtent } from '../element/paint.js';
 import { measureSubtree } from '../layout/index.js';
 import type { Terminal } from '../terminal/index.js';
 
@@ -45,8 +45,15 @@ export interface LayoutPassContext {
 
 /** The layout, and what it left unannounced. */
 export interface LayoutPass {
-  /** Sizes the canvas where it follows its content, then arranges the tree into it. */
-  layoutInto(): void;
+  /**
+   * Sizes the canvas where it follows its content, then arranges the tree into it.
+   *
+   * @param changes - Each element whose layout changed since the last call, and whether it was its
+   *   own style rather than what is inside it (SIG-771). Given them, a canvas that is not the
+   *   content's size lays out only what they reached; left out, or for a canvas that follows its
+   *   content, the whole tree.
+   */
+  layoutInto(changes?: ReadonlyMap<Element, boolean>): void;
   /**
    * What the last `layoutInto()` gave a size nothing has been told about.
    *
@@ -77,12 +84,20 @@ export function createLayoutPass(context: LayoutPassContext): LayoutPass {
   const { autoHeight, autoWidth, backend, terminal } = context;
   const resized = new Set<Element>();
   const shifted = new Map<Element, Placed>();
+  const arrangement = new Arrangement();
 
-  function layoutInto(): void {
+  function layoutInto(changes?: ReadonlyMap<Element, boolean>): void {
     const root = context.root();
     resized.clear();
     if (!autoHeight && !autoWidth) {
-      arrange(root, { height: backend.height, width: backend.width }, resized, shifted);
+      arrangeChanged(
+        arrangement,
+        root,
+        { height: backend.height, width: backend.width },
+        resized,
+        shifted,
+        changes
+      );
       return;
     }
 
@@ -141,4 +156,39 @@ export function createLayoutPass(context: LayoutPassContext): LayoutPass {
   }
 
   return { layoutInto, resized, shifted };
+}
+
+/**
+ * What a frame was told changed, in the form a layout is asked for (SIG-771).
+ *
+ * The three things that make a frame lay out are the three sets here, and an element is in the
+ * map once however many of them name it. **Its own style** is the stronger claim -- its parent
+ * reads that directly and has to be placed again -- so an element the restyler or the animator
+ * names is marked so even where the tree also says its content changed.
+ *
+ * @param marks - What the tree recorded: a text edited or a `raw` measured again, and a parent
+ *   whose children changed.
+ * @param styled - The elements the restyler gave a different layout property.
+ * @param animated - The elements an animation moved the geometry of.
+ * @returns Each changed element, and whether it was its own style.
+ */
+export function layoutChanges(
+  marks: { readonly children: ReadonlySet<Element>; readonly layout: ReadonlySet<Element> },
+  styled: ReadonlySet<unknown>,
+  animated: ReadonlySet<unknown>
+): Map<Element, boolean> {
+  const changes = new Map<Element, boolean>();
+  for (const element of marks.layout) {
+    changes.set(element, false);
+  }
+  for (const element of marks.children) {
+    changes.set(element, false);
+  }
+  for (const element of styled as ReadonlySet<Element>) {
+    changes.set(element, true);
+  }
+  for (const element of animated as ReadonlySet<Element>) {
+    changes.set(element, true);
+  }
+  return changes;
 }

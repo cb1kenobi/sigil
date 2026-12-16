@@ -1,6 +1,7 @@
 import type { Style } from '../style/index.js';
 import { diagnostic } from '../util/diagnostic.js';
 import { maxOf } from '../util/extent.js';
+import type { LayoutState } from './incremental.js';
 import {
   type Box,
   borderCells,
@@ -252,7 +253,7 @@ function relativeOffset(
  * start edge, so a box that aligns its content to the end can reach further than it
  * says.
  */
-interface Reached extends Measurement {
+export interface Reached extends Measurement {
   escape?: number;
   /**
    * That an item of this box is a text wider than the least it can be given at the width it
@@ -383,7 +384,7 @@ export interface LayoutOptions {
  * from a key string, because there are one to three of them on an ordinary
  * screen and building the string was the allocation, every lookup (SIG-381).
  */
-interface MeasureCache {
+export interface MeasureCache {
   /** What each node has been asked this pass, and what it answered. */
   measured: WeakMap<LayoutNode, Measured[]>;
   /** Whether each node's answer depends on the height it is asked in; see `readsHeight()`. */
@@ -392,19 +393,154 @@ interface MeasureCache {
   holds: WeakMap<LayoutNode, boolean>;
   /** The same for a percentage height the room moves; see `readsPercentHeight()`. */
   percents: WeakMap<LayoutNode, boolean>;
+  /**
+   * Where each node was placed, kept for a later `relayoutTree()` (SIG-771). Absent for a layout
+   * nothing will come back to, which is every one but a `LayoutState`'s and costs nothing there.
+   */
+  records?: Records;
+  /** What a layout of part of the tree may take from the last one; see `Reuse`. */
+  reuse?: Reuse;
 }
 
-function newCache(): MeasureCache {
-  return {
+/**
+ * What a layout that is of a tree it has laid out before may keep of that (SIG-771).
+ *
+ * A node's placement is a function of its subtree and of the arguments its parent gave it, so a
+ * node that nothing beneath it changed and that is asked for again **at the same box, the same
+ * containing blocks and the same limit** is the answer it already gave -- the same objects,
+ * which is also how the walk that writes a layout back finds a subtree it has nothing to do for.
+ * `dirty` is every node a change can have reached, which is what is not asked about.
+ */
+export interface Reuse {
+  dirty: ReadonlySet<LayoutNode>;
+  /** The results handed back as they were, which stand at the place they stood at. */
+  reused: WeakSet<LayoutResult>;
+  /** The results something moved after they were placed, a scroll above them among it. */
+  moved: WeakSet<LayoutResult>;
+  /** How many were handed back, for a test to say a layout reached what it means to. */
+  count: number;
+}
+
+export function newCache(records?: Records): MeasureCache {
+  const cache: MeasureCache = {
     holds: new WeakMap(),
     measured: new WeakMap(),
     percents: new WeakMap(),
     reads: new WeakMap(),
   };
+  if (records) {
+    cache.records = records;
+  }
+  return cache;
+}
+
+/**
+ * What `layoutNode()` was called with for a node, and what it came back with (SIG-771).
+ *
+ * The arguments are what a later layout of just this subtree needs to give the same answer a
+ * layout of the whole tree would: a node's placement is a function of its subtree, the box its
+ * parent gave it, the containing blocks an out-of-flow descendant is placed against, and the
+ * width limit a row handed it -- and the parent's own placement is what those four come from.
+ * `x` and `y` are the position the node was **asked** for, before any ancestor's scroll moved
+ * it, which is why they are kept apart from `result.box`: the difference is the shift to put back.
+ */
+export interface NodeRecord {
+  frames: Frames;
+  height: number;
+  /** Where this node's result sits in its parent's `children`, which is the matching index. */
+  index: number;
+  limit: number | undefined;
+  /** The layout it was written in, which is how a node placed twice in one is found. */
+  pass: number;
+  /** The parent's record, which is how a change climbs; `undefined` for the root. */
+  parent: NodeRecord | undefined;
+  result: LayoutResult;
+  width: number;
+  x: number;
+  y: number;
+}
+
+/** The records of one `LayoutState`, and what is known about whether they can be trusted. */
+export interface Records {
+  /** Set when one node was placed twice in a layout, which a record per node cannot describe. */
+  ambiguous: boolean;
+  pass: number;
+  table: WeakMap<LayoutNode, NodeRecord>;
+}
+
+/**
+ * Remembers where a node was placed, and tells its children whose they are.
+ *
+ * @param records - The state's records.
+ * @param node - The node that was placed.
+ * @param result - Where it ended up.
+ * @param args - What `layoutNode()` was asked.
+ */
+function record(
+  records: Records,
+  node: LayoutNode,
+  result: LayoutResult,
+  width: number,
+  height: number,
+  x: number,
+  y: number,
+  frames: Frames,
+  limit: number | undefined
+): void {
+  // written over the node's own record where it has one rather than made again: a layout of the
+  // whole tree places every node, and a record per node per layout was most of what remembering
+  // cost. The children's `parent` is this object, so it has to stay the one object
+  let own = records.table.get(node);
+  if (own) {
+    if (own.pass === records.pass) {
+      // one node in two places of one tree: its record could say only one of them, and a change
+      // to it would be applied to whichever it said
+      records.ambiguous = true;
+    }
+    own.frames = frames;
+    own.height = height;
+    own.index = 0;
+    own.limit = limit;
+    own.parent = undefined;
+    own.pass = records.pass;
+    own.result = result;
+    own.width = width;
+    own.x = x;
+    own.y = y;
+  } else {
+    own = {
+      frames,
+      height,
+      index: 0,
+      limit,
+      parent: undefined,
+      pass: records.pass,
+      result,
+      width,
+      x,
+      y,
+    };
+    records.table.set(node, own);
+  }
+
+  const children = node.children;
+  if (!children) {
+    return;
+  }
+  for (let i = 0; i < result.children.length; i++) {
+    const child = children[i];
+    const at = child && records.table.get(child);
+    // only one placed in this pass, by this result: a hidden child has no record of its own, and
+    // one left from an earlier layout is not this node's to claim
+    if (at && at.result === result.children[i]) {
+      at.parent = own;
+      at.index = i;
+    }
+  }
 }
 
 /** One measurement a node has had this pass, and what it was asked. */
-interface Measured {
+export interface Measured {
   readonly at: MeasureAt;
   readonly result: Reached;
 }
@@ -431,7 +567,7 @@ const sameWidth = (a: number | undefined, b: number | undefined): boolean =>
  * @param error - What a layout threw.
  * @returns What to throw instead.
  */
-function deepTreeError(error: unknown): unknown {
+export function deepTreeError(error: unknown): unknown {
   if (error instanceof RangeError && /call stack/i.test(error.message)) {
     return new RangeError(
       'The tree is nested too deeply to lay out: layout recurses once per level and ran out of ' +
@@ -489,19 +625,47 @@ function checkSize(entry: string, name: string, size: unknown): void {
  *   number of cells, 0 or more, and one where the tree is nested too deeply for the call stack.
  */
 export function layoutTree(root: LayoutNode, opts: LayoutOptions): LayoutResult {
+  return layoutTreeInto(root, opts);
+}
+
+/**
+ * `layoutTree()`, remembering where everything went in a `LayoutState` (SIG-771).
+ *
+ * Not exported from the package: a state is what `relayoutTree()` is handed a change against, and
+ * both are the renderer's. Cold, which is to say it forgets whatever the state held, because a
+ * caller asking for a whole layout is not telling it what changed.
+ *
+ * @param root - The node to lay out.
+ * @param opts - The space available, as `layoutTree()` takes it.
+ * @param state - Where to keep the measurements and the placements.
+ * @returns The laid-out tree.
+ */
+export function layoutTreeInto(
+  root: LayoutNode,
+  opts: LayoutOptions,
+  state?: LayoutState
+): LayoutResult {
   checkSize('layoutTree()', 'opts.width', opts.width);
   if (opts.height !== undefined) {
     checkSize('layoutTree()', 'opts.height', opts.height);
   }
   try {
-    return placeTree(root, opts);
+    state?.reset();
+    return placeTree(root, opts, state);
   } catch (error) {
     throw deepTreeError(error);
   }
 }
 
-function placeTree(root: LayoutNode, opts: LayoutOptions): LayoutResult {
-  const cache = newCache();
+export function placeTree(
+  root: LayoutNode,
+  opts: LayoutOptions,
+  state?: LayoutState
+): LayoutResult {
+  const cache = state ? state.cache : newCache();
+  if (state) {
+    state.records.pass++;
+  }
   const { style } = root;
   const axis = axisOf(style);
   const inset = insets(style, axis);
@@ -564,10 +728,14 @@ function placeTree(root: LayoutNode, opts: LayoutOptions): LayoutResult {
   // the root is the containing block for both until something positioned
   // intervenes: `fixed` means the canvas, and the canvas is what the root is
   const frame: Box = { height, width, x: offset.x, y: offset.y };
-  return layoutNode(root, width, height, offset.x, offset.y, cache, {
+  const result = layoutNode(root, width, height, offset.x, offset.y, cache, {
     absolute: frame,
     fixed: frame,
   });
+  if (state) {
+    state.settle(root, opts, result);
+  }
+  return result;
 }
 
 /**
@@ -766,7 +934,7 @@ interface MeasureAt {
  * @param cache - What this pass has measured already.
  * @returns The intrinsic size.
  */
-function measure(node: LayoutNode, asked: MeasureAt, cache: MeasureCache): Reached {
+export function measure(node: LayoutNode, asked: MeasureAt, cache: MeasureCache): Reached {
   // a height is part of the question only for a node that reads one, and handing
   // every node the height its ancestors happened to be in would key each of them
   // by it: the cache that keeps this from being the node count times the depth
@@ -828,7 +996,7 @@ function measure(node: LayoutNode, asked: MeasureAt, cache: MeasureCache): Reach
  * @param cache - What this pass has settled, so the walk below is taken once per node.
  * @returns Whether the height is part of the question.
  */
-function readsHeight(node: LayoutNode, cache: MeasureCache): boolean {
+export function readsHeight(node: LayoutNode, cache: MeasureCache): boolean {
   const { style } = node;
   const own =
     (style.flexWrap !== 'nowrap' &&
@@ -873,7 +1041,7 @@ function readsHeight(node: LayoutNode, cache: MeasureCache): boolean {
  * @param cache - What this pass has settled.
  * @returns Whether a column that wraps is in the subtree.
  */
-function holdsWrappingColumn(node: LayoutNode, cache: MeasureCache): boolean {
+export function holdsWrappingColumn(node: LayoutNode, cache: MeasureCache): boolean {
   if (node.measure) {
     return false;
   }
@@ -923,7 +1091,7 @@ function holdsWrappingColumn(node: LayoutNode, cache: MeasureCache): boolean {
  * @param cache - What this pass has settled, so the walk below is taken once per node.
  * @returns Whether a percentage height beneath the node, or on it, moves with the room.
  */
-function readsPercentHeight(node: LayoutNode, cache: MeasureCache): boolean {
+export function readsPercentHeight(node: LayoutNode, cache: MeasureCache): boolean {
   const { style } = node;
   const own =
     style.height.type === 'percent' ||
@@ -1932,7 +2100,58 @@ function layoutOutOfFlow(
  * @param frames - What an out-of-flow descendant is placed against.
  * @returns The laid-out subtree.
  */
-function layoutNode(
+export function layoutNode(
+  node: LayoutNode,
+  width: number,
+  height: number,
+  x: number,
+  y: number,
+  cache: MeasureCache,
+  frames: Frames,
+  limit?: number
+): LayoutResult {
+  const { records, reuse } = cache;
+  if (reuse && records && !reuse.dirty.has(node)) {
+    const before = records.table.get(node);
+    if (
+      before &&
+      before.pass !== records.pass &&
+      before.width === width &&
+      before.height === height &&
+      before.x === x &&
+      before.y === y &&
+      before.limit === limit &&
+      // placed where it was asked for, which an ancestor's scroll would have moved it from: a
+      // result that has been moved is not the one to hand back, and is laid out again
+      before.result.box.x === x &&
+      before.result.box.y === y &&
+      sameFrames(before.frames, frames)
+    ) {
+      before.pass = records.pass;
+      reuse.reused.add(before.result);
+      reuse.count++;
+      return before.result;
+    }
+  }
+  const result = placeNode(node, width, height, x, y, cache, frames, limit);
+  if (records) {
+    record(records, node, result, width, height, x, y, frames, limit);
+  }
+  return result;
+}
+
+/** Whether two sets of containing blocks are the same rectangles. */
+function sameFrames(a: Frames, b: Frames): boolean {
+  return a === b || (sameBox(a.absolute, b.absolute) && sameBox(a.fixed, b.fixed));
+}
+
+/** Whether two boxes are the same rectangle. */
+function sameBox(a: Box, b: Box): boolean {
+  return a === b || (a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height);
+}
+
+/** What `layoutNode()` does, apart from remembering that it did (SIG-771). */
+function placeNode(
   node: LayoutNode,
   width: number,
   height: number,
@@ -2030,8 +2249,10 @@ function layoutNode(
   // divides: scrolling must move the result, not the arithmetic
   const scroll = clips(style) ? node.scroll : undefined;
   if (scroll && (scroll.x !== 0 || scroll.y !== 0)) {
+    const { reuse } = cache;
     for (const child of children) {
-      shift(child, -scroll.x, -scroll.y);
+      shift(child, -scroll.x, -scroll.y, reuse !== undefined);
+      reuse?.moved.add(child);
     }
   }
 
@@ -2045,13 +2266,21 @@ function layoutNode(
  * @param dx - Cells to move right.
  * @param dy - Cells to move down.
  */
-function shift(result: LayoutResult, dx: number, dy: number): void {
-  result.box.x += dx;
-  result.box.y += dy;
-  result.content.x += dx;
-  result.content.y += dy;
+export function shift(result: LayoutResult, dx: number, dy: number, copy = false): void {
+  if (copy) {
+    // new boxes rather than the same ones moved: a layout that keeps results from the last one
+    // hands the elements the objects they already hold, and a box moved under them is a box
+    // nothing can compare against where it was (SIG-771)
+    result.box = { ...result.box, x: result.box.x + dx, y: result.box.y + dy };
+    result.content = { ...result.content, x: result.content.x + dx, y: result.content.y + dy };
+  } else {
+    result.box.x += dx;
+    result.box.y += dy;
+    result.content.x += dx;
+    result.content.y += dy;
+  }
   for (const child of result.children) {
-    shift(child, dx, dy);
+    shift(child, dx, dy, copy);
   }
 }
 

@@ -55,6 +55,7 @@ import { graphemes, maxOf, stringWidth } from '../width/index.js';
 import { words as wordsOf } from '../wrap/breaks.js';
 import { wrap } from '../wrap/index.js';
 import { announceFocus, checkFocusWrite } from './focus.js';
+import { handlersMoved } from './handler-epoch.js';
 
 /** The host types. Everything above resolves to these three. */
 export type ElementType = 'box' | 'raw' | 'text';
@@ -549,6 +550,8 @@ export class Element implements LayoutNode {
   scroll: { x: number; y: number } | undefined;
 
   #children: Element[] = [];
+  #onLayout: LayoutHandler | undefined;
+  #onResize: ResizeHandler | undefined;
   #parent: Element | undefined;
   #tree: TreeImpl | undefined;
   #classes: string[] = [];
@@ -1296,7 +1299,18 @@ export class Element implements LayoutNode {
    *
    * A throw propagates to whatever was laying out, as `onScroll`'s does.
    */
-  onResize: ResizeHandler | undefined;
+  get onResize(): ResizeHandler | undefined {
+    return this.#onResize;
+  }
+
+  set onResize(handler: ResizeHandler | undefined) {
+    this.#onResize = handler;
+    // an incremental layout looks for hooks only in what it lays out again (SIG-771), so one put
+    // on an element that was already placed has to say so
+    if (this.box !== undefined) {
+      handlersMoved();
+    }
+  }
 
   /**
    * What this element does after **every** layout that reached it.
@@ -1320,7 +1334,16 @@ export class Element implements LayoutNode {
    *
    * A throw propagates to whatever was laying out, as `onResize`'s does.
    */
-  onLayout: LayoutHandler | undefined;
+  get onLayout(): LayoutHandler | undefined {
+    return this.#onLayout;
+  }
+
+  set onLayout(handler: LayoutHandler | undefined) {
+    this.#onLayout = handler;
+    if (this.box !== undefined) {
+      handlersMoved();
+    }
+  }
 
   /** A `raw` element's painter, for the paint walk. */
   get rawPaint(): RawPaint | undefined {

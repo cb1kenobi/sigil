@@ -141,7 +141,10 @@ the entry it belongs to.
   node's subtree is re-measured once per ancestor level, which is the node count
   times the depth rather than the node count -- a 5.3x multiplier at eight levels
   deep, on the most expensive operation in the stack. Per call, not persistent:
-  content changes between frames and invalidating is the renderer's job.
+  content changes between frames and invalidating is the renderer's job. That is
+  true of `layoutTree()` and still is; the renderer's own layout keeps its
+  measurements between frames and drops the ones a change can reach, which is
+  "Incremental layout" at the end of this file (SIG-771).
 - **`insets()` already answers for the axis.** Asking it and then swapping main
   for cross again gave a row container the _vertical_ inset as its main one, so
   a `content-box` child with `padding-left` came out three rows tall.
@@ -3488,3 +3491,92 @@ the entry it belongs to.
   anything is drawn over the scrolled area -- a border, a status line, an overlay
   -- which is most of the cases worth having. Revisit it behind a profile, and
   only for a pane that owns its full width.
+
+### Incremental layout: a change lays out the part of the tree it reaches (SIG-771)
+
+- **A frame lays out from the first node whose measure did not change, and the
+  boundary is found by asking rather than declared.** `relayoutTree()` takes the
+  nodes a frame was told changed, forgets what each of them and their ancestors
+  measured, and climbs from each: a node is where the climb stops when measuring
+  it again, at every width and height it had been measured at, gives the answer it
+  gave, with the same flags (`reads`, `holds`, `percents`) and the same answer to
+  "has children". Everything beneath that node is laid out again at the box it
+  had, and the result is spliced into its parent's. A `setText()` to another text
+  of the same width stops at the text; the cost of the frame is that text's own
+  wrap and nothing that grows with the tree. A style change always climbs one level,
+  since a style is what the parent's own placement reads. **A static rule -- a
+  fixed width and height is a boundary -- was written down and refused**, because
+  it is unsound here: `measure()` reports `min(content minimum, declared size)`, so
+  a wider word in a fixed-size box is a different minimum, an ancestor's cached
+  measure derives its own from it, and an ancestor that was never told is wrong.
+  The dynamic rule makes that edit climb, often to the root, which is no worse than
+  a whole layout and is never wrong.
+- **A node asked for again at the same inputs is handed back, not laid out.**
+  Climbing to the root re-places the root's children, and a transcript of ten
+  thousand rows only one of which changed should not re-place the other
+  nine thousand nine hundred and ninety-nine. A node nothing beneath it changed
+  that is asked for at the same width, height, origin, limit and containing blocks
+  -- compared by value -- is the object it was, and a walk that writes a layout back
+  onto elements skips it when its elements already hold that box, content and
+  clip. A node is never handed back that is a change, an ancestor of one, one that
+  an ancestor's scroll offset moved (its box is no longer where it was asked for),
+  or one that was out of the tree or somewhere else in it when it last was placed:
+  an element edited while detached records no mark, so what was measured of it
+  cannot be believed. A shift for a scroll **copies** the box it moves, in a
+  persistent layout, so that an element's `box` is never mutated under the walk
+  that compares it against the next one.
+- **What is incremental, and what is not.** Incremental: a text edit that keeps
+  its measure (flat, see below), a text or style edit whose climb stops below the
+  root, a scroll offset, and an append, remove or move wherever the container's own
+  measure is unchanged. Whole, from the root, with every untouched subtree handed
+  back: an edit that climbs to the root (a wider word, a row appended to a root whose
+  size depends on it). Fully cold, as before this entry: the first frame and any
+  `full` layout (a media change), a canvas of another size, an auto-height or
+  auto-width canvas (inline mode, which sizes the canvas from the layout and so
+  lays out more than once), more than 64 changes in a frame, an `onLayout` or
+  `onResize` assigned to an element that was already laid out, a node placed twice
+  in one layout (so one record cannot say where it is), and a change to an element
+  that is out of the tree with no way up to the root.
+- **The marks are the contract, and a miss is silent.** What a frame lays out is
+  decided by what the tree and the restyler said changed: `marks.layout` and
+  `marks.children` (a content edit), a style that changed a layout property, and
+  the animator's layout writes. An incremental layout trusts them to be complete,
+  where a whole one trusted nothing -- so a property that affects layout and does
+  not mark is a bug that this makes visible and used to hide. The differential
+  catches it for the marks the tree makes today, by editing a real element tree
+  through its API (`test/renderer/incremental-layout.test.ts`); a new
+  layout-affecting write has to mark or it will be one frame stale.
+- **`onLayout` and `onResize` are accessors, and the registry is the arrange pass's.**
+  A walk of part of the tree finds only the hooks in it, so the arrange keeps the set
+  of elements that carry one, collects them every frame (`onLayout` is owed a call by
+  every layout), and prunes the ones that lost the hook or left the tree. A hook
+  assigned to an element already laid out cannot be seen by marking -- it is a plain
+  assignment -- so the setter moves a counter and the next layout is a whole one.
+- **Measured** (a loaded machine, so ranges and not points; `benchmark-incremental-layout.mjs`,
+  `runApp()` on 80x24, a column of rows under an `overflow: hidden` root, the median of
+  seven frames, the minimum round, 1,000 / 4,000 / 16,000 rows, before then after):
+  a `setText()` to the same width 6.7 / 17.9 / 79.8 ms to 0.07 / 0.13 / 0.68 ms for rows with a
+  size of their own, and 2.7 / 15.4 / 69.5 to 0.06 / 0.12 / 0.44 for rows without; a wider text
+  3.6 / 16.4 / 75.4 to 0.5 / 4.0 / 23.4, **still growing with n** because the climb ends at the
+  root and the root places every row; a row appended 22 / 77 / 329 to 8 / 38 / 160, also still
+  growing, for the same reason. What is left in the first is the paint's cull of the root's
+  children, not layout. The second and third are the next piece of work, and what they would
+  need is an index over the root's children rather than a re-placement of them.
+- **The driver is its own module, and that is the bundle's decision.** `layoutNode()`'s
+  reuse check and the records it writes are in `flex.ts`, where the hot path is;
+  `LayoutState`, `relayoutTree()` and the climb are in `incremental.ts`, imported
+  by the arrange pass and by nothing public. Left in `flex.ts` they added 4.6 kB to
+  the `layout` entry, which shares that chunk, and took it over its ceiling in
+  `dist.test.ts`; in a module of their own the entry grew by 1.3 kB, what the reuse check
+  costs and an app that lays out a tree once never loads the rest.
+- **Pinned by** `test/layout/incremental.test.ts` and the `an incremental layout, over
+  random trees and random edits` block of `layout-stress.test.ts` (a layout of the edited tree
+  against `layoutTree()`, box for box, over random text, style, scroll, append, remove and move
+  edits, which also counts that reuse was reached), `test/layout/incremental-boundary.test.ts`
+  (the text edit stops at the text, a climb hands back every row it did not touch, an element
+  edited while out of the tree), and `test/renderer/incremental-layout.test.ts` (the same through
+  the element API and `view.frame()`, comparing what the walk wrote). Each was sabotaged: a
+  `tellsTheSame()` that always says so, a reuse that ignores width, the dirty set, the scroll
+  check or the containing blocks, a walk that ignores the clip, a hook assignment that does not
+  count, and a purge of what was out of the tree each fail for their own reason. The differential
+  is the thing to widen first when a layout property is added.

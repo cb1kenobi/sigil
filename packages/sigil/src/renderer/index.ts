@@ -58,7 +58,7 @@ import { errorMessage } from '../util/error-message.js';
 import { hearTimersOn } from '../util/timed.js';
 import { createFrameStats } from './frame-stats.js';
 import { createFrameTimer } from './frame-timer.js';
-import { createLayoutPass } from './layout-pass.js';
+import { createLayoutPass, layoutChanges } from './layout-pass.js';
 import { createMedia } from './media.js';
 import {
   createHeldRoot,
@@ -1216,7 +1216,9 @@ export function render(component: () => Element, opts: RenderOptions = {}): Rend
       animated.paint.size > 0;
 
     if (needLayout) {
-      layoutInto();
+      // what the frame was told changed, which is how much of the tree a layout has to reach
+      // (SIG-771): nothing known when the whole frame is asked for, a rule of its own
+      layoutInto(full ? undefined : layoutChanges(marks, update.layout, animated.layout));
 
       // and again for anything the layout gave a size it did not know about, where
       // that changed the tree. The offset is not the only input to a windowed list's
@@ -1236,14 +1238,15 @@ export function render(component: () => Element, opts: RenderOptions = {}): Rend
       // window that has gone. Draining is also what forgets the rows the new
       // window displaced in this frame rather than the next
       settleResized(resized, () => {
-        drainMarks();
+        const again = drainMarks();
         // the same three steps the frame already took, in the same order and
         // through the same two functions: hand the marks over, settle the styles,
         // show the animator what moved and present what it answers. What the second
         // settle's `Update` carries that the first's could not is the rows a handler
         // just built, which is the whole of why `animate()` is given it
-        animate(settleStyles(root, restyler).paint);
-        layoutInto();
+        const settled = settleStyles(root, restyler);
+        const second = animate(settled.paint);
+        layoutInto(layoutChanges(again, settled.layout, second.layout));
       });
       shiftedUnderSelection();
     }
