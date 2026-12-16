@@ -1104,6 +1104,38 @@ scripts it will not run are something a caller has to be told; they arrive as
   `exit` loses every time, and the test fails when the helper is switched back to `exit`.
   `close` waits for every holder of the pipe, which is safe here because the manager's stdio
   is piped to the installer and not inherited from the host.
+- **A stop test's short deadline does not start until the tree has written its pids, and a
+  cleanup signal ignores a process that has already gone (SIG-1198).** `run()` arms its timeout
+  when `spawn()` returns, which is before the process is scheduled, and the stop tests use a few
+  seconds so a group that ignores the signal is still distinguished from one that ends. Under
+  load those seconds were gone before the stub had written a pid, and before the Windows
+  stand-in had been told the platform was Windows: the deadline fired on the real platform,
+  `taskkill` never ran, and the failure was `grandchild never wrote its pid`, or a stop that
+  never named `taskkill /T /F exited 1`, or a message that did not yet contain `npm warn still
+  going`. The same tests then bounded the wall clock at the timeout plus five seconds, which is
+  when a kill escalates to `SIGKILL`, so a correct stop that was slow to be scheduled failed the
+  bound while the message still said `was stopped.` The configured timeout stays what the
+  message reports. What changed is when it starts: `holdDeadline()` parks that one timer until
+  both pid files exist, and for the Windows stand-in until `process.platform` has been flipped,
+  then runs the original delay. The line the message has to contain is written before those pid
+  files, so the files existing means the line was already printed. The grandchild's pid is
+  written once, by the manager at `spawn()`; the child's script does not write it again, because
+  that second write truncates the file and a reader can see it empty. A cleanup that checked
+  `running()` and then called `process.kill` threw `ESRCH` when the process exited in the gap,
+  which failed the cursor test after its assertions had passed; `reap()` is the one cleanup and
+  it swallows only that code, from `process.kill`. `host.kill` does not throw `ESRCH`. The
+  cleanup test is skipped on Windows, where `reap()`'s `SIGCONT` is not a signal. Pinned by a
+  manager that waits longer than its timeout before it writes a pid, which is then stopped with
+  the line it printed, and by signalling a pid that has already exited. The first fails when the
+  deadline is not parked; the second throws `ESRCH` when the catch is taken out. **Left alone:**
+  the test that a Ctrl-Z longer than the timeout does not count against it. That installer runs
+  in another process, so `holdDeadline()` cannot park its timer, and parking the delay would not
+  give the time back: `hold()` subtracts `performance.now()` since the timer was created. The
+  stop lasts `timeout + 500` because a stop longer than the whole budget is the subject, and the
+  test then waits out whatever running time was left. A budget large enough to absorb a slow
+  start makes that stop and that wait grow together, past the test's own 60 s. It is the 6 s
+  timeout.
+
 - **`--allow-scripts` is the opt-in, and it is two installs, because the names have to come
   first (SIG-1045).** The planner's rule is that before anything runs, one line names the
   packages whose scripts will. Nothing is known about a package until it has been fetched,
