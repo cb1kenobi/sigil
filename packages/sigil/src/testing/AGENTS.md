@@ -1899,7 +1899,7 @@ What was converted instead of waited for, by what it was really about:
 - **A holder that must be in first**: the lock file says so (`taken()` in
   `lock.test.ts`, which was `sleep(30)`).
 - **An event that arrives after a turn of the loop**: the thing reporting it
-  (`terminal.closed` in the closed-pipe fixture, a marker file in the `.load`
+  (`terminal.closed` in `terminal/signals.test.ts`, a marker file in the `.load`
   loop of `examples/ts-repl`).
 
 **Checked by making the thing waited for slow, not by hoping the runner is.** The

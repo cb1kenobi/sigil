@@ -150,16 +150,17 @@ afterEach(async () => {
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 /**
- * Waits for the frame a write asked for to have reported what it threw, and then for whatever
- * that report queued, so an expectation of the exact text still sees a second line that the report itself
- * queued. One written by a later frame is not waited for, which is the absence half and not this one.
+ * Waits for the frame a write asked for to have reported what it threw, and then for one more
+ * frame timer's worth, so an expectation of the exact text still sees a report written twice.
  *
- * A fixed wait for the frame timer is a guess a loaded runner overruns (SIG-1172): the report is
- * what is observable, so it is what is waited for.
+ * The first half is not a fixed wait, because a loaded runner overruns one (SIG-1172): the report is
+ * what is observable, so it is what is waited for. The second half is, because it is the absence
+ * half: a repeated report has nothing to wait for, and stopping at the first one would let the
+ * exact-text checks pass over a second.
  */
 async function reported(text: string): Promise<void> {
   await until(() => expect(stderr.join('')).toContain(text));
-  await settle();
+  await new Promise<void>((resolve) => setTimeout(resolve, 100));
 }
 
 /** A schema whose one command runs `body`, and what `crashes` it says. */
