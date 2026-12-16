@@ -1,7 +1,8 @@
 import { completionSpec } from '../../src/completion/spec.js';
 import { createConfig, object } from '../../src/config/index.js';
 import { escapeControls } from '../../src/error-handler.js';
-import { createSections, renderHelp, resolveHelp } from '../../src/help/index.js';
+import { renderHelp, resolveHelp } from '../../src/help/index.js';
+import { createSections } from '../../src/help/sections.js';
 import { main } from '../../src/index.js';
 import type { CommandRegistry } from '../../src/parser/command/command-registry.js';
 import { initCommand } from '../../src/parser/command/init-command.js';

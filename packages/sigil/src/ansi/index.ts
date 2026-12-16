@@ -9,7 +9,7 @@ import {
 import { hasAnsi, strip } from './strip.js';
 import { createStyler, type Styler } from './style.js';
 
-export { codes, CSI, ESC, type StyleName } from './codes.js';
+export { CSI, ESC, type StyleName } from './codes.js';
 export { type ColorLevel, type ColorSupportOptions, supportsColor } from './color-support.js';
 export { hexChannels } from './hex.js';
 export { supportsHyperlinks } from './hyperlinks.js';

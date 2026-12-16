@@ -1,9 +1,9 @@
 import { ctrl, runOnTerminal } from '@ttylabs/sigil/testing';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 
 /**
  * What only the entry can show: the whole process, over a terminal on stdin and stdout
@@ -115,7 +115,13 @@ describe('the entry with Ctrl-C reaching a line that is running', () => {
     'should stop a synchronous loop in a loaded file, and run none of the rest of it',
     async () => {
       const home = mkdtempSync(join(state, 'loop-'));
-      writeFileSync(join(home, 'loop.ts'), 'for (;;) {}\nconsole.log("AFTER-LOOP")\n');
+      // the file says when it is looping, which is what the signal is waiting for: a fixed delay
+      // was a guess at when a loaded runner would have loaded it (SIG-1172)
+      const started = join(home, 'started');
+      writeFileSync(
+        join(home, 'loop.ts'),
+        `process.getBuiltinModule('node:fs').writeFileSync(${JSON.stringify(started)}, '');\nfor (;;) {}\nconsole.log("AFTER-LOOP")\n`
+      );
       const running = runOnTerminal({
         columns: 100,
         cwd: home,
@@ -127,7 +133,10 @@ describe('the entry with Ctrl-C reaching a line that is running', () => {
       try {
         await running.waitFor(/TypeScript on Node v\d+/, { timeout: 20_000 });
         await running.press(...'.load loop.ts', '\r');
-        await new Promise((done) => setTimeout(done, 1500));
+        await vi.waitFor(() => expect(existsSync(started)).toBe(true), {
+          interval: 25,
+          timeout: 20_000,
+        });
         running.kill('SIGINT');
         await running.press(...'6 * 7', '\r');
         await running.waitFor(/^42$/m, { timeout: 20_000 });

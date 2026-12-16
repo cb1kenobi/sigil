@@ -7,6 +7,7 @@ import { lockPath, withMountLock } from '../../../src/extensions/install/lock.js
 import { CLIError } from '../../../src/util/cli-error.js';
 import { tgz } from '../../tar.js';
 import { tempDir } from '../../temp.js';
+import { until } from '../../until.js';
 import { readRecords, sigilPkg } from './helpers.js';
 import {
   chmodSync,
@@ -52,6 +53,16 @@ function gate(): { open: () => void; opened: Promise<void> } {
 const sleep = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
 
 /**
+ * Resolves once a holder has the lock on `mount`, which the lock file says.
+ *
+ * What the tests below were waiting for with `sleep(30)`: the first holder has to be in before
+ * the second one asks, and a delay is a guess at when that is (SIG-1172). The sleeps that are
+ * left are the ones asserting that a second holder has **not** got in, where a wait is the point.
+ */
+const taken = (mount = 'deploy'): Promise<void> =>
+  until(() => expect(existsSync(lockPath(dir, mount))).toBe(true));
+
+/**
  * Has the system say no process has this pid, as it does for one that exited.
  *
  * A real exited process's pid would do, and is what `lock-processes.test.ts` uses,
@@ -85,7 +96,7 @@ describe('a lock on one mount', () => {
       events.push('one out');
     });
 
-    await sleep(30);
+    await taken();
 
     const two = withMountLock(dir, 'deploy', () => {
       events.push('two in');
@@ -104,7 +115,7 @@ describe('a lock on one mount', () => {
     const held = withMountLock(dir, 'a', () => first.opened);
     let ran = false;
 
-    await sleep(30);
+    await taken('a');
     await withMountLock(dir, 'b', () => {
       ran = true;
     });
@@ -167,7 +178,7 @@ describe('a lock on one mount', () => {
     const first = gate();
     const held = withMountLock(dir, 'deploy', () => first.opened);
 
-    await sleep(30);
+    await taken();
 
     const error = await withMountLock(dir, 'deploy', () => 'never', { wait: 150 }).catch(
       (e: unknown) => e
@@ -206,7 +217,7 @@ describe('a lock on one mount', () => {
     const first = gate();
     const held = withMountLock(dir, 'deploy', () => first.opened);
 
-    await sleep(30);
+    await taken();
     // somebody else's lock is in the file now, as after a takeover
     writeFileSync(file, 'someone-else');
     first.open();
@@ -290,7 +301,7 @@ describe('an install under the lock', () => {
     const first = gate();
     const held = withMountLock(dir, 'deploy', () => first.opened);
 
-    await sleep(30);
+    await taken();
 
     const done = installExtension(pack('1.0.0'), { dir });
 
@@ -308,7 +319,7 @@ describe('an install under the lock', () => {
     const first = gate();
     const held = withMountLock(dir, 'deploy', () => first.opened);
 
-    await sleep(30);
+    await taken();
 
     const done = uninstallExtension('deploy', { dir });
 
@@ -334,7 +345,7 @@ describe('an install under the lock', () => {
     const first = gate();
     const held = withMountLock(dir, 'deploy', () => first.opened);
 
-    await sleep(30);
+    await taken();
 
     const done = linkExtension(source, { dir });
 

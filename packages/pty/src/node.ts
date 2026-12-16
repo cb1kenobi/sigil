@@ -98,10 +98,27 @@ export function endsReadAtHangup(uv: string | undefined, platform: string): bool
 }
 
 /**
- * Opens the terminal's other end in this process, so that the kernel does not hang the
- * terminal up when the child ends. See `endsReadAtHangup()`: with it held, the output is
- * read to its end and node-pty reports the exit once its own 200 ms wait for the hangup
- * is over, instead of at the hangup.
+ * Whether the kernel throws away what a child wrote and nobody has read, a moment after
+ * the child calls `exit`.
+ *
+ * macOS does, about 650 ms after: a child that wrote a kilobyte or less and exited while the host was not reading,
+ * for that long, lost all of it -- measured with the master read directly, so it is gone
+ * before libuv could have been asked. A longer write was not at risk because a macOS
+ * terminal holds about a kilobyte, so the child is still waiting for the host to read when
+ * the host looks. Linux keeps what was written until it is read.
+ */
+export function discardsUnreadOutput(platform: string): boolean {
+  return platform === 'darwin';
+}
+
+/**
+ * Opens the terminal's other end in this process, so that the kernel neither hangs the
+ * terminal up when the child ends nor discards what is unread. See `endsReadAtHangup()`
+ * and `discardsUnreadOutput()`: with it held, the output is read to its end. On Linux
+ * node-pty then reports the exit once its own 200 ms wait for the hangup is over, instead
+ * of at the hangup; on macOS the exit is as prompt as it was, because a child with unread
+ * output is reaped once the host reads. Until then it is still in the kernel's exit path,
+ * and a write to it is echoed, as `write()` says.
  *
  * The device is reached through node-pty's `ptsName`, which is not in its types. A name
  * it does not give, or a device that cannot be opened, leaves things as they were.
@@ -189,9 +206,11 @@ export function spawnNode(launch: Launch, deliver: (data: Uint8Array) => void): 
   }
   // opened before anything is read, which is before the hangup of a child that has already
   // ended can be seen: the kernel asks whether the terminal is hung up when it is polled
-  const release = endsReadAtHangup(process.versions.uv, process.platform)
-    ? holdSlave(child)
-    : undefined;
+  const release =
+    endsReadAtHangup(process.versions.uv, process.platform) ||
+    discardsUnreadOutput(process.platform)
+      ? holdSlave(child)
+      : undefined;
   const encoder = new TextEncoder();
   child.onData((data) => {
     deliver(typeof data === 'string' ? encoder.encode(data) : data);
@@ -239,12 +258,14 @@ export function spawnNode(launch: Launch, deliver: (data: Uint8Array) => void): 
     },
     write(data) {
       // a terminal outlives its child until the host has read the hangup -- held open here
-      // under Node 22, and for as long as the read takes to arrive under any -- and its line
-      // discipline is still there, and echoes what is written to it back as though the child
-      // had written it: a key typed as the child ends has nowhere to go. So it is dropped,
-      // whichever Node this is. Windows has no line discipline to echo and drops what fails
-      // above. The child is asked about only at a write, and a write in the moment between
-      // its end and this question is echoed
+      // on Linux under Node 22 and on macOS, and for as long as the read takes to arrive
+      // anywhere else -- and its line discipline is still there, and echoes what is
+      // written to it back as though the child had written it: a key typed as the child
+      // ends has nowhere to go. So it is dropped, whichever Node this is. Windows has no
+      // line discipline to echo and drops what fails above. The child is asked about only
+      // at a write, and a write in the moment between its end and this question is
+      // echoed. On macOS that moment lasts as long as the host did not read, since a child
+      // with unread output is still in the kernel's exit path and `kill(pid, 0)` succeeds
       if (!windows && processIsGone(child.pid)) {
         return;
       }

@@ -1384,8 +1384,13 @@ const CEILINGS: Record<string, [kib: number, measured: number]> = {
   'internal/routes': [32, 16_234],
   // SIG-1222: 7,242 B over eight files, the entry included -- `inEnglish()`, the two usage-line rules, `descriptionLine()` and
   // `splitDiagnostic()`, and none of the help screen: `usageTakesOptions()` moved into the leaf
-  // `command-slot.ts` for that, since beside `renderHelp()` it brought the whole help graph, 201,390 B
-  'internal/toolchain': [16, 7_242],
+  // `command-slot.ts` for that, since beside `renderHelp()` it brought the whole help graph, 201,390 B.
+  // SIG-1229: 215,348 B over forty-three, from 7,242 over eight, when `emit()`, `Expr`,
+  // `templateError()`, `templateDiagnostic()` and `textValue()` joined it from `./template`.
+  // They live in `template/ir.ts`, which is built on the renderer, so the entry's graph is the
+  // renderer's now, and that is accepted: `@ttylabs/cli` imports `./template` in the same
+  // process, so it loads that graph either way, and no app or copied component imports this entry
+  'internal/toolchain': [420, 215_348],
   'jsx-dev-runtime': [358, 183_070],
   'jsx-runtime': [358, 182_836],
   // SIG-338: the signal graph and the owner tree, which is what `touchOnLeave()`'s effect
@@ -1972,9 +1977,14 @@ const PLUMBING = [
 const TOOLCHAIN = [
   'commandSlotIsOptional',
   'descriptionLine',
+  'emit',
+  'Expr',
   'inEnglish',
   'sleepSync',
   'splitDiagnostic',
+  'templateDiagnostic',
+  'templateError',
+  'textValue',
   'usageTakesOptions',
 ];
 

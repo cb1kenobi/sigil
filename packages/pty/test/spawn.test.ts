@@ -1,5 +1,5 @@
 import { spawn } from '../src/index.js';
-import { endsReadAtHangup, nodeExit } from '../src/node.js';
+import { discardsUnreadOutput, endsReadAtHangup, nodeExit } from '../src/node.js';
 import { events, fixture, read } from './helpers.js';
 import { strip } from '@ttylabs/sigil/ansi';
 import { spawnSync } from 'node:child_process';
@@ -217,6 +217,30 @@ describe('spawn() under Node', () => {
 
       expect(exit).toStrictEqual({ code: 3, signal: null });
       expect(atExit).toBe(6003);
+    }
+  );
+
+  it.skipIf(windows)(
+    'should hand over a small output the host was too busy to read for a second (SIG-1243)',
+    async () => {
+      // 500 bytes fit in any terminal, so the child is gone long before the host looks.
+      // macOS throws away what is unread about 650 ms after that, and a host that was blocked
+      // for a second saw none of it, with `exited` resolving as though there had been none.
+      // The wait is synchronous: nothing is read, and nothing is reported, until it is over
+      const pty = spawn(process.execPath, [fixture('flood.mjs'), '500']);
+      let bytes = 0;
+      pty.onData((data) => {
+        bytes += data.length;
+      });
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500);
+      let atExit = -1;
+      const exit = await pty.exited.then((e) => {
+        atExit = bytes;
+        return e;
+      });
+
+      expect(exit).toStrictEqual({ code: 3, signal: null });
+      expect(atExit).toBe(503);
     }
   );
 
@@ -566,6 +590,14 @@ describe('endsReadAtHangup()', () => {
     expect(endsReadAtHangup('1.51.0', 'win32')).toBe(false);
     expect(endsReadAtHangup(undefined, 'linux')).toBe(false);
     expect(endsReadAtHangup('', 'linux')).toBe(false);
+  });
+});
+
+describe('discardsUnreadOutput()', () => {
+  it('should be true on macOS and nowhere else', () => {
+    expect(discardsUnreadOutput('darwin')).toBe(true);
+    expect(discardsUnreadOutput('linux')).toBe(false);
+    expect(discardsUnreadOutput('win32')).toBe(false);
   });
 });
 

@@ -217,6 +217,8 @@ appendFileSync(env.STUB_LOG, JSON.stringify({
   manifest: existsSync('package.json') ? JSON.parse(readFileSync('package.json', 'utf8')) : null,
   bunfig: existsSync('bunfig.toml') ? readFileSync('bunfig.toml', 'utf8') : null,
   scriptEnv: Object.entries(env).filter(([key]) => key.toLowerCase() === 'npm_config_ignore_scripts'),
+  yarnEnv: Object.entries(env).filter(([key]) => key.toLowerCase() === 'yarn_ignore_scripts'),
+  yarnrc: process.argv.includes('--use-yarnrc') && existsSync(process.argv[process.argv.indexOf('--use-yarnrc') + 1]) ? readFileSync(process.argv[process.argv.indexOf('--use-yarnrc') + 1], 'utf8') : null,
   modules: existsSync('node_modules') ? require('node:fs').readdirSync('node_modules').sort() : null,
   registry: Object.fromEntries(Object.entries(env).filter(([key]) => /^(npm|pnpm|bun)_config_registry$/i.test(key))),
 }) + '\\n');
@@ -226,7 +228,7 @@ if (env.STUB_TTY) {
   writeFileSync(env.STUB_TTY, result);
 }
 if (process.argv[2] === '--version') { process.stdout.write((env.STUB_VERSION ?? '1.22.22') + '\\n'); process.exit(0); }
-if (process.argv[2] === 'config') { if (env.STUB_CONFIG === 'fail') process.exit(2); process.stdout.write((env.STUB_CONFIG ?? 'undefined') + '\\n'); process.exit(0); }
+if (process.argv[2] === 'config') process.exit(0);
 if (env.STUB_IGNORE_TERM) process.on('SIGTERM', () => {});
 // before any pid: a deadline that starts at spawn() is already running while this waits
 if (env.STUB_LAG) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(env.STUB_LAG));
