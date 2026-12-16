@@ -596,9 +596,13 @@ export function TerminalView(props: TerminalViewProps): Element {
     }
     drag.x = x;
     drag.y = y;
+    const at = pointAt(x, y);
+    // a report from the cell the press was on is not a move, and a Shift-click is still a click
+    if (drag.base !== undefined && at.col === drag.anchor.col && at.row === drag.anchor.row) {
+      return;
+    }
     // it is a drag now, and not the click that would have extended what stood
     drag.base = undefined;
-    const at = pointAt(x, y);
     const unit = drag.unit;
     if (unit === undefined) {
       selection.set({ anchor: drag.anchor, focus: at });
@@ -650,7 +654,9 @@ export function TerminalView(props: TerminalViewProps): Element {
   /** Leaves copy mode: the selection goes, and the view goes back to the live screen. */
   function leaveCopyMode(): void {
     copying.set(false);
-    clearSelection();
+    // not the press, if one is held: it began as the selection's and is swallowed to its release,
+    // where ending it here would send the child the rest of a drag it never saw the start of
+    clearSelection(false);
     if (untrack(() => back.get()) !== 0) {
       look(0);
     }

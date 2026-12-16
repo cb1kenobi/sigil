@@ -43,7 +43,7 @@ import {
  * The router counts a run of them into `MouseEvent.clicks` against this, and a component that
  * counts its own -- `Pane`'s edge, `ListView`'s rows -- reads the same number. One number for
  * all of them, because a double-click that is 400ms on a pane's edge and something else on a
- * list row is two mice (SIG-280 moved it here from the pane).
+ * list row is two mice (SIG-280 gave it one home, SIG-1242 moved it beside the count).
  */
 export const DOUBLE_CLICK_MS: number = 400;
 

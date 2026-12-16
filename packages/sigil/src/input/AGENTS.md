@@ -2146,8 +2146,9 @@ mode, and the routing is the router's.
   `@ttylabs/sigil/input` unchanged. Pinned by `a count of presses in a row` in
   `test/input/mouse-router.test.ts`.
 - **There is no double-click event, and there is one number for what a double-click
-  is (SIG-280).** The router reports a `click` and no count, and a count carried on
-  every event for the few components that want one is not worth it -- `Pane` counted
+  is (SIG-280).** The router reported a `click` and no count (it counts presses now,
+  SIG-1242, in the entry above), and a count carried on every event for the few
+  components that want one was not worth it -- `Pane` counted
   its own edge's against a private 400ms. `ListView` was the second component to
   want one and the tree will be the third, so the number moved here as
   `DOUBLE_CLICK_MS`, published from `@ttylabs/sigil/input`, and both count against

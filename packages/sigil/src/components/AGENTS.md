@@ -6396,8 +6396,9 @@ owns its own edge. `paneControl(host)` is its handle.
   found the first; the second turned up writing its test.
 
 - **A double-click is two clicks of the edge inside 400 ms, counted here.** The router
-  reports `click` and has no count, and a count is not worth adding to every event for
-  one component. The click that ends a drag is not a click on anything -- the edge moved
+  reported `click` and had no count, and a count was not worth adding to every event for
+  one component; it counts presses now (`MouseEvent.clicks`, SIG-1242) and the pane still
+  counts its own, because the click that ends a drag is not one. The click that ends a drag is not a click on anything -- the edge moved
   under the pointer and came back to it, so the release lands on the edge -- and is
   discarded. Enter and Space do the same from the keyboard.
 - **The handle is `paneControl(host)`, which is how `scrollControl()` and `tabsActive()`
@@ -19054,8 +19055,8 @@ A list calls its `onActivate` on Enter and on a double click; the map's double
 click was two single clicks, so it picked the tile twice and activated nothing.
 
 - **Counted against `DOUBLE_CLICK_MS`, by the map, as a list counts its own.** The
-  router reports a `click` and no count, and "There is no double-click event" in
-  `src/input` is why: one number, each component counting. A second left click on
+  router counts presses (`MouseEvent.clicks`, SIG-1242) and "There is no double-click event" in
+  `src/input` is why a component still counts its own clicks: one number, each component counting. A second left click on
   the tile the first one picked -- the same key, so anywhere on the tile -- within
   that time, with `onActivate` given, is the double click. A third starts again,
   so it picks, as a list's does.

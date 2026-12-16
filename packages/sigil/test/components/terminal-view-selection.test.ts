@@ -695,6 +695,26 @@ describe('selecting by word and by line', () => {
     expect(m.selected).toEqual(['abcdefghijklmn']);
   });
 
+  it('should not reach into the main screen from the alternate one, for a word or a line', () => {
+    const m = mount({ cols: 5 });
+    // the newest row of history wrapped into what was the screen's first row, then a full-screen
+    // program began: its first row is not a continuation of that
+    m.vt.write('x\r\ny\r\nSECRETtail\r\nlast\r\n');
+    m.vt.write('\u001b[?1049h\u001b[H\u001b[2Jvim');
+    m.click(1, 0, 2);
+    m.click(1, 0, 3);
+
+    expect(m.selected).toEqual(['vim', 'vim']);
+  });
+
+  it('should join a word across the padding a wide character left at the end of a wrapped row', () => {
+    const m = mount({ cols: 5 });
+    m.vt.write('ab\u4e2d\u6587\u5b57x');
+    m.click(0, 0, 2);
+
+    expect(m.selected).toEqual(['ab\u4e2d\u6587\u5b57x']);
+  });
+
   it('should select a wide character whole', () => {
     const m = mount({ cols: 10 });
     m.vt.write('ab \u4e2d\u6587 cd');
@@ -796,6 +816,17 @@ describe('extending a selection', () => {
     m.drag([8, 0], [[10, 0]], { shift: true });
 
     expect(m.selected).toEqual(['cde', 'ijk']);
+  });
+
+  it('should treat a move report from the cell the Shift press was on as still a click', () => {
+    const m = mount({ cols: 20 });
+    m.vt.write('abcdefghijklmnop');
+    m.drag([2, 0], [[4, 0]]);
+    m.press(9, 0, { shift: true });
+    m.move(9, 0);
+    m.release(9, 0);
+
+    expect(m.selected).toEqual(['cde', 'cdefghij']);
   });
 
   it('should leave the selection standing while a Shift press has not yet moved', () => {
@@ -960,6 +991,20 @@ describe('copy mode', () => {
     expect(mode.get()).toBe(false);
     expect(m.drawn().lines).toEqual(['..........', '..........', '..........']);
     expect(m.drawn().text.map((l) => l.trimEnd())).toEqual(['line5', 'line6', 'line7']);
+  });
+
+  it('should keep a held drag from the child when Escape leaves copy mode in the middle of it', () => {
+    const mode = new State(true);
+    const m = mount({ cols: 20, copyMode: mode });
+    m.vt.write(`${track}hello world`);
+    m.press(0, 0);
+    m.move(3, 0);
+    m.key('escape');
+    m.move(4, 0);
+    m.release(4, 0);
+
+    expect(mode.get()).toBe(false);
+    expect(m.sent).toEqual([]);
   });
 
   it('should leave with q, and send the next key to the child', () => {

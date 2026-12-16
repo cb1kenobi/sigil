@@ -383,7 +383,11 @@ and `TextDecoder`, which is what the zero-dependency rule asks of it.
   path or the URL, on a space takes the spaces, and on a bracket the brackets. It is not configurable:
   a setting is a second definition of a word, and kitty's list is the one a terminal user already has.
   A run does not stop at the end of a row that wrapped into the next, for the reason a copy joins them, and
-  the second column of a wide character is its first. A **line** (`lineAt()`) is every row of a wrapped
+  the second column of a wide character is its first; the blank a wide character left at the end of a wrapped
+  row (`Line.padded`) is not a cell of the word, so a word steps over it as a copy does. **Neither reaches above
+  the screen on the alternate screen** (`topRow()`): `Emulator.line(-1)` is still the main screen's newest history
+  row there, and a wrapped one would otherwise join to the program's first row and hand `onSelect` text that is
+  not on the screen. A **line** (`lineAt()`) is every row of a wrapped
   run, to the last column of the last, which a copy cuts at its last written cell. A run of blanks selected
   in the middle of a row copies as nothing, as any selection of only blanks does: a copy cuts the blanks off
   the end of what it holds, and `onSelect` is not called for an empty text.
@@ -423,6 +427,11 @@ and `TextDecoder`, which is what the zero-dependency rule asks of it.
   is a follow-up if somebody needs a copy mode over an ssh session with no mouse. On the alternate screen
   there is no history, so the movement keys do nothing there and leaving is what is left; the wheel there
   is nobody's in copy mode, where it is the arrow keys to a program that has not taken the mouse otherwise.
+  **A press is decided once, in copy mode as anywhere**: leaving with Escape mid-drag ends the mode and not
+  the press, which is swallowed to its release (`clearSelection(false)`), so the child is never sent the end of a
+  drag it did not see begin. The mirror -- an app writing `copyMode.set(true)` while the child holds a button it
+  was sent the press of -- swallows the release the child is waiting for, and is the app's to avoid: it turned
+  the mode on in the middle of a gesture.
   Pinned by `copy mode`, `selecting by word and by line` and `extending a selection` in
   `test/components/terminal-view-selection.test.ts` and, with the router counting for real,
   `should select a word with a double-click` in `test/renderer/mouse.test.ts`.

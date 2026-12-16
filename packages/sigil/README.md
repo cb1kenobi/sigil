@@ -9611,15 +9611,15 @@ Each of these is a number of milliseconds or of code units, exported so that a
 program that reads stdin the router's way can use the router's figures, and so
 that a test can wait exactly as long as one does.
 
-| Constant           | Value  | What it bounds                                                                                                                                        |
-| ------------------ | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ESCAPE_TIMEOUT`   | 50     | how long a partial escape sequence waits for the rest of itself, so a lone Escape is a key                                                            |
-| `SEQUENCE_TIMEOUT` | 500    | how long a key that is both a binding and a prefix waits for the next one; `createInput({ sequenceTimeout })` overrides it                            |
-| `PASTE_TIMEOUT`    | 1000   | how long a bracketed paste may go quiet before what was held is handed over as the paste and keys are read again                                      |
-| `PASTE_LIMIT`      | 32 MiB | how much of a paste whose end marker has not come is held, in UTF-16 code units, before it is handed over                                             |
-| `HELD_LIMIT`       | 16 KiB | how much of an unfinished escape sequence is held before it is read as it would have been on a timeout, which bounds garbage on stdin                 |
-| `QUERY_TIMEOUT`    | 250    | how long a [capability probe](#asking-the-terminal-what-it-is) waits for a terminal that answers nothing                                              |
-| `DOUBLE_CLICK_MS`  | 400    | two clicks on one thing this close together are a double-click; the router reports a `click` and no count, so a component counts its own against this |
+| Constant           | Value  | What it bounds                                                                                                                                                        |
+| ------------------ | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ESCAPE_TIMEOUT`   | 50     | how long a partial escape sequence waits for the rest of itself, so a lone Escape is a key                                                                            |
+| `SEQUENCE_TIMEOUT` | 500    | how long a key that is both a binding and a prefix waits for the next one; `createInput({ sequenceTimeout })` overrides it                                            |
+| `PASTE_TIMEOUT`    | 1000   | how long a bracketed paste may go quiet before what was held is handed over as the paste and keys are read again                                                      |
+| `PASTE_LIMIT`      | 32 MiB | how much of a paste whose end marker has not come is held, in UTF-16 code units, before it is handed over                                                             |
+| `HELD_LIMIT`       | 16 KiB | how much of an unfinished escape sequence is held before it is read as it would have been on a timeout, which bounds garbage on stdin                                 |
+| `QUERY_TIMEOUT`    | 250    | how long a [capability probe](#asking-the-terminal-what-it-is) waits for a terminal that answers nothing                                                              |
+| `DOUBLE_CLICK_MS`  | 400    | two presses on one cell this close together are a double-click, which is what `MouseEvent.clicks` counts against; a component that counts its own clicks reads it too |
 
 #### The mouse
 
@@ -9641,9 +9641,15 @@ input.onMouse((event) => {
   event.target; // the element hit, if any
   event.origin; // on a click, the element the press landed on
   event.paired; // on a mouseup, false when the router saw no press behind it
+  event.clicks; // on a mousedown, mouseup and click: 1, 2, 3... presses in a row
   event.stop(); // a stopped mousedown suppresses click-to-focus
 });
 ```
+
+`event.clicks` counts presses of one button on one cell, each within `DOUBLE_CLICK_MS` of the
+last, measured press to press: `2` is a double-click and `3` a triple-click, and a release and
+the click it ends carry the count of their press. A press on another cell, or after a pause,
+is `1` again.
 
 `event.stop({ router: true })` ends the walk of the tree and still runs these handlers, for an element that
 keeps the event from everything above it but not from a handler that reads the gesture, such as a

@@ -18,7 +18,7 @@
  */
 
 import type { Emulator } from './emulator.js';
-import { BLANK, WIDE_TAIL } from './line.js';
+import { BLANK, type Line, WIDE_TAIL } from './line.js';
 
 /** One cell of the stream: a stream row and a column. */
 export interface StreamPoint {
@@ -35,6 +35,14 @@ export interface StreamSelection {
 /** The oldest stream row the emulator still holds. */
 export function firstRow(emulator: Emulator): number {
   return emulator.scrolled - emulator.scrollbackLength;
+}
+
+/**
+ * The first row a word or a line may reach: the top of the screen on the alternate screen, which
+ * has no history of its own and where the rows above are the main screen's.
+ */
+function topRow(emulator: Emulator): number {
+  return emulator.altScreen ? emulator.scrolled : firstRow(emulator);
 }
 
 /** The last stream row, which is the bottom of the screen. */
@@ -187,6 +195,14 @@ function leadOf(chars: readonly string[], col: number): number {
 }
 
 /**
+ * How many columns of a row are text: all of them, bar the column a wide character did not fit in,
+ * which the emulator left blank at the end of a wrapped row and a copy skips as well.
+ */
+function textWidth(line: Line): number {
+  return line.padded && line.wrapped ? line.width - 1 : line.width;
+}
+
+/**
  * The cell before one, in the stream, which is the last cell of the row above where that row
  * wrapped into this one -- a word does not stop at the end of a row the text carried on from.
  */
@@ -198,8 +214,8 @@ function before(emulator: Emulator, at: StreamPoint): StreamPoint | undefined {
     };
   }
   const above = emulator.line(at.row - 1 - emulator.scrolled);
-  return above?.wrapped === true && at.row - 1 >= firstRow(emulator)
-    ? { col: leadOf(above.chars, above.width - 1), row: at.row - 1 }
+  return above?.wrapped === true && at.row - 1 >= topRow(emulator)
+    ? { col: leadOf(above.chars, textWidth(above) - 1), row: at.row - 1 }
     : undefined;
 }
 
@@ -210,10 +226,11 @@ function after(emulator: Emulator, at: StreamPoint): StreamPoint | undefined {
     return undefined;
   }
   let col = at.col + 1;
-  while (col < line.width && line.chars[col] === WIDE_TAIL) {
+  const width = textWidth(line);
+  while (col < width && line.chars[col] === WIDE_TAIL) {
     col++;
   }
-  if (col < line.width) {
+  if (col < width) {
     return { col, row: at.row };
   }
   return line.wrapped && at.row + 1 <= lastRow(emulator) ? { col: 0, row: at.row + 1 } : undefined;
@@ -238,7 +255,7 @@ export function wordAt(
   point: StreamPoint
 ): [StreamPoint, StreamPoint] | undefined {
   const line = emulator.line(point.row - emulator.scrolled);
-  if (line === undefined || point.row < firstRow(emulator)) {
+  if (line === undefined || point.row < topRow(emulator)) {
     return undefined;
   }
   const kind = (at: StreamPoint): CellClass =>
@@ -282,14 +299,11 @@ export function lineAt(
   emulator: Emulator,
   point: StreamPoint
 ): [StreamPoint, StreamPoint] | undefined {
-  if (
-    emulator.line(point.row - emulator.scrolled) === undefined ||
-    point.row < firstRow(emulator)
-  ) {
+  if (emulator.line(point.row - emulator.scrolled) === undefined || point.row < topRow(emulator)) {
     return undefined;
   }
   let first = point.row;
-  while (first - 1 >= firstRow(emulator) && emulator.line(first - 1 - emulator.scrolled)?.wrapped) {
+  while (first - 1 >= topRow(emulator) && emulator.line(first - 1 - emulator.scrolled)?.wrapped) {
     first--;
   }
   let last = point.row;
