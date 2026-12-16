@@ -39,26 +39,24 @@ function track(child: EmulatorChild): void {
 }
 
 /**
- * Ends the host's end of a child's pipes, which is what takes down a grandchild that kill() cannot reach
- * (SIG-1247).
+ * Ends the host's end of a child's pipes, which is what takes down a grandchild that never stops
+ * writing and that kill() cannot reach (SIG-1247).
  *
  * `kill()` signals a process group on POSIX and the child alone on Windows, which has no group, so a
  * `detached` grandchild that never stops writing outlives it there and holds the pipes, and `close`
  * waits for the pipes: it never comes. The grandchild's next write to a pipe nobody reads fails and
- * ends it, which is all that is needed, and destroying a pipe that is already closed is nothing.
+ * ends it. A grandchild that is only waiting, as the `CHATTER_MS` ones are, is not ended by this and
+ * is waited for as before.
  */
 function endPipes(child: EmulatorChild): void {
-  if (process.platform === 'win32') {
-    child.process.stdout?.destroy();
-    child.process.stderr?.destroy();
-  }
+  child.process.stdout?.destroy();
+  child.process.stderr?.destroy();
 }
 
 afterEach(async () => {
   const children = running.splice(0);
   for (const child of children) {
     child.kill();
-    endPipes(child);
   }
   // `exited` can be reported before `close`, when a grandchild held the pipes, and the hooks
   // on the process are let go on `close`: a test that began before that would find them
@@ -488,17 +486,22 @@ describe('spawnInEmulator', () => {
     const waited = performance.now() - exitedAt;
     child.kill();
     // which of the two ends the wait is a race. A read that finds the cap 500 ms past closes the
-    // pipes itself, and the timer at the cap gives up and leaves them flowing, as it is meant to. On
-    // POSIX `kill()` then takes the flood down with its group, and on Windows nothing does, so the
-    // test ends it: 3 of 207 runs at a load of two busy loops beside three of these, and 4 of 90 of
-    // this test itself, waited for a `close` that never came (SIG-1247)
-    endPipes(child);
+    // pipes itself, and that is left to bring the `close` on its own. The timer at the cap gives up and
+    // leaves them flowing, as it is meant to: on POSIX `kill()` then takes the flood down with its
+    // group, and on Windows nothing does, so the test ends the pipes. 3 of 210 runs at a load of two
+    // busy loops beside three of these, and 4 of 90 of this test itself, waited for a `close` that
+    // never came (SIG-1247)
+    if (!child.process.stdout?.destroyed) {
+      endPipes(child);
+    }
 
     expect(reads).toBeGreaterThan(0);
     expect(waited).toBeGreaterThanOrEqual(1900);
     // the cap is 2,000 ms and the wait ends about 500 ms past it, so 2,500 is the design's nominal
     // own ceiling and this is twice that (SIG-1144): 2,004 to 2,500 at a load average of 17
-    // to 49. It is a bound on a hang, which the test's timeout is the other end of
+    // to 49, and 2,069 to 3,924 on a Windows runner under two busy loops, bar one run at 5,295 that had
+    // the floods of three hung runs beside it (SIG-1247). It is a bound on a hang, which the test's
+    // timeout is the other end of
     expect(waited).toBeLessThan(5000);
     // `afterEach` waits for the close, which is the assertion that it comes
     await closes.get(child);

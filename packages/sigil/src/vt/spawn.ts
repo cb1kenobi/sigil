@@ -201,7 +201,9 @@ export interface EmulatorChild {
    * child started there may outlive it: a grandchild a node child starts without
    * `detached` is ended with it there, and one that is `detached` is not (SIG-833). One
    * that a shell or a native program started is expected to outlive it too, which was
-   * not measured.
+   * not measured. One that keeps writing holds the pipes, and `close` waits for them: a
+   * caller that is done with the output ends `process.stdout` and `process.stderr`, and
+   * the grandchild's next write fails (SIG-1247).
    */
   kill(): void;
   /**

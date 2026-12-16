@@ -1125,18 +1125,36 @@ interface rather than inventing one. They are written for the surface
   (SIG-1219) and the budget of SIG-1235 is not the answer: a larger limit would have waited longer
   for a flood that never ends.
 
-  The fix is `endPipes()` in `spawn.test.ts`, which on Windows destroys the host's end of both pipes,
-  called once the wait is over in this test and for every child in `afterEach`, so that no case can
-  leave the hook waiting for a grandchild `kill()` could not reach. The two ways out of the wait are
-  both still asserted where they are reached: the read's give-up closes the pipes before the test
-  continues, and what the test then proves of `close` is that it follows. The timer's give-up leaves
-  them open by design, and ending them is the caller's, which is what the test now does. **Not
-  changed:** `spawn.ts`, because leaving the pipes flowing after the timer's give-up is what keeps a
-  late line on the screen, and a caller that does not want more ends them. The probe measured one more
-  thing and left it alone: `exited` reported 3.8, 3.9 and 5.3 s after the exit in 3 of the 207 under
-  that load, past the test's `toBeLessThan(5000)` once, with every one of them closing. It is the bound
-  on a hang that the comment beside it says it is, and a run that reaches it is a loaded runner and
-  not a defect found.
+  The fix is `endPipes()` in `spawn.test.ts`, which destroys the host's end of both pipes, and the
+  real-clock test calls it when the read's give-up has not already done so (`stdout.destroyed`). So
+  the one way out keeps its check, on Windows as before: when the read gave up, `close` has to come
+  on its own, and that is what `await closes.get(child)` asserts. The other way out, the timer's
+  give-up, leaves the pipes open by design and ending them is the caller's, which is what the test
+  now does. `afterEach` is **not** given the same call: it waits for the `close` of a quiet
+  grandchild that lives `CHATTER_MS` (the SIG-833 entry), and ending the pipes would stop it waiting,
+  so a Windows grandchild would outlive the hook. The test body's call covers the one case that
+  floods, and the hook's 30 s is still for the other.
+
+  **`kill()` is not changed to end the pipes on Windows, and that is argued and not only
+  inherited.** The hang was after a `kill()`, so the question is fair: a Windows app whose child
+  has gone, whose grandchild keeps writing and that calls `kill()` gets the output for ever and no
+  `close`. It stays because `kill()` there is the child alone by decision (the entry above:
+  `taskkill /T` is not taken, and a grandchild is not the child's to end), and ending the pipes in
+  it would lose what the child had written that the host had not yet read -- on POSIX `SIGHUP`
+  gives a child time to write its last words and this would not. What the caller needs is to say it
+  is done with the output, and that is two `destroy()` calls on streams it already owns, which the
+  `kill()` JSDoc says now. If an app turns out to want it as one call, that is a method for it to
+  ask for and not a change to what `kill()` promises.
+
+  **Not changed: `spawn.ts`'s give-up**, because leaving the pipes flowing after the timer's
+  give-up is what keeps a late line on the screen. The probe measured one more thing and left it
+  alone: `exited` reported 3.8, 3.9 and 5.3 s after the exit in 3 of the 207 that closed, past the
+  test's `toBeLessThan(5000)` once, with every one of them closing. That probe ran before the fix,
+  and each of the three hung iterations had left a flooding grandchild running for the rest of the
+  job, so the 5.3 s may be theirs and not the load's; the 450 runs after it passed the bound but
+  did not record `waited`. It is the bound on a hang the comment beside it says it is: a run that
+  reaches it is a loaded runner and not a defect found, and if it recurs it is a ticket of its own
+  with a post-fix trace.
 
   **A Bun host does not hear a child exit once a pipe it reads is flooded, and the cap test
   holds the flood back until it has** (SIG-1202). SIG-1144 made the parent of the never-quiet
