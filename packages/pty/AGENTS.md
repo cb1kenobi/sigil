@@ -120,7 +120,9 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   false for a child that writes a screenful and exits. Whether it holds is measured
   where it can be: the test above on a Node 22 runner, which failed there with the hold
   taken out and passes with it. The size of the loss without the hold is measured above;
-  what the hold costs is the 200 ms, measured nowhere because it is node-pty's constant.
+  what the hold costs is the 200 ms, which is node-pty's `DESTROY_SOCKET_TIMEOUT_MS`
+  and was seen on CI as `spawn.test.ts` taking 5,965 ms on Node 22 against 1,079 and
+  1,066 ms on Node 24 and 26, over the same twenty-odd exits.
 
 - **A command that cannot start is refused before anything starts.** node-pty
   reports a command that is not there as an exit of `1` with nothing written, and
