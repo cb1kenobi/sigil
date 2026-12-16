@@ -1708,9 +1708,9 @@ reporter's summary, and a run with no timeout has none of them.
   `exit` event and makes a child look as long as the stretch.
 - **It changes nothing about a result and prints nothing on a passing run,
   and both are asserted.** `timeout-report.test.ts` runs a vitest of its own
-  over `test/fixtures/timeout-report/`, whose limits are 300 ms and all but one of
-  which stall on purpose, with the setup file and without it, and compares the two
-  runs' results test by test; a run of a passing file asserts that no line was
+  over `test/fixtures/timeout-report/`, whose limits are 300 ms (one hook has its own)
+  and all but one of which stall on purpose, with the setup file and without it, and
+  compares the two runs' results test by test; a run of a passing file asserts that no line was
   written. The same comparison is made for one example, `@ttylabs/example-hello`,
   through the root config, and a run of that example with its limit cut to 1 ms
   has to print the lines, which is what fails if the inline projects stop naming
@@ -1730,6 +1730,35 @@ reporter's summary, and a run with no timeout has none of them.
   1.24 s without; 1.17, 1.05 and 1.00 s with) and on three spawning files (35.77,
   35.85 and 35.72 s without; 35.75, 35.90 and 35.60 s with); the difference is
   smaller than the spread.
+- **A child's figure counts from when `spawn()` returned, so a test of it cannot
+  ask for the child's length (SIG-1244).** `child.start` is read after
+  `ChildProcess.prototype.spawn` has returned, which is after the child has begun:
+  the child's own timer starts once node has booted in it, and the figure is short
+  by however much longer than that boot the loaded parent took to reach its next
+  line. On a loaded macOS runner that was long enough for a child told to run 1.2 s
+  to be reported as running 1.1 s, twice on one day, against a floor of 1.2. The
+  figure is printed to a tenth, so nothing finer is asked of it. Not reproduced
+  locally: 30 children at once under 150 busy loops on 18 cores came out at 1195 to
+  1272 ms for a 1200 ms child, so the cause is read from the code and not from a
+  measurement of the runner, and the lag has no bound a test can name.
+
+  So the check that matters does not name one. `afterall.fixture.ts` times its own
+  child from the line after `spawn()` returns to an `exit` listener it prepends, which
+  runs before the report's, and writes that to stderr; that interval is inside the
+  report's whatever the load, and the test requires the report's figure to reach it
+  to within the tenth. Its hook has a limit of 800 ms where the config's is 300 ms,
+  and its child runs 1.5 s, so a figure counted from the stop is 0.8 s short of the
+  fixture's own, which a tenth cannot hide and 300 ms nearly could. The other
+  tests of an exit line take `atLeastRunning(ms)`, the child's length less 0.3 s,
+  where they had the length itself with 50 ms and a boot to spare. Those are
+  presence checks with a loose floor now, and the afterAll check is the one that
+  catches a figure counted from the wrong place. Sabotaged: counting from the stop
+  (`- watched.limit`) failed it alone, with `expected 0.7 to be greater than or equal
+  to 1.432`. A real 150 ms stall before the report reads its clock left every test
+  passing, and a 600 ms one failed four siblings and not this check, whose floor is
+  the fixture's own interval and moves with the stall. (Adding 150 to the clock
+  without stalling is not a lag, since the fixture's interval does not shrink with it.)
+
 - **A decision to confirm: the hold.** Without it the worker is gone before most
   stalls end, and a stall that ends after the file has is the usual case.
   Dropping it leaves the line at "stopped at its limit" plus a floor. `WAIT` is
