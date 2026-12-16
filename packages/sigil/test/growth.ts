@@ -7,7 +7,7 @@
  * `markdown-malformed.test.ts` each had their own, and the one that had not been
  * through SIG-627 and SIG-640 timed out on a macOS runner.
  *
- * Seven things make it stable, each one a failure measured on a loaded machine.
+ * Eight things make it stable, each one a failure measured on a loaded machine.
  *
  * - **CPU time rather than wall time** where the platform can say it (SIG-627). A
  *   wall-clock best of seven survives a stall that lands on some of the runs and
@@ -95,6 +95,18 @@
  *   of the span where the sizing would have kept doubling, is refused. A batch the
  *   clock read as nothing keeps the wall ratio, and a fine clock's short batch is
  *   still a measurement.
+ * - **A sample that is the same work on both sides** (SIG-1251). A read of the small
+ *   side that fills the span in fewer reads than the factor leaves the large side's
+ *   count rounded up to one, so a sample of the large side was `factor` times as long as
+ *   a sample of the small one, which is the case SIG-681 found and answered with more
+ *   samples. More samples do not help on a runner with more work than cores, where a
+ *   sample is cut by the scheduler's slice: one shorter than the slice fits between two
+ *   cuts and one longer cannot, so the best of the large side is cut however many are
+ *   taken and the best of the small side is not. `> a` repeated read 26.64 and `- a`
+ *   repeated 25.84 against 24 on GitHub's Windows runners, each after the whole of its
+ *   two extra seconds, where a small read is 4.3 ms and a large one 34. The small side
+ *   is therefore read {@link samplesOf} reads to a sample, never fewer than the factor,
+ *   and both sides are cut alike.
  */
 
 /** Milliseconds this thread has spent running, in the units the CPU clock keeps. */

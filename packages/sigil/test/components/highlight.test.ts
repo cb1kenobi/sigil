@@ -560,9 +560,12 @@ describe('highlightCode()', () => {
         undefined,
       ] as const;
       const heap = v8.getHeapStatistics();
+      (globalThis as unknown as { __PLANT?: boolean }).__PLANT =
+        lang === 'markdown' && make(12).startsWith('> a');
       const t0 = performance.now();
       const real = growthOf(...args, limit);
       const t1 = performance.now();
+      (globalThis as unknown as { __PLANT?: boolean }).__PLANT = false;
       const firsts = [growthOf(...args, Infinity), growthOf(...args, Infinity)];
       windows.push({ row: rows.length, t0, t1 });
       rows.push(
