@@ -1,7 +1,7 @@
 name: SIG-1075 probe (temporary, removed before ready)
 on:
   pull_request:
-    paths: ['.github/sig-1075-probe.sh', '.github/workflows/sig-1075-probe.yml']
+    paths: ['.github/sig-1075-probe.sh', '.github/sig-1075-probe2.sh', '.github/workflows/sig-1075-probe.yml']
 permissions:
   contents: read
 jobs:
@@ -11,7 +11,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
-        manager: ['yarn@1.22.22', 'yarn@1.22.19', 'pnpm@9.15.9', 'pnpm@8.15.9', 'pnpm@7.33.7']
+        manager: ['yarn@1.22.22']
         node: [22]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -28,3 +28,4 @@ jobs:
         run: |
           kind=$(echo "${{ matrix.manager }}" | cut -d@ -f1)
           bash .github/sig-1075-probe.sh "$kind"
+          if [ "$kind" = yarn ]; then bash .github/sig-1075-probe2.sh; fi
