@@ -199,11 +199,16 @@ describe('resource', () => {
 
   it('should drop the answer of a loader that ignores the abort', async () => {
     const key = new State('a');
-    const ignoring = (k: string): Promise<string> =>
-      new Promise((resolve) => setTimeout(resolve, k === 'a' ? 20 : 0, k.toUpperCase()));
-    const res = make(resource(() => key.get(), ignoring));
+    // answered by hand, in the order that matters, and not by timers a loaded runner is free to
+    // run in another: `b` lands first and `a`, whose abort nothing honors, lands after it
+    const { calls, load } = loader();
+    const res = make(resource(() => key.get(), load));
     key.set('b');
-    await new Promise((resolve) => setTimeout(resolve, 60));
+    await settled();
+    calls[1]!.answer.resolve('B');
+    await settled();
+    calls[0]!.answer.resolve('A');
+    await settled();
     // `a` finished last and was not stopped by anything but being dropped
     expect(res.get()).toBe('B');
   });

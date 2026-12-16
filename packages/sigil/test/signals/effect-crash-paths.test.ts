@@ -39,6 +39,7 @@ import { createEffects, effect, setErrorHandler, State } from '../../src/signals
 import { createTestTerminal, resetEffects } from '../../src/testing/index.js';
 import type { Schema } from '../../src/types.js';
 import { setup, tick } from '../components/helpers.js';
+import { until } from '../until.js';
 import { EventEmitter } from 'node:events';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -148,8 +149,17 @@ afterEach(async () => {
 /** Lets what was scheduled run, whichever queue it went on. */
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 
-/** Waits out the frame timer a write asked for. */
-const frames = () => new Promise<void>((resolve) => setTimeout(resolve, 100));
+/**
+ * Waits for the frame a write asked for to have reported what it threw, and then for whatever
+ * that report queued, so an expectation of the exact text still sees a second line.
+ *
+ * A fixed wait for the frame timer is a guess a loaded runner overruns (SIG-1172): the report is
+ * what is observable, so it is what is waited for.
+ */
+async function reported(text: string): Promise<void> {
+  await until(() => expect(stderr.join('')).toContain(text));
+  await settle();
+}
 
 /** A schema whose one command runs `body`, and what `crashes` it says. */
 function app(body: () => void | Promise<void>, crashes: 'message' | 'stack'): Schema {
@@ -250,7 +260,7 @@ describe('the renderer, whose frame timer writes from a frame a listener asked f
   it('should print the generic line where the call said message', async () => {
     const { n } = await rendered('message');
     n.set(1);
-    await frames();
+    await reported(GENERIC);
 
     expect(stderr.join('')).toBe(GENERIC);
   });
@@ -286,7 +296,7 @@ describe('the renderer, whose frame timer writes from a frame a listener asked f
       }, 'message'),
     });
     broken.set(true);
-    await frames();
+    await reported(GENERIC);
 
     expect(stderr.join('')).toBe(GENERIC);
   });
@@ -326,7 +336,7 @@ describe('the renderer, whose frame timer writes from a frame a listener asked f
       }, 'message'),
     });
     broken.set(true);
-    await frames();
+    await reported(GENERIC + GENERIC);
 
     // one line for what the teardown threw and one for the frame, each the generic one
     expect(stderr.join('')).toBe(GENERIC + GENERIC);
@@ -335,7 +345,7 @@ describe('the renderer, whose frame timer writes from a frame a listener asked f
   it('should print the whole message where the call said stack', async () => {
     const { n } = await rendered('stack');
     n.set(1);
-    await frames();
+    await reported(`Error in frame: ${SECRET}\n`);
 
     expect(stderr.join('')).toBe(`Error in frame: ${SECRET}\n`);
   });
