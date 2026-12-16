@@ -345,6 +345,20 @@ export function declaredValues(entry: Entry): string[] {
     .sort();
 }
 
+/**
+ * The names an entry's declarations export as types and not as values: an interface, a
+ * type alias, a namespace of types alone, and `export type` of anything.
+ *
+ * A name that is both a type and a value is a value here, as `declaredExports()` reads
+ * it, and the value check already asks about it.
+ */
+export function declaredTypes(entry: Entry): string[] {
+  return [...declaredExports(entry.declarations)]
+    .filter(([name, kind]) => kind === 'type' && name !== 'default')
+    .map(([name]) => name)
+    .sort();
+}
+
 /** Every file under `dir` with this extension, in a stable order. */
 function filesUnder(dir: string, extension: string): string[] {
   const found: string[] = [];
@@ -367,6 +381,12 @@ export interface RegistryImports {
   readonly names: ReadonlyMap<string, ReadonlySet<string>>;
   /** Every `internal/*` specifier a component imports, with the file that does. */
   readonly internal: readonly string[];
+  /**
+   * Each subpath, with the names a component imports from it as types, by
+   * `import type`, `import { type X }` or `export type`. Kept apart from `names` so that a
+   * type import does not settle a value of the same spelling.
+   */
+  readonly types: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
 /**
@@ -380,6 +400,7 @@ export interface RegistryImports {
  */
 export function registryImports(dir: string = join(pkg, 'registry')): RegistryImports {
   const names = new Map<string, Set<string>>();
+  const types = new Map<string, Set<string>>();
   const namespaces = new Set<string>();
   const internal: string[] = [];
 
@@ -396,15 +417,23 @@ export function registryImports(dir: string = join(pkg, 'registry')): RegistryIm
       // a file that did not parse has no imports to read, which reads as having none
       throw new Error(`${file} does not parse: ${errors[0]!.message}`);
     }
-    const from = (specifierText: string, name: string | undefined): void => {
+    const from = (
+      specifierText: string,
+      name: string | undefined,
+      asType: boolean = false
+    ): void => {
       const subpath = subpathOf(specifierText);
       if (subpath === undefined) {
         return;
       }
       if (name === undefined) {
-        namespaces.add(subpath);
+        // `import type * as ns` is a namespace of types, which settles no value
+        if (!asType) {
+          namespaces.add(subpath);
+        }
       } else {
-        (names.get(subpath) ?? names.set(subpath, new Set()).get(subpath)!).add(name);
+        const into = asType ? types : names;
+        (into.get(subpath) ?? into.set(subpath, new Set()).get(subpath)!).add(name);
       }
     };
 
@@ -421,35 +450,32 @@ export function registryImports(dir: string = join(pkg, 'registry')): RegistryIm
         internal.push(`${file.slice(dir.length + 1)} imports ${statement.source.value}`);
       }
 
-      if (statement.type === 'ImportDeclaration' && statement.importKind !== 'type') {
+      if (statement.type === 'ImportDeclaration') {
         const text = statement.source.value;
+        const wholeType = statement.importKind === 'type';
         // `import '@ttylabs/sigil/x'` for its effect has no specifiers and records nothing:
         // it names no binding, so it decides no name on the subpath
         for (const item of statement.specifiers) {
           if (item.type === 'ImportSpecifier') {
-            if (item.importKind !== 'type') {
-              from(text, nameOf(item.imported));
-            }
+            from(text, nameOf(item.imported), wholeType || item.importKind === 'type');
           } else if (item.type === 'ImportDefaultSpecifier') {
-            from(text, 'default');
+            from(text, 'default', wholeType);
           } else {
-            from(text, undefined);
+            from(text, undefined, wholeType);
           }
         }
       } else if (
         (statement.type === 'ExportNamedDeclaration' ||
           statement.type === 'ExportAllDeclaration') &&
-        statement.source &&
-        statement.exportKind !== 'type'
+        statement.source
       ) {
         const text = statement.source.value;
+        const wholeType = statement.exportKind === 'type';
         if (statement.type === 'ExportAllDeclaration') {
-          from(text, undefined);
+          from(text, undefined, wholeType);
         } else {
           for (const item of statement.specifiers) {
-            if (item.exportKind !== 'type') {
-              from(text, nameOf(item.local));
-            }
+            from(text, nameOf(item.local), wholeType || item.exportKind === 'type');
           }
         }
       }
@@ -463,7 +489,7 @@ export function registryImports(dir: string = join(pkg, 'registry')): RegistryIm
     }
   }
 
-  return { internal, names, namespaces };
+  return { internal, names, namespaces, types };
 }
 
 /** An identifier, as a name in code is spelled. */
@@ -1145,6 +1171,37 @@ export function isDecided(
   for (const names of registry.names.values()) {
     if (names.has(name)) {
       return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Whether a type is settled without the pending list or the allowlist, by the rule
+ * `isDecided()` applies to a value: it is documented for this subpath, or a copied
+ * component imports it -- as a type, which is how a component imports one -- from any
+ * subpath, or imports a whole namespace of this one.
+ *
+ * @param registry - What the copied components import.
+ * @param documented - The names each subpath's own documentation shows as code.
+ * @param subpath - The subpath that exports the type.
+ * @param name - The type.
+ * @returns Whether it is decided.
+ */
+export function isTypeDecided(
+  registry: RegistryImports,
+  documented: ReadonlyMap<string, ReadonlySet<string>>,
+  subpath: string,
+  name: string
+): boolean {
+  if (documented.get(subpath)?.has(name) || registry.namespaces.has(subpath)) {
+    return true;
+  }
+  for (const imported of [registry.names, registry.types]) {
+    for (const names of imported.values()) {
+      if (names.has(name)) {
+        return true;
+      }
     }
   }
   return false;

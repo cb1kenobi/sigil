@@ -7044,9 +7044,28 @@ export became API by default and was found at the release that had to keep it.
   a copied component imports it, **or** it is on `ALLOWED` with a reason, **or** it is on
   `PENDING` with the ticket that will settle it. Anything else fails, naming the subpath
   and the name. `./internal/*` is exempt: it is outside semver.
-- **Values only, for now.** A type follows the function that takes or returns it, so a
-  type check would ask a second time what the first answer settled. A type check is a
-  follow-up. The planner's decision, 2026-12-14.
+- **Every public type is decided the same way (SIG-1231).** The first version asked
+  values only, on the reading that a type follows the function that takes or returns
+  it and so asks a second time what the first answer settled. It does not: a type is
+  covered by semver as a function is, because renaming or removing an exported
+  interface breaks an app's type check as surely as removing a function breaks its run,
+  and an interface that no exported function mentions (a hook's argument, a settings
+  shape) is settled by nothing the value check reads. `test/api-surface-types.test.ts`
+  asks of every name a built `.d.mts` declares as a **type** what the value check asks of
+  a value: shown as code in the part of the README or `docs/` that is about that subpath
+  (the same `documentedBySubpath()`, so the two cannot disagree about "documented"),
+  imported by a copied component, on `ALLOWED_TYPES` with a reason, or on
+  `PENDING_TYPES` with the ticket that will settle it. The lists are in
+  `test/api-surface-types.ts`, apart from `PENDING` and `ALLOWED`, so a ticket that
+  shrinks one does not edit the other's array. The ratchet is the same: an entry fails
+  once the type is documented, imported by a component, no longer exported as a type, or
+  listed twice. Three details are not the value check's. A name that is **both** a type
+  and a value is a value, as `declaredExports()` reads it, and the value check asks about
+  it. A component's `import type` and `{ type X }` count -- `registryImports()` records
+  them in `types`, apart from `names` so a type import never settles a value of the
+  same spelling -- while `import type * as ns` is a namespace of types and settles
+  nothing. And `default` is never a type. `PENDING_TYPES` is grouped by what one
+  follow-up would take on rather than by owner, and none of its groups has a ticket yet.
 - **"Documented" is an identifier in a code span or a code block of the section
   about that subpath (SIG-1230).** `codeIdentifiers()` still reads a fenced block
   whole and a backtick span anywhere else, and **never prose**, one block at a time
