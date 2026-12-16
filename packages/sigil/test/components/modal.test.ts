@@ -2213,6 +2213,21 @@ describe('a height cap that follows a signal', () => {
     expect(screen(s.root)).to.not.include('line 0');
   });
 
+  it('should draw a body that cannot shrink at its own height, past the cap', async () => {
+    const s = scene();
+    modalOn(s, {
+      ascii: false,
+      body: 'one\ntwo\nthree\nfour\nfive\nsix',
+      maxHeight: 5,
+      title: 'T',
+      width: 20,
+    });
+    await settle();
+    // the six lines, and the border, title, gap and buttons around them: a cap is only as good as
+    // what is inside can shrink
+    expect(rowsOf(s.root)).to.equal(6 + 5);
+  });
+
   it('should not cap a panel that was given no maxHeight', async () => {
     const s = scene();
     modalOn(s, { ascii: false, body: 'one\ntwo\nthree', title: 'T', width: 20 });

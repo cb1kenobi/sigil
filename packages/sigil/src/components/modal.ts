@@ -178,12 +178,16 @@ export interface ModalOptions<T = undefined> {
   /** The panel's own props: a margin, a class. Geometry only, never a colour. */
   props?: ElementPropsWithout<'onPaste'>;
   /**
-   * The tallest the panel is drawn, in rows. Nothing by default: the panel is as tall as
-   * what is in it, which the screen then holds.
+   * A cap on the panel's height, in rows, for a body that can shrink to it. Nothing by default:
+   * the panel is as tall as what is in it, which the screen then holds.
    *
    * A number, or a `ModalSize`: a `State`, a `Computed` or a function, read live. See
-   * `width`. A body that should give way to the cap -- a `ScrollBox` -- is one with
-   * `min-height: 0`, which the layout then shrinks inside the panel.
+   * `width`.
+   *
+   * It is a `max-height` on the panel, so it holds as far as what is inside can shrink: a body
+   * that should give way to it -- a `ScrollBox` -- is one with `min-height: 0`. A body of
+   * plain text, or an element that cannot shrink, is drawn at its own height past the cap, and
+   * the border, the title and the buttons are never shrunk.
    */
   maxHeight?: ModalSize;
   /** The heading. */
@@ -203,8 +207,7 @@ export interface ModalOptions<T = undefined> {
 
 /**
  * A size in cells that is read live: a number, anything with a `get()` -- a `State` or a
- * `Computed` -- or a function of what it reads. The shape `KeyHelpOptions.width`
- * and a tab's label take.
+ * `Computed` -- or a function of what it reads. The shape a tab's label takes (`TabsLive`).
  */
 export type ModalSize = number | { get(): number } | (() => number);
 
