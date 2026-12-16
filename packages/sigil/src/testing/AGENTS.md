@@ -1525,10 +1525,11 @@ reporter's summary, and a run with no timeout has none of them.
      once, right after a body returns, to wait for an assertion nobody awaited.
      That read is the one place a body's end can be seen after its timeout has
      failed it. A body that makes an assertion vitest tracks (`.resolves`,
-     `.rejects`, `expect.poll`) reads and writes the same property while it runs,
-     and the write is how that is known: such a body's reads are not taken for
-     its end. The clock starts in this setup file's `beforeEach`, which runs before
-     the test file's own, so a slow `beforeEach` of the file's is counted in a
+     `.rejects`, `expect.poll`) reads the same property while it runs, and then
+     writes it or pushes onto it, so a read is judged one microtask later
+     (SIG-1211): such a body's reads are not taken for its end. The clock starts
+     in this setup file's `beforeEach`, which runs before the test file's own,
+     so a slow `beforeEach` of the file's is counted in a
      body's time though vitest's limit does not count it.
   3. **A synchronous body** needs no listener for its own end: it cannot be
      stopped, so vitest finds it overdue only when it returns, and the line says
@@ -1579,8 +1580,8 @@ reporter's summary, and a run with no timeout has none of them.
   that test. A child some other test started does not keep the file open, unless
   a suite hook timed out, which is charged every such child. A passing run
   still prints nothing. Pinned by the chain, concurrent, hold, synchronous,
-  mixed, retry, afterAll, many-sync, poll, leftover and retry-chain fixtures in
-  `timeout-report.test.ts`.
+  mixed, retry, afterAll, many-sync, poll, leftover, retry-chain and assertions
+  fixtures in `timeout-report.test.ts`.
 - **What it does not see.** A body that **throws** after its limit is never seen
   to end, because nothing is read after a throw; it ends with "not seen to
   finish in N s", which is a floor, and so does a body that made a tracked
@@ -1604,12 +1605,33 @@ reporter's summary, and a run with no timeout has none of them.
   that fails stops vitest running the rest, and this file's runs last, so a
   timeout in one of those is not reported. A test that passes on a `retry` says
   so once, for the attempt that timed out, and a test marked `fails` is left
-  alone. A body that makes its first tracked
-  assertion only **after** its limit (the `expect` on the test context) can
-  print "the body finished" before the write that says it was an assertion's
-  read, and a test file's own `afterEach` that makes a tracked assertion wipes
-  a correct reading. Each is a line that is wrong in a way a reader can see from
-  the numbers, and none changes a result. A line is written with `writeSync()`
+  alone. A tracked assertion (`.resolves`, `.rejects`, `expect.poll`) reads
+  `task.promises` exactly as vitest does when a body returns, and then writes
+  the list when there was none or pushes onto it when there was, in the same
+  synchronous run (SIG-1211). So a read is judged one microtask after it
+  happens and not as it happens: a write, or a list whose length or last
+  member has changed, says it was an assertion's, and only a read that nothing
+  followed is the end of a body. Three lines that used to be wrong are right
+  or a floor now, each with a fixture in `assertions.fixture.ts` that was
+  shown to fail first. A body whose first tracked assertion came after its
+  limit (the `expect` on the test context; the global one is handed no test
+  once vitest has moved on, and tracks nothing) printed "the body finished"
+  at the assertion, 0.6 s into a body that ended at 1.2 s, because the write
+  that said so came after the line was written. A retry whose earlier attempt
+  left a list on the task has a second attempt whose assertion only pushes,
+  with no write to see, and printed "finished" at the assertion too. That is
+  `task.promises` carried across attempts, and is not a read that lands on the
+  wrong attempt, which the store has handled since SIG-1210 and
+  `retrychain.fixture.ts` pins. And a file's own `afterEach` that asserts, after
+  a synchronous body returned late, wrote the list and took back the correct
+  reading, so the line said the body was still running; the first read now wins
+  and a write no longer undoes it. What it still cannot tell is said as "not
+  seen to finish", which is a floor: a splice by an earlier
+  attempt's assertion settling in the microtask after a body's end is read as
+  an assertion, and an `afterEach` that
+  asserts while a stopped body is still running looks like the body's own
+  assertion, so that body's end is not claimed. None changes a result. A line
+  is written with `writeSync()`
   and tried again for a moment on `EAGAIN`, which a full non-blocking pipe
   answers; one that still fails is dropped, since a closed stderr is no reason
   to fail a test. Written to fd 2, a line can also land in the middle of
