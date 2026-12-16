@@ -1,5 +1,5 @@
 import { spawn } from '../src/index.js';
-import { nodeExit } from '../src/node.js';
+import { endsReadAtHangup, nodeExit } from '../src/node.js';
 import { events, fixture, read } from './helpers.js';
 import { strip } from '@ttylabs/sigil/ansi';
 import { spawnSync } from 'node:child_process';
@@ -167,6 +167,34 @@ describe('spawn() under Node', () => {
       expect(atExit).toBe(300003);
     }
   });
+
+  it.skipIf(windows)(
+    'should hand over what the child wrote while the host was too busy to read it (SIG-1203)',
+    async () => {
+      // the child writes more than the terminal hands over in one read, and has gone before
+      // this process gets to read any of it: libuv 1.51, in Node 22, took the hangup that
+      // came with the first read as the end of the output and dropped the rest, on Linux.
+      // The wait is synchronous, so that nothing is read until the child has ended
+      const pty = spawn(process.execPath, [fixture('flood.mjs'), '20000']);
+      let bytes = 0;
+      pty.onData((data) => {
+        bytes += data.length;
+      });
+      const until = Date.now() + 10_000;
+      const pause = new Int32Array(new SharedArrayBuffer(4));
+      while (alive(pty.pid) && Date.now() < until) {
+        Atomics.wait(pause, 0, 0, 5);
+      }
+      let atExit = -1;
+      const exit = await pty.exited.then((e) => {
+        atExit = bytes;
+        return e;
+      });
+
+      expect(exit).toStrictEqual({ code: 3, signal: null });
+      expect(atExit).toBe(20003);
+    }
+  );
 
   it('should stop calling a listener once it has been removed', async () => {
     const pty = spawn(process.execPath, [fixture('wait.mjs')]);
@@ -382,9 +410,13 @@ describe('spawn() under Node', () => {
   // last, so that on Windows a child it leaves behind cannot be blamed on another test
   it('should not throw from a write, a resize or a kill while the child is exiting', async () => {
     // a key or an emulator reply arriving as the child exits is the ordinary case: write and
-    // resize on every turn of the loop until the exit is reported. node-pty may print
-    // `Unhandled pty write error` from inside its own writer for one, which nothing outside
-    // it can catch, so its console is quietened here rather than asserted on.
+    // resize on every turn of the loop until the exit is reported. node-pty prints
+    // `Unhandled pty write error` from inside its own writer for a write that meets the
+    // descriptor already closed, which nothing outside it can catch, so its console is
+    // quietened here, and kept quiet until its writer has had its say: a write still queued
+    // when the exit was reported fails after the loop is over, which is where this was
+    // printed from, outside any test, until the console was put back only afterwards.
+    // What it may have printed is asserted, so that nothing else goes unseen (SIG-1203).
     //
     // On Windows node-pty reports an exit once the output has been quiet for a second, and a
     // resize makes ConPTY redraw, so the loop stops after a while rather than at the exit it
@@ -392,6 +424,7 @@ describe('spawn() under Node', () => {
     // the guard on node-pty's input socket in node.ts is for: without it a write here
     // after the child has gone is an uncaught `EAGAIN`, which vitest fails the run on
     const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    let printed: unknown[][] = [];
     try {
       for (let run = 0; run < (windows ? 2 : 6); run++) {
         const pty = spawn(process.execPath, [fixture('flood.mjs'), '10']);
@@ -410,9 +443,35 @@ describe('spawn() under Node', () => {
         }
         await exited;
       }
+      // a write goes to the descriptor from a thread of the pool, and what it finds comes
+      // back to the event loop after the exit has been reported, a turn or several later
+      await sleep(250);
     } finally {
+      printed = quiet.mock.calls;
       quiet.mockRestore();
     }
+
+    // its own message for a descriptor that has gone, and nothing else
+    for (const call of printed) {
+      expect(call[0]).toBe('Unhandled pty write error');
+      expect(['EBADF', 'EIO']).toContain((call[1] as NodeJS.ErrnoException).code);
+    }
+  });
+});
+
+describe('endsReadAtHangup()', () => {
+  it('should be true on Linux for the libuv that Node 22 ships, and for nothing else', () => {
+    expect(endsReadAtHangup('1.51.0', 'linux')).toBe(true);
+    expect(endsReadAtHangup('1.48.0', 'linux')).toBe(true);
+    expect(endsReadAtHangup('1.9.1', 'linux')).toBe(true);
+    expect(endsReadAtHangup('1.52.0', 'linux')).toBe(false);
+    expect(endsReadAtHangup('1.52.1', 'linux')).toBe(false);
+    expect(endsReadAtHangup('1.100.0', 'linux')).toBe(false);
+    expect(endsReadAtHangup('2.0.0', 'linux')).toBe(false);
+    expect(endsReadAtHangup('1.51.0', 'darwin')).toBe(false);
+    expect(endsReadAtHangup('1.51.0', 'win32')).toBe(false);
+    expect(endsReadAtHangup(undefined, 'linux')).toBe(false);
+    expect(endsReadAtHangup('', 'linux')).toBe(false);
   });
 });
 

@@ -1,5 +1,6 @@
 import type { Backend, Launch } from './spawn.js';
 import type { PtyExit } from './types.js';
+import { closeSync, constants as fsConstants, openSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { constants } from 'node:os';
 
@@ -75,6 +76,58 @@ function nodePty(): NodePty {
   return loaded;
 }
 
+/**
+ * Whether this Node's libuv gives up on a terminal's output at the first hangup, however
+ * much of it is left.
+ *
+ * libuv 1.51, which Node 22 ships, answers a hangup that arrives with a partial read by
+ * ending the stream, and a read from a pty is always partial: the line discipline hands
+ * over at most 4,095 bytes at a time. A child that wrote more than that and exited before
+ * the host had read it all lost the rest, up to a few kilobytes of it. libuv 1.52, in
+ * Node 24, makes that answer only when there is nothing left to read. Only Linux is
+ * affected: elsewhere the output is read to its end whatever the hangup says.
+ */
+export function endsReadAtHangup(uv: string | undefined, platform: string): boolean {
+  if (platform !== 'linux' || uv === undefined) {
+    return false;
+  }
+  const [major, minor] = uv.split('.').map(Number);
+  // a version that does not read is not one known to be old
+  return major === 1 && minor !== undefined && minor < 52;
+}
+
+/**
+ * Opens the terminal's other end in this process, so that the kernel does not hang the
+ * terminal up when the child ends. See `endsReadAtHangup()`: with it held, the output is
+ * read to its end and node-pty reports the exit once its own 200 ms wait for the hangup
+ * is over, instead of at the hangup.
+ *
+ * The device is reached through node-pty's `ptsName`, which is not in its types. A name
+ * it does not give, or a device that cannot be opened, leaves things as they were.
+ * `O_NOCTTY` keeps a process with no terminal of its own from taking this one.
+ *
+ * @returns What closes it, which is to be called once the exit has been reported.
+ */
+function holdSlave(child: NodePtyChild): () => void {
+  const name = (child as { ptsName?: unknown }).ptsName;
+  if (typeof name !== 'string' || name === '') {
+    return () => {};
+  }
+  let fd: number;
+  try {
+    fd = openSync(name, fsConstants.O_RDWR | fsConstants.O_NOCTTY);
+  } catch {
+    return () => {};
+  }
+  return () => {
+    try {
+      closeSync(fd);
+    } catch {
+      // already closed
+    }
+  };
+}
+
 /** A signal's name from its number, as `ChildProcess` reports one. */
 function signalName(signal: number): NodeJS.Signals | null {
   for (const [name, value] of Object.entries(constants.signals)) {
@@ -127,6 +180,12 @@ export function spawnNode(launch: Launch, deliver: (data: Uint8Array) => void): 
       ?.inSocket;
     input?.on('error', () => {});
   }
+  // opened before anything is read, which is before the hangup of a child that has already
+  // ended can be seen: the kernel asks whether the terminal is hung up when it is polled
+  const release =
+    (false as boolean) && endsReadAtHangup(process.versions.uv, process.platform)
+      ? holdSlave(child)
+      : () => {};
   const encoder = new TextEncoder();
   child.onData((data) => {
     deliver(typeof data === 'string' ? encoder.encode(data) : data);
@@ -135,6 +194,7 @@ export function spawnNode(launch: Launch, deliver: (data: Uint8Array) => void): 
     // node-pty reports the exit once the terminal's output has been read to its end,
     // so nothing the child wrote is still on its way
     child.onExit((exit) => {
+      release();
       resolve(nodeExit(exit));
       if (windows) {
         // node-pty on Windows closes nothing when a child ends by itself: the pseudoconsole
