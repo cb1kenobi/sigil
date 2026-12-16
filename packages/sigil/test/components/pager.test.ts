@@ -2442,6 +2442,37 @@ describe('a pager with a cursor (SIG-806)', () => {
       expect(top()).to.equal(before);
     });
 
+    it('should not pull the window back to a cursor left above it by a line taller than the window', () => {
+      // the reader pages past `d`, which takes the cursor with it, and on into the folded line
+      // below, where no line starts in the window: the cursor stays on `d`, off screen, and is
+      // not the place to keep
+      const content = ['a', 'b', 'c', 'd', 'x'.repeat(120), 'e'];
+      const at = (): ReturnType<typeof laid> => {
+        const made = laid({ content, cursor: true, wrap: true }, { height: 5, width: 14 });
+        made.key('space');
+        made.key('space');
+        expect(made.pager.cursor).to.equal(3);
+        expect(made.draw().join('\n')).not.toContain('d');
+        return made;
+      };
+
+      const filtered = at();
+      const before = filtered.top();
+      filtered.pager.accept(undefined);
+      expect(filtered.top()).to.equal(before);
+
+      // a height-only resize, which reveals a cursor the shorter window has put below it
+      const shorter = at();
+      const was = shorter.top();
+      shorter.pager.element.setProps({ height: 4 });
+      renderToLines(shorter.pager.element, { cascade: themedCascade(), height: 4, width: 14 });
+      expect(shorter.top()).to.equal(was);
+
+      // a refold, which keeps the place in the folded line rather than going back to `d`
+      const wider = at();
+      expect(wider.draw(16).join('\n')).not.toContain('d');
+    });
+
     it('should not resume a follow when the app writes the State to the newest line', async () => {
       const at = new State<number | undefined>(undefined);
       const { pager, key } = growing({ cursor: at, tail: true }, 40);

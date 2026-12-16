@@ -899,6 +899,8 @@ export function createPager(opts: PagerOptions): Pager {
   let textWidth: number | undefined;
   /** The viewport's width, from which the text's is the gutter less. */
   let viewWidth: number | undefined;
+  /** The window's height at the last resize, which the next one compares against. */
+  let laidHeight = 0;
   /** How far the view is shifted right, for `wrap: false`. */
   let column = 0;
 
@@ -1379,22 +1381,34 @@ export function createPager(opts: PagerOptions): Pager {
    * With a cursor the reader's place is the line they chose and not the one at the top of the
    * window -- a filter cleared or widened, or a fold at a new width, puts rows above the cursor,
    * and anchoring on the top would leave the cursor to be clamped onto some other line.
+   *
+   * Only while the cursor's line starts in the window. A window inside a line taller than it has
+   * no line start to clamp the cursor onto, so the cursor stays where it was, out of sight -- on
+   * that line, or on one the reader paged away from -- and holding it would take the reader back.
+   *
+   * The first layout is the exception: there is no window yet for the reader to have a place
+   * in, and a cursor the app put on a line before it is the line to open on.
+   *
+   * @param height - The window's height, which a resize reads from before it changed.
+   * @param opening - Whether this is the first layout, which holds the cursor wherever it is.
    */
-  const holdPlace = (): { anchor: { line: number; start: number }; lead: number } | undefined => {
+  const holdPlace = (
+    height = view(),
+    opening = false
+  ): { anchor: { line: number; start: number }; lead: number } | undefined => {
     const line = cursorDoc === undefined ? -1 : cursorDoc - dropped;
     const first = firstRow[line] ?? -1;
-    const height = view();
-    let size = 1;
-    while (first >= 0 && rows[first + size]?.line === line) {
-      size++;
-    }
-    // not the place to hold where the window starts inside the cursor's line, which is a reader
-    // reading a line taller than the window and not looking at the line's first row
-    if (first >= 0 && height > 0 && !(first < top() && top() < first + size)) {
+    if (first >= 0 && height > 0 && (opening || cursorInWindow(height))) {
       return { anchor: { line, start: 0 }, lead: Math.max(0, Math.min(height - 1, first - top())) };
     }
     const at = place();
     return at === undefined ? undefined : { anchor: at, lead: 0 };
+  };
+
+  /** Whether the cursor's line starts in a window of `height` rows from where the window is. */
+  const cursorInWindow = (height: number): boolean => {
+    const first = cursorDoc === undefined ? -1 : (firstRow[cursorDoc - dropped] ?? -1);
+    return first >= 0 && first >= top() && first < top() + height;
   };
 
   /** Scrolls the window the least that shows the cursor's line, and its rows if they fit. */
@@ -1664,8 +1678,8 @@ export function createPager(opts: PagerOptions): Pager {
    * once it has laid the new count out, and writing the old end's place in the
    * meantime is a scroll the box would hear as the reader leaving it.
    */
-  const reflow = (width: number): void => {
-    const held = holdPlace();
+  const reflow = (width: number, height = view(), opening = false): void => {
+    const held = holdPlace(height, opening);
     const stay = following();
     textWidth = width;
     if (wrap) {
@@ -1717,16 +1731,23 @@ export function createPager(opts: PagerOptions): Pager {
     const size = viewport.content ?? viewport.box;
     viewWidth = size?.width ?? 0;
     const width = Math.max(0, viewWidth - gutter);
+    // what the reader was looking at is judged by the window they were looking at
+    const opening = laidHeight === 0;
+    const was = opening ? view() : laidHeight;
+    laidHeight = view();
     let changed = false;
     if (width !== textWidth) {
-      reflow(width);
+      reflow(width, was, opening);
       changed = true;
     } else {
+      const seen = opening || cursorInWindow(was);
       if (top() > maxTop()) {
         goTo(maxTop());
       }
-      if (cursorState !== undefined && !following()) {
-        // a window made shorter is under the reader's feet: the least scroll that keeps their line
+      if (cursorState !== undefined && !following() && seen) {
+        // a window made shorter is under the reader's feet: the least scroll that keeps their
+        // line. Not a cursor that was already out of sight, which a line taller than the window
+        // leaves behind and which would take the reader back to it
         revealCursor(reanchor);
       }
     }

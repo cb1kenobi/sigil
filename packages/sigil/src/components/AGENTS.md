@@ -10568,14 +10568,19 @@ does.
   `clampCursor()` then carried the cursor onto whatever line now started in the window --
   picked as `line 35` under a filter, `line 9` after clearing it. `holdPlace()` is the
   anchor now: the cursor's line and how far down the window it was, falling back to the top
-  line where there is no cursor, and only where the cursor is in the window -- a reader inside a
-  line taller than the window is not holding the cursor's row. `reanchor()` puts the cursor
+  line where there is no cursor, and only where the cursor's line **starts** in the window. A
+  window inside a line taller than it has no line start for `clampCursor()` to carry the cursor
+  onto, so the cursor stays out of sight -- on that line, or on one the reader paged away from --
+  and anchoring on it would take the reader back up to it (a third round found the second
+  case; the first fix only looked at the cursor's own line). The first layout is the exception,
+  since a cursor the app set before it is the line to open on. `reanchor()` puts the cursor
   back as well as the follow: with a `tail` the new row is usually past the old range's end,
   the box hears the end, resumes the follow and puts the cursor on the newest line, and the
   follow was restored while the cursor stayed there and was then clamped to another line (a
   second round found it; the first round's tests had no `tail`, which the log browser has). A
   window made shorter with its width unchanged takes the least scroll that keeps the cursor's
-  line, since a terminal resized is under the reader's feet. A move that lands on the newest
+  line, since a terminal resized is under the reader's feet. Only a cursor the old window showed: one a tall
+  line had already left out of sight stays there, for the same reason. A move that lands on the newest
   line by a search, a mark or the app writing the `State` does not resume a follow; only the
   key moves that ask to do. `clampCursor()` is for the paging keys, the wheel and the
   thumb, which move the window by intent and not under a reader's feet. The same anchor is why
