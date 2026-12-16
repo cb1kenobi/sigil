@@ -4370,7 +4370,8 @@ written into the name), and each completion rule dropped (the walk, the spec).
   **Pinned by the suite, in two ways (SIG-1169 is the second).** `infer.test.ts` runs under
   one TypeScript, so what it pins is the thing that differs, which any one TypeScript can
   see, and the 5.0 inference itself was a measurement recorded above until SIG-1169 added a
-  test that compiles with 5.0.4 (the entry after SIG-1168's). The first pin is: `command()`'s parameter has `args` as `A | wide`, asserted
+  test that compiles with 5.0.4 (the entry after
+  SIG-1168's). The first pin is: `command()`'s parameter has `args` as `A | wide`, asserted
   through an instantiation expression over a generic `A`, where the conditional stays
   deferred and is not the union. Sabotaged by writing the parameter `Command<O, A>` again:
   `pnpm check` fails on that assertion (and on nothing else), while the tuple assertion
@@ -4614,7 +4615,11 @@ written into the name), and each completion rule dropped (the walk, the spec).
   "npm:typescript@5.0.4"` in `packages/cli`'s `devDependencies` and nowhere else, an
   exact version like every other (`pinned dependencies` in `cli.test.ts` reads an
   `npm:name@x.y.z` alias as exact and nothing looser), and `ncu` is told `-x typescript-5.0`
-  because it would otherwise move the floor to 7.0.2 -- measured, it proposes exactly that.
+  because it would otherwise move the floor to 7.0.2 -- measured, it proposes exactly that --
+  and `.github/dependabot.yml` ignores the alias by name for the same reason (not measured
+  against a live run; ignoring `typescript` itself would freeze the real 7.x). Both packages
+  declare a `tsc` bin and `.bin/tsc` is 7.0.2 by pnpm's higher-version rule, so the test
+  spawns `typescript-5.0/lib/tsc.js` by path.
   It is in no `dependencies`, so nothing that ships carries it, and `@ttylabs/sigil` still
   has none at all. It is in `@ttylabs/cli` rather than here because that package already
   builds first and reads `dist/`, and a compile of what an app sees has to read the built

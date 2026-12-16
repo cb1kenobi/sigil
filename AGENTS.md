@@ -1556,7 +1556,8 @@ why rather than what: it is the record of what each round found.
   `pinned dependencies` in `packages/cli/test/cli.test.ts` asserts it across the
   workspace -- because a setting only the person who ran `pnpm add` sees is a
   setting that drifts, and both ranges this repo has ever had arrived exactly
-  that way. A `workspace:` link is not a range and is skipped; a **peer**
+  that way. A `workspace:` link is not a range and is skipped, and an `npm:` alias to an
+  exact version is exact (`typescript-5.0` in `packages/cli`, SIG-1169); a **peer**
   dependency is deliberately left one, since it declares what the toolchain
   accepts from an app rather than what it installs, and pinning `typescript`
   would refuse every app on a different one.

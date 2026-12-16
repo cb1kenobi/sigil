@@ -86,6 +86,7 @@ const _types = command({
     expectType<number | undefined>()<typeof argv.port>(true);
     expectType<Date | undefined>()<typeof argv.when>(true);
     expectType<boolean>()<typeof argv.quiet>(true);
+    expectType<number>()<typeof argv.v>(true);
   },
 });
 
