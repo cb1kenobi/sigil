@@ -72,9 +72,9 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   there -- and every chunk restarts that second, so a caller that keeps resizing, which
   makes ConPTY redraw, puts the exit off for as long as it keeps doing it. Bun
   leaves the terminal open after the child exits, so it is closed then, which is
-  also what hangs up anything the child left running on it. That was measured on
-  macOS and with Node 24 and 26; **Node 22 on Linux lost the end of the output**
-  (SIG-1203), which is the next entry.
+  also what hangs up anything the child left running on it. That was measured on macOS and with Node 24 and 26, for a host that was reading;
+  **Node 22 on Linux lost the end of the output** (SIG-1203), and **macOS lost all of a small
+  output to a host that was not reading** (SIG-1243). Those are the next two entries.
 - **Under Node 22 on Linux the terminal is held open until the output has been read, and
   the exit is reported 200 ms after the child's (SIG-1203).** `flood.mjs` failed on CI,
   node 22 on `ubuntu-latest`, with 298,981 of 300,003 bytes delivered when `exited`
@@ -142,6 +142,51 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   what the hold costs is the 200 ms, which is node-pty's `DESTROY_SOCKET_TIMEOUT_MS`
   and was seen on CI as `spawn.test.ts` taking 5,965 ms on Node 22 against 1,079 and
   1,066 ms on Node 24 and 26, over the same twenty-odd exits.
+
+- **On macOS the terminal is held open too, because the kernel throws away what nobody has read
+  (SIG-1243).** A child that writes 1 KB or less and exits while the host's event loop is
+  blocked for about a second delivered **none** of it to `onData`, and `exited` resolved:
+  `n=10 block=1000ms bytes=0 of 13`, found by the review of SIG-1203. Measured on macOS with
+  node-pty directly, on Node 22.23.5 (libuv 1.51.0), 24.18.0 and 26.14.0 (libuv 1.52.1), which
+  gave the same answer on every row: a block of 0, 300 and 600 ms delivered everything and one
+  of 700 ms or more delivered nothing, at 10, 500 and 1,000 bytes; 1,100 bytes and up were all
+  delivered at 1,500 ms. It is **not libuv's**, which is what SIG-1203 was and the reason this
+  is a different entry: with the host blocked and then reading the master with `fs.readSync()`,
+  before the event loop or libuv had been asked for anything, the answer was end of file with
+  nothing read. The loss is in the kernel. It happens about **650 ms after the child ends**
+  and not after the host started waiting: a child that wrote `hello` and stayed alive for 1,000
+  ms was read whole by a host blocked until 1,600 ms and read as empty by one blocked until
+  1,650 ms, and a child that exited at once was read whole at 600 ms and empty at 650. Until
+  then the master answers `EAGAIN` after the bytes, so the terminal is still open, and after
+  it, end of file; what the child wrote went with it. Why 1,100 bytes survives is the
+  terminal's size and not a second rule: a macOS pty holds about 1 KB, so a child that wrote
+  more is still blocked in its `write()` when the host looks, and the child ends only once the
+  host has been reading. That is also why SIG-1203's busy-host test, whose child writes 6,000
+  bytes, could not see this on macOS.
+
+  What stops it is the hold SIG-1203 took for Linux: `holdSlave()` opens the slave in this
+  process right after the spawn, so the terminal's last slave never closes while the host is
+  waiting, and the kernel has nothing to discard. With it, the same probe read all 13 bytes
+  at a block of 0, 1,000, 2,000 and 5,000 ms, and read directly, 5 of 5 after 1,500 ms
+  where without it there were none. `discardsUnreadOutput()` is the gate, and it is the
+  platform alone: unlike `endsReadAtHangup()` there is no version of anything to ask, since
+  nothing here is a library's. What differs from Linux is what the hold costs, which is
+  nothing: the reader still meets the end of the terminal as the child ends (`exited` was
+  reported at 29 ms with and without the hold, where Linux waits out node-pty's 200 ms),
+  so the exit is as prompt as it was, and a write after the child has ended is not echoed
+  back as output -- a held terminal on macOS echoed nothing in a probe that wrote to a
+  child that had just ended. `write()`'s guard still asks `processIsGone()` wherever a hold
+  was taken, since it costs one `kill(pid, 0)`.
+
+  What is not promised: a hold that could not be taken (a `ptsName` that is not a string,
+  or a device that will not open) leaves the loss as it was, which is the same
+  best-effort as on Linux. `should hand over a small output the host was too busy to read for a
+  second (SIG-1243)` is the test: the child writes 500 bytes and the host waits 1.5 s
+  synchronously before it reads. With the hold taken out, it delivered **0 of 503 bytes** on
+  Node 22.23.5, 24.18.0 and 26.14.0 on macOS; with it, all of them. It runs on every platform
+  but Windows, where it is a 1.5 s wait that nothing was at risk from; `discardsUnreadOutput()`
+  has its own table. Windows and Bun were not measured here: Bun does not go through
+  `holdSlave()`, and its own behavior on macOS under a blocked host was not asked about.
 
 - **A command that cannot start is refused before anything starts.** node-pty
   reports a command that is not there as an exit of `1` with nothing written, and
