@@ -45,6 +45,7 @@ const refuse = vi.hoisted(() => ({
 }));
 
 vi.mock('node:fs', async (original) => {
+  const { refusedRemoval } = await import('../../sigil/test/refused-removal.ts');
   const actual = await original<typeof import('node:fs')>();
 
   return {
@@ -61,9 +62,7 @@ vi.mock('node:fs', async (original) => {
     },
     rmSync: (path: string, options?: Parameters<typeof actual.rmSync>[1]) => {
       if (refuse.removing(String(path))) {
-        throw Object.assign(new Error(`EBUSY: resource busy or locked, rmdir '${path}'`), {
-          code: 'EBUSY',
-        });
+        throw refusedRemoval(String(path));
       }
 
       return actual.rmSync(path, options);

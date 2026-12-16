@@ -6,16 +6,17 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
- * A real `EBUSY` under `compile.ts`'s temporary directory, on Windows (SIG-1131).
+ * A real refusal under `compile.ts`'s temporary directory, on Windows (SIG-1131).
  *
- * `compile-cleanup.test.ts` replaces `rmSync` with a function that throws an `EBUSY`-shaped error,
- * which proves SIG-1125's decision on every platform and nothing about what Windows answers. Here
- * nothing is replaced: the `bun` is a copy of `node.exe` that, told to `build`, starts a process
- * that outlives it and has the directory it ran in -- the `sigil-compile-*` one `scratch()` made --
- * as its working directory, which is what refuses the removal of that directory. Both halves of the
- * decision are then asked of the real answer: the error the compile threw is the error the caller
- * gets, and a binary that was built is the result, with the directory left where the operating
- * system's own cleanup of its temporary directory will find it.
+ * `compile-cleanup.test.ts` replaces `rmSync` with `refusedRemoval()`, the error this node gives
+ * for a directory that will not go, which proves SIG-1125's decision on every platform and
+ * nothing about what Windows answers. Nothing here is replaced: the `bun` is a copy of `node.exe`
+ * that, told to `build`, starts a process that outlives it and has the directory it ran in -- the
+ * `sigil-compile-*` one `scratch()` made -- as its working directory, which is what refuses the
+ * removal of that directory. Both halves of the decision are then asked of the real answer: the
+ * error the compile threw is the error the caller gets, and a binary that was built is the result,
+ * with the directory left where the operating system's own cleanup of its temporary directory will
+ * find it.
  *
  * Windows only, and only CI runs it. What the refusal looked like is printed, which is what the
  * mock could not say.

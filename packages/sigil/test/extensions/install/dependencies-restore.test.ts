@@ -1,6 +1,7 @@
 import { installDependencies } from '../../../src/extensions/install/dependencies.js';
 import { installExtension } from '../../../src/extensions/install/index.js';
 import { CLIError } from '../../../src/util/cli-error.js';
+import { REMOVAL_LEAK, refusedRemoval } from '../../refused-removal.js';
 import { tgz } from '../../tar.js';
 import { tempDir } from '../../temp.js';
 import { sigilPkg, stubManager } from './helpers.js';
@@ -18,7 +19,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  * With **no** error in flight the same failure means the directory about to become the extension
  * has no `scripts`, or a `bunfig.toml` that turns every later install's scripts on, so it is
  * reported rather than installed. Nothing else makes a write or a removal fail the same way on
- * every platform, so `node:fs` is replaced here by one that refuses what these tests arm.
+ * every platform, so `node:fs` is replaced here by one that refuses what these tests arm. The
+ * write stays `EBUSY` from `open`, which a held file answered on node 22, 24 and 26. The removal
+ * throws `refusedRemoval()`, the error this node gives for a file.
  */
 const refuse = vi.hoisted(() => ({
   /** Fails the next write of a `package.json` that is given bytes: the put-back, not the edit. */
@@ -28,6 +31,7 @@ const refuse = vi.hoisted(() => ({
 }));
 
 vi.mock('node:fs', async (original) => {
+  const { refusedRemoval: refuseRemoval } = await import('../../refused-removal.js');
   const actual = await original<typeof import('node:fs')>();
 
   return {
@@ -39,10 +43,7 @@ vi.mock('node:fs', async (original) => {
         basename(String(path)) === refuse.removal &&
         actual.existsSync(path)
       ) {
-        throw Object.assign(new Error(`EBUSY: resource busy or locked, unlink '${path}'`), {
-          code: 'EBUSY',
-          path,
-        });
+        throw refuseRemoval(String(path), 'unlink');
       }
 
       actual.rmSync(path, options);
@@ -143,7 +144,10 @@ describe('a package that could not be put back after its scripts ran', () => {
 
     expect(error).toBeInstanceOf(CLIError);
     expect((error as Error).message).toMatch(/the manager failed: left is not installed/);
-    expect((error as Error).message).not.toMatch(/EBUSY/);
+    expect((error as Error).message).not.toMatch(REMOVAL_LEAK);
+    // the put-back CLIError interpolates the code alone, `(EPERM)` from node 24
+    // on, which REMOVAL_LEAK does not match. The words are what a leak adds.
+    expect((error as Error).message).not.toMatch(/put back/);
   });
 
   it('should fail an install whose package.json cannot be put back, and say what, without the path', async () => {
@@ -174,7 +178,11 @@ describe('a package that could not be put back after its scripts ran', () => {
     ).catch((e: unknown) => e);
 
     expect(error).toBeInstanceOf(CLIError);
-    expect((error as Error).message).toMatch(/could not be put back as it was shipped.*\(EBUSY\)/);
+    expect((error as Error).message).toMatch(
+      new RegExp(
+        `could not be put back as it was shipped.*\\(${refusedRemoval('bunfig.toml', 'unlink').code}\\)`
+      )
+    );
   });
 
   it('should install nothing, and leave no scratch directory the sweep has to find, when it fails', async () => {

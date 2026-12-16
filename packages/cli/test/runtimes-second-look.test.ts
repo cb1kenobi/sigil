@@ -16,7 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  *
  * `distrustOnce()` looks again at an entry another build replaced (SIG-1157), and the second look
  * removes an entry that fails its record like any other check does. When that removal is refused
- * -- Windows' `EBUSY` over a directory a scanner holds (SIG-1129) -- the build downloads over it,
+ * -- a directory the file system will not remove (SIG-1129) -- the build downloads over it,
  * and the note it prints must not say the first look's `'replaced'` and leave the refusal
  * unmentioned. The moment is made as `runtimes-reuse.test.ts` makes it: a hook after a read lands
  * the other build's files between the check's read and its answer. Every cache directory is under
@@ -29,6 +29,7 @@ const box = tempDir('sigil-second-look-');
 const unremovable = vi.hoisted(() => ({ removing: (_path: string): boolean => false }));
 
 vi.mock('node:fs', async (original) => {
+  const { refusedRemoval } = await import('../../sigil/test/refused-removal.ts');
   const actual = await original<typeof import('node:fs')>();
 
   return {
@@ -36,9 +37,7 @@ vi.mock('node:fs', async (original) => {
     readFileSync: (...args: Parameters<typeof actual.readFileSync>) => hookedRead(actual, args),
     rmSync: (path: string, options?: Parameters<typeof actual.rmSync>[1]) => {
       if (unremovable.removing(String(path))) {
-        throw Object.assign(new Error(`EBUSY: resource busy or locked, rmdir '${path}'`), {
-          code: 'EBUSY',
-        });
+        throw refusedRemoval(String(path));
       }
 
       return actual.rmSync(path, options);

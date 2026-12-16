@@ -1,4 +1,5 @@
 import { writeExecutable } from '../../sigil/test/executable.ts';
+import { REMOVAL_LEAK } from '../../sigil/test/refused-removal.ts';
 import {
   compileWithBun,
   compileWithNode,
@@ -16,11 +17,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  * A temporary directory that cannot be removed never decides how a compile ends (SIG-1125).
  *
  * `scratch()` and `compileWithNode()` made a directory under the operating system's temporary one
- * and removed it in a `finally`, so a removal that threw -- on Windows, `EBUSY` for a directory a
- * scanner holds, after the retries -- replaced what the compile was throwing, and failed one that
- * had written a working binary. Nothing else makes `rmSync` fail the same way on every platform,
- * so it is replaced here by one that refuses these directories and records that it did, and the
- * directories it refused are removed by the test.
+ * and removed it in a `finally`, so a removal that threw -- on Windows, a directory a scanner
+ * holds, after the retries -- replaced what the compile was throwing, and failed one that had
+ * written a working binary. Nothing else makes `rmSync` fail the same way on every platform, so
+ * it is replaced here by `refusedRemoval()`, the error this node gives, which refuses these
+ * directories and records that it did, and the directories it refused are removed by the test.
  *
  * POSIX only: the stand-ins for `bun` and `node` are shell scripts.
  */
@@ -31,6 +32,7 @@ const POSIX = process.platform !== 'win32';
 const refused = vi.hoisted(() => ({ on: false, paths: [] as string[], tried: [] as string[] }));
 
 vi.mock('node:fs', async (original) => {
+  const { refusedRemoval } = await import('../../sigil/test/refused-removal.ts');
   const actual = await original<typeof import('node:fs')>();
 
   return {
@@ -45,9 +47,7 @@ vi.mock('node:fs', async (original) => {
       if (refused.on && /^sigil-(?:compile|sea)-/u.test(name)) {
         refused.paths.push(String(path));
 
-        throw Object.assign(new Error(`EBUSY: resource busy or locked, rmdir '${path}'`), {
-          code: 'EBUSY',
-        });
+        throw refusedRemoval(String(path));
       }
 
       actual.rmSync(path, options);
@@ -130,7 +130,7 @@ describe.skipIf(!POSIX)('a compile whose temporary directory cannot be removed',
     })();
 
     expect(caught?.code).toBe('ERR_INVALID_ARG_VALUE');
-    expect(caught?.message).not.toMatch(/EBUSY|rmdir/);
+    expect(caught?.message).not.toMatch(REMOVAL_LEAK);
     // the directory was tried, and left for the operating system's temporary directory
     expect(refused.paths).toHaveLength(1);
     expect(existsSync(refused.paths[0] as string)).toBe(true);
@@ -190,7 +190,7 @@ describe.skipIf(!POSIX)('a compile whose temporary directory cannot be removed',
 
     expect(caught?.message).toMatch(/^node --build-sea failed:/);
     expect(caught?.message).toContain('build-sea refused');
-    expect(caught?.message).not.toMatch(/EBUSY|rmdir/);
+    expect(caught?.message).not.toMatch(REMOVAL_LEAK);
     expect(refused.paths).toHaveLength(1);
     expect(basename(refused.paths[0] as string)).toMatch(/^sigil-sea-/);
   });

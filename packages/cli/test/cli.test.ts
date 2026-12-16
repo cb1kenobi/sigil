@@ -1220,7 +1220,8 @@ describe('@ttylabs/cli', () => {
       // What `tsc` compiles is not in this row: `should hash every file that
       // @ttylabs/cli's build compiles` asks the compiler (SIG-1146), so the files outside the
       // package that its tests import -- `../sigil/test/bun-pty.ts` (SIG-865), `executable.ts`
-      // (SIG-1046), `markdown-reader.ts` (SIG-1111), `tar.ts` (SIG-1083) and the declaration
+      // (SIG-1046), `markdown-reader.ts` (SIG-1111), `refused-removal.ts` (SIG-1160), `tar.ts`
+      // (SIG-1083) and the declaration
       // `../sigil/scripts/terminal-probe.d.mts` a `.mjs` import brings in -- are found rather
       // than named, and a hand-kept entry for one could only be a second list. What the
       // compiler does not list is what the build reads besides: the manifest, the toolchain's
