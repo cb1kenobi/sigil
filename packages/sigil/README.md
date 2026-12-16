@@ -8992,6 +8992,65 @@ These five are called on their own, rather than being a helper another built-in 
   it is over, however it ended. With no terminal, or under a reduced-motion
   opt-out, the text is written once and `done` resolves.
 
+#### The element form of a component, and what it is made of
+
+A component with a tree in a full-screen app has its tree as a function of its
+own, so that an app can place it. These are published, each from its own subpath
+and from `@ttylabs/sigil/components`:
+
+- `calendarView(options)`, from `@ttylabs/sigil/components/calendar`, is the tree
+  for one month: `date` is any day in it, `selected` the day to draw in reverse.
+  It returns `{ element, width }`, the width the grid was built for.
+- `clockView(clock)`, from `@ttylabs/sigil/components/clock`, is a clock's readout
+  as a tree, read off any object with `live` and `text`, which is what
+  `stopwatch()` and `timer()` return. It is hidden outright where the clock is not
+  live, so a pipe gets no `0s` and then nothing.
+- `multiProgressView(rows, labelWidth, options)`, from
+  `@ttylabs/sigil/components/multi-progress`, is a group of bars as a tree, one row
+  per bar. `rows` and `labelWidth` are signals, so a bar can be added or taken out
+  without the others being rebuilt.
+- `qrcodeView(value, options)`, from `@ttylabs/sigil/components/qrcode`, is a QR
+  code as a tree, and returns `{ code, element, width }`. Which modules are drawn
+  follows the color scheme of whatever draws it, so a tree in a renderer redraws
+  when `Renderer.setColorScheme()` moves it. `encodeQr(value, options)` is the
+  encoder under it and returns a `QrCode`: `modules` is `[y][x]`, true for dark,
+  without the quiet zone, with its `version`, `ecc`, `mask` and `mode`. It throws
+  for an empty payload and for one that does not fit version 40.
+- `largeTextView(value, options)`, from `@ttylabs/sigil/components/large-text`, is
+  `largeText()` as a tree, and returns `{ element, width }`. The font is required:
+  `parseFlf(source)` reads a `.flf` file into one and throws on a file that is not
+  one, and `renderFiglet(value, font, options)` is what lays a string out in it,
+  returning one string per row, padded to a rectangle.
+- `decryptState(text)`, `decryptView(state)` and `decryptReveal(state, options)`,
+  from `@ttylabs/sigil/components/decrypt`, are the three halves of the decrypt
+  effect for an app that places it in its own tree: the signals, the tree that reads
+  them, and the timer that drives them, called inside a component body.
+  `createDecrypt()` is the three put together. `ASCII` and `CP437` are the
+  `MaskAlphabet`s a cell is hidden with: `CP437`, the default, is the graphic
+  characters of code page 437, and `ASCII` is for a terminal that cannot be trusted
+  with anything else.
+- `typewriterState(text)`, `typewriterView(state, options)` and
+  `typewriterReveal(state, options)`, from `@ttylabs/sigil/components/typewriter`,
+  are the same three halves for the typewriter. `createTypewriter(options)` is the
+  three put together, returned not yet started: `start()` types the text, and where
+  there is no terminal, or under a reduced-motion opt-out, the whole text is written
+  at once. `byWord` and `byLine` are `chunk` functions, each from a string to the
+  pieces it is revealed in; the default is a grapheme at a time.
+- `createRepl(props)`, from `@ttylabs/sigil/components/repl`, is `Repl()` as a
+  controller: `element` is the focusable prompt to place, `line` is a signal the
+  app may also write, `history` is where its lines are kept, and `settle()` freezes
+  it as left in the scrollback once a line is over. It is what a full-screen app
+  uses when it holds the prompt itself rather than placing a component.
+
+```js
+import { createTypewriter } from '@ttylabs/sigil/components/typewriter';
+
+const type = createTypewriter({ interval: 30 });
+type.start('Compiling the answer...');
+type.append(' done.');
+type.done(); // reveals the rest and leaves the text behind
+```
+
 ### `sigil/canvas`
 
 A cell-addressable drawing surface, and the diff that puts it on screen.

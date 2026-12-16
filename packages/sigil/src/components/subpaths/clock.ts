@@ -3,7 +3,6 @@ export {
   type ClockFormat,
   type ClockOptions,
   clockView,
-  formatClock,
   stopwatch,
   type Stopwatch,
   timer,

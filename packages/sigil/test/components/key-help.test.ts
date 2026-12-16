@@ -5,7 +5,7 @@ import {
   type KeyHelpEntry,
   keyHelpEntries,
   keyLabel,
-} from '../../src/components/index.js';
+} from '../../src/components/key-help.js';
 import { box, type Element, renderToString, text } from '../../src/element/index.js';
 import { __, type Catalog, loadCatalog } from '../../src/i18n/index.js';
 import { createInput } from '../../src/input/index.js';
