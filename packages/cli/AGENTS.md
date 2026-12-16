@@ -9325,8 +9325,8 @@ about what a valid app is would be the worse half of the feature.
   `assertAddonsFit()` refuses that, naming the target, the package whose loader
   asks and the addons the bundle has, and **nothing is downloaded** -- for the
   reason a runtime is verified before it is embedded. **One case is warned about
-  instead: a package that every module importing it lists in
-  `optionalDependencies`.** `fsevents` under chokidar 3 is macOS-only, loaded in
+  instead: a package that is the only `optionalDependencies` entry of every
+  module's package importing it.** `fsevents` under chokidar 3 is macOS-only, loaded in
   a `try`, and has no Linux build to install, so `--target linux-x64` from a Mac
   refused and told the user to install what does not exist. The signal is the
   manifests', and it was chosen over two others. It is not the shape of the
@@ -9343,7 +9343,14 @@ about what a valid app is would be the worse half of the feature.
   plugin records, for each addon, the modules outside the loader's package that
   import it (`dependents`: the importers of the loader's modules, climbed past
   any module of the same package), and `isOptional()` reads each one's
-  manifest. Every dependent has to list the package, no dependent known is
+  manifest. Every dependent has to list the package, and list it **alone**: a package that picks by platform names its platform packages there, several, and one with a
+  JavaScript wrapper of its own would otherwise be the loader with the picker as
+  its dependent -- the target's package missing and the warning saying it may be.
+  Only static and dynamic imports are read, so a package reached some other way
+  is refused. The warning says the addon cannot load on the target and not that it
+  is not carried: under Bun the file is embedded regardless, and a package that
+  reaches it with no platform check of its own would write it to the cache before
+  the `dlopen` fails. No dependent known is
   refused, and so is a manifest that does not read: what cannot be told is the
   refusal it was. Pinned by `should refuse a loader that reaches one addon with
   one unguarded require, as `keytar` does` (real `sigil package`, no binary
@@ -9366,8 +9373,8 @@ about what a valid app is would be the worse half of the feature.
 
   **What stays refused, what is only warned about, and why.**
   `assertAddonsCarried()` runs after the bundle and before the compile, with
-  `assertInlinable()`. A platform-picking loader with no addon for a target is
-  refused (above). A `.node` file sitting in a package the bundle took code
+  `assertInlinable()`. An addon for no target, in a package that is not an
+  optional dependency, is refused (above). A `.node` file sitting in a package the bundle took code
   from that **nothing in the graph reaches** is a **warning**, naming the file
   and saying the binary does not carry it, so what runs is the package's
   fallback if it has one. It was a refusal in the first version, on the

@@ -530,7 +530,7 @@ function assertSelfContained(external: readonly string[]): void {
  * @param result - What the bundle came to.
  * @param targets - What is being built.
  * @param root - The app's root.
- * @throws If a platform-picking loader has no addon for a target.
+ * @throws If a loader has no addon for a target and its package is not an optional one.
  */
 function assertAddonsCarried(
   result: Pick<BundleResult, 'addons' | 'modules'>,

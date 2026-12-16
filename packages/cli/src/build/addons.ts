@@ -10,8 +10,8 @@
  *
  * This file is the build's half: the plugin that makes those modules, a reader for what platform a
  * `.node` file is for, and the two checks that follow from knowing what the bundle holds -- an
- * addon for another platform than the target (a refusal where the loader picks by platform, a
- * warning where it does not), and a `.node` file in an inlined package that nothing in the bundle
+ * addon for another platform than the target (a refusal, but for a package its importers list as
+ * optional, which is a warning), and a `.node` file in an inlined package that nothing in the bundle
  * reaches by a path the build can see (a warning: the package may have a fallback).
  */
 
@@ -280,13 +280,15 @@ export function addonPlugin(options: AddonPluginOptions): {
     /** Who loads each one, which is only known once the graph is. */
     generateBundle() {
       for (const [id, addon] of loaded) {
-        const importers = [...(this.getModuleInfo(id)?.importers ?? [])];
+        const importersOf = (module: string): string[] => {
+          const info = this.getModuleInfo(module);
+          return [...(info?.importers ?? []), ...(info?.dynamicImporters ?? [])];
+        };
+        const importers = importersOf(id);
 
         loaded.set(id, {
           ...addon,
-          dependents: dependentsOf(importers, (module) => [
-            ...(this.getModuleInfo(module)?.importers ?? []),
-          ]),
+          dependents: dependentsOf(importers, importersOf),
           importers,
         });
       }
@@ -297,8 +299,7 @@ export function addonPlugin(options: AddonPluginOptions): {
 }
 
 /**
- * Refuses a target that no addon a platform-picking loader reaches is for, and warns about the
- * rest.
+ * Refuses a target that no addon a loader reaches is for, and warns about an optional package.
  *
  * What a bundle holds is what is installed on the machine that built it, which is the host's, so
  * a target that is not the host's has its own addon only when somebody installed it -- and it is
@@ -351,7 +352,7 @@ export function assertAddonsFit(addons: readonly Addon[], targets: readonly Targ
 
       if (isOptional(loader, group)) {
         warnings.push(
-          `${escapeControls(ownerOf(loader))} is an optional dependency and its native addon is for another platform than ${target.platform}-${target.arch}: the bundle has ${has}. It is not carried for that target, so on it what loads the package must cope with its absence.`
+          `${escapeControls(ownerOf(loader))} is an optional dependency and its native addon is for another platform than ${target.platform}-${target.arch}: the bundle has ${has}. It cannot load on that target, so on it what imports the package must cope with its absence.`
         );
         continue;
       }
@@ -369,8 +370,11 @@ export function assertAddonsFit(addons: readonly Addon[], targets: readonly Targ
  * Whether every package that imports a loader's package lists it in `optionalDependencies`.
  *
  * Read from the manifests the bundle's own packages carry: the importing modules are the ones the
- * plugin recorded as `dependents`, and the loader's package is named by its own manifest. No
- * dependent known, or one that does not list it, is not optional -- so what cannot be told is
+ * plugin recorded as `dependents`, and the loader's package is named by its own manifest. It has to
+ * be the dependent's **only** optional dependency: a package that picks by platform lists its
+ * platform packages there, several of them, and a platform package with a JavaScript wrapper
+ * would otherwise read as optional when the one for the target is what is missing. No dependent
+ * known, or one that does not list it alone, is not optional -- so what cannot be told is
  * refused, which is the safe side of a guess about a binary that cannot work.
  */
 function isOptional(loader: string, group: readonly Addon[]): boolean {
@@ -387,7 +391,9 @@ function isOptional(loader: string, group: readonly Addon[]): boolean {
         readFileSync(join(packageDirOf(dependent), 'package.json'), 'utf-8')
       ) as { optionalDependencies?: Record<string, unknown> };
 
-      if (!optionalDependencies || !Object.hasOwn(optionalDependencies, name)) {
+      const names = Object.keys(optionalDependencies ?? {});
+
+      if (names.length !== 1 || names[0] !== name) {
         return false;
       }
     } catch {

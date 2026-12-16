@@ -218,11 +218,11 @@ its SHA-256 on every start, and loaded from there. Pin the package's version
 exactly, because it is the addon installed on the machine that packages that
 ships. A target other than that machine's is refused when a package's addon is not
 for it and nothing installed is, and nothing is downloaded. The exception is a
-package that every package importing it lists in `optionalDependencies`
-(`fsevents` under `chokidar`), which is warned about, as is a `.node` file
-the bundle does not reach (`bindings`, `node-gyp-build`, a prebuild with a
-JavaScript fallback), are warned about instead: the binary does not carry
-them, and the package's own fallback is what runs.
+package that is the only `optionalDependencies` entry of every package importing
+it (`fsevents` under `chokidar`): that is a warning, and what imports it copes
+with its absence. So is a `.node` file the bundle does not reach (`bindings`,
+`node-gyp-build`, a prebuild with a JavaScript fallback), which the binary does
+not carry, and the package's own fallback is what runs.
 `examples/xxhash` is a complete one.
 
 A dependency can say for itself that it cannot be inlined under one runtime, with

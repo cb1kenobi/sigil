@@ -332,6 +332,14 @@ describe('a target that none of the addons a package loads is for', () => {
     ).toThrow(/Cannot package for windows-x64/);
   });
 
+  it('should be refused when the package is one of several optional dependencies, as a platform package is', () => {
+    const one = reached({
+      optionalDependencies: { loader: '1.0.0', 'loader-linux': '1.0.0', 'loader-win32': '1.0.0' },
+    });
+
+    expect(() => assertAddonsFit([one], [windows])).toThrow(/Cannot package for windows-x64/);
+  });
+
   it('should be refused when nothing says what depends on it', () => {
     const one = reached({ optionalDependencies: { loader: '1.0.0' } });
 
