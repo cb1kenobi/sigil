@@ -1505,7 +1505,7 @@ reported without being one.
   toolchain, the config stores, the examples, the tests, the README and `docs/`, moved to
   the root, and the registry maps `src/util/error-message.ts` and
   `src/util/usage-error.ts` to the root rather than to the subpath. The entry went from
-  21 modules and 10,554 B to six and 3,393 B, which `test/dist.test.ts` holds. Pinned by
+  10,554 B to 3,393 B over six modules, which `test/dist.test.ts` holds. Pinned by
   `one-home.test.ts`, which asks every published subpath for each of the six and expects
   the root alone, and by `api-surface.test.ts`, whose `BUILD_PROTOCOL` already named the
   root for the build's three.
