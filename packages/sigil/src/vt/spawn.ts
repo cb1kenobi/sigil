@@ -202,8 +202,10 @@ export interface EmulatorChild {
    * `detached` is ended with it there, and one that is `detached` is not (SIG-833). One
    * that a shell or a native program started is expected to outlive it too, which was
    * not measured. One that keeps writing holds the pipes, and `close` waits for them: a
-   * caller that is done with the output ends `process.stdout` and `process.stderr`, and
-   * the grandchild's next write fails (SIG-1247).
+   * caller that is done with the output calls `child.process.stdout.destroy()` and
+   * `child.process.stderr.destroy()`, and the grandchild's next write fails (SIG-1247).
+   * `end()` is not enough: it closes only the half the host writes, and the host goes on
+   * reading what the grandchild writes.
    */
   kill(): void;
   /**
