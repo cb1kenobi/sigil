@@ -301,20 +301,31 @@ and `TextDecoder`, which is what the zero-dependency rule asks of it.
   `src/vt/selection.ts`, whose cells are named by **stream row** -- `emulator.scrolled`
   plus the index `Emulator.line()` takes -- which a row keeps as it moves from the screen
   into the history. Output arriving, a page key, the wheel and a drag held past the edge
-  all leave it on its text, and the paint highlights what is on screen of it with
+  all leave it on its text -- where there is a history for the rows to go into: a
+  `scrollback` of 0, or a scroll region that does not begin at the top, redraws in place and
+  `scrolled` does not move, so the highlight stays over cells that now hold other text -- and the paint highlights what is on screen of it with
   `Painter.overlay()` and `selectedStyle()`, the renderer's own toggle of reverse video,
   so colour level 0 draws none and copies the same. Modelled on kitty and WezTerm
   (selection anchored to the scrollback, joined across wraps, Shift the bypass for a
   program that grabs the mouse), on xterm and Windows Terminal for the Shift convention,
   and on iTerm2 for scrolling by dragging past an edge. Where those disagree the choices
-  below are the ones the disagreement left.
+  below are the ones the disagreement left. **The Shift path is only as good as the host:**
+  a sigil app has mouse tracking on at its own terminal, and in xterm, kitty, WezTerm and
+  Windows Terminal Shift-drag is then the host's selection and the report never arrives (see
+  "Selection and the clipboard" in `src/input/AGENTS.md`); it reaches the view where the host
+  passes it on, iTerm2 and Terminal.app. Selecting a tracking child's history from the others
+  needs a way in that does not depend on the host, which is a ticket of its own.
 
-  **Who gets a press is decided once, at the press, and the drag stays with it.** A left
-  press with no Ctrl or Alt is the view's selection when the child has not taken the mouse
+  **Who gets a press is decided once, at the press, and the drag stays with it.** The view
+  takes none without `onSelect`: its text has nowhere to go, and a view that took the drag
+  would draw a highlight nobody could copy and leave an app's `enableSelection()` copy
+  nothing. With it, a left press with no Ctrl or Alt is the view's selection when the child has not taken the mouse
   (or there is no `onInput` to send it to, which makes the view read-only) and when Shift is
   down, and the child's otherwise. Moves and the release follow the press: a Shift let go
   mid-drag does not turn the rest of it into reports for a child that never saw the press,
-  and a child that turns tracking on mid-drag is not sent a release for a press it never saw. A press the view
+  and a child that turns tracking on mid-drag is not sent a release for a press it never saw,
+  which includes the screen switching or resizing under the drag: it drops the selection
+  and keeps swallowing the drag to its release. A press the view
   takes is **not stopped**, because a click focusing the view is the press's default action
   and `stop()` suppresses it; its moves and its release **are** stopped, so that
   `enableSelection()` over the whole canvas does not also select the cells under a drag the
@@ -327,7 +338,8 @@ and `TextDecoder`, which is what the zero-dependency rule asks of it.
   **wrapped** (`Line.wrapped`, which the emulator has always kept for this) is not, so a
   line a program printed copies as one line however many rows it took, history included.
   The cells at the end of a wrapped row are text -- a space the wrap fell after was written
-  by the program -- so only a row that did not wrap is cut at its last written cell, where
+  by the program, bar the one column a wide character did not fit in, which the emulator
+  left blank and marked (`Line.padded`) -- so only a row that did not wrap is cut at its last written cell, where
   the blanks are an erased row's. The second column of a wide character is nothing, and a
   range beginning on one begins on the first column, so a cluster is copied whole. Both ends
   are inclusive and a click selects nothing, as the router's do. `onSelect(text)` is called
@@ -337,7 +349,8 @@ and `TextDecoder`, which is what the zero-dependency rule asks of it.
   a focused view has is the child's.
 
   **Dragging past an edge reads the history.** A move above the view goes back one row, and
-  a timer (60 ms) goes on doing it while the pointer is held there, since a held button
+  a timer (60 ms) goes on doing it while the pointer is held there (moves along the edge
+  add no more notches: the clock reads the rows once it is running), since a held button
   sends nothing while the pointer is still; below the view goes forward, and coming back
   inside stops the timer, as do the release and the view being disposed. The wheel while a
   drag is held scrolls as it always does and the focus end follows the pointer, which has

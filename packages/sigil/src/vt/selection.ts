@@ -18,7 +18,7 @@
  */
 
 import type { Emulator } from './emulator.js';
-import { WIDE_TAIL } from './line.js';
+import { BLANK, WIDE_TAIL } from './line.js';
 
 /** One cell of the stream: a stream row and a column. */
 export interface StreamPoint {
@@ -108,7 +108,8 @@ export function rowSpan(
  *
  * A row that ends in a break is followed by a newline and one that **wrapped** is not: the next
  * row is the rest of the same line, and the cells at the end of it are text and kept -- a space
- * the wrap fell after is a space the program wrote. Trailing blanks are cut only from a row
+ * the wrap fell after is a space the program wrote. The one exception is the column a wide
+ * character did not fit in, which the emulator left blank (`Line.padded`). Trailing blanks are cut only from a row
  * that did not wrap, where they are what an erased row is made of and nobody wrote them. The
  * second column of a wide character is nothing, and a range that begins on one begins on its
  * first column, so a cluster is copied whole or not at all.
@@ -136,10 +137,13 @@ export function selectedText(emulator: Emulator, selection: StreamSelection): st
       if (from > 0 && line.chars[from] === WIDE_TAIL) {
         from--;
       }
-      piece = line.chars.slice(from, span[1] + 1).join('');
+      // the column a wide character did not fit in is the emulator's padding, not text
+      const padding =
+        line.padded && line.wrapped && span[1] === line.width - 1 && line.chars[span[1]] === BLANK;
+      piece = line.chars.slice(from, padding ? span[1] : span[1] + 1).join('');
     }
-    // a row that wrapped is full to its last column, so what it ends in is text; a row that
-    // did not is cut at its last written cell
+    // a row that wrapped is full to its last column, so what it ends in is text (bar the
+    // padding above); a row that did not is cut at its last written cell
     text += line.wrapped ? piece : piece.replace(/ +$/, '');
     if (row < end.row && !line.wrapped) {
       text += '\n';

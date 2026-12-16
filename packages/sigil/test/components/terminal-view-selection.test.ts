@@ -38,6 +38,7 @@ function mount(
   opts: {
     cols?: number;
     onInput?: boolean;
+    onSelect?: boolean;
     rows?: number;
     scrollback?: number;
     selectable?: boolean;
@@ -54,7 +55,7 @@ function mount(
   let root!: Element;
   const props: TerminalViewProps = {
     emulator: vt,
-    onSelect: (text) => selected.push(text),
+    ...(opts.onSelect === false ? {} : { onSelect: (text: string) => selected.push(text) }),
     props: {
       height: rows,
       width: cols,
@@ -291,6 +292,19 @@ describe('selecting from a terminal view', () => {
     expect(m.drawn().text[0]).toBe(held);
   });
 
+  it('should read one row for a move along the edge, and leave the rest to the clock', () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const m = filled();
+    m.press(0, 2);
+    for (let x = 0; x < 6; x++) {
+      m.move(x, -1);
+    }
+    const first = m.drawn().text[0];
+    expect(first?.trimEnd()).toBe('line4');
+    vi.advanceTimersByTime(60);
+    expect(m.drawn().text[0]?.trimEnd()).toBe('line3');
+  });
+
   it('should stop reading history when the button is let go', () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     const m = filled();
@@ -351,6 +365,24 @@ describe('a wide character', () => {
 });
 
 describe('a wrapped line', () => {
+  it('should leave out the column a wide character did not fit in', () => {
+    const m = mount({ cols: 5, rows: 3 });
+    m.vt.write('abcd\u6f22\u5b57');
+    m.drag([0, 0], [[4, 1]]);
+
+    expect(m.selected).toEqual(['abcd\u6f22\u5b57']);
+  });
+
+  it('should keep a space the program wrote in the last column before a wide character', () => {
+    const m = mount({ cols: 5, rows: 3 });
+    // five columns of `abcd ` and then a wide character, which wraps without padding
+    m.vt.write('abcd ');
+    m.vt.write('\u6f22');
+    m.drag([0, 0], [[4, 1]]);
+
+    expect(m.selected).toEqual(['abcd \u6f22']);
+  });
+
   it('should be joined to the row it ran onto when it is copied', () => {
     const m = mount({ cols: 5, rows: 3 });
     m.vt.write('abcdefghij\r\nxy');
@@ -459,6 +491,15 @@ describe('a child that tracks the mouse', () => {
 });
 
 describe('what the view leaves to the router', () => {
+  it('should take no drag without onSelect', () => {
+    const m = mount({ onSelect: false });
+    m.vt.write('hello');
+    m.drag([0, 0], [[2, 0]]);
+
+    expect(m.stopped).toEqual([]);
+    expect(m.drawn().lines[0]).toBe('..........');
+  });
+
   it('should not take an Alt drag, which is a block for the router to make', () => {
     const m = mount();
     m.vt.write('hello');
@@ -523,6 +564,20 @@ describe('a selection that the view can no longer read', () => {
     m.release(1, 1);
 
     expect(m.selected).toEqual(['a4\na5\na6\na7']);
+  });
+
+  it('should keep a drag the screen changed under from the child, to its release', () => {
+    const m = mount();
+    m.vt.write('hello');
+    m.vt.write('\x1b[?1002h\x1b[?1006h');
+    m.press(0, 0, { shift: true });
+    m.move(1, 0);
+    m.vt.write('\x1b[?1049h');
+    m.move(2, 0);
+    m.release(2, 0);
+
+    expect(m.sent).toEqual([]);
+    expect(m.selected).toEqual([]);
   });
 
   it('should be a selection of the screen alone on the alternate screen', () => {

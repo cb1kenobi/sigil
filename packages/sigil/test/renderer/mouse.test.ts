@@ -303,7 +303,7 @@ describe('selection over a rendered tree', () => {
 
 describe('selection over a terminal view', () => {
   /** A view over an emulator with two lines in it, and the app's own selection wired up beside it. */
-  async function mountView(onSelect: (text: string) => void) {
+  async function mountView(onSelect?: (text: string) => void) {
     const h = harness();
     h.terminal.write('building...\r\n');
     const vt = createEmulator({ cols: 12, rows: 2 });
@@ -354,6 +354,20 @@ describe('selection over a terminal view', () => {
     expect(picked).toEqual(['world']);
     expect(m.selection.current).toBeUndefined();
     expect(m.h.screen.clipboard).toEqual([]);
+    m.stop();
+  });
+
+  it('should leave the drag to the app-wide selection when the view has no onSelect', async () => {
+    // the text would have nowhere to go, and an app that copies through `enableSelection()` is the
+    // one that had a selection over the view before it could select for itself
+    const m = await mountView();
+
+    m.h.feed(`${ESC}[<0;7;2M`);
+    m.h.feed(`${ESC}[<32;11;2M`);
+    m.h.feed(`${ESC}[<0;11;2m`);
+    m.view.frame();
+
+    expect(m.h.screen.clipboard).toEqual([{ selection: 'c', text: 'world' }]);
     m.stop();
   });
 

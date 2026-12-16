@@ -746,6 +746,7 @@ export class Emulator {
       this.#breakWide(this.#lines[this.#y], this.#x);
       this.#lines[this.#y].clear(this.#x, this.#x + 1, this.#pen.bg);
       this.#lines[this.#y].wrapped = true;
+      this.#lines[this.#y].padded = true;
       this.#x = 0;
       this.#index();
     }
