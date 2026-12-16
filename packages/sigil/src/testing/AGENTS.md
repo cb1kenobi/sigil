@@ -1405,6 +1405,53 @@ it exits 1. One project at a time, so that a leak is charged to the package that
 made it. The measurements and the sabotage passes are in
 [docs/history/the-suite-removes-every-directory-it-makes.md](../../../../docs/history/the-suite-removes-every-directory-it-makes.md).
 
+**CI runs `pnpm test:leaks`, in a job of its own on Linux and Windows
+(SIG-1164).** The script existed and no workflow ran it, so a leak was found
+only by whoever ran it by hand -- SIG-1131 found one that way. The `leaks` job
+in `.github/workflows/test.yml` runs it on `ubuntu-latest` and
+`windows-latest`, on node 26, with `fail-fast: false`, and the job fails
+because the script exits 1. It is not a step in the nine-job matrix: a leak is a
+missing cleanup, which is missing on every node version, so nine runs would
+answer one question nine times. The two platforms are the ones whose cleanup
+differs -- Windows refuses to remove what something still has open -- and macOS
+is left out, as the slowest of the hosted runners and one whose cleanup is
+Linux's. It runs on GitHub's runners only, so nothing in it needs the
+self-hosted rules the matrix job follows. `should run pnpm test:leaks in a job
+that fails the workflow on a leak` in `packages/cli/test/cli.test.ts` holds
+the job to that: the command, both platforms, and no `continue-on-error`.
+
+- **The job is red for a failing test as well as a leak.** The script exits 1
+  when a project leaks or its run fails, since a failed run's count cannot be
+  trusted, and the log says which: `the run failed` against `N left behind`. So
+  it is two more runs of the suite that a timing test can fail under load.
+- **Cost, measured on the PR's own runs.** The job takes 8.3 to 10.2 minutes on
+  Linux and 9.5 to 9.8 on Windows, against 8.8 to 9.8 and 11.0 to 11.1 for a
+  matrix job on the same two platforms, and about 19 runner-minutes together on
+  top of the matrix's roughly 83 (about 23%). It runs beside the matrix, and
+  each of its two jobs is shorter than the slowest matrix job on the same
+  platform, so the wall clock of a run does not move while runners are free.
+  The suite runs once more because the script runs without coverage and one
+  project at a time, which is what makes its count exact.
+- **The first run found three leaks, and they were real.** All on Windows.
+  `compile-cleanup.test.ts` and `completion-live-interrupt.test.ts` made a
+  directory at module level in a file whose tests are all skipped there, and a
+  file with no test to run runs none of its hooks either -- `setup.ts`'s
+  `afterAll` included, and an `afterAll` of the file's own -- so nothing removed
+  it. Reproduced on macOS with a file of one `describe.skip`: the directory
+  stayed. Each now makes it only where something runs. The third is
+  `trash.test.ts` calling `recycle()` in compile mode, which loads its library
+  from a directory of its own under the temp directory and leaves it to the sweep
+  an hour later, so every such call left one (four, in two tests). Those two tests
+  now point `TEMP` and `TMP` at a directory of their own, which is also where the
+  sweep test now makes the directories it plants, rather than the runner's.
+- **The script read its own summary through a colour escape.** CI sets
+  `FORCE_COLOR`, which wrapped `Tests` in an escape, so every project printed
+  `(no summary)` and a run that passed nothing looked the same as one that passed
+  everything. It runs vitest with colour off now.
+- **Sabotaged on the PR:** a test that `mkdtempSync()`s a directory and never
+  removes it failed the job on both platforms, naming
+  `@ttylabs/mcp: 1 left behind` and the prefix (run 49729014866).
+
 **A spawned tool's compile cache is the leak no test writes (SIG-422).**
 `pnpm test:leaks @ttylabs/cli` reported one `node-compile-cache` left behind,
 and no test in the repository makes one. The suite spawns package managers:
@@ -1441,9 +1488,9 @@ tsdown through it.
   `npm --version` from 51 to 54 ms, across the dozen or so such spawns in a
   run.
 - **`compile-cache.test.ts` in each of the two packages is the regression
-  test, and it reads the config rather than trusting a child.** CI does not
-  run `test:leaks`, so without it the config line could go missing with
-  nothing failing. CI runs `pnpm coverage`, where vitest disables the cache on
+  test, and it reads the config rather than trusting a child.** The `leaks`
+  job runs `test:leaks` now (SIG-1164), but this test is the one that names the
+  config line, so it stays. CI's matrix runs `pnpm coverage`, where vitest disables the cache on
   its own, so a child reports `DISABLED` whether or not the config says so. The
   first version of the test only spawned a child, and review round 1 found it
   could not fail in CI. So the first case imports the package's own
@@ -1525,10 +1572,11 @@ reporter's summary, and a run with no timeout has none of them.
      once, right after a body returns, to wait for an assertion nobody awaited.
      That read is the one place a body's end can be seen after its timeout has
      failed it. A body that makes an assertion vitest tracks (`.resolves`,
-     `.rejects`, `expect.poll`) reads and writes the same property while it runs,
-     and the write is how that is known: such a body's reads are not taken for
-     its end. The clock starts in this setup file's `beforeEach`, which runs before
-     the test file's own, so a slow `beforeEach` of the file's is counted in a
+     `.rejects`, `expect.poll`) reads the same property while it runs, and then
+     writes it or pushes onto it, so a read is judged one microtask later
+     (SIG-1211): such a body's reads are not taken for its end. The clock starts
+     in this setup file's `beforeEach`, which runs before the test file's own,
+     so a slow `beforeEach` of the file's is counted in a
      body's time though vitest's limit does not count it.
   3. **A synchronous body** needs no listener for its own end: it cannot be
      stopped, so vitest finds it overdue only when it returns, and the line says
@@ -1579,8 +1627,8 @@ reporter's summary, and a run with no timeout has none of them.
   that test. A child some other test started does not keep the file open, unless
   a suite hook timed out, which is charged every such child. A passing run
   still prints nothing. Pinned by the chain, concurrent, hold, synchronous,
-  mixed, retry, afterAll, many-sync, poll, leftover and retry-chain fixtures in
-  `timeout-report.test.ts`.
+  mixed, retry, afterAll, many-sync, poll, leftover, retry-chain and assertions
+  fixtures in `timeout-report.test.ts`.
 - **What it does not see.** A body that **throws** after its limit is never seen
   to end, because nothing is read after a throw; it ends with "not seen to
   finish in N s", which is a floor, and so does a body that made a tracked
@@ -1604,12 +1652,33 @@ reporter's summary, and a run with no timeout has none of them.
   that fails stops vitest running the rest, and this file's runs last, so a
   timeout in one of those is not reported. A test that passes on a `retry` says
   so once, for the attempt that timed out, and a test marked `fails` is left
-  alone. A body that makes its first tracked
-  assertion only **after** its limit (the `expect` on the test context) can
-  print "the body finished" before the write that says it was an assertion's
-  read, and a test file's own `afterEach` that makes a tracked assertion wipes
-  a correct reading. Each is a line that is wrong in a way a reader can see from
-  the numbers, and none changes a result. A line is written with `writeSync()`
+  alone. A tracked assertion (`.resolves`, `.rejects`, `expect.poll`) reads
+  `task.promises` exactly as vitest does when a body returns, and then writes
+  the list when there was none or pushes onto it when there was, in the same
+  synchronous run (SIG-1211). So a read is judged one microtask after it
+  happens and not as it happens: a write, or a list whose length or last
+  member has changed, says it was an assertion's, and only a read that nothing
+  followed is the end of a body. Three lines that used to be wrong are right
+  or a floor now, each with a fixture in `assertions.fixture.ts` that was
+  shown to fail first. A body whose first tracked assertion came after its
+  limit (the `expect` on the test context; the global one is handed no test
+  once vitest has moved on, and tracks nothing) printed "the body finished"
+  at the assertion, 0.6 s into a body that ended at 1.2 s, because the write
+  that said so came after the line was written. A retry whose earlier attempt
+  left a list on the task has a second attempt whose assertion only pushes,
+  with no write to see, and printed "finished" at the assertion too. That is
+  `task.promises` carried across attempts, and is not a read that lands on the
+  wrong attempt, which the store has handled since SIG-1210 and
+  `retrychain.fixture.ts` pins. And a file's own `afterEach` that asserts, after
+  a synchronous body returned late, wrote the list and took back the correct
+  reading, so the line said the body was still running; the first read now wins
+  and a write no longer undoes it. What it still cannot tell is said as "not
+  seen to finish", which is a floor: a splice by an earlier
+  attempt's assertion settling in the microtask after a body's end is read as
+  an assertion, and an `afterEach` that
+  asserts while a stopped body is still running looks like the body's own
+  assertion, so that body's end is not claimed. None changes a result. A line
+  is written with `writeSync()`
   and tried again for a moment on `EAGAIN`, which a full non-blocking pipe
   answers; one that still fails is dropped, since a closed stderr is no reason
   to fail a test. Written to fd 2, a line can also land in the middle of
@@ -1850,6 +1919,114 @@ All figures are as of 2026-12-14.
   timing fits, and no probe reproduced those symptoms. SIG-1162 was not this either, and was
   explained: it is a PowerShell started detached, which ends at once (the entry on it in
   `packages/sigil/src/extensions/install/AGENTS.md`).
+- **The two files that failed on a spawn are given the budget a `git` test is
+  (SIG-1235).** `spawn.test.ts` (`runOnTerminal()`) and the `closed-pipe.test.ts` of
+  `@ttylabs/cli` kept vitest's 10 s, and five runs of four cases failed in three PRs on
+  2026-12-15, 6 to 13 minutes into a Windows job: in `spawn.test.ts` after 10.1, 14.5,
+  15.0 and 16.4 s (the 14.5 and 15.0 are one case on two jobs, the one about an infinite
+  timeout), and the registry listing of `closed-pipe.test.ts`
+  after 13.1 s. Their median is 49 ms to 0.5 s (284 jobs of the 31 runs whose durations
+  CI kept, read with `scripts/test-durations.mjs`), and others passed at 4.7 to 8.6 s,
+  so a failure is where a stall landed on a case and not a bad case. Every top-level
+  `describe()` of both files is given 90 s, which is about five times the slowest and
+  above the 22 to 56 s burst.
+
+  Two time limits sat inside those cases below it and would have failed first:
+  `runOnTerminal()` kills a run after 30 s, and `waitFor()` gives up after 5 s, so a
+  child that took 8 s to print `ready`, or to exit, would still fail a case whose budget
+  was raised. The cases give the run and the nine waits on a child 60 s (a local
+  `runOnTerminal()` in `spawn.test.ts` supplies the first, and `SHOWN` the second), and
+  the watchdog of `closed-pipe.test.ts` is 60 s, so that a child that never answers is
+  reported by its own message before vitest's. The waits that are left on the 5 s
+  default are ones that reject at once or whose expiry is the point.
+
+  **A decision to confirm: the cases about the default.** A case that is about a timeout
+  passes its own and keeps it, and that includes the four that are about
+  `runOnTerminal()`'s own default (`timeout: 0`, NaN, infinite, negative), one of which
+  is the case that failed twice. They keep the 30 s default, 1.8 times the slowest
+  answer and below a stall that lasts the 22 to 56 s of the burst, because the default
+  is what they test and a test does not change a shipped default. A spy on the timer
+  that arms the watchdog, to give them 60 s as well, was left out as more machinery than
+  a cap on four cases that run a child for milliseconds.
+
+  The numbers are written in each file beside the constant, not shared, because each
+  says where it came from and neither file is the other's. `the budget of the cases
+  above` in `spawn.test.ts` fails a top-level `describe()` with no `timeout:
+  SPAWN_TEST_TIMEOUT`, and was sabotaged by taking it off one; `closed-pipe.test.ts` has
+  no such check. Setting the constants to 1 ms made 55 cases fail with `Test timed out
+  in 1ms`, in `describe.each` and `it.each` as well, so the option reaches them. Other
+  `runOnTerminal()` users (`packages/cli/test/quiet-forms.test.ts`,
+  `hung-up-terminal.test.ts` and others) were not measured and are not changed.
+
+### Three processes that exit 1 with nothing to say, once, are not a stall and have nothing to key a retry on (SIG-1236)
+
+Job 153022747588 (run 49678923179, PR #1161, node 26, Windows) failed two tests and a
+test file inside 25 s: `spawn.test.ts` in `packages/pty` saw its host exit with status 1 and
+empty stdout and stderr (`should let the process exit once a child it ran has ended`, a
+`node` running `fixtures/done.mjs`); the git client's setup ran `git commit -q -m first` in a
+fresh repository and got status 1 and empty output (`examples/git-client/test/app.test.ts`);
+and vitest reported `Worker exited unexpectedly with exit code 1 during started state` for
+`packages/pty/test/emulator.test.ts`, which is a forked worker dying before it ran a test.
+The pull request changed TypeScript types only and the rerun passed. All figures are as of
+2026-12-16.
+
+- **It happened once.** Every `windows-latest` job of every attempt of the 1,000 most recent
+  `Test` runs (2026-12-09 06:51 UTC to 2026-12-16 04:45 UTC) was fetched with
+  `runs/<id>/jobs?filter=all`, which is the part that is easy to leave out: the default
+  list is the latest attempt only, and a failed first attempt is replaced by its rerun --
+  the first sweep, about 2,000 jobs in, found nothing for that reason, and the failed job was
+  not in it. That is 3,197 distinct jobs with a log (2,111 passed, 172 failed, 914 cancelled
+  with a partial one), and 67 more cancelled before a step ran. Each log was searched for
+  `Worker exited unexpectedly with exit code`, `Command failed: git`, a serialized error of
+  `status: 1, signal: null, output: [ null, '', '' ]` and `spawn.test.ts:358`: **one job
+  matched, the one above, and it matched all four.** The other 171 failed jobs were read
+  by their failing tests and none is this; the nearest, a `write EAGAIN` out of the pty
+  tests on 2026-12-11 (five jobs) and `should hang up the session when the host exits
+  without ending the child` in seven, three of them with a host that exited 0 and wrote
+  nothing, are a different failure: status 0 and not 1, all of them one branch,
+  `sig-336-pty-package`, in 90 minutes while that test was being written.
+- **It is not the Storage Service stall (SIG-1219).** That job ran the step that stops
+  `StorSvc` (`Get-Service` printed `Stopped  Disabled` at 23:58:48), so the burst that
+  section describes cannot have been under it. And the files that ended between 5.9 and
+  8.8 minutes into it ran at 0.7 to 1.3 times their median, the median taken from the
+  failed jobs' logs for every file with at least eight of them and 300 ms of work, where a
+  stall is more than three times: nothing in that job was slow in the window. The one
+  file over three times its median at any point (`bash.test.ts`, 15.2 s against 2.4 s,
+  10.2 minutes in) is not an event: its newer fixture tests, which exercise the retry
+  below, take about 15 s in every recent job (the log holds no `add_item`), and a median
+  over a week of logs is wrong for a file whose tests changed in that week. A process failing to start rather than
+  running slowly is also a different symptom from a slow disk: nothing in the logs shows one slow.
+- **The three have no output in common to key on, and that is what rules a retry out.**
+  SIG-1212 retries a Git Bash only when it exited non-zero **and** its stderr holds
+  `fatal error - add_item (`, which is a line, written by the thing that failed, naming the
+  failure. Here there is no line. A retry would have to be keyed on "exit 1 and nothing
+  written", and that is also what a test asserting a failure looks like: a host that exits
+  1 on purpose is a fixture, and `git diff --quiet` exits 1 silently on a difference. A
+  retry that cannot tell its fault from the thing it tests is the one
+  defect worse than the flake. The worker is not reachable from a test at all: vitest
+  reports it as an unhandled error of the run, and `retry` re-runs a failed test and not a
+  dead pool. Each case is a different process (`node`, `git.exe`, a vitest fork), so there
+  is no one place a retry could go either, and 1 completed job in 2,283 (about 0.04%)
+  does not pay for three.
+- **What it is, and what is not known.** Three unrelated programs that start a process
+  each, none of which had an error to write, inside 25 s, 7.3 minutes into the job, with the
+  other two Windows jobs of the same run (node 22 and 24, other VMs) passing: a short
+  fault in starting processes or in inheriting their standard handles on that VM, and so a
+  runner fault, is the reading that fits. It is **not shown** -- there was no probe on the
+  runner, no memory or handle figures, and nothing in the log between 00:05:38 and 00:06:11
+  but the tests -- so the entry says unattributed rather than runner. One thing does point
+  at a start that failed rather than a command that ran and found nothing: the git client
+  pipes stdout (`stdio: 'pipe'`), and a `git commit -q` that had run with nothing staged
+  prints `nothing to commit` there, so an empty one did not get that far. The three
+  do not share a program either: `git.exe` is not `node`, so nothing about how a `node` is
+  started, coverage's included, accounts for all of them.
+- **If it comes back.** A second occurrence is what would justify measuring: a probe step
+  that records free memory, the commit charge and the handle and process counts every
+  second, as the SIG-1219 probes recorded the disk, so that a job that fails like this
+  shows what the VM was doing. Search the logs the way the first bullet does, with
+  `filter=all`, before deciding it is the same thing. Nothing is changed in the suite for it
+  now, and the three tests' own messages are left as they were: `spawn.test.ts` is
+  SIG-1203's, and a message that only says "empty" is accurate.
 
 ### What each entry loads at import, and what it only asks for (SIG-328)
 

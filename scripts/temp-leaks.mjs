@@ -84,7 +84,10 @@ try {
     const run = spawnSync(process.execPath, [vitest, 'run', '--project', project], {
       cwd: repo,
       encoding: 'utf8',
-      env: { ...process.env, TEMP: dir, TMP: dir, TMPDIR: dir },
+      // colour off, because the summary is read back from the output: CI sets
+      // `FORCE_COLOR`, which wraps `Tests` in an escape and left every
+      // project reading `no summary` (SIG-1164). `NO_COLOR` alone loses to it
+      env: { ...process.env, FORCE_COLOR: '0', NO_COLOR: '1', TEMP: dir, TMP: dir, TMPDIR: dir },
       maxBuffer: 256 * 1024 * 1024,
     });
     const left = readdirSync(dir);

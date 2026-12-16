@@ -2539,7 +2539,10 @@ from `help/index.ts`: re-exporting it made the entry's graph the help screen's,
 asks that each name is on this one and no other; it is the guard that a name does not
 quietly come back to a public subpath through a barrel. The internal modules that
 need `inEnglish()` (`parse.ts`, `routes.ts`) import it from `i18n/engine.ts`, since
-the barrel no longer names it.
+the barrel no longer names it. `sleepSync()` joined later (SIG-1197) and is the one name
+here that was never public: the toolchain's runtime cache has to block while another
+build's removal is in progress, and the alternative was a fourth copy of `Atomics.wait`.
+It is in `TOOLCHAIN` in `dist.test.ts` like the other five.
 
 `confirmKeys(pair, { fallback })` took the one positional boolean of the i18n
 barrel into an options object in the same change, because it lives in the file this

@@ -445,11 +445,13 @@ interface rather than inventing one. They are written for the surface
   There is no cheap check that would be right, and it is a limit rather than a bug. `resize()` still signals the child alone, which is
   all `SIGWINCH` was ever for here.
   **Windows has no group to signal, and `kill()` ends the child alone there.**
-  `taskkill /T` is the equivalent and was not taken, because nothing here can measure
-  Windows and what it kills (and whether `shell: true`'s `cmd.exe` takes the real
-  program with it) is a thing to measure rather than assume; `detached` is not set
-  there either, since on Windows it opens a console of its own. A follow-up, with
-  SIG-833, which measures the pipes a grandchild holds on that platform. The tests
+  `taskkill /T` is the equivalent and was not taken, because what it kills (and whether
+  `shell: true`'s `cmd.exe` takes the real program with it) was not measured, and is a
+  thing to measure rather than assume; `detached` is not set
+  there either, since on Windows it opens a console of its own. What a grandchild
+  does on that platform, and what it means for `kill()`, is measured under "A
+  grandchild holds the host's pipes on Windows only if it is `detached`" below
+  (SIG-833). The tests
   that need a host to end run it as a process over the built `dist/vt.mjs`, because
   what happens to a child when its host is gone cannot be asked of the suite's own.
 - **The element owns the resize, and the app delivers it.** `TerminalView` is the only
@@ -530,6 +532,63 @@ interface rather than inventing one. They are written for the surface
   restart is still what is pinned: with `reading = settle` removed the test fails on the
   second letter, and a stalled loop no longer changes the answer. The product behaviour
   behind the flake is the next entry's.
+
+- **A grandchild a node parent starts holds the host's pipes on Windows only if it is
+  `detached`, and the tests that need one say so** (SIG-833). SIG-287 skipped every test with a grandchild
+  on Windows because CI saw the pipes close with the child, which was one observation
+  and not a measurement. Measured on GitHub's runners, through this PR's CI
+  (node 22, 24 and 26 on `windows-latest`): a grandchild started with
+  `stdio: 'inherit'` and no more is **gone before its parent's `exit` event** -- its
+  heartbeat file had stopped 22 ms before it and the pid was not running 1.5 s after --
+  so `close` came 1 ms after `exit` (59 ms for a raw `spawn()`, 64 ms for
+  `spawnInEmulator()`, with `exited` at the same instant) and the screen held the
+  parent's words alone. With `detached: true` the same grandchild lives on: the raw
+  pipe closed at 3,090 ms with the grandchild, `spawnInEmulator()` reported `exited` at
+  2,069 ms, which is the cap, for a grandchild that wrote every 100 ms, with its output
+  on the screen, and `close` at 3,096 ms. So the case **can** happen, and the grace and
+  the cap behave as they do on POSIX. The reading that fits is libuv's: `uv_spawn()`
+  puts a child that is not `UV_PROCESS_DETACHED` into a job object of the spawning
+  process that ends what is in it when it closes. That is read from the measurement and
+  and not from libuv's source, which is not in this repository.
+
+  **What this does not say is that Windows cannot leave a grandchild holding the pipes**:
+  every measurement has a node process as the grandchild's parent, and the job is that
+  parent's. A child that is `cmd.exe` (what `shell: true` starts, and what `npm.cmd` runs
+  through), PowerShell or a native program starts its own children with no such job, so
+  a grandchild of one of those is expected to hold the pipes with nobody having asked
+  for `detached`. That was not measured, and the grace and the cap are the answer to it
+  as they are on POSIX.
+
+  Seven of the eight tests that were skipped are enabled, and what changed is the
+  fixture, never the subject: `test/vt/grandchild.ts` exports `HOLDS_PIPES`, the text
+  `detached: true, ` on Windows and nothing elsewhere, and every script that starts a
+  grandchild to hold the pipes puts it in its options (`spawn.test.ts`,
+  `stall-host.ts`, `flood.ts`). POSIX is left alone on purpose: `detached` there is
+  `setsid()`, which moves the grandchild out of the group `kill()` signals. The premise
+  is pinned in `test/vt/grandchild.test.ts`, which runs everywhere: a detached
+  grandchild is still running 500 ms after its parent, and on Windows one that is not is
+  not. Before the fixture was changed the eight failed on node 22, 24 and 26 on
+  Windows (run 49724373070); with it seven pass on node 22, 24 and 26 and the eighth is skipped
+  (run 49736890962, the whole suite green on all three).
+
+  Three Windows differences came out of enabling them, and each is a line of the fixture
+  or the test rather than of the product. **`process.ppid` does not change when the
+  parent leaves**: the flooding grandchild of the cap test waits for its parent to be
+  gone by `ppid`, and a Windows process keeps the pid of a parent that has gone, so it
+  waited for ever and never wrote (`never ready`, run 49726233398). A version of that test for Windows has to ask
+  `process.kill(outer, 0)`, and the skipped test says so. **`kill()` does not reach a detached grandchild**, since there is no group, so
+  `close` waits for it to end by itself: 15 s (`CHATTER_MS`) in
+  `should report the exit 250 ms after the pipes went quiet`, which is why `afterEach` has a hook timeout of 30 s. That is the
+  limit the entry above states, measured and not changed -- `taskkill /T` is still not
+  taken. **A stdout pipe is written with blocking writes on Windows**, so the
+  grandchild of `should report the exit at the cap although the pipes never go quiet`
+  is stopped inside `write()` when the pipe is full and cannot tick to say so
+  (`holdUntilFull()`: `the pipe was not full 5000 ms after the host was held`, node 24
+  and 26, run 49729696828). That test is the one still skipped there. What it measures
+  is the cap with a pipe that is full at the yield, and the cap itself is measured on
+  Windows by the real-clock test, which floods the same way and passes. The blocking
+  write is pinned by `should stop the loop of the process writing it` in
+  `grandchild.test.ts`, which expects the loop to stop on Windows and to go on elsewhere.
 
 - **The grace looks at the pipes before it gives up, so a host that was stalled does not
   lose what the child wrote meanwhile** (SIG-1065). A loop held for longer than the
@@ -754,6 +813,20 @@ interface rather than inventing one. They are written for the surface
     bytes stays alive on both, but that trial cannot reach the condition above, because a read
     from a terminal is not expected to fill a 64 kB buffer (not measured), so it shows only
     that nothing else about `inherit` stalls a terminal reader.
+
+    **The two mixes the docs recommend do not stall** (SIG-1180). Three more `--read` trials, all
+    fed 65,536 bytes a second in and one byte two seconds later, which stalls with the plain
+    `'inherit'`: `stdio: ['ignore', 'inherit', 'inherit']` over a shell pipe and over a
+    socketpair, and `['pipe', 'inherit', 'inherit']` over a shell pipe. In each the reader read
+    65,536, its timer ran while nothing more came and ran after the extra byte, as with no child
+    and with `'ignore'` for every descriptor, and the plain `'inherit'` trials beside them in the
+    same runs stalled as before. Descriptor 0 is the child's own (`/dev/null` or a pipe), so the
+    consistent reading is that libuv has nothing to clear on the file the reader shares (not read
+    off the source). Measured on macOS (node 26.14, two runs, the second at load 120) and on Linux
+    (GitHub `ubuntu-latest`, x64, run 49724413921: node 22.23.5 on kernel 7.0.0-1018-aws, 24.22.3
+    and 26.13.1 on 7.0.0-1020-azure, two runs of the probe in each of three jobs), the same in all
+    eight runs. A throwaway test printed the Linux ones and is not kept.
+
   - **What reads a piped stdin in this repository, and spawns `inherit` afterwards.** Searched
     over tracked files for `process.stdin`, `createInterface`, `stdin` options and every
     `inherit`: `mcp/src/server.ts` reads a pipe with `readline` and never spawns `inherit` --
@@ -781,8 +854,9 @@ interface rather than inventing one. They are written for the surface
     own is not a terminal.
     An app that has to run an inheriting child under a piped REPL gives it
     `stdio: ['ignore', 'inherit', 'inherit']` or a pipe of its own for stdin, which leaves
-    the descriptor alone (`'ignore'` for every descriptor was measured on both platforms, and
-    this array by hand on macOS, outside the probe). That is written for an app's author under
+    the descriptor alone (`'ignore'` for every descriptor and this array were measured on both
+    platforms, by the probe's `--read` trials, as was `['pipe', 'inherit', 'inherit']`). That is
+    written for an app's author under
     "A REPL over the app's own commands" in the package README, and the extensions guide
     points there. A test of it would be a test of libuv's read loop, which is the reason SIG-1099 chose not to have one; the probe is run by
     hand.
@@ -866,10 +940,11 @@ interface rather than inventing one. They are written for the surface
   a saturating flood reached the hook in nine runs of nine and `exited` was at 2500 ms
   every time, so "about 2.2 s as the median" above is what the hook replaced. A
   grandchild writing 4 kB every millisecond, or twenty lines every 10 ms, does not
-  saturate the pipe and is unaffected on both runtimes. **Windows** was not measured:
-  the path is not platform-gated, there is no process group to hang up there, and what a
-  grandchild holding a destroyed pipe does is the platform's (the Node test is skipped
-  there, the Bun test has no Windows job).
+  saturate the pipe and is unaffected on both runtimes. **Windows** was measured by
+  SIG-833: the Node test runs there and passes on node 22, 24 and 26 -- the exit is
+  reported past 1,900 ms and under 5,000, and `close` follows once the pipes are
+  destroyed -- so a grandchild holding a pipe the host has destroyed does not hold the
+  child's `close` up. The Bun test has no Windows job, because `bunPty()` skips there.
 
   **A Bun host does not hear a child exit once a pipe it reads is flooded, and the cap test
   holds the flood back until it has** (SIG-1202). SIG-1144 made the parent of the never-quiet

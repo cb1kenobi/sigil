@@ -15,9 +15,10 @@ import { fileURLToPath } from 'node:url';
  * #1086, run 49206822455, node 22), and a test that waits for it can only say that it waited. So
  * every step leaves a mark in a file, and a wait that ends says which step was the last.
  *
- * A PowerShell has to be started **with a console** (SIG-1162), which is why the locker starts it
- * rather than whoever asked for the lock: a detached node has none to give, and a process that
- * node starts `detached` has none either. See `PS_FLAGS`.
+ * A PowerShell has to be started **with a console**, so not `detached` (SIG-1162), and the
+ * holder has to outlive the test that asked for the lock. The locker is what gives it both: it is
+ * the detached process, and the PowerShell it starts, not detached, is given a console of its own
+ * and still outlives the caller. See `PS_FLAGS`.
  */
 
 /**

@@ -1973,6 +1973,7 @@ const TOOLCHAIN = [
   'commandSlotIsOptional',
   'descriptionLine',
   'inEnglish',
+  'sleepSync',
   'splitDiagnostic',
   'usageTakesOptions',
 ];

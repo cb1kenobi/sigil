@@ -13,7 +13,7 @@ import { runCommand } from '../../../src/testing/command.js';
 import { escapeRegExp } from '../../../src/util/escape-regexp.js';
 import { whichSync } from '../../../src/which.js';
 import { bunPty } from '../../bun-pty.js';
-import { copyExecutable, writeExecutable } from '../../executable.js';
+import { copyExecutable, copyInChild, writeExecutable } from '../../executable.js';
 import { tgz, type Member } from '../../tar.js';
 import { tempDir } from '../../temp.js';
 import { readRecords, sigilPkg, stubManager } from './helpers.js';
@@ -821,6 +821,23 @@ function boxedBun(): string {
   return join(box, 'bin-bun', process.platform === 'win32' ? 'bun.exe' : 'bun');
 }
 
+/**
+ * Starts `server` on the loopback address, and **rejects** when it cannot (SIG-1165). `listen()` has
+ * no callback for a failure: an `EADDRINUSE` or an `EACCES` is an `error` event, and one with no
+ * listener is an uncaught exception, which vitest reports as an error of the run and not as the
+ * step that failed. The listener is taken off once the server is listening, since an error after
+ * that is the connection's and not the start's.
+ */
+function listenOnLoopback(server: Server, port = 0): Promise<void> {
+  return new Promise<void>((listening, fail) => {
+    server.once('error', fail);
+    server.listen(port, '127.0.0.1', () => {
+      server.off('error', fail);
+      listening();
+    });
+  });
+}
+
 /** What `stopRealBun()` is given: the real ones, or stand-ins that let a step be made to fail. */
 interface RealBunSteps {
   /** The bun that is copied into the box. */
@@ -833,6 +850,8 @@ interface RealBunSteps {
   install: (dir: string, manifest: Manifest, timeout: number) => Promise<unknown>;
   /** Starts the server that git is sent to, which never answers. */
   listen?: (server: Server) => Promise<void>;
+  /** The port the default `listen` asks for; 0, any free one, unless a test needs one refused. */
+  port?: number;
   /** The listing every read of the process table is made with. */
   listing?: Listing;
   /** What the install's stop may add to its timeout: the manager's own `giveUp`. */
@@ -867,10 +886,7 @@ async function stopRealBun(steps: RealBunSteps): Promise<void> {
     wait,
   } = steps;
   const copy = steps.copy ?? ((from, to, limit) => copyExecutable(from, to, 0o755, limit));
-  const listen =
-    steps.listen ??
-    ((server: Server) =>
-      new Promise<void>((listening) => server.listen(0, '127.0.0.1', listening)));
+  const listen = steps.listen ?? ((server: Server) => listenOnLoopback(server, steps.port));
 
   const exe = boxedBun();
   const bin = dirname(exe);
@@ -4210,6 +4226,62 @@ describe('the process tree a test reads from the table', () => {
         },
         15_000
       );
+
+      it.skipIf(process.platform === 'win32')(
+        "should fail naming the copy of bun, when Windows's copy in a child process does not finish (SIG-1165)",
+        async () => {
+          const fifo = join(box, 'fifo');
+
+          // the copy Windows makes when it is given a limit, with a source that blocks it: a
+          // hung `copyFileSync()` is what that is on Windows, and a named pipe nobody writes to
+          // is the one that can be had here
+          expect(spawnSync('mkfifo', [fifo]).status).toBe(0);
+
+          const writer = spawn(process.execPath, [
+            '-e',
+            `setTimeout(() => require('fs').writeFileSync(${JSON.stringify(fifo)}, 'late'), 3000)`,
+          ]);
+
+          try {
+            const steps = await rig(['table'], { total: 1500 });
+            const error = await failure(
+              stopRealBun({
+                ...steps,
+                bun: fifo,
+                copy: (from, to, limit) => copyInChild(from, to, limit),
+              })
+            );
+
+            expect(error?.message).toMatch(
+              /^copying bun into the box failed after it was given \d+ ms: .*ETIMEDOUT/
+            );
+          } finally {
+            writer.kill('SIGKILL');
+          }
+        },
+        15_000
+      );
+
+      it('should fail naming the server, when it cannot listen (SIG-1165)', async () => {
+        const taken = createServer();
+
+        await listenOnLoopback(taken);
+
+        try {
+          const port = (taken.address() as { port: number }).port;
+          const error = await failure(
+            stopRealBun({ ...(await rig(['table'], { total: 5000 })), port })
+          );
+
+          // the step and the reason, inside the budget and not as an error nobody caught
+          expect(error?.message).toMatch(
+            /^starting the server failed after it was given \d+ ms: listen EADDRINUSE/
+          );
+          expect(counted()).toBe(0);
+        } finally {
+          taken.close();
+        }
+      }, 15_000);
 
       it('should fail naming the server, when it does not start', async () => {
         const error = await failure(

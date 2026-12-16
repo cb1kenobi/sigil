@@ -191,6 +191,25 @@ const KEYSTROKES: Record<string, string[]> = {
   diff: ['-', '+', ' ', '@', '--- a', '+++ b', 'x', KEYS.enter, KEYS.backspace],
   js: ['/', '*', '`', '${', '}', '{', "'", '"', '\\', 'a', ' ', KEYS.enter, KEYS.backspace, '.'],
   json: ['/', '*', '"', ':', '{', '}', ',', 'a', KEYS.enter, KEYS.backspace, ' '],
+  markdown: [
+    '```',
+    '```json',
+    '```sh',
+    '~~~',
+    '<!--',
+    '-->',
+    '*',
+    '`',
+    '[',
+    '](u)',
+    '# ',
+    '"',
+    '$x',
+    'a',
+    ' ',
+    KEYS.enter,
+    KEYS.backspace,
+  ],
   ts: ['/', '*', '`', '${', '}', '{', "'", '\\', 'a', ' ', KEYS.enter, KEYS.backspace, 'type'],
   yaml: ['|', ':', '-', ' ', '  ', '#', 'a', '"', KEYS.enter, KEYS.backspace, '&x '],
 };
@@ -198,6 +217,8 @@ const START: Record<string, string> = {
   diff: '--- a\n+++ b\n@@ -1 +1 @@\n-x\n+y',
   js: '/* a\n b */\nconst t = `x ${a + `y`} z`;\nfoo(/re/g);\nlet n = 42, m = null;\nclass K {}',
   json: '{\n  "a"\n  : 1,\n  /* c\n  */ "b": [true]\n}',
+  markdown:
+    '# T\n\n```json\n{ "k": 1,\n  "b": [] }\n```\n\n<!-- a\nb -->\nSome *em* **st** `c` [l](u).\n\n```sh\necho "$x"\n```\n- a\n',
   ts: 'type A = {\n  b: string;\n};\n/* x */ const c = `a\nb`;\nlet n: number = 42;\nfunction f() {}\nlet t = true;',
   yaml: 'a: |\n  text\n  more\nb: [1, 2]\nc:\n  - d: &x e\ne: true\nf: null\n',
 };
@@ -276,21 +297,35 @@ describe('a text area whose highlighter is incremental', () => {
 describe('a text area drawn with a colour of its own for every token kind', () => {
   /**
    * Every kind a highlighter may name -- the names `TOKEN_ROLE` gives a role, which is
-   * what `highlightCode()` emits for the five languages fuzzed here -- each with a
+   * what `highlightCode()` emits for the languages fuzzed here, and the two that draw in
+   * no role, `emphasis` and `strong` -- each with a
    * colour no other has. The default sheet shares them out among seven roles, so an area that drew a `constant` where a
    * `number` belonged drew the same picture, and the comparison above could not tell.
    */
   const KINDS = [...TOKEN_ROLE.keys()];
+  // the two Markdown emits that a theme styles itself and no role does
+  const OUTSIDE = ['emphasis', 'strong'];
   const colourOf = (i: number): string => `rgb(${40 + i * 10}, ${220 - i * 7}, ${(i * 53) % 256})`;
-  const theme = KINDS.map((kind, i) => `.sigil-token-${kind} { color: ${colourOf(i)}; }`).join(
-    '\n'
-  );
+  const theme = [...KINDS, ...OUTSIDE]
+    .map((kind, i) => `.sigil-token-${kind} { color: ${colourOf(i)}; }`)
+    .join('\n');
   const look: Look = { colorLevel: 3, theme };
   /** The kinds each language's start value and keystrokes reach, which the run must still reach. */
   const MET: Record<string, string[]> = {
     diff: ['deleted', 'hunk', 'inserted', 'meta'],
     js: ['comment', 'constant', 'function', 'keyword', 'number', 'regexp', 'string', 'type'],
     json: ['comment', 'constant', 'invalid', 'number', 'property', 'string'],
+    markdown: [
+      'code',
+      'comment',
+      'emphasis',
+      'heading',
+      'link',
+      'meta',
+      'property',
+      'strong',
+      'string',
+    ],
     ts: ['comment', 'constant', 'function', 'keyword', 'number', 'regexp', 'string', 'type'],
     yaml: ['comment', 'constant', 'number', 'property', 'string', 'variable'],
   };
@@ -346,7 +381,7 @@ describe('a text area drawn with a colour of its own for every token kind', () =
       await fuzz(lang, look, recording(names));
       // a kind this sheet does not know would share the default colour with its
       // neighbours, which is the hole this is here to close
-      expect([...names].filter((name) => !KINDS.includes(name))).toEqual([]);
+      expect([...names].filter((name) => ![...KINDS, ...OUTSIDE].includes(name))).toEqual([]);
       // and the run met the kinds it is here for, which a start value without a number
       // in it does not: `number` and `constant` share a role in the default sheet
       expect([...names]).toEqual(expect.arrayContaining(MET[lang]!));
@@ -357,7 +392,7 @@ describe('a text area drawn with a colour of its own for every token kind', () =
 
 describe('a text area and a highlighter that cannot read a language a line at a time', () => {
   it('should ask for the whole value where the lexer has no state for the language', async () => {
-    for (const lang of ['markdown', 'python', undefined]) {
+    for (const lang of ['python', undefined]) {
       const counts = counting();
       const { frame, term } = mount({
         highlight: counts.highlight,

@@ -55,7 +55,9 @@ vi.mock('node:fs', async (original) => {
   };
 });
 
-const box = tempDir('sigil-cleanup-');
+// not made where nothing runs: a file whose tests are all skipped runs none of its
+// hooks either, so a directory made here on Windows was never removed (SIG-1164)
+const box = POSIX ? tempDir('sigil-cleanup-') : '';
 const { PATH } = process.env;
 
 /** A runtime to embed and a target that is not this machine's, which needs no signing. */
