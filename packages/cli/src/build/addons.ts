@@ -33,6 +33,11 @@ const ADDON_DIR = 'addons';
 export interface Addon {
   /** The architectures the file is for, as `process.arch` and `Target` spell them. Empty when it is unknown. */
   readonly arches: readonly string[];
+  /**
+   * The modules, in other packages, that import the package that loads it. Known once the bundle is
+   * generated, and empty when nothing says.
+   */
+  readonly dependents: readonly string[];
   /** The file, as the bundler resolved it. */
   readonly file: string;
   /** The SHA-256 of its bytes, as hex. */
@@ -234,6 +239,7 @@ export function addonPlugin(options: AddonPluginOptions): {
           arches: kind.arches,
           file: id,
           hash,
+          dependents: [],
           importers: [],
           key,
           name,
@@ -274,7 +280,15 @@ export function addonPlugin(options: AddonPluginOptions): {
     /** Who loads each one, which is only known once the graph is. */
     generateBundle() {
       for (const [id, addon] of loaded) {
-        loaded.set(id, { ...addon, importers: [...(this.getModuleInfo(id)?.importers ?? [])] });
+        const importers = [...(this.getModuleInfo(id)?.importers ?? [])];
+
+        loaded.set(id, {
+          ...addon,
+          dependents: dependentsOf(importers, (module) => [
+            ...(this.getModuleInfo(module)?.importers ?? []),
+          ]),
+          importers,
+        });
       }
     },
   };
@@ -293,12 +307,16 @@ export function addonPlugin(options: AddonPluginOptions): {
  * another package's is no answer for it. An addon whose header says nothing the toolchain can read
  * is not counted for or against.
  *
- * Only a loader that **picks by platform** is refused. A napi-rs loader names an addon for every
- * platform and takes the one that loads, so a target none of the installed addons is for is a
- * binary that cannot work there, and the answer is to install the other one. A loader that reaches
- * one addon, for one platform, is `fsevents` under chokidar: a dependency that is optional where
- * it does not exist, loaded in a `try`, with no build for the other platforms to install. That is
- * a warning that the addon is not for the target, and the package's own fallback is what runs.
+ * A target none of the installed addons is for is refused, with **one** exception: a package its
+ * dependents list in `optionalDependencies`. That is `fsevents` under chokidar, which is macOS-only
+ * and has no build for another platform to install, so the package manager itself says it may be
+ * absent and the dependent copes with that -- a warning that the addon is not for the target, and
+ * the dependent's own fallback is what runs. The answer is the manifests', and not a guess from
+ * the shape of the loader: a plain node-gyp package that loads one addon by one literal,
+ * unguarded `require()` (`keytar`) is a single-addon loader too, and its binary dies at the first
+ * require on a target the addon is not for. The refusal's own advice -- install the addon for that
+ * platform -- is for a loader that picks by platform (a napi-rs one), and is not the whole of what
+ * can be done for one that does not, which is to package on a machine of the target's kind.
  *
  * @param addons - What the bundle holds.
  * @param targets - What it is being packaged for.
@@ -331,9 +349,9 @@ export function assertAddonsFit(addons: readonly Addon[], targets: readonly Targ
         .map((addon) => `${escapeControls(basename(addon.file))} (${describe(addon)})`)
         .join(', ');
 
-      if (!picksByPlatform(loader, known)) {
+      if (isOptional(loader, group)) {
         warnings.push(
-          `The native addon ${escapeControls(ownerOf(loader))} loads is for another platform than ${target.platform}-${target.arch}: the bundle has ${has}. It is not carried for that target, so on it the package's own fallback is what runs, if it has one.`
+          `${escapeControls(ownerOf(loader))} is an optional dependency and its native addon is for another platform than ${target.platform}-${target.arch}: the bundle has ${has}. It is not carried for that target, so on it what loads the package must cope with its absence.`
         );
         continue;
       }
@@ -348,39 +366,83 @@ export function assertAddonsFit(addons: readonly Addon[], targets: readonly Targ
 }
 
 /**
- * Whether a loader names addons for more than one platform, which is how it says it picks.
+ * Whether every package that imports a loader's package lists it in `optionalDependencies`.
  *
- * Read from the loader's own source, because the bundle cannot say: an addon for a platform nobody
- * installed is a `require()` the bundler never resolved. A loader that names two or more distinct
- * specifiers with a platform in them -- `./x.darwin-arm64.node`, `@scope/x-linux-x64-gnu` -- picks
- * by platform. One it cannot read is taken to, which is the refusal this was before there was a
- * warning, and the safe side of a guess: a binary that cannot work is the worse one to ship.
+ * Read from the manifests the bundle's own packages carry: the importing modules are the ones the
+ * plugin recorded as `dependents`, and the loader's package is named by its own manifest. No
+ * dependent known, or one that does not list it, is not optional -- so what cannot be told is
+ * refused, which is the safe side of a guess about a binary that cannot work.
  */
-function picksByPlatform(loader: string, known: readonly Addon[]): boolean {
-  if (new Set(known.map((addon) => addon.platform)).size > 1) {
-    return true;
+function isOptional(loader: string, group: readonly Addon[]): boolean {
+  const name = nameOf(packageDirOf(loader));
+  const dependents = new Set(group.flatMap((addon) => addon.dependents));
+
+  if (!dependents.size) {
+    return false;
   }
 
-  let source: string;
-  try {
-    source = readFileSync(loader, 'utf-8');
-  } catch {
-    return true;
-  }
+  for (const dependent of dependents) {
+    try {
+      const { optionalDependencies } = JSON.parse(
+        readFileSync(join(packageDirOf(dependent), 'package.json'), 'utf-8')
+      ) as { optionalDependencies?: Record<string, unknown> };
 
-  const named = new Set<string>();
-
-  for (const match of source.matchAll(/(?:require\(|from\s|import\()\s*['"]([^'"]+)['"]/g)) {
-    if (PLATFORM.test(match[1] as string)) {
-      named.add(match[1] as string);
+      if (!optionalDependencies || !Object.hasOwn(optionalDependencies, name)) {
+        return false;
+      }
+    } catch {
+      return false;
     }
   }
 
-  return named.size > 1;
+  return true;
 }
 
-/** A platform or libc named in a specifier. */
-const PLATFORM = /darwin|linux|win32|windows|android|freebsd|musl|gnu|msvc/i;
+/**
+ * The directory of the nearest manifest that names a package, at or above a module, or the
+ * module's own directory. A `{ "type": "module" }` in a `dist/` is not a package.
+ */
+function packageDirOf(file: string): string {
+  for (let at = dirname(file); ; at = dirname(at)) {
+    if (manifestName(at) !== undefined) {
+      return at;
+    }
+
+    if (dirname(at) === at) {
+      return dirname(file);
+    }
+  }
+}
+
+/**
+ * The modules in other packages that import a loader's package: its importers, and what imports
+ * each of those while they are in the same package as the loader (an `index.js` in front of a
+ * `binding.js` is one package).
+ */
+function dependentsOf(
+  importers: readonly string[],
+  importersOf: (module: string) => readonly string[]
+): string[] {
+  const found = new Set<string>();
+  const seen = new Set<string>();
+  const pending = [...importers];
+  const own = new Set(importers.map(packageDirOf));
+
+  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+    if (seen.has(next)) {
+      continue;
+    }
+    seen.add(next);
+
+    if (own.has(packageDirOf(next))) {
+      pending.push(...importersOf(next));
+    } else {
+      found.add(next);
+    }
+  }
+
+  return [...found];
+}
 
 /** Whether an addon is for a target. */
 function fits(addon: Addon, target: Target): boolean {
@@ -426,13 +488,18 @@ function sha256(file: string): string | undefined {
 
 /** What a package calls itself, or its directory when its manifest does not say. */
 function nameOf(directory: string): string {
+  return manifestName(directory) ?? basename(directory);
+}
+
+/** The `name` in a directory's `package.json`, or `undefined` when there is none that reads. */
+function manifestName(directory: string): string | undefined {
   try {
     const { name } = JSON.parse(readFileSync(join(directory, 'package.json'), 'utf-8')) as {
       name?: unknown;
     };
-    return typeof name === 'string' && name ? name : basename(directory);
+    return typeof name === 'string' && name ? name : undefined;
   } catch {
-    return basename(directory);
+    return undefined;
   }
 }
 

@@ -9322,19 +9322,39 @@ about what a valid app is would be the worse half of the feature.
   **Cross-targets.** A bundle holds the addons installed on the machine that
   built it, and a package manager installs this platform's alone, so a target
   that is not the host's has no addon of its own unless somebody installed it.
-  `assertAddonsFit()` refuses that **for a loader that picks by platform**,
-  naming the target, the package whose loader asks and the addons the bundle has,
-  and **nothing is downloaded** -- for the reason a runtime is verified before
-  it is embedded. A loader that reaches one addon, for one platform, is
-  **warned about** and not refused: `fsevents` under chokidar 3 is macOS-only,
-  loaded in a `try`, and has no Linux build to install, so `--target linux-x64`
-  from a Mac refused and told the user to install what does not exist. Which a
-  loader is, is read from its own source, because the bundler never resolved
-  the addons nobody installed: a loader naming two or more distinct specifiers
-  with a platform in them (`./x.darwin-arm64.node`, `@scope/x-linux-x64-gnu`),
-  or whose installed addons span two platforms, picks; one it cannot read is
-  taken to, which is the refusal it was. The word list is `PLATFORM` in
-  `addons.ts` and is a heuristic, which is why the unknown case refuses. It reads the file's
+  `assertAddonsFit()` refuses that, naming the target, the package whose loader
+  asks and the addons the bundle has, and **nothing is downloaded** -- for the
+  reason a runtime is verified before it is embedded. **One case is warned about
+  instead: a package that every module importing it lists in
+  `optionalDependencies`.** `fsevents` under chokidar 3 is macOS-only, loaded in
+  a `try`, and has no Linux build to install, so `--target linux-x64` from a Mac
+  refused and told the user to install what does not exist. The signal is the
+  manifests', and it was chosen over two others. It is not the shape of the
+  loader: da7b533e4 warned for any loader that names one addon, and a plain
+  node-gyp package that loads its addon with one literal, unguarded
+  `require('../build/Release/x.node')` (`keytar`) has that shape too -- on the
+  target its first `require` fails to `dlopen` with nothing around it, so the
+  binary dies at start and the warning's "the package's own fallback is what
+  runs" had no fallback to name. It is not a `require` inside a `try`: that
+  needs the loader's syntax tree, which this plugin never builds, and a `try`
+  around a require says the _author_ expected it to fail, not that the _app_
+  copes -- `optionalDependencies` is the package manager's own statement that
+  the package may be absent, which is the thing that has to be true. The
+  plugin records, for each addon, the modules outside the loader's package that
+  import it (`dependents`: the importers of the loader's modules, climbed past
+  any module of the same package), and `isOptional()` reads each one's
+  manifest. Every dependent has to list the package, no dependent known is
+  refused, and so is a manifest that does not read: what cannot be told is the
+  refusal it was. Pinned by `should refuse a loader that reaches one addon with
+  one unguarded require, as `keytar` does` (real `sigil package`, no binary
+  written), `should warn, and not refuse, an addon for another platform in a
+  package its importer lists as optional` (a chokidar-shaped `watcher` over
+  the loader) and the unit cases beside them, each sabotaged both ways -- an
+  `isOptional()` that is always true fails the refusals, always false fails
+  the warnings. The refusal's advice to install the other platform's addon is
+  written for a napi-rs loader; for one that has no other platform to install,
+  packaging on a machine of the target's kind is the other half of it, and the
+  message says both. It reads the file's
   header (ELF, thin and universal Mach-O, PE) per **loader module**, so one
   package's addon is no answer for another's, and a file whose header says
   nothing is not counted for or against. The libc a Linux file was linked
@@ -9375,7 +9395,7 @@ about what a valid app is would be the worse half of the feature.
   `--external` out. Pinned by `should warn about an addon the bundle does not
   reach, and package a package that has a fallback` -- a ws-and-bufferutil-shaped
   fixture, packaged and **run** on Node and on Bun to print the fallback's
-  output -- and by the fsevents-shaped and platform-picking cases beside it,
+  output -- and by the fsevents-shaped and keytar-shaped cases beside it,
   each sabotaged.
 
   **The plugin's own import is the only `./addons/` it leaves alone.** Under Bun

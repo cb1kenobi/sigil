@@ -516,9 +516,9 @@ function assertSelfContained(external: readonly string[]): void {
  * Refuses the addons a bundle carries that cannot work in what is being built, and says what it
  * could not carry (SIG-1246).
  *
- * An addon for another platform than a target, **where its loader picks by platform**, is a binary
- * that fails on its first use there, so it is refused naming the target and the addons the bundle
- * has. A loader that reaches one addon for one platform (`fsevents`) is a warning, and so is a
+ * An addon for another platform than a target is a binary that fails on its first use there, so it
+ * is refused naming the target and the addons the bundle has -- unless the package is one every
+ * module importing it lists in `optionalDependencies` (`fsevents`), which is a warning, and so is a
  * `.node` file in a package the bundle inlined that nothing in the bundle reaches. That one is a
  * package that loads it by a path computed at run time -- `bindings`, `node-gyp-build`, a
  * `require()` of a variable -- which no bundler follows, and the binary does not carry it. Whether

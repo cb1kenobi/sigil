@@ -149,13 +149,19 @@ function foreign(): Buffer {
 }
 
 /** An addon as the build records one, for the pure functions. */
-function addon(file: string, bytes: Buffer, importers: string[] = [file]): Addon {
+function addon(
+  file: string,
+  bytes: Buffer,
+  importers: string[] = [file],
+  dependents: string[] = []
+): Addon {
   const kind = binaryKind(bytes);
 
   return {
     arches: kind.arches,
     file,
     hash: createHash('sha256').update(bytes).digest('hex'),
+    dependents,
     importers,
     key: 'key',
     name: addonName(file),
@@ -268,52 +274,79 @@ describe('which addons fit a target', () => {
   });
 });
 
-describe('a loader that picks its addon by platform', () => {
+describe('a target that none of the addons a package loads is for', () => {
   const windows = parseTarget('windows-x64');
   const linux = parseTarget('linux-x64');
 
-  /** A loader file with this source, and an addon beside it for `bytes`. */
-  function loaderWith(source: string, bytes: Buffer) {
-    const dir = tempDir('sigil-addon-loader-');
-    writeFileSync(join(dir, 'index.js'), source);
-    writeFileSync(join(dir, 'x.node'), bytes);
-    return addon(join(dir, 'x.node'), bytes, [join(dir, 'index.js')]);
+  /**
+   * A loader in a package of its own, an addon beside it, and a package that depends on it with
+   * the manifest `dependent` says -- the shape `chokidar` has over `fsevents`.
+   */
+  function reached(dependent: Record<string, unknown>, bytes: Buffer = header('elf', 0x3e)) {
+    const dir = tempDir('sigil-addon-reached-');
+    const loader = join(dir, 'node_modules', 'loader');
+    const outer = join(dir, 'node_modules', 'outer');
+    mkdirSync(loader, { recursive: true });
+    mkdirSync(outer, { recursive: true });
+    writeFileSync(join(loader, 'package.json'), '{"name":"loader"}');
+    writeFileSync(join(loader, 'index.js'), "module.exports = require('./x.node')");
+    writeFileSync(join(loader, 'x.node'), bytes);
+    writeFileSync(join(outer, 'package.json'), JSON.stringify({ name: 'outer', ...dependent }));
+    writeFileSync(join(outer, 'index.js'), "module.exports = require('loader')");
+    return addon(
+      join(loader, 'x.node'),
+      bytes,
+      [join(loader, 'index.js')],
+      [join(outer, 'index.js')]
+    );
   }
 
-  it('should be refused a target none of its installed addons is for', () => {
-    const one = loaderWith(
-      "try { require('./x.linux-x64-gnu.node') } catch {}\ntry { require('./x.win32-x64-msvc.node') } catch {}",
-      header('elf', 0x3e)
-    );
-
-    expect(() => assertAddonsFit([one], [windows])).toThrow(/Cannot package for windows-x64/);
-  });
-
-  it('should be refused when it names its platform packages rather than files', () => {
-    const one = loaderWith(
-      "try { require('@scope/x-linux-x64-gnu') } catch {}\ntry { require('@scope/x-darwin-arm64') } catch {}",
-      header('elf', 0x3e)
-    );
-
-    expect(() => assertAddonsFit([one], [windows])).toThrow(/Cannot package for windows-x64/);
-  });
-
-  it('should only be warned about when it reaches the one addon', () => {
-    const one = loaderWith(
-      "try { module.exports = require('./x.node') } catch {}",
-      header('elf', 0x3e)
-    );
+  it('should only be warned about when the package is an optional dependency of what imports it', () => {
+    const one = reached({ optionalDependencies: { loader: '1.0.0' } });
 
     const warnings = assertAddonsFit([one], [windows, linux]);
 
     expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toMatch(/is for another platform than windows-x64.*x\.node \(linux-x64\)/s);
+    expect(warnings[0]).toMatch(
+      /loader is an optional dependency.*another platform than windows-x64.*x\.node \(linux-x64\)/s
+    );
   });
 
-  it('should be refused, when it cannot be read, as it would have been', () => {
-    const one = addon('/gone/x.node', header('elf', 0x3e), ['/gone/index.js']);
+  it('should be refused when the package is a dependency like any other', () => {
+    const one = reached({ dependencies: { loader: '1.0.0' } });
 
     expect(() => assertAddonsFit([one], [windows])).toThrow(/Cannot package for windows-x64/);
+  });
+
+  it('should be refused when the package is optional for one importer and not another', () => {
+    const one = reached({ optionalDependencies: { loader: '1.0.0' } });
+    const other = tempDir('sigil-addon-other-');
+    writeFileSync(join(other, 'package.json'), '{"name":"other","dependencies":{"loader":"1"}}');
+    writeFileSync(join(other, 'index.js'), '');
+
+    expect(() =>
+      assertAddonsFit(
+        [{ ...one, dependents: [...one.dependents, join(other, 'index.js')] }],
+        [windows]
+      )
+    ).toThrow(/Cannot package for windows-x64/);
+  });
+
+  it('should be refused when nothing says what depends on it', () => {
+    const one = reached({ optionalDependencies: { loader: '1.0.0' } });
+
+    expect(() => assertAddonsFit([{ ...one, dependents: [] }], [windows])).toThrow(
+      /Cannot package for windows-x64/
+    );
+  });
+
+  it('should be refused when the importer has no manifest that reads', () => {
+    const one = reached({});
+    const missing = join(tempDir('sigil-addon-nomanifest-'), 'index.js');
+
+    expect(() => assertAddonsFit([{ ...one, dependents: [missing] }], [windows])).toThrow(
+      /Cannot package for windows-x64/
+    );
   });
 });
 
@@ -393,7 +426,11 @@ describe('an addon the bundle cannot see being loaded', () => {
  */
 describe.skipIf(!hasBuildSea && process.platform === 'win32')('sigil package and an addon', () => {
   /** An app that imports `loader`, a copy of the buildable fixture with `loader` in its node_modules. */
-  function app(files: Record<string, string | Buffer>): string {
+  function app(
+    files: Record<string, string | Buffer>,
+    /** The manifest of the app's own package, and of `watcher` when there is one. */
+    options: { watcher?: boolean } = {}
+  ): string {
     const root = linkedFixture(join(fixtures, 'buildable'), 'sigil-addon-app-');
     const dir = join(root, 'node_modules', 'loader');
     mkdirSync(dir, { recursive: true });
@@ -407,17 +444,34 @@ describe.skipIf(!hasBuildSea && process.platform === 'win32')('sigil package and
       writeFileSync(join(dir, name), content);
     }
 
+    if (options.watcher) {
+      // `chokidar` over `fsevents`: the package that loads it lists it as optional, and loads it in a try
+      const watcher = join(root, 'node_modules', 'watcher');
+      mkdirSync(watcher, { recursive: true });
+      writeFileSync(
+        join(watcher, 'package.json'),
+        '{"name":"watcher","version":"1.0.0","main":"index.js","optionalDependencies":{"loader":"1.0.0"}}'
+      );
+      writeFileSync(
+        join(watcher, 'index.js'),
+        "let loader = null;\ntry { loader = require('loader'); } catch {}\nmodule.exports = loader;"
+      );
+    }
+
     writeFileSync(
       join(root, 'package.json'),
       JSON.stringify({
-        dependencies: { '@ttylabs/sigil': '*', loader: '1.0.0' },
+        dependencies: {
+          '@ttylabs/sigil': '*',
+          ...(options.watcher ? { watcher: '1.0.0' } : { loader: '1.0.0' }),
+        },
         name: 'buildable',
         type: 'module',
       })
     );
     writeFileSync(
       join(root, 'src', 'index.ts'),
-      `import loader from 'loader';
+      `import loader from '${options.watcher ? 'watcher' : 'loader'}';
 export default {
   baseDir: import.meta.dirname,
   commands: './commands',
@@ -470,24 +524,50 @@ module.exports = addon;`;
     expect(process.exitCode).toBeTruthy();
   }, 60_000);
 
-  it('should warn, and not refuse, an addon that is for another platform when its loader reaches only that one', async () => {
+  it('should warn, and not refuse, an addon for another platform in a package its importer lists as optional', async () => {
     // `fsevents` under chokidar: one addon, one platform, optional everywhere else, with no build
     // of it for the target to install
-    const root = app({
-      'index.js':
-        "try { module.exports = require('./fsevents.node'); } catch { module.exports = null; }",
-      'fsevents.node': foreign(),
-    });
+    const root = app(
+      {
+        'index.js':
+          "try { module.exports = require('./fsevents.node'); } catch { module.exports = null; }",
+        'fsevents.node': foreign(),
+      },
+      { watcher: true }
+    );
 
     const { dir, err } = await pack(root);
 
-    expect(err).toContain('The native addon loader loads is for another platform than');
+    expect(err.replace(/\s+/g, ' ')).toContain(
+      'loader is an optional dependency and its native addon is for another platform than'
+    );
     expect(err).toContain('fsevents.node');
-    expect(err.replace(/\s+/g, ' ')).toContain("the package's own fallback is what runs");
+    expect(err.replace(/\s+/g, ' ')).toContain('must cope with its absence');
     expect(err).not.toMatch(/Cannot package/);
     expect(process.exitCode).toBeFalsy();
     expect(readdirSync(dir)).toHaveLength(1);
   }, 120_000);
+
+  it('should refuse a loader that reaches one addon with one unguarded require, as `keytar` does', async () => {
+    // no `try`, no fallback and no `optionalDependencies`: on the target the first require
+    // dies, so a binary that is written is a binary that cannot start
+    const root = app({
+      'index.js': "module.exports = require('./native.node');",
+      'native.node': foreign(),
+    });
+    const out = tempDir('sigil-addon-keytar-');
+
+    const { err } = hasBuildSea
+      ? await sigil('package', root, '--out', out, '--runtime', 'node')
+      : await withBun(stubBun(), () => sigil('package', root, '--out', out, '--runtime', 'bun'));
+
+    expect(err).toMatch(
+      /Cannot package for \S+: the native addon loader loads is for another platform/
+    );
+    expect(err).toContain('native.node');
+    expect(process.exitCode).toBeTruthy();
+    expect(readdirSync(out)).toEqual([]);
+  }, 60_000);
 
   /**
    * `ws` over `bufferutil`: the first loads the second in a `try`, the second loads its prebuild by

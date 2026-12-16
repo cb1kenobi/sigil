@@ -216,9 +216,10 @@ with a literal `require()` or `import` -- the napi-rs shape, as in
 written to your cache directory the first time the binary runs, checked against
 its SHA-256 on every start, and loaded from there. Pin the package's version
 exactly, because it is the addon installed on the machine that packages that
-ships. A target other than that machine's is refused when a package that picks its
-addon by platform has none installed for it, and nothing is downloaded. A
-package that reaches one addon for one platform (`fsevents`), and a `.node` file
+ships. A target other than that machine's is refused when a package's addon is not
+for it and nothing installed is, and nothing is downloaded. The exception is a
+package that every package importing it lists in `optionalDependencies`
+(`fsevents` under `chokidar`), which is warned about, as is a `.node` file
 the bundle does not reach (`bindings`, `node-gyp-build`, a prebuild with a
 JavaScript fallback), are warned about instead: the binary does not carry
 them, and the package's own fallback is what runs.
