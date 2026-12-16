@@ -3187,12 +3187,24 @@ function scriptRan(installed: string): boolean {
   return at('left/ran') || at(`.pnpm/left@file+vendor+left-1.2.3.tgz/node_modules/left/ran`);
 }
 
+/** A temporary directory for the yarn that is asked its version, removed with the file's others. */
+let yarnTempDir: string | undefined;
+function yarnTemp(): string {
+  return (yarnTempDir ??= tempDir('sigil-ext-deps-yarn-'));
+}
+
 /** Whether this is Yarn 1, which the installer accepts: a Berry on `PATH` is refused, and is not what is measured. */
 function classicYarn(path: string | undefined): boolean {
   return (
     path !== undefined &&
     String(
-      spawnSync(path, ['--version'], { encoding: 'utf-8', timeout: 30_000 }).stdout
+      // its bundled v8-compile-cache writes a directory into the temporary one and leaves it, and
+      // this runs while the file is collected, before any test has stubbed TMPDIR
+      spawnSync(path, ['--version'], {
+        encoding: 'utf-8',
+        env: { ...process.env, TMPDIR: yarnTemp(), TEMP: yarnTemp(), TMP: yarnTemp() },
+        timeout: 30_000,
+      }).stdout
     ).startsWith('1.')
   );
 }
@@ -3241,6 +3253,15 @@ describe('the real package managers, with the scripts opted into', () => {
       vi.stubEnv('HOME', home);
       vi.stubEnv('yarn_ignore_scripts', 'true');
       vi.stubEnv('YARN_CACHE_FOLDER', join(scratch, 'yarn-cache'));
+      // Yarn 1 writes a `yarn--<time>-<n>` directory of shims and its bundled v8-compile-cache a
+      // `v8-compile-cache-<uid>` into the temporary directory and leaves both, which is what
+      // `pnpm test:leaks` found on ubuntu: so it is handed one inside the box, removed with it
+      const temp = join(scratch, 'tmp');
+
+      mkdirSync(temp, { recursive: true });
+      vi.stubEnv('TMPDIR', temp);
+      vi.stubEnv('TMP', temp);
+      vi.stubEnv('TEMP', temp);
     }
   }
 
