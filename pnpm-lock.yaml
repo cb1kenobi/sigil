@@ -224,6 +224,9 @@ importers:
       '@ttylabs/config-yaml':
         specifier: workspace:*
         version: link:../packages/config-yaml
+      '@ttylabs/highlight-tree-sitter':
+        specifier: workspace:*
+        version: link:../packages/highlight-tree-sitter
       '@ttylabs/mcp':
         specifier: workspace:*
         version: link:../packages/mcp
@@ -559,6 +562,37 @@ importers:
       yaml:
         specifier: 2.9.1
         version: 2.9.1
+    devDependencies:
+      '@ttylabs/sigil':
+        specifier: workspace:*
+        version: link:../sigil
+      '@types/node':
+        specifier: 26.6.12
+        version: 26.6.12
+      '@vitest/coverage-v8':
+        specifier: 5.1.2
+        version: 5.1.2(vitest@5.1.2)
+      rimraf:
+        specifier: 6.1.5
+        version: 6.1.5
+      tsdown:
+        specifier: 0.23.10
+        version: 0.23.10(typescript@7.0.2)
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@types/node@26.6.12)(@vitest/coverage-v8@5.1.2)(vite@8.2.2(@types/node@26.6.12)(jiti@2.7.0)(yaml@2.9.1))
+
+  packages/highlight-tree-sitter:
+    dependencies:
+      tree-sitter-wasm:
+        specifier: 2.0.5
+        version: 2.0.5
+      web-tree-sitter:
+        specifier: 0.27.3
+        version: 0.27.3
     devDependencies:
       '@ttylabs/sigil':
         specifier: workspace:*
@@ -3017,6 +3051,9 @@ packages:
     resolution: {integrity: sha512-LgO3D9yZJjApUiuUfl9iFAwrtaX4+lok3wJIqttGoKCHlWUqHqbQpnxCf82L8FjgKsh4iGo78hqJwgL8F6To2A==}
     engines: {node: '>=14.0.0'}
 
+  tree-sitter-wasm@2.0.5:
+    resolution: {integrity: sha512-aBpAQT6mm1ARdBq8sD2ynKk01GPDwmq7F8sZsz5CbfVi8ucYFfAF/IkZlHyGMfa13LSnjvSERcWHWgQmrYO8Yg==}
+
   trim-lines@3.0.1:
     resolution: {integrity: sha512-kRj8B+YHZCc9kQYdWfJB2/oUl9rA99qbowYYBtr4ui4mZyAQ2JpvVBd/6U2YloATfqBhBTSMhTpgBHtU0Mf3Rg==}
 
@@ -3191,6 +3228,9 @@ packages:
         optional: true
       jsdom:
         optional: true
+
+  web-tree-sitter@0.27.3:
+    resolution: {integrity: sha512-SBd9kag4k16bwomKQ/vMEEAZGsgJkIGaDErvOrCPgRM9W1pPe5C3YOnmQnvEWovAEGEVccm+qgdt3rWkD8Q0pA==}
 
   web-vitals@6.2.1:
     resolution: {integrity: sha512-rLcLXA2sx6+9dE88NHFubwTtGxpK4yYBLj6qHPdFoCaLr0cXGb4efOqtKLlm4loGA4OEKHIQKMKzZkKyOh5ctw==}
@@ -5222,6 +5262,8 @@ snapshots:
 
   tinyrainbow@3.2.0: {}
 
+  tree-sitter-wasm@2.0.5: {}
+
   trim-lines@3.0.1: {}
 
   trough@2.2.0: {}
@@ -5374,6 +5416,8 @@ snapshots:
       '@vitest/coverage-v8': 5.1.2(vitest@5.1.2)
     transitivePeerDependencies:
       - msw
+
+  web-tree-sitter@0.27.3: {}
 
   web-vitals@6.2.1: {}
 
