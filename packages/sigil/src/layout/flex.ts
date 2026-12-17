@@ -2182,6 +2182,9 @@ export function layoutNode(
       before.limit === limit &&
       // and standing where the scrolls above it put what is asked for here: a result that
       // stands anywhere else was moved by a scroll that is not this one, and is laid out again
+      // (the scroll loop in `placeNode()` does not move a result that was handed back, so this
+      // is also what makes one that stands at the asked position, with a scroll that is new, be
+      // placed again and not left where it was)
       before.result.box.x === x + reuse.dx &&
       before.result.box.y === y + reuse.dy &&
       sameFrames(before.frames, frames)

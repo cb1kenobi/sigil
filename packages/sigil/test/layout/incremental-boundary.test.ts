@@ -293,5 +293,84 @@ describe('an incremental layout', () => {
       expect(differ(again?.result as never, layoutTree(root, SIZE))).toBeUndefined();
       expect(state.reuse?.count ?? 0).toBeGreaterThanOrEqual(28);
     });
+
+    it('should hand back what comes after a scrolled box that was laid out again', () => {
+      // the pane is placed again, because a wider word in it makes it measure differently, and
+      // the messages after it are placed next in the same pass: what the pane's scroll moved its
+      // own children by is not what is owed to its siblings, and one that is left over is a
+      // sibling that is handed back in the wrong place, or laid out again for nothing
+      const pane: Spec = {
+        children: Array.from({ length: 30 }, (_, i) => message(i)),
+        declarations: {
+          'flex-direction': 'column',
+          height: '10',
+          overflow: 'hidden',
+          'flex-shrink': '0',
+        },
+      };
+      const { list, root, state } = scrolled(30, pane);
+      const holder = (list.children as Editable[])[0] as Editable;
+      holder.scroll = { x: 0, y: 6 };
+      layoutTreeInto(root, SIZE, state);
+      const inside = ((holder.children as Editable[]).at(-1) as Editable).children?.[2] as Editable;
+      setContent(inside, WIDER);
+      const relaid = relayoutTree(state, root, SIZE, new Map([[inside, false]]), parents(root));
+      expect(relaid).toBeDefined();
+      expect(differ(relaid?.result as never, layoutTree(root, SIZE))).toBeUndefined();
+      expect(state.reuse?.count ?? 0).toBeGreaterThanOrEqual(MESSAGES);
+    });
+  });
+
+  describe('a change set that reaches most of a large tree (SIG-1253)', () => {
+    /** Rows of `depth` boxes round `texts` texts: where each text edited is a branch of its own. */
+    function rows(count: number, depth: number, texts: number): Spec {
+      const row = (i: number): Spec => {
+        let node: Spec = {
+          children: Array.from({ length: texts }, (_, j) => ({
+            children: [],
+            declarations: {},
+            text: `row ${i} text ${j}`,
+          })),
+          declarations: { 'flex-direction': 'column', 'flex-shrink': '0' },
+        };
+        for (let level = 0; level < depth; level++) {
+          node = {
+            children: [node],
+            declarations: { 'flex-direction': 'column', 'flex-shrink': '0' },
+          };
+        }
+        return node;
+      };
+      return {
+        children: Array.from({ length: count }, (_, i) => row(i)),
+        declarations: { 'flex-direction': 'column', height: '40', overflow: 'hidden', width: '40' },
+      };
+    }
+
+    /** Edits the first text of `edited` rows, and says what a layout of that did. */
+    function editedRows(count: number, depth: number, texts: number, edited: number) {
+      const root = editable(rows(count, depth, texts));
+      const state = new LayoutState();
+      layoutTreeInto(root, SIZE, state);
+      const changes: Changes = new Map();
+      for (const row of (root.children as Editable[]).slice(0, edited)) {
+        const leaf = nodesOf(row).find((node) => node.content !== undefined) as Editable;
+        setContent(leaf, `${leaf.content} and a few more words`);
+        changes.set(leaf, false);
+      }
+      return { relaid: relayoutTree(state, root, SIZE, changes, parents(root)), root, state };
+    }
+
+    it('should lay out from nothing where the changes make most of the tree dirty, however few they are', () => {
+      // a hundred changes, one to a row of twenty boxes: nearly every node is on the way up from one
+      const { relaid } = editedRows(120, 20, 1, 100);
+      expect(relaid).toBeUndefined();
+    });
+
+    it('should stay incremental where as many changes make a small share of the tree dirty', () => {
+      const { relaid, root } = editedRows(120, 0, 8, 100);
+      expect(relaid).toBeDefined();
+      expect(differ(relaid?.result as never, layoutTree(root, SIZE))).toBeUndefined();
+    });
   });
 });

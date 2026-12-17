@@ -3610,13 +3610,21 @@ the entry it belongs to.
   was written for scattered edits and is a count, not a cost. Every piece after the bubble passed
   seventy was a layout from nothing. The bound is now the greater of 64 and an eighth of the nodes
   the last layout from nothing placed (`records.nodes`, counted there and nowhere else, so it is
-  what the tree was and not a running figure that new elements would inflate). The eighth is
-  inside where the two costs cross, measured in a tree of 27,002 nodes in 3,000 rows, under
-  `vitest`: 1,024 scattered texts edited took 8.0 ms and 4,096 of them 27.7 ms, against 124 ms for a
-  layout from nothing, so about 6.8 microseconds a change against 4.6 a node; and with every
-  change climbing to the root through a word wider than the rest, 3,375 of them (an eighth) took
-  57 ms, still under the whole layout. A small tree keeps 64, so a screen of a few dozen elements
-  lays out whole as it did.
+  what the tree was and not a running figure that new elements would inflate; a tree that has
+  shrunk since keeps a larger bound than it needs, which its real size caps). In a flat tree of
+  27,002 nodes in 3,000 rows, under `vitest`, 1,024 scattered texts edited took 8.0 ms and 4,096
+  of them 27.7 ms against 124 ms for a layout from nothing -- about 6.8 microseconds a change
+  against 4.6 a node. **A count is not a cost, though, and review measured it:** what an
+  incremental layout pays for is how much of the tree the changes reach, which is every node on
+  the way up from each, and with one change to a row of a deep tree the changes under an eighth
+  made nearly all of it dirty -- 900 rows of 28 boxes, 900 changes, took 64 to 70 ms against 49 to
+  53 for a layout from nothing, and 400 rows of 60, 1,600 changes, 70 to 98 against 53 to 57
+  (1.2 to 1.7 times) -- where a flat tree of 3,375 changes was 27 against 55. So `relayout()`
+  gives up where the nodes dirty are more than a third of the tree and more than 64 (`DIRTY_SHARE`,
+  `MOST_DIRTY`), and the caller lays out from nothing. That costs what had been done by then,
+  2 to 6 ms in those trees, and those deep trees come to about 47 to 77 ms rather than 64 to 98. A flat
+  tree at 3,375 changes is 6,400 dirty, under a third, and stays incremental. A small tree keeps
+  64, so a screen of a few dozen elements lays out whole as it did.
 
   **A scroll above a node made it unreusable.** A result is placed at the position it was asked
   for and then moved by every scroll above it, so a result the last layout placed and a scroll
@@ -3655,13 +3663,17 @@ the entry it belongs to.
   scroll` and `should hand back what is beneath a box that scrolls inside the one being laid out
   again` in `incremental-boundary.test.ts`, and `should lay out only what a reply reached when
   the changes are a small share of a large tree` with its small-tree twin in
-  `test/renderer/incremental-layout.test.ts`. Each was sabotaged: the bound back to 64, the
-  position check back to the asked one, a `shift()` that does not leave what was handed back,
-  and a scroll loop that moves it anyway each fail one of them. The random differential catches a
-  `shift()` that does not leave what was handed back in the five seeds `layout-stress` keeps, and
-  a displacement that is not taken back once the children are placed in a sweep of 300 seeds
-  (27,000 edit sequences); a position check that compares the asked position alone is slower and
-  not wrong, so only the boundary tests see it.
+  `test/renderer/incremental-layout.test.ts`, with `should hand back what comes after a scrolled
+  box that was laid out again` for the displacement taken back once a box's children are placed,
+  and `should lay out from nothing where the changes make most of the tree dirty, however few
+  they are` with its flat twin for the dirty share. Each was sabotaged: the bound back to 64, the
+  position check back to the asked one, a `shift()` that does not leave what was handed back, a
+  scroll loop that moves it anyway, a displacement not taken back and no dirty share each fail
+  their own test. The position check and the skip in `shift()` are one invariant -- a box whose
+  scroll went from 0 to n hands back children that stand at the asked position, and the skip then
+  never moves them -- so the random differential fails the position check too (19 of the 39 tests
+  that cover this, in review), and a displacement that is not taken back was found only by a
+  scroll-heavy sweep of 400 seeds, which is why it has a test of its own.
 
 - **The driver is its own module, and that is the bundle's decision.** `layoutNode()`'s
   reuse check and the records it writes are in `flex.ts`, where the hot path is;

@@ -83,6 +83,21 @@ export class LayoutState {
   }
 }
 
+/**
+ * The most nodes a change set may make dirty before a layout from nothing is the cheaper one
+ * (SIG-1253), when it is also more than `MOST_DIRTY` of them.
+ *
+ * What an incremental layout costs is not how many changes there are but how much of the tree
+ * they reach, which is every node on the way up from each. Changes spread one to a row of a deep
+ * tree reach nearly all of it with a count far under any share of it, and measured at 1.2 to
+ * 1.7 times a layout from nothing. A third is where a flat tree of 27,000 nodes was still about
+ * twice as fast as one (3,375 changes, 6,400 dirty).
+ */
+const DIRTY_SHARE = 3;
+
+/** The dirty nodes below which a tree is never judged too dirty, whatever its size. */
+const MOST_DIRTY = 64;
+
 /** What a measure had answered for a node before a change, and the flags beside it. */
 interface Snapshot {
   holds: boolean | undefined;
@@ -305,6 +320,15 @@ function relayout(
     }
     for (const at of chain) {
       dirty.add(at);
+      if (
+        dirty.size > MOST_DIRTY &&
+        dirty.size * DIRTY_SHARE > records.nodes &&
+        records.nodes > 0
+      ) {
+        // too much of the tree for a part of it to be the cheaper layout: the caller lays it
+        // out from nothing, which is what a state that has been half-dropped is given anyway
+        return undefined;
+      }
       // what was placed for a node that is not where it was placed is not a record of anything:
       // one left behind would be handed back the day the node was put back, whatever had been
       // done to it in between
