@@ -181,8 +181,8 @@ export function App() {
   });
 
   // -- the cpu panel ----------------------------------------------------------
-  // one row per core, keyed by its number rather than by its history: the
-  // history is a new array every tick, and `For` keeps a row by identity
+  // one row per core, keyed by its number rather than by its load: the loads are
+  // a new array every tick, and `For` keeps a row by identity
   const coreCount = new Computed(() => cores.get().length);
   const coreRow = (index) => {
     const load = () => cores.get()[index] ?? 0;
@@ -277,7 +277,14 @@ export function App() {
         key: 'rss',
         width: 9,
       },
-      { grow: 1, header: 'NAME', key: 'name', minWidth: 4 },
+      {
+        // the order `s` has always given: the locale's, where the table's own is code units
+        compare: (a, b) => String(a).localeCompare(String(b)),
+        grow: 1,
+        header: 'NAME',
+        key: 'name',
+        minWidth: 4,
+      },
     ],
     current: selected,
     gap: 1,

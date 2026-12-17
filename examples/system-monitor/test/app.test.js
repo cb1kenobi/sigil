@@ -402,6 +402,24 @@ describe('the system monitor', () => {
     expect(order()).toEqual(['bash', 'node', 'zsh']);
   });
 
+  it('should order names by the locale, not by code unit', async () => {
+    const app = mount({
+      processes: [
+        { ...proc(10, 5, 1), name: 'zeta' },
+        { ...proc(20, 9, 2), name: '\u00c4rger' },
+        { ...proc(30, 7, 3), name: 'bash' },
+      ],
+    });
+    await app.step();
+    await app.press('s', 's', 's');
+    expect(app.screen()).toContain('sorted by name');
+    const names = app
+      .screen()
+      .split('\n')
+      .flatMap((line) => /\d+ chris .*? (\u00c4rger|bash|zeta)/.exec(line)?.[1] ?? []);
+    expect(names).toEqual(['\u00c4rger', 'bash', 'zeta']);
+  });
+
   it('should keep processes that tie in pid order, whichever way the column runs', async () => {
     // the machine hands them over in any order; two at 0.0% must not trade places
     // from one reading to the next, so the pid breaks the tie going up and going down

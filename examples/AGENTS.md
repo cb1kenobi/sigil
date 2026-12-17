@@ -523,8 +523,13 @@ the `ui` tag run by plain `node`.
   a load of 39 were 5.0 against 4.6 ms and are not used. Not level, and not part of
   the ticket's definition of done: **allocation is 9% higher** (6.5 to 7.1 MiB), and
   **the bytes written when a reading arrives every frame are higher** -- paced at
-  30 a second, 93 to 114 KiB/s against 62 to 64, and at 60, 273 to 275 against
-  215 to 220. A `DataTable` alone writes 3.3 KiB a frame on the stress workload (95
+  30 a second, 131 to 132 KiB/s against 93 (one run of four, which painted 25.7 frames
+  a second, was 72), and at 60, 300 to 308 against 248 to 267, both trees over one
+  `dist/` and interleaved. The size of the gap is not stable: a first set of runs, over a
+  `dist/` from before SIG-1253, read 93 to 114 against 62 to 64 at 30, and a reviewer's
+  three on a load of 40 read 135 against 105 to 108, because what a paced run writes
+  depends on how many of the readings a frame carries when a frame is late. The
+  direction is the same in all three: the components write more, by 15% to 80%. A `DataTable` alone writes 3.3 KiB a frame on the stress workload (95
   KiB/s at 30), which is where the extra is, and the monitor reads once a second, so
   what a person's terminal receives is one frame a second of the same 6 KiB either
   way. It is recorded rather than fixed here, because it is the table's and not the
@@ -543,8 +548,15 @@ the `ui` tag run by plain `node`.
   chart draw the history from the right edge, newest last, where the stand-in drew it
   from the left; the memory gauge fills its row with the figure at the right where the
   stand-in's stopped 26 cells short; the table has a pointer (`❯`) before the current
-  row and a scrollbar, its header's sort arrow is a cell of its own (`CPU% ▼` where it
-  was `CPU%▼`), and a click on a heading sorts. The current row is still reverse
+  row and a scrollbar (drawn when every row fits, too), its header's sort arrow is a cell of its own (`CPU% ▼` where it
+  was `CPU%▼`), and a click on a heading sorts, which `USER` and `RSS` do too and `s` never reaches, as
+  does a digit once the table has the focus. Neither updates the footer's `sorted by`,
+  which only `s` writes, and a third click clears the sort to pid order. The table
+  keeps its cursor through a filter that empties it, where the stand-in went back to
+  the first row. A narrow screen drops `NAME` before the other columns, the table's
+  rule, where the stand-in wrapped. The NAME column compares with
+  `localeCompare()`, as `sortProcesses()` did, where the table's own order is by code
+  unit and sends `\u00c4rger` after `zeta`. The current row is still reverse
   video with nothing focused, which is a rule in the monitor's stylesheet
   (`.sigil-list-row.is-current`) because `DataTable` draws that only while it has the
   focus and the monitor's keys are fallbacks. The cursor stays on a row position when
