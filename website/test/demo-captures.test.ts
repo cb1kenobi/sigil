@@ -16,12 +16,14 @@ import { describe, it } from 'node:test';
  *
  * Several demos run at once on a machine that is running other things, and a demo that paces itself
  * with timers (`26-multi-progress` interleaves four bars by them) prints its lines in another order
- * when the machine is busy. So a demo that differs is run again alone, up to `ALONE` times, before
- * it is called out of date: a capture that is stale differs every time, and one that was a busy
- * machine's does not.
+ * when the machine is busy. So a demo that differs is run again, up to `ALONE` times, before it is
+ * called out of date: a capture that is stale differs every time, and one that was a busy
+ * machine's does not. "Again" is not "alone" -- this file runs beside the others, and the sessions
+ * test records at the same time -- so the retry is for a demo that paces itself with a timer, and
+ * a demo whose output is a race is fixed in the demo.
  */
 
-/** How many times a demo that differs is run again, alone, before the capture is called stale. */
+/** How many times a demo that differs is run again before the capture is called stale. */
 const ALONE = 3;
 
 describe('the demos captures', () => {

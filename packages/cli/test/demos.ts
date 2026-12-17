@@ -111,7 +111,8 @@ export function pinnedEnvironment(color: '0' | '1' = '0'): Record<string, string
  *
  * @param text - What the demo wrote.
  * @param to - What the checkout's address becomes.
- * @param tmp - This machine's temporary directory.
+ * @param tmp - This machine's temporary directory. A child is handed `TMPDIR=/tmp`, so this only
+ *   matters where that is not honored (Windows), and is a no-op elsewhere.
  * @returns The text.
  */
 export function relocated(text: string, to: string, tmp: string): string {

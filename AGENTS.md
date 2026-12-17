@@ -1736,7 +1736,10 @@ why rather than what: it is the record of what each round found.
   already say whether it ran. A pinned demo runs in an environment of its own,
   as a recording does: every variable dropped but the few a child needs, and
   `TERM`, `NO_COLOR` and `FORCE_COLOR` set, so that CI's colour setting, the
-  machine's locale and Windows' ASCII fallback decide nothing. What it wrote is
+  machine's locale and Windows' ASCII fallback decide nothing -- and `TZ=UTC` and
+  `TMPDIR=/tmp` (SIG-272), because `19-date` and `28-calendar` print a date in the
+  zone the machine is in and `18-path` wraps a line at the length of a temporary
+  directory's name, which macOS makes long. What it wrote is
   normalized to a file a diff can show: the checkout's address becomes
   `<root>`, a line ending is `\n`, and every control, format and invisible
   character is written as a `\uXXXX` escape, which is what `sources.test.ts`

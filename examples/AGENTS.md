@@ -3328,8 +3328,8 @@ is recorded here.
 
 - **The words come from the demo's own header comment.** `parseHeader()` in
   `website/src/lib/demos.ts` takes the first `/** */` block of the file: its first paragraph is
-  the sentence on the card and the lede of the page, the lines in it that are a `node` or `pnpm`
-  command are what the page lists to type, and the rest is the prose under "What it shows". A
+  the sentence on the card and the lede of the page, the lines in it that are a `node`, `pnpm` or `claude`
+  command (after any `NAME=value` words, quoted or not) are what the page lists to type, and the rest is the prose under "What it shows". A
   demo with no header, or a header whose first paragraph is empty, fails the page's build and
   `website/test/demos.test.ts`, so the fix for a thin page is a better header in the demo and
   never a description in the website. `FOLDERS` there is the one list kept by hand -- a
@@ -3344,14 +3344,26 @@ is recorded here.
   what a canvas that repaints in place needs. It is written to
   `website/src/transcripts/demos/<folder>/<name>.json` by `node scripts/capture-transcripts.ts`
   with the guides' and the components', and `test/demo-captures.test.ts` runs every demo again
-  and fails on a difference, as it does for those. A figure a demo prints about the machine -- `59-text-area`'s milliseconds, `03-links`' byte count, which holds the checkout's own address -- is written the way it would read on every machine (`FIGURES` in `demo-capture.ts`: `0.50ms`, and the count at `/home/you/sigil`), so a capture is the same file wherever it is made and the test masks nothing: a difference is a change and not a slower machine. The page therefore shows those figures as a convention and not as a measurement.
+  and fails on a difference, as it does for those. A figure a demo prints about the machine -- `59-text-area`'s milliseconds, `03-links`' byte
+  count, which holds the checkout's own address -- is written the way it would read on every
+  machine (`FIGURES` in `demo-capture.ts`: `0.50ms`, and the count at `/home/you/sigil`), so a
+  capture is the same file wherever it is made and the test masks nothing: a difference is a change
+  and not a slower machine. The page therefore shows those figures as a convention and not as a
+  measurement. The pinned environment also fixes `TZ=UTC` and `TMPDIR=/tmp`, which `demos.test.ts`
+  shares. A demo whose output is a race is fixed **in the demo**: `67-treemap` drew its tooltip
+  after a timer and the frame before it, and lengthening the wait only moved which machine lost, so
+  a scripted run now shows the tooltip with no delay and waits for its text. What a timer there
+  still is (`18-path`'s 40 ms) is covered by `captureDemosAlone()`, which makes the committed
+  capture one demo at a time, again until two runs agree, and by the test running a differing demo
+  up to three more times. Both are for the same machine state, not a proof about all of them.
 - **A demo that needs a terminal is played, not shown.** Piped, one of those prints a line that
   says so -- 13 do -- and a page showing that line as the output would say the opposite of the
   demo. `needsTerminal()` recognizes the line, and `scripts/lib/demo-sessions.ts` holds a script
   for each: the keys and mouse reports to type, and what to wait for. `demo-session.ts` runs the
   real demo on `runOnTerminal()`, types the script, and writes `public/demo-sessions/<folder>/<name>.cast`
-  as a film of whole settled screens, one per key, so the recording is the same bytes whenever it
-  is made and does not wait on the machine. It is not under `public/recordings/`, which
+  as a film of whole settled screens, one per key, and a frame is not taken until the key has had its effect (the
+  recorder waits up to three seconds for output to grow, then for a quiet of 120 ms), and
+  `test/demo-sessions.test.ts` records each again up to three times before calling it stale. It is not under `public/recordings/`, which
   `test/gallery.test.ts` holds to the example apps' casts. The recording's poster is also
   written into the demo's capture, because that is what the card draws. A demo that merely
   _reports_ that its streams are not a terminal (`terminal/01-capabilities.js`) is not one,

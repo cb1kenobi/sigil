@@ -10,8 +10,8 @@ import { GALLERY_HREF } from './gallery.ts';
  * thing a file cannot say is which folder it is in and why, so the folders are
  * the list below, and `test/demos.test.ts` holds it to the directory.
  *
- * Imported by the sitemap, the search records and tests, so it reads no file:
- * `demo-data.ts` is the part that does.
+ * Imported by the sitemap, the page and tests, so it reads no file: `demo-data.ts` is the
+ * part that does.
  */
 
 /** One folder of `demos/`, as the gallery's section for it says. */

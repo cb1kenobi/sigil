@@ -162,12 +162,13 @@ export async function captureDemos(): Promise<Record<string, DemoCapture>> {
  * Captures every demo, each of them alone, which is what it prints when nothing is in its way.
  *
  * Some demos wait a fixed time on real I/O or a timer between what they do and what they draw
- * (`18-path` lets the file system answer in 40 ms, `67-treemap` draws a tooltip a timer's length
- * after the pointer), and on a machine that is running a hundred of them at once a demo is caught a
- * step behind -- and every run of them at once is behind in the same way, so two of them agreeing
- * proves nothing. The one that is committed is what every later run is compared to, so it is made
- * with the machine to itself, and one that differs from the pass before is run again until two
- * runs in a row agree.
+ * (`18-path` lets the file system answer in 40 ms), and on a machine that is running a hundred of
+ * them at once a demo is caught a step behind -- and every run of them at once is behind in the
+ * same way, so two of them agreeing proves nothing. The one that is committed is what every later
+ * run is compared to, so it is made with the machine to itself, and one that differs from the pass
+ * before is run again until two runs in a row agree. That is the same answer for as long as the
+ * machine stays as it was, which is a smaller claim than "whatever the machine": a demo whose
+ * output is a race belongs fixed in the demo, as `67-treemap` was.
  *
  * @returns Each one's capture, by the path from the repository root.
  */
