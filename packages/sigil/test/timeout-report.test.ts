@@ -45,7 +45,9 @@ function run(files: readonly string[], env: Record<string, string> = {}): Promis
   // the worker this runs in has told vitest which pool and worker it is, and the
   // nested one must not believe it
   const clean = Object.fromEntries(
-    Object.entries(process.env).filter(([name]) => !name.toUpperCase().startsWith('VITEST'))
+    Object.entries(process.env).filter(
+      ([name]) => !name.toUpperCase().startsWith('VITEST') && name !== 'SIGIL_TEST_STALL_DIR'
+    )
   );
   return new Promise((settle, fail) => {
     const child = spawn(
@@ -596,7 +598,10 @@ function runExample(
   const durations = join(dir, 'durations.json');
   const clean = Object.fromEntries(
     Object.entries({ ...process.env, SIGIL_TEST_DURATIONS: durations }).filter(
-      ([name]) => !name.toUpperCase().startsWith('VITEST') && name !== 'SIGIL_TEST_DURATIONS'
+      ([name]) =>
+        !name.toUpperCase().startsWith('VITEST') &&
+        name !== 'SIGIL_TEST_DURATIONS' &&
+        name !== 'SIGIL_TEST_STALL_DIR'
     )
   );
   return new Promise((settle, fail) => {

@@ -3,6 +3,14 @@ import { chmodSync, constants, copyFileSync, readFileSync, writeFileSync } from 
 import { join } from 'node:path';
 
 /**
+ * How long `writeExecutable()` lets its `sh` run, in ms. It is a `cat` of a few hundred bytes
+ * and takes milliseconds, so this is for a machine that has stopped answering and not for one
+ * that is slow: twenty seconds is past anything a loaded runner was seen to take and under the
+ * minutes a file's own limits are counted in.
+ */
+const WRITE_TIMEOUT = 20_000;
+
+/**
  * Writes an executable a test is about to run, without this process ever
  * holding the file open for writing (SIG-482).
  *
@@ -37,8 +45,18 @@ import { join } from 'node:path';
  * @param path - Where the executable goes. Its directory must exist.
  * @param contents - The script or binary, written byte for byte.
  * @param mode - The permission bits it ends with on POSIX.
+ * @param timeout - How long the `sh` may take, in ms, before it is killed and the write fails
+ *   (SIG-1254). A synchronous call is the one kind a test's own timeout cannot end, and this was
+ *   the only unbounded one in `runtimes-picker.test.ts`, the file a macOS job stalled in for four
+ *   hours with nothing printed. A `sh` that never exits is therefore the suspected cause, which
+ *   was not reproduced.
  */
-export function writeExecutable(path: string, contents: string | Uint8Array, mode = 0o755): void {
+export function writeExecutable(
+  path: string,
+  contents: string | Uint8Array,
+  mode = 0o755,
+  timeout: number = WRITE_TIMEOUT
+): void {
   if (process.platform === 'win32') {
     writeFileSync(path, contents);
     return;
@@ -47,7 +65,13 @@ export function writeExecutable(path: string, contents: string | Uint8Array, mod
   const wrote = spawnSync('/bin/sh', ['-c', 'cat > "$1"', 'sh', path], {
     encoding: 'utf-8',
     input: contents,
+    killSignal: 'SIGKILL',
+    timeout,
   });
+
+  if ((wrote.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT') {
+    throw new Error(`Could not write ${path}: sh did not finish in ${timeout} ms`);
+  }
 
   // `sh` that cannot open the file exits without reading its stdin, and a
   // stub still being written then fails to go in. libuv gives the child a
