@@ -315,7 +315,7 @@ export async function treeSitterHighlighter(
           continue;
         }
         const body = text.slice(node.startIndex, node.endIndex);
-        const key = `${depth}\0${target.name}\0${body}`;
+        const key = JSON.stringify([depth, target.name, body]);
         let inner = previousInjected.get(key) ?? injected.get(key);
         if (inner === undefined) {
           const tree = parseOnce(target, body);
