@@ -2063,6 +2063,126 @@ The pull request changed TypeScript types only and the rerun passed. All figures
   now, and the three tests' own messages are left as they were: `spawn.test.ts` is
   SIG-1203's, and a message that only says "empty" is accurate.
 
+### A run that goes silent is ended, and says which file (SIG-1254)
+
+**A suite whose worker blocks in a synchronous call is silent until somebody cancels
+it, because every timeout vitest has is a timer in the thread that is blocked.** Run
+49925382676 (PR #1206), job 153874827416, `Test on node 24 and macos-latest` on the
+self-hosted `yojimbo-3`, printed its last result at 23:04:11 UTC and then nothing for 4 h
+17 min, until it was cancelled at 03:21 (`The operation was canceled.`); the cleanup
+step ended one orphaned `node` (pid 85793). The job had no `timeout-minutes`, so its
+limit was GitHub's six hours.
+
+- **The file was `packages/cli/test/runtimes-picker.test.ts`.** Vitest prints a file when
+  the whole file finishes, so the hung one is the one that started and never reported.
+  The log reports 650 files; the node 22 and node 26 macOS jobs of the same run, on
+  `yojimbo` and `yojimbo-2`, report 651 (the project, the file and the count, compared
+  by `comm`), and the one missing is that file. Those two ran it in 468 and 531 ms
+  (14 tests). No duration file exists for the attempt: the reporter writes it at the end
+  of a run (`onTestRunEnd`), and this run never ended.
+- **Why vitest never timed it out, and what 5.1.2 has instead.** `testTimeout` and
+  `hookTimeout` are timers in the worker thread, and a synchronous call that does not
+  return stops the thread's timers with it, so the test neither passes nor fails. Read
+  from `dist/` of 5.1.2: `teardownTimeout` bounds the pool's close and prints `close
+  timed out`, which is after the run; the `hanging-process` reporter lists open
+  handles when a run has ended and the process has not, which a blocked worker inside
+  a run is not; there is no per-file timeout, worker heartbeat or watchdog among its
+  options. So the reporter below is ours, and it is a reporter because the main
+  process is the one place still free to do anything.
+- **The cause was not found, and what was ruled out is the entry's other half.** The
+  file spawns ten children: five `writeExecutable()` calls (a `/bin/sh -c 'cat > "$1"'`
+  fed on stdin) and the five runs of those stubs by `installed()`. `installed()` has
+  a 120 s `timeout`; `writeExecutable()` had none, which makes it the only unbounded
+  synchronous call in the file, and a `sh` that does not exit is the suspect. It
+  was **not reproduced**: 72 runs of the file, 12 at a time, with six `node` busy loops
+  beside them on this 18-core machine, none hung. It is a suspicion with a bound on it,
+  not a diagnosis, and the orphan `node` the cleanup ended was not identified: a
+  child still running would have been a `sh` or a stub, and the listing in the log
+  names only `node`.
+- **`writeExecutable()` takes a `timeout`, 20 s by default, and fails naming the file**
+  (`Could not write <path>: sh did not finish in 20000 ms`). Killed with `SIGKILL`.
+  It is pinned by a write to a FIFO nobody reads, which is a `sh` that really does not
+  exit and makes the call hang without the limit (a sabotage that removes the limit
+  does not fail the test, it never returns, which is the point of the next bullet).
+  The other synchronous spawns in the suite are left as they were: about 160 call
+  sites, nearly all of them over a child that exits, and `copyExecutable()` still waits
+  for a copy with no limit unless a caller gives one (SIG-1149). Bounding each is
+  not a ticket's worth of edits; making the next one name itself is.
+- **`scripts/test-stall-reporter.mjs` ends a run in which nothing has happened for
+  `SIGIL_TEST_STALL_MS`, and names the test.** `Test` sets it to 600000. Every
+  lifecycle event the reporter is sent (a file queued, collected, started or ended, a
+  suite, a test, a hook) is a sign some worker is alive, and a worker that is merely
+  slow still finishes one inside ten minutes: the slowest file in a run of CI was
+  211 s (`app.test.ts`, Windows) and a running suite finishes a test every few tens of
+  milliseconds (25,617 tests in 305 to 802 s of the `Run tests` step, over eight workers). When the limit passes it writes, to descriptor 2, which files had
+  started and not ended, the files still queued (a worker blocked while loading one is
+  the only way to still have any), the processes below vitest from `ps` with state and age
+  and, labeled, those reparented to pid 1 that are still in vitest's process group, no older
+  than vitest and not one of its ancestors (a `sh -c 'cmd &'` leaves one, holding the pipes a
+  worker's `spawnSync()` waits on). The group is not the run's alone: a runner started as a
+  service can be its leader with a parent of pid 1, and the first version of this rule
+  killed that process, which is the one a reporter exists to free. Round 2 reproduced it with
+  a group leader standing in for the runner, and `should not end the process that started the
+  run` keeps one under the run. "Reparented to pid 1" is the CI case (a service, a container);
+  a user session on Linux has a subreaper of its own, and there the orphan is not found, which
+  is only a missing line in the report. On
+  Actions an `::error` annotation; ends the processes it listed with `SIGKILL`, since
+  one that outlives the run holds the step's pipes open and is the same hang one level
+  up; and then **kills itself with `SIGKILL`** and not `process.exit(1)`. Review found
+  that `process.exit()` stops and joins every worker thread, and a thread blocked in a
+  read of a FIFO, or in a spawn on a pipe a reparented process holds, cannot be joined: the
+  exit never returned, and the run was as silent as before with a report above the silence
+  (reproduced: still alive after 25 s under `pool: 'threads'`, which every package but `pty`
+  uses). The report is a synchronous write and is out first, so nothing is lost, and `pnpm`
+  fails the step. Measured on a fixture with a 1.5 s limit it ends in about 2 s where the
+  block is a minute, for a child it can list, a FIFO read and an orphan alike. In watch
+  mode it arms nothing. The Windows path (no listing; `taskkill /T /F` on its own tree, then
+  the same `SIGKILL` as a last resort) was read and not run by hand; the `child` fixture
+  runs on the Windows jobs, which is what exercises it. It does not write the durations file, because nothing can
+  after the kill.
+- **It names the test through a note the worker writes, not through vitest.** The first
+  version kept the running test from `onTestCaseReady`, and the report said "nothing
+  the reporter was told of" for a test that was plainly running: vitest sends task
+  updates to the main process in batches, and the batch holding "this test started" is
+  still in the worker when the worker blocks. So `packages/sigil/test/timeout-report.ts`,
+  which every project already loads, writes `<project> <file> > <describe> > <test>` to a file
+  named for its pid and thread id in a directory the reporter makes
+  (`SIGIL_TEST_STALL_DIR`) in `beforeEach`, and empties it in `afterEach`. It is one
+  synchronous write, which is what gets out of a thread about to block, and nothing at
+  all when the reporter is not on, so a local run does not pay it. The reporter reads
+  the non-empty notes when it fires and removes the directory when the run ends and on exit.
+  A block inside a `beforeAll` has no test to name and is the file only, and so is one
+  in a concurrent test (`it.concurrent`), whose siblings overwrite and empty the worker's one
+  note.
+- **Switched on by the environment, like the durations reporter.** The root
+  `vitest.config.ts` adds it to `reporters` beside `configDefaults.reporters` (the
+  default one, and `github-actions` on Actions) when `SIGIL_TEST_STALL_MS` is a
+  positive number, and a run that sets neither variable has no `reporters` key. The
+  alternative, always on, would end a local run that has a laptop asleep for ten minutes.
+  `should give every test.yml job a limit, and end a silent run, well inside six hours`
+  in `packages/cli/test/cli.test.ts` fails when the workflow stops setting it.
+- **The jobs have limits too, which is the net under the reporter.** `timeout-minutes`
+  is 45 on the matrix job and the leaks job (the same suite, one project at a time),
+  30 on `Check` and 10 on `Changes`. Of the 221 successful `Test on ...` jobs in the last
+  40 runs of the workflow the median took 10 minutes and the slowest 17 (Windows, with
+  coverage), so 45 is 2.6 times the slowest and an eighth of the six hours. The same test
+  asserts every job has one, and that none is over an hour.
+- **Tested.** `packages/cli/test/test-stall.test.ts` runs a vitest of its own over
+  `test/fixtures/test-stall/` (a file whose test blocks in a `spawnSync` of a child that
+  lives a minute, in a read of a FIFO at a path the test made, so the suite's own cleanup removes it, or in a
+  `spawnSync` of a shell that leaves a `sleep` behind, and a file that passes; each in a
+  process group of its own, and one more run under a reparented group leader) and checks that it
+  ended by a signal or a failing code, that it ended in
+  under 50 s, the test's full name, the child in the process listing, that the file
+  that did not block is not named, and that the same fixtures with nothing blocking
+  pass and print nothing; and it asks the root config for its `reporters` in each
+  combination. Sabotaged: with `writeExecutable()`'s limit removed, the FIFO test hangs
+  and the reporter ends the run in 6 s naming `should end a shell that never finishes`
+  and the two `sh` processes; with the reporter's `process.kill(process.pid, 'SIGKILL')`
+  removed, the FIFO and orphan runs hang until the fixture's own minute is up and the
+  file fails at its `beforeAll`; with the workflow's `timeout-minutes` or a limit of 60 ms
+  removed, the workflow test fails naming the job or the number.
+
 ### A wait is for what will happen, and a fixed one is for what must not (SIG-1172)
 
 **A test that waits for something to happen waits for the thing, and a test that

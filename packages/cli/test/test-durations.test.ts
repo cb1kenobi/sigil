@@ -69,7 +69,14 @@ function clean(): Record<string, string> {
       (entry): entry is [string, string] =>
         entry[1] !== undefined &&
         !entry[0].toUpperCase().startsWith('VITEST') &&
-        !['SIGIL_TEST_DURATIONS', 'FORCE_COLOR', 'NO_COLOR', 'CI'].includes(entry[0])
+        ![
+          'SIGIL_TEST_DURATIONS',
+          'SIGIL_TEST_STALL_MS',
+          'SIGIL_TEST_STALL_DIR',
+          'FORCE_COLOR',
+          'NO_COLOR',
+          'CI',
+        ].includes(entry[0])
     )
   );
 }

@@ -642,6 +642,45 @@ describe('@ttylabs/cli', () => {
       });
     });
 
+    it('should give every test.yml job a limit, and end a silent run, well inside six hours', () => {
+      // a job with none holds its runner for GitHub's six hours, and a macOS job
+      // did, silent, for four until it was cancelled by hand (SIG-1254)
+      const jobs = [...(workflows.find(({ file }) => file === 'test.yml')?.workflow.jobs ?? [])];
+
+      expect(jobs.map(([id]) => id).sort()).toStrictEqual(['changes', 'check', 'leaks', 'test']);
+      for (const [id, job] of jobs) {
+        const minutes = job.head
+          .map((line) => /^ {4}timeout-minutes:\s*(\d+)\s*$/.exec(line)?.[1])
+          .find((found) => found !== undefined);
+
+        expect(minutes, `${id} has no timeout-minutes`).toBeDefined();
+        // above the slowest job seen (17 minutes with coverage on Windows, so a slow runner
+        // is not cut off) and a fraction of the six hours a hang would otherwise take
+        expect(Number(minutes), id).toBeLessThanOrEqual(60);
+      }
+      for (const id of ['test', 'leaks']) {
+        const minutes = jobs.find(([name]) => name === id)?.[1].head.join('\n');
+
+        expect(
+          Number(/timeout-minutes:\s*(\d+)/.exec(minutes ?? '')?.[1]),
+          id
+        ).toBeGreaterThanOrEqual(30);
+      }
+
+      // and the run that runs the suite names how long it may be silent: the limit is
+      // what turns a hang into a failure that names the file, which the job's own
+      // limit cannot do
+      const run = jobs
+        .find(([id]) => id === 'test')?.[1]
+        .steps.find((step) => step.name === 'Run tests');
+      const limit = Number(
+        /^\s+SIGIL_TEST_STALL_MS:\s*(\d+)\s*$/m.exec(run?.lines.join('\n') ?? '')?.[1]
+      );
+
+      expect(limit).toBeGreaterThanOrEqual(5 * 60_000);
+      expect(limit).toBeLessThanOrEqual(15 * 60_000);
+    });
+
     it('should put no expression inside a run block', () => {
       // an expression is pasted into the script text before the shell parses
       // it, so a value holding a quote becomes shell; pass it through `env`
