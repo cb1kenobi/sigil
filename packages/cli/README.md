@@ -211,7 +211,8 @@ its `node_modules`. This is why the `sigil` CLI itself cannot be packaged: it
 declares two native bindings external.
 
 A native addon does not need an external, and `sigil package` does not read
-`build.addons`, which is for `sigil build`: it carries every addon it reaches. A
+`build.addons`, which is for `sigil build`: it carries every addon it reaches
+(how it should do that is SIG-1258's). A
 package that loads a `.node` file
 with a literal `require()` or `import` -- the napi-rs shape, as in
 `@node-rs/xxhash` -- is packaged with the addon inside the binary: it is

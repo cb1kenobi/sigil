@@ -9767,9 +9767,8 @@ about what a valid app is would be the worse half of the feature.
 
   **`sigil package` is unchanged, and does not read the list.** It carries
   every addon the bundle reaches, for the one target it builds (SIG-1246), and
-  `build.addons` neither limits nor widens that. Whether it should be limited
-  to the listed packages is a question for the owner and is flagged on the
-  ticket rather than decided here. The old hint on `UNLOADABLE_DEPENDENCY` is
+  `build.addons` neither limits nor widens that. How a binary should carry
+  and load every addon is SIG-1258's, and is not decided here. The old hint on `UNLOADABLE_DEPENDENCY` is
   gone from `bundleError()`: the plugin now loads every `.node` file in both
   modes, so the error it explained cannot arise.
 
