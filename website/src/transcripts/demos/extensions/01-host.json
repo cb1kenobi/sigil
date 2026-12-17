@@ -1,0 +1,4 @@
+{
+  "code": 0,
+  "screen": "\n$ host --help\n\u001b[1mUsage: \u001b[0mhost [options] <command>\n\nAn app that mounts other programs\n\n\u001b[1mCommands:\u001b[0m\n  greeter  A sigil app a host mounts as one of its own commands\n  hello    A Node program, spawned\n  help     Show help for a command\n  node     A native executable, spawned\n\n\u001b[1mOptions:\u001b[0m\n  -h, --help   Show help for a command\n  -q, --quiet  Suppress progress, not results\n\n$ host greeter hello world --loud\nHELLO, WORLD!\n\n$ host hello greet extension --loud\nHELLO, EXTENSION!\n\n$ host node -p 1+1\n\u001b[33m2\u001b[0m"
+}

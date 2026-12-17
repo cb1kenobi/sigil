@@ -1,0 +1,5 @@
+{
+  "code": 0,
+  "screen": "This demo reads keys and draws frames, so it needs a terminal on both sides.",
+  "poster": "\u001b[90m╭──────────────────────────────────────────────────────╮\u001b[0m\n\u001b[90m│\u001b[0m                                                      \u001b[90m│\u001b[0m\n\u001b[90m│\u001b[0m \u001b[1mtasks\u001b[0m                                                \u001b[90m│\u001b[0m\n\u001b[90m│\u001b[0m \u001b[90m2 of 4 open - filter: done\u001b[0m                           \u001b[90m│\u001b[0m\n\u001b[90m│\u001b[0m  [x] \u001b[9;90m1. write the parser\u001b[0m                             \u001b[90m│\u001b[0m\n\u001b[90m│\u001b[0m  [x] \u001b[9;90m2. draw the help screen\u001b[0m                         \u001b[90m│\u001b[0m\n\u001b[90m│\u001b[0m \u001b[90mj/k move  space notes  e inspect  x done  J/K\u001b[0m        \u001b[90m│\u001b[0m\n\u001b[90m│\u001b[0m \u001b[90mreorder  f filter  n collapse  q quit\u001b[0m                \u001b[90m│\u001b[0m\n\u001b[90m│\u001b[0m                                                      \u001b[90m│\u001b[0m\n\u001b[90m╰──────────────────────────────────────────────────────╯\u001b[0m"
+}

@@ -1,4 +1,6 @@
 import { COMPONENTS, componentHref } from '../src/lib/components.ts';
+import { demos } from '../src/lib/demo-data.ts';
+import { demoHref } from '../src/lib/demos.ts';
 import { markdownPages } from '../src/lib/guides.ts';
 import { MODULES, MODULES_HREF, moduleHref } from '../src/lib/modules.ts';
 import { ABOUT_HREF } from '../src/lib/nav.ts';
@@ -36,6 +38,16 @@ describe('the sitemap', () => {
 
   it('should list the examples gallery, once, at the address the header links to', () => {
     assert.equal(urls.filter((url) => url === `${SITE_URL}/examples`).length, 1);
+  });
+
+  it('should list every demo page, at the address its card links to', () => {
+    const listed = urls.filter((url) => url.startsWith(`${SITE_URL}/examples/`)).toSorted();
+    const wanted = demos()
+      .map((demo) => `${SITE_URL}${demoHref(demo.folder, demo.name)}`)
+      .toSorted();
+
+    assert.notEqual(wanted.length, 0);
+    assert.deepEqual(listed, wanted);
   });
 
   it('should list exactly the reference pages the site links to, each at its own address', () => {

@@ -1,6 +1,8 @@
+import { demos, pinnedEnvironment, relocated, root, scripts } from './demos.ts';
 import { run, STACK } from './spawned.ts';
 import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -18,9 +20,6 @@ import { describe, expect, it } from 'vitest';
  * makes has to be something the built package actually exports -- and it is
  * static, so it costs a read rather than 28 spawned processes.
  */
-
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
-const demos = resolve(root, 'demos');
 
 /** Where what the pinned demos draw is kept, one text file each, under the path the demo has. */
 const DRAWN = resolve(dirname(fileURLToPath(import.meta.url)), 'demos');
@@ -41,31 +40,6 @@ const DRAWN = resolve(dirname(fileURLToPath(import.meta.url)), 'demos');
  * node will resolve it when `demos.test.ts` spawns the file below.
  */
 const fromDemos = createRequire(join(demos, 'package.json'));
-
-/** Every `.js` under `demos/`, including the command modules in subdirectories. */
-function scripts(dir: string): string[] {
-  const found: string[] = [];
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const path = join(dir, entry.name);
-    // `demos/` is a workspace member -- that is how it gets to import
-    // `@ttylabs/sigil` by name without the *root* manifest declaring the
-    // dependency, which is what used to put every file of both packages in
-    // turbo's global hash. So pnpm writes a `node_modules` here, and a demo is
-    // something somebody wrote rather than something a package manager linked.
-    // Nothing under it is a `.js` today -- `@ttylabs/sigil` arrives as a
-    // symlink, which `isDirectory()` is false for -- so this is a guard against
-    // a layout change rather than a fix, and a cheap one
-    if (entry.name === 'node_modules') {
-      continue;
-    }
-    if (entry.isDirectory()) {
-      found.push(...scripts(path));
-    } else if (entry.name.endsWith('.js')) {
-      found.push(path);
-    }
-  }
-  return found.sort();
-}
 
 interface DemoImport {
   names: string[];
@@ -289,34 +263,6 @@ function drawnFile(name: string): string {
   return join(DRAWN, name.replace(/^demos\//u, '').replace(/\.js$/u, '.txt'));
 }
 
-/**
- * The variables a pinned demo keeps: the few a child needs to be found, as a recording does.
- * What it draws is not the machine's -- not its colour scheme, its terminal, its locale or
- * whether CI said `FORCE_COLOR` -- and what is left over is `TERM`, which is the one a terminal
- * that draws Unicode has, and which is also what makes Windows answer yes to
- * `unicodeSupported()` where a bare environment would draw every border in ASCII.
- */
-const KEPT = new Set([
-  'COMSPEC',
-  'PATH',
-  'PATHEXT',
-  'SYSTEMROOT',
-  'TEMP',
-  'TMP',
-  'TMPDIR',
-  'WINDIR',
-]);
-
-function pinnedEnvironment(): Record<string, string | undefined> {
-  const env: Record<string, string | undefined> = {};
-  for (const name of Object.keys(process.env)) {
-    if (!KEPT.has(name.toUpperCase())) {
-      env[name] = undefined;
-    }
-  }
-  return { ...env, COLUMNS: '80', FORCE_COLOR: '0', NO_COLOR: '1', TERM: 'xterm-256color' };
-}
-
 /** Every character a reader cannot see, or a diff cannot show, but a line break and a space. */
 const UNSEEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Zs}\p{Default_Ignorable_Code_Point}\u{2800}]/gu;
 
@@ -332,19 +278,13 @@ const UNSEEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Zs}\p{Default_Ignorable_Code_Point}\
  *   with its characters.
  */
 function drawn(stdout: string): string {
-  const here = root.split(sep).join('/');
-  return stdout
-    .replaceAll(pathToFileURL(root).href, 'file://<root>')
-    .replaceAll(root, '<root>')
-    .replaceAll(here, '<root>')
-    .replaceAll('\r\n', '\n')
-    .replaceAll(UNSEEN, (char) => {
-      if (char === ' ' || char === '\n') {
-        return char;
-      }
-      const code = char.codePointAt(0) ?? 0;
-      return `\\u${code.toString(16).padStart(4, '0')}`;
-    });
+  return relocated(stdout, '<root>', tmpdir()).replaceAll(UNSEEN, (char) => {
+    if (char === ' ' || char === '\n') {
+      return char;
+    }
+    const code = char.codePointAt(0) ?? 0;
+    return `\\u${code.toString(16).padStart(4, '0')}`;
+  });
 }
 
 describe('running the demos', () => {

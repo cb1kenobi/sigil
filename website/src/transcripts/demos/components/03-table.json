@@ -1,0 +1,4 @@
+{
+  "code": 0,
+  "screen": "columns inferred from the first row:\n\n\u001b[1mfile                 size     note\u001b[0m\ndist/index.mjs       12.4 kB  entry\ndist/ansi.mjs        4.9 kB\ndist/components.mjs  11.2 kB  lazy\n\n\ndeclared columns, right aligned sizes, truncated names:\n\n  \u001b[1mFile                 Size  Note\u001b[0m\n  dist/index.mjs    12.4 kB  entry\n  dist/ansi.mjs      4.9 kB\n  dist/components…  11.2 kB  lazy\n\n\nrows as arrays, and no header:\n\n  ✔  parser      1292 tests\n  ✔  components  118 tests\n  ✖  canvas      not started\n\n\nwide characters and emoji:\n\n  \u001b[1mName        Language\u001b[0m\n  index.js    English\n  日本語.js   日本語\n  🙂emoji.js  Emoji"
+}

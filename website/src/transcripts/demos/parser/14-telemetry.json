@@ -1,0 +1,4 @@
+{
+  "code": 0,
+  "screen": "$ demo deploy api --env production\n  deploying api to production\n  telemetry: {\"command\":\"demo deploy\",\"ok\":true,\"ms\":0}\n$ demo d api --token hunter2\n  deploying api to staging\n  telemetry: {\"command\":\"demo deploy\",\"ok\":true,\"ms\":0}\n$ demo deplyo api\n  telemetry: {\"command\":\"demo\",\"ok\":false,\"error\":\"unexpected-argument\"}\n  error: Unexpected argument \"deplyo\". Did you mean \"deploy\"?\n$ demo deploy api --env prod\n  telemetry: {\"command\":\"demo deploy\",\"ok\":false,\"error\":\"invalid-value\"}\n  error: Invalid value \"prod\" for option --env\n$ demo fail\n  telemetry: {\"command\":\"demo fail\",\"ok\":false,\"error\":\"Error\",\"ms\":0}\n  error: Could not read /home/ada/.config/demo/token"
+}

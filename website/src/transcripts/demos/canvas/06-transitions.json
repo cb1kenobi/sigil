@@ -1,0 +1,4 @@
+{
+  "code": 0,
+  "screen": "\n  ZERO\n\n  nothing to dissolve from yet\n\n\n\n-> dissolve  (shuffled permutation)\n\n  ONE\n\n  every cell at its own moment,\n  in a shuffled order\n\n\n-> dissolve  (blue noise)\n\n  TWO\n\n  the same even ramp, spread so\n  no step of it clumps\n\n\n-> wipe      (a hard edge, left to right)\n\n  THREE\n\n  one value per column, so the\n  edge is a straight line\n\n\n-> iris      (a circle, opening out)\n\n  FOUR\n\n  distance from the center, with\n  a row worth two columns\n\n\nfour transitions, one mechanism"
+}

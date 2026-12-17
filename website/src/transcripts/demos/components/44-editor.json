@@ -1,0 +1,4 @@
+{
+  "code": 0,
+  "screen": "-- opened: Enter opens the editor\n? Commit message Press Enter to open your editor\n\n-- Enter: the editor is open, and the prompt has let go of the terminal\n? Commit message Waiting for your editor to close the file…\n\n-- saved \"wip\": validate rejects it, and the question comes back under the reaso\nn\n? Commit message Press Enter to open your editor\n  Write a real summary line\n\n-- Enter again: the editor reopens on what was saved, and this time it is accept\ned\n? Commit message\n  Read the editor from $VISUAL, then $EDITOR (+2 more lines)\n\n\"Read the editor from $VISUAL, then $EDITOR\\n\\nSplit by the shell, as git does.\""
+}

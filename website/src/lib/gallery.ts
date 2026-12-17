@@ -141,4 +141,4 @@ export function startCommand(slug: string): string {
 
 /** What the gallery's page says it is, for a search result and a card. */
 export const GALLERY_LEDE =
-  'Recordings of the examples: complete apps built with sigil, played back from the sessions that smoke-test them.';
+  'Recordings of the examples, complete apps built with sigil, and below them the demos: one idea per file, each with its source and what it prints.';

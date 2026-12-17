@@ -3313,3 +3313,54 @@ everything that assumes one.
   before it is packaged; the binary's tests are in the toolchain's package
   because they need `sigil package` and a compiler, and say what they prove
   there.
+
+### The demos on the Examples pages, run for real (SIG-272)
+
+**Everything a demo's page says of it is read off the file or produced by running it, and nothing
+is written by hand.** `/examples` has the apps above and, below them, a section per directory of
+`demos/` with a card per demo, each linking to `/examples/<folder>/<name>`: the source, what the
+demo printed, how to run it, a GitHub link. Chris settled the shape (Linear, 2026-12-16) -- a
+section per folder, a page per demo, an interactive demo played from a recording -- and the rest
+is recorded here.
+
+- **The words come from the demo's own header comment.** `parseHeader()` in
+  `website/src/lib/demos.ts` takes the first `/** */` block of the file: its first paragraph is
+  the sentence on the card and the lede of the page, the lines in it that are a `node` or `pnpm`
+  command are what the page lists to type, and the rest is the prose under "What it shows". A
+  demo with no header, or a header whose first paragraph is empty, fails the page's build and
+  `website/test/demos.test.ts`, so the fix for a thin page is a better header in the demo and
+  never a description in the website. `FOLDERS` there is the one list kept by hand -- a
+  section's title and a line about it, in the order it belongs -- and the same test fails for a
+  directory of demos that is not in it or an entry that has no directory.
+- **The output is the demos test's own run, with the colour on.** `packages/cli/test/demos.ts`
+  holds what `demos.test.ts` and the capture share: the list of demos, the pinned environment
+  (`pinnedEnvironment()`) and `relocated()`, which makes the checkout `<root>` or
+  `/home/you/sigil` and a temporary directory `/tmp` with its random suffix as `XXXXXX`, so the
+  same demo is the same bytes on every machine. `website/scripts/lib/demo-capture.ts` runs each
+  through `spawned.ts` and keeps the **screen** the bytes leave rather than the bytes, which is
+  what a canvas that repaints in place needs. It is written to
+  `website/src/transcripts/demos/<folder>/<name>.json` by `node scripts/capture-transcripts.ts`
+  with the guides' and the components', and `test/demo-captures.test.ts` runs every demo again
+  and fails on a difference, as it does for those. The one number a demo measures about itself
+  (`59-text-area`'s milliseconds) is named in that test's `MEASURED` and masked, so a difference
+  is a change and not a slower machine.
+- **A demo that needs a terminal is played, not shown.** Piped, one of those prints a line that
+  says so -- 13 do -- and a page showing that line as the output would say the opposite of the
+  demo. `needsTerminal()` recognizes the line, and `scripts/lib/demo-sessions.ts` holds a script
+  for each: the keys and mouse reports to type, and what to wait for. `demo-session.ts` runs the
+  real demo on `runOnTerminal()`, types the script, and writes `public/demo-sessions/<folder>/<name>.cast`
+  as a film of whole settled screens, one per key, so the recording is the same bytes whenever it
+  is made and does not wait on the machine. It is not under `public/recordings/`, which
+  `test/gallery.test.ts` holds to the example apps' casts. The recording's poster is also
+  written into the demo's capture, because that is what the card draws. A demo that merely
+  _reports_ that its streams are not a terminal (`terminal/01-capabilities.js`) is not one,
+  and `needsTerminal()` says so by asking for the refusal's own wording. `test/demo-sessions.test.ts`
+  holds the scripts to exactly the demos that need one, the files to the scripts, and every file to
+  a fresh recording; `style/03-animation.js` counts its own frames, so that session names the
+  text its comparison masks (`volatile`).
+- **The build reads `../demos/**` and says so.** The website's `build` `inputs` in `turbo.json`
+  lists it beside the guides' directory, for the reason that entry gives: a task that reads a
+  file outside its package has to name it or a cache hit restores a site made of the old one.
+- **What is deliberately not here:** the demos are not in the site's search or `llms.txt`, and a
+  demo's page has no per-version history. Both can be added where the guides' are, and neither
+  was asked for.

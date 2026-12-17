@@ -1,0 +1,4 @@
+{
+  "code": 0,
+  "screen": "a log line printed before anything is live\nBuilding step 0 of 10\nBuilding step 1 of 10\nBuilding step 2 of 10\nBuilding step 3 of 10\nBuilding step 4 of 10\nwarning: two files were skipped\nBuilding step 5 of 10\nBuilding step 6 of 10\nBuilding step 7 of 10\nBuilding step 8 of 10\nBuilding step 9 of 10\nBuilding step 10 of 10\nBuilt in 2.0s\nand a log line printed after"
+}

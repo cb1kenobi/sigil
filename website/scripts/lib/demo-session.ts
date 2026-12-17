@@ -1,0 +1,254 @@
+import { pinnedEnvironment, root } from '../../../packages/cli/test/demos.ts';
+import { writeCast, type CastEvent } from '../../../packages/cli/test/recordings/cast.ts';
+import { StyledScreen } from './styled-screen.ts';
+import { strip } from '@ttylabs/sigil/ansi';
+import { runOnTerminal, type TerminalRun } from '@ttylabs/sigil/testing';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+/**
+ * A scripted session of a demo that needs a terminal, played back as a recording (SIG-272).
+ *
+ * A demo that reads keys or the mouse has nothing to show piped but the line that
+ * says so, and what a page can do for one is show what it drew. So the **real
+ * demo** is run -- `runOnTerminal()` spawns the file itself, over streams that
+ * claim to be a terminal, and types the script's keys into it -- and what is kept is
+ * the screen it was showing after each key, as asciicast.
+ *
+ * ## A film of screens, and not of bytes
+ *
+ * A demo draws on its own clock, so the bytes between two keys are as many frames as
+ * the machine had time for, and a recording of them is a different file on every
+ * run. The screen **after** a key has settled is the same on every run, so that is
+ * what is recorded: one frame per key, each a whole screen, at times the script
+ * decides and not times that were measured. A demo that animates and never settles is
+ * not one this can record, and the script says what to wait for instead of how long.
+ *
+ * The screen is the child's output replayed through `StyledScreen`, which is the
+ * model the guides' and the components' captures use, with the colour it was drawn in.
+ */
+
+/** One thing a script does: press keys, and wait for what they cause. */
+export interface Step {
+  /** Keys to press, one at a time with a frame after each. */
+  readonly keys?: readonly string[];
+  /** Text the screen must show before the step is over. A step that does not is a script that is wrong. */
+  readonly shows?: string | RegExp;
+  /** How long the screen is left up afterwards, in recorded milliseconds. */
+  readonly hold?: number;
+  /** Marks this step's last frame as the one the card and the player's poster show. */
+  readonly poster?: boolean;
+  /** Raw bytes to write to stdin, for a report a key cannot say: the mouse. */
+  readonly raw?: readonly string[];
+}
+
+/** A session: which demo, how big a terminal, and what happens in it. */
+export interface Session {
+  /** The demo, from the repository's root. */
+  readonly demo: string;
+  /** The terminal's height. */
+  readonly rows?: number;
+  readonly steps: readonly Step[];
+  /** What the demo waits for before the first frame is taken. */
+  readonly starts: string | RegExp;
+  /**
+   * Text on the screen that is a measurement and not a claim, which a comparison with an earlier
+   * recording leaves out: a demo that counts the frames it painted says a different number each
+   * run, and what it says about the count does not change.
+   */
+  readonly volatile?: RegExp;
+}
+
+/** The width every session is recorded at. */
+export const COLUMNS = 80;
+
+/** A key's cost in the recording, a typed character's, and how long a screen is left up when a step says nothing. */
+const KEY_MS = 450;
+const TYPE_MS = 110;
+const HOLD_MS = 900;
+
+/** How long the output has to be still before a screen counts as settled. */
+const QUIET_MS = 120;
+
+/** The longest a screen may take to settle, in real time. */
+const SETTLE_LIMIT_MS = 4000;
+
+/** What a recorded session is: the cast, and the screen to poster it on. */
+export interface Recorded {
+  readonly cast: string;
+  /** The screen at the poster, with its colour. */
+  readonly poster: string;
+}
+
+/**
+ * What a terminal shows of some output: the child's bytes replayed through the screen model.
+ *
+ * A tty turns the `\n` a program writes into a return and a line feed (`onlcr`), and a pipe does
+ * not, so it is done here -- without it a `console.log()` under a full-width line steps down and to
+ * the right a line at a time.
+ *
+ * @param output - What the child wrote.
+ * @param rows - The screen's height.
+ * @returns The screen.
+ */
+function modelOf(output: string, rows: number): StyledScreen {
+  const model = new StyledScreen(COLUMNS, rows);
+  model.write(output.replaceAll(/(?<!\r)\n/gu, '\r\n'));
+  return model;
+}
+
+/** The question a program asks a terminal for where its cursor is. */
+const CURSOR_POSITION = '\u001b[6n';
+
+/**
+ * Answers every cursor position report the child has asked for and not been told, as a terminal would.
+ *
+ * An inline canvas does not know which screen row it is on -- the log above it moves -- so it asks, and
+ * a mouse report is translated against the answer. The faked terminal does not reply, so the reply is
+ * made here from where the cursor was when the question was written, which is the answer a real one gives.
+ *
+ * @param run - The run.
+ * @param answered - How many questions have been answered already.
+ * @returns How many have been answered now.
+ */
+async function answer(run: TerminalRun, answered: number): Promise<number> {
+  const output = run.output;
+  let at = -1;
+  let asked = 0;
+
+  while ((at = output.indexOf(CURSOR_POSITION, at + 1)) !== -1) {
+    if (++asked > answered) {
+      const model = modelOf(output.slice(0, at), run.screen.height);
+      await run.press(`\u001b[${model.row + 1};${model.column + 1}R`);
+    }
+  }
+  return asked;
+}
+
+/** Waits until the child has written nothing for `QUIET_MS`, answering what it asks. */
+async function settled(run: TerminalRun, state: { answered: number }): Promise<void> {
+  const started = Date.now();
+  let seen = -1;
+  while (run.output.length !== seen) {
+    seen = run.output.length;
+    await sleep(QUIET_MS);
+    state.answered = await answer(run, state.answered);
+    if (Date.now() - started > SETTLE_LIMIT_MS) {
+      throw new Error('the screen never settled');
+    }
+  }
+}
+
+/** The screen the child has drawn, whole, as the one write that puts it up. */
+function frameOf(run: TerminalRun, rows: number): { frame: string; screen: string } {
+  const screen = modelOf(run.output, rows).toSgr();
+  // home, clear, and each row: a frame is a screen and not a difference from the last
+  return { frame: `\u001b[H\u001b[2J${screen.split('\n').join('\r\n')}`, screen };
+}
+
+/**
+ * Plays a session against the real demo and keeps the screens.
+ *
+ * @param session - What to run and what to do in it.
+ * @returns The recording, and the screen its poster is.
+ */
+export async function recordSession(session: Session): Promise<Recorded> {
+  const rows = session.rows ?? 24;
+  const env = pinnedEnvironment('1');
+  const run = runOnTerminal({
+    color: 1,
+    columns: COLUMNS,
+    cwd: root,
+    // the colour is `color`'s, and the width is `columns`'s
+    env: { ...env, COLUMNS: undefined, FORCE_COLOR: undefined },
+    rows,
+    run: `${root}/${session.demo}`,
+    stdin: true,
+    timeout: 60_000,
+  });
+  const state = { answered: 0 };
+  const events: CastEvent[] = [];
+  let at = 0;
+  let poster = '';
+
+  const take = async (): Promise<string> => {
+    await settled(run, state);
+    const { frame, screen } = frameOf(run, rows);
+    events.push({ at, text: frame });
+    return screen;
+  };
+
+  try {
+    await run.waitFor(session.starts);
+    events.push({ at, text: '\u001b[?25l' });
+    let last = await take();
+
+    for (const step of session.steps) {
+      for (const key of step.keys ?? []) {
+        await run.press(key);
+        at += key.length === 1 ? TYPE_MS : KEY_MS;
+        last = await take();
+      }
+      for (const bytes of step.raw ?? []) {
+        await run.press(bytes);
+        at += KEY_MS;
+        last = await take();
+      }
+      if (step.shows !== undefined) {
+        await run.waitFor(step.shows);
+        await settled(run, state);
+        const { frame, screen } = frameOf(run, rows);
+        if (frame !== events.at(-1)?.text) {
+          events.push({ at, text: frame });
+        }
+        last = screen;
+      }
+      at += step.hold ?? HOLD_MS;
+      if (step.poster) {
+        events.push({ at, kind: 'm', text: 'poster' });
+        poster = last;
+      }
+    }
+  } finally {
+    run.kill();
+    await run.catch(() => undefined);
+  }
+
+  if (poster === '') {
+    throw new Error(`${session.demo}: no step marked the poster`);
+  }
+  // a recording ends at its last event, and the time the last screen is left up is one
+  events.push({ at, text: '' });
+
+  return {
+    cast: writeCast({ columns: COLUMNS, rows, title: session.demo }, events),
+    poster,
+  };
+}
+
+/**
+ * A recording as what it says, for comparing it with another made of the same session.
+ *
+ * The screens with their styling taken out, and a session's `volatile` text out of them: every
+ * run of a demo that measures itself is a different file and the same recording.
+ *
+ * @param cast - The file's text.
+ * @param session - The session it was made from.
+ * @returns What to compare.
+ */
+export function said(cast: string, session: Pick<Session, 'volatile'>): string {
+  return cast
+    .split('\n')
+    .filter((line) => line !== '')
+    .map((line, at) => {
+      if (at === 0 || session.volatile === undefined) {
+        return line;
+      }
+      const [time, kind, text] = JSON.parse(line) as [number, string, string];
+      // the border and the line breaks are what a number can wrap across, so they are one space
+      const plain = strip(text)
+        .replaceAll(/[\s│]+/gu, ' ')
+        .replace(session.volatile, '#');
+      return JSON.stringify([time, kind, plain]);
+    })
+    .join('\n');
+}

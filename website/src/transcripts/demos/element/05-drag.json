@@ -1,0 +1,5 @@
+{
+  "code": 0,
+  "screen": "This demo reads the mouse, so it needs a terminal on both sides.\nRun it without a pipe: node demos/element/05-drag.js",
+  "poster": "\u001b[90m╭──────────────────────────────────────────╮\u001b[0m\n\u001b[90m│\u001b[0m                                          \u001b[90m│\u001b[0m\n\u001b[90m│\u001b[0m \u001b[90mvolume\u001b[0m   \u001b[35m██░░░░░░░░░░░░░░░░░░░░░░░░\u001b[0m   \u001b[90m8%\u001b[0m \u001b[90m│\u001b[0m\n\u001b[90m│\u001b[0m                                          \u001b[90m│\u001b[0m\n\u001b[90m│\u001b[0m \u001b[90midle  click (13, 2)\u001b[0m                      \u001b[90m│\u001b[0m\n\u001b[90m│\u001b[0m                                          \u001b[90m│\u001b[0m\n\u001b[90m│\u001b[0m \u001b[90m1 clicks, 2 drags finished\u001b[0m               \u001b[90m│\u001b[0m\n\u001b[90m│\u001b[0m \u001b[90mpress the bar and drag past the edge; q\u001b[0m  \u001b[90m│\u001b[0m\n\u001b[90m╰─quits────────────────────────────────────╯\u001b[0m"
+}

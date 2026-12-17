@@ -53,11 +53,13 @@ export function run(
   return new Promise((settle, fail) => {
     const child = spawn(process.execPath, [...nodeArgs, file, ...args], {
       cwd,
+      // a cast, because the website's capture script imports this under a tsconfig whose
+      // `ProcessEnv` requires `NODE_ENV`, which the filter cannot promise and a child does not need
       env: Object.fromEntries(
         Object.entries({ ...process.env, COLUMNS: '80', ...env }).filter(
           ([, value]) => value !== undefined
         )
-      ),
+      ) as NodeJS.ProcessEnv,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let stderr = '';

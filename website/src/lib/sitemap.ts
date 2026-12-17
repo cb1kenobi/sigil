@@ -1,4 +1,6 @@
 import { COMPONENTS, COMPONENTS_HREF, componentHref } from './components.ts';
+import { demos } from './demo-data.ts';
+import { demoHref, demoRepoPath } from './demos.ts';
 import { GALLERY_HREF } from './gallery.ts';
 import { markdownPages } from './guides.ts';
 import { lastModified } from './last-modified.ts';
@@ -120,16 +122,27 @@ function modules(): Entry[] {
 }
 
 /**
- * The examples gallery: one page, dated by the list that decides what it shows.
+ * The examples gallery and a page for each of the demos below the apps (SIG-272).
  *
- * A recording is a file of its own and changes without the page's source doing
- * so, but a date is the commit date of one file (`lastModified()`), and the list
- * is the file whose edit is a change to what the page says.
+ * The gallery is dated by the list that decides what it shows. A recording is a
+ * file of its own and changes without the page's source doing so, but a date is
+ * the commit date of one file (`lastModified()`), and the list is the file whose
+ * edit is a change to what the page says. A demo's page is dated by the demo,
+ * which is what it is made of; `demos()` is the list the route's
+ * `generateStaticParams` reads, so no entry here is a 404.
  */
 function gallery(): Entry[] {
-  const modified = lastModified('src/lib/gallery.ts');
+  const dated = (url: string, file: string): Entry => {
+    const modified = lastModified(file);
+    return { url: absoluteUrl(url), ...(modified ? { lastModified: modified } : {}) };
+  };
 
-  return [{ url: absoluteUrl(GALLERY_HREF), ...(modified ? { lastModified: modified } : {}) }];
+  return [
+    dated(GALLERY_HREF, 'src/lib/gallery.ts'),
+    ...demos().map((demo) =>
+      dated(demoHref(demo.folder, demo.name), `../${demoRepoPath(demo.folder, demo.name)}`)
+    ),
+  ];
 }
 
 /** Every section, in the order its entries are listed. */
