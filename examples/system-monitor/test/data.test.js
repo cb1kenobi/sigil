@@ -9,12 +9,8 @@ import {
   parseProcStatTotal,
   parsePs,
   parseVmStat,
-  pushHistory,
   rate,
   refuseKill,
-  reselect,
-  scrollTop,
-  sortProcesses,
 } from '../src/data.js';
 import { describe, expect, it } from 'vitest';
 
@@ -184,15 +180,8 @@ describe('parseVmStat', () => {
   });
 });
 
-describe('sorting, filtering and the selection', () => {
+describe('filtering', () => {
   const list = [proc(3, 10, 1, 'zsh'), proc(1, 50, 2, 'node'), proc(2, 10, 9, 'bash', 'root')];
-
-  it('should sort by each column, with the pid breaking a tie', () => {
-    expect(sortProcesses(list, 'cpu').map((p) => p.pid)).toEqual([1, 2, 3]);
-    expect(sortProcesses(list, 'mem').map((p) => p.pid)).toEqual([2, 1, 3]);
-    expect(sortProcesses(list, 'pid').map((p) => p.pid)).toEqual([1, 2, 3]);
-    expect(sortProcesses(list, 'name').map((p) => p.name)).toEqual(['bash', 'node', 'zsh']);
-  });
 
   it('should filter by name, user and exact pid, ignoring case', () => {
     expect(filterProcesses(list, 'NO').map((p) => p.pid)).toEqual([1]);
@@ -205,28 +194,6 @@ describe('sorting, filtering and the selection', () => {
     const pids = [proc(3, 0, 0, 'zsh'), proc(13, 0, 0, 'node'), proc(30, 0, 0, 'bash')];
     expect(filterProcesses(pids, '3').map((p) => p.pid)).toEqual([3]);
   });
-
-  it('should keep the selected row when its process moved, rather than follow the process', () => {
-    const prev = [proc(1, 0, 0), proc(2, 0, 0), proc(3, 0, 0)];
-    // pid 1 was on the first row; a re-sort puts pid 3 there, and the row stays
-    expect(reselect(prev, [proc(3, 0, 0), proc(2, 0, 0), proc(1, 0, 0)], 1)).toBe(3);
-    expect(reselect(prev, [proc(2, 0, 0), proc(1, 0, 0), proc(3, 0, 0)], 2)).toBe(1);
-  });
-
-  it('should keep the row when the selected pid went away', () => {
-    const prev = [proc(1, 0, 0), proc(2, 0, 0), proc(3, 0, 0)];
-    expect(reselect(prev, [proc(1, 0, 0), proc(3, 0, 0)], 2)).toBe(3);
-    expect(reselect(prev, [proc(1, 0, 0)], 3)).toBe(1);
-    expect(reselect(prev, [], 1)).toBeUndefined();
-  });
-
-  it('should scroll just far enough to show the selection', () => {
-    expect(scrollTop(0, 4, 5, 20)).toBe(0);
-    expect(scrollTop(0, 5, 5, 20)).toBe(1);
-    expect(scrollTop(10, 3, 5, 20)).toBe(3);
-    expect(scrollTop(18, 19, 5, 20)).toBe(15);
-    expect(scrollTop(3, 0, 0, 20)).toBe(0);
-  });
 });
 
 describe('refuseKill', () => {
@@ -238,11 +205,6 @@ describe('refuseKill', () => {
 });
 
 describe('the small helpers', () => {
-  it('should keep a history to its cap, dropping the oldest', () => {
-    expect(pushHistory([1, 2, 3], 4, 3)).toEqual([2, 3, 4]);
-    expect(pushHistory([], 1, 3)).toEqual([1]);
-  });
-
   it('should print bytes in binary units', () => {
     expect(formatBytes(512)).toBe('512 B');
     expect(formatBytes(1536)).toBe('1.5 KiB');

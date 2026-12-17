@@ -2195,8 +2195,8 @@ Run it with `pnpm build && node examples/system-monitor/stress/benchmark.js`.
   way the other benchmarks do on purpose, and the suite runs the same module with
   no second copy. Its machine is shaped as the sampler's `Snapshot`, so the same
   readings feed the monitor's own `App` through `SystemContext`, the seam the
-  monitor's tests already replace. That puts the stand-ins and the components they
-  wait for side by side on one input. And it reuses the monitor's `formatBytes()`
+  monitor's tests already replace. That puts the monitor and the screen built from
+  the components side by side on one input. And it reuses the monitor's `formatBytes()`
   rather than writing a second one.
 
 - **"At 30 and at 60" is the renderer's own clock, and the frame's cost is measured
@@ -2254,7 +2254,9 @@ Run it with `pnpm build && node examples/system-monitor/stress/benchmark.js`.
   60, with a paced p99 of 23.67 ms once in four runs. The margin it described for a
   slower machine is wider than it was.
 
-  The monitor as written, stand-ins and all, on the same machine: 2.49 to 2.63 ms
+  The monitor as written, stand-ins and all, on the same machine (it draws with the
+  shipped components since SIG-383, and the figures for both are in
+  `examples/AGENTS.md`): 2.49 to 2.63 ms
   at p50, 3.55 to 3.78 ms at p99, 6.0 KiB a frame, 6.4 to 6.5 MiB allocated, and 251
   elements with 92 changed and 112 restyled in the last frame, and 112 resolved on every
   one of 300 frames, 45% of its tree where `stress` is 3%. It was four fifths of the

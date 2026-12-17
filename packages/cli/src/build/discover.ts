@@ -141,6 +141,13 @@ export interface AppManifest {
   /** Every dependency it declares, however it declares them. */
   readonly dependencies: readonly string[];
   /**
+   * The packages a user who installs the app gets: `dependencies`, `optionalDependencies` and
+   * `peerDependencies`, and not `devDependencies`, which npm leaves out of a consumer's install
+   * (SIG-1249). What a package left as an import has to be in for the built app to find it.
+   * Absent where a caller built a manifest by hand and did not say.
+   */
+  readonly installed?: readonly string[];
+  /**
    * The one executable it publishes, when it publishes exactly one.
    *
    * What the built executable should be called, and a better answer than the
@@ -309,6 +316,16 @@ export function readManifest(root: string): AppManifest {
     }
   }
 
+  const installed = new Set<string>();
+  for (const field of ['dependencies', 'optionalDependencies', 'peerDependencies']) {
+    const declared = json[field];
+    if (declared && typeof declared === 'object') {
+      for (const name of Object.keys(declared)) {
+        installed.add(name);
+      }
+    }
+  }
+
   // `sigil` is a key other tools put things under too, so it is read only as far
   // as the one property the build asks of it
   const sigil = json.sigil;
@@ -335,6 +352,7 @@ export function readManifest(root: string): AppManifest {
     dependencies: [...dependencies],
     ...(json.description !== undefined && { description: json.description }),
     ...(extension !== undefined && { extension }),
+    installed: [...installed],
     name: typeof json.name === 'string' ? json.name : undefined,
     path,
     ...(peerRange !== undefined && { peerRange }),

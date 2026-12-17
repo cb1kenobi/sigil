@@ -490,11 +490,85 @@ the `ui` tag run by plain `node`.
   monitor's screen built from `DataTable` and the four live charts.
   `stress/machine.js` is a seeded machine with a thousand processes that move on
   every reading. `stress/monitor.js` feeds the same machine to the monitor's own
-  `App` through `SystemContext`, so the stand-ins and the components they wait for
-  are measured on one input. `stress/measure.js` is the harness and
+  `App` through `SystemContext`, so the monitor and the screen above are
+  measured on one input. `stress/measure.js` is the harness and
   `stress/benchmark.js` the script run by hand. `--only` names one of its four
   workloads, `charts` and `table` being the two halves of `stress` (SIG-818). `test/stress.test.js` holds the
   counts to ceilings, and it runs as the example's own project.
+
+  **The monitor draws with the shipped components, and it costs what its stand-ins did
+  (SIG-383).** It was written before `DataTable` and the live charts and drew with a
+  `LiveChart` that rebuilt a chart every tick and a `ProcessTable` that was a pool of
+  padded strings, and it waited for SIG-378 and SIG-379 to make the components cost
+  what those did. Both landed, the stand-ins and `stand-ins.js` are deleted, and the
+  monitor is a `DataTable`, a `Sparkline` per core and per network row over a
+  `Series` each, a `Gauge` and a `LineChart`. Measured as of SIG-383, on node
+  26.10.0 on an Apple M5 Pro (macOS), the load average 5 to 20 from other agents,
+  `stress/benchmark.js --only monitor`, five runs of each with the stand-ins
+  checked out beside it and interleaved:
+
+  | the monitor, 200 by 60  | stand-ins            | components           |
+  | ----------------------- | -------------------- | -------------------- |
+  | frame, p50              | 2.51 to 2.68 ms      | 2.48 to 2.84 ms      |
+  | frame, p99              | 3.57 to 4.88 ms      | 3.17 to 4.16 ms      |
+  | bytes a frame           | 6.0 KiB, 6.3 at most | 5.9 KiB, 6.3 at most |
+  | allocated a frame       | 6.5 MiB              | 7.1 MiB              |
+  | GC, of the frames' time | 5 to 6%              | 3 to 4%              |
+  | tree                    | 251 elements         | 549 elements         |
+
+  The figure that decides the ticket is the frame, and it is level: the ranges
+  overlap and the components' p99 is lower. The step is 0.03 to 0.06 ms for both, so
+  the whole reading is in the frame. An interleaved run of six, on a quieter
+  machine, was 2.51 to 2.71 ms against 2.55 to 2.72. The first runs of the day on
+  a load of 39 were 5.0 against 4.6 ms and are not used. Not level, and not part of
+  the ticket's definition of done: **allocation is 9% higher** (6.5 to 7.1 MiB), and
+  **the bytes written when a reading arrives every frame are higher** -- paced at
+  30 a second, 131 to 132 KiB/s against 93 (one run of four for the stand-ins,
+  which painted 25.7 frames a second, was 72), and at 60, 300 to 308 against 248 to
+  267, both trees over one `dist/` and interleaved. The size of the gap is not stable: a first set
+  of runs, over a `dist/` from before SIG-1253, read 93 to 114 against 62 to 64 at 30, and a reviewer's
+  three on a load of 40 read 135 against 105 to 108, because what a paced run writes
+  depends on how many of the readings a frame carries when a frame is late. The
+  direction is the same in all three: the components write more, by anything from 3% to
+  84%. A `DataTable` alone writes 3.3 KiB a frame on the stress workload (95 KiB/s at
+  30), which is where the extra is, and the monitor reads once a second, so
+  what a person's terminal receives is one frame a second of the same 6 KiB either
+  way. It is recorded rather than fixed here, because it is the table's and not the
+  example's.
+
+  **The `tree` line no longer says what the frame did.** It read 92 changed and 112
+  restyled for the stand-ins, which rewrote an element a row. It reads 0 to 3 changed
+  and 0 restyled for the components, with 1,600 cells painted a frame: a `DataTable`
+  and a `Sparkline` write their text in place, which the settle does not count (the
+  table alone is 0 and 0 on the stress workload, and 2,000 cells). So `changed` and
+  `resolved` are a count of elements marked, and a screen built from components that
+  do not mark them reads as quiet. `cells` and `bytes` are what the frame drew.
+
+  **The port is not a copy, and what differs is the components'.** Every behaviour
+  `test/app.test.js` pins is the same, and these are not: the sparkline and the line
+  chart draw the history from the right edge, newest last, where the stand-in drew it
+  from the left; the memory gauge fills its row with the figure at the right where the
+  stand-in's stopped 26 cells short; the table has a pointer (`❯`) before the current
+  row and a scrollbar (drawn when every row fits, too), its header's sort arrow is a cell
+  of its own (`CPU% ▼` where it was `CPU%▼`), and a click on a heading sorts, which
+  `USER` and `RSS` do too and `s` never reaches, as does a digit once the table has the
+  focus. The footer says `sorted by` for every one of them, written by the table's
+  `onSortChange` for a click and a digit and by `s` itself, and not by an effect,
+  which would run a frame late and replace a theme or a refusal said in between. A third click clears the
+  sort to pid order. The table keeps its cursor through a filter that empties it, where the stand-in went back to
+  the first row. A narrow screen drops `NAME` before the other columns, the table's
+  rule, where the stand-in wrapped. The NAME column compares with
+  `localeCompare()`, as `sortProcesses()` did, where the table's own order is by code
+  unit and sends `\u00e9lan` after `zeta`. The current row is still reverse
+  video with nothing focused, which is a rule in the monitor's stylesheet
+  (`.sigil-list-row.is-current`) because `DataTable` draws that only while it has the
+  focus and the monitor's keys are fallbacks. The cursor stays on a row position when
+  the rows re-sort -- `DataTable`'s `follow` is `false` by default -- so `reselect()`,
+  `scrollTop()`, `sortProcesses()` and `pushHistory()` went with the stand-ins, and
+  the table is handed the filtered processes in pid order because its sort is stable
+  and the pid breaks a tie. `should keep processes that tie in pid order` in
+  `app.test.js` is what holds that: without the pre-sort two at 0.0% trade places
+  with the order the machine reads them in.
 
   `stress/` sits beside `src/` so the contract above is untouched: none of it is
   a root, an entry or a `start`, and `src/` stays the app somebody copies. Why the

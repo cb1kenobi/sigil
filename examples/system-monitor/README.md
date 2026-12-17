@@ -64,16 +64,15 @@ at the next file, so the shell comes back at once.
 
 ## Layout
 
-| File               | What it is                                                                    |
-| ------------------ | ----------------------------------------------------------------------------- |
-| `src/ui.js`        | The entry: `main()` for `--help` and `--version`, and `runApp()` as its `run` |
-| `src/root.js`      | `App`, the whole screen, and `stylesheet`                                     |
-| `src/system.js`    | `SystemContext`: the sampler, the clock and the kill, replaceable in tests    |
-| `src/stand-ins.js` | The chart and the table it draws with instead of sigil's own (below)          |
-| `src/sampler.js`   | Reads the system once a tick and turns two readings into rates                |
-| `src/data.js`      | Pure parsers and helpers, tested against fixtures                             |
-| `test/`            | The parsers, the sampler over a fake machine, the app over a fake terminal    |
-| `stress/`          | The full-screen performance budget's workload, below; not part of the app     |
+| File             | What it is                                                                    |
+| ---------------- | ----------------------------------------------------------------------------- |
+| `src/ui.js`      | The entry: `main()` for `--help` and `--version`, and `runApp()` as its `run` |
+| `src/root.js`    | `App`, the whole screen, and `stylesheet`                                     |
+| `src/system.js`  | `SystemContext`: the sampler, the clock and the kill, replaceable in tests    |
+| `src/sampler.js` | Reads the system once a tick and turns two readings into rates                |
+| `src/data.js`    | Pure parsers and helpers, tested against fixtures                             |
+| `test/`          | The parsers, the sampler over a fake machine, the app over a fake terminal    |
+| `stress/`        | The full-screen performance budget's workload, below; not part of the app     |
 
 `App` takes no props. It reaches the router and `exit()` through `useApp()`,
 and the machine through `SystemContext`, so `test/app.test.js` runs it with
@@ -89,32 +88,20 @@ appended beside the root, takes the theme too, and nothing is scoped under a
 class or restated to keep the last theme from leaking through: what the old theme
 set and the new one does not is gone with its sheet.
 
-## What is a stand-in
+## What it is drawn with
 
-This example was written before the components it wants, on purpose: it was
-the caller those tickets were waiting for. Both have landed -- the live charts
-(SIG-284) and `DataTable` (SIG-281) -- and the monitor still draws with its
-stand-ins, because on the stress workload below the components cost more than
-twice as much a frame: 6.1 ms against 2.6 ms at the p50, from
-`stress/benchmark.js` as of SIG-503. Moving onto them is SIG-383, and it waits
-for SIG-378 and SIG-379. Each stand-in is marked in the source and is the least
-that works.
+The sparklines, the memory gauge and line chart, and the network rows are
+`@ttylabs/sigil`'s live charts, each handed a `Series` -- a ring of samples a
+reading is pushed into, which a chart follows without a new array a tick -- and
+sized by the layout. The process table is a `DataTable`: it sorts, keeps the
+cursor on a row position when the rows re-sort under it (its `follow` is left at
+the default, `false`, which is htop's), windows its rows, and takes a click on a
+heading or a row. The monitor hands it the filtered processes in pid order, so
+that two at 0.0% keep their places from one reading to the next: the table's sort
+is stable.
 
-- **`LiveChart`** stands in for the live charts. It draws with the `*View()`
-  functions, which take their data and a width when they are built, so this
-  builds a new chart on every tick for every chart on screen, and learns its
-  size through `onResize`.
-- **`ProcessTable`** stands in for `DataTable`. Its columns are padded strings and
-  its rows are a pool of text elements that it rewrites in place.
-
-`LiveChart` and `ProcessTable` are written in the `ui` tag, with their handlers as
-props: `LiveChart`'s `onResize`, and the table body's `onResize` and `onMouse`.
-`ProcessTable` holds the header and the body it needs to write to through `ref`,
-which is called once the element's props and children are built. They used to be
-built by hand with `box()`, because a template could not put a handler on a node
-inside it and had no `ref`; SIG-305 gave a host element the seven `on*` hooks
-and a callback `ref`. `Panel` was a stand-in too, until SIG-277 made it a real
-component.
+The figures for what that costs a frame are under "The full-screen budget's workload"
+in `examples/AGENTS.md`.
 
 The app's own keys are `input.fallback()`s rather than router bindings: a
 binding sees every key before a focused field does, so `q` typed into the
@@ -130,8 +117,8 @@ performance budget is measured on. `stress/app.js` is this screen built from
 `DataTable` and the four live charts, at 200 by 60, fed by `stress/machine.js`: a
 seeded machine with a thousand processes and sixteen cores, where every figure
 moves on every reading. `stress/monitor.js` feeds the same machine to this
-monitor's own `App` through `SystemContext`, so the stand-ins can be measured
-against the components they are waiting for.
+monitor's own `App` through `SystemContext`, so the monitor and the
+screen above can be measured on one input.
 
 ```
 pnpm build

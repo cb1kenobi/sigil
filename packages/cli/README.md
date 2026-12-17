@@ -210,7 +210,10 @@ binary says nothing has to be, so such an app ships as `sigil build` output plus
 its `node_modules`. This is why the `sigil` CLI itself cannot be packaged: it
 declares two native bindings external.
 
-A native addon does not need an external. A package that loads a `.node` file
+A native addon does not need an external, and `sigil package` does not read
+`build.addons`, which is for `sigil build`: it carries every addon it reaches
+(how it should do that is SIG-1258's). A
+package that loads a `.node` file
 with a literal `require()` or `import` -- the napi-rs shape, as in
 `@node-rs/xxhash` -- is packaged with the addon inside the binary: it is
 written to your cache directory the first time the binary runs, checked against
@@ -379,6 +382,7 @@ to say so in the name; both at once is an error.
     "snapshot": "command-surface.json",
   },
   "build": {
+    "addons": ["@node-rs/xxhash"],
     "external": ["some-native-package"],
     "name": "mycli",
     "out": "dist",
@@ -405,6 +409,30 @@ it. Anything listed has to be installed where the app runs, and the build says
 so when it finishes. The build also warns when it inlines a package whose own
 manifest says `"sigil": { "external": ["node"] }`, such as `@ttylabs/pty`, and
 names the `--external` that fixes it.
+
+`addons` names packages whose **native addons** the build carries, and it is
+the only way `sigil build` carries one: `sigil build` writes a directory of modules, and a package
+that loads a `.node` file -- the napi-rs shape, as in `@node-rs/xxhash` -- is
+left as an import, as if `--external` named it, unless it is listed here. A listed
+package is inlined as any other is, and each `.node` file it reaches is copied to
+`addons/` beside the entry, named by a hash of its bytes
+(`addons/xxhash.darwin-arm64-<hash>.node`), and loaded from there by Node's own
+`require()`: nothing is written to a cache and nothing is checked on the way,
+because the file is the app's own, installed with the rest of the build. List the
+package your app depends on (`@node-rs/xxhash`), not the platform package it picks
+at run time. Nothing is guessed from your source, so a package you did not list is
+never carried, and a package left as an import is named in a note when the build
+ends -- with the line to add -- and has to be in `dependencies`, which the build
+warns about when it is not.
+
+**What is carried is the addon of the machine that built it**: its operating
+system, its architecture and, on Linux, its C library. A build that carries an
+addon runs there and nowhere else, and says so. A build that has to run on several
+platforms leaves the package out of `addons`, so that it is imported and the
+package manager installs the addon for each machine, or is packaged with
+`sigil package`. `sigil package` carries every addon it reaches, for the one
+target it builds, whatever this list says, so an app can list its addons for
+`sigil build` and package it too.
 
 `name` is only needed when your `package.json` publishes more than one `bin`;
 otherwise the executable is named after the one it publishes.

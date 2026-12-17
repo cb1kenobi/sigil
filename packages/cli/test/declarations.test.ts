@@ -94,6 +94,7 @@ describe('the published declarations', () => {
       '@ttylabs/cli',
       '@ttylabs/config-xml',
       '@ttylabs/config-yaml',
+      '@ttylabs/highlight-tree-sitter',
       '@ttylabs/mcp',
       '@ttylabs/pty',
       '@ttylabs/screenshot',
@@ -132,6 +133,7 @@ describe('the published declarations', () => {
     expect(typed.sort()).toEqual([
       '@ttylabs/config-xml',
       '@ttylabs/config-yaml',
+      '@ttylabs/highlight-tree-sitter',
       '@ttylabs/mcp',
       '@ttylabs/pty',
       '@ttylabs/screenshot',
