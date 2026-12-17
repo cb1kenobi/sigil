@@ -398,6 +398,28 @@ describe('the options', () => {
     highlight.dispose();
   });
 
+  it('should name a language that is not built in, rather than fail on a property of nothing', async () => {
+    // plain JavaScript reaches here with no type to stop it
+    await expect(treeSitterHighlighter({ languages: ['python' as never] })).rejects.toThrow(
+      /^tree-sitter: "python" is not a built-in language\. Expected one of: bash, /
+    );
+    await expect(treeSitterHighlighter({ languages: ['constructor' as never] })).rejects.toThrow(
+      /"constructor" is not a built-in language/
+    );
+    await expect(
+      treeSitterHighlighter({ languages: ['markdown_inline' as never] })
+    ).rejects.toThrow(/"markdown_inline" is not a built-in language/);
+  });
+
+  it('should say which grammar an alias in languages belongs to', async () => {
+    await expect(treeSitterHighlighter({ languages: ['ts' as never] })).rejects.toThrow(
+      /"ts" is not a built-in language; it is an alias of "typescript", which is the name to list/
+    );
+    await expect(treeSitterHighlighter({ languages: ['yml' as never] })).rejects.toThrow(
+      /alias of "yaml"/
+    );
+  });
+
   it('should name the language, and say why, when a grammar will not load', async () => {
     await expect(
       treeSitterHighlighter({

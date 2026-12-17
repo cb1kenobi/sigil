@@ -195,7 +195,7 @@ ship that directory beside it, or give its own `wasm` bytes for the languages it
 
 | Option      | What it is                                                                         |
 | ----------- | ---------------------------------------------------------------------------------- |
-| `languages` | Which built-in languages to load. Default: all of them.                            |
+| `languages` | Which built-in languages to load, by name, not alias. Default: all of them.        |
 | `grammars`  | Your own, by name: `wasm`, `highlights`, and optionally `aliases`, `captures`.     |
 | `captures`  | Rows for every grammar: a token name, or `null` to draw nothing.                   |
 | `runtime`   | `web-tree-sitter.wasm`, as a path, a `file:` URL or bytes. Only the first is read. |

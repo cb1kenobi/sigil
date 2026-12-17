@@ -211,6 +211,33 @@ export interface Resolved {
   wasm: string | Uint8Array;
 }
 
+/**
+ * Refuses a name in `languages` that is not a built-in language, naming it.
+ *
+ * The types say which names there are, and this package is also called from plain
+ * JavaScript, where `SOURCES[name]` was `undefined` and the load failed on a property
+ * of it -- a `TypeError` naming nothing. An alias is a name `lang` answers to and not
+ * a grammar's own, so it is refused too, saying which grammar it belongs to.
+ * `markdown_inline` is refused as well: it is loaded with `markdown` and is not a
+ * language anything asks for by name.
+ *
+ * @param name - The name the app put in `languages`.
+ * @throws {Error} When it is not one of {@link BUILT_IN_LANGUAGES}.
+ */
+export function assertBuiltIn(name: unknown): asserts name is BuiltInLanguage {
+  if (BUILT_IN_LANGUAGES.includes(name as BuiltInLanguage)) {
+    return;
+  }
+  const owner = BUILT_IN_LANGUAGES.find((language) =>
+    SOURCES[language].aliases?.includes(name as string)
+  );
+  throw new Error(
+    `tree-sitter: ${JSON.stringify(name)} is not a built-in language` +
+      (owner === undefined ? '' : `; it is an alias of "${owner}", which is the name to list`) +
+      `. Expected one of: ${BUILT_IN_LANGUAGES.join(', ')}`
+  );
+}
+
 /** What the shipped grammar `name` is, read from disk. */
 export async function builtIn(name: BuiltInLanguage | typeof INLINE): Promise<Resolved> {
   const source = name === INLINE ? INLINE_SOURCE : SOURCES[name];

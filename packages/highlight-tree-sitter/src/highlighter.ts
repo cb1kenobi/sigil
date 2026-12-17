@@ -12,6 +12,7 @@
 import { ERASE, tokenForCapture, type CaptureToken } from './captures.js';
 import { editBetween, splice } from './edit.js';
 import {
+  assertBuiltIn,
   BUILT_IN_LANGUAGES,
   type BuiltInLanguage,
   builtIn,
@@ -203,15 +204,19 @@ function spansOf(painted: Uint16Array, tokens: Tokens): HighlightSpan[] {
  *
  * @param options - Which languages to load, and what to add.
  * @returns A `Highlighter` that reads them.
- * @throws {Error} When a grammar does not load or a query does not compile, naming
- * the language.
+ * @throws {Error} When a name in `languages` is not a built-in language, when a grammar
+ * does not load, or when a query does not compile, each naming the language.
  */
 export async function treeSitterHighlighter(
   options: TreeSitterOptions = {}
 ): Promise<TreeSitterHighlighter> {
+  const requested = options.languages ?? BUILT_IN_LANGUAGES;
+  // every name is checked before anything is loaded, so a wrong one costs nothing
+  for (const name of requested) {
+    assertBuiltIn(name);
+  }
   await start(options.runtime);
 
-  const requested = options.languages ?? BUILT_IN_LANGUAGES;
   const overrides = new Map(Object.entries(options.captures ?? {}));
   const grammars = new Map<string, Resolved>();
   for (const name of new Set(requested)) {
