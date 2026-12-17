@@ -186,6 +186,14 @@ export interface DataTableProps<T, K = T> {
   /** Called with the current row's key and the row on Enter or a double-click. */
   onActivate?: (key: K, row: T) => void;
   /**
+   * Called with the new sort after a click on a heading, a digit or the control's
+   * `sortBy()` moved it -- including the click that clears it, which passes
+   * `undefined`. It runs as the sort is written, before the next frame. Not called
+   * for the sort the table started with, nor for a write the app made to a
+   * `State` it passed as `sort`.
+   */
+  onSortChange?: (sort: DataTableSort | undefined) => void;
+  /**
    * Shows the rows a page at a time, through what `createPaginator()` returned.
    * Every row is sorted and then the paginator's page of them is shown, so page two
    * carries on from page one; the app turns the page with the paginator's `next()`
@@ -412,7 +420,7 @@ export function DataTable<T, K = T>(props: DataTableProps<T, K>): Element {
   if (!isSource(props.columns)) {
     throw new TypeError(`Expected data table columns to be an array, a State or a Computed`);
   }
-  for (const name of ['disabled', 'key', 'onActivate', 'rowClass'] as const) {
+  for (const name of ['disabled', 'key', 'onActivate', 'onSortChange', 'rowClass'] as const) {
     if (props[name] !== undefined && typeof props[name] !== 'function') {
       throw new TypeError(`Expected data table ${name} to be a function`);
     }
@@ -736,13 +744,14 @@ export function DataTable<T, K = T>(props: DataTableProps<T, K>): Element {
     const first = spec.column.descendingFirst === true;
     // the three states a column can be in, `selectRow()`'s: its first direction,
     // the other one, and back to the order the rows came in
-    sort.set(
+    const next =
       now?.column !== id
         ? { column: id, descending: first }
         : (now.descending === true) === first
           ? { column: id, descending: !first }
-          : undefined
-    );
+          : undefined;
+    sort.set(next);
+    props.onSortChange?.(next);
     return true;
   }
 

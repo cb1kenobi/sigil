@@ -552,9 +552,9 @@ the `ui` tag run by plain `node`.
   row and a scrollbar (drawn when every row fits, too), its header's sort arrow is a cell
   of its own (`CPU% ▼` where it was `CPU%▼`), and a click on a heading sorts, which
   `USER` and `RSS` do too and `s` never reaches, as does a digit once the table has the
-  focus. The footer says `sorted by` for every one of them, written by the sort
-  state's own `set()` and not by `s` alone nor by an effect, which would run a frame
-  late and replace a theme or a refusal said in between. A third click clears the
+  focus. The footer says `sorted by` for every one of them, written by the table's
+  `onSortChange` for a click and a digit and by `s` itself, and not by an effect,
+  which would run a frame late and replace a theme or a refusal said in between. A third click clears the
   sort to pid order. The table keeps its cursor through a filter that empties it, where the stand-in went back to
   the first row. A narrow screen drops `NAME` before the other columns, the table's
   rule, where the stand-in wrapped. The NAME column compares with

@@ -108,26 +108,22 @@ export function App() {
   const selected = new State(/** @type {number | undefined} */ (undefined));
   const status = new State('');
 
-  // what the table is sorted by. The footer says so however that came about -- `s`,
-  // a click on a heading, or a digit with the table focused -- and every one of them
-  // writes this state, so the footer is written by the write itself: an effect on the
-  // sort would run at the next frame and replace anything the footer said in between,
-  // a theme or a refused kill. A third click on a heading clears the sort, which
-  // leaves the rows in the pid order they are handed over in. The sort the app starts
-  // with is not news, so the constructor says nothing
-  class Sort extends State {
-    /** @param {import('@ttylabs/sigil/components').DataTableSort | undefined} next */
-    set(next) {
-      super.set(next);
-      status.set(`sorted by ${next?.column ?? 'pid'}`);
-    }
-  }
-  const sort = new Sort(
+  // what the table is sorted by. The footer says so however that came about: a click
+  // on a heading or a digit with the table focused reaches `onSortChange`, and `s`
+  // writes the state itself, which the table does not call back for, so it says so
+  // too. Both write the footer at the moment of the sort, because an effect on the
+  // state would run at the next frame and replace anything the footer said in
+  // between, a theme or a refused kill. A third click on a heading clears the sort,
+  // which leaves the rows in the pid order they are handed over in. The sort the app
+  // starts with is not news
+  const sort = new State(
     /** @type {import('@ttylabs/sigil/components').DataTableSort | undefined} */ ({
       column: 'cpu',
       descending: true,
     })
   );
+  /** @param {import('@ttylabs/sigil/components').DataTableSort | undefined} by */
+  const sortedBy = (by) => status.set(`sorted by ${by?.column ?? 'pid'}`);
   let theme = 0;
 
   // the table sorts, so this is the filtered list, in pid order: the table's sort
@@ -304,6 +300,7 @@ export function App() {
     current: selected,
     gap: 1,
     key: (p) => p.pid,
+    onSortChange: sortedBy,
     props: { 'flex-grow': 1, 'min-height': 0 },
     rows,
     sort,
@@ -438,7 +435,9 @@ export function App() {
     () => {
       const at = SORT_ORDER.indexOf(sort.get()?.column ?? '');
       const next = SORT_ORDER[(at + 1) % SORT_ORDER.length];
-      sort.set({ column: next, descending: SORTS[next].desc });
+      const by = { column: next, descending: SORTS[next].desc };
+      sort.set(by);
+      sortedBy(by);
     },
     { description: 'sort', priority: 2 }
   );
