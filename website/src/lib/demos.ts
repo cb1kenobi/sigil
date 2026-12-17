@@ -109,7 +109,19 @@ export interface DemoHeader {
 }
 
 /** A line of a header that is something to type: indented, and a node or pnpm command, perhaps after variables. */
-const COMMAND = /^\s{2,}(?:[A-Z_]+=\S+\s+)*(?:node|pnpm)\s/u;
+const COMMAND = /^\s{2,}(?:[A-Z_]+=(?:'[^']*'|"[^"]*"|\S*)\s+)*(?:node|pnpm|claude)\s/u;
+
+/**
+ * A paragraph of a header as Markdown: one whose every line is indented is an aligned list or a
+ * snippet, which Markdown would run into one line, so it is a code block.
+ */
+function asMarkdown(paragraph: string[]): string {
+  if (!paragraph.every((line) => /^\s{2,}/u.test(line))) {
+    return paragraph.join('\n');
+  }
+  const indent = Math.min(...paragraph.map((line) => /^\s*/u.exec(line)![0].length));
+  return `\`\`\`\n${paragraph.map((line) => line.slice(indent)).join('\n')}\n\`\`\``;
+}
 
 /**
  * Reads a demo's header comment: the first `/** ... *\/` block in the file.
@@ -156,7 +168,7 @@ export function parseHeader(source: string): DemoHeader {
 
   return {
     sentence,
-    prose: rest.map((paragraph) => paragraph.join('\n')).join('\n\n'),
+    prose: rest.map(asMarkdown).join('\n\n'),
     commands,
   };
 }
@@ -164,6 +176,15 @@ export function parseHeader(source: string): DemoHeader {
 /** A sentence as plain text, for a description and a card's image: its backticks are Markdown. */
 export function plainSentence(sentence: string): string {
   return sentence.replaceAll('`', '');
+}
+
+/**
+ * Whether a path from the repository root is a demo: a `.js` directly inside a folder of `demos/`.
+ * What a folder holds beside them -- `parser/commands/`, `extensions/greeter/` -- is what a demo loads
+ * from disk, and is no page of its own. Said once, for the page's list and the capture's.
+ */
+export function isDemoPath(path: string): boolean {
+  return /^demos\/[^/]+\/[^/]+\.js$/u.test(path);
 }
 
 /** A demo's name as its file has it, without the extension: `04-prompts`. */

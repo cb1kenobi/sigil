@@ -120,5 +120,5 @@ export function relocated(text: string, to: string, tmp: string): string {
     .replaceAll(tmp, '/tmp')
     .replaceAll(tmpHere, '/tmp')
     .replaceAll('\r\n', '\n')
-    .replaceAll(/(\/tmp\/sigil-[\w-]+)-[A-Za-z0-9]{6}(?!\w)/g, '$1-XXXXXX');
+    .replaceAll(/(\/tmp\/sigil-[\w-]*-demo)-[A-Za-z0-9]{6}(?!\w)/g, '$1-XXXXXX');
 }

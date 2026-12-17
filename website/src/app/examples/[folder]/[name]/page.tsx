@@ -201,8 +201,8 @@ export default async function DemoPage({ params }: PageProps<'/examples/[folder]
             {session ? (
               <>
                 <p className="mt-3 mb-4 text-[15px] leading-[1.6] text-fg-body">
-                  This one reads keys, so it needs a terminal. The recording is the real demo,
-                  driven by a script and played back; the screens in it are the ones it drew.
+                  This one needs a terminal: it reads keys or the mouse. The recording is the real
+                  demo, driven by a script and played back; the screens in it are the ones it drew.
                 </p>
                 {/* the player draws a few dozen pixels taller than the box it reserves, so what follows is held clear of it */}
                 <div className="pb-12">

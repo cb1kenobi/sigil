@@ -59,9 +59,6 @@ export const CAPTURES_DIR = join(process.cwd(), 'src', 'transcripts', 'demos');
 /** Where the recordings of the demos that need a terminal are served from, under `public/`. */
 export const SESSIONS_DIR = '/demo-sessions';
 
-/** The directories under `demos/` that hold what a demo loads from disk and are not demos. */
-const NOT_DEMOS = new Set(['commands', 'greeter']);
-
 /**
  * Every demo of a folder, in file order.
  *
@@ -100,8 +97,7 @@ export function demos(): readonly Demo[] {
     const known = FOLDERS.map((folder) => folder.slug);
     const found = readdirSync(DEMOS_DIR, { withFileTypes: true })
       .filter((entry) => entry.isDirectory() && entry.name !== 'node_modules')
-      .map((entry) => entry.name)
-      .filter((name) => !NOT_DEMOS.has(name));
+      .map((entry) => entry.name);
     all = [...known, ...found.filter((name) => !known.includes(name)).toSorted()]
       .filter((folder) => found.includes(folder))
       .flatMap(readFolder);

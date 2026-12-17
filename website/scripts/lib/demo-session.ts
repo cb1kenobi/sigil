@@ -66,6 +66,17 @@ const KEY_MS = 450;
 const TYPE_MS = 110;
 const HOLD_MS = 900;
 
+/**
+ * How long a key is given to make the child write anything, which is what has to happen before
+ * the screen is waited on for quiet: quiet right after a key is also what a child that has not
+ * got to it yet looks like, and a frame taken then is the screen from before the key. A key
+ * that changes nothing costs this long, so a script's keys are ones that do.
+ */
+const EFFECT_LIMIT_MS = 3000;
+
+/** How long a wait for what a demo starts with, or a step shows, is given: a busy machine is slow, not wrong. */
+const WAIT_MS = 20_000;
+
 /** How long the output has to be still before a screen counts as settled. */
 const QUIET_MS = 120;
 
@@ -124,9 +135,23 @@ async function answer(run: TerminalRun, answered: number): Promise<number> {
   return asked;
 }
 
-/** Waits until the child has written nothing for `QUIET_MS`, answering what it asks. */
-async function settled(run: TerminalRun, state: { answered: number }): Promise<void> {
+/**
+ * Waits until the child has written nothing for `QUIET_MS`, answering what it asks, and, when it is
+ * given where the output was before a key, until the child has written something since.
+ */
+async function settled(
+  run: TerminalRun,
+  state: { answered: number },
+  after?: number
+): Promise<void> {
   const started = Date.now();
+  while (
+    after !== undefined &&
+    run.output.length === after &&
+    Date.now() - started < EFFECT_LIMIT_MS
+  ) {
+    await sleep(10);
+  }
   let seen = -1;
   while (run.output.length !== seen) {
     seen = run.output.length;
@@ -170,31 +195,33 @@ export async function recordSession(session: Session): Promise<Recorded> {
   let at = 0;
   let poster = '';
 
-  const take = async (): Promise<string> => {
-    await settled(run, state);
+  const take = async (after?: number): Promise<string> => {
+    await settled(run, state, after);
     const { frame, screen } = frameOf(run, rows);
     events.push({ at, text: frame });
     return screen;
   };
 
   try {
-    await run.waitFor(session.starts);
+    await run.waitFor(session.starts, { timeout: WAIT_MS });
     events.push({ at, text: '\u001b[?25l' });
     let last = await take();
 
     for (const step of session.steps) {
       for (const key of step.keys ?? []) {
+        const before = run.output.length;
         await run.press(key);
         at += key.length === 1 ? TYPE_MS : KEY_MS;
-        last = await take();
+        last = await take(before);
       }
       for (const bytes of step.raw ?? []) {
+        const before = run.output.length;
         await run.press(bytes);
         at += KEY_MS;
-        last = await take();
+        last = await take(before);
       }
       if (step.shows !== undefined) {
-        await run.waitFor(step.shows);
+        await run.waitFor(step.shows, { timeout: WAIT_MS });
         await settled(run, state);
         const { frame, screen } = frameOf(run, rows);
         if (frame !== events.at(-1)?.text) {

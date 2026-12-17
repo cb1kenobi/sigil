@@ -9,42 +9,47 @@ import { describe, it } from 'node:test';
  * What a demo prints is the only thing on its page that is not its own file, so it is the thing
  * that can go stale: this runs every demo again and compares.
  *
- * A demo that measures itself prints a different number each run, and the number is not what
- * is held: `MEASURED` names those and the digits are all a comparison forgives.
+ * A figure a demo measures about the machine -- a time, a byte count that holds the checkout's
+ * path -- is written the same on every machine when it is captured (`FIGURES` in
+ * `scripts/lib/demo-capture.ts`), so nothing here is masked: a capture is the same file or it is
+ * out of date.
+ *
+ * Several demos run at once on a machine that is running other things, and a demo that paces itself
+ * with timers (`26-multi-progress` interleaves four bars by them) prints its lines in another order
+ * when the machine is busy. So a demo that differs is run again alone, up to `ALONE` times, before
+ * it is called out of date: a capture that is stale differs every time, and one that was a busy
+ * machine's does not.
  */
-const MEASURED: Readonly<Record<string, RegExp>> = {
-  'demos/components/59-text-area.js': /\d+(?:\.\d+)?ms/gu,
-};
 
 /** How many times a demo that differs is run again, alone, before the capture is called stale. */
 const ALONE = 3;
-
-/** A capture with what it measures masked. */
-function steady(name: string, capture: unknown): string {
-  const text = JSON.stringify(capture);
-  const measured = MEASURED[name];
-  return measured === undefined ? text : text.replace(measured, '#ms');
-}
 
 describe('the demos captures', () => {
   it('should be what the demos print now; if not, run `node scripts/capture-transcripts.ts`', async () => {
     const now = await captureDemos();
 
+    const stale: string[] = [];
+
     for (const [name, first] of Object.entries(now)) {
       const [, folder, file] = /^demos\/([^/]+)\/([^/]+)\.js$/u.exec(name) ?? [];
       const { poster, ...kept } = demoCapture({ folder: folder!, name: file! });
+      const same = (capture: unknown) => JSON.stringify(capture) === JSON.stringify(kept);
       let capture = first;
-      for (let again = 0; again < ALONE && steady(name, kept) !== steady(name, capture); again++) {
+      for (let again = 0; again < ALONE && !same(capture); again++) {
         capture = await captureDemo(name);
       }
 
-      assert.equal(
-        steady(name, kept),
-        steady(name, capture),
-        `src/transcripts/demos/${folder}/${file}.json is out of date: run \`node scripts/capture-transcripts.ts\``
-      );
+      if (!same(capture)) {
+        stale.push(name);
+      }
       assert.ok(poster === undefined || /\S/u.test(poster), `${name}: a poster with nothing on it`);
     }
+
+    assert.deepEqual(
+      stale,
+      [],
+      'these captures are out of date: run `node scripts/capture-transcripts.ts`'
+    );
   });
 
   it('should hold a capture for every demo and for nothing else', () => {
@@ -72,5 +77,29 @@ describe('a capture written down', () => {
     assert.doesNotMatch(text, /[\u200d\u00a0]/u);
     assert.match(text, /\\u200d/u);
     assert.deepEqual(JSON.parse(text), capture);
+  });
+
+  it('should escape a character past the BMP as the two halves JSON reads it back from', () => {
+    // a subdivision flag is tag characters, which are format characters outside the BMP, and a
+    // supplementary variation selector is default-ignorable; C1 is a control that JSON leaves raw
+    const capture = {
+      screen: `flag \u{1F3F4}\u{E0067}\u{E0062}\u{E007F} selector \u{E0100} next line \u0085`,
+    };
+    const text = capturedJson(capture);
+
+    assert.doesNotMatch(text, /(?!\n)\p{Cc}|[\p{Cf}\p{Default_Ignorable_Code_Point}]/u);
+    assert.deepEqual(JSON.parse(text), capture);
+  });
+});
+
+describe('the figures a demo measures', () => {
+  it('should be the ones it would print at the address a page gives the checkout', async () => {
+    const links = await captureDemo('demos/canvas/03-links.js');
+    const text = links.screen;
+
+    // the demo's own frame carries a `file://` link to itself, so its length is the checkout's
+    assert.match(text, /with links\s+\d+ bytes/u);
+    // 898 bytes where the checkout was 44 characters, and 29 shorter at `/home/you/sigil`
+    assert.equal(Number(/with links\s+(\d+) bytes/u.exec(text)?.[1]), 869);
   });
 });

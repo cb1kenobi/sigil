@@ -66,25 +66,31 @@ describe('the demo recordings', () => {
   });
 
   it('should be what the demos do now; if not, run `node scripts/capture-transcripts.ts`', async () => {
-    for (const session of SESSIONS) {
-      const committed = readFileSync(castOf(session.demo), 'utf-8');
-      let now = await recordSession(session);
-      // a recording waits for each screen to be quiet, and a busy machine is quiet later: one that
-      // differs is made again, and a stale one differs every time
-      for (
-        let again = 0;
-        again < 2 && said(committed, session) !== said(now.cast, session);
-        again++
-      ) {
-        now = await recordSession(session);
-      }
+    const stale: string[] = [];
 
-      assert.doesNotThrow(() => readRecording(now.cast), `${session.demo}: not a recording`);
-      assert.equal(
-        said(committed, session),
-        said(now.cast, session),
-        `${session.demo}: its recording is out of date: run \`node scripts/capture-transcripts.ts\``
-      );
+    for (const session of SESSIONS) {
+      const committed = said(readFileSync(castOf(session.demo), 'utf-8'), session);
+      let outcome = 'not recorded';
+      // a recording waits on a child, and a busy machine is slow rather than wrong: one that
+      // differs, or that could not be made, is made again, and a stale one differs every time
+      for (let attempt = 0; attempt < 3 && outcome !== committed; attempt++) {
+        try {
+          const now = await recordSession(session);
+          readRecording(now.cast);
+          outcome = said(now.cast, session);
+        } catch (error) {
+          outcome = `threw: ${(error as Error).message}`;
+        }
+      }
+      if (outcome !== committed) {
+        stale.push(session.demo);
+      }
     }
+
+    assert.deepEqual(
+      stale,
+      [],
+      `these recordings are out of date: run \`node scripts/capture-transcripts.ts\``
+    );
   });
 });

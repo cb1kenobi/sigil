@@ -7,11 +7,13 @@ import {
 } from '../../../packages/cli/test/demos.ts';
 import { run } from '../../../packages/cli/test/spawned.ts';
 import type { DemoCapture } from '../../src/lib/demo-data.ts';
+import { isDemoPath } from '../../src/lib/demos.ts';
 import { inParallel, screenOf } from './capture.ts';
 import { recordSession, type Recorded } from './demo-session.ts';
 import { SESSIONS } from './demo-sessions.ts';
 import { tmpdir } from 'node:os';
 import { relative, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 /**
  * What the Examples pages draw, produced by running each demo.
@@ -43,9 +45,6 @@ import { relative, sep } from 'node:path';
 /** Where the checkout is, as a page says it. */
 export const CHECKOUT = '/home/you/sigil';
 
-/** Folders under `demos/` that are not demos: a command module a demo loads from disk. */
-const NOT_DEMOS = /\/(commands|greeter)\//u;
-
 /**
  * Every demo, by its path from the repository root.
  *
@@ -54,11 +53,31 @@ const NOT_DEMOS = /\/(commands|greeter)\//u;
 export function demoFiles(): string[] {
   return scripts(demos)
     .map((file) => relative(root, file).split(sep).join('/'))
-    .filter((name) => !NOT_DEMOS.test(name));
+    .filter(isDemoPath);
 }
 
 /** The tallest screen an output may need before it is called a runaway. */
 const MAX_ROWS = 20_000;
+
+/**
+ * What a demo prints that is a number about the machine it ran on, written as it would be on every
+ * machine, so that a capture is the same file wherever it is made and the page is not given one
+ * machine's figure as though it were the demo's.
+ *
+ * `canvas/03-links` counts the bytes of a frame that holds a `file://` link to its own file, so
+ * the count is the length of the checkout's address and is put at `CHECKOUT`'s, which is what
+ * every other line of the capture already says. `components/59-text-area` times itself, and a
+ * figure is written as `0.50ms`, which is also a width that does not move a line's wrap.
+ */
+const FIGURES: Readonly<Record<string, (stdout: string) => string>> = {
+  'demos/canvas/03-links.js': (stdout) =>
+    stdout.replace(/(with links)(\s+)(\d+)( bytes)/u, (_, label, space, count, unit) => {
+      const at = pathToFileURL(CHECKOUT).href.length - pathToFileURL(root).href.length;
+      const figure = String(Number(count) + at);
+      return `${label}${space.slice(0, Math.max(1, space.length + count.length - figure.length))}${figure}${unit}`;
+    }),
+  'demos/components/59-text-area.js': (stdout) => stdout.replaceAll(/\d+\.\d+ms/gu, '0.50ms'),
+};
 
 /** The sequence that ends a styled row. */
 const RESET = '\u001b[0m';
@@ -120,7 +139,7 @@ export async function captureDemo(name: string): Promise<DemoCapture> {
   try {
     return {
       code,
-      screen: screenFrom(stdout),
+      screen: screenFrom(FIGURES[name]?.(stdout) ?? stdout),
       ...(stderr === '' ? {} : { stderr: screenFrom(stderr) }),
     };
   } catch (error) {
@@ -167,7 +186,13 @@ export async function recordSessions(): Promise<Record<string, Recorded>> {
  */
 export function capturedJson(value: unknown): string {
   return JSON.stringify(value, null, 2).replaceAll(
-    /[\p{Cf}\u2028\u2029\p{Default_Ignorable_Code_Point}\u2800]|(?! )\p{Zs}/gu,
-    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`
+    /(?!\n)\p{Cc}|[\p{Cf}\u2028\u2029\p{Default_Ignorable_Code_Point}\u2800]|(?! )\p{Zs}/gu,
+    (char) =>
+      // one escape for each UTF-16 unit, which is what JSON's own escape is: a character past the
+      // BMP is two, and a lone half of one is not the character
+      Array.from(
+        { length: char.length },
+        (_, at) => `\\u${char.charCodeAt(at).toString(16).padStart(4, '0')}`
+      ).join('')
   );
 }

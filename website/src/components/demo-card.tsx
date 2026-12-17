@@ -11,7 +11,7 @@ import Link from 'next/link';
  * The component cards' card at the index's size, from the same preview: the
  * demo is run and its screen is what is drawn, so a card is never a picture
  * of something the demo does not print. A demo that needs a terminal draws the
- * first frame of its recording instead of the line it prints to say so.
+ * poster of its recording instead of the line it prints to say so.
  *
  * @param props.demo - Which demo.
  */

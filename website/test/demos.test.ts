@@ -5,6 +5,7 @@ import {
   demoRepoPath,
   demoTitle,
   FOLDERS,
+  isDemoPath,
   needsTerminal,
   plainSentence,
   parseHeader,
@@ -40,6 +41,19 @@ import { x } from '@ttylabs/sigil';
       'node demos/components/03-table.js',
       'FORCE_COLOR=1 node demos/components/03-table.js  <- with colour',
     ]);
+  });
+
+  it('should read as commands a line with a quoted or an empty variable, and one that is not node', () => {
+    const header = parseHeader(`/**
+ * It runs.
+ *
+ *   EDITOR='code --wait' node demos/a/b.js
+ *   PORT= node demos/a/b.js   # an empty variable is unset
+ *   claude mcp add ops -- node "$PWD/demos/a/b.js" mcp
+ */`);
+
+    assert.equal(header.prose, '');
+    assert.equal(header.commands.length, 3);
   });
 
   it('should be read from a header that follows the imports', () => {
@@ -143,11 +157,38 @@ describe('the demos on the Examples pages', () => {
   });
 });
 
+describe('which files are demos', () => {
+  it('should be a js file directly in a folder, and not what a demo loads from beside it', () => {
+    assert.equal(isDemoPath('demos/parser/01-hello.js'), true);
+    assert.equal(isDemoPath('demos/parser/commands/build.js'), false);
+    assert.equal(isDemoPath('demos/extensions/greeter/index.js'), false);
+    assert.equal(isDemoPath('demos/README.md'), false);
+  });
+});
+
 describe('a sentence for a description', () => {
   it('should lose the backticks the header wrote it with', () => {
     assert.equal(
       plainSentence('The mouse: `:hover` from a hit test.'),
       'The mouse: :hover from a hit test.'
+    );
+  });
+});
+
+describe('a header paragraph that is aligned', () => {
+  it('should be a code block, which Markdown would otherwise run into one line', () => {
+    const header = parseHeader(`/**
+ * Dispatch.
+ *
+ * What it prints:
+ *
+ *   re-routing     a -> b
+ *   executing      b
+ */`);
+
+    assert.equal(
+      header.prose,
+      'What it prints:\n\n```\nre-routing     a -> b\nexecuting      b\n```'
     );
   });
 });
