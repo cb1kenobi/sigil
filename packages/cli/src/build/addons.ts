@@ -69,7 +69,7 @@ export interface BinaryKind {
   readonly arches: readonly string[];
   /**
    * The C library an ELF file was linked against, when the file says one and says only one.
-   * `undefined` is "cannot tell" -- statically linked, no libc dependency, a stripped or
+   * `undefined` is "cannot tell" -- statically linked, no libc dependency, an
    * unreadable dynamic section, or a file that names both -- and never a refusal.
    */
   readonly libc?: Libc | undefined;
@@ -385,6 +385,17 @@ function readHostLibc(): Libc | undefined {
   }
 }
 
+/** What the machine running the toolchain is, as far as a target's libc is concerned. */
+export interface Host {
+  /** Whether a target is the machine itself. */
+  readonly is: (target: Target) => boolean;
+  /** The machine's own libc. */
+  readonly libc: () => Libc | undefined;
+}
+
+/** The machine this is running on. */
+const HOST: Host = { is: isHostTarget, libc: hostLibc };
+
 /**
  * The C library a target's binary will have (SIG-1250).
  *
@@ -399,13 +410,7 @@ function readHostLibc(): Libc | undefined {
  * @param host - What the machine is, which a test replaces to be a musl host on any machine.
  * @returns The libc, or `undefined` when the target is not Linux or the host does not say.
  */
-export function targetLibc(
-  target: Target,
-  host: { readonly is: (target: Target) => boolean; readonly libc: () => Libc | undefined } = {
-    is: isHostTarget,
-    libc: hostLibc,
-  }
-): Libc | undefined {
+export function targetLibc(target: Target, host: Host = HOST): Libc | undefined {
   if (target.platform !== 'linux') {
     return undefined;
   }
@@ -600,15 +605,14 @@ export function addonPlugin(options: AddonPluginOptions): {
  *
  * @param addons - What the bundle holds.
  * @param targets - What it is being packaged for.
- * @param libcFor - The libc of a target's binary, which is `targetLibc()` and is a parameter so a
- *   test can be a musl host on a glibc machine.
+ * @param host - The machine, which a test replaces to be a musl host on a glibc machine.
  * @returns The warnings, one to a loader and target.
  * @throws A `CLIError` naming the target, the loader and the addons it has.
  */
 export function assertAddonsFit(
   addons: readonly Addon[],
   targets: readonly Target[],
-  libcFor: (target: Target) => Libc | undefined = targetLibc
+  host: Host = HOST
 ): string[] {
   const warnings: string[] = [];
   const loaders = new Map<string, Addon[]>();
@@ -627,7 +631,7 @@ export function assertAddonsFit(
     }
 
     for (const target of targets) {
-      const libc = libcFor(target);
+      const libc = targetLibc(target, host);
 
       if (known.some((addon) => fits(addon, target, libc))) {
         continue;
@@ -651,7 +655,7 @@ export function assertAddonsFit(
 
       if (wrongLibc) {
         throw new CLIError(
-          `Cannot package for ${where}: the native addon ${escapeControls(ownerOf(loader))} loads is for another C library. The bundle has ${has}.\n  ${libcAdvice(target, libc)}`
+          `Cannot package for ${where}: the native addon ${escapeControls(ownerOf(loader))} loads is for another C library. The bundle has ${has}.\n  ${libcAdvice(target, libc, host)}`
         );
       }
 
@@ -765,12 +769,12 @@ function fits(addon: Addon, target: Target, libc: Libc | undefined): boolean {
 }
 
 /** What can be done about an addon for the wrong libc, which depends on whether the target is the host. */
-function libcAdvice(target: Target, libc: Libc | undefined): string {
+function libcAdvice(target: Target, libc: Libc | undefined, host: Host): string {
   const want = libc === 'musl' ? 'musl' : 'glibc';
   const name = libc === 'musl' ? '-musl' : '-gnu';
   const other = libc === 'musl' ? 'glibc' : 'musl';
 
-  if (isHostTarget(target)) {
+  if (host.is(target)) {
     return `A binary for this machine is a ${want} one, like the runtime it embeds, and an addon linked against ${other} fails the first time it is loaded. Install the package's ${want} build (a napi-rs package spells it \`${name}\`) -- a package manager installs only the one it chooses for this machine unless it is told otherwise. It is not downloaded.`;
   }
 

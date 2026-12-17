@@ -478,8 +478,11 @@ describe('the libc of a target', () => {
 });
 
 describe('which addons fit a target, by C library', () => {
-  const glibc = () => 'glibc' as const;
-  const musl = () => 'musl' as const;
+  // a machine that is none of these targets, so each is a cross-compile and carries Bun's glibc
+  // runtime; a musl machine, which every target is; and one whose libc cannot be told
+  const glibc = { is: () => false, libc: () => undefined };
+  const musl = { is: () => true, libc: () => 'musl' as const };
+  const unknown = { is: () => true, libc: () => undefined };
   const linux = parseTarget('linux-x64');
   const arm = parseTarget('linux-arm64');
 
@@ -515,23 +518,26 @@ describe('which addons fit a target, by C library', () => {
   });
 
   it('should say a different thing for a target that is the host and for one that is not', () => {
-    const one = loaded('/a/x.node', elf({ needed: ['libc.musl-x86_64.so.1'] }));
-    const advice = (target: typeof linux) => {
+    // a glibc machine whose own target is linux-x64, on whatever machine this runs on
+    const machine = {
+      is: (target: typeof linux) => label(target) === 'linux-x64',
+      libc: () => 'glibc' as const,
+    };
+    const advice = (target: typeof linux, machineCode: number) => {
+      const one = loaded(
+        '/a/x.node',
+        elf({ machine: machineCode, needed: ['libc.musl-x86_64.so.1'] })
+      );
+
       try {
-        assertAddonsFit([one], [target], glibc);
+        assertAddonsFit([one], [target], machine);
       } catch (error) {
         return (error as Error).message;
       }
     };
 
-    // the host is whichever of the two this machine is; the other is a cross target
-    const host = [linux, arm].find(isHostTarget);
-    const cross = [linux, arm].find((target) => !isHostTarget(target))!;
-
-    expect(advice(cross)).toMatch(/no musl targets.*package on a musl machine/s);
-    if (host) {
-      expect(advice(host)).toMatch(/for this machine is a glibc one/);
-    }
+    expect(advice(linux, 0x3e)).toMatch(/for this machine is a glibc one/);
+    expect(advice(arm, 0xb7)).toMatch(/no musl targets.*package on a musl machine/s);
   });
 
   it('should accept an addon of the target libc, and a loader that has both', () => {
@@ -558,7 +564,7 @@ describe('which addons fit a target, by C library', () => {
   it('should not hold a target to a libc the host cannot name', () => {
     const one = loaded('/a/x.node', elf({ needed: ['libc.musl-x86_64.so.1'] }));
 
-    expect(() => assertAddonsFit([one], [linux], () => undefined)).not.toThrow();
+    expect(() => assertAddonsFit([one], [linux], unknown)).not.toThrow();
   });
 
   it('should still call an addon for another architecture another platform, whatever its libc', () => {
