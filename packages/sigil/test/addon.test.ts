@@ -544,6 +544,35 @@ describe('gypBuild and bindingsFor', () => {
     expect(() => gypBuild('p')('/exe')).toThrow(/No native build was found/);
   });
 
+  it('should refuse a package carried in two versions, whatever files each has', () => {
+    embedAddons([
+      real('p', 'build/Release/old.node', { version: '3.0.0' }),
+      real('p', `prebuilds/${here}/node.napi.node`, { version: '4.0.0' }),
+    ]);
+
+    expect(() => gypBuild('p')('.')).toThrow(/Cannot tell which copy of p .*\(3\.0\.0, 4\.0\.0\)/);
+
+    // one version, several files, is the ordinary case
+    embedAddons([
+      real('p', `prebuilds/${here}/node.napi.node`, { version: '4.0.0' }),
+      real('p', `prebuilds/${here}/node.abi1.node`, { version: '4.0.0' }),
+    ]);
+    cacheHere();
+    expect(chosen(gypBuild('p').path('.'))).toBe('node.napi');
+  });
+
+  it('should read the longest directory the package named, and one with a trailing separator', () => {
+    cacheHere();
+    embedAddons([
+      real('p', `native/prebuilds/${here}/electron.napi.node`),
+      real('p', `x/native/prebuilds/${here}/node.napi.node`),
+      real('p', 'build/Release/root.node', { name: 'root' }),
+    ]);
+
+    expect(chosen(gypBuild('p').path('/exe/x/native'))).toBe('node.napi');
+    expect(chosen(gypBuild('p').path('/exe/x/native/'))).toBe('node.napi');
+  });
+
   it('should refuse two copies of a package that carry one file with different contents', () => {
     embedAddons([
       real('p', `prebuilds/${here}/p.node`),

@@ -9785,9 +9785,12 @@ about what a valid app is would be the worse half of the feature.
   of a CommonJS package read the second (review found that with only the first an
   ES module package's `import load from 'node-gyp-build'` failed the build with
   `MISSING_EXPORT`). Two installed versions of one package share a name and so a
-  key, and a package that carries one path twice with different contents is
-  refused naming the package, as `findAddon()` refuses two packages, rather than
-  running one version's JavaScript over the other's binary.
+  key, so a package that carries **more than one version** (the manifest entry
+  and the Bun registry now hold `version`), or one path twice with different
+  contents, is refused naming the package, as `findAddon()` refuses two
+  packages, rather than running one version's JavaScript over the other's
+  binary. The alternative, keying by name and version, would make both work and
+  was not done.
 
   **The selection is `node-gyp-build`'s own, ported, over what the binary
   carries, in one directory.** `build/Release` and then `build/Debug` first unless
@@ -9806,10 +9809,14 @@ about what a valid app is would be the worse half of the feature.
   name and what the binary carries: **no silent fallback**. Not carried over:
   `<NAME>_PREBUILD` and the `prebuilds` beside the executable, which name a
   directory on disk; `bindings.getRoot`, `getFileName` and the `try` and
-  `module_root` options; and `node-gyp-build`'s test helpers; `npm_config_arch` and `npm_config_platform`, which
-  name another machine than the one running; Electron and NW.js, which a binary is
-  neither of; and `bindings`' `NODE_BINDINGS_ARROW` and per-call `compiled`,
-  `version`, `platform` and `arch`. A package that
+  `module_root` options; `node-gyp-build`'s test helpers; `npm_config_arch` and
+  `npm_config_platform`, which name another machine than the one running;
+  Electron and NW.js, which a binary is neither of; and `bindings`'
+  `NODE_BINDINGS_ARROW` and per-call `compiled`, `version`, `platform` and
+  `arch`. A root the binary carries nothing from is invisible, so "a miss in that
+  directory is a miss" holds when the root carries something; two roots of equal
+  depth that both hold a name `bindings` tries are answered by whichever comes
+  first. A package that
   imports the loader some other way -- `node-gyp-build-optional-packages`,
   `prebuild-install`, `@mapbox/node-pre-gyp` -- is not replaced, and `sigil
   package` still **warns** about those (`PROBING`) when the binary carries an

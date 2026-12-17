@@ -614,6 +614,7 @@ export function nodeAssets(embeds: readonly Embed[]): {
     package: one.package,
     path: one.path,
     size: one.size,
+    version: one.version,
   }));
 
   return {
@@ -643,7 +644,7 @@ export function bunPrelude(embeds: readonly Embed[]): string {
     `globalThis[Symbol.for(${JSON.stringify(ADDON_REGISTRY_KEY)})] = [`,
     ...embeds.map(
       (one, index) =>
-        `  { hash: ${JSON.stringify(one.hash)}, ${one.main ? 'main: true, ' : ''}name: ${JSON.stringify(one.name)}, package: ${JSON.stringify(one.package)}, path: ${JSON.stringify(one.path)}, read: () => readFileSync(file${index}), size: ${one.size} },`
+        `  { hash: ${JSON.stringify(one.hash)}, ${one.main ? 'main: true, ' : ''}name: ${JSON.stringify(one.name)}, package: ${JSON.stringify(one.package)}, path: ${JSON.stringify(one.path)}, read: () => readFileSync(file${index}), size: ${one.size}, version: ${JSON.stringify(one.version)} },`
     ),
     `];`
   );

@@ -205,6 +205,8 @@ export interface EmbeddedAddon {
   readonly package: string;
   /** Where it is in the package, with `/` for a separator whatever the platform. */
   readonly path: string;
+  /** The version of the package the file is in, which tells two installed copies of it apart. */
+  readonly version?: string;
   /** Reads the bytes out of the binary. */
   readonly read: () => ArrayBuffer | Uint8Array;
   /** How many bytes there are. */
@@ -220,6 +222,7 @@ export interface AddonManifestEntry {
   readonly package: string;
   readonly path: string;
   readonly size: number;
+  readonly version?: string;
 }
 
 /** The two things this reads off the `node:sea` module. */
@@ -549,16 +552,21 @@ function choosePrebuild(addons: readonly EmbeddedAddon[], dir: string): Embedded
     }
   }
 
-  const from = slashed(dir);
+  const from = slashed(dir).replace(/\/+$/, '');
   const prefixes = [...new Set(found.map((one) => one.prefix))].sort((a, b) => {
     const named = (prefix: string): number =>
       prefix !== '' && (from === prefix || from.endsWith(`/${prefix}`)) ? 0 : 1;
-    return named(a) - named(b) || a.length - b.length;
+    const depth = (prefix: string): number => (prefix === '' ? 0 : prefix.split('/').length);
+
+    // the directory `dir` names, the longest of them first, and otherwise the fewest segments
+    return named(a) - named(b) || (named(a) === 0 ? b.length - a.length : depth(a) - depth(b));
   });
 
   // one directory, as the original looks in one: the one `dir` names, else the shallowest. A miss
   // there is a miss, and not a reason to take what is in a directory further down
-  for (const prefix of prefixes.slice(0, 1)) {
+  const prefix = prefixes[0];
+
+  if (prefix !== undefined) {
     const here = found.filter((one) => one.prefix === prefix);
 
     if (!process.env.PREBUILDS_ONLY) {
@@ -591,7 +599,7 @@ function choosePrebuild(addons: readonly EmbeddedAddon[], dir: string): Embedded
     const tuple = tuples[0];
 
     if (tuple === undefined) {
-      continue;
+      return undefined;
     }
 
     const candidates = here
@@ -631,25 +639,34 @@ function choosePrebuild(addons: readonly EmbeddedAddon[], dir: string): Embedded
 }
 
 /**
- * Refuses to pick between two copies of one package that carry the same file with different contents.
+ * Refuses to pick between two copies of one package.
  *
  * Two installed versions of a package are two directories and one name, and a module made for the
- * name cannot say which version asked: one version's JavaScript would run over the other's binary.
- * The same refusal `findAddon()` makes.
+ * name cannot say which version asked: one version's JavaScript would run over the other's binary,
+ * and a layout or a tag that changed between them is exactly when the two are not interchangeable.
+ * So a package that carries more than one version is refused, and so is one version that carries one
+ * path with different contents (the same refusal `findAddon()` makes for two packages).
  *
  * @param packageName - The package that asked.
  * @param chosen - What was picked for it.
  * @param mine - What the package carries.
- * @throws An `Error` when another copy of the same path has other contents.
+ * @throws An `Error` when the package is carried twice.
  */
 function assertOneCopy(
   packageName: string,
   chosen: EmbeddedAddon,
   mine: readonly EmbeddedAddon[]
 ): void {
-  if (mine.some((one) => one.path === chosen.path && one.hash !== chosen.hash)) {
+  const versions = [...new Set(mine.map((one) => one.version))].filter(
+    (version): version is string => version !== undefined
+  );
+
+  if (
+    versions.length > 1 ||
+    mine.some((one) => one.path === chosen.path && one.hash !== chosen.hash)
+  ) {
     throw new Error(
-      `Cannot tell which copy of ${escapeControls(packageName)} asked for ${escapeControls(chosen.path)}: this program carries it twice, with different contents, and a packaged program has no directory to tell them apart.`
+      `Cannot tell which copy of ${escapeControls(packageName)} asked for ${escapeControls(chosen.path)}: this program carries it twice${versions.length > 1 ? ` (${versions.map((one) => escapeControls(one)).join(', ')})` : ' with different contents'}, and a packaged program has no directory to tell them apart.`
     );
   }
 }
