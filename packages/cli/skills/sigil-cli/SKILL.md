@@ -239,6 +239,9 @@ does not run at build time. What follows from that:
 - Everything the app imports is inlined. A package listed in `external` (in
   `sigil.json`, or `--external`, repeatable) stays an import and must be
   installed where the app runs; that is for packages carrying a native binding.
+  A dependency whose own `package.json` says `"sigil": { "external": ["node"] }`
+  (`@ttylabs/pty` does) gets a warning when it is inlined, naming the
+  `--external` to add: under Node it loads something from where it is installed.
 - **A package that loads a native addon (a `.node` file) is left as an import
   unless `build.addons` lists it.** The build says so in a note naming the
   package and the line to add, and warns when the package is not in
@@ -249,9 +252,6 @@ does not run at build time. What follows from that:
   anywhere. List the package the app depends on, not the platform package it
   picks. `sigil check` cannot say which package reaches an addon -- only a
   bundle knows -- so the notes and warnings are the build's.
-  A dependency whose own `package.json` says `"sigil": { "external": ["node"] }`
-  (`@ttylabs/pty` does) gets a warning when it is inlined, naming the
-  `--external` to add: under Node it loads something from where it is installed.
 - **A `sigil.extension` key makes the build write `extension.mjs` too.** An app
   whose `package.json` says `"sigil": { "extension": "./dist/extension.mjs" }`
   can be mounted into another sigil app as a command. `extension.mjs` exports a

@@ -1205,17 +1205,6 @@ export function addonsBesidePlugin(options: BesideOptions): {
           }
         }
 
-        if (!boundary.size) {
-          refuse(
-            new CLIError(
-              `Cannot build: the native addon ${escapeControls(displayPath(id))} is loaded by the app's own code, or by a package the app imports by a path rather than by its name, so there is no package to leave as an import for it. Move it into a package the app depends on, or run "sigil package", which carries the addon inside the binary.`
-            )
-          );
-          this.error(
-            `Cannot build: the native addon ${escapeControls(displayPath(id))} cannot be carried`
-          );
-        }
-
         const loaders = new Set<string>();
         for (const importer of importersOf(id)) {
           const name = isOwn(importer) ? undefined : packageOf(importer);
@@ -1223,9 +1212,22 @@ export function addonsBesidePlugin(options: BesideOptions): {
             loaders.add(name);
           }
         }
-        const owner = packageOf(id);
+        const owner = isOwn(id) ? undefined : packageOf(id);
         if (!loaders.size && owner !== undefined) {
           loaders.add(owner);
+        }
+
+        if (!boundary.size) {
+          // what can still be done is to carry it, which needs no name to leave out
+          const lists = [...loaders].map((name) => `"${escapeControls(name)}"`).join(' or ');
+          refuse(
+            new CLIError(
+              `Cannot build: the native addon ${escapeControls(displayPath(id))} is loaded by the app's own code, by a package the app imports by a path or through an alias, or from outside the app's root, so there is no package name to leave as an import for it.\n  ${lists ? `List ${lists} in "build.addons" in sigil.json to carry the addon, or run` : 'Run'} "sigil package", which carries the addon inside the binary.`
+            )
+          );
+          this.error(
+            `Cannot build: the native addon ${escapeControls(displayPath(id))} cannot be carried`
+          );
         }
 
         const kind = describeAddon(addon);

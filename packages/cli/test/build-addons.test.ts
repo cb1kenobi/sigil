@@ -284,10 +284,21 @@ export default { baseDir: import.meta.dirname, commands: './commands', desc: typ
     const { err } = await sigil('build', root);
 
     expect(flat(err)).toContain(
-      "is loaded by the app's own code, or by a package the app imports by a path"
+      "is loaded by the app's own code, by a package the app imports by a path"
     );
+    // and says the way out that works, which is to carry it
+    expect(flat(err)).toContain('List "thing" in "build.addons" in sigil.json to carry the addon');
     expect(flat(err)).not.toContain('Leaving');
     expect(process.exitCode).toBeTruthy();
+
+    // which does
+    process.exitCode = exitCode;
+    writeFileSync(join(root, 'sigil.json'), JSON.stringify({ build: { addons: ['thing'] } }));
+
+    const carried = await sigil('build', root);
+
+    expect(process.exitCode, carried.err).toBeFalsy();
+    expect(tree(join(root, 'dist')).filter((name) => name.endsWith('.node'))).toHaveLength(1);
   }, 60_000);
 
   it('should refuse an addon that the app loads itself, which has no package to leave out', async () => {
@@ -305,7 +316,7 @@ export default { baseDir: import.meta.dirname, commands: './commands', desc: Str
     expect(flat(err)).toContain('the native addon');
     expect(flat(err)).toContain('own.node');
     expect(flat(err)).toContain("is loaded by the app's own code");
-    expect(flat(err)).toContain('sigil package');
+    expect(flat(err)).toContain('Run "sigil package"');
     expect(process.exitCode).toBeTruthy();
     expect(existsSync(join(root, 'dist'))).toBe(false);
   }, 60_000);

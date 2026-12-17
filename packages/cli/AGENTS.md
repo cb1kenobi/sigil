@@ -9718,7 +9718,13 @@ about what a valid app is would be the worse half of the feature.
   the package of the module that imports the `.node` file. An addon the app's own
   code imports, or a package it imports **by a path** (`../vendor/thing`), which
   has no specifier `external` could match, has no package to leave out and is
-  refused with a sentence that points at `sigil package`. A second pass that
+  refused. The same goes for a package reached through a `package.json`
+  `imports` entry or a tsconfig alias, and for source outside the app root that
+  imports one (review measured all three): the sentence names the loader to list in
+  `build.addons`, which **does** carry the addon in each of them, and then
+  `sigil package`. A tsconfig `paths` alias to a vendored package is the one
+  that is not refused: it builds, leaves the alias as an import nothing resolves at
+  run time, and the missing-`dependencies` warning is what says so. A second pass that
   still reaches an addon is a `CLIError` saying so, never the retry's own
   signal; no input is known to reach it, and it is not exercised.
 
