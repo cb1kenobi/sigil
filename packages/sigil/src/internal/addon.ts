@@ -556,7 +556,9 @@ function choosePrebuild(addons: readonly EmbeddedAddon[], dir: string): Embedded
     return named(a) - named(b) || a.length - b.length;
   });
 
-  for (const prefix of prefixes) {
+  // one directory, as the original looks in one: the one `dir` names, else the shallowest. A miss
+  // there is a miss, and not a reason to take what is in a directory further down
+  for (const prefix of prefixes.slice(0, 1)) {
     const here = found.filter((one) => one.prefix === prefix);
 
     if (!process.env.PREBUILDS_ONLY) {
@@ -628,6 +630,30 @@ function choosePrebuild(addons: readonly EmbeddedAddon[], dir: string): Embedded
   return undefined;
 }
 
+/**
+ * Refuses to pick between two copies of one package that carry the same file with different contents.
+ *
+ * Two installed versions of a package are two directories and one name, and a module made for the
+ * name cannot say which version asked: one version's JavaScript would run over the other's binary.
+ * The same refusal `findAddon()` makes.
+ *
+ * @param packageName - The package that asked.
+ * @param chosen - What was picked for it.
+ * @param mine - What the package carries.
+ * @throws An `Error` when another copy of the same path has other contents.
+ */
+function assertOneCopy(
+  packageName: string,
+  chosen: EmbeddedAddon,
+  mine: readonly EmbeddedAddon[]
+): void {
+  if (mine.some((one) => one.path === chosen.path && one.hash !== chosen.hash)) {
+    throw new Error(
+      `Cannot tell which copy of ${escapeControls(packageName)} asked for ${escapeControls(chosen.path)}: this program carries it twice, with different contents, and a packaged program has no directory to tell them apart.`
+    );
+  }
+}
+
 /** What `gypBuild()` answers with: the `node-gyp-build` function, and its two ways of naming a file. */
 export interface GypBuild {
   (dir?: string): unknown;
@@ -638,7 +664,7 @@ export interface GypBuild {
 }
 
 /** Whoever asked, and what that package carries, for the line that says there is nothing to load. */
-function carriedBy(packageName: string, addons: readonly EmbeddedAddon[]): string {
+function carriedBy(addons: readonly EmbeddedAddon[]): string {
   return addons.length
     ? addons.map((one) => escapeControls(one.path)).join(', ')
     : 'no native addon for this platform';
@@ -655,8 +681,9 @@ function carriedBy(packageName: string, addons: readonly EmbeddedAddon[]): strin
  * written out of the binary and loaded; nothing that does is the error the original throws.
  *
  * Not carried over: `<NAME>_PREBUILD`, which names a directory on disk and so is the package's own
- * business, and the `prebuilds` next to the executable. `load.parseTags` and the other helpers
- * node-gyp-build exports for its own tests are not here.
+ * business, and the `prebuilds` next to the executable; `npm_config_arch` and `npm_config_platform`, which
+ * name another machine than the one running; and Electron and NW.js, which a binary is neither of.
+ * `load.parseTags` and the other helpers node-gyp-build exports for its own tests are not here.
  *
  * @param packageName - The package that imported `node-gyp-build`.
  * @returns The function that package calls.
@@ -668,6 +695,7 @@ export function gypBuild(packageName: string): GypBuild {
     const found = choosePrebuild(mine, given);
 
     if (found !== undefined) {
+      assertOneCopy(packageName, found, mine);
       return found;
     }
 
@@ -686,7 +714,7 @@ export function gypBuild(packageName: string): GypBuild {
       .join(' ');
 
     throw new Error(
-      `No native build was found for ${target}\n    in: ${escapeControls(packageName)}, which carries ${carriedBy(packageName, mine)}\n    loaded from: ${escapeControls(given)}\n`
+      `No native build was found for ${target}\n    in: ${escapeControls(packageName)}, which carries ${carriedBy(mine)}\n    loaded from: ${escapeControls(given)}\n`
     );
   };
 
@@ -716,7 +744,8 @@ export type Bindings = (options?: BindingsOptions | string) => unknown;
  * the module `sigil package` puts in place of `bindings` is made for each importing package. The name
  * is looked for in the directories `bindings` tries, in the order it tries them, among what the
  * package carries; `bindings.getRoot` and `getFileName` are not here, nor are the `try` and
- * `module_root` options, which name places on disk.
+ * `module_root` options, `NODE_BINDINGS_ARROW` and the per-call `compiled`, `version`, `platform` and
+ * `arch` options, which name places on disk or another machine.
  *
  * @param packageName - The package that imported `bindings`.
  * @returns The function that package calls.
@@ -745,31 +774,43 @@ export function bindingsFor(packageName: string): Bindings {
       `lib/binding/node-v${process.versions.modules}-${platform}-${arch}`,
     ];
     const mine = embeddedAddons().filter((one) => one.package === packageName);
-    const rank = (addon: EmbeddedAddon): number => {
+    // where the file is among the places bindings tries, and how deep the module root would have
+    // to be for that to be so. The root is not known in a bundle, so the shallowest is taken, as
+    // the original would for a package whose own root is there: a file in a directory further
+    // down is another module's, which bindings does not look in
+    const place = (addon: EmbeddedAddon): { depth: number; rank: number } | undefined => {
       const parts = addon.path.split('/');
 
       if (parts.pop() !== wanted) {
-        return -1;
+        return undefined;
       }
 
       const directory = parts.join('/');
-      return places.findIndex((place) => directory === place || directory.endsWith(`/${place}`));
+      const rank = places.findIndex((at) => directory === at || directory.endsWith(`/${at}`));
+
+      return rank === -1
+        ? undefined
+        : { depth: parts.length - (places[rank] as string).split('/').length, rank };
     };
     const found = mine
-      .map((addon) => ({ addon, rank: rank(addon) }))
-      .filter((one) => one.rank !== -1)
-      .sort((a, b) => a.rank - b.rank)[0];
+      .flatMap((addon) => {
+        const at = place(addon);
+        return at === undefined ? [] : [{ addon, ...at }];
+      })
+      .sort((a, b) => a.depth - b.depth || a.rank - b.rank)[0];
 
     if (found === undefined) {
       const tries = places.map((place) => `${escapeControls(packageName)}/${place}/${wanted}`);
 
       throw Object.assign(
         new Error(
-          `Could not locate the bindings file. Tried:\n${tries.map((one) => ` → ${one}`).join('\n')}\n  This program carries: ${carriedBy(packageName, mine)}`
+          `Could not locate the bindings file. Tried:\n${tries.map((one) => ` → ${one}`).join('\n')}\n  This program carries: ${carriedBy(mine)}`
         ),
         { tries }
       );
     }
+
+    assertOneCopy(packageName, found.addon, mine);
 
     if (given.path) {
       return extractEmbedded(found.addon);

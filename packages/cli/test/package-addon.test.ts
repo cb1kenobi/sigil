@@ -1682,11 +1682,15 @@ describe.each([
         copyFixture(join(vendored, name), join(modules, name));
       }
 
-      const add = (name: string, files: Record<string, string | Buffer>): void => {
+      const add = (
+        name: string,
+        files: Record<string, string | Buffer>,
+        manifest: Record<string, unknown> = {}
+      ): void => {
         mkdirSync(join(modules, name), { recursive: true });
         writeFileSync(
           join(modules, name, 'package.json'),
-          JSON.stringify({ main: 'index.js', name, version: '1.0.0' })
+          JSON.stringify({ main: 'index.js', name, version: '1.0.0', ...manifest })
         );
 
         for (const [file, content] of Object.entries(files)) {
@@ -1717,6 +1721,23 @@ describe.each([
         'index.js':
           "const bindings = require('bindings');\nconst exported = bindings('bound');\nmodule.exports = { keys: Object.keys(exported).filter((key) => key !== 'path').length, file: bindings({ bindings: 'bound.node', path: true }) };",
       });
+      // an ES module package: what an `import` of either loader asks for is `default`, which a
+      // `require()` does not, and the dynamic form is another path to it
+      add(
+        'esm-loaders',
+        {
+          'build/Release/esm.node': bytes,
+          'index.js': [
+            "import load from 'node-gyp-build';",
+            "import bindings from 'bindings';",
+            'const keys = (value) => Object.keys(value).filter((key) => key !== "path").length;',
+            'export const direct = keys(load(import.meta.dirname));',
+            "export const bound = keys(bindings('esm'));",
+            "export const dynamic = async () => keys((await import('node-gyp-build')).default(import.meta.dirname));",
+          ].join('\n'),
+        },
+        { type: 'module' }
+      );
       writeFileSync(
         join(dir, 'package.json'),
         JSON.stringify({
@@ -1724,6 +1745,7 @@ describe.each([
             '@ttylabs/sigil': '*',
             bindings: '1.5.0',
             bound: '1.0.0',
+            'esm-loaders': '1.0.0',
             'file-uri-to-path': '1.0.0',
             'gyp-a': '1.0.0',
             'gyp-b': '1.0.0',
@@ -1740,14 +1762,16 @@ describe.each([
 import b from 'gyp-b';
 import bound from 'bound';
 import none from 'gyp-none';
+import * as esm from 'esm-loaders';
 
 export default {
   baseDir: import.meta.dirname,
   commands: './commands',
   desc: 'loaders',
   name: 'buildable',
-  run() {
-    process.stdout.write(JSON.stringify({ a, b, bound, none }) + '\\n');
+  async run() {
+    const esmResult = { bound: esm.bound, direct: esm.direct, dynamic: await esm.dynamic() };
+    process.stdout.write(JSON.stringify({ a, b, bound, esm: esmResult, none }) + '\\n');
   },
 };
 `
@@ -1760,6 +1784,7 @@ export default {
       a: { file: string; keys: number };
       b: { file: string; keys: number };
       bound: { file: string; keys: number };
+      esm: { bound: number; direct: number; dynamic: number };
       none: string;
     };
     let cache = '';
@@ -1822,6 +1847,18 @@ export default {
         // binary carries them: who asked is what answers, not whether there is one addon to give
         expect(result.none).toMatch(/^No native build was found for platform=/);
         expect(result.none).toContain('gyp-none');
+      }
+    );
+
+    it.skipIf(!has || real === undefined)(
+      'should answer an import of either loader, static or dynamic, as it does a require()',
+      () => {
+        expect(result.esm.direct).toBeGreaterThan(0);
+        expect(result.esm).toEqual({
+          bound: result.esm.direct,
+          direct: result.a.keys,
+          dynamic: result.esm.direct,
+        });
       }
     );
 

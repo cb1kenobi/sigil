@@ -9773,12 +9773,24 @@ about what a valid app is would be the worse half of the feature.
   own addon, and a package with nothing for this platform get the error rather
   than a neighbour's file. The cost of that key is that the `dir` argument is
   read only to tell two directories of prebuilds in one package apart (the
-  one it ends with, else the shallowest), and an app's own import of either
-  loader has no tree package to answer for it and fails with the original's
-  error.
+  one it ends with, else the shallowest), and **a miss in that one directory is a
+  miss**: a package with only an Electron prebuild at its root and a Node one
+  under `test/fixtures/` gets the error, as the original gives it, and `bindings`
+  takes the shallowest module root that holds the name in a place it tries. An
+  app's own import of either loader has no tree package to answer for it and
+  fails with the original's error.
+
+  The module exports the loader as both `module.exports` and `default`: a
+  `require()` reads the first, and an `import`, a namespace import and `import()`
+  of a CommonJS package read the second (review found that with only the first an
+  ES module package's `import load from 'node-gyp-build'` failed the build with
+  `MISSING_EXPORT`). Two installed versions of one package share a name and so a
+  key, and a package that carries one path twice with different contents is
+  refused naming the package, as `findAddon()` refuses two packages, rather than
+  running one version's JavaScript over the other's binary.
 
   **The selection is `node-gyp-build`'s own, ported, over what the binary
-  carries.** `build/Release` and then `build/Debug` first unless
+  carries, in one directory.** `build/Release` and then `build/Debug` first unless
   `PREBUILDS_ONLY`, then `prebuilds/<platform>-<arch>` -- a single-architecture
   directory before a universal one (`darwin-x64+arm64`) -- and in it the file whose
   tags fit: `parseTags()`, `matchTags()` and `compareTags()` are the original's
@@ -9794,7 +9806,10 @@ about what a valid app is would be the worse half of the feature.
   name and what the binary carries: **no silent fallback**. Not carried over:
   `<NAME>_PREBUILD` and the `prebuilds` beside the executable, which name a
   directory on disk; `bindings.getRoot`, `getFileName` and the `try` and
-  `module_root` options; and `node-gyp-build`'s test helpers. A package that
+  `module_root` options; and `node-gyp-build`'s test helpers; `npm_config_arch` and `npm_config_platform`, which
+  name another machine than the one running; Electron and NW.js, which a binary is
+  neither of; and `bindings`' `NODE_BINDINGS_ARROW` and per-call `compiled`,
+  `version`, `platform` and `arch`. A package that
   imports the loader some other way -- `node-gyp-build-optional-packages`,
   `prebuild-install`, `@mapbox/node-pre-gyp` -- is not replaced, and `sigil
   package` still **warns** about those (`PROBING`) when the binary carries an

@@ -367,8 +367,8 @@ describe('gypBuild and bindingsFor', () => {
   const here = `${process.platform}-${process.arch}`;
 
   /** An addon whose bytes are the ones it says, which is what writing it checks. */
-  function real(pkg: string, path: string): EmbeddedAddon {
-    return embedded(pkg, path, { hash: HASH, read: () => BYTES, size: BYTES.length });
+  function real(pkg: string, path: string, extra: Partial<EmbeddedAddon> = {}): EmbeddedAddon {
+    return embedded(pkg, path, { hash: HASH, read: () => BYTES, size: BYTES.length, ...extra });
   }
 
   /** What the cache directory is, so that choosing a file writes it somewhere that is ours. */
@@ -509,16 +509,53 @@ describe('gypBuild and bindingsFor', () => {
     expect(() => found('thing', 'q')).toThrow(/Could not locate the bindings file/);
   });
 
-  it('should try the directories in the order bindings does, and answer the first that holds the file', () => {
+  it('should try the directories in the order bindings does, and the shallowest module root first', () => {
     cacheHere();
-    const first = (...paths: string[]): string => {
-      embedAddons(paths.map((path) => real('p', path)));
-      return bindingsFor('p')({ bindings: 'thing', path: true }) as string;
+    const first = (...addons: EmbeddedAddon[]): string => {
+      embedAddons(addons);
+      return chosen(bindingsFor('p')({ bindings: 'thing', path: true }) as string);
     };
-    // the same name in two places is one file in the cache, so which won is read off what was tried:
-    // a directory that is not in the list is not found at all
-    expect(basename(first('build/Release/thing.node', 'Release/thing.node'))).toMatch(/^thing-/);
-    expect(() => first('lib/thing.node')).toThrow(/Could not locate/);
+
+    // `build/Release` is tried before `Release`, so reversing the list would answer the other
+    expect(
+      first(
+        real('p', 'Release/thing.node', { name: 'release' }),
+        real('p', 'build/Release/thing.node', { name: 'build-release' })
+      )
+    ).toBe('build-release');
+    // a directory further down is another module's, and bindings does not look in it
+    expect(
+      first(
+        real('p', 'deps/inner/build/thing.node', { name: 'inner' }),
+        real('p', 'Release/thing.node', { name: 'root' })
+      )
+    ).toBe('root');
+    // and a place it does not try is not found
+    expect(() => first(real('p', 'lib/thing.node'))).toThrow(/Could not locate/);
+  });
+
+  it('should look in one directory, as node-gyp-build does, and not go on to one further down', () => {
+    cacheHere();
+    embedAddons([
+      real('p', `prebuilds/${here}/electron.napi.node`),
+      real('p', `test/fixtures/prebuilds/${here}/node.napi.node`),
+    ]);
+
+    expect(() => gypBuild('p')('/exe')).toThrow(/No native build was found/);
+  });
+
+  it('should refuse two copies of a package that carry one file with different contents', () => {
+    embedAddons([
+      real('p', `prebuilds/${here}/p.node`),
+      real('p', `prebuilds/${here}/p.node`, { hash: 'f'.repeat(64) }),
+    ]);
+
+    expect(() => gypBuild('p')('.')).toThrow(/Cannot tell which copy of p asked for prebuilds\//);
+    embedAddons([
+      real('p', 'build/Release/p.node'),
+      real('p', 'build/Release/p.node', { hash: 'f'.repeat(64) }),
+    ]);
+    expect(() => bindingsFor('p')('p')).toThrow(/Cannot tell which copy of p/);
   });
 
   it('should name what it tried, and what the program carries, when bindings has nothing', () => {

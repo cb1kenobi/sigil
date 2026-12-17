@@ -609,7 +609,9 @@ export function addonPlugin(options: AddonPluginOptions): {
             code: [
               `import { ${LOADERS[which]} } from ${JSON.stringify(helper)};`,
               `const loader = ${LOADERS[which]}(${JSON.stringify(asker.join('/'))});`,
-              `export { loader as 'module.exports' };`,
+              // `module.exports` is what a `require()` reads and `default` is what an `import` of a
+              // CommonJS package gets, from a static import, a namespace or `import()`
+              `export { loader as default, loader as 'module.exports' };`,
             ].join('\n'),
             moduleType: 'js',
           };
