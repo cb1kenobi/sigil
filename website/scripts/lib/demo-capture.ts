@@ -159,6 +159,38 @@ export async function captureDemos(): Promise<Record<string, DemoCapture>> {
 }
 
 /**
+ * Captures every demo, each of them alone, which is what it prints when nothing is in its way.
+ *
+ * Some demos wait a fixed time on real I/O or a timer between what they do and what they draw
+ * (`18-path` lets the file system answer in 40 ms, `67-treemap` draws a tooltip a timer's length
+ * after the pointer), and on a machine that is running a hundred of them at once a demo is caught a
+ * step behind -- and every run of them at once is behind in the same way, so two of them agreeing
+ * proves nothing. The one that is committed is what every later run is compared to, so it is made
+ * with the machine to itself, and one that differs from the pass before is run again until two
+ * runs in a row agree.
+ *
+ * @returns Each one's capture, by the path from the repository root.
+ */
+export async function captureDemosAlone(): Promise<Record<string, DemoCapture>> {
+  const settled: Record<string, DemoCapture> = {};
+
+  for (const name of demoFiles()) {
+    let was = await captureDemo(name);
+    let agreed = false;
+    for (let attempt = 0; attempt < 5 && !agreed; attempt++) {
+      const now = await captureDemo(name);
+      agreed = JSON.stringify(now) === JSON.stringify(was);
+      was = now;
+    }
+    if (!agreed) {
+      throw new Error(`${name} does not print the same twice in a row, even alone`);
+    }
+    settled[name] = was;
+  }
+  return settled;
+}
+
+/**
  * Records every demo that needs a terminal, by running it on one and typing its script into it.
  *
  * @returns Each recording and the screen it is posted on, by the path from the repository root.

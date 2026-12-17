@@ -93,6 +93,9 @@ export function pinnedEnvironment(color: '0' | '1' = '0'): Record<string, string
     TERM: 'xterm-256color',
     // a calendar drawn from a local date is another day's in another zone
     TZ: 'UTC',
+    // a demo that makes a directory in the temporary one and prints it wraps its lines on the length
+    // of the address, and macOS's is sixty characters where Linux's is five
+    ...(process.platform === 'win32' ? {} : { TMPDIR: '/tmp' }),
   };
 }
 

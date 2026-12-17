@@ -328,7 +328,9 @@ if (live) {
   await term.press(move(find('32 more')));
   await show('the pointer on "32 more": onHover says what a click there would pick');
 
-  await new Promise((resolve) => setTimeout(resolve, TIP_DELAY * 2));
+  // the tooltip is drawn by a timer of TIP_DELAY and a frame after it, and twice that was a race
+  // that a fast machine won and a slower one lost, so a capture of this demo was the machine's
+  await new Promise((resolve) => setTimeout(resolve, TIP_DELAY * 8));
   await show('after a moment: the tooltip, beside the tile under the pointer');
 
   await term.press(...click(find('32 more')));

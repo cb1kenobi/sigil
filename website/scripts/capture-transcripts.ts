@@ -8,7 +8,7 @@ import {
   write,
 } from '../../packages/cli/test/guides.ts';
 import { captureComponents } from './lib/component-capture.ts';
-import { capturedJson, captureDemos, recordSessions } from './lib/demo-capture.ts';
+import { capturedJson, captureDemosAlone, recordSessions } from './lib/demo-capture.ts';
 import { captureHome } from './lib/home-capture.ts';
 import { strip } from '@ttylabs/sigil/ansi';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -145,7 +145,7 @@ const sessionsDir = join(import.meta.dirname, '../public/demo-sessions');
 // both emptied first, so that a demo that has gone leaves nothing behind
 rmSync(demosDir, { force: true, recursive: true });
 rmSync(sessionsDir, { force: true, recursive: true });
-const demos = await captureDemos();
+const demos = await captureDemosAlone();
 const sessions = await recordSessions();
 for (const [name, capture] of Object.entries(demos)) {
   const path = name.replace(/^demos\//u, '').replace(/\.js$/u, '');
