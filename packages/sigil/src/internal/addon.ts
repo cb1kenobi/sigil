@@ -331,7 +331,7 @@ export function findAddon(
     return addons.find((addon) => addon.main === true && addon.package === request);
   }
 
-  let from = request;
+  let from = request.replace(/^file:\/\//, '');
   if (parent !== undefined && (request.startsWith('./') || request.startsWith('../'))) {
     from = `${slashed(parent.replace(/^file:\/\//, ''))}/../${request}`;
   }
@@ -352,7 +352,7 @@ export function findAddon(
   // `node_modules`: either way a request that says whose file it wants is not answered with another
   // package's -- a missing file of one package loading a different package's binary is worse than
   // the `MODULE_NOT_FOUND` it would have been
-  const bare = !/^(?:\.{1,2}\/|[/\\]|[A-Za-z]:)/.test(request);
+  const bare = !/^(?:\.{1,2}\/|[/\\]|[A-Za-z]:|file:)/.test(request);
   const hits = addons
     .filter((addon) => {
       if (joined !== addon.path && !joined.endsWith(`/${addon.path}`)) {

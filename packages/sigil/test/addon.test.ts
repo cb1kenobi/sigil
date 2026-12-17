@@ -261,6 +261,12 @@ describe('findAddon', () => {
     expect(findAddon('pkg-a/index.node', undefined, addons)?.package).toBe('pkg-a');
   });
 
+  it('should read a file: URL as a path', () => {
+    const addons = [embedded('pkg-a', 'native/x.node')];
+
+    expect(findAddon('file:///x/native/x.node', undefined, addons)).toBe(addons[0]);
+  });
+
   it('should not read a node_modules no embedded package is named for as a package', () => {
     // a binary installed by npm runs from one, and its own computed paths run through it
     const addons = [embedded('pkg-a', 'native/x.node')];

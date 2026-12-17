@@ -364,6 +364,52 @@ describe('the platform package a target needs', () => {
     expect(assertPlatformPackages(only, new Set([only[0]!.dir]), linux, 'glibc')).toEqual([]);
   });
 
+  it('should refuse a picker whose platform packages are named under a scope', () => {
+    const root = app({ dependencies: { host: '1.0.0' } });
+    pkg(root, 'host', {
+      optionalDependencies: {
+        '@lib/darwin-arm64': '1.0.0',
+        '@lib/linux-x64-gnu': '1.0.0',
+        '@lib/win32-x64-msvc': '1.0.0',
+      },
+    });
+    const tree = () => dependencyTree(root);
+    const inlined = (): Set<string> => new Set([tree().find((one) => one.name === 'host')!.dir]);
+
+    // none installed
+    expect(() => assertPlatformPackages(tree(), inlined(), linux, 'glibc')).toThrow(
+      /@lib\/linux-x64-gnu, and it is not installed/
+    );
+
+    // one installed, for another platform, which is the ordinary state on a Mac
+    pkg(root, '@lib/darwin-arm64', { cpu: ['arm64'], os: ['darwin'] }, { 'l.node': machO() });
+    expect(() => assertPlatformPackages(tree(), inlined(), linux, 'glibc')).toThrow(
+      /\(installed: @lib\/darwin-arm64\)\. The one for linux-x64 is @lib\/linux-x64-gnu/
+    );
+  });
+
+  it('should not read two optional dependencies that merely hold a platform word as platform packages', () => {
+    const root = app({ dependencies: { host: '1.0.0' } });
+    pkg(root, 'host', {
+      optionalDependencies: { 'foo-linux-utils': '1', 'bar-android-tools': '1' },
+    });
+    const tree = dependencyTree(root);
+
+    expect(assertPlatformPackages(tree, new Set([tree[0]!.dir]), linux, 'glibc')).toEqual([]);
+  });
+
+  it('should count an installed platform package that has no os or cpu field as one that fits', () => {
+    const root = app({ dependencies: { host: '1.0.0' } });
+    pkg(root, 'host', {
+      optionalDependencies: { 'host-darwin-arm64': '1', 'host-linux-x64-gnu': '1' },
+    });
+    pkg(root, 'host-darwin-arm64', { os: ['darwin'] }, { 'a.node': machO() });
+    pkg(root, 'host-linux-x64-gnu', {}, { 'b.node': elf() });
+    const tree = dependencyTree(root);
+
+    expect(assertPlatformPackages(tree, new Set([tree[0]!.dir]), linux, 'glibc')).toEqual([]);
+  });
+
   it('should not ask a package whose code is not in the bundle', () => {
     const { tree } = picker(['picker-darwin-arm64']);
 

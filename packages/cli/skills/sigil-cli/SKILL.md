@@ -335,11 +335,12 @@ it embeds is staged under `node_modules/.sigil/`. Run `sigil build` as well if
     a glibc binary, or the reverse; `--target` has no `-musl` spelling, and a
     Linux target other than the machine's own is glibc), writes it to the user's
     cache on first run, and answers a load of it from the binary -- so leave
-    the package out of `external`. A package that is the only
-    `optionalDependencies` entry of every package importing it (`fsevents` under
-    chokidar) is a warning, and so is one that looks for its addon on disk
-    before it requires it (`bindings`, `node-gyp-build`): a binary has no
-    directory to look in, and the package's own fallback runs;
+    the package out of `external`. A package that has
+    only one platform package among its `optionalDependencies` (`fsevents` under
+    chokidar) is a warning, and so is a package that holds a `.node` file and
+    none for the target, and one that looks for its addon on disk before it
+    requires it (`bindings`, `node-gyp-build`): a binary has no directory to
+    look in, and the package's own fallback runs;
   - an app that imports `@ttylabs/sigil/updates` without an `updateCheck` in
     `sigil.json` (use `"type": "none"` to say it checks nothing);
   - `--runtime node` for an app with top-level `await` in its own modules.

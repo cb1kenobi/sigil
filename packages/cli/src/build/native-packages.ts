@@ -332,9 +332,13 @@ export function addonsFor(
   );
 }
 
-/** A package name that says it is for a platform, as napi-rs names one: `<name>-<platform>-<arch>[-<libc>]`. */
+/**
+ * A package name that says it is for a platform, as napi-rs names one:
+ * `<name>-<platform>-<arch>[-<libc>]`, or `@<scope>/<platform>-<arch>[-<libc>]` as libsql and
+ * esbuild do. The architecture is one a package is published for, so `foo-linux-utils` is not one.
+ */
 const PLATFORM_NAMED =
-  /-(?:darwin|linux|win32|windows|freebsd|openbsd|netbsd|android|openharmony|sunos|aix)-[a-z0-9_]+(?:-[a-z0-9]+)?$/;
+  /(?:^|[-/])(?:darwin|linux|win32|windows|freebsd|openbsd|netbsd|android|openharmony|sunos|aix)-(?:x64|x86|ia32|arm64|arm|riscv64|riscv64gc|ppc64|ppc64le|powerpc64le|s390x|loong64|mips|mipsel|mips64el|universal|wasm32)(?:-[a-z0-9]+)?$/;
 
 /**
  * The platform and architecture a package name says it is for, when it follows napi-rs's naming:
@@ -343,7 +347,9 @@ const PLATFORM_NAMED =
  * Only used to name the package a refusal is about, so a guess that is wrong costs a sentence and
  * never a build.
  */
-function namedFor(name: string, target: Target, libc: Libc | undefined): boolean {
+function namedFor(scoped: string, target: Target, libc: Libc | undefined): boolean {
+  // a scope's `/` is a boundary like the `-` between the other parts
+  const name = scoped.replace('/', '-');
   const platform = target.platform === 'windows' ? 'win32' : target.platform;
   const abi = libc === 'musl' ? 'musl' : target.platform === 'windows' ? 'msvc' : 'gnu';
   const tail = name.split('-').slice(-3).join('-');
@@ -407,7 +413,9 @@ export function assertPlatformPackages(
     const platform = [...one.optional].filter(([name, installed]) =>
       installed === undefined
         ? PLATFORM_NAMED.test(name)
-        : installed.fields.os !== undefined || installed.fields.cpu !== undefined
+        : installed.fields.os !== undefined ||
+          installed.fields.cpu !== undefined ||
+          PLATFORM_NAMED.test(name)
     );
     const present = platform.filter(([, installed]) => installed !== undefined);
 
