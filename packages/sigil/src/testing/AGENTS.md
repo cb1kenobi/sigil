@@ -2116,13 +2116,22 @@ limit was GitHub's six hours.
   211 s (`app.test.ts`, Windows) and a running suite finishes a test every few tens of
   milliseconds (25,617 tests in 305 to 802 s of the `Run tests` step, over eight workers). When the limit passes it writes, to descriptor 2, which files had
   started and not ended, the files still queued (a worker blocked while loading one is
-  the only way to still have any), the processes below vitest from `ps` with state and age,
-  and on Actions an `::error` annotation; ends the processes it listed with
-  `SIGKILL`, since a child that outlives the run holds the step's pipes open and is the
-  same hang one level up; and exits 1. Measured on a fixture with a 1.5 s limit it ends
-  in about 2 s where the block is a minute. In watch mode it arms nothing. The Windows
-  path (no listing; `taskkill /T /F` on its own tree) is the part nothing here ran.
-  It does not write the durations file, because nothing can after `process.exit`.
+  the only way to still have any), the processes below vitest from `ps` with state and age
+  and, labeled, those reparented to pid 1 that are still in vitest's process group (a
+  `sh -c 'cmd &'` leaves one, holding the pipes a worker's `spawnSync()` waits on), and on
+  Actions an `::error` annotation; ends the processes it listed with `SIGKILL`, since
+  one that outlives the run holds the step's pipes open and is the same hang one level
+  up; and then **kills itself with `SIGKILL`** and not `process.exit(1)`. Review found
+  that `process.exit()` stops and joins every worker thread, and a thread blocked in a
+  read of a FIFO, or in a spawn on a pipe a reparented process holds, cannot be joined: the
+  exit never returned, and the run was as silent as before with a report above the silence
+  (reproduced: still alive after 25 s under `pool: 'threads'`, which every package but `pty`
+  uses). The report is a synchronous write and is out first, so nothing is lost, and `pnpm`
+  fails the step. Measured on a fixture with a 1.5 s limit it ends in about 2 s where the
+  block is a minute, for a child it can list, a FIFO read and an orphan alike. In watch
+  mode it arms nothing. The Windows path (no listing; `taskkill /T /F` on its own tree) is
+  the part nothing here ran. It does not write the durations file, because nothing can
+  after the kill.
 - **It names the test through a note the worker writes, not through vitest.** The first
   version kept the running test from `onTestCaseReady`, and the report said "nothing
   the reporter was told of" for a test that was plainly running: vitest sends task
@@ -2134,7 +2143,9 @@ limit was GitHub's six hours.
   synchronous write, which is what gets out of a thread about to block, and nothing at
   all when the reporter is not on, so a local run does not pay it. The reporter reads
   the non-empty notes when it fires and removes the directory when the run ends and on exit.
-  A block inside a `beforeAll` has no test to name and is the file only.
+  A block inside a `beforeAll` has no test to name and is the file only, and so is one
+  in a concurrent test (`it.concurrent`), whose siblings overwrite and empty the worker's one
+  note.
 - **Switched on by the environment, like the durations reporter.** The root
   `vitest.config.ts` adds it to `reporters` beside `configDefaults.reporters` (the
   default one, and `github-actions` on Actions) when `SIGIL_TEST_STALL_MS` is a
@@ -2150,13 +2161,17 @@ limit was GitHub's six hours.
   asserts every job has one, and that none is over an hour.
 - **Tested.** `packages/cli/test/test-stall.test.ts` runs a vitest of its own over
   `test/fixtures/test-stall/` (a file whose test blocks in a `spawnSync` of a child that
-  lives a minute, and a file that passes) and checks the exit code, that it ended in
+  lives a minute, in a read of a FIFO, or in a `spawnSync` of a shell that leaves a `sleep`
+  behind, and a file that passes; each in a process group of its own) and checks that it
+  ended by a signal or a failing code, that it ended in
   under 50 s, the test's full name, the child in the process listing, that the file
   that did not block is not named, and that the same fixtures with nothing blocking
   pass and print nothing; and it asks the root config for its `reporters` in each
   combination. Sabotaged: with `writeExecutable()`'s limit removed, the FIFO test hangs
   and the reporter ends the run in 6 s naming `should end a shell that never finishes`
-  and the two `sh` processes; with the workflow's `timeout-minutes` or a limit of 60 ms
+  and the two `sh` processes; with the reporter's `process.kill(process.pid, 'SIGKILL')`
+  removed, the FIFO and orphan runs hang until the fixture's own minute is up and the
+  file fails at its `beforeAll`; with the workflow's `timeout-minutes` or a limit of 60 ms
   removed, the workflow test fails naming the job or the number.
 
 ### A wait is for what will happen, and a fixed one is for what must not (SIG-1172)

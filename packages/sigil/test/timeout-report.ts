@@ -728,7 +728,9 @@ afterAll(async ({}, suite) => {
  * name itself, to a file of its own, before the test runs and empties it after. It
  * is a plain synchronous write, which is the one thing that gets out of a thread
  * about to block. Only when the reporter has made a directory for it and named it
- * in `SIGIL_TEST_STALL_DIR`, which is CI's run and nobody's local one.
+ * in `SIGIL_TEST_STALL_DIR`, which is CI's run and nobody's local one. A worker has one
+ * note, so concurrent tests (`it.concurrent`) overwrite and empty one another's: a block in
+ * one of those is named for a sibling or for none, and the file is still named.
  */
 const stallNote = process.env.SIGIL_TEST_STALL_DIR
   ? join(process.env.SIGIL_TEST_STALL_DIR, `${process.pid}-${threadId}`)

@@ -22,10 +22,12 @@
  * files that had started and not finished, with the tests and hooks running in
  * each; the files queued and never started, which are the ones a worker was still
  * loading when it blocked; and on POSIX, the processes below this one, with their
- * state and age, because a hung synchronous spawn is a child that did not exit. Then
- * it ends the process with exit code 1. It does not try to stop the blocked worker,
- * which cannot be stopped from outside, and a run that was going to hang for hours
- * has nothing left worth a graceful exit. In watch mode it does nothing: a watcher
+ * state and age, because a hung synchronous spawn is a child that did not exit, and
+ * the ones reparented to pid 1 that are still in its process group. Those are killed,
+ * and then the process is ended with `SIGKILL` on POSIX (`taskkill /T /F` on Windows),
+ * because `process.exit()` joins the worker threads and cannot join a blocked one. It
+ * does not try to stop the blocked worker, which cannot be stopped from outside, and a
+ * run that was going to hang for hours has nothing left worth a graceful exit. In watch mode it does nothing: a watcher
  * sits idle by design.
  *
  * A failure of the reporter's own is a line on stderr and never a failed run, as
@@ -63,7 +65,7 @@ function descendants(root) {
     return { pids: [], rows: ['(not listed on Windows)'] };
   }
 
-  const listing = spawnSync('ps', ['-A', '-o', 'pid=,ppid=,stat=,etime=,command='], {
+  const listing = spawnSync('ps', ['-A', '-o', 'pid=,ppid=,pgid=,stat=,etime=,command='], {
     encoding: 'utf-8',
     killSignal: 'SIGKILL',
     timeout: LISTING_TIMEOUT,
@@ -78,9 +80,14 @@ function descendants(root) {
 
   const rows = listing.stdout
     .split('\n')
-    .map((line) => /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(\S+)\s+(.*)$/.exec(line))
+    .map((line) => /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(\S+)\s+(.*)$/.exec(line))
     .filter((match) => match !== null)
-    .map((match) => ({ line: match[0].trim(), pid: Number(match[1]), ppid: Number(match[2]) }));
+    .map((match) => ({
+      line: match[0].trim(),
+      pgid: Number(match[3]),
+      pid: Number(match[1]),
+      ppid: Number(match[2]),
+    }));
   const below = new Set([root]);
 
   // `ps` lists in pid order and a child can have a lower pid than its parent
@@ -96,13 +103,28 @@ function descendants(root) {
     }
   }
 
-  const mine = rows.filter(
-    (row) => below.has(row.pid) && row.pid !== root && !/\bps -A -o\b/.test(row.line)
+  const not = (row) => row.pid !== root && !/\bps -A -o\b/.test(row.line);
+  const mine = rows.filter((row) => below.has(row.pid) && not(row));
+  // a grandchild whose parent has exited is reparented to pid 1 and is no longer below
+  // anything, which is what a `sh -c 'cmd &'` leaves: the shell exits, and the command
+  // goes on holding the pipes the worker's `spawnSync()` is waiting to see close. It is
+  // still in the group this run was started in, which is how it is found
+  const group = rows.find((row) => row.pid === root)?.pgid;
+  const orphans = rows.filter(
+    (row) => !below.has(row.pid) && not(row) && row.ppid === 1 && row.pgid === group
   );
+  const shown = (row, note = '') => {
+    const line = `${row.line}${note}`;
+
+    return line.length > 240 ? `${line.slice(0, 237)}...` : line;
+  };
 
   return {
-    pids: mine.map((row) => row.pid),
-    rows: mine.map((row) => (row.line.length > 220 ? `${row.line.slice(0, 217)}...` : row.line)),
+    pids: [...mine, ...orphans].map((row) => row.pid),
+    rows: [
+      ...mine.map((row) => shown(row)),
+      ...orphans.map((row) => shown(row, "  [reparented to pid 1, in vitest's process group]")),
+    ],
   };
 }
 
@@ -263,6 +285,15 @@ export default class TestStallReporter {
       });
     }
 
+    // not `process.exit()` alone: it stops and joins every worker thread, and a thread
+    // blocked in a read of a FIFO, or in a spawn whose pipe a process that is not
+    // vitest's child holds open, cannot be joined, so the exit never returns and the run
+    // is as silent as it was with a report above the silence. The report is already
+    // out (a synchronous write), so nothing is lost by not unwinding
+    if (process.platform !== 'win32') {
+      process.kill(process.pid, 'SIGKILL');
+    }
+
     process.exit(1);
   }
 
@@ -312,7 +343,7 @@ export default class TestStallReporter {
 
     const below = descendants(process.pid);
 
-    lines.push(`  processes below vitest (pid ${process.pid}): pid ppid stat etime command`);
+    lines.push(`  processes below vitest (pid ${process.pid}): pid ppid pgid stat etime command`);
 
     for (const row of below.rows.slice(0, 40)) {
       lines.push(`    ${row}`);
