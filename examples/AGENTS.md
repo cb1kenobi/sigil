@@ -3344,9 +3344,7 @@ is recorded here.
   what a canvas that repaints in place needs. It is written to
   `website/src/transcripts/demos/<folder>/<name>.json` by `node scripts/capture-transcripts.ts`
   with the guides' and the components', and `test/demo-captures.test.ts` runs every demo again
-  and fails on a difference, as it does for those. The one number a demo measures about itself
-  (`59-text-area`'s milliseconds) is named in that test's `MEASURED` and masked, so a difference
-  is a change and not a slower machine.
+  and fails on a difference, as it does for those. A figure a demo prints about the machine -- `59-text-area`'s milliseconds, `03-links`' byte count, which holds the checkout's own address -- is written the way it would read on every machine (`FIGURES` in `demo-capture.ts`: `0.50ms`, and the count at `/home/you/sigil`), so a capture is the same file wherever it is made and the test masks nothing: a difference is a change and not a slower machine. The page therefore shows those figures as a convention and not as a measurement.
 - **A demo that needs a terminal is played, not shown.** Piped, one of those prints a line that
   says so -- 13 do -- and a page showing that line as the output would say the opposite of the
   demo. `needsTerminal()` recognizes the line, and `scripts/lib/demo-sessions.ts` holds a script
