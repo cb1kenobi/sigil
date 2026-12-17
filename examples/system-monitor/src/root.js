@@ -7,29 +7,23 @@
  * behind `SystemContext`.
  */
 
-import {
-  filterProcesses,
-  formatBytes,
-  pushHistory,
-  refuseKill,
-  reselect,
-  SORT_ORDER,
-  sortProcesses,
-} from './data.js';
-import { LiveChart, ProcessTable } from './stand-ins.js';
+import { filterProcesses, formatBytes, refuseKill, SORT_ORDER, SORTS } from './data.js';
 import { SystemContext } from './system.js';
 import { useApp } from '@ttylabs/sigil/app';
 import {
   confirmModal,
-  gaugeView,
+  DataTable,
+  dataTableControl,
+  Gauge,
   keyHelp,
-  lineChartView,
+  LineChart,
   Panel,
-  sparklineView,
+  Series,
+  Sparkline,
   TextField,
 } from '@ttylabs/sigil/components';
-import { createEffect, For, onCleanup, useContext } from '@ttylabs/sigil/renderer';
-import { Computed, State, untrack } from '@ttylabs/sigil/signals';
+import { For, onCleanup, useContext } from '@ttylabs/sigil/renderer';
+import { Computed, State } from '@ttylabs/sigil/signals';
 import { ui } from '@ttylabs/sigil/template';
 import { AMBER, MONO, NEON, PHOSPHOR, VIOLET } from '@ttylabs/sigil/theme/presets';
 
@@ -70,11 +64,11 @@ export const stylesheet = `
   .core .figure { width: 4 }
   .label { width: 5; flex-shrink: 0 }
   .figure { width: 10; flex-shrink: 0; text-align: right }
-  .live-chart { flex-grow: 1; flex-basis: 0; min-width: 0; min-height: 0 }
-  .grow { flex-grow: 1; min-height: 0 }
-  .table { flex-direction: column; flex-grow: 1; min-height: 0 }
-  .table-body { flex-direction: column; flex-grow: 1; min-height: 0 }
-  .table-row.selected { inverse: true }
+  /* a chart in a row takes what the label and the figure leave */
+  .spark { flex-grow: 1; flex-basis: 0; min-width: 0 }
+  /* the highlighted row is reverse video whether or not the table has the focus:
+     nothing has it at the start, and the keys that move it are the app's */
+  .sigil-list-row.is-current { inverse: true }
   .filter { flex-direction: row; height: 1; column-gap: 1 }
   .footer { height: 1; padding-left: 1; column-gap: 2 }
   /* the status says what just happened, so it keeps its width and the key-help
@@ -98,34 +92,35 @@ export function App() {
   const system = useContext(SystemContext);
 
   // -- state ------------------------------------------------------------------
-  const cores = new State(/** @type {number[][]} */ ([]));
-  const memory = new State({ history: /** @type {number[]} */ ([]), total: 0, used: 0 });
-  const net = new State({ rx: /** @type {number[]} */ ([]), tx: /** @type {number[]} */ ([]) });
+  // what the charts draw is a `Series` each: a ring a sample is pushed into, which
+  // a chart follows without a new array a tick. What the figures beside them say
+  // is the latest reading, so it is a `State` of its own
+  /** @type {Series[]} */
+  const coreSeries = [];
+  const memorySeries = new Series(HISTORY);
+  const rxSeries = new Series(HISTORY);
+  const txSeries = new Series(HISTORY);
+  const cores = new State(/** @type {number[]} */ ([]));
+  const memory = new State({ total: 0, used: 0 });
+  const net = new State({ rx: 0, tx: 0 });
   const processes = new State(/** @type {import('./data.js').Process[]} */ ([]));
-  const sort = new State(/** @type {keyof typeof import('./data.js').SORTS} */ ('cpu'));
+  const sort = new State(
+    /** @type {import('@ttylabs/sigil/components').DataTableSort | undefined} */ ({
+      column: 'cpu',
+      descending: true,
+    })
+  );
   const filter = new State('');
   const selected = new State(/** @type {number | undefined} */ (undefined));
   const status = new State('');
   let theme = 0;
 
+  // the table sorts, so this is the filtered list, in pid order: the table's sort
+  // is stable and keeps rows that tie in the order they came, so two processes at
+  // 0.0% keep their places from one reading to the next rather than trading them
   const rows = new Computed(() =>
-    sortProcesses(filterProcesses(processes.get(), filter.get()), sort.get())
+    filterProcesses(processes.get(), filter.get()).toSorted((a, b) => a.pid - b.pid)
   );
-
-  // the selection keeps its row through a re-sort, a refresh and a filter, so
-  // the highlight stays where the eye left it while the processes move under it.
-  // The selection is read untracked: this runs when the rows change, and a move
-  // of the selection is not a reason to look again
-  let shown = /** @type {readonly import('./data.js').Process[]} */ ([]);
-  createEffect(() => {
-    const next = rows.get();
-    const was = untrack(() => selected.get());
-    const pid = reselect(shown, next, was);
-    shown = next;
-    if (pid !== was) {
-      selected.set(pid);
-    }
-  });
 
   // -- sampling ---------------------------------------------------------------
   const sampler = system.sampler();
@@ -139,18 +134,14 @@ export function App() {
     if (disposed) {
       return false;
     }
-    const before = cores.get();
-    cores.set(snap.cores.map((load, i) => pushHistory(before[i] ?? [], load * 100, HISTORY)));
-    const used = snap.memory.total > 0 ? (snap.memory.used / snap.memory.total) * 100 : 0;
-    memory.set({
-      history: pushHistory(memory.get().history, used, HISTORY),
-      total: snap.memory.total,
-      used: snap.memory.used,
-    });
-    net.set({
-      rx: pushHistory(net.get().rx, snap.net.rx, HISTORY),
-      tx: pushHistory(net.get().tx, snap.net.tx, HISTORY),
-    });
+    const loads = snap.cores.map((load) => load * 100);
+    loads.forEach((load, i) => (coreSeries[i] ??= new Series(HISTORY)).push(load));
+    cores.set(loads);
+    memorySeries.push(snap.memory.total > 0 ? (snap.memory.used / snap.memory.total) * 100 : 0);
+    memory.set({ total: snap.memory.total, used: snap.memory.used });
+    rxSeries.push(snap.net.rx);
+    txSeries.push(snap.net.tx);
+    net.set({ rx: snap.net.rx, tx: snap.net.tx });
     processes.set(snap.processes);
     if (failure && status.get() === failure) {
       status.set('');
@@ -194,13 +185,16 @@ export function App() {
   // history is a new array every tick, and `For` keeps a row by identity
   const coreCount = new Computed(() => cores.get().length);
   const coreRow = (index) => {
-    const load = () => cores.get()[index]?.at(-1) ?? 0;
+    const load = () => cores.get()[index] ?? 0;
     return ui`<box class="row core">
       <text class="label sigil-muted">cpu${String(index)}</text>
-      ${LiveChart({
-        data: () => cores.get()[index] ?? [],
-        draw: (values, size) =>
-          sparklineView(values, { max: 100, min: 0, role: 'accent', width: size.width }).element,
+      ${Sparkline({
+        class: 'spark',
+        data: coreSeries[index],
+        max: 100,
+        min: 0,
+        role: 'accent',
+        width: 1,
       })}
       <text class="figure">${() => `${load().toFixed(0)}%`}</text>
     </box>`;
@@ -219,71 +213,82 @@ export function App() {
   const mem = Panel(
     { class: 'mem', title: 'memory' },
     ui`<box class="row">
-      ${LiveChart({
-        data: () => [memory.get().used, memory.get().total],
-        draw: ([used = 0, total = 0], size) =>
-          gaugeView(total > 0 ? used / total : 0, {
-            detail: `${formatBytes(used)} / ${formatBytes(total)}`,
-            min: 0,
-            max: 1,
-            thresholds: { error: 0.9, warn: 0.75 },
-            width: Math.max(4, size.width - 26),
-          }).element,
+      ${Gauge({
+        detail: () => `${formatBytes(memory.get().used)} / ${formatBytes(memory.get().total)}`,
+        max: 1,
+        min: 0,
+        props: { 'flex-grow': 1 },
+        thresholds: { error: 0.9, warn: 0.75 },
+        value: () => (memory.get().total > 0 ? memory.get().used / memory.get().total : 0),
       })}
     </box>`,
-    LiveChart({
-      class: 'grow',
-      data: () => memory.get().history,
-      draw: (values, size) =>
-        lineChartView(values, {
-          format: (v) => `${v.toFixed(0)}%`,
-          height: Math.max(1, size.height - 1),
-          max: 100,
-          min: 0,
-          role: 'info',
-          width: size.width,
-        }).element,
+    LineChart({
+      format: (v) => `${v.toFixed(0)}%`,
+      max: 100,
+      min: 0,
+      props: { 'flex-grow': 1, 'min-height': 0 },
+      role: 'info',
+      series: [{ data: memorySeries }],
     })
   );
 
   // -- network ----------------------------------------------------------------
-  const netRow = (label, pick, role) =>
+  const netRow = (label, series, pick, role) =>
     ui`<box class="row">
       <text class="label sigil-muted">${label}</text>
-      ${LiveChart({
-        data: () => pick(net.get()),
-        draw: (values, size) => sparklineView(values, { min: 0, role, width: size.width }).element,
-      })}
-      <text class="figure">${() => `${formatBytes(pick(net.get()).at(-1) ?? 0)}/s`}</text>
+      ${Sparkline({ class: 'spark', data: series, min: 0, role, width: 1 })}
+      <text class="figure">${() => `${formatBytes(pick(net.get()))}/s`}</text>
     </box>`;
 
   const network = Panel(
     { class: 'net', title: 'network' },
-    netRow('rx', (n) => n.rx, 'success'),
-    netRow('tx', (n) => n.tx, 'warn')
+    netRow('rx', rxSeries, (n) => n.rx, 'success'),
+    netRow('tx', txSeries, (n) => n.tx, 'warn')
   );
 
   // -- processes --------------------------------------------------------------
-  const table = ProcessTable({
-    format: (p, key) => {
-      switch (key) {
-        case 'cpu':
-          return p.cpu.toFixed(1);
-        case 'mem':
-          return p.mem.toFixed(1);
-        case 'rss':
-          return formatBytes(p.rss);
-        case 'pid':
-          return String(p.pid);
-        default:
-          return String(p[key]);
-      }
-    },
-    rows: () => rows.get(),
-    selected,
-    sort: () => sort.get(),
+  // the table keeps its cursor at its position when the rows re-sort under it
+  // (`follow` is `false` by default, which is htop's): the highlight stays where the
+  // eye left it and the processes move under it. The cursor's key is the pid
+  const table = DataTable({
+    columns: [
+      { align: 'right', header: 'PID', key: 'pid', width: 7 },
+      { header: 'USER', key: 'user', width: 10 },
+      {
+        align: 'right',
+        descendingFirst: true,
+        format: (v) => /** @type {number} */ (v).toFixed(1),
+        header: 'CPU%',
+        key: 'cpu',
+        width: 6,
+      },
+      {
+        align: 'right',
+        descendingFirst: true,
+        format: (v) => /** @type {number} */ (v).toFixed(1),
+        header: 'MEM%',
+        key: 'mem',
+        width: 6,
+      },
+      {
+        align: 'right',
+        format: (v) => formatBytes(/** @type {number} */ (v)),
+        header: 'RSS',
+        key: 'rss',
+        width: 9,
+      },
+      { grow: 1, header: 'NAME', key: 'name', minWidth: 4 },
+    ],
+    current: selected,
+    gap: 1,
+    key: (p) => p.pid,
+    props: { 'flex-grow': 1, 'min-height': 0 },
+    rows,
+    sort,
   });
-  table.element.addClass('grow');
+  const control = /** @type {NonNullable<ReturnType<typeof dataTableControl<number>>>} */ (
+    dataTableControl(table)
+  );
 
   // `flex-grow` gives the field the rest of the row, so its background runs to
   // the panel's edge and a long filter scrolls inside it. Without it the field
@@ -304,7 +309,7 @@ export function App() {
       <text class="sigil-muted">filter</text>
       ${field}
     </box>`,
-    table.element
+    table
   );
 
   // -- keys -------------------------------------------------------------------
@@ -395,20 +400,23 @@ export function App() {
   const key = (/** @type {string} */ spec, /** @type {() => void} */ run, help) =>
     undo.push(input.fallback(spec, run, help));
 
-  key('up', () => table.move(-1), { description: 'select', priority: 3 });
-  key('down', () => table.move(1), { description: 'select', priority: 3 });
+  // a page is what is on screen less the row the eye keeps its place by
+  const page = () => Math.max(1, (control.scroll.viewport.box?.height ?? 0) - 1);
+  key('up', () => control.selection.move(-1), { description: 'select', priority: 3 });
+  key('down', () => control.selection.move(1), { description: 'select', priority: 3 });
   // the same two, for hands on the home row, and not listed twice
-  key('k', () => table.move(-1));
-  key('j', () => table.move(1));
-  key('pageup', () => table.page(-1));
-  key('pagedown', () => table.page(1));
-  key('home', () => table.home());
-  key('end', () => table.end());
+  key('k', () => control.selection.move(-1));
+  key('j', () => control.selection.move(1));
+  key('pageup', () => control.selection.move(-page()));
+  key('pagedown', () => control.selection.move(page()));
+  key('home', () => control.selection.first());
+  key('end', () => control.selection.last());
   key(
     's',
     () => {
-      const next = SORT_ORDER[(SORT_ORDER.indexOf(sort.get()) + 1) % SORT_ORDER.length];
-      sort.set(next);
+      const at = SORT_ORDER.indexOf(sort.get()?.column ?? '');
+      const next = SORT_ORDER[(at + 1) % SORT_ORDER.length];
+      sort.set({ column: next, descending: SORTS[next].desc });
       status.set(`sorted by ${next}`);
     },
     { description: 'sort', priority: 2 }

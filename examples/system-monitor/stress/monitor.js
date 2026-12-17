@@ -1,6 +1,5 @@
 /**
- * The monitor itself, as a workload: `src/root.js`'s `App`, stand-ins and all,
- * fed by the same machine the stress workload is.
+ * The monitor itself, as a workload: `src/root.js`'s `App`, fed by the same machine the stress workload is.
  *
  * Nothing of the monitor is changed or copied. `SystemContext` is the seam its
  * own tests already replace, so the machine goes in behind it with a clock the

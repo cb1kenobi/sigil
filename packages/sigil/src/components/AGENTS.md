@@ -17457,9 +17457,8 @@ reason it gives; type-to-find, for the digits; dragging a column's edge; a
 horizontal axis, above; a range selection, the list's; `reveal()` turning to the
 page a key is on, where it is not on the one shown; `tail` over pages, which
 follows the last row of the page shown rather than turning to the last; and moving
-`examples/system-monitor` onto it, which is a change to that app's behaviour (it
-keeps the selection on a **row position** on purpose, its README says so) and
-belongs to whoever owns it.
+`examples/system-monitor` onto it, which SIG-383 did: the monitor keeps the selection on
+a **row position** on purpose, and `follow`'s default of `false` is that.
 
 ### The word for Enter is the caller's, given after the hosts (SIG-478)
 
