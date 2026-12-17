@@ -653,7 +653,8 @@ export function addonPlugin(options: AddonPluginOptions): {
         return {
           code: [
             `import { requireAddon } from ${JSON.stringify(helper)};`,
-            `const addon = requireAddon(${JSON.stringify(nameOf(owner))}, ${JSON.stringify(path)});`,
+            // and the version, since two installed copies of one package are one name and one path
+            `const addon = requireAddon(${JSON.stringify(nameOf(owner))}, ${JSON.stringify(path)}, ${JSON.stringify(versionOf(owner))});`,
             `export { addon as 'module.exports' };`,
           ].join('\n'),
           moduleType: 'js',
@@ -920,6 +921,28 @@ function ownerOf(file: string): string {
 /** What a package calls itself, or its directory when its manifest does not say. */
 function nameOf(directory: string): string {
   return manifestName(directory) ?? basename(directory);
+}
+
+/**
+ * The version a manifest says, or `0.0.0` when it says none: what a binary's list of addons records
+ * for the package a file is in, and what a module made for the file asks for.
+ *
+ * @param manifest - The parsed `package.json`.
+ * @returns The version.
+ */
+export function manifestVersion(manifest: { version?: unknown }): string {
+  return typeof manifest.version === 'string' ? manifest.version : '0.0.0';
+}
+
+/** The version in a directory's `package.json`, as `manifestVersion()` reads one. */
+function versionOf(directory: string): string {
+  try {
+    return manifestVersion(
+      JSON.parse(readFileSync(join(directory, 'package.json'), 'utf-8')) as { version?: unknown }
+    );
+  } catch {
+    return manifestVersion({});
+  }
 }
 
 /** The `name` in a directory's `package.json`, or `undefined` when there is none that reads. */

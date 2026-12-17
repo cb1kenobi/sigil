@@ -9665,6 +9665,10 @@ about what a valid app is would be the worse half of the feature.
   drops a file whose own header says another platform, architecture or C
   library, because a package that ships every platform in one directory
   (`prebuilds/`) fits all of them by its manifest and not by its files.
+  `embedsFor()` holds a file the bundle reached to the same two tests before
+  putting it back, so a loader's literal `require()` of every platform's file
+  does not carry every platform's file into each binary (`headerFits()` is the
+  one definition of the header half).
   `sigil package` does not read `build.addons`, which is `sigil build`'s.
 
   **A platform package that is not installed is refused from `package.json`,
@@ -9740,7 +9744,10 @@ about what a valid app is would be the worse half of the feature.
   Bun compile -- and sets `globalThis[Symbol.for('@ttylabs/sigil.addons')]`,
   and a per-target entry that imports the prelude and then the bundle (two
   modules, because imports hoist). The `sigil:addons` plugin's generated module
-  for a literal `.node` is now `requireAddon(package, path)` and carries no bytes
+  for a literal `.node` is now `requireAddon(package, path, version)` -- the version
+  because two installed copies of one package are one name and one path, and
+  without it one copy's JavaScript could load the other's binary; a call that
+  still cannot tell two copies apart is refused, as `gypBuild()` refuses -- and carries no bytes
   and nothing runtime-specific; the literal-`require()` rewrite of SIG-1246
   **stays**, because rolldown still needs a module for each literal `.node`
   (`UNLOADABLE_DEPENDENCY` otherwise), but it asks the same registry. The hook is
@@ -9971,144 +9978,6 @@ about what a valid app is would be the worse half of the feature.
   every addon its dependencies hold for the one target it builds (SIG-1246, SIG-1258), and
   `build.addons` neither limits nor widens that. What a binary carries and how it loads it
   is SIG-1258's entry above. The old hint on `UNLOADABLE_DEPENDENCY` is
-  gone from `bundleError()`: the plugin now loads every `.node` file in both
-  modes, so the error it explained cannot arise.
-
-  Pinned by `test/build-addons.test.ts`, which runs a real `sigil build` over a
-  copy of the `buildable` fixture for each rule and the real `@node-rs/xxhash`
-  for the claim that matters -- a listed build, copied away from every
-  `node_modules`, hashes `hello` from `addons/`, and an unlisted one runs where
-  it is installed and fails naming the package where it is not. Each rule was
-  sabotaged and failed its own test (review added the alias, the nameless manifest, the
-  listed alias and the unreadable-header note, each failing alone): matching nothing against `build.addons`
-  fails six, never leaving a package out fails five, leaving out the package
-  that loads the file and not the one the app imports fails the three-package
-  case alone, an empty emitted file fails the copy and the run, and removing the
-  missing-dependency warning, the unused-name warning, the overlap check and the
-  refusal of the app's own addon each fail their one case.
-
-- **`sigil build` carries the addons an app lists in `build.addons`, and leaves
-  every other package that reaches one as an import (SIG-1249).** A build
-  writes a directory of modules and has no binary to put a `.node` file in, so
-  until now a package that loaded one failed as `UNLOADABLE_DEPENDENCY` and the
-  error said to use `--external` or `sigil package`. The answer is the app's to
-  give and **nothing is guessed from its source**: `"build": { "addons":
-  ["@node-rs/xxhash"] }` in `sigil.json` names the packages whose addons the
-  build carries, and a package that reaches an addon and is not named is left
-  as an import, as if `--external` named it, with a note. The key is under
-  `build` beside `external`, which it is the other half of, and it has **no
-  flag**: which addons an app ships is a fact about the app, as `safelist` is,
-  and `--external` having one is not a reason for this to -- a flag would need a
-  way to say "none" that a file already has by leaving the name out. A name in
-  both `addons` and `external` is refused by `readSigilConfig()`, so `sigil
-  check` says it too, because `external` wins in the bundle and the entry in
-  `addons` would claim to carry something and carry nothing.
-
-  **The name is the package the app depends on, and it matches every addon that
-  package's code reaches.** `@node-rs/xxhash`, not the
-  `@node-rs/xxhash-darwin-arm64` it picks at run time, which is a different
-  package on every machine and not one an app lists. At `buildEnd` -- where
-  rolldown's graph is complete and nothing has been rendered -- the plugin
-  walks each `.node` module's importers upward, static and dynamic, and the
-  addon is carried when **any module on the way up belongs to a listed
-  package**, the file's own included. So listing the loader, the package in
-  front of the loader, or the platform package all carry it; the first is what
-  the note suggests, and what a manifest names.
-
-  **Layout: `<out>/addons/<name>-<hash16>.node`, loaded in place.** `addonKey()`
-  is the one definition of that name, shared with the Bun binary's embedded
-  file, and the hash is there so that two packages' `index.node` and two
-  versions of one never meet -- **not** to be checked. The cache-and-hash scheme
-  of `loadAddon()` does not apply to a directory, and that is the answer to the
-  ticket's question: `loadAddon()` exists because the bytes in a binary are not
-  a file `dlopen()` can load, so it writes one to the user's cache and checks it
-  on every start against a truncated or replaced copy. A build's addon **is** a
-  file, in the app's own directory, installed with the chunks beside it and
-  trusted exactly as they are -- nobody hashes `chunks/*.mjs` on every start --
-  so the module that stands in for the `.node` file is Node's own
-  `createRequire(import.meta.url)(fileURLToPath(<file>))`, which is what
-  `require('./x.node')` was before it was bundled. Nothing is written to a
-  cache, `@ttylabs/sigil/internal/addon` is not reached and a built app needs no
-  export of it, and Bun loads it the same way (measured on `examples/xxhash`
-  built and run under both, from a directory with no `node_modules`). The file's
-  location is `import.meta.ROLLUP_FILE_URL_<ref>`, rolldown's own, because a
-  command is a chunk in `chunks/` and the entry is not and which one a module
-  lands in is not known when it is loaded. The file is emitted as an asset, so it
-  is written, cleaned and listed in the size table with everything else the
-  build wrote.
-
-  **Which package is left as an import: the one the app's own code imports.**
-  Not the loader and not the platform package: `require('@node-rs/xxhash')` has
-  to resolve from `dist/` at run time, and it does only for a package the app
-  installs, which is the one its own `import` names -- under pnpm the platform
-  package is a sibling of the loader's real directory and resolves from nowhere
-  else. The plugin takes the modules that reach the addon, drops the app's own
-  (a module whose nearest manifest **that names a package**, or the app root,
-  is the app root -- which covers the generated entry under
-  `node_modules/.sigil/`, and is not fooled by a `{ "type": "module" }` under
-  `src/`, which review found made the app's own entry a "package" to leave
-  out), and keeps those imported by one of the app's own. What `external`
-  gets is **the name the app wrote in the import**, recorded by a `resolveId`
-  that watches the app's own bare imports, and not the manifest's `name`:
-  `external` matches specifiers, and `"hash": "npm:real-hash"` installs
-  `real-hash` as `hash`, where leaving `real-hash` out matched nothing and
-  the second pass found the addon again. A listed name matches the package's
-  own name or the one the app imports it by, so `hash` and `real-hash` both
-  carry. The note names the package left out and the **loader** to list, which is
-  the package of the module that imports the `.node` file. An addon the app's own
-  code imports, or a package it imports **by a path** (`../vendor/thing`), which
-  has no specifier `external` could match, has no package to leave out and is
-  refused. The same goes for a package reached through a `package.json`
-  `imports` entry or a tsconfig alias, and for source outside the app root that
-  imports one (review measured all three): the sentence names the loader to list in
-  `build.addons`, which **does** carry the addon in each of them, and then
-  `sigil package`. A tsconfig `paths` alias to a vendored package is the one
-  that is not refused: it builds, leaves the alias as an import nothing resolves at
-  run time, and the missing-`dependencies` warning is what says so. A second pass that
-  still reaches an addon is a `CLIError` saying so, never the retry's own
-  signal; no input is known to reach it, and it is not exercised.
-
-  **Two passes, and the first writes nothing.** Which packages those are is a
-  fact about the graph, and the graph is built by bundling, so `bundleApp()` is
-  `bundleOnce()` twice at most: the first stops at `buildEnd` with an
-  `ExternalizeAddons` -- before anything is rendered, minified, cleaned or
-  written -- and the second runs with `external` extended by what it named, and
-  reaches none of the addons. It goes through `refused`/`refusedWith`, because
-  rolldown wraps what a hook throws. Measured on `examples/xxhash`: 0.7 to 1.0
-  seconds for the build either way, on a loaded machine, so the retry is within
-  the noise. The second pass of an extension's shared form is given
-  `result.external` for the same reason, so it does not find it again. A
-  build with nothing unlisted runs once.
-
-  **What it tells whom.** Two notes, which are prose about what the build did
-  (`noteAddons()`, silenced by `--quiet`, uncounted): the package left as an
-  import, the addon and what it is for, and the line to add; and that an addon
-  was carried and is the machine's own. Two warnings, counted and located
-  (`addonDiagnostics()`): a package left as an import that is not in the app's
-  `dependencies`, `optionalDependencies` or `peerDependencies` -- `AppManifest.installed`,
-  which leaves out `devDependencies` because npm does not install those for
-  whoever installs the app -- and a name in `build.addons` that no addon was
-  reached from. **`sigil check` does not say the first**, and that is the answer
-  to "if the toolchain can tell": it cannot. Which package reaches an addon is
-  a fact about the module graph, check never builds one, and the only
-  alternative is scanning `node_modules` for `.node` files, which is the guess
-  the decision rules out and which misses the napi-rs shape, whose addon is in a
-  platform package nobody imports by name. `check` does validate the key and the
-  overlap, through the one reader.
-
-  **A copied addon is the build machine's own platform, architecture and
-  libc.** `sigil build` is not tied to a target, so there is nothing to
-  hold the addon against and `assertAddonsFit()` is not asked: the output
-  runs on the machine that built it and the note says so, naming
-  `darwin-arm64` or `linux-x64-musl`. A build that has to run on several
-  platforms leaves the package out of `addons` -- the import is what lets a
-  package manager install each machine's own addon -- or is packaged per
-  target with `sigil package`.
-
-  **`sigil package` is unchanged, and does not read the list.** It carries
-  every addon the bundle reaches, for the one target it builds (SIG-1246), and
-  `build.addons` neither limits nor widens that. How a binary should carry
-  and load every addon is SIG-1258's, and is not decided here. The old hint on `UNLOADABLE_DEPENDENCY` is
   gone from `bundleError()`: the plugin now loads every `.node` file in both
   modes, so the error it explained cannot arise.
 

@@ -328,6 +328,27 @@ describe('requireAddon', () => {
     expect(error?.message).toContain("Cannot find module 'some-pkg/native/x.node'");
   });
 
+  it('should load the copy of the version that asked, when two versions carry one path', () => {
+    // which copy was chosen is which one is read: each refuses before anything is written
+    const copy = (version: string) =>
+      embedded('pkg', 'x.node', {
+        hash: createHash('sha256').update(version).digest('hex'),
+        read: () => {
+          throw new Error(`read ${version}`);
+        },
+        version,
+      });
+    embedAddons([copy('1.4.0'), copy('1.7.0')]);
+    try {
+      expect(() => requireAddon('pkg', 'x.node', '1.7.0')).toThrow('read 1.7.0');
+      expect(() => requireAddon('pkg', 'x.node', '1.4.0')).toThrow('read 1.4.0');
+      // a module that names no version cannot be given either one
+      expect(() => requireAddon('pkg', 'x.node')).toThrow(/carries it twice \(1\.4\.0, 1\.7\.0\)/);
+    } finally {
+      embedAddons([]);
+    }
+  });
+
   it('should not claim a package it was not given by the name it carries', () => {
     embedAddons([embedded('a', 'x.node')]);
     try {

@@ -19,7 +19,14 @@
  * does not have saying nothing.
  */
 
-import { type Addon, type Libc, addonKey, addonName, binaryKind } from './addons.ts';
+import {
+  type Addon,
+  type Libc,
+  addonKey,
+  addonName,
+  binaryKind,
+  manifestVersion,
+} from './addons.ts';
 import type { Target } from './compile.ts';
 import { CLIError } from '@ttylabs/sigil';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
@@ -149,7 +156,7 @@ function readPackage(dir: string):
       name: typeof manifest.name === 'string' && manifest.name ? manifest.name : basename(real),
       optionalNames: Object.keys(manifest.optionalDependencies ?? {}),
       required: Object.keys(manifest.dependencies ?? {}),
-      version: typeof manifest.version === 'string' ? manifest.version : '0.0.0',
+      version: manifestVersion(manifest),
     };
   } catch {
     return undefined;
@@ -277,6 +284,29 @@ function nodeFilesIn(dir: string): string[] {
 }
 
 /**
+ * Whether a `.node` file's own header allows it on a target: the platform, the architecture and the
+ * libc it says, where it says them. A header that says nothing is not held against a file.
+ *
+ * @param kind - What the header says.
+ * @param target - What is being packaged for.
+ * @param libc - The libc of the target's binary.
+ * @returns Whether the file can load there.
+ */
+function headerFits(
+  kind: Pick<Addon, 'arches' | 'libc' | 'platform'>,
+  target: Target,
+  libc: Libc | undefined
+): boolean {
+  return (
+    kind.platform === undefined ||
+    !kind.arches.length ||
+    (kind.platform === target.platform &&
+      kind.arches.includes(target.arch) &&
+      (libc === undefined || kind.libc === undefined || kind.libc === libc))
+  );
+}
+
+/**
  * Every `.node` file a binary for a target carries, from the packages in the tree that are for it.
  *
  * A file is held to the target again by its own header, as `assertAddonsFit()` reads it: a package
@@ -305,15 +335,7 @@ export function addonsFor(
       const kind = binaryKind(new Uint8Array(readFileSync(file)));
       const path = relative(one.dir, file).split(sep).join('/');
 
-      if (
-        kind.platform !== undefined &&
-        kind.arches.length &&
-        !(
-          kind.platform === target.platform &&
-          kind.arches.includes(target.arch) &&
-          (libc === undefined || kind.libc === undefined || kind.libc === libc)
-        )
-      ) {
+      if (!headerFits(kind, target, libc)) {
         continue;
       }
 
@@ -554,7 +576,13 @@ export function embedsFor(
     const ownedBy = ownerDir(file, tree);
     const owner = tree.find((pkg) => pkg.dir === ownedBy);
 
-    if (files.has(file) || (owner !== undefined && !packageFits(owner.fields, target, libc))) {
+    // held to the target as `addonsFor()` holds a file, by its package and by its own header: a
+    // package that names no platform and ships every one's build would otherwise be carried whole
+    if (
+      files.has(file) ||
+      (owner !== undefined && !packageFits(owner.fields, target, libc)) ||
+      !headerFits(one, target, libc)
+    ) {
       continue;
     }
 
@@ -563,7 +591,7 @@ export function embedsFor(
       main: false,
       package: one.package,
       path: one.path,
-      version: owner?.version ?? '0.0.0',
+      version: owner?.version ?? manifestVersion({}),
     });
   }
 

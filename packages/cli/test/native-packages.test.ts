@@ -535,6 +535,38 @@ describe('what a binary is told to carry', () => {
     ]);
   });
 
+  it('should leave out an addon the bundle reached whose own header is for another platform', () => {
+    // a package that names no platform and ships every one's build beside each other
+    const root = app({ dependencies: { d: '1.0.0' } });
+    const dir = pkg(root, 'd', {}, { 'x.darwin-arm64.node': 'mac', 'x.linux-x64-gnu.node': 'lin' });
+    const tree = dependencyTree(root);
+    const reached = (path: string, platform: 'darwin' | 'linux', arch: string) => ({
+      arches: [arch],
+      dependents: [],
+      file: join(dir, path),
+      hash: path,
+      importers: [],
+      key: path,
+      libc: platform === 'linux' ? ('glibc' as const) : undefined,
+      name: path,
+      package: 'd',
+      path,
+      platform,
+      size: 3,
+    });
+    const both = [
+      reached('x.darwin-arm64.node', 'darwin', 'arm64'),
+      reached('x.linux-x64-gnu.node', 'linux', 'x64'),
+    ];
+
+    expect(embedsFor([], both, tree, darwin, undefined).map((one) => one.path)).toEqual([
+      'x.darwin-arm64.node',
+    ]);
+    expect(embedsFor([], both, tree, linux, 'glibc').map((one) => one.path)).toEqual([
+      'x.linux-x64-gnu.node',
+    ]);
+  });
+
   it('should write a Bun prelude that imports each file and registers the list before the bundle', () => {
     const prelude = bunPrelude(embeds(darwin));
 

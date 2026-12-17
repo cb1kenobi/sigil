@@ -417,17 +417,26 @@ export function loadEmbedded(addon: EmbeddedAddon, options: AddonOptions = {}): 
 /**
  * What a module `sigil package` generates for a `.node` file the bundle reaches gives to `require()`.
  *
- * Exact, by package and path: the module knows both. A binary that does not carry the file -- it is
- * for another platform than the one packaged for -- answers as a missing module does, which is what
- * a platform switch written as a chain of `try`s is waiting for.
+ * Exact, by package, path and version: the module knows all three, and two installed versions of a
+ * package are one name and one path -- so without the version one copy's JavaScript could load the
+ * other's binary. A binary that does not carry the file -- it is for another platform than the one
+ * packaged for -- answers as a missing module does, which is what a platform switch written as a
+ * chain of `try`s is waiting for.
  *
  * @param packageName - The package the file is in.
  * @param path - Where it is in the package.
+ * @param version - The version of the package, which a module made before it was passed leaves out.
  * @returns The addon's exports.
- * @throws An error with the code `MODULE_NOT_FOUND`, when the binary does not carry the file.
+ * @throws An error with the code `MODULE_NOT_FOUND`, when the binary does not carry the file, and
+ * an `Error` when it carries two that the call cannot tell apart.
  */
-export function requireAddon(packageName: string, path: string): unknown {
-  const addon = embeddedAddons().find((one) => one.package === packageName && one.path === path);
+export function requireAddon(packageName: string, path: string, version?: string): unknown {
+  const mine = embeddedAddons().filter(
+    (one) =>
+      one.package === packageName &&
+      (version === undefined || one.version === undefined || one.version === version)
+  );
+  const addon = mine.find((one) => one.path === path);
 
   if (addon === undefined) {
     throw Object.assign(
@@ -438,6 +447,8 @@ export function requireAddon(packageName: string, path: string): unknown {
     );
   }
 
+  // two copies the version does not tell apart are refused rather than picked between
+  assertOneCopy(packageName, addon, mine);
   return loadEmbedded(addon);
 }
 
