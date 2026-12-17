@@ -72,7 +72,10 @@ const MAX_ROWS = 20_000;
 const FIGURES: Readonly<Record<string, (stdout: string) => string>> = {
   'demos/canvas/03-links.js': (stdout) =>
     stdout.replace(/(with links)(\s+)(\d+)( bytes)/u, (_, label, space, count, unit) => {
-      const at = pathToFileURL(CHECKOUT).href.length - pathToFileURL(root).href.length;
+      // the address as `relocated()` writes it, not as `pathToFileURL()` would: on Windows that
+      // puts the current drive in front of `CHECKOUT`, three characters the capture never holds
+      const real = pathToFileURL(root).href;
+      const at = relocated(real, CHECKOUT, tmpdir()).length - real.length;
       const figure = String(Number(count) + at);
       return `${label}${space.slice(0, Math.max(1, space.length + count.length - figure.length))}${figure}${unit}`;
     }),
