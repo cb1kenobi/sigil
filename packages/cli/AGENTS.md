@@ -9502,12 +9502,69 @@ about what a valid app is would be the worse half of the feature.
   message says both. It reads the file's
   header (ELF, thin and universal Mach-O, PE) per **loader module**, so one
   package's addon is no answer for another's, and a file whose header says
-  nothing is not counted for or against. The libc a Linux file was linked
-  against is not in a header worth reading, so a musl addon packaged for a
-  glibc target is not caught. Under Bun every addon the bundle holds is
+  nothing is not counted for or against. A Linux file's C library is read too,
+  as the next paragraph records. Under Bun every addon the bundle holds is
   embedded, including those for other platforms, since the loader that picks
   between them runs on the target. Node builds only for the machine it runs on,
   so it never has the question.
+
+  **A musl addon is not a glibc one, and the file says which (SIG-1250).** The
+  check above compared a platform and an architecture, so a musl addon packaged
+  for a glibc target was carried and failed the first time it loaded -- on
+  Alpine packaging for a glibc target, or the reverse. `binaryKind()` now reads
+  the C library an ELF file was linked against, and `assertAddonsFit()` holds an
+  addon that says one to the target's. **The signal is the dynamic section's
+  `DT_NEEDED` list, with `PT_INTERP` beside it**, both read from the program
+  headers (what the loader reads, and what a stripped file keeps; section
+  headers are not). A shared object has no interpreter, so the needed list is
+  what an addon has: musl names `libc.musl-<arch>.so.1`, or the bare `libc.so`
+  that a build cross-linked against musl records, and glibc names `libc.so.6`
+  and the sonames only glibc has (`ld-linux*`, `libm.so.6`, `libdl.so.2`,
+  `libpthread.so.0`, `librt.so.1`). `libgcc_s.so.1` and `libstdc++.so.6` are on
+  both and count for neither. Measured on the 78 ELF `.node` files this reader calls Linux in the pnpm
+  store of the machine this was written on (oxfmt, oxlint, rolldown, lightningcss,
+  sharp, next-swc, keyring, tailwind oxide and a napi-rs example, over x64, arm64,
+  arm, riscv64, s390x and ppc64): all 42 glibc-built files read glibc and all 24
+  musl-built ones read musl, none read wrong, and the 3 OpenHarmony files (a
+  musl-based libc) read musl. A **bare `libc.so` is also what Android's Bionic
+  records**, beside `libdl.so` and `libm.so`, so a file that names any of
+  `libdl.so`, `libm.so`, `liblog.so` or `libandroid.so` is read as saying nothing
+  rather than as musl: that is 7 Android files, which the first version called
+  musl, and the 2 FreeBSD ones name no libc this reads. `.note`s were not read: the needed list was enough on every file.
+
+  **No libc signal is no refusal.** A file that names no libc at all -- statically
+  linked, a dependency on the compiler runtime alone, no dynamic section -- one
+  that names both, and one whose headers do not parse (an offset past the end, a
+  dynamic section with no string table, a truncated file) are `libc: undefined`,
+  "cannot tell", and are not held against any target, as a file whose header says
+  nothing about the platform is not. `elfLibc()` never throws and bounds every
+  read. It is the same rule as the rest of the file: a false refusal stops a
+  correct build, and a missed one costs the failure it always cost.
+
+  **What the target is, since a `Target` has no libc.** `targetLibc()` decides it:
+  the **host's own** target is the host's libc, because it embeds the `node` or
+  `bun` that is running (musl on Alpine), and every **other** Linux target is a
+  Bun cross-compile that embeds npm's default `@oven/bun-linux-<arch>`, which is
+  glibc (see "Baseline and musl" under the runtime entry). The host is asked of
+  `process.report`, whose `glibcVersionRuntime` is a string under glibc and absent
+  under musl, and failing that of the node executable's own interpreter; a host
+  that neither settles is `undefined` and refuses nothing. **Bun's
+  `linux-x64-musl` and `linux-arm64-musl` are not targets here**: `parseTarget()`
+  still refuses them -- `<platform>-<arch>` has no third part, so there is no
+  `--target linux-x64-musl` -- and its message now says what to do instead. A musl
+  binary is what `sigil package` makes **on a musl machine**; asking for one from
+  a glibc machine would mean embedding a runtime sigil does not verify today, and
+  adding that is its own decision, which is not taken here. The refusal names the
+  addon and its libc (`x.node (linux-x64-musl)`) and says which half is wrong, so
+  it is not the "another platform" one, and a package that is an
+  `optionalDependencies` entry is still a warning, now saying "another C library".
+  Pinned by `should refuse a musl addon for a glibc target`, its reverse, `should
+  not count an addon that says no libc against either target`, the ELF cases in
+  `the C library an ELF file was linked against` (written byte by byte by a helper
+  in the test, in the four layouts ELF has; no binary is committed) and a real
+  `sigil package` of a musl addon for a Linux target other than the host. Each
+  sabotaged both ways: `fits()` ignoring the libc fails the refusals, and counting
+  "no signal" as a mismatch fails the accepts.
 
   **What stays refused, what is only warned about, and why.**
   `assertAddonsCarried()` runs after the bundle and before the compile, with

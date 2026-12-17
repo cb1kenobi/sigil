@@ -217,7 +217,13 @@ written to your cache directory the first time the binary runs, checked against
 its SHA-256 on every start, and loaded from there. Pin the package's version
 exactly, because it is the addon installed on the machine that packages that
 ships. A target other than that machine's is refused when a package's addon is not
-for it and nothing installed is, and nothing is downloaded. The exception is a
+for it and nothing installed is, and nothing is downloaded. On Linux that
+includes the C library: a musl addon is refused for a glibc binary and the
+reverse, naming the addon, because it would fail the first time it loads. A
+binary is glibc for every Linux target but the machine's own and musl on a musl
+machine such as Alpine, where `--target` has no `-musl` spelling to ask for; an
+addon that does not say (a static one) is not refused. The one exception to all
+of that is a
 package that is the only `optionalDependencies` entry of every package importing
 it (`fsevents` under `chokidar`): that is a warning, and what imports it copes
 with its absence. So is a `.node` file the bundle does not reach (`bindings`,
