@@ -406,7 +406,7 @@ describe('the system monitor', () => {
     const app = mount({
       processes: [
         { ...proc(10, 5, 1), name: 'zeta' },
-        { ...proc(20, 9, 2), name: '\u00c4rger' },
+        { ...proc(20, 9, 2), name: '\u00e9lan' },
         { ...proc(30, 7, 3), name: 'bash' },
       ],
     });
@@ -416,8 +416,8 @@ describe('the system monitor', () => {
     const names = app
       .screen()
       .split('\n')
-      .flatMap((line) => /\d+ chris .*? (\u00c4rger|bash|zeta)/.exec(line)?.[1] ?? []);
-    expect(names).toEqual(['\u00c4rger', 'bash', 'zeta']);
+      .flatMap((line) => /\d+ chris .*? (\u00e9lan|bash|zeta)/.exec(line)?.[1] ?? []);
+    expect(names).toEqual(['bash', '\u00e9lan', 'zeta']);
   });
 
   it('should keep processes that tie in pid order, whichever way the column runs', async () => {
