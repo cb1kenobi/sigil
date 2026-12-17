@@ -69,7 +69,7 @@ const MAX_ROWS = 20_000;
  * every other line of the capture already says. `components/59-text-area` times itself, and a
  * figure is written as `0.50ms`, which is also a width that does not move a line's wrap.
  */
-const FIGURES: Readonly<Record<string, (stdout: string) => string>> = {
+export const FIGURES: Readonly<Record<string, (stdout: string) => string>> = {
   'demos/canvas/03-links.js': (stdout) =>
     stdout.replace(/(with links)(\s+)(\d+)( bytes)/u, (_, label, space, count, unit) => {
       // the address as `relocated()` writes it, not as `pathToFileURL()` would: on Windows that
@@ -77,7 +77,10 @@ const FIGURES: Readonly<Record<string, (stdout: string) => string>> = {
       const real = pathToFileURL(root).href;
       const at = relocated(real, CHECKOUT, tmpdir()).length - real.length;
       const figure = String(Number(count) + at);
-      return `${label}${space.slice(0, Math.max(1, space.length + count.length - figure.length))}${figure}${unit}`;
+      // right-aligned in the field the demo printed, so a figure with fewer digits than the real
+      // one is padded rather than moved a column left, and one with more keeps a space before it
+      const field = Math.max(space.length + count.length, figure.length + 1);
+      return `${label}${figure.padStart(field)}${unit}`;
     }),
   'demos/components/59-text-area.js': (stdout) => stdout.replaceAll(/\d+\.\d+ms/gu, '0.50ms'),
 };

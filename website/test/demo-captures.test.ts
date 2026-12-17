@@ -1,4 +1,4 @@
-import { capturedJson, captureDemo, captureDemos } from '../scripts/lib/demo-capture.ts';
+import { capturedJson, captureDemo, captureDemos, FIGURES } from '../scripts/lib/demo-capture.ts';
 import { demoCapture, demos } from '../src/lib/demo-data.ts';
 import assert from 'node:assert/strict';
 import { readdirSync } from 'node:fs';
@@ -121,5 +121,17 @@ describe('the figures a demo measures', () => {
     assert.match(text, /with links\s+\d+ bytes/u);
     // 898 bytes where the checkout was 44 characters, and 29 shorter at `/home/you/sigil`
     assert.equal(Number(/with links\s+(\d+) bytes/u.exec(text)?.[1]), 869);
+  });
+
+  it('should keep the byte count where the demo printed it, whatever its digits come to', () => {
+    const rewrite = FIGURES['demos/canvas/03-links.js']!;
+    // the demo right-aligns the count in four columns, so a figure that loses a digit to a shorter
+    // address is padded: one that moved a column left made the capture depend on the checkout
+    for (const count of [999, 1000, 1010, 9999]) {
+      const line = `with links     ${String(count).padStart(4)} bytes`;
+      const out = rewrite(line);
+      assert.equal(out.length, line.length, out);
+      assert.match(out, /^with links\s+\d+ bytes$/u);
+    }
   });
 });

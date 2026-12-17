@@ -1,13 +1,17 @@
 import type { Session } from './demo-session.ts';
 import { ctrl, KEYS } from '@ttylabs/sigil/testing';
 
-/** SGR mouse reports, which are what a terminal with `?1006` on writes. Positions are screen cells from 1. */
+/**
+ * SGR mouse reports, which are what a terminal with `?1006` on writes. Positions are screen cells
+ * from 1, and `held` adds a modifier's bit to the button: `ALT` makes a drag a block.
+ */
 const ESC = '\u001b';
+const ALT = 8;
 const mouse = {
-  down: (x: number, y: number) => `${ESC}[<0;${x};${y}M`,
-  drag: (x: number, y: number) => `${ESC}[<32;${x};${y}M`,
+  down: (x: number, y: number, held = 0) => `${ESC}[<${held};${x};${y}M`,
+  drag: (x: number, y: number, held = 0) => `${ESC}[<${32 + held};${x};${y}M`,
   move: (x: number, y: number) => `${ESC}[<35;${x};${y}M`,
-  up: (x: number, y: number) => `${ESC}[<0;${x};${y}m`,
+  up: (x: number, y: number, held = 0) => `${ESC}[<${held};${x};${y}m`,
   wheel: (way: 'down' | 'up', x: number, y: number) =>
     `${ESC}[<${way === 'up' ? 64 : 65};${x};${y}M`,
 };
@@ -62,8 +66,19 @@ export const SESSIONS: readonly Session[] = [
       { raw: [mouse.down(3, 4), mouse.drag(20, 4), mouse.drag(30, 5), mouse.up(30, 5)] },
       { keys: [ctrl('y')] },
       { keys: ['c'] },
+      // the copy's two-line status and the clear's one-line status each changed the canvas's height,
+      // so it has asked the terminal where it is again, and the report that finds out is spent on the
+      // asking: a press there would be lost and the drag after it select nothing. A move is the report
+      // given up, and selects nothing however it lands
+      { raw: [mouse.move(3, 9)] },
       {
-        raw: [mouse.down(3, 8), mouse.drag(8, 9), mouse.drag(8, 10), mouse.up(8, 10)],
+        // an alt-drag down the left pane: a block, which leaves the right pane's columns out
+        raw: [
+          mouse.down(3, 9, ALT),
+          mouse.drag(8, 10, ALT),
+          mouse.drag(10, 11, ALT),
+          mouse.up(10, 11, ALT),
+        ],
         poster: true,
       },
     ],
@@ -111,7 +126,8 @@ export const SESSIONS: readonly Session[] = [
       { raw: [mouse.move(8, 6), mouse.move(8, 8)] },
       { raw: [mouse.move(30, 8)] },
       { raw: [mouse.wheel('down', 8, 8), mouse.wheel('down', 8, 8), mouse.wheel('down', 8, 8)] },
-      { raw: [mouse.move(60, 7), mouse.down(60, 7), mouse.up(60, 7)], poster: true },
+      // on a row's text, below the overlay: past the end of it is the pane, which picks nothing
+      { raw: [mouse.move(45, 12), mouse.down(45, 12), mouse.up(45, 12)], poster: true },
     ],
   },
   {
@@ -155,17 +171,8 @@ export const SESSIONS: readonly Session[] = [
     starts: 'Project name',
     steps: [
       {
-        keys: [
-          KEYS.backspace,
-          KEYS.backspace,
-          KEYS.backspace,
-          KEYS.backspace,
-          KEYS.backspace,
-          'd',
-          'e',
-          'm',
-          'o',
-        ],
+        // `my-app` is a placeholder rather than a value, so there is nothing to erase first
+        keys: ['d', 'e', 'm', 'o'],
       },
       { keys: [KEYS.enter], shows: 'Access token' },
       { keys: ['s', 'e', 'c', 'r', 'e', 't'] },
