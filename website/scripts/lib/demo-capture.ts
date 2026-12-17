@@ -153,3 +153,21 @@ export async function recordSessions(): Promise<Record<string, Recorded>> {
   }
   return recorded;
 }
+
+/**
+ * JSON with every character a reader cannot see written as an escape.
+ *
+ * A demo that prints an emoji joined with U+200D prints the joiner, and `JSON.stringify()`
+ * writes it as it is -- a format character in a committed file, which `sources.test.ts` refuses
+ * for the reason it is refused everywhere: nobody reading a diff can tell it is there. The
+ * escape is the same string to `JSON.parse()`, so a capture reads back exactly as it was made.
+ *
+ * @param value - What to write.
+ * @returns Its JSON, indented by two.
+ */
+export function capturedJson(value: unknown): string {
+  return JSON.stringify(value, null, 2).replaceAll(
+    /[\p{Cf}\u2028\u2029\p{Default_Ignorable_Code_Point}\u2800]|(?! )\p{Zs}/gu,
+    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`
+  );
+}

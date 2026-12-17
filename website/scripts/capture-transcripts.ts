@@ -8,7 +8,7 @@ import {
   write,
 } from '../../packages/cli/test/guides.ts';
 import { captureComponents } from './lib/component-capture.ts';
-import { captureDemos, recordSessions } from './lib/demo-capture.ts';
+import { capturedJson, captureDemos, recordSessions } from './lib/demo-capture.ts';
 import { captureHome } from './lib/home-capture.ts';
 import { strip } from '@ttylabs/sigil/ansi';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -154,7 +154,7 @@ for (const [name, capture] of Object.entries(demos)) {
   const session = sessions[name];
   // the screen its recording is posted on is what its card draws, in place of the line it prints to say it cannot run
   const kept = session ? { ...capture, poster: session.poster } : capture;
-  writeFileSync(file, `${JSON.stringify(kept, null, 2)}\n`);
+  writeFileSync(file, `${capturedJson(kept)}\n`);
   if (session) {
     mkdirSync(join(sessionsDir, dirname(path)), { recursive: true });
     writeFileSync(join(sessionsDir, `${path}.cast`), session.cast);

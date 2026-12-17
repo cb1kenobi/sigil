@@ -1,4 +1,4 @@
-import { captureDemo, captureDemos } from '../scripts/lib/demo-capture.ts';
+import { capturedJson, captureDemo, captureDemos } from '../scripts/lib/demo-capture.ts';
 import { demoCapture, demos } from '../src/lib/demo-data.ts';
 import assert from 'node:assert/strict';
 import { readdirSync } from 'node:fs';
@@ -61,5 +61,16 @@ describe('the demos captures', () => {
         .map((demo) => `${demo.folder}/${demo.name}.json`)
         .toSorted()
     );
+  });
+});
+
+describe('a capture written down', () => {
+  it('should hold no character a reader of the diff cannot see, and read back the same', () => {
+    const capture = { code: 0, screen: 'family: \u{1F468}‍\u{1F469}, a b, plain space' };
+    const text = capturedJson(capture);
+
+    assert.doesNotMatch(text, /[‍ ]/u);
+    assert.match(text, /\\u200d/u);
+    assert.deepEqual(JSON.parse(text), capture);
   });
 });
