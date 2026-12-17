@@ -16,7 +16,7 @@ import {
 } from '../src/build/compile.ts';
 import { run } from '../src/index.js';
 import { serveRuntimes, stubBun } from './bun-cross.ts';
-import { copyFixture, linkedFixture } from './copy-fixture.ts';
+import { linkedFixture } from './copy-fixture.ts';
 import { exampleAddon } from './native-addon.ts';
 import { removeTempDir, tempDir } from './temp.ts';
 import { whichSync } from '@ttylabs/sigil/which';
@@ -1647,10 +1647,11 @@ export default {
 /**
  * `node-gyp-build` and `bindings` packaged and run (SIG-1258). Both look for the addon on disk before
  * they require it, so no loader hook can answer for them; the bundle puts a module in their place,
- * made for each package that imports one, which answers from what the binary carries. The real
- * packages are the vendored copies under `fixtures/vendored/`, over the one real addon
- * `examples/xxhash` installed, and the binary is run from an empty directory with no
- * `node_modules` anywhere near it.
+ * made for each package that imports one, which answers from what the binary carries. Neither real
+ * package is here, as a dependency or a copy: what is installed under each name is a stand-in that
+ * throws if it ever runs, so a binary that loads is one whose bundle answered the import itself.
+ * Every addon is the one real addon `examples/xxhash` installed, and the binary is run from an
+ * empty directory with no `node_modules` anywhere near it.
  *
  * Four packages share the one `node-gyp-build` and the one `bindings`: `gyp-a` has its addon under
  * `prebuilds/` with a tag that does not fit beside the one that does, `gyp-b` has a compiled one in
@@ -1668,18 +1669,25 @@ describe.each([
     const root = tempDir(`sigil-loaders-${runtime}-`);
     const out = join(root, 'out');
     const binary = join(out, binaryName('buildable', hostTarget()));
-    const vendored = join(fixtures, 'vendored');
     const here = `${process.platform}-${process.arch}`;
     const elsewhere = `${process.platform === 'darwin' ? 'linux' : 'darwin'}-${process.arch}`;
 
-    /** The app: the vendored loaders, four packages over them, and a command that loads each. */
+    /** The app: the two stand-ins, the packages over them, and a command that loads each. */
     function build(): string {
       const dir = linkedFixture(join(fixtures, 'buildable'), 'sigil-loaders-app-');
       const bytes = readFileSync(real!);
       const modules = join(dir, 'node_modules');
 
-      for (const name of ['node-gyp-build', 'bindings', 'file-uri-to-path']) {
-        copyFixture(join(vendored, name), join(modules, name));
+      for (const name of ['node-gyp-build', 'bindings']) {
+        mkdirSync(join(modules, name), { recursive: true });
+        writeFileSync(
+          join(modules, name, 'package.json'),
+          JSON.stringify({ main: 'index.js', name, version: '1.0.0' })
+        );
+        writeFileSync(
+          join(modules, name, 'index.js'),
+          `throw new Error('the stand-in for ${name} ran: sigil package answers an import of it itself');\n`
+        );
       }
 
       const add = (
@@ -1743,14 +1751,13 @@ describe.each([
         JSON.stringify({
           dependencies: {
             '@ttylabs/sigil': '*',
-            bindings: '1.5.0',
+            bindings: '1.0.0',
             bound: '1.0.0',
             'esm-loaders': '1.0.0',
-            'file-uri-to-path': '1.0.0',
             'gyp-a': '1.0.0',
             'gyp-b': '1.0.0',
             'gyp-none': '1.0.0',
-            'node-gyp-build': '4.8.4',
+            'node-gyp-build': '1.0.0',
           },
           name: 'buildable',
           type: 'module',

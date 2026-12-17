@@ -9830,12 +9830,16 @@ about what a valid app is would be the worse half of the feature.
   addon under a directory they read that the bundle does not reach. The old
   stray-addon scan is gone: it asked the same question less precisely.
 
-  The tests use the real packages. Neither is a dependency of this repository,
-  and adding one to a manifest for a test was the thing to avoid, so
-  `test/fixtures/vendored/` holds **verbatim copies** of `node-gyp-build` 4.8.4,
-  `bindings` 1.5.0 and `file-uri-to-path` 1.0.0 with their licenses, ignored by
-  the formatter and the linter so that the bytes stay theirs, and each package is
-  over the one real addon `examples/xxhash` installed.
+  **Neither package is used here, as a dependency or as a copy (Chris,
+  2026-12-17).** `node-gyp-build` is not code this repository takes on, and
+  `bindings` is eight years old and trivial; finding and loading an addon is
+  ours to write, and `gypBuild()` and `bindingsFor()` are that code. The tests
+  held verbatim copies of both under `test/fixtures/vendored/` for one review
+  round, and those are gone: the packaging test installs a stand-in under each
+  name whose module throws if it ever runs, so a binary that loads its addons is
+  one whose bundle answered the import itself -- which is the claim, and a
+  stronger one than the real loaders running would have made. Each package over
+  them is over the one real addon `examples/xxhash` installed.
 
   **Whether this makes `build.addons` unnecessary for `sigil package`: it
   already was, and still is not what this replaces.** `sigil package` never read
@@ -9849,7 +9853,7 @@ about what a valid app is would be the worse half of the feature.
   (the hook in a child process on Node and Bun, with a real addon),
   `packages/sigil/test/addon.test.ts` also holds `gypBuild()` and `bindingsFor()` (the
   selection, one case per rule of the original), `package-addon.test.ts` packages
-  the vendored loaders on both runtimes,
+  the packages that import them, over stand-ins that throw, on both runtimes,
   `packages/sigil/test/addon.test.ts` (`findAddon()`: suffix, segment boundary,
   longest, ambiguity) and `packages/cli/test/package-addon.test.ts` (a real
   `sigil package` per runtime: a literal path, a computed path through

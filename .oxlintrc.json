@@ -4,11 +4,7 @@
     "node": true,
     "es2024": true
   },
-  "ignorePatterns": [
-    "**/dist/**",
-    "**/test/parser/fixtures/**",
-    "packages/cli/test/fixtures/vendored/**"
-  ],
+  "ignorePatterns": ["**/dist/**", "**/test/parser/fixtures/**"],
   "rules": {
     "no-console": "off"
   }
