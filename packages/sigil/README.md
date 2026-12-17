@@ -8374,7 +8374,9 @@ by the second -- and the arrow `▲` or `▼` (`^`/`v` in ASCII) goes on the hea
 first press sorts the column its first way, which is ascending unless the column says
 `descendingFirst`, the second the other way, and the third puts the rows back in the
 order they came. `sort` is where it starts, or a `State` the clicks and digits write
-and the app may write; the names it takes are the columns' `key`s, or their places --
+and the app may write; `onSortChange(sort)` is called as a click, a digit or the control's `sortBy()` writes it
+(`undefined` for the one that clears it), and not for the sort it started with or a
+write of the app's own; the names it takes are the columns' `key`s, or their places --
 `'0'`, `'1'` -- for a column with none. The default order is `selectRow()`'s: numbers,
 dates and booleans by what they are, text case-folded, and an empty value last both
 ways. A column's `compare(a, b)` replaces it, `sortable: false` takes the column out,

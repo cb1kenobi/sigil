@@ -17194,6 +17194,22 @@ the probes and the sabotage pass are in
   `descendingFirst` is the one addition, for a column whose interesting end is the
   top (CPU, memory, a date): htop's first sort by CPU is the busiest process, and a
   table that needed two presses for that would teach the reader to press twice.
+- **`onSortChange` is the table telling the app what a person sorted by, and it
+  is called where the sort is written (SIG-383).** The system monitor wanted its
+  footer to say `sorted by cpu` however the sort changed, and a `State` the table
+  writes gives an app no way to hear a write that is not a frame late: an effect on
+  it runs at the next frame, and replaced a theme or a refusal the footer had said
+  in between. So `sortBy()` -- the one writer of a click, a digit and the control's
+  `sortBy(column)` -- calls `props.onSortChange?.(next)` straight after
+  `sort.set(next)`, the shape `onChange` has on `Checkbox` and `Slider`: called
+  with what the user's action produced, synchronously, and **not** for what the
+  app wrote. That is the two cases it is not called for, and both are the point: the
+  sort the table starts with is not news, and a sort the app writes to a `State` it
+  passed is one the app already knows, so a callback that echoed it would have the
+  app handling its own write twice. The clearing third click passes `undefined`
+  rather than being skipped, because the footer has to say the rows are in pid
+  order again. A table that is gone calls nothing, as `sortBy()` already writes
+  nothing. A function is checked at construction, like `onActivate`.
 - **One comparator, moved where both sorts can reach it.** `compareCells()` and the
   empty-last rule were `selectRow()`'s, written inline in its `resort()`. They are
   `table.ts`'s now -- `compareCells()` and `cellOrder(compare, descending)`, which
@@ -17457,9 +17473,8 @@ reason it gives; type-to-find, for the digits; dragging a column's edge; a
 horizontal axis, above; a range selection, the list's; `reveal()` turning to the
 page a key is on, where it is not on the one shown; `tail` over pages, which
 follows the last row of the page shown rather than turning to the last; and moving
-`examples/system-monitor` onto it, which is a change to that app's behaviour (it
-keeps the selection on a **row position** on purpose, its README says so) and
-belongs to whoever owns it.
+`examples/system-monitor` onto it, which SIG-383 did: the monitor keeps the selection on
+a **row position** on purpose, and `follow`'s default of `false` is that.
 
 ### The word for Enter is the caller's, given after the hosts (SIG-478)
 

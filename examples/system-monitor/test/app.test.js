@@ -353,10 +353,7 @@ describe('the system monitor', () => {
     expect(app.term.screen.lastInverse?.row).toBe(rowOf('proc-2'));
   });
 
-  it("should select the row that is clicked, through the table body's onMouse prop", async () => {
-    // the handler is a prop on a node inside a template, which is what a
-    // template could not do before SIG-305 -- so this is the one test that
-    // fails if the prop is dropped, where a key would not
+  it('should select the row that is clicked', async () => {
     const app = mount({
       colorLevel: 1,
       mouse: true,
@@ -372,14 +369,126 @@ describe('the system monitor', () => {
     expect(app.term.screen.lastInverse?.row).toBe(row);
   });
 
+  it('should say what a click on a heading sorted by, as s does', async () => {
+    const app = mount({ mouse: true, processes: [proc(1, 5, 9), proc(2, 90, 2), proc(3, 40, 3)] });
+    await app.step();
+    const row = app.term.viewport.findIndex((line) => line.includes('PID'));
+    const column = (app.term.viewport[row] ?? '').indexOf('MEM%') + 1;
+    expect(app.screen()).not.toContain('sorted by');
+
+    await app.press(`\x1b[<0;${column};${row + 1}M`, `\x1b[<0;${column};${row + 1}m`);
+    expect(app.screen()).toContain('MEM% ▼');
+    expect(app.screen()).toContain('sorted by mem');
+
+    // the third click on a heading clears the sort, and the rows are in pid order
+    await app.press(`\x1b[<0;${column};${row + 1}M`, `\x1b[<0;${column};${row + 1}m`);
+    await app.press(`\x1b[<0;${column};${row + 1}M`, `\x1b[<0;${column};${row + 1}m`);
+    expect(app.screen()).toContain('sorted by pid');
+  });
+
+  it('should say what a digit sorted by, once the table has the focus', async () => {
+    const app = mount({ mouse: true, processes: [proc(1, 5, 9), proc(2, 90, 2), proc(3, 40, 3)] });
+    await app.step();
+    // a click on a row gives the table the focus, which is what the digits need
+    const row = app.term.viewport.findIndex((line) => line.includes('proc-3'));
+    const column = (app.term.viewport[row] ?? '').indexOf('proc-3') + 1;
+    await app.press(`\x1b[<0;${column};${row + 1}M`, `\x1b[<0;${column};${row + 1}m`);
+    expect(app.screen()).not.toContain('sorted by');
+
+    // the fourth column is MEM%
+    await app.press('4');
+    expect(app.screen()).toContain('MEM% ▼');
+    expect(app.screen()).toContain('sorted by mem');
+  });
+
+  it('should not replace a later footer message with the sort it came after', async () => {
+    // one chunk, so no frame lands between the sort and the theme: a footer written
+    // at the next frame would say `sorted by mem` where the last thing done was a theme
+    const app = mount({ processes: [proc(1, 5, 9), proc(2, 90, 2)] });
+    await app.step();
+    await app.term.press('st');
+    await app.settle();
+    expect(app.screen()).toContain('theme: mono');
+    expect(app.screen()).not.toContain('sorted by');
+  });
+
   it('should cycle the sort column with s', async () => {
     const app = mount({ processes: [proc(1, 5, 9), proc(2, 90, 2), proc(3, 40, 3)] });
     await app.step();
     await app.press('s');
-    expect(app.screen()).toContain('MEM%▼');
+    expect(app.screen()).toContain('MEM% ▼');
     expect(app.screen()).toContain('sorted by mem');
     const first = /proc-(\d+)/.exec(app.screen().split('PID')[1] ?? '')?.[1];
     expect(first).toBe('1');
+  });
+
+  it('should order by pid, then by name, as s steps on', async () => {
+    const app = mount({
+      processes: [
+        { ...proc(10, 5, 1), name: 'bash' },
+        { ...proc(2, 9, 2), name: 'zsh' },
+        { ...proc(30, 7, 3), name: 'node' },
+      ],
+    });
+    await app.step();
+    const order = () =>
+      app
+        .screen()
+        .split('\n')
+        .flatMap((line) => /\d+ chris .*? (bash|zsh|node)\b/.exec(line)?.[1] ?? []);
+    expect(order()).toEqual(['zsh', 'node', 'bash']);
+    await app.press('s', 's');
+    expect(app.screen()).toContain('sorted by pid');
+    expect(order()).toEqual(['zsh', 'bash', 'node']);
+    await app.press('s');
+    expect(app.screen()).toContain('sorted by name');
+    expect(order()).toEqual(['bash', 'node', 'zsh']);
+  });
+
+  it('should order names by the locale, not by code unit', async () => {
+    const app = mount({
+      processes: [
+        { ...proc(10, 5, 1), name: 'zeta' },
+        { ...proc(20, 9, 2), name: '\u00e9lan' },
+        { ...proc(30, 7, 3), name: 'bash' },
+      ],
+    });
+    await app.step();
+    await app.press('s', 's', 's');
+    expect(app.screen()).toContain('sorted by name');
+    const names = app
+      .screen()
+      .split('\n')
+      .flatMap((line) => /\d+ chris .*? (\u00e9lan|bash|zeta)/.exec(line)?.[1] ?? []);
+    expect(names).toEqual(['bash', '\u00e9lan', 'zeta']);
+  });
+
+  it('should keep processes that tie in pid order, whichever way the column runs', async () => {
+    // the machine hands them over in any order; two at 0.0% must not trade places
+    // from one reading to the next, so the pid breaks the tie going up and going down
+    const app = mount({ processes: [proc(30, 0, 1), proc(10, 0, 1), proc(20, 0, 1)] });
+    await app.step();
+    const pids = () =>
+      app
+        .screen()
+        .split('\n')
+        .flatMap((line) => /proc-(\d+)/.exec(line)?.[1] ?? []);
+    expect(pids()).toEqual(['10', '20', '30']);
+    app.data.processes = [proc(20, 0, 1), proc(30, 0, 1), proc(10, 0, 1)];
+    await app.step();
+    expect(pids()).toEqual(['10', '20', '30']);
+  });
+
+  it('should keep the row when the selected process went away', async () => {
+    const app = mount({ processes: [proc(4, 5, 1), proc(5, 90, 2), proc(6, 40, 3)] });
+    await app.step();
+    await app.press('j'); // proc-6, the second row
+
+    // proc-6 exits: the highlight stays on the second row, which is proc-4 now
+    app.data.processes = [proc(4, 5, 1), proc(5, 90, 2)];
+    await app.step();
+    await killRow(app, 0);
+    expect(app.killed).toEqual([4]);
   });
 
   it('should filter on / and keep the filter on Enter', async () => {

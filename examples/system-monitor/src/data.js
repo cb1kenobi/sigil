@@ -249,23 +249,6 @@ export const SORTS = Object.freeze({
 export const SORT_ORDER = Object.freeze(['cpu', 'mem', 'pid', 'name']);
 
 /**
- * Sorts processes by one column, with the pid as the tie-break so that two
- * processes at 0.0% do not trade places every second.
- *
- * @param {readonly Process[]} list - The processes.
- * @param {keyof typeof SORTS} key - The column.
- * @returns {Process[]} A sorted copy.
- */
-export function sortProcesses(list, key) {
-  const desc = SORTS[key].desc;
-  return [...list].sort((a, b) => {
-    const order =
-      key === 'name' ? a.name.localeCompare(b.name) : /** @type {number} */ (a[key] - b[key]);
-    return (desc ? -order : order) || a.pid - b.pid;
-  });
-}
-
-/**
  * Keeps the processes whose name or user contains the query, ignoring case, or
  * whose pid is exactly the query. Exact for the pid because a number is not a
  * name: `/3` should find pid 3, not 13, 23 and 30 beside it.
@@ -304,67 +287,6 @@ export function refuseKill(pid, self) {
     return 'that is this monitor: quit with q';
   }
   return undefined;
-}
-
-/**
- * Which process is selected after the list changed under the selection.
- *
- * Whatever is now on the row the selection was on, clamped to the new length:
- * the highlight stays where the eye left it while a refresh re-sorts the
- * processes under it, rather than chasing one process up and down the table.
- * What was on that row is a pid, and it is the selection's row in `prev` that is
- * kept -- `next` is what fills it.
- *
- * A kill never trusts this to still name the process the dialog asked about: it
- * checks the pid and the start time against a fresh reading first.
- *
- * @param {readonly Process[]} prev - What was shown.
- * @param {readonly Process[]} next - What is shown now.
- * @param {number | undefined} pid - What was selected.
- * @returns {number | undefined} The pid to select.
- */
-export function reselect(prev, next, pid) {
-  if (next.length === 0) {
-    return undefined;
-  }
-  const at = prev.findIndex((p) => p.pid === pid);
-  return next[clamp(at < 0 ? 0 : at, 0, next.length - 1)]?.pid;
-}
-
-/**
- * The first visible row, so that the selected one stays on screen.
- *
- * @param {number} top - The current first visible row.
- * @param {number} selected - The selected row.
- * @param {number} rows - How many rows are visible.
- * @param {number} count - How many there are.
- * @returns {number} The new first visible row.
- */
-export function scrollTop(top, selected, rows, count) {
-  if (rows <= 0) {
-    return 0;
-  }
-  let next = top;
-  if (selected < next) {
-    next = selected;
-  } else if (selected >= next + rows) {
-    next = selected - rows + 1;
-  }
-  return clamp(next, 0, Math.max(0, count - rows));
-}
-
-/**
- * A fixed-length history: the newest value goes on the end and the oldest falls
- * off the front.
- *
- * @param {readonly number[]} list - The history so far.
- * @param {number} value - The new sample.
- * @param {number} cap - How many to keep.
- * @returns {number[]} A new array.
- */
-export function pushHistory(list, value, cap) {
-  const next = [...list, value];
-  return next.length > cap ? next.slice(next.length - cap) : next;
 }
 
 /**

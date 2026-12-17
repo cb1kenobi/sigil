@@ -696,6 +696,105 @@ describe('DataTable()', () => {
       expect(names().slice(0, 3)).toEqual(['b', 'a', 'gone']);
     });
 
+    describe('onSortChange', () => {
+      it('should say each sort a click on a heading made, and undefined for the one that clears it', () => {
+        const seen: (DataTableSort | undefined)[] = [];
+        const host = procs({ onSortChange: (by) => seen.push(by) });
+        clickHeading(host, 'NAME');
+        clickHeading(host, 'NAME');
+        clickHeading(host, 'NAME');
+        expect(seen).toEqual([
+          { column: 'name', descending: false },
+          { column: 'name', descending: true },
+          undefined,
+        ]);
+        // a column that starts descending is told in the direction it started
+        clickHeading(host, 'CPU%');
+        expect(seen.at(-1)).toEqual({ column: 'cpu', descending: true });
+        expect(seen).toHaveLength(4);
+      });
+
+      it('should say what a digit sorted by, and nothing for a digit that sorted nothing', () => {
+        const seen: (DataTableSort | undefined)[] = [];
+        const host = procs({
+          columns: [
+            ...COLUMNS.slice(0, 3),
+            { ...(COLUMNS[3] as DataTableColumn<Proc>), sortable: false },
+          ],
+          onSortChange: (by) => seen.push(by),
+        });
+        picture(host, 48);
+        press(host, '3');
+        press(host, '3');
+        press(host, '3');
+        // NAME does not sort, there is no fifth column, and Ctrl-1 is not a digit
+        press(host, '4');
+        press(host, '5');
+        press(host, '1', { ctrl: true });
+        clickHeading(host, 'NAME');
+        expect(seen).toEqual([
+          { column: 'cpu', descending: true },
+          { column: 'cpu', descending: false },
+          undefined,
+        ]);
+      });
+
+      it("should say what the control's sortBy() sorted by, as a click does", () => {
+        const seen: (DataTableSort | undefined)[] = [];
+        const host = procs({ onSortChange: (by) => seen.push(by) });
+        expect(control(host).sortBy('nope')).toBe(false);
+        expect(control(host).sortBy('pid')).toBe(true);
+        expect(seen).toEqual([{ column: 'pid', descending: false }]);
+      });
+
+      it('should have the new sort in the state by the time it is called, and call before any frame', () => {
+        const sort = new State<DataTableSort | undefined>(undefined);
+        const seen: (DataTableSort | undefined)[] = [];
+        const host = procs({
+          onSortChange: (by) => seen.push(sort.get() === by ? by : undefined),
+          sort,
+        });
+        const event = click();
+        heading(host, 'USER').onMouse?.(event);
+        // no flush(): a callback that waited for the next frame would not have run yet
+        expect(seen).toEqual([{ column: 'user', descending: false }]);
+      });
+
+      it('should not say the sort a table started with, nor one the app wrote itself', () => {
+        const seen: (DataTableSort | undefined)[] = [];
+        const sort = new State<DataTableSort | undefined>({ column: 'pid', descending: false });
+        const host = procs({ onSortChange: (by) => seen.push(by), sort });
+        picture(host, 48);
+        sort.set({ column: 'user', descending: true });
+        flush();
+        sort.set(undefined);
+        flush();
+        control(host).sort.set({ column: 'cpu', descending: false });
+        flush();
+        expect(seen).toEqual([]);
+        // and the app's write does not stop the next click being heard
+        clickHeading(host, 'NAME');
+        expect(seen).toEqual([{ column: 'name', descending: false }]);
+        const started: unknown[] = [];
+        procs({ onSortChange: (by) => started.push(by), sort: { column: 'name' } });
+        expect(started).toEqual([]);
+      });
+
+      it('should say nothing once the table is gone', () => {
+        const seen: unknown[] = [];
+        let host: Element | undefined;
+        const dispose = createRoot((done) => {
+          host = procs({ onSortChange: (by) => seen.push(by) });
+          return done;
+        });
+        flush();
+        dispose();
+        clickHeading(host as Element, 'NAME');
+        control(host as Element).sortBy('pid');
+        expect(seen).toEqual([]);
+      });
+    });
+
     it('should follow a sort an app writes, and refuse one that names no column', () => {
       const sort = new State<DataTableSort | undefined>(undefined);
       const host = procs({ sort });
@@ -1582,6 +1681,9 @@ describe('DataTable()', () => {
     );
     expect(() => DataTable({ columns: [], rowClass: 'hot' as never, rows: [] })).toThrow(
       'Expected data table rowClass to be a function'
+    );
+    expect(() => DataTable({ columns: [], onSortChange: 'no' as never, rows: [] })).toThrow(
+      'Expected data table onSortChange to be a function'
     );
     expect(() => DataTable({ columns: [], props: { onKey: () => {} } as never, rows: [] })).toThrow(
       'onKey'
