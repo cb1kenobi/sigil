@@ -72,6 +72,8 @@ import {
   reportMore,
   resolveOut,
   utilityRules,
+  addonDiagnostics,
+  noteAddons,
   warnEmptyShake,
   warnInlinedExternal,
   warnUnparsed,
@@ -159,7 +161,7 @@ const build: AnyCommand = command({
     // the `sigil` key is about where this build writes, which is only known
     // now. A warning, written and counted with the rest: the build is right
     // about what it writes and the manifest is the author's to change
-    const counts = reportMore(found, checkExtension(found.app, out), reported);
+    let counts = reportMore(found, checkExtension(found.app, out), reported);
 
     const name = binName(found, (argv.name as string | undefined) ?? config.name);
 
@@ -180,6 +182,9 @@ const build: AnyCommand = command({
       beforeWrite: (modules) => clean(out, guard, modules),
       bin,
       binName: name,
+      // the packages `sigil.json` lists, whose native addons are copied beside the output; any
+      // other package that reaches one is left as an import (SIG-1249)
+      carryAddons: config.addons ?? [],
       crashes: sigilConfig.crashes,
       defaultLocale: sigilConfig.locale,
       extension: wantsExtension(found.app),
@@ -214,6 +219,8 @@ const build: AnyCommand = command({
       ? await bundleApp({
           ...options,
           beforeWrite: undefined,
+          // what the first pass found to leave out, so that this one does not find it again
+          external: result.external,
           shared: true,
           updateCheck: undefined,
         }).catch((e: unknown) => {
@@ -232,6 +239,16 @@ const build: AnyCommand = command({
     warnEmptyShake(result.styles);
     warnUnparsed(result.styles, found.app.root);
     warnInlinedExternal(result.inlined);
+    noteAddons(result);
+    counts = reportMore(
+      found,
+      addonDiagnostics(result, {
+        installed: found.app.manifest.installed,
+        manifest: found.app.manifest.path,
+        root: found.app.root,
+      }),
+      counts
+    );
 
     writeSummary(
       [

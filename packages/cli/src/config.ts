@@ -57,6 +57,21 @@ export const CONFIG_FILE: string = CONFIG_FILES[0];
 /** What `sigil build` reads from the config. */
 export interface BuildConfig {
   /**
+   * Packages whose native addons `sigil build` carries beside the output (SIG-1249).
+   *
+   * A package that loads a `.node` file cannot be inlined, so a build left to itself imports it
+   * (what `external` says, said for it) and the package manager installs the addon for whatever
+   * machine runs the app. This is the app saying it wants the addon in `dist/` instead: the file
+   * of every package the list names, and of every package those load, is copied to
+   * `<out>/addons/` and the package's loaders read it from there. The copy is the build
+   * machine's own, so what it writes runs on that platform, architecture and C library only.
+   *
+   * The names are the packages an app depends on -- `@node-rs/xxhash`, not the
+   * `@node-rs/xxhash-darwin-arm64` it picks at run time. Not guessed from the app's source, and
+   * nothing here makes a package carry an addon that is not listed.
+   */
+  readonly addons?: readonly string[];
+  /**
    * Packages to import rather than inline.
    *
    * A native binding leaves no choice -- nothing inlines a `.node` -- and it
@@ -263,7 +278,7 @@ export interface SigilConfig {
 
 /** The fields each section may hold, as the one list `readSection()` picks by. */
 const FIELDS = {
-  build: ['external', 'name', 'out', 'safelist', 'shake', 'sourcemap'],
+  build: ['addons', 'external', 'name', 'out', 'safelist', 'shake', 'sourcemap'],
   package: ['out', 'runtime', 'target'],
   reference: ['out', 'snapshot'],
   updateCheck: ['distTag', 'package', 'path', 'prefix', 'registry', 'repo', 'type', 'url'],
@@ -292,6 +307,7 @@ const FIELDS = {
  * and the semantic checks are this tool's own.
  */
 export const CONFIG_SCHEMA: ConfigSchema = {
+  'build.addons': { multiple: true, type: 'string' },
   'build.external': { multiple: true, type: 'string' },
   'build.name': { type: 'string' },
   'build.out': { type: 'string' },
@@ -591,12 +607,22 @@ function readBuild(build: BuildConfig, file: string): BuildConfig {
   readName(build.out, 'build.out', file);
 
   for (const [field, names, what] of [
+    ['build.addons', build.addons, 'package names'],
     ['build.external', build.external, 'package names'],
     ['build.safelist', build.safelist, 'class names'],
   ] as const) {
     if (names?.some((name) => !name)) {
       throw new CLIError(`${file}: "${field}" must be an array of ${what}`);
     }
+  }
+
+  // one package cannot be both carried and left out: `external` wins in the bundle, so the entry in
+  // `addons` would be one that says it carries something and carries nothing
+  const both = build.addons?.find((name) => build.external?.includes(name));
+  if (both !== undefined) {
+    throw new CLIError(
+      `${file}: "${escapeControls(both)}" is in both "build.addons" and "build.external"; it is carried or it is left as an import, not both`
+    );
   }
 
   return build;

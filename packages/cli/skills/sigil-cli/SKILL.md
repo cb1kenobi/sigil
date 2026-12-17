@@ -239,6 +239,16 @@ does not run at build time. What follows from that:
 - Everything the app imports is inlined. A package listed in `external` (in
   `sigil.json`, or `--external`, repeatable) stays an import and must be
   installed where the app runs; that is for packages carrying a native binding.
+- **A package that loads a native addon (a `.node` file) is left as an import
+  unless `build.addons` lists it.** The build says so in a note naming the
+  package and the line to add, and warns when the package is not in
+  `dependencies`. Listed, the package is inlined and its addon is copied to
+  `addons/` beside the entry and loaded from there. That copy is the **build
+  machine's own** operating system, architecture and C library, and the output
+  runs there only; leave the package unlisted for a build that must run
+  anywhere. List the package the app depends on, not the platform package it
+  picks. `sigil check` cannot say which package reaches an addon -- only a
+  bundle knows -- so the notes and warnings are the build's.
   A dependency whose own `package.json` says `"sigil": { "external": ["node"] }`
   (`@ttylabs/pty` does) gets a warning when it is inlined, naming the
   `--external` to add: under Node it loads something from where it is installed.
@@ -279,6 +289,11 @@ examples is in the README's [Configuration](../../README.md#configuration).
   line turns back on what the file turned off.
 - `build.external` lists packages to import rather than inline. An app that
   declares any cannot be packaged.
+- `build.addons` lists packages whose native addons `sigil build` copies beside
+  the output (see "Output and `dist/`"). A name that is also in
+  `build.external` is an error, from `check` too, and a name that no addon is
+  reached from is a build warning. `sigil package` carries every addon it reaches
+  and ignores the list.
 - `build.sourcemap` writes the `.map` files (on by default). `build.shake`
   trims the utility stylesheet to the classes the source names (on by default),
   and `build.safelist` keeps classes the source builds dynamically -- a `?:`

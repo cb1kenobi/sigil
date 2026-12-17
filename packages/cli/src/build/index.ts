@@ -51,10 +51,15 @@ export {
 export {
   addonName,
   addonPlugin,
+  addonsBesidePlugin,
   assertAddonsFit,
   binaryKind,
+  describeAddon,
+  ExternalizeAddons,
   strayAddons,
   type Addon,
+  type AddonExternal,
+  type BesideOptions,
   type BinaryKind,
 } from './addons.ts';
 export {

@@ -31,7 +31,13 @@
  * input and ignored by every repository already.
  */
 
-import { addonPlugin, type Addon } from './addons.ts';
+import {
+  addonPlugin,
+  addonsBesidePlugin,
+  ExternalizeAddons,
+  type Addon,
+  type AddonExternal,
+} from './addons.ts';
 import { planExtensions } from './bundled-extensions.ts';
 import {
   compileTemplates,
@@ -285,6 +291,14 @@ export interface BundleOptions {
    * `BundleResult.addons`. See `addons.ts`.
    */
   readonly addons?: Runtime;
+  /**
+   * The packages whose native addons `sigil build` copies beside the output, from `build.addons`
+   * in `sigil.json` (SIG-1249). Ignored with `addons`, which carries every addon there is.
+   *
+   * Without either, nothing is carried and a package that reaches an addon is left as an import --
+   * the same answer a package nobody listed gets. `BundleResult.addonExternals` says which.
+   */
+  readonly carryAddons?: readonly string[];
   /** The tree to bake into the generated entry. */
   readonly tree: ResolvedTree;
   /**
@@ -375,8 +389,15 @@ export interface ShakenStyles {
 /** What the build produced. */
 export interface BundleResult {
   /**
-   * The native addons the bundle carries, when `BundleOptions.addons` asked for them; none
-   * otherwise (SIG-1246).
+   * The packages left as imports because they reach a native addon that nothing carries, and what
+   * each reaches (SIG-1249). Already in `external`. Empty when the bundle carries every addon it
+   * reaches -- always, for a binary.
+   */
+  readonly addonExternals: readonly AddonExternal[];
+  /**
+   * The native addons the bundle carries: all of them in a binary, when `BundleOptions.addons`
+   * asked for them (SIG-1246), and in a directory the ones `BundleOptions.carryAddons` names
+   * (SIG-1249).
    */
   readonly addons: readonly Addon[];
   /** The executable, as an absolute path. */
@@ -385,7 +406,10 @@ export interface BundleResult {
   readonly extension?: string;
   /** Everything written, the executable included, largest first. */
   readonly chunks: readonly BuiltChunk[];
-  /** What was left as an import rather than inlined, in the order given. */
+  /**
+   * What was left as an import rather than inlined, in the order given -- and then the packages
+   * `addonExternals` names, which a second pass over the same app has to be given as well.
+   */
   readonly external: readonly string[];
   /**
    * The physical path of every module in the graph, for a caller that writes
@@ -438,6 +462,11 @@ export interface BundleResult {
   // mean publishing a path that is guaranteed not to exist. That is the same
   // call `Command.file` got, for the same two reasons: unread, and wrong.
   /**
+   * The packages `carryAddons` listed that no addon was reached from, which is a name that is
+   * wrong, stale, or in `external` as well (SIG-1249). Sorted as given.
+   */
+  readonly unusedAddons: readonly string[];
+  /**
    * What shaking the utility sheet came to, or `undefined` when nothing in the
    * app called `utilitySheet()` -- which is most apps, since it is opt-in.
    *
@@ -474,10 +503,33 @@ export interface BundleResult {
 /**
  * Bundles an app.
  *
+ * A package that reaches a native addon nothing carries is left as an import, which only the graph
+ * can say: the first pass stops at the end of the build, before it renders or writes a byte, and
+ * the second runs with those packages in `external` (SIG-1249). Nothing is written by the first,
+ * so what a refused build leaves in the output directory is what it always left.
+ *
  * @param options - The app, the tree, and where the output goes.
  * @returns What it wrote.
  */
 export async function bundleApp(options: BundleOptions): Promise<BundleResult> {
+  try {
+    return await bundleOnce(options);
+  } catch (error: unknown) {
+    if (!(error instanceof ExternalizeAddons)) {
+      throw error;
+    }
+
+    const again = await bundleOnce({
+      ...options,
+      external: [...(options.external ?? []), ...error.found.map((one) => one.package)],
+    });
+
+    return { ...again, addonExternals: error.found };
+  }
+}
+
+/** One pass of `bundleApp()`. */
+async function bundleOnce(options: BundleOptions): Promise<BundleResult> {
   const restoreNames = nameRestorer(COMPONENT_NAMES);
   const {
     addons: addonRuntime,
@@ -485,6 +537,7 @@ export async function bundleApp(options: BundleOptions): Promise<BundleResult> {
     beforeWrite,
     bin,
     binName,
+    carryAddons = [],
     crashes,
     defaultLocale,
     extension = false,
@@ -577,7 +630,19 @@ export async function bundleApp(options: BundleOptions): Promise<BundleResult> {
   ].flatMap((it) => (it.scope === undefined ? [] : [it.scope]));
 
   // what the bundle carries of native addons: nothing unless a binary is being made
-  const carrying = addonRuntime ? addonPlugin({ input, runtime: addonRuntime }) : undefined;
+  const embedding = addonRuntime ? addonPlugin({ input, runtime: addonRuntime }) : undefined;
+  const beside = addonRuntime
+    ? undefined
+    : addonsBesidePlugin({
+        carry: carryAddons,
+        // an error is thrown as itself, so the pass that catches it can read what it holds
+        refuse(error) {
+          refused = error.message;
+          refusedWith = error;
+        },
+        root: app.root,
+      });
+  const carrying = (embedding ?? beside)!;
   const unresolved: RolldownLog[] = [];
   // a template that cannot be compiled, collected rather than thrown out of the
   // hook: rolldown folds a hook's throw into an aggregated message with the
@@ -681,7 +746,7 @@ export async function bundleApp(options: BundleOptions): Promise<BundleResult> {
     },
     platform: 'node',
     plugins: [
-      ...(carrying ? [carrying.plugin] : []),
+      carrying.plugin,
       ...(scopes.length && generated ? [sharedRuntime(scopes, generated.file)] : []),
       {
         name: 'sigil:update-check',
@@ -1156,7 +1221,8 @@ export async function bundleApp(options: BundleOptions): Promise<BundleResult> {
     }
 
     return {
-      addons: carrying?.addons() ?? [],
+      addonExternals: [],
+      addons: carrying.addons(),
       bin: executable,
       chunks,
       ...(generated?.extension && !shared && { extension: join(out, EXTENSION_FILE) }),
@@ -1174,6 +1240,7 @@ export async function bundleApp(options: BundleOptions): Promise<BundleResult> {
       templates,
       modules,
       importsCheck,
+      unusedAddons: beside?.unused() ?? [],
       usesUpdateCheck,
     };
   } finally {
@@ -1396,14 +1463,7 @@ export function bundleError(error: unknown): Error {
             log.code === 'UNRESOLVED_IMPORT' && log.exporter !== undefined
               ? unresolvedImport(log)
               : firstLine(log.message);
-          // a native addon, which is what a package carrying one gets from `sigil build` and what
-          // `sigil package` carries in a binary instead (SIG-1246). Said once, after the line
-          // rolldown wrote, rather than the line rewritten
-          const hint =
-            log.code === 'UNLOADABLE_DEPENDENCY' && message.trimEnd().endsWith('.node')
-              ? '\n  A native addon cannot be inlined into the files "sigil build" writes. Name its package with --external, or run "sigil package", which carries the addon inside the binary.'
-              : '';
-          return logDiagnostic(log, `${message}${hint}${log.frame ? `\n${log.frame}` : ''}`, '');
+          return logDiagnostic(log, `${message}${log.frame ? `\n${log.frame}` : ''}`, '');
         })
         .toSorted(byLocation)
     );

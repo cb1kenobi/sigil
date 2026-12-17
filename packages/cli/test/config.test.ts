@@ -55,6 +55,12 @@ describe('reading it', () => {
     });
   });
 
+  it('should read the packages whose native addons a build carries (SIG-1249)', () => {
+    expect(withConfig({ build: { addons: ['@node-rs/xxhash', 'keytar'] } }).build).toStrictEqual({
+      addons: ['@node-rs/xxhash', 'keytar'],
+    });
+  });
+
   it('should read a file holding nothing the same way as no file at all', () => {
     // the two really are the same state, and the old reader distinguished them
     // only by returning early
@@ -119,6 +125,22 @@ describe('refusing what it cannot mean', () => {
 
   it('should refuse an empty name in that list', () => {
     expect(() => withConfig({ build: { external: ['ok', ''] } })).toThrow(/array of package/);
+  });
+
+  it('should refuse a string, and an empty name, where the packages to carry were meant (SIG-1249)', () => {
+    expect(() => withConfig({ build: { addons: '@node-rs/xxhash' } })).toThrow(
+      /Invalid value for "build\.addons" in sigil\.json: Expected a list of values/
+    );
+    expect(() => withConfig({ build: { addons: ['ok', ''] } })).toThrow(
+      '"build.addons" must be an array of package names'
+    );
+  });
+
+  it('should refuse a package that is both carried and left as an import (SIG-1249)', () => {
+    // `external` wins in the bundle, so an entry in both would say it carries something and carry nothing
+    expect(() => withConfig({ build: { addons: ['a', 'b'], external: ['c', 'b'] } })).toThrow(
+      'sigil.json: "b" is in both "build.addons" and "build.external"'
+    );
   });
 
   it('should refuse a string where a list of classes was meant', () => {
