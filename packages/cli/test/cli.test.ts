@@ -439,7 +439,7 @@ describe('@ttylabs/cli', () => {
       // a path that stopped resolving would pass this suite by checking
       // nothing, which is the failure mode a list of paths has
       expect(examples.length).toBeGreaterThan(0);
-      expect(manifests).toHaveLength(10 + examples.length);
+      expect(manifests).toHaveLength(11 + examples.length);
       for (const { json, path } of manifests) {
         expect(json.name, `${path} has no name`).toBeDefined();
       }
@@ -504,7 +504,7 @@ describe('@ttylabs/cli', () => {
       const peered = manifests.filter(
         ({ path }) => path.startsWith('packages/') && path !== 'packages/sigil/package.json'
       );
-      expect(peered.map(({ path }) => path)).toHaveLength(6);
+      expect(peered.map(({ path }) => path)).toHaveLength(7);
 
       for (const { json, path } of peered) {
         expect(json.peerDependencies?.['@ttylabs/sigil'], `${path} peer`).toBe('workspace:^');
