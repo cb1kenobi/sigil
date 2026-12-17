@@ -3014,8 +3014,11 @@ example's, which is the claim SIG-712 makes and `cloud-shell` already made once.
   16.7 ms** (the script prints that share), with a p95 of 76 ms, and at 1,000 replies it is the
   same 45% with a p95 of 278 ms. Measured in chunks of fifty pieces with the windowing off, the
   medians alternate between about 1.5 ms and 40 to 60 ms over the same 28,000-element tree, so
-  the layout is incremental for some pieces and not for the others; which kind is the second was
-  not isolated here. Letting a piece through is 0.02 ms and 47 to 55 elements change a piece in
+  the layout is incremental for some pieces and not for the others. SIG-1253 isolated which: a
+  rebuilt reply of more than 64 new elements was more changes than the bound allowed and laid the
+  whole tree out, and an edit that climbed above a message placed every node beneath the
+  scrolled transcript again; both are fixed in the engine and recorded under "Incremental
+  layout" in `packages/sigil/src/layout/AGENTS.md`. Letting a piece through is 0.02 ms and 47 to 55 elements change a piece in
   both populations, so the frame is all of it. A frame at 60 a second is 16.7 ms and the real
   assistant's `pace` is 25 ms between pieces, so half the pieces taking a frame or more, with a
   p95 of several frames, is a reply that stutters while the prompt is typed into the same loop.

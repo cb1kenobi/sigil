@@ -77,6 +77,17 @@ describe('a target', () => {
     expect(() => parseTarget(text)).toThrow(/is not a target/);
   });
 
+  it.each(['linux-x64-musl', 'linux-arm64-musl'])(
+    'should say what to do instead of %s, which Bun has and a target here does not (SIG-1250)',
+    (text) => {
+      expect(() => parseTarget(text)).toThrow(
+        /is not a target.*no musl target.*packaging on a musl machine/s
+      );
+      // the hint is for the spelling that was asked for, and is not added to every refusal
+      expect(() => parseTarget('darwin-aarch64')).not.toThrow(/musl/);
+    }
+  );
+
   it('should name the host as one of the targets it offers', () => {
     // not merely "returns something": a host whose label is not in the list is
     // a host no `--target` could have named, so the default would be
