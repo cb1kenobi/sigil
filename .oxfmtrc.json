@@ -22,6 +22,7 @@
     "**/test/parser/fixtures/**",
     "packages/cli/command-surface.json",
     "packages/cli/test/fixtures/annotated-app/skills/**",
+    "packages/cli/test/fixtures/vendored/**",
     "website/src/reference/**",
     "website/src/transcripts/components/**"
   ],

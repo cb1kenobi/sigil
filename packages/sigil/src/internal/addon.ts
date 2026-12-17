@@ -34,7 +34,15 @@ import { cache } from '../paths.js';
 import { CLIError } from '../util/cli-error.js';
 import { escapeControls } from '../util/escape-controls.js';
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -428,6 +436,353 @@ export function requireAddon(packageName: string, path: string): unknown {
   }
 
   return loadEmbedded(addon);
+}
+
+/**
+ * What `loadEmbedded()` does for a path: the file the addon is written to, which holds exactly it.
+ *
+ * @param addon - The addon.
+ * @param options - Where to write it.
+ * @returns Its path.
+ */
+function extractEmbedded(addon: EmbeddedAddon, options: AddonOptions = {}): string {
+  return extractAddon(addon.name, addon.hash, addon.size, addon.read, options);
+}
+
+/** The platform, architecture and C library as `node-gyp-build` reads them. */
+function prebuildTarget(): { arch: string; armv: string; libc: string; platform: string } {
+  const arch = process.arch;
+  const platform = process.platform;
+  const variables = (process.config as { variables?: { arm_version?: string } } | undefined)
+    ?.variables;
+
+  return {
+    arch,
+    armv: process.env.ARM_VERSION || (arch === 'arm64' ? '8' : variables?.arm_version) || '',
+    libc:
+      process.env.LIBC ||
+      (platform === 'linux' && existsSync('/etc/alpine-release') ? 'musl' : 'glibc'),
+    platform,
+  };
+}
+
+/** What `parseTags()` reads off a prebuild's file name: `node.napi.glibc.node`, `node.abi115.node`. */
+interface PrebuildTags {
+  abi?: string;
+  armv?: string;
+  libc?: string;
+  napi?: boolean;
+  runtime?: string;
+  specificity: number;
+  uv?: string;
+}
+
+/** `node-gyp-build`'s `parseTags()`: what a file name says about the runtime it is for. */
+function parseTags(file: string): PrebuildTags | undefined {
+  const parts = file.split('.');
+  const tags: PrebuildTags = { specificity: 0 };
+
+  if (parts.pop() !== 'node') {
+    return undefined;
+  }
+
+  for (const tag of parts) {
+    if (tag === 'node' || tag === 'electron' || tag === 'node-webkit') {
+      tags.runtime = tag;
+    } else if (tag === 'napi') {
+      tags.napi = true;
+    } else if (tag.startsWith('abi')) {
+      tags.abi = tag.slice(3);
+    } else if (tag.startsWith('uv')) {
+      tags.uv = tag.slice(2);
+    } else if (tag.startsWith('armv')) {
+      tags.armv = tag.slice(4);
+    } else if (tag === 'glibc' || tag === 'musl') {
+      tags.libc = tag;
+    } else {
+      continue;
+    }
+
+    tags.specificity++;
+  }
+
+  return tags;
+}
+
+/** What one embedded file is, where `node-gyp-build` looks for it. */
+interface Prebuild {
+  readonly addon: EmbeddedAddon;
+  /** What is before `prebuilds/` or `build/`: where in the package the directory is. */
+  readonly prefix: string;
+  /** `build/Release`, or `prebuilds/<tuple>`. */
+  readonly place: string;
+}
+
+/**
+ * Which of a package's addons `node-gyp-build` would load, by its own rules.
+ *
+ * `build/Release` and then `build/Debug` first unless `PREBUILDS_ONLY` is set, then the
+ * `prebuilds/<platform>-<arch>` directory -- a single-architecture one before a universal one -- and in
+ * it the file whose tags (`node.napi.glibc.node`) fit the runtime best: the runtime itself before
+ * a `napi` one, an `abi` before either, then the most tags. The binary carries only what fits its
+ * target, so this is the choice among those. A package with more than one such directory is read
+ * at the one the caller's `dir` ends with, and otherwise at the shallowest.
+ *
+ * @param addons - The addons of the package that asked.
+ * @param dir - What it passed.
+ * @returns The addon, or `undefined` when none fits.
+ */
+function choosePrebuild(addons: readonly EmbeddedAddon[], dir: string): EmbeddedAddon | undefined {
+  const { arch, armv, libc, platform } = prebuildTarget();
+  const abi = process.versions.modules;
+  const uv = (process.versions.uv ?? '').split('.')[0];
+  const found: Prebuild[] = [];
+
+  for (const addon of addons) {
+    const match =
+      /^(?:(.*)\/)?((?:build\/(?:Release|Debug))|(?:prebuilds\/[^/]+))\/[^/]+\.node$/.exec(
+        addon.path
+      );
+
+    if (match?.[2] !== undefined) {
+      found.push({ addon, place: match[2], prefix: match[1] ?? '' });
+    }
+  }
+
+  const from = slashed(dir);
+  const prefixes = [...new Set(found.map((one) => one.prefix))].sort((a, b) => {
+    const named = (prefix: string): number =>
+      prefix !== '' && (from === prefix || from.endsWith(`/${prefix}`)) ? 0 : 1;
+    return named(a) - named(b) || a.length - b.length;
+  });
+
+  for (const prefix of prefixes) {
+    const here = found.filter((one) => one.prefix === prefix);
+
+    if (!process.env.PREBUILDS_ONLY) {
+      for (const place of ['build/Release', 'build/Debug']) {
+        const first = here
+          .filter((one) => one.place === place)
+          .map((one) => one.addon)
+          .sort((a, b) => (a.path < b.path ? -1 : 1))[0];
+
+        if (first) {
+          return first;
+        }
+      }
+    }
+
+    const tuples = [...new Set(here.map((one) => one.place))]
+      .filter((place) => place.startsWith('prebuilds/'))
+      .map((place) => {
+        const [os, architectures, ...more] = place.slice('prebuilds/'.length).split('-');
+        return { architectures: (architectures ?? '').split('+'), more, os, place };
+      })
+      .filter(
+        (tuple) =>
+          tuple.more.length === 0 &&
+          tuple.os === platform &&
+          tuple.architectures.every(Boolean) &&
+          tuple.architectures.includes(arch)
+      )
+      .sort((a, b) => a.architectures.length - b.architectures.length);
+    const tuple = tuples[0];
+
+    if (tuple === undefined) {
+      continue;
+    }
+
+    const candidates = here
+      .filter((one) => one.place === tuple.place)
+      .map((one) => ({ addon: one.addon, tags: parseTags(one.addon.path.split('/').pop() ?? '') }))
+      .filter((one): one is { addon: EmbeddedAddon; tags: PrebuildTags } => {
+        const tags = one.tags;
+
+        return (
+          tags !== undefined &&
+          (tags.runtime === undefined || tags.runtime === 'node') &&
+          !(tags.abi && tags.abi !== abi && !tags.napi) &&
+          !(tags.uv && tags.uv !== uv) &&
+          !(tags.armv && tags.armv !== armv) &&
+          !(tags.libc && tags.libc !== libc)
+        );
+      })
+      .sort((a, b) => {
+        if (a.tags.runtime !== b.tags.runtime) {
+          return a.tags.runtime === 'node' ? -1 : 1;
+        }
+        if (a.tags.abi !== b.tags.abi) {
+          return a.tags.abi ? -1 : 1;
+        }
+        if (a.tags.specificity !== b.tags.specificity) {
+          return a.tags.specificity > b.tags.specificity ? -1 : 1;
+        }
+        return 0;
+      });
+
+    if (candidates[0]) {
+      return candidates[0].addon;
+    }
+  }
+
+  return undefined;
+}
+
+/** What `gypBuild()` answers with: the `node-gyp-build` function, and its two ways of naming a file. */
+export interface GypBuild {
+  (dir?: string): unknown;
+  /** The path of the file, written out of the binary. */
+  path(dir?: string): string;
+  /** The same as `path()`. */
+  resolve(dir?: string): string;
+}
+
+/** Whoever asked, and what that package carries, for the line that says there is nothing to load. */
+function carriedBy(packageName: string, addons: readonly EmbeddedAddon[]): string {
+  return addons.length
+    ? addons.map((one) => escapeControls(one.path)).join(', ')
+    : 'no native addon for this platform';
+}
+
+/**
+ * `node-gyp-build`, for the package `packageName`, answering from the binary (SIG-1258).
+ *
+ * `sigil package` replaces the `node-gyp-build` a package imports with a module that calls this
+ * with that package's name. The package passes its `__dirname`, which says nothing in a bundle --
+ * every module's is the executable's directory, or `/$bunfs/root` under Bun, measured on both -- so
+ * what picks the package's files is **who imported**, known at build time, and not where.
+ * `dir` is read only to choose between two directories of prebuilds in one package. Whatever fits is
+ * written out of the binary and loaded; nothing that does is the error the original throws.
+ *
+ * Not carried over: `<NAME>_PREBUILD`, which names a directory on disk and so is the package's own
+ * business, and the `prebuilds` next to the executable. `load.parseTags` and the other helpers
+ * node-gyp-build exports for its own tests are not here.
+ *
+ * @param packageName - The package that imported `node-gyp-build`.
+ * @returns The function that package calls.
+ */
+export function gypBuild(packageName: string): GypBuild {
+  const choose = (dir?: string): EmbeddedAddon => {
+    const mine = embeddedAddons().filter((one) => one.package === packageName);
+    const given = dir === undefined || dir === '' ? '.' : dir;
+    const found = choosePrebuild(mine, given);
+
+    if (found !== undefined) {
+      return found;
+    }
+
+    const { arch, armv, libc, platform } = prebuildTarget();
+    const target = [
+      `platform=${platform}`,
+      `arch=${arch}`,
+      'runtime=node',
+      `abi=${process.versions.modules}`,
+      `uv=${(process.versions.uv ?? '').split('.')[0]}`,
+      armv ? `armv=${armv}` : '',
+      `libc=${libc}`,
+      `node=${process.versions.node}`,
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    throw new Error(
+      `No native build was found for ${target}\n    in: ${escapeControls(packageName)}, which carries ${carriedBy(packageName, mine)}\n    loaded from: ${escapeControls(given)}\n`
+    );
+  };
+
+  const path = (dir?: string): string => extractEmbedded(choose(dir));
+
+  return Object.assign((dir?: string): unknown => loadEmbedded(choose(dir)), {
+    path,
+    resolve: path,
+  });
+}
+
+/** What `bindings()` takes besides a name. */
+export interface BindingsOptions {
+  readonly bindings?: string;
+  /** Answer with the path instead of the addon. */
+  readonly path?: boolean;
+}
+
+/** What `bindingsFor()` answers with. */
+export type Bindings = (options?: BindingsOptions | string) => unknown;
+
+/**
+ * `bindings`, for the package `packageName`, answering from the binary (SIG-1258).
+ *
+ * The real one finds the module's root by reading a stack trace and then walking up looking for a
+ * `package.json`, which in a bundle is the bundle. Which package asked is known at build time instead:
+ * the module `sigil package` puts in place of `bindings` is made for each importing package. The name
+ * is looked for in the directories `bindings` tries, in the order it tries them, among what the
+ * package carries; `bindings.getRoot` and `getFileName` are not here, nor are the `try` and
+ * `module_root` options, which name places on disk.
+ *
+ * @param packageName - The package that imported `bindings`.
+ * @returns The function that package calls.
+ * @throws An error with `tries` listing the places looked, as the original, when none holds the file.
+ */
+export function bindingsFor(packageName: string): Bindings {
+  return (options) => {
+    const given = typeof options === 'string' ? { bindings: options } : (options ?? {});
+    const name = given.bindings ?? 'bindings.node';
+    const wanted = name.endsWith('.node') ? name : `${name}.node`;
+    const version = process.versions.node;
+    const { arch, platform } = process;
+    const places = [
+      'build',
+      'build/Debug',
+      'build/Release',
+      'out/Debug',
+      'Debug',
+      'out/Release',
+      'Release',
+      'build/default',
+      `${process.env.NODE_BINDINGS_COMPILED_DIR || 'compiled'}/${version}/${platform}/${arch}`,
+      'addon-build/release/install-root',
+      'addon-build/debug/install-root',
+      'addon-build/default/install-root',
+      `lib/binding/node-v${process.versions.modules}-${platform}-${arch}`,
+    ];
+    const mine = embeddedAddons().filter((one) => one.package === packageName);
+    const rank = (addon: EmbeddedAddon): number => {
+      const parts = addon.path.split('/');
+
+      if (parts.pop() !== wanted) {
+        return -1;
+      }
+
+      const directory = parts.join('/');
+      return places.findIndex((place) => directory === place || directory.endsWith(`/${place}`));
+    };
+    const found = mine
+      .map((addon) => ({ addon, rank: rank(addon) }))
+      .filter((one) => one.rank !== -1)
+      .sort((a, b) => a.rank - b.rank)[0];
+
+    if (found === undefined) {
+      const tries = places.map((place) => `${escapeControls(packageName)}/${place}/${wanted}`);
+
+      throw Object.assign(
+        new Error(
+          `Could not locate the bindings file. Tried:\n${tries.map((one) => ` → ${one}`).join('\n')}\n  This program carries: ${carriedBy(packageName, mine)}`
+        ),
+        { tries }
+      );
+    }
+
+    if (given.path) {
+      return extractEmbedded(found.addon);
+    }
+
+    const exports = loadEmbedded(found.addon);
+
+    if (exports !== null && typeof exports === 'object' && Object.isExtensible(exports)) {
+      Object.assign(exports, { path: extractEmbedded(found.addon) });
+    }
+
+    return exports;
+  };
 }
 
 /**

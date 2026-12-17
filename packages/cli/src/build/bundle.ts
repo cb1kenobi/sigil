@@ -406,6 +406,11 @@ export interface BundleResult {
    * (SIG-1249).
    */
   readonly addons: readonly Addon[];
+  /**
+   * The packages whose `node-gyp-build` or `bindings` was replaced by one that answers from the
+   * binary (SIG-1258), by name.
+   */
+  readonly answered: readonly string[];
   /** The executable, as an absolute path. */
   readonly bin: string;
   /** The module a host mounts, as an absolute path, when one was asked for. */
@@ -1242,6 +1247,7 @@ async function bundleOnce(options: BundleOptions): Promise<BundleResult> {
     return {
       addonExternals: [],
       addons: carrying.addons(),
+      answered: embedding?.served() ?? [],
       bin: executable,
       chunks,
       ...(generated?.extension && !shared && { extension: join(out, EXTENSION_FILE) }),

@@ -477,6 +477,18 @@ export interface AddonPluginOptions {
 const HOOK_MODULE = 'sigil:addon-hook';
 
 /**
+ * What a module made for a package that imports `node-gyp-build` or `bindings` is called:
+ * `sigil:loader/<which>/<the importing package>`.
+ */
+const LOADER = 'sigil:loader/';
+
+/** The two loaders that look for an addon on disk, and the helper that answers for each. */
+const LOADERS: Readonly<Record<string, string>> = {
+  bindings: 'bindingsFor',
+  'node-gyp-build': 'gypBuild',
+};
+
+/**
  * The plugin that turns each `.node` file the graph reaches into a module that loads it.
  *
  * `load` rather than `transform`, because a `.node` file has no source to transform: rolldown asks
@@ -495,18 +507,24 @@ const HOOK_MODULE = 'sigil:addon-hook';
  * temporary directory refuses it.
  *
  * With `hook` it also makes the entry install the loader hook first, and wraps a Node bundle's
- * `require`; see `installAddonHook()`.
+ * `require`; see `installAddonHook()`. And with it, a package's import of `node-gyp-build` or
+ * `bindings` -- which look for the addon on disk before they require it, so no loader hook can answer
+ * for them -- is a module made for that package that answers from what the binary carries
+ * (`gypBuild()` and `bindingsFor()`).
  *
  * @param options - Where to start, and which runtime.
  * @returns The plugin, and a function that answers what it found -- in the order it was loaded,
- *   with each addon's importers once the bundle has been generated.
+ *   with each addon's importers once the bundle has been generated -- and one that names the packages
+ *   whose `node-gyp-build` or `bindings` it replaced.
  */
 export function addonPlugin(options: AddonPluginOptions): {
   readonly addons: () => readonly Addon[];
   readonly plugin: Plugin;
+  readonly served: () => readonly string[];
 } {
   const { hook = false, input, runtime } = options;
   const loaded = new Map<string, Addon>();
+  const served = new Set<string>();
 
   /** The helper, which the entry's directory is where an app resolves it from. */
   const helperOf = async (
@@ -531,8 +549,34 @@ export function addonPlugin(options: AddonPluginOptions): {
     banner: () => (hook && runtime === 'node' ? ADDON_REQUIRE_PRELUDE : ''),
 
     resolveId: {
-      filter: { id: new RegExp(`^${HOOK_MODULE}$`) },
-      handler: (source: string) => (hook && source === HOOK_MODULE ? { id: HOOK_MODULE } : null),
+      filter: {
+        id: /^(?:sigil:addon-hook|node-gyp-build(?:\/(?:index|node-gyp-build)(?:\.js)?)?|bindings)$/,
+      },
+      async handler(source: string, importer: string | undefined) {
+        if (source === HOOK_MODULE) {
+          return hook ? { id: HOOK_MODULE } : null;
+        }
+
+        // `node-gyp-build` and `bindings` look for the addon on disk before they require it, which
+        // no loader hook can answer, and what they would find in a bundle is the bundle. Each package
+        // that imports one gets a module in its place that answers from what the binary carries, made
+        // for that package: who asked is what a bundle still knows, and where it is is not
+        if (!hook || importer === undefined || !isAbsolute(importer)) {
+          return null;
+        }
+
+        const resolved = await this.resolve(source, importer, { skipSelf: true });
+        const which = source.startsWith('bindings') ? 'bindings' : 'node-gyp-build';
+
+        if (!resolved || resolved.external || nameOf(packageDirOf(resolved.id)) !== which) {
+          return null;
+        }
+
+        const asker = nameOf(packageDirOf(importer));
+
+        served.add(asker);
+        return { id: `${LOADER}${which}/${asker}` };
+      },
     },
 
     /** The entry imports the hook module first, so it runs before any module that loads an addon. */
@@ -555,8 +599,22 @@ export function addonPlugin(options: AddonPluginOptions): {
     },
 
     load: {
-      filter: { id: /(?:\.node|^sigil:addon-hook)$/ },
+      filter: { id: /(?:\.node|^sigil:addon-hook|^sigil:loader\/.*)$/ },
       async handler(id: string) {
+        if (id.startsWith(LOADER)) {
+          const [which = '', ...asker] = id.slice(LOADER.length).split('/');
+          const helper = await helperOf(this, id);
+
+          return {
+            code: [
+              `import { ${LOADERS[which]} } from ${JSON.stringify(helper)};`,
+              `const loader = ${LOADERS[which]}(${JSON.stringify(asker.join('/'))});`,
+              `export { loader as 'module.exports' };`,
+            ].join('\n'),
+            moduleType: 'js',
+          };
+        }
+
         if (id === HOOK_MODULE) {
           const helper = await helperOf(this, id);
 
@@ -619,7 +677,7 @@ export function addonPlugin(options: AddonPluginOptions): {
     },
   };
 
-  return { addons: () => [...loaded.values()], plugin };
+  return { addons: () => [...loaded.values()], plugin, served: () => [...served] };
 }
 
 /**

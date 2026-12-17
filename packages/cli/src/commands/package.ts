@@ -545,7 +545,7 @@ function assertSelfContained(external: readonly string[]): void {
   const named = external.map((pkg) => `"${escapeControls(pkg)}"`).join(', ');
 
   throw new CLIError(
-    `Cannot package an app with external packages: ${named}.\n  An external is the app saying that package must be installed where it runs, and a single binary is the app saying nothing has to be installed -- so the binary could not work. On the node runtime it would be built and reported successfully and then fail on first use, because a single executable cannot resolve anything outside itself.\n  A native addon is carried in the binary, found in the app's dependencies for the target and loaded from the binary when a package requires it, so a package that loads an N-API addon needs no external here -- leave it out. A package that looks for its addon on disk before it requires it cannot work that way, and is a "sigil build" plus its node_modules rather than a binary.`
+    `Cannot package an app with external packages: ${named}.\n  An external is the app saying that package must be installed where it runs, and a single binary is the app saying nothing has to be installed -- so the binary could not work. On the node runtime it would be built and reported successfully and then fail on first use, because a single executable cannot resolve anything outside itself.\n  A native addon is carried in the binary, found in the app's dependencies for the target and loaded from the binary when a package requires it, so a package that loads an N-API addon needs no external here -- leave it out. A package that looks for its addon on disk through a loader other than node-gyp-build or bindings cannot work that way, and is a "sigil build" plus its node_modules rather than a binary.`
   );
 }
 
@@ -558,10 +558,11 @@ function assertSelfContained(external: readonly string[]): void {
  * unresolved `require()` inside a `try`. Then an addon the bundle reaches for another platform than
  * a target is refused naming both, unless the package is one every module importing it lists in
  * `optionalDependencies` (`fsevents`), which is a warning. And a package that looks for its addon on
- * disk before it requires it -- `bindings`, `node-gyp-build` -- is a warning too: the binary carries
- * the file and answers a `require()` of it, but a directory listing has nothing to answer, so such a
- * package falls back to whatever it does when it finds none. `ws` does, and an app that packaged
- * and ran before has to go on doing so, so this is not a refusal.
+ * disk before it requires it through a loader other than `node-gyp-build` and `bindings` (which the
+ * bundle answers from the binary) is a warning too: the binary carries the file and answers a
+ * `require()` of it, but a directory listing has nothing to answer, so such a package falls back to
+ * whatever it does when it finds none. An app that packaged and ran before has to go on doing so, so
+ * this is not a refusal.
  *
  * @param result - What the bundle came to.
  * @param targets - What is being built.
@@ -569,7 +570,7 @@ function assertSelfContained(external: readonly string[]): void {
  * @throws If a loader has no addon for a target and its package is not an optional one.
  */
 function assertAddonsCarried(
-  result: Pick<BundleResult, 'addons' | 'modules'>,
+  result: Pick<BundleResult, 'addons' | 'answered' | 'modules'>,
   targets: readonly Target[],
   root: string,
   tree: readonly TreePackage[],
@@ -577,6 +578,7 @@ function assertAddonsCarried(
 ): void {
   const inlined = inlinedDirectories(root, result.modules).map((dir) => realpathOf(dir));
   const notes: string[] = [];
+  const answered = new Set(result.answered);
 
   // a platform package that is not installed, which is the one thing a binary cannot recover from
   for (const target of targets) {
@@ -604,7 +606,10 @@ function assertAddonsCarried(
       const fresh = !reached.has(one.file) && !seen.has(one.file);
       seen.add(one.file);
       return (
-        fresh && PROBED.test(one.path) && inlined.some((dir) => one.file.startsWith(`${dir}${sep}`))
+        fresh &&
+        !answered.has(one.package) &&
+        PROBED.test(one.path) &&
+        inlined.some((dir) => one.file.startsWith(`${dir}${sep}`))
       );
     });
     const first = unreached[0];
@@ -631,14 +636,12 @@ function assertAddonsCarried(
 const PROBED =
   /^(?:prebuilds|build\/(?:Release|Debug)|out\/(?:Release|Debug)|Release|Debug|compiled|addon-build|lib\/binding)\//;
 
-/** The packages that look for an addon in a directory, which no module hook can answer for. */
-const PROBING = [
-  'node-gyp-build',
-  'node-gyp-build-optional-packages',
-  'bindings',
-  'prebuild-install',
-  '@mapbox/node-pre-gyp',
-];
+/**
+ * The packages that look for an addon in a directory, which no module hook can answer for.
+ * `node-gyp-build` and `bindings` are not among them: they are replaced by a module that answers
+ * from the binary (SIG-1258).
+ */
+const PROBING = ['node-gyp-build-optional-packages', 'prebuild-install', '@mapbox/node-pre-gyp'];
 
 /** A path with its symlinks resolved, or as it was when it cannot be. */
 function realpathOf(path: string): string {

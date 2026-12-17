@@ -9750,21 +9750,63 @@ about what a valid app is would be the worse half of the feature.
   out of a binary that was reported as built): which targets carry an addon is
   known only after bundling, and a binary with none pays for nothing it calls.
 
-  **What no hook can cover: a package that looks at the disk before it
-  requires.** `node-gyp-build` does
-  `readdirSync(<__dirname>/prebuilds)` and `readdirSync(dirname(execPath)/prebuilds)`
-  to _choose_ a file, and `bindings` probes the same way -- both fail before
-  any `require()` happens ("No native build was found", measured on Node and Bun),
-  so there is no module load to redirect. The binary carries the file and a
-  `require()` of its path is answered; the **directory listing** is not.
-  `sigil package` says so, as a warning and not a refusal, when the bundle holds
-  one of those loaders (`PROBING`) and the binary carries an addon under a
-  directory they read (`PROBED`) that the bundle does not reach: `ws` loads
-  `bufferutil` that way in a `try` and falls back to JavaScript, an app that
-  packaged and ran before and has to go on doing so. Covering them is a product
-  decision, not a loader hook: it takes a per-package `__dirname` and a real
-  extracted directory (or a file-system overlay), which is a call-site rewrite.
-  The old stray-addon scan is gone: it asked the same question less precisely.
+  **`node-gyp-build` and `bindings` are replaced in the bundle, because no hook
+  can answer them.** `node-gyp-build` does `readdirSync(<__dirname>/prebuilds)`
+  and `readdirSync(dirname(execPath)/prebuilds)` to _choose_ a file, and
+  `bindings` reads a stack trace and walks up looking for a `package.json`
+  and a `node_modules`: both fail before any `require()` happens ("No native
+  build was found", measured on Node and Bun), so there is no module load to
+  redirect. The first shape of this ticket warned and left the package to its
+  fallback; the decision is to **put sigil's own module in place of each**. The
+  plugin's `resolveId` answers an import of `node-gyp-build` or `bindings` --
+  after resolving it, so a file of the app's called `bindings` is left alone, and
+  checking that the package it found is that one -- with
+  `sigil:loader/<which>/<the importing package>`, a module whose body is
+  `gypBuild("<package>")` or `bindingsFor("<package>")` from
+  `@ttylabs/sigil/internal/addon` and which exports the result as
+  `module.exports`. **The key is who imported, which the build knows, and not
+  where**: measured inside a packaged binary, every module's `__dirname` is the
+  executable's directory under Node and `/$bunfs/root` under Bun, and every
+  stack frame is the bundle, so neither the argument `node-gyp-build` is handed
+  nor `bindings`' call stack says which package asked. One module per importing
+  package is what makes two packages that both use `node-gyp-build` each get their
+  own addon, and a package with nothing for this platform get the error rather
+  than a neighbour's file. The cost of that key is that the `dir` argument is
+  read only to tell two directories of prebuilds in one package apart (the
+  one it ends with, else the shallowest), and an app's own import of either
+  loader has no tree package to answer for it and fails with the original's
+  error.
+
+  **The selection is `node-gyp-build`'s own, ported, over what the binary
+  carries.** `build/Release` and then `build/Debug` first unless
+  `PREBUILDS_ONLY`, then `prebuilds/<platform>-<arch>` -- a single-architecture
+  directory before a universal one (`darwin-x64+arm64`) -- and in it the file whose
+  tags fit: `parseTags()`, `matchTags()` and `compareTags()` are the original's
+  (runtime, `napi`, `abiNNN`, `uvN`, `armvN`, `glibc`/`musl`), so `node.napi.node` is
+  for any ABI, an `abi` of this runtime beats it, and a different one is not
+  chosen. Embedding already dropped what is not for the target, so this is the
+  choice among what was carried. `bindings` is looked up by name in the places it
+  tries, in its order (`build`, `build/Debug`, `build/Release`, `out/...`,
+  `compiled/<version>/<platform>/<arch>`, `lib/binding/node-v<abi>-...`), and
+  `{ path: true }` answers the extracted file. When nothing fits each throws what
+  the original throws, `No native build was found for platform=... ` and `Could
+  not locate the bindings file. Tried:` with `err.tries`, and adds the package
+  name and what the binary carries: **no silent fallback**. Not carried over:
+  `<NAME>_PREBUILD` and the `prebuilds` beside the executable, which name a
+  directory on disk; `bindings.getRoot`, `getFileName` and the `try` and
+  `module_root` options; and `node-gyp-build`'s test helpers. A package that
+  imports the loader some other way -- `node-gyp-build-optional-packages`,
+  `prebuild-install`, `@mapbox/node-pre-gyp` -- is not replaced, and `sigil
+  package` still **warns** about those (`PROBING`) when the binary carries an
+  addon under a directory they read that the bundle does not reach. The old
+  stray-addon scan is gone: it asked the same question less precisely.
+
+  The tests use the real packages. Neither is a dependency of this repository,
+  and adding one to a manifest for a test was the thing to avoid, so
+  `test/fixtures/vendored/` holds **verbatim copies** of `node-gyp-build` 4.8.4,
+  `bindings` 1.5.0 and `file-uri-to-path` 1.0.0 with their licenses, ignored by
+  the formatter and the linter so that the bytes stay theirs, and each package is
+  over the one real addon `examples/xxhash` installed.
 
   **Whether this makes `build.addons` unnecessary for `sigil package`: it
   already was, and still is not what this replaces.** `sigil package` never read
@@ -9776,6 +9818,9 @@ about what a valid app is would be the worse half of the feature.
   Pinned by `packages/cli/test/native-packages.test.ts` (the fit, the walk, the
   per-target files, the refusal and its advice), `packages/cli/test/addon-hook.test.ts`
   (the hook in a child process on Node and Bun, with a real addon),
+  `packages/sigil/test/addon.test.ts` also holds `gypBuild()` and `bindingsFor()` (the
+  selection, one case per rule of the original), `package-addon.test.ts` packages
+  the vendored loaders on both runtimes,
   `packages/sigil/test/addon.test.ts` (`findAddon()`: suffix, segment boundary,
   longest, ambiguity) and `packages/cli/test/package-addon.test.ts` (a real
   `sigil package` per runtime: a literal path, a computed path through

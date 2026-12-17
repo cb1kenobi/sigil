@@ -24,6 +24,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   closeSync,
+  cpSync,
   existsSync,
   mkdirSync,
   openSync,
@@ -975,13 +976,17 @@ module.exports = addon;`;
     return root;
   }
 
-  /** What bufferutil loads its prebuild through, which looks in a directory before it asks for the file. */
+  /**
+   * What bufferutil loads its prebuild through, which looks in a directory before it asks for the file.
+   * `node-gyp-build` and `bindings` themselves are answered from the binary (SIG-1258), so this is one
+   * of the loaders that are not.
+   */
   function withGypBuild(root: string): string {
-    const dir = join(root, 'node_modules', 'node-gyp-build');
+    const dir = join(root, 'node_modules', 'node-gyp-build-optional-packages');
     mkdirSync(dir, { recursive: true });
     writeFileSync(
       join(dir, 'package.json'),
-      '{"name":"node-gyp-build","version":"4.8.4","main":"index.js"}'
+      '{"name":"node-gyp-build-optional-packages","version":"5.2.2","main":"index.js"}'
     );
     writeFileSync(
       join(dir, 'index.js'),
@@ -989,7 +994,7 @@ module.exports = addon;`;
     );
     writeFileSync(
       join(root, 'node_modules', 'bufferutil', 'index.js'),
-      "try { module.exports = require('node-gyp-build')(__dirname); } catch { module.exports = require('./fallback'); }"
+      "try { module.exports = require('node-gyp-build-optional-packages')(__dirname); } catch { module.exports = require('./fallback'); }"
     );
 
     return root;
@@ -1637,5 +1642,194 @@ export default {
       },
       120_000
     );
+  }
+);
+
+/**
+ * `node-gyp-build` and `bindings` packaged and run (SIG-1258). Both look for the addon on disk before
+ * they require it, so no loader hook can answer for them; the bundle puts a module in their place,
+ * made for each package that imports one, which answers from what the binary carries. The real
+ * packages are the vendored copies under `fixtures/vendored/`, over the one real addon
+ * `examples/xxhash` installed, and the binary is run from an empty directory with no
+ * `node_modules` anywhere near it.
+ *
+ * Four packages share the one `node-gyp-build` and the one `bindings`: `gyp-a` has its addon under
+ * `prebuilds/` with a tag that does not fit beside the one that does, `gyp-b` has a compiled one in
+ * `build/Release` under another name, `gyp-none` has an addon for a platform that is not this one,
+ * and `bound` uses `bindings`. What each is told is its own: the two that load say which file they
+ * loaded, and `gyp-none` is refused although the binary carries addons of other packages.
+ */
+describe.each([
+  { has: hasBuildSea, runtime: 'node' },
+  { has: hasBun, runtime: 'bun' },
+] as const)(
+  'a binary that loads its addon through the prebuild loaders on $runtime',
+  ({ has, runtime }) => {
+    const real = exampleAddon();
+    const root = tempDir(`sigil-loaders-${runtime}-`);
+    const out = join(root, 'out');
+    const binary = join(out, binaryName('buildable', hostTarget()));
+    const vendored = join(fixtures, 'vendored');
+    const here = `${process.platform}-${process.arch}`;
+    const elsewhere = `${process.platform === 'darwin' ? 'linux' : 'darwin'}-${process.arch}`;
+
+    /** The app: the vendored loaders, four packages over them, and a command that loads each. */
+    function build(): string {
+      const dir = linkedFixture(join(fixtures, 'buildable'), 'sigil-loaders-app-');
+      const bytes = readFileSync(real!);
+      const modules = join(dir, 'node_modules');
+
+      for (const name of ['node-gyp-build', 'bindings', 'file-uri-to-path']) {
+        cpSync(join(vendored, name), join(modules, name), { recursive: true });
+      }
+
+      const add = (name: string, files: Record<string, string | Buffer>): void => {
+        mkdirSync(join(modules, name), { recursive: true });
+        writeFileSync(
+          join(modules, name, 'package.json'),
+          JSON.stringify({ main: 'index.js', name, version: '1.0.0' })
+        );
+
+        for (const [file, content] of Object.entries(files)) {
+          mkdirSync(dirname(join(modules, name, file)), { recursive: true });
+          writeFileSync(join(modules, name, file), content);
+        }
+      };
+      const loads = (call: string): string =>
+        `const load = require('node-gyp-build');\nmodule.exports = { keys: Object.keys(${call}).length, file: load.path(__dirname) };`;
+
+      add('gyp-a', {
+        'index.js': loads('load(__dirname)'),
+        // the tag that does not fit is a different ABI of the same addon, and must not win
+        [`prebuilds/${here}/node.abi1.node`]: bytes,
+        [`prebuilds/${here}/node.napi.node`]: bytes,
+      });
+      add('gyp-b', {
+        'build/Release/compiled.node': bytes,
+        'index.js': loads("load(require('node:path').join(__dirname))"),
+      });
+      add('gyp-none', {
+        'index.js':
+          "try { require('node-gyp-build')(__dirname); module.exports = 'LOADED'; } catch (error) { module.exports = String(error.message); }",
+        [`prebuilds/${elsewhere}/node.napi.node`]: bytes,
+      });
+      add('bound', {
+        'build/Release/bound.node': bytes,
+        'index.js':
+          "const bindings = require('bindings');\nconst exported = bindings('bound');\nmodule.exports = { keys: Object.keys(exported).filter((key) => key !== 'path').length, file: bindings({ bindings: 'bound.node', path: true }) };",
+      });
+      writeFileSync(
+        join(dir, 'package.json'),
+        JSON.stringify({
+          dependencies: {
+            '@ttylabs/sigil': '*',
+            bindings: '1.5.0',
+            bound: '1.0.0',
+            'file-uri-to-path': '1.0.0',
+            'gyp-a': '1.0.0',
+            'gyp-b': '1.0.0',
+            'gyp-none': '1.0.0',
+            'node-gyp-build': '4.8.4',
+          },
+          name: 'buildable',
+          type: 'module',
+        })
+      );
+      writeFileSync(
+        join(dir, 'src', 'index.ts'),
+        `import a from 'gyp-a';
+import b from 'gyp-b';
+import bound from 'bound';
+import none from 'gyp-none';
+
+export default {
+  baseDir: import.meta.dirname,
+  commands: './commands',
+  desc: 'loaders',
+  name: 'buildable',
+  run() {
+    process.stdout.write(JSON.stringify({ a, b, bound, none }) + '\\n');
+  },
+};
+`
+      );
+
+      return dir;
+    }
+
+    let result: {
+      a: { file: string; keys: number };
+      b: { file: string; keys: number };
+      bound: { file: string; keys: number };
+      none: string;
+    };
+    let cache = '';
+
+    beforeAll(async () => {
+      if (!has || real === undefined) {
+        return;
+      }
+
+      const dir = join(root, 'build');
+      mkdirSync(dir);
+      const built = isolated(dir);
+      vi.stubEnv('BUN_INSTALL_CACHE_DIR', join(built.cache, 'bun-install'));
+      vi.stubEnv('XDG_CACHE_HOME', built.cache);
+      vi.stubEnv('TMPDIR', built.tmp);
+      expect(process.env.BUN_INSTALL_CACHE_DIR?.startsWith(root)).toBe(true);
+
+      const { err } = await sigil('package', build(), '--out', out, '--runtime', runtime);
+
+      expect(err).not.toMatch(/^Error:|Cannot package/m);
+      expect(err).not.toContain('looks for the file on disk first');
+      expect(existsSync(binary), err).toBe(true);
+
+      const run = join(root, 'run');
+      mkdirSync(join(run, 'empty'), { recursive: true });
+      const { cache: runCache, env } = isolated(run);
+      cache = runCache;
+      const ran = spawnSync(binary, [], {
+        cwd: join(run, 'empty'),
+        encoding: 'utf-8',
+        env,
+        timeout: 60_000,
+      });
+
+      expect(ran.status, ran.stderr).toBe(0);
+      result = JSON.parse(ran.stdout.trim().split('\n').at(-1) as string);
+    }, 300_000);
+
+    afterAll(async () => {
+      vi.unstubAllEnvs();
+      await removeTempDir(root);
+    }, 60_000);
+
+    it.skipIf(!has || real === undefined)(
+      'should load the addon a node-gyp-build package asks for, by its tags',
+      () => {
+        expect(result.a.keys).toBeGreaterThan(0);
+        // the one that fits, and not the other ABI beside it
+        expect(basename(result.a.file)).toMatch(/^node\.napi-[0-9a-f]{16}\.node$/);
+      }
+    );
+
+    it.skipIf(!has || real === undefined)(
+      'should give each package that imports node-gyp-build its own addon',
+      () => {
+        expect(result.b.keys).toBe(result.a.keys);
+        expect(basename(result.b.file)).toMatch(/^compiled-[0-9a-f]{16}\.node$/);
+        expect(result.b.file).not.toBe(result.a.file);
+        // and the package with nothing for this platform is not handed the others' although the
+        // binary carries them: who asked is what answers, not whether there is one addon to give
+        expect(result.none).toMatch(/^No native build was found for platform=/);
+        expect(result.none).toContain('gyp-none');
+      }
+    );
+
+    it.skipIf(!has || real === undefined)('should load the addon bindings asks for', () => {
+      expect(result.bound.keys).toBe(result.a.keys);
+      expect(basename(result.bound.file)).toMatch(/^bound-[0-9a-f]{16}\.node$/);
+      expect(cached(cache).length).toBeGreaterThan(0);
+    });
   }
 );

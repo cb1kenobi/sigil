@@ -228,9 +228,12 @@ every Linux target but the machine's own and musl on a musl machine such as
 Alpine, where `--target` has no `-musl` spelling to ask for. A package that is
 the only `optionalDependencies` entry of every package importing it (`fsevents`
 under `chokidar`) is a warning, since it has no build for the target to install.
-What is **not** covered is a package that looks for its file on disk before it
-requires it (`bindings`, `node-gyp-build`): a binary has no directory to look
-in, so `sigil package` warns, and the package's own fallback is what runs.
+`node-gyp-build` and `bindings`, which look for their file on disk before they require it,
+are replaced in the bundle by a module that answers from the binary, for each package that
+imports one, by `node-gyp-build`'s own rules. What is **not** covered is a package that does
+the same through `node-gyp-build-optional-packages`, `prebuild-install` or
+`@mapbox/node-pre-gyp`: a binary has no directory to look in, so `sigil package` warns, and
+the package's own fallback is what runs.
 `examples/xxhash` is a complete one.
 
 A dependency can say for itself that it cannot be inlined under one runtime, with

@@ -1,8 +1,10 @@
 import {
+  bindingsFor,
   embedAddons,
   embeddedAddons,
   extractAddon,
   findAddon,
+  gypBuild,
   loadAddon,
   requireAddon,
   type EmbeddedAddon,
@@ -11,7 +13,7 @@ import { tempDir } from './temp.js';
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 /**
  * What a binary runs to load an addon it carries (SIG-1246). The bytes here are not a real addon:
@@ -354,5 +356,184 @@ describe('embeddedAddons', () => {
     (globalThis as Record<symbol, unknown>)[Symbol.for('@ttylabs/sigil.addons')] = undefined;
 
     expect(embeddedAddons()).toEqual([]);
+  });
+});
+
+/**
+ * `node-gyp-build` and `bindings`, answering from the binary (SIG-1258): which of a package's
+ * addons each picks, by their own rules, and that who asked is what decides.
+ */
+describe('gypBuild and bindingsFor', () => {
+  const here = `${process.platform}-${process.arch}`;
+
+  /** An addon whose bytes are the ones it says, which is what writing it checks. */
+  function real(pkg: string, path: string): EmbeddedAddon {
+    return embedded(pkg, path, { hash: HASH, read: () => BYTES, size: BYTES.length });
+  }
+
+  /** What the cache directory is, so that choosing a file writes it somewhere that is ours. */
+  function cacheHere(): void {
+    const dir = tempDir('sigil-addon-prebuilds-');
+    vi.stubEnv('HOME', dir);
+    vi.stubEnv('USERPROFILE', dir);
+    vi.stubEnv('LOCALAPPDATA', dir);
+    vi.stubEnv('XDG_CACHE_HOME', dir);
+  }
+
+  /** Which addon of the registry a call answered with, by its path in its package. */
+  function chosen(file: string): string {
+    return basename(file, '.node').replace(/-[0-9a-f]{16}$/, '');
+  }
+
+  afterEach(() => {
+    embedAddons([]);
+    vi.unstubAllEnvs();
+  });
+
+  it("should answer a package with its own addon and not another package's", () => {
+    cacheHere();
+    embedAddons([
+      real('one', `prebuilds/${here}/one.node`),
+      real('two', `prebuilds/${here}/two.node`),
+    ]);
+
+    expect(chosen(gypBuild('one').path('/anywhere'))).toBe('one');
+    expect(chosen(gypBuild('two').path('/somewhere/else'))).toBe('two');
+  });
+
+  it('should say there is no native build, naming the package, when a package has none for this platform', () => {
+    embedAddons([
+      real('one', `prebuilds/${here}/one.node`),
+      real('other', `prebuilds/${here === 'linux-x64' ? 'darwin-arm64' : 'linux-x64'}/other.node`),
+    ]);
+
+    expect(() => gypBuild('other')('/x')).toThrow(
+      /^No native build was found for platform=.* arch=.* abi=.*\n {4}in: other, which carries prebuilds\/.*\n {4}loaded from: \/x\n$/
+    );
+    expect(() => gypBuild('nothing')('/x')).toThrow(/in: nothing, which carries no native addon/);
+  });
+
+  it('should prefer build/Release to a prebuild, and build/Debug after it, as node-gyp-build does', () => {
+    cacheHere();
+    embedAddons([
+      real('p', `prebuilds/${here}/prebuilt.node`),
+      real('p', 'build/Debug/debug.node'),
+      real('p', 'build/Release/release.node'),
+    ]);
+    expect(chosen(gypBuild('p').path('.'))).toBe('release');
+
+    embedAddons([
+      real('p', `prebuilds/${here}/prebuilt.node`),
+      real('p', 'build/Debug/debug.node'),
+    ]);
+    expect(chosen(gypBuild('p').path('.'))).toBe('debug');
+
+    vi.stubEnv('PREBUILDS_ONLY', '1');
+    expect(chosen(gypBuild('p').path('.'))).toBe('prebuilt');
+  });
+
+  it('should choose among prebuilds by their tags: the runtime and the ABI that fit, then the most', () => {
+    cacheHere();
+    const abi = process.versions.modules;
+    const prebuilds = (...names: string[]): void =>
+      embedAddons(names.map((name) => real('p', `prebuilds/${here}/${name}`)));
+
+    // napi is for any ABI; an ABI that is not this one is not for this runtime
+    prebuilds('node.abi1.node', 'node.napi.node');
+    expect(chosen(gypBuild('p').path('.'))).toBe('node.napi');
+
+    // an ABI that is this one is more specific than napi
+    prebuilds('node.napi.node', `node.abi${abi}.node`);
+    expect(chosen(gypBuild('p').path('.'))).toBe(`node.abi${abi}`);
+
+    // a runtime that is not node is not for this one, and one with no tags is for any
+    prebuilds('electron.napi.node', 'plain.node');
+    expect(chosen(gypBuild('p').path('.'))).toBe('plain');
+
+    // the C library
+    prebuilds('node.napi.musl.node', 'node.napi.glibc.node');
+    vi.stubEnv('LIBC', 'musl');
+    expect(chosen(gypBuild('p').path('.'))).toBe('node.napi.musl');
+  });
+
+  it('should take a prebuilds directory for this platform and architecture, a single one before a universal one', () => {
+    cacheHere();
+    embedAddons([
+      real(
+        'p',
+        `prebuilds/${process.platform}-${process.arch === 'arm64' ? 'x64+arm64' : 'arm64+x64'}/universal.node`
+      ),
+      real('p', `prebuilds/${here}/single.node`),
+      real('p', 'prebuilds/someother-os/other.node'),
+    ]);
+
+    expect(chosen(gypBuild('p').path('.'))).toBe('single');
+  });
+
+  it('should read the directory the package passed only to choose between two of its own', () => {
+    cacheHere();
+    embedAddons([
+      real('p', `prebuilds/${here}/top.node`),
+      real('p', `native/prebuilds/${here}/inner.node`),
+    ]);
+
+    expect(chosen(gypBuild('p').path('/app/node_modules/p/native'))).toBe('inner');
+    expect(chosen(gypBuild('p').path('/app/node_modules/p'))).toBe('top');
+  });
+
+  it('should give the same file for resolve() and path()', () => {
+    cacheHere();
+    embedAddons([real('p', `prebuilds/${here}/p.node`)]);
+    const load = gypBuild('p');
+
+    expect(load.resolve('.')).toBe(load.path('.'));
+    expect(load.path('.')).toMatch(/p-[0-9a-f]{16}\.node$/);
+  });
+
+  it('should find the file bindings asks for by its name, with or without the extension', () => {
+    cacheHere();
+    embedAddons([
+      real('p', 'build/Release/thing.node'),
+      real('p', 'build/Release/other.node'),
+      real('q', 'native/thing.node'),
+    ]);
+
+    const found = (name: string, id = 'p'): string =>
+      bindingsFor(id)({ bindings: name, path: true }) as string;
+
+    expect(basename(found('thing'))).toMatch(/^thing-/);
+    expect(found('thing')).toBe(found('thing.node'));
+    expect(basename(found('other'))).toMatch(/^other-/);
+    // bindings looks only where it looks: a directory it does not try is not found, and nothing is
+    // handed over from another package
+    expect(() => found('thing', 'q')).toThrow(/Could not locate the bindings file/);
+  });
+
+  it('should try the directories in the order bindings does, and answer the first that holds the file', () => {
+    cacheHere();
+    const first = (...paths: string[]): string => {
+      embedAddons(paths.map((path) => real('p', path)));
+      return bindingsFor('p')({ bindings: 'thing', path: true }) as string;
+    };
+    // the same name in two places is one file in the cache, so which won is read off what was tried:
+    // a directory that is not in the list is not found at all
+    expect(basename(first('build/Release/thing.node', 'Release/thing.node'))).toMatch(/^thing-/);
+    expect(() => first('lib/thing.node')).toThrow(/Could not locate/);
+  });
+
+  it('should name what it tried, and what the program carries, when bindings has nothing', () => {
+    embedAddons([real('p', 'native/x.node')]);
+
+    try {
+      bindingsFor('p')('x');
+      expect.unreachable();
+    } catch (error) {
+      expect((error as Error).message).toMatch(
+        /^Could not locate the bindings file\. Tried:\n → p\/build\/x\.node\n/
+      );
+      expect((error as Error).message).toContain('This program carries: native/x.node');
+      expect((error as { tries: string[] }).tries[0]).toBe('p/build/x.node');
+    }
+    expect(() => bindingsFor('other')('x')).toThrow(/carries: no native addon/);
   });
 });

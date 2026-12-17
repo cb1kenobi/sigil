@@ -339,8 +339,10 @@ it embeds is staged under `node_modules/.sigil/`. Run `sigil build` as well if
     only one platform package among its `optionalDependencies` (`fsevents` under
     chokidar) is a warning, and so is a package that holds a `.node` file and
     none for the target, and one that looks for its addon on disk before it
-    requires it (`bindings`, `node-gyp-build`): a binary has no directory to
-    look in, and the package's own fallback runs;
+    requires it through `node-gyp-build-optional-packages`, `prebuild-install` or
+    `@mapbox/node-pre-gyp`: a binary has no directory to look in, and the
+    package's own fallback runs. `node-gyp-build` and `bindings` themselves are
+    answered from the binary;
   - an app that imports `@ttylabs/sigil/updates` without an `updateCheck` in
     `sigil.json` (use `"type": "none"` to say it checks nothing);
   - `--runtime node` for an app with top-level `await` in its own modules.
