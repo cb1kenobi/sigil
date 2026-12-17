@@ -444,8 +444,9 @@ export interface CompileOptions {
   /**
    * Files the binary carries beside the bundle, by the name the bundle reads each under:
    * `node:sea`'s `getRawAsset()` takes it. For Node, whose single executable has nowhere else to
-   * put a native addon (SIG-1246). Bun has no use for it -- it embeds what the bundle imports --
-   * and ignores it.
+   * put a native addon (SIG-1246, SIG-1258): every addon the target's dependencies hold, and the
+   * manifest that says which package and path each is. Bun has no use for it -- it embeds what
+   * the entry module imports -- and ignores it.
    */
   readonly assets?: Readonly<Record<string, string>>;
   /** The bundle to embed -- ESM for Bun, the flat `.cjs` for Node. */

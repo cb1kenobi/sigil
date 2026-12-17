@@ -3,7 +3,6 @@ import {
   assertAddonsFit,
   binaryKind,
   hostLibc,
-  strayAddons,
   targetLibc,
   type Addon,
 } from '../src/build/addons.ts';
@@ -18,6 +17,7 @@ import {
 import { run } from '../src/index.js';
 import { serveRuntimes, stubBun } from './bun-cross.ts';
 import { linkedFixture } from './copy-fixture.ts';
+import { exampleAddon } from './native-addon.ts';
 import { removeTempDir, tempDir } from './temp.ts';
 import { whichSync } from '@ttylabs/sigil/which';
 import { spawn, spawnSync } from 'node:child_process';
@@ -34,7 +34,7 @@ import {
   writeFileSync,
   writeSync,
 } from 'node:fs';
-import { delimiter, dirname, join, resolve } from 'node:path';
+import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -274,6 +274,8 @@ function addon(
     importers,
     key: 'key',
     name: addonName(file),
+    package: 'fixture',
+    path: basename(file),
     platform: kind.platform,
     size: bytes.byteLength,
   };
@@ -736,76 +738,6 @@ describe('a target that none of the addons a package loads is for', () => {
   });
 });
 
-describe('an addon the bundle cannot see being loaded', () => {
-  it("should not let an addon carried in a nested package hide the outer one's own", () => {
-    const root = tempDir('sigil-addon-nested-');
-    const outer = join(root, 'outer');
-    const inner = join(outer, 'node_modules', 'inner');
-    mkdirSync(join(outer, 'build'), { recursive: true });
-    mkdirSync(inner, { recursive: true });
-    writeFileSync(join(outer, 'package.json'), '{"name":"outer"}');
-    writeFileSync(join(outer, 'build', 'outer.node'), 'outer');
-    writeFileSync(join(inner, 'package.json'), '{"name":"inner"}');
-    writeFileSync(join(inner, 'native.node'), 'inner');
-
-    const carried = addon(join(inner, 'native.node'), Buffer.from('inner'));
-
-    expect(strayAddons([outer, inner], [carried]).map((one) => one.file)).toEqual([
-      join(outer, 'build', 'outer.node'),
-    ]);
-  });
-
-  it('should find a .node file in an inlined package that nothing carries', () => {
-    const root = tempDir('sigil-addon-stray-');
-    const pkg = join(root, 'pkg');
-    mkdirSync(join(pkg, 'prebuilds', 'x'), { recursive: true });
-    mkdirSync(join(pkg, 'node_modules', 'inner'), { recursive: true });
-    writeFileSync(join(pkg, 'package.json'), '{"name":"strayer"}');
-    writeFileSync(join(pkg, 'prebuilds', 'x', 'b.node'), 'b');
-    writeFileSync(join(pkg, 'prebuilds', 'a.node'), 'a');
-    writeFileSync(join(pkg, 'node_modules', 'inner', 'c.node'), 'c');
-
-    const found = strayAddons([pkg], []);
-
-    expect(found.map((one) => one.file)).toEqual([
-      join(pkg, 'prebuilds', 'a.node'),
-      join(pkg, 'prebuilds', 'x', 'b.node'),
-    ]);
-    expect(found[0]).toMatchObject({ directory: pkg, name: 'strayer' });
-  });
-
-  it('should leave out the files of a package that has an addon carried', () => {
-    // node-gyp's second copy, another platform's build and a fixture are all the same case: the
-    // package loads by a literal path, so it is not a loader the bundle failed to follow
-    const root = tempDir('sigil-addon-carried-');
-    mkdirSync(join(root, 'build', 'Release', 'obj.target'), { recursive: true });
-    writeFileSync(join(root, 'package.json'), '{"name":"carrier"}');
-    writeFileSync(join(root, 'build', 'Release', 'held.node'), 'held');
-    writeFileSync(join(root, 'build', 'Release', 'obj.target', 'held.node'), 'held');
-    writeFileSync(join(root, 'lost.node'), 'lost');
-
-    const held = addon(join(root, 'build', 'Release', 'held.node'), Buffer.from('held'));
-
-    expect(strayAddons([root], [held])).toEqual([]);
-  });
-
-  it('should leave out a file whose bytes are an addon the bundle carries, in another package', () => {
-    const one = tempDir('sigil-addon-same-one-');
-    const two = tempDir('sigil-addon-same-two-');
-    writeFileSync(join(one, 'held.node'), 'held');
-    writeFileSync(join(two, 'copy.node'), 'held');
-    writeFileSync(join(two, 'other.node'), 'other');
-
-    const found = strayAddons([two], [addon(join(one, 'held.node'), Buffer.from('held'))]);
-
-    expect(found.map((one) => one.file)).toEqual([join(two, 'other.node')]);
-  });
-
-  it('should read a directory that is not there as holding nothing', () => {
-    expect(strayAddons([join(tempDir('sigil-addon-gone-'), 'nowhere')], [])).toEqual([]);
-  });
-});
-
 /**
  * Packages an app made here whose addon is not for this machine, or that hides one from the
  * bundle, and reads what was refused. Nothing is compiled: the refusal comes first.
@@ -1035,17 +967,40 @@ module.exports = addon;`;
       "try { module.exports = require(require('node:path').join(__dirname, 'prebuilds', process.platform + '-' + process.arch, 'bufferutil.node')); } catch { module.exports = require('./fallback'); }"
     );
     writeFileSync(join(dir, 'fallback.js'), "module.exports = 'FALLBACK';");
-    writeFileSync(join(prebuilds, 'bufferutil.node'), header('elf', 0x3e));
+    // bytes that are not an addon at all: its header says nothing about a platform, so it is carried,
+    // and loading it fails the way a file that is not an addon does
+    writeFileSync(join(prebuilds, 'bufferutil.node'), 'not an addon');
 
     return root;
   }
 
-  it('should warn about an addon the bundle does not reach, and package a package that has a fallback', async () => {
-    const { dir, err } = await pack(wsLikeApp());
+  /** What bufferutil loads its prebuild through, which looks in a directory before it asks for the file. */
+  function withGypBuild(root: string): string {
+    const dir = join(root, 'node_modules', 'node-gyp-build');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, 'package.json'),
+      '{"name":"node-gyp-build","version":"4.8.4","main":"index.js"}'
+    );
+    writeFileSync(
+      join(dir, 'index.js'),
+      "const fs = require('node:fs'); const path = require('node:path'); module.exports = (dir) => { const found = fs.readdirSync(path.join(dir, 'prebuilds', process.platform + '-' + process.arch)).find((n) => n.endsWith('.node')); return require(path.join(dir, 'prebuilds', process.platform + '-' + process.arch, found)); };"
+    );
+    writeFileSync(
+      join(root, 'node_modules', 'bufferutil', 'index.js'),
+      "try { module.exports = require('node-gyp-build')(__dirname); } catch { module.exports = require('./fallback'); }"
+    );
+
+    return root;
+  }
+
+  it('should warn about an addon a loader that probes a directory cannot find, and package a package that has a fallback', async () => {
+    const { dir, err } = await pack(withGypBuild(wsLikeApp()));
 
     expect(err).toContain('bufferutil holds a native addon file the bundle does not reach');
-    expect(err).toContain('bufferutil.node');
-    expect(err.replace(/\s+/g, ' ')).toContain('The binary does not carry it');
+    expect(err).toContain('bufferutil/prebuilds/');
+    expect(err.replace(/\s+/g, ' ')).toContain('The binary carries it');
+    expect(err.replace(/\s+/g, ' ')).toContain('looks for the file on disk first');
     expect(err).not.toMatch(/Cannot package|^Error:/m);
     expect(process.exitCode).toBeFalsy();
 
@@ -1061,10 +1016,17 @@ module.exports = addon;`;
   }, 120_000);
 
   it.skipIf(!hasBun)(
-    'should run a package with a fallback, over an addon the bundle does not reach, on bun',
+    'should run a package with a fallback, over an addon a loader that probes cannot find, on bun',
     async () => {
       const out = tempDir('sigil-addon-out-');
-      const { err } = await sigil('package', wsLikeApp(), '--out', out, '--runtime', 'bun');
+      const { err } = await sigil(
+        'package',
+        withGypBuild(wsLikeApp()),
+        '--out',
+        out,
+        '--runtime',
+        'bun'
+      );
 
       expect(err).toContain('bufferutil holds a native addon file the bundle does not reach');
       expect(process.exitCode).toBeFalsy();
@@ -1429,7 +1391,7 @@ describe.each([
 describe.skipIf(!hasBun || process.platform === 'win32')(
   'examples/xxhash for another target',
   () => {
-    it('should refuse a target the installed addon is not for, naming the addon', async () => {
+    it('should refuse a target the platform package is not installed for, naming it and how to install it', async () => {
       const other = ['linux-x64', 'linux-arm64', 'windows-x64']
         .map(parseTarget)
         .find((target) => label(target) !== label(hostTarget()));
@@ -1446,13 +1408,228 @@ describe.skipIf(!hasBun || process.platform === 'win32')(
         );
 
         expect(err).toContain(`Cannot package for ${label(other!)}`);
-        expect(err).toContain('@node-rs/xxhash');
-        expect(err).toContain('xxhash.');
+        // the package that picks, the one installed, and the one the target needs
+        expect(err).toContain('@node-rs/xxhash loads a native addon for the platform it runs on');
+        expect(err).toContain(
+          `(installed: @node-rs/xxhash-${hostTarget().platform}-${hostTarget().arch}`
+        );
+        expect(err).toContain(`@node-rs/xxhash-${label(other!)}`.replace('windows', 'win32'));
+        expect(err).toContain('supportedArchitectures');
+        expect(err).toContain('npm install --os=');
         expect(readdirSync(out)).toEqual([]);
       } finally {
         vi.unstubAllEnvs();
         process.exitCode = undefined;
       }
     }, 120_000);
+  }
+);
+
+/**
+ * An app whose addons are reached three ways none of which is a path in a `node_modules`
+ * (SIG-1258): a literal `require()`, a path a package computes from where it is, and a package named
+ * at run time whose `main` is the addon. All of them are the one real addon `examples/xxhash`
+ * installed, since `dlopen()` is the thing under test, and each package is in the tree of the app's
+ * manifest. The binary is run from an empty directory with no `node_modules` anywhere near it.
+ *
+ * `foreign` is a package for another operating system than this one with an addon in it, which a
+ * binary must not carry: its package loads the file in a `try`, and the answer is that it is missing.
+ */
+describe.each([
+  { has: hasBuildSea, runtime: 'node' },
+  { has: hasBun, runtime: 'bun' },
+] as const)(
+  'a binary whose addons are found through the loader hook on $runtime',
+  ({ has, runtime }) => {
+    const real = exampleAddon();
+    const root = tempDir(`sigil-hook-${runtime}-`);
+    const out = join(root, 'out');
+    const binary = join(out, binaryName('buildable', hostTarget()));
+    const other = process.platform === 'darwin' ? 'linux' : 'darwin';
+
+    /** The app: five packages in its tree and a command that loads each and says what came of it. */
+    function build(): string {
+      const dir = linkedFixture(join(fixtures, 'buildable'), 'sigil-hook-app-');
+      const manifests: Record<string, Record<string, unknown>> = {};
+      const add = (
+        name: string,
+        manifest: Record<string, unknown>,
+        files: Record<string, string | Buffer>
+      ) => {
+        const at = join(dir, 'node_modules', name);
+        mkdirSync(at, { recursive: true });
+        manifests[name] = { name, version: '1.0.0', ...manifest };
+        writeFileSync(join(at, 'package.json'), JSON.stringify(manifests[name]));
+
+        for (const [file, content] of Object.entries(files)) {
+          mkdirSync(dirname(join(at, file)), { recursive: true });
+          writeFileSync(join(at, file), content);
+        }
+      };
+      const bytes = readFileSync(real!);
+      // what the packages compute at run time, and the name each addon has on disk to match
+      const host = `${process.platform}-${process.arch}`;
+      const computed = "process.platform + '-' + process.arch + '.node'";
+
+      add(
+        'literal',
+        { main: 'index.js' },
+        {
+          'build/Release/lit.node': bytes,
+          'index.js': "module.exports = require('./build/Release/lit.node');",
+        }
+      );
+      add(
+        'computed-cjs',
+        { main: 'index.js' },
+        {
+          'index.js': `module.exports = require(require('node:path').join(__dirname, 'native', ${computed}));`,
+          [`native/${host}.node`]: bytes,
+        }
+      );
+      add(
+        'computed-esm',
+        { main: 'index.js', type: 'module' },
+        {
+          'index.js': `import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+const require = createRequire(import.meta.url);
+export default require(join(dirname(fileURLToPath(import.meta.url)), 'esm', ${computed}));`,
+          [`esm/${host}.node`]: bytes,
+        }
+      );
+      add(
+        'named-main',
+        { main: 'named.node' },
+        {
+          'index.js': '',
+          'named.node': bytes,
+        }
+      );
+      add(
+        'foreign',
+        { main: 'index.js', os: [other] },
+        {
+          'index.js': `let found = 'MISSING'; try { require(require('node:path').join(__dirname, 'native', 'foreign.node')); found = 'LOADED'; } catch {} module.exports = found;`,
+          'native/foreign.node': bytes,
+        }
+      );
+
+      writeFileSync(
+        join(dir, 'package.json'),
+        JSON.stringify({
+          dependencies: Object.fromEntries([
+            ['@ttylabs/sigil', '*'],
+            ...Object.keys(manifests).map((name) => [name, '1.0.0']),
+          ]),
+          name: 'buildable',
+          type: 'module',
+        })
+      );
+      writeFileSync(
+        join(dir, 'src', 'index.ts'),
+        `import literal from 'literal';
+import computedCjs from 'computed-cjs';
+import computedEsm from 'computed-esm';
+import foreign from 'foreign';
+import { createRequire } from 'node:module';
+
+// a name worked out at run time, which no bundler can follow
+const name = ['named', 'main'].join('-');
+const named = (): unknown => createRequire(import.meta.url)(name);
+const keys = (value: unknown): number => Object.keys(value as object).length;
+
+export default {
+  baseDir: import.meta.dirname,
+  commands: './commands',
+  desc: 'hook',
+  name: 'buildable',
+  run() {
+    const result: Record<string, unknown> = {
+      computedCjs: keys(computedCjs),
+      computedEsm: keys(computedEsm),
+      foreign,
+      literal: keys(literal),
+    };
+    try { result.named = keys(named()); } catch (error) { result.named = (error as { code?: string }).code; }
+    process.stdout.write(JSON.stringify(result) + '\\n');
+  },
+};
+`
+      );
+
+      return dir;
+    }
+
+    beforeAll(async () => {
+      if (!has || real === undefined) {
+        return;
+      }
+
+      const dir = join(root, 'build');
+      mkdirSync(dir);
+      const built = isolated(dir);
+      vi.stubEnv('BUN_INSTALL_CACHE_DIR', join(built.cache, 'bun-install'));
+      vi.stubEnv('XDG_CACHE_HOME', built.cache);
+      vi.stubEnv('TMPDIR', built.tmp);
+      expect(process.env.BUN_INSTALL_CACHE_DIR?.startsWith(root)).toBe(true);
+
+      const { err } = await sigil('package', build(), '--out', out, '--runtime', runtime);
+
+      expect(err).not.toMatch(/^Error:/m);
+      expect(existsSync(binary), err).toBe(true);
+    }, 300_000);
+
+    afterAll(async () => {
+      vi.unstubAllEnvs();
+      await removeTempDir(root);
+    }, 60_000);
+
+    it.skipIf(!has || real === undefined)(
+      'should load an addon reached by a literal path, a computed path, and a name worked out at run time',
+      () => {
+        const dir = join(root, 'run');
+        mkdirSync(dir, { recursive: true });
+        const { cache, env } = isolated(dir);
+        const cwd = join(dir, 'empty');
+        mkdirSync(cwd);
+
+        const ran = spawnSync(binary, [], { cwd, encoding: 'utf-8', env, timeout: 60_000 });
+
+        expect(ran.status, ran.stderr).toBe(0);
+        const result = JSON.parse(ran.stdout.trim().split('\n').at(-1) as string) as Record<
+          string,
+          unknown
+        >;
+
+        // each addon has the same exports, which is how it is known to be the addon and not a stand-in
+        expect(result.literal).toBeGreaterThan(0);
+        expect(result.computedCjs).toBe(result.literal);
+        expect(result.computedEsm).toBe(result.literal);
+        expect(result.named).toBe(result.literal);
+        // and written where the cache is, once for all of them: they are the same bytes
+        expect(cached(cache).length).toBeGreaterThan(0);
+        expect(readdirSync(cwd)).toEqual([]);
+      },
+      120_000
+    );
+
+    it.skipIf(!has || real === undefined)(
+      'should not carry an addon of a package that is for another operating system',
+      () => {
+        const dir = join(root, 'run-foreign');
+        mkdirSync(dir, { recursive: true });
+        const { env } = isolated(dir);
+        const cwd = join(dir, 'empty');
+        mkdirSync(cwd);
+
+        const ran = spawnSync(binary, [], { cwd, encoding: 'utf-8', env, timeout: 60_000 });
+
+        expect(ran.status, ran.stderr).toBe(0);
+        expect(JSON.parse(ran.stdout.trim().split('\n').at(-1) as string).foreign).toBe('MISSING');
+      },
+      120_000
+    );
   }
 );

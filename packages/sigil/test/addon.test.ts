@@ -1,4 +1,12 @@
-import { extractAddon, loadAddon } from '../src/internal/addon.js';
+import {
+  embedAddons,
+  embeddedAddons,
+  extractAddon,
+  findAddon,
+  loadAddon,
+  requireAddon,
+  type EmbeddedAddon,
+} from '../src/internal/addon.js';
 import { tempDir } from './temp.js';
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -167,5 +175,139 @@ describe('loadAddon', () => {
     }
     expect(dlopen).toHaveBeenCalledTimes(1);
     expect(dlopen.mock.calls[0]?.[1]).toBe(join(dir, 'sigil', 'addons', basename(FILE(dir))));
+  });
+});
+
+/** An embedded addon for the lookup tests, whose bytes are never read. */
+function embedded(pkg: string, path: string, extra: Partial<EmbeddedAddon> = {}): EmbeddedAddon {
+  return {
+    hash: createHash('sha256').update(`${pkg}/${path}`).digest('hex'),
+    name: basename(path, '.node'),
+    package: pkg,
+    path,
+    read: () => BYTES,
+    size: 4096,
+    ...extra,
+  };
+}
+
+describe('findAddon', () => {
+  it('should find an addon by the path it has in its package, wherever the bundle looked for it', () => {
+    const addons = [embedded('pkg', 'build/Release/x.node')];
+
+    // the executable's directory in a Node binary, and `/$bunfs/root` in a Bun one
+    expect(findAddon('/opt/app/build/Release/x.node', undefined, addons)?.package).toBe('pkg');
+    expect(findAddon('/$bunfs/root/build/Release/x.node', undefined, addons)?.package).toBe('pkg');
+    expect(findAddon('C:\\Users\\a\\app\\build\\Release\\x.node', undefined, addons)?.package).toBe(
+      'pkg'
+    );
+    expect(findAddon('build/Release/x.node', undefined, addons)?.package).toBe('pkg');
+  });
+
+  it('should not match a path that only ends with the same letters', () => {
+    const addons = [embedded('pkg', 'x.node')];
+
+    expect(findAddon('/opt/app/boxx.node', undefined, addons)).toBeUndefined();
+    expect(findAddon('/opt/app/x.node', undefined, addons)?.package).toBe('pkg');
+  });
+
+  it('should resolve a relative request against the file that asked, and collapse dots', () => {
+    const addons = [embedded('pkg', 'native/x.node')];
+
+    expect(findAddon('./native/x.node', 'file:///opt/app/main.js', addons)?.package).toBe('pkg');
+    expect(findAddon('../native/x.node', 'file:///opt/app/lib/main.js', addons)?.package).toBe(
+      'pkg'
+    );
+    expect(findAddon('./other/x.node', 'file:///opt/app/main.js', addons)).toBeUndefined();
+  });
+
+  it('should prefer the longest path, so that a deeper one is not shadowed by a shorter', () => {
+    const addons = [
+      embedded('shallow', 'x.node'),
+      embedded('deep', 'prebuilds/darwin-arm64/x.node'),
+    ];
+
+    expect(findAddon('/a/prebuilds/darwin-arm64/x.node', undefined, addons)?.package).toBe('deep');
+    expect(findAddon('/a/x.node', undefined, addons)?.package).toBe('shallow');
+  });
+
+  it('should refuse a request two different packages answer equally, rather than guess', () => {
+    const addons = [
+      embedded('one', 'build/Release/addon.node'),
+      embedded('two', 'build/Release/addon.node'),
+    ];
+
+    expect(() => findAddon('/app/build/Release/addon.node', undefined, addons)).toThrow(
+      /Cannot tell which native addon .* is: one\/build\/Release\/addon\.node, two\/build\/Release\/addon\.node/
+    );
+  });
+
+  it('should not call the same file in two places ambiguous', () => {
+    const same = { hash: 'abc' };
+    const addons = [embedded('one', 'native/x.node', same), embedded('two', 'native/x.node', same)];
+
+    expect(findAddon('/app/native/x.node', undefined, addons)).toBeDefined();
+  });
+
+  it('should find a package by its name when its main is the addon, and only then', () => {
+    const addons = [
+      embedded('@scope/pkg-darwin-arm64', 'pkg.node', { main: true }),
+      embedded('other', 'other.node'),
+    ];
+
+    expect(findAddon('@scope/pkg-darwin-arm64', undefined, addons)?.path).toBe('pkg.node');
+    expect(findAddon('other', undefined, addons)).toBeUndefined();
+    expect(findAddon('left-pad', undefined, addons)).toBeUndefined();
+  });
+
+  it('should find nothing in a binary that carries nothing', () => {
+    expect(findAddon('/a/x.node', undefined, [])).toBeUndefined();
+  });
+});
+
+describe('requireAddon', () => {
+  it('should answer as a missing module does when the binary does not carry the file', () => {
+    embedAddons([]);
+
+    let error: (Error & { code?: string }) | undefined;
+    try {
+      requireAddon('some-pkg', 'native/x.node');
+    } catch (thrown) {
+      error = thrown as Error;
+    }
+
+    // `code` is what a platform switch's `try` and a `require()`-in-a-`try` both read
+    expect(error?.code).toBe('MODULE_NOT_FOUND');
+    expect(error?.message).toContain("Cannot find module 'some-pkg/native/x.node'");
+  });
+
+  it('should not claim a package it was not given by the name it carries', () => {
+    embedAddons([embedded('a', 'x.node')]);
+    try {
+      expect(() => requireAddon('b', 'x.node')).toThrow(/Cannot find module 'b\/x\.node'/);
+    } finally {
+      embedAddons([]);
+    }
+  });
+});
+
+describe('embeddedAddons', () => {
+  it('should be what a Bun binary registered before it ran', () => {
+    const list = [embedded('a', 'x.node')];
+
+    embedAddons(list);
+    try {
+      expect(embeddedAddons()).toBe(list);
+    } finally {
+      embedAddons([]);
+    }
+  });
+
+  it('should be nothing in a program that is not a packaged binary', () => {
+    (globalThis as Record<symbol, unknown>)[Symbol.for('@ttylabs/sigil.addons')] = undefined;
+    embedAddons([]);
+    (globalThis as Record<symbol, unknown>)[Symbol.for('@ttylabs/sigil.addons')] = undefined;
+
+    expect(embeddedAddons()).toEqual([]);
   });
 });

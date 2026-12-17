@@ -18,6 +18,13 @@
  * temporary directory, so there is nothing to leave behind on every run and nothing for a
  * `noexec` mount of `/tmp` to refuse.
  *
+ * A binary also carries **every** addon its dependency tree holds for its target (SIG-1258), and
+ * `installAddonHook()` redirects a load of one to the embedded copy: the path a package computed at
+ * run time names a file that is not there, so `findAddon()` matches it by package-relative suffix
+ * and `loadEmbedded()` hands the bytes to `loadAddon()`. The hook asks only when normal resolution
+ * failed, so a file on disk loads as it always did. What a package finds by looking at the disk
+ * before it requires (`node-gyp-build`, `bindings`) is not a load and no hook sees it.
+ *
  * Not for apps: the `internal/` segment says so, and `@ttylabs/cli` pins the exact version of this
  * package it was built against. It imports `node:` modules and `../paths.js` and nothing else, so
  * it is zero-dependency like the rest of the package.
@@ -29,6 +36,7 @@ import { escapeControls } from '../util/escape-controls.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 /** What `loadAddon()` is given beside the addon itself, for a test to say where and how. */
 export interface AddonOptions {
@@ -165,3 +173,341 @@ export function loadAddon(
 
   return module.exports;
 }
+
+/** Where a Bun binary's per-target prelude puts the addons it embeds, for the helper to read. */
+const REGISTRY = Symbol.for('@ttylabs/sigil.addons');
+
+/** Where the helper leaves what a Node single executable's own `require` asks when it refuses. */
+const FALLBACK = Symbol.for('@ttylabs/sigil.require');
+
+/** The name of the single-executable asset that lists the addons a Node binary carries. */
+export const ADDON_MANIFEST = 'sigil-addons.json';
+
+/** One native addon a binary carries, and how to read its bytes. */
+export interface EmbeddedAddon {
+  /** The SHA-256 of the bytes, as hex. */
+  readonly hash: string;
+  /** Whether the package's `main` is this file, so that `require('<package>')` is it. */
+  readonly main?: boolean;
+  /** What the file is called, without the hash or the extension. */
+  readonly name: string;
+  /** The name of the package the file is in. */
+  readonly package: string;
+  /** Where it is in the package, with `/` for a separator whatever the platform. */
+  readonly path: string;
+  /** Reads the bytes out of the binary. */
+  readonly read: () => ArrayBuffer | Uint8Array;
+  /** How many bytes there are. */
+  readonly size: number;
+}
+
+/** What `ADDON_MANIFEST` holds for each addon: an `EmbeddedAddon` with the bytes named, not read. */
+export interface AddonManifestEntry {
+  readonly asset: string;
+  readonly hash: string;
+  readonly main?: boolean;
+  readonly name: string;
+  readonly package: string;
+  readonly path: string;
+  readonly size: number;
+}
+
+/** The two things this reads off the `node:sea` module. */
+interface Sea {
+  getRawAsset(key: string): ArrayBuffer;
+  isSea(): boolean;
+}
+
+let cached: readonly EmbeddedAddon[] | undefined;
+
+/**
+ * What this binary carries, which is whatever the build put in it for the platform it is for.
+ *
+ * Under Bun the binary's own prelude registers the list before anything else runs (`embedAddons()`),
+ * because which files a Bun binary embeds is decided per target by what it imports. Under Node a
+ * single executable carries `ADDON_MANIFEST` as an asset, and each addon is another. Anything else
+ * -- an app that is not packaged -- carries nothing, and every function here is then a no-op.
+ *
+ * @returns The addons, empty when the program is not a packaged binary or carries none.
+ */
+export function embeddedAddons(): readonly EmbeddedAddon[] {
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  const registered = (globalThis as Record<symbol, unknown>)[REGISTRY];
+  if (Array.isArray(registered)) {
+    return (cached = registered as EmbeddedAddon[]);
+  }
+
+  try {
+    const sea = process.getBuiltinModule?.('node:sea') as Sea | undefined;
+
+    if (sea?.isSea()) {
+      const manifest = JSON.parse(
+        Buffer.from(sea.getRawAsset(ADDON_MANIFEST)).toString('utf-8')
+      ) as AddonManifestEntry[];
+
+      return (cached = manifest.map((entry) => ({
+        ...entry,
+        read: () => sea.getRawAsset(entry.asset),
+      })));
+    }
+  } catch {
+    // no such asset: a binary with no addons, which has none to answer for
+  }
+
+  return (cached = []);
+}
+
+/**
+ * Registers the addons a Bun binary carries. Called by the prelude `sigil package` writes for each
+ * target, which is the first module the binary runs.
+ *
+ * @param addons - What the binary embeds.
+ */
+export function embedAddons(addons: readonly EmbeddedAddon[]): void {
+  (globalThis as Record<symbol, unknown>)[REGISTRY] = addons;
+  cached = undefined;
+}
+
+/** A path as this reads one: `/` for a separator, whatever the platform wrote. */
+function slashed(path: string): string {
+  return path.replaceAll('\\', '/');
+}
+
+/**
+ * Which embedded addon a request for a `.node` file, or for a package whose `main` is one, is for.
+ *
+ * What a package computes is relative to **where the bundle ran**, not to the build machine's
+ * `node_modules`: `path.join(__dirname, 'native', 'x.node')` is the executable's directory in a Node
+ * binary and `/$bunfs/root` in a Bun one. So an addon is found by what it is **in its package** --
+ * the longest embedded `path` the request ends with, on a segment boundary. Two packages with the
+ * same path are told apart by nothing a request carries, and a request that matches both is an
+ * error rather than a guess.
+ *
+ * @param request - The specifier as written: a path, or a package name.
+ * @param parent - The file asking, as a path or `file:` URL, to resolve a relative request against.
+ * @param addons - What the binary carries.
+ * @returns The addon, or `undefined` when none is the one asked for.
+ * @throws A `CLIError` when two addons in different packages are equally the one asked for.
+ */
+export function findAddon(
+  request: string,
+  parent?: string,
+  addons: readonly EmbeddedAddon[] = embeddedAddons()
+): EmbeddedAddon | undefined {
+  if (!addons.length) {
+    return undefined;
+  }
+
+  if (!request.endsWith('.node')) {
+    return addons.find((addon) => addon.main === true && addon.package === request);
+  }
+
+  let from = request;
+  if (parent !== undefined && (request.startsWith('./') || request.startsWith('../'))) {
+    from = `${slashed(parent.replace(/^file:\/\//, ''))}/../${request}`;
+  }
+
+  // collapse `.` and `..` by hand: the file is not there to ask `path.resolve()` about, and the
+  // platform's own `resolve()` would put a drive letter in front of a path that has none
+  const parts: string[] = [];
+  for (const part of slashed(from).split('/')) {
+    if (part === '..') {
+      parts.pop();
+    } else if (part !== '.' && part !== '') {
+      parts.push(part);
+    }
+  }
+  const joined = parts.join('/');
+
+  const hits = addons
+    .filter((addon) => joined === addon.path || joined.endsWith(`/${addon.path}`))
+    .sort((one, other) => other.path.length - one.path.length);
+  const best = hits[0];
+
+  if (best === undefined) {
+    return undefined;
+  }
+
+  const rivals = hits.filter(
+    (addon) => addon.path.length === best.path.length && addon.hash !== best.hash
+  );
+
+  if (rivals.length) {
+    throw new CLIError(
+      `Cannot tell which native addon ${escapeControls(request)} is: ${[best, ...rivals]
+        .map((addon) => `${addon.package}/${addon.path}`)
+        .join(
+          ', '
+        )} all end the same way, and a program that is packaged has no package directory to tell them apart.`
+    );
+  }
+
+  return best;
+}
+
+/**
+ * Loads an addon the binary carries, writing it to the cache first if it has to.
+ *
+ * @param addon - The addon.
+ * @param options - Where to write it, and what loads it.
+ * @returns Its exports.
+ */
+export function loadEmbedded(addon: EmbeddedAddon, options: AddonOptions = {}): unknown {
+  return loadAddon(addon.name, addon.hash, addon.size, addon.read, options);
+}
+
+/**
+ * What a module `sigil package` generates for a `.node` file the bundle reaches gives to `require()`.
+ *
+ * Exact, by package and path: the module knows both. A binary that does not carry the file -- it is
+ * for another platform than the one packaged for -- answers as a missing module does, which is what
+ * a platform switch written as a chain of `try`s is waiting for.
+ *
+ * @param packageName - The package the file is in.
+ * @param path - Where it is in the package.
+ * @returns The addon's exports.
+ * @throws An error with the code `MODULE_NOT_FOUND`, when the binary does not carry the file.
+ */
+export function requireAddon(packageName: string, path: string): unknown {
+  const addon = embeddedAddons().find((one) => one.package === packageName && one.path === path);
+
+  if (addon === undefined) {
+    throw Object.assign(
+      new Error(
+        `Cannot find module '${escapeControls(packageName)}/${escapeControls(path)}': this binary was not packaged with the native addon, which is for another platform`
+      ),
+      { code: 'MODULE_NOT_FOUND' }
+    );
+  }
+
+  return loadEmbedded(addon);
+}
+
+/**
+ * Makes a `.node` load that the bundle could not see answer from the binary (SIG-1258).
+ *
+ * Called once, by the first module a packaged program runs, and does nothing when the program
+ * carries no addon. What it hooks is the runtime's own loader:
+ *
+ * - **Node**: `Module.registerHooks()` takes over a `require()` made through `createRequire()` -- the
+ *   way an ES module package spells it -- when it cannot find the file. A single executable's own
+ *   `require` never reaches the loader at all, since it resolves builtins and nothing else, so the
+ *   bundle's `require` is wrapped (`ADDON_REQUIRE`) to ask this when it refuses.
+ * - **Bun**: a patched `Module._resolveFilename()`, which Bun honors for `require()` and
+ *   `createRequire()` inside a compiled binary, a bare package name included. `Bun.plugin()` was tried
+ *   first and sees `.node` paths but not a name that does not resolve.
+ *
+ * `process.dlopen()` is not a seam on either runtime -- measured, neither's loader calls it through
+ * the property -- and nothing here patches it. A file that is on disk is loaded as it always was:
+ * the binary answers only for what the program cannot find.
+ */
+export function installAddonHook(): void {
+  const addons = embeddedAddons();
+
+  if (!addons.length) {
+    return;
+  }
+
+  const answer = (request: string, parent?: string): string | undefined => {
+    const addon = findAddon(request, parent, addons);
+    return addon === undefined
+      ? undefined
+      : extractAddon(addon.name, addon.hash, addon.size, addon.read);
+  };
+
+  /** Whether a request is for something a binary may carry: a `.node` file, or a package named for one. */
+  const asks = (request: string): boolean =>
+    request.endsWith('.node') || addons.some((addon) => addon.main && addon.package === request);
+
+  const Module = process.getBuiltinModule?.('node:module') as
+    | (typeof import('node:module') & {
+        _resolveFilename?: (
+          request: string,
+          parent?: { filename?: string },
+          ...rest: unknown[]
+        ) => string;
+      })
+    | undefined;
+
+  if (Module === undefined) {
+    return;
+  }
+
+  if (process.versions.bun !== undefined) {
+    // Bun honors a patched `_resolveFilename` for `require()` and `createRequire()` alike, with a
+    // bare package name as with a path -- which `Bun.plugin()` does not: its `onResolve` is not asked
+    // about a name that does not resolve (measured, 1.4.4)
+    const original = Module._resolveFilename;
+
+    if (original === undefined) {
+      return;
+    }
+
+    Module._resolveFilename = function (request, parent, ...rest) {
+      try {
+        return original.call(this, request, parent, ...rest);
+      } catch (error) {
+        const file =
+          typeof request === 'string' && asks(request)
+            ? answer(request, parent?.filename)
+            : undefined;
+
+        if (file === undefined) {
+          throw error;
+        }
+
+        return file;
+      }
+    };
+
+    return;
+  }
+
+  const real = Module.createRequire(process.execPath);
+
+  // a single executable's own `require`, when it has refused: the bundle's wrapper passes the error
+  const fallback = (request: string, error: unknown): unknown => {
+    const file = asks(request) ? answer(request) : undefined;
+
+    if (file === undefined) {
+      throw error;
+    }
+
+    return real(file);
+  };
+  (globalThis as Record<symbol, unknown>)[FALLBACK] = fallback;
+
+  // a `createRequire()` require, which does reach the loader, and finds nothing where the bundle's
+  // `__dirname` points
+  Module.registerHooks?.({
+    resolve(specifier, context, next) {
+      try {
+        return next(specifier, context);
+      } catch (error) {
+        const file = asks(specifier) ? answer(specifier, context.parentURL) : undefined;
+
+        if (file === undefined) {
+          throw error;
+        }
+
+        return { shortCircuit: true, url: pathToFileURL(file).href };
+      }
+    },
+  });
+}
+
+/**
+ * The code that wraps a Node single executable's `require`, which `sigil package` puts at the top of
+ * the bundle (SIG-1258).
+ *
+ * The injected `require` resolves builtins and nothing else, so `require('<anywhere>/x.node')` throws
+ * `ERR_UNKNOWN_BUILTIN_MODULE` before any loader hook can see it. The wrapper calls it as it always
+ * did and, only when it refuses with that code, asks `installAddonHook()`'s answer for the request --
+ * which hands the error back unless the binary carries what was asked for. A load that works costs one
+ * `try`. It lives here rather than in the toolchain so that the symbol it reads is spelled once.
+ */
+export const ADDON_REQUIRE_PRELUDE =
+  'var require = (function (r) { var f = function require(id) { try { return r.apply(this, arguments); } catch (e) { var h = globalThis[Symbol.for("@ttylabs/sigil.require")]; if (h !== undefined && e && e.code === "ERR_UNKNOWN_BUILTIN_MODULE" && typeof id === "string") { return h(id, e); } throw e; } }; return Object.assign(f, r); })(require);';

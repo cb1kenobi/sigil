@@ -56,7 +56,6 @@ export {
   binaryKind,
   describeAddon,
   ExternalizeAddons,
-  strayAddons,
   type Addon,
   type AddonExternal,
   type BesideOptions,

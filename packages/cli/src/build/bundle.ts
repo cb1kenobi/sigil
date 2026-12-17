@@ -292,6 +292,12 @@ export interface BundleOptions {
    */
   readonly addons?: Runtime;
   /**
+   * Whether the binary carries a native addon for some target and so hooks the module loader
+   * (SIG-1258), which `addons` needs and `sigil build` has no use for. The entry then installs the
+   * hook before any module runs, and a Node bundle's `require` is wrapped to ask it.
+   */
+  readonly addonHook?: boolean;
+  /**
    * The packages whose native addons `sigil build` copies beside the output, from `build.addons`
    * in `sigil.json` (SIG-1249). Ignored with `addons`, which carries every addon there is.
    *
@@ -542,6 +548,7 @@ export async function bundleApp(options: BundleOptions): Promise<BundleResult> {
 async function bundleOnce(options: BundleOptions): Promise<BundleResult> {
   const restoreNames = nameRestorer(COMPONENT_NAMES);
   const {
+    addonHook,
     addons: addonRuntime,
     app,
     beforeWrite,
@@ -640,7 +647,9 @@ async function bundleOnce(options: BundleOptions): Promise<BundleResult> {
   ].flatMap((it) => (it.scope === undefined ? [] : [it.scope]));
 
   // what the bundle carries of native addons: nothing unless a binary is being made
-  const embedding = addonRuntime ? addonPlugin({ input, runtime: addonRuntime }) : undefined;
+  const embedding = addonRuntime
+    ? addonPlugin({ hook: addonHook, input, runtime: addonRuntime })
+    : undefined;
   const beside = addonRuntime
     ? undefined
     : addonsBesidePlugin({
