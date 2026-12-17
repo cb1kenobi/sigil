@@ -369,6 +369,38 @@ describe('the system monitor', () => {
     expect(app.term.screen.lastInverse?.row).toBe(row);
   });
 
+  it('should say what a click on a heading sorted by, as s does', async () => {
+    const app = mount({ mouse: true, processes: [proc(1, 5, 9), proc(2, 90, 2), proc(3, 40, 3)] });
+    await app.step();
+    const row = app.term.viewport.findIndex((line) => line.includes('PID'));
+    const column = (app.term.viewport[row] ?? '').indexOf('MEM%') + 1;
+    expect(app.screen()).not.toContain('sorted by');
+
+    await app.press(`\x1b[<0;${column};${row + 1}M`, `\x1b[<0;${column};${row + 1}m`);
+    expect(app.screen()).toContain('MEM% ▼');
+    expect(app.screen()).toContain('sorted by mem');
+
+    // the third click on a heading clears the sort, and the rows are in pid order
+    await app.press(`\x1b[<0;${column};${row + 1}M`, `\x1b[<0;${column};${row + 1}m`);
+    await app.press(`\x1b[<0;${column};${row + 1}M`, `\x1b[<0;${column};${row + 1}m`);
+    expect(app.screen()).toContain('sorted by pid');
+  });
+
+  it('should say what a digit sorted by, once the table has the focus', async () => {
+    const app = mount({ mouse: true, processes: [proc(1, 5, 9), proc(2, 90, 2), proc(3, 40, 3)] });
+    await app.step();
+    // a click on a row gives the table the focus, which is what the digits need
+    const row = app.term.viewport.findIndex((line) => line.includes('proc-3'));
+    const column = (app.term.viewport[row] ?? '').indexOf('proc-3') + 1;
+    await app.press(`\x1b[<0;${column};${row + 1}M`, `\x1b[<0;${column};${row + 1}m`);
+    expect(app.screen()).not.toContain('sorted by');
+
+    // the fourth column is MEM%
+    await app.press('4');
+    expect(app.screen()).toContain('MEM% ▼');
+    expect(app.screen()).toContain('sorted by mem');
+  });
+
   it('should cycle the sort column with s', async () => {
     const app = mount({ processes: [proc(1, 5, 9), proc(2, 90, 2), proc(3, 40, 3)] });
     await app.step();

@@ -22,7 +22,7 @@ import {
   Sparkline,
   TextField,
 } from '@ttylabs/sigil/components';
-import { For, onCleanup, useContext } from '@ttylabs/sigil/renderer';
+import { createEffect, For, onCleanup, useContext } from '@ttylabs/sigil/renderer';
 import { Computed, State } from '@ttylabs/sigil/signals';
 import { ui } from '@ttylabs/sigil/template';
 import { AMBER, MONO, NEON, PHOSPHOR, VIOLET } from '@ttylabs/sigil/theme/presets';
@@ -121,6 +121,20 @@ export function App() {
   const rows = new Computed(() =>
     filterProcesses(processes.get(), filter.get()).toSorted((a, b) => a.pid - b.pid)
   );
+
+  // the footer says what the table is sorted by, however that came about: `s`, a
+  // click on a heading, or a digit with the table focused all write `sort`. A third
+  // click on a heading clears it, which leaves the rows in the pid order they are
+  // handed over in. The sort the app starts with is not news, so the first run is
+  // skipped
+  let sortShown = false;
+  createEffect(() => {
+    const by = sort.get()?.column ?? 'pid';
+    if (sortShown) {
+      status.set(`sorted by ${by}`);
+    }
+    sortShown = true;
+  });
 
   // -- sampling ---------------------------------------------------------------
   const sampler = system.sampler();
@@ -424,7 +438,6 @@ export function App() {
       const at = SORT_ORDER.indexOf(sort.get()?.column ?? '');
       const next = SORT_ORDER[(at + 1) % SORT_ORDER.length];
       sort.set({ column: next, descending: SORTS[next].desc });
-      status.set(`sorted by ${next}`);
     },
     { description: 'sort', priority: 2 }
   );
