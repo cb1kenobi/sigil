@@ -396,8 +396,9 @@ const MOST_CHANGES = 64;
  * two cross near two changes in three of a tree's nodes in a flat tree. That is not a bound for a
  * deep one, where the changes reach far more than themselves, so this only decides whether a
  * layout is attempted and the dirty share decides whether it is kept. `records.nodes` is the
- * size of the tree at its last layout from nothing, so a tree that has shrunk since keeps a
- * larger bound than it needs, which costs nothing beyond what its real size allows.
+ * size of the tree at its last layout from nothing, so after a tree has shrunk through a layout
+ * that was not one the dirty share is off until the next that is, and a deep tree can cost up to
+ * the 1.2 to 1.7 times measured -- of the smaller tree.
  * `layout/AGENTS.md` has the numbers.
  */
 const CHANGED_SHARE = 8;

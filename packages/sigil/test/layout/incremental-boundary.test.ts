@@ -367,6 +367,14 @@ describe('an incremental layout', () => {
       expect(relaid).toBeUndefined();
     });
 
+    it('should stay incremental in a small tree however much of it is dirty', () => {
+      // one text under forty boxes: more than a third of a tree of a hundred nodes is on the way
+      // up from it, and a layout of that is too cheap to be worth giving up a part of
+      const { relaid, root } = editedRows(1, 40, 1, 1);
+      expect(relaid).toBeDefined();
+      expect(differ(relaid?.result as never, layoutTree(root, SIZE))).toBeUndefined();
+    });
+
     it('should stay incremental where as many changes make a small share of the tree dirty', () => {
       const { relaid, root } = editedRows(120, 0, 8, 100);
       expect(relaid).toBeDefined();

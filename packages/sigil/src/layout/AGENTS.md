@@ -3611,7 +3611,9 @@ the entry it belongs to.
   seventy was a layout from nothing. The bound is now the greater of 64 and an eighth of the nodes
   the last layout from nothing placed (`records.nodes`, counted there and nowhere else, so it is
   what the tree was and not a running figure that new elements would inflate; a tree that has
-  shrunk since keeps a larger bound than it needs, which its real size caps). In a flat tree of
+  shrunk through an incremental layout keeps its old count, so the dirty share below is off for
+  it until the next layout from nothing, and a deep tree can cost up to the 1.2 to 1.7 times
+  below, of the smaller tree). In a flat tree of
   27,002 nodes in 3,000 rows, under `vitest`, 1,024 scattered texts edited took 8.0 ms and 4,096
   of them 27.7 ms against 124 ms for a layout from nothing -- about 6.8 microseconds a change
   against 4.6 a node. **A count is not a cost, though, and review measured it:** what an
@@ -3622,7 +3624,7 @@ the entry it belongs to.
   (1.2 to 1.7 times) -- where a flat tree of 3,375 changes was 27 against 55. So `relayout()`
   gives up where the nodes dirty are more than a third of the tree and more than 64 (`DIRTY_SHARE`,
   `MOST_DIRTY`), and the caller lays out from nothing. That costs what had been done by then,
-  2 to 6 ms in those trees, and those deep trees come to about 47 to 77 ms rather than 64 to 98. A flat
+  2 to 6 ms in those trees, and those deep trees come to about 48 to 63 ms rather than 64 to 98. A flat
   tree at 3,375 changes is 6,400 dirty, under a third, and stays incremental. A small tree keeps
   64, so a screen of a few dozen elements lays out whole as it did.
 

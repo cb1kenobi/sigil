@@ -84,14 +84,15 @@ export class LayoutState {
 }
 
 /**
- * The most nodes a change set may make dirty before a layout from nothing is the cheaper one
- * (SIG-1253), when it is also more than `MOST_DIRTY` of them.
+ * A change set is given up on where it makes more than one node in this many dirty, when it is
+ * also more than `MOST_DIRTY` of them (SIG-1253): a layout from nothing is the cheaper one.
  *
  * What an incremental layout costs is not how many changes there are but how much of the tree
  * they reach, which is every node on the way up from each. Changes spread one to a row of a deep
  * tree reach nearly all of it with a count far under any share of it, and measured at 1.2 to
- * 1.7 times a layout from nothing. A third is where a flat tree of 27,000 nodes was still about
- * twice as fast as one (3,375 changes, 6,400 dirty).
+ * 1.7 times a layout from nothing. A flat tree of 27,000 nodes with 3,375 changes has 24% dirty
+ * and was about twice as fast as one, and a deep one at 32% dirty was still a little faster
+ * (43.9 ms against 53.3), so a third leaves both incremental.
  */
 const DIRTY_SHARE = 3;
 
