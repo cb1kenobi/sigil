@@ -2,10 +2,19 @@ import {
   addonName,
   assertAddonsFit,
   binaryKind,
+  hostLibc,
   strayAddons,
+  targetLibc,
   type Addon,
 } from '../src/build/addons.ts';
-import { binaryName, canBuildSea, hostTarget, label, parseTarget } from '../src/build/compile.ts';
+import {
+  binaryName,
+  canBuildSea,
+  hostTarget,
+  isHostTarget,
+  label,
+  parseTarget,
+} from '../src/build/compile.ts';
 import { run } from '../src/index.js';
 import { serveRuntimes, stubBun } from './bun-cross.ts';
 import { linkedFixture } from './copy-fixture.ts';
@@ -143,6 +152,105 @@ function machO(cpu: number): Buffer {
   return bytes;
 }
 
+/** What an ELF file written for a test says about the C library, and how. */
+interface ElfOptions {
+  /** The libraries the dynamic section lists as needed. Omitted, the file has no dynamic section. */
+  readonly needed?: readonly string[];
+  /** A `PT_INTERP`, which a shared object does not have. */
+  readonly interpreter?: string;
+  /** 32-bit rather than 64-bit. */
+  readonly narrow?: boolean;
+  /** Big-endian rather than little. */
+  readonly big?: boolean;
+  /** The machine field. */
+  readonly machine?: number;
+  /** Leaves the string table's tag out of the dynamic section. */
+  readonly noStrings?: boolean;
+}
+
+/**
+ * A small, well-formed ELF file: the program headers, a string table, a dynamic section and an
+ * optional interpreter, laid out as a linker would for a shared object whose first segment maps
+ * the whole file at a virtual address that is **not** its file offset (so the address-to-offset
+ * step is tested and not coincidentally right). Written here, byte by byte, so no binary is
+ * committed.
+ */
+function elf(options: ElfOptions = {}): Buffer {
+  const { big = false, machine = 0x3e, narrow = false, needed, interpreter } = options;
+  const phsize = narrow ? 32 : 56;
+  const dynsize = narrow ? 8 : 16;
+  const BASE = 0x400000;
+  const names = Buffer.from(`\0${(needed ?? []).map((name) => `${name}\0`).join('')}`, 'latin1');
+  const interp = interpreter === undefined ? undefined : Buffer.from(`${interpreter}\0`, 'latin1');
+  const phnum = 1 + (needed ? 1 : 0) + (interp ? 1 : 0);
+  const entries = (needed?.length ?? 0) + 2;
+
+  const phoff = 64;
+  const strtab = phoff + phnum * phsize;
+  const interpAt = strtab + names.length;
+  const dynamicAt = interpAt + (interp?.length ?? 0);
+  const total = dynamicAt + entries * dynsize;
+  const bytes = Buffer.alloc(Math.max(total, 128));
+
+  const u16 = (at: number, value: number) =>
+    big ? bytes.writeUInt16BE(value, at) : bytes.writeUInt16LE(value, at);
+  const u32 = (at: number, value: number) =>
+    big ? bytes.writeUInt32BE(value, at) : bytes.writeUInt32LE(value, at);
+  const word = (at: number, value: number) =>
+    narrow
+      ? u32(at, value)
+      : big
+        ? bytes.writeBigUInt64BE(BigInt(value), at)
+        : bytes.writeBigUInt64LE(BigInt(value), at);
+
+  bytes.writeUInt32BE(0x7f454c46, 0);
+  bytes[4] = narrow ? 1 : 2;
+  bytes[5] = big ? 2 : 1;
+  bytes[6] = 1;
+  u16(16, 3);
+  u16(18, machine);
+  word(narrow ? 28 : 32, phoff);
+  u16(narrow ? 42 : 54, phsize);
+  u16(narrow ? 44 : 56, phnum);
+
+  /** One program header: type, file offset, virtual address, size. */
+  const header = (index: number, type: number, offset: number, address: number, size: number) => {
+    const at = phoff + index * phsize;
+    u32(at, type);
+    word(at + (narrow ? 4 : 8), offset);
+    word(at + (narrow ? 8 : 16), address);
+    word(at + (narrow ? 16 : 32), size);
+    word(at + (narrow ? 20 : 40), size);
+  };
+
+  let next = 0;
+  header(next++, 1, 0, BASE, bytes.length);
+
+  if (interp) {
+    header(next++, 3, interpAt, BASE + interpAt, interp.length);
+    interp.copy(bytes, interpAt);
+  }
+
+  if (needed) {
+    header(next++, 2, dynamicAt, BASE + dynamicAt, entries * dynsize);
+    names.copy(bytes, strtab);
+
+    let at = dynamicAt;
+    let offset = 1;
+    for (const name of needed) {
+      word(at, 1);
+      word(at + dynsize / 2, offset);
+      at += dynsize;
+      offset += name.length + 1;
+    }
+    // the string table, which comes after the entries that point into it; zeros end the section
+    word(at, options.noStrings ? 14 : 5);
+    word(at + dynsize / 2, BASE + strtab);
+  }
+
+  return bytes;
+}
+
 /** A file that is not for this machine's platform, whichever machine that is. */
 function foreign(): Buffer {
   return process.platform === 'win32' ? header('elf', 0x3e) : header('pe', 0x8664);
@@ -162,6 +270,7 @@ function addon(
     file,
     hash: createHash('sha256').update(bytes).digest('hex'),
     dependents,
+    libc: kind.libc,
     importers,
     key: 'key',
     name: addonName(file),
@@ -220,6 +329,275 @@ describe('what a .node file is for', () => {
     expect(addonName('/x/y/xxhash.darwin-arm64.node')).toBe('xxhash.darwin-arm64');
     expect(addonName('/x/y/we ird\u0007.node')).toBe('we_ird_');
     expect(addonName('/x/y/.hidden.node')).toBe('hidden');
+  });
+});
+
+describe('the C library an ELF file was linked against', () => {
+  const MUSL = ['libc.musl-x86_64.so.1'];
+  const GLIBC = ['libm.so.6', 'libc.so.6', 'ld-linux-x86-64.so.2'];
+
+  it('should read a musl addon from the library it needs', () => {
+    expect(binaryKind(elf({ needed: MUSL }))).toEqual({
+      arches: ['x64'],
+      libc: 'musl',
+      platform: 'linux',
+    });
+  });
+
+  it('should read a musl addon cross-linked against the bare libc.so', () => {
+    expect(binaryKind(elf({ needed: ['libgcc_s.so.1', 'libc.so'] })).libc).toBe('musl');
+  });
+
+  it('should not take an Android addon for a musl one, though it needs libc.so too', () => {
+    // bionic names the same bare libc.so, beside libraries musl has no counterpart of
+    expect(binaryKind(elf({ needed: ['libdl.so', 'libm.so', 'libc.so'] })).libc).toBeUndefined();
+  });
+
+  it('should read a glibc addon from the library it needs', () => {
+    expect(binaryKind(elf({ needed: GLIBC })).libc).toBe('glibc');
+    expect(binaryKind(elf({ needed: ['libc.so.6'] })).libc).toBe('glibc');
+  });
+
+  it('should read the interpreter, which an executable has and a shared object does not', () => {
+    expect(binaryKind(elf({ interpreter: '/lib/ld-musl-x86_64.so.1' })).libc).toBe('musl');
+    expect(binaryKind(elf({ interpreter: '/lib64/ld-linux-x86-64.so.2' })).libc).toBe('glibc');
+  });
+
+  it.each([
+    ['32-bit little-endian', { narrow: true }],
+    ['64-bit big-endian', { big: true }],
+    ['32-bit big-endian', { narrow: true, big: true }],
+  ])('should read a %s file', (_name, layout) => {
+    expect(binaryKind(elf({ ...layout, needed: MUSL })).libc).toBe('musl');
+    expect(binaryKind(elf({ ...layout, needed: GLIBC })).libc).toBe('glibc');
+  });
+
+  it('should say nothing about a file that links no libc, and not refuse it', () => {
+    // a static file has no dynamic section at all, and a file may need only the compiler's runtime
+    expect(binaryKind(elf()).libc).toBeUndefined();
+    expect(binaryKind(elf({ needed: ['libgcc_s.so.1', 'libstdc++.so.6'] })).libc).toBeUndefined();
+    expect(binaryKind(elf({ needed: [] })).libc).toBeUndefined();
+  });
+
+  it('should say nothing about a file that names both', () => {
+    expect(
+      binaryKind(elf({ needed: ['libc.so.6', 'libc.musl-x86_64.so.1'] })).libc
+    ).toBeUndefined();
+    expect(
+      binaryKind(elf({ needed: ['libc.so.6'], interpreter: '/lib/ld-musl-x86_64.so.1' })).libc
+    ).toBeUndefined();
+  });
+
+  it('should say nothing about a dynamic section it cannot resolve, and never throw', () => {
+    // no string table to read the names from
+    expect(binaryKind(elf({ needed: MUSL, noStrings: true })).libc).toBeUndefined();
+
+    // a file cut off inside its own string table, and one whose program headers lie
+    const whole = elf({ needed: MUSL });
+    expect(binaryKind(whole.subarray(0, 140)).libc).toBeUndefined();
+
+    const lost = elf({ needed: MUSL });
+    lost.writeBigUInt64LE(0xffffffffffffn, 32);
+    expect(binaryKind(lost)).toEqual({ arches: ['x64'], libc: undefined, platform: 'linux' });
+
+    const many = elf({ needed: MUSL });
+    many.writeUInt16LE(0xffff, 56);
+    expect(binaryKind(many).libc).toBeUndefined();
+
+    // a section that never ends, in a file that does
+    const endless = elf({ needed: MUSL });
+    for (let at = 64 + 2 * 56; at < endless.length; at++) {
+      endless[at] = 0xff;
+    }
+    expect(() => binaryKind(endless)).not.toThrow();
+  });
+
+  it('should not read the libc of a file that is not for Linux', () => {
+    const freebsd = elf({ needed: MUSL });
+    freebsd[7] = 9;
+
+    expect(binaryKind(freebsd)).toEqual({ arches: ['x64'], libc: undefined, platform: undefined });
+  });
+});
+
+describe('the libc of a target', () => {
+  const [one, other] = (['linux-x64', 'linux-arm64'] as const)
+    .map(parseTarget)
+    .sort((a, b) => Number(isHostTarget(b)) - Number(isHostTarget(a)));
+
+  it('should be glibc for a Linux target that is not the host, which has no musl runtime to embed', () => {
+    expect(targetLibc(other!)).toBe('glibc');
+  });
+
+  it('should be the libc of the machine for the host, and none for a host that is not Linux', () => {
+    if (process.platform === 'linux') {
+      expect(targetLibc(hostTarget())).toBe(hostLibc());
+      expect(['glibc', 'musl']).toContain(hostLibc());
+    } else {
+      expect(hostLibc()).toBeUndefined();
+      expect(targetLibc(one!)).toBe(isHostTarget(one!) ? undefined : 'glibc');
+    }
+  });
+
+  it("should be the host's libc for the host's own target on any machine, which is musl on Alpine", () => {
+    const linux = parseTarget('linux-x64');
+    const alpine = {
+      is: (target: typeof linux) => label(target) === 'linux-x64',
+      libc: () => 'musl' as const,
+    };
+
+    expect(targetLibc(linux, alpine)).toBe('musl');
+    // another Linux target is a cross-compile, and carries the glibc runtime whatever the host is
+    expect(targetLibc(parseTarget('linux-arm64'), alpine)).toBe('glibc');
+    expect(targetLibc(parseTarget('darwin-arm64'), alpine)).toBeUndefined();
+    // a host that cannot say is not a refusal
+    expect(targetLibc(linux, { ...alpine, libc: () => undefined })).toBeUndefined();
+  });
+
+  it('should be nothing for a target that is not Linux', () => {
+    expect(targetLibc(parseTarget('darwin-arm64'))).toBeUndefined();
+    expect(targetLibc(parseTarget('windows-x64'))).toBeUndefined();
+  });
+
+  it.skipIf(process.platform !== 'linux')(
+    'should be what the node running it was linked for',
+    () => {
+      // asked of the loader the executable names, which is not how the code decides
+      const first = readFileSync(process.execPath).subarray(0, 8192).toString('latin1');
+      const expected = /ld-musl/.test(first)
+        ? 'musl'
+        : /ld-linux/.test(first)
+          ? 'glibc'
+          : undefined;
+
+      if (expected) {
+        expect(hostLibc()).toBe(expected);
+      }
+    }
+  );
+});
+
+describe('which addons fit a target, by C library', () => {
+  // a machine that is none of these targets, so each is a cross-compile and carries Bun's glibc
+  // runtime; a musl machine, which every target is; and one whose libc cannot be told
+  const glibc = { is: () => false, libc: () => undefined };
+  const musl = { is: () => true, libc: () => 'musl' as const };
+  const unknown = { is: () => true, libc: () => undefined };
+  const linux = parseTarget('linux-x64');
+  const arm = parseTarget('linux-arm64');
+
+  /** An addon for a Linux machine as a loader in a package of its own would name it. */
+  function loaded(file: string, bytes: Buffer, importer = '/a/index.js') {
+    return addon(file, bytes, [importer]);
+  }
+
+  it('should refuse a musl addon for a glibc target, naming the addon and what to do', () => {
+    const one = loaded('/a/x.linux-x64-musl.node', elf({ needed: ['libc.musl-x86_64.so.1'] }));
+
+    const caught = (() => {
+      try {
+        assertAddonsFit([one], [linux], glibc);
+      } catch (error) {
+        return (error as Error).message;
+      }
+    })();
+
+    expect(caught).toMatch(
+      /Cannot package for linux-x64 \(glibc\): the native addon .* loads is for another C library\. The bundle has x\.linux-x64-musl\.node \(linux-x64-musl\)\./
+    );
+    expect(caught).toMatch(/-gnu/);
+    expect(caught).toMatch(/not downloaded/);
+  });
+
+  it('should refuse a glibc addon for a musl target', () => {
+    const one = loaded('/a/x.linux-x64-gnu.node', elf({ needed: ['libc.so.6'] }));
+
+    expect(() => assertAddonsFit([one], [linux], musl)).toThrow(
+      /Cannot package for linux-x64 \(musl\).*another C library.*x\.linux-x64-gnu\.node \(linux-x64-gnu\)/s
+    );
+  });
+
+  it('should say a different thing for a target that is the host and for one that is not', () => {
+    // a glibc machine whose own target is linux-x64, on whatever machine this runs on
+    const machine = {
+      is: (target: typeof linux) => label(target) === 'linux-x64',
+      libc: () => 'glibc' as const,
+    };
+    const advice = (target: typeof linux, machineCode: number) => {
+      const one = loaded(
+        '/a/x.node',
+        elf({ machine: machineCode, needed: ['libc.musl-x86_64.so.1'] })
+      );
+
+      try {
+        assertAddonsFit([one], [target], machine);
+      } catch (error) {
+        return (error as Error).message;
+      }
+    };
+
+    expect(advice(linux, 0x3e)).toMatch(/for this machine is a glibc one/);
+    expect(advice(arm, 0xb7)).toMatch(/no musl targets.*package on a musl machine/s);
+  });
+
+  it('should accept an addon of the target libc, and a loader that has both', () => {
+    const importer = '/a/index.js';
+    const gnu = loaded('/a/x.gnu.node', elf({ needed: ['libc.so.6'] }), importer);
+    const mus = loaded('/a/x.musl.node', elf({ needed: ['libc.musl-x86_64.so.1'] }), importer);
+
+    expect(() => assertAddonsFit([gnu], [linux], glibc)).not.toThrow();
+    expect(() => assertAddonsFit([mus], [linux], musl)).not.toThrow();
+    expect(() => assertAddonsFit([gnu, mus], [linux], glibc)).not.toThrow();
+    expect(() => assertAddonsFit([gnu, mus], [linux], musl)).not.toThrow();
+  });
+
+  it('should not count an addon that says no libc against either target', () => {
+    // statically linked, or a stripped header: what cannot be told is not refused
+    const none = loaded('/a/x.node', elf());
+    const needless = loaded('/b/y.node', elf({ needed: ['libgcc_s.so.1'] }), '/b/index.js');
+
+    for (const libc of [glibc, musl]) {
+      expect(() => assertAddonsFit([none, needless], [linux], libc)).not.toThrow();
+    }
+  });
+
+  it('should not hold a target to a libc the host cannot name', () => {
+    const one = loaded('/a/x.node', elf({ needed: ['libc.musl-x86_64.so.1'] }));
+
+    expect(() => assertAddonsFit([one], [linux], unknown)).not.toThrow();
+  });
+
+  it('should still call an addon for another architecture another platform, whatever its libc', () => {
+    const one = loaded('/a/x.node', elf({ needed: ['libc.musl-aarch64.so.1'], machine: 0xb7 }));
+
+    expect(() => assertAddonsFit([one], [linux], musl)).toThrow(/is for another platform/);
+  });
+
+  it('should only warn about an optional package, and say which half is wrong', () => {
+    const dir = tempDir('sigil-addon-libc-optional-');
+    const loader = join(dir, 'node_modules', 'loader');
+    const outer = join(dir, 'node_modules', 'outer');
+    mkdirSync(loader, { recursive: true });
+    mkdirSync(outer, { recursive: true });
+    writeFileSync(join(loader, 'package.json'), '{"name":"loader"}');
+    writeFileSync(
+      join(outer, 'package.json'),
+      '{"name":"outer","optionalDependencies":{"loader":"1.0.0"}}'
+    );
+    const bytes = elf({ needed: ['libc.musl-x86_64.so.1'] });
+    const one = addon(
+      join(loader, 'x.node'),
+      bytes,
+      [join(loader, 'index.js')],
+      [join(outer, 'index.js')]
+    );
+
+    const warnings = assertAddonsFit([one], [linux], glibc);
+
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatch(
+      /another C library than linux-x64 \(glibc\).*x\.node \(linux-x64-musl\)/s
+    );
   });
 });
 
@@ -576,6 +954,64 @@ module.exports = addon;`;
     expect(process.exitCode).toBeTruthy();
     expect(readdirSync(out)).toEqual([]);
   }, 60_000);
+
+  describe.skipIf(process.platform === 'win32')('for a Linux target other than the host', () => {
+    /** The cross target, and an addon for it that links the libc `needed` names. */
+    function crossApp(needed: string[]) {
+      const target = (['linux-x64', 'linux-arm64'] as const)
+        .map(parseTarget)
+        .find((one) => !isHostTarget(one))!;
+      const root = app({
+        'index.js': "module.exports = require('./native.node');",
+        'native.node': elf({ machine: target.arch === 'x64' ? 0x3e : 0xb7, needed }),
+      });
+
+      return { root, target };
+    }
+
+    /** Packages it with Bun, whose cross runtime comes from a fake npm and whose caches are ours. */
+    async function packCross(root: string, target: string) {
+      const out = tempDir('sigil-addon-libc-out-');
+      const cache = tempDir('sigil-addon-libc-cache-');
+      vi.stubEnv('BUN_INSTALL_CACHE_DIR', join(cache, 'bun-install'));
+      vi.stubEnv('XDG_CACHE_HOME', cache);
+      serveRuntimes();
+      expect(process.env.XDG_CACHE_HOME).toBe(cache);
+      expect(process.env.BUN_INSTALL_CACHE_DIR?.startsWith(cache)).toBe(true);
+
+      try {
+        const { err } = await withBun(stubBun(), () =>
+          sigil('package', root, '--out', out, '--runtime', 'bun', '--target', target)
+        );
+
+        return { err, out };
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    }
+
+    it('should refuse a musl addon, because --target has no musl target (SIG-1250)', async () => {
+      const { root, target } = crossApp(['libc.musl-x86_64.so.1']);
+
+      const { err, out } = await packCross(root, label(target));
+
+      expect(err).toContain(`Cannot package for ${label(target)} (glibc)`);
+      expect(err).toContain('another C library');
+      expect(err).toContain('native.node (linux-' + target.arch + '-musl)');
+      expect(process.exitCode).toBeTruthy();
+      expect(readdirSync(out)).toEqual([]);
+    }, 120_000);
+
+    it('should package a glibc addon for it', async () => {
+      const { root, target } = crossApp(['libc.so.6']);
+
+      const { err, out } = await packCross(root, label(target));
+
+      expect(err).not.toMatch(/Cannot package/);
+      expect(process.exitCode).toBeFalsy();
+      expect(readdirSync(out)).toHaveLength(1);
+    }, 120_000);
+  });
 
   /**
    * `ws` over `bufferutil`: the first loads the second in a `try`, the second loads its prebuild by

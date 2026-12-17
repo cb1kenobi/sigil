@@ -172,7 +172,7 @@ export function parseTarget(text: string): Target {
 
   if (rest.length || !platform || !arch || !isPlatform(platform) || !isArch(arch)) {
     throw new CLIError(
-      `"${escapeControls(text)}" is not a target. Targets are <platform>-<arch>: ${targets().join(', ')}.`
+      `"${escapeControls(text)}" is not a target. Targets are <platform>-<arch>: ${targets().join(', ')}.${/^linux-(?:x64|arm64)-musl$/.test(text) ? '\n  There is no musl target: a Linux target other than the host carries the glibc Bun runtime, and a musl binary is what packaging on a musl machine makes.' : ''}`
     );
   }
 
