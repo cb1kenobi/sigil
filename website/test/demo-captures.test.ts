@@ -66,10 +66,10 @@ describe('the demos captures', () => {
 
 describe('a capture written down', () => {
   it('should hold no character a reader of the diff cannot see, and read back the same', () => {
-    const capture = { code: 0, screen: 'family: \u{1F468}‍\u{1F469}, a b, plain space' };
+    const capture = { code: 0, screen: 'family: \u{1F468}\u200d\u{1F469}, a\u00a0b, plain space' };
     const text = capturedJson(capture);
 
-    assert.doesNotMatch(text, /[‍ ]/u);
+    assert.doesNotMatch(text, /[\u200d\u00a0]/u);
     assert.match(text, /\\u200d/u);
     assert.deepEqual(JSON.parse(text), capture);
   });
