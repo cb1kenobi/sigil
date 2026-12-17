@@ -57,6 +57,12 @@ const ALLOWED = new Map<string, string>([
       'other; it throws and says why.',
   ],
   [
+    'packages/highlight-tree-sitter/src/highlighter.ts::start::started',
+    'the promise of the parser runtime starting, which is process-wide state, kept so a second ' +
+      'highlighter shares the first start and cleared when it fails so the next call tries again. ' +
+      'Nothing is refused (SIG-380).',
+  ],
+  [
     'website/src/components/search/site-search.tsx::loadPagefind::runtime',
     'the promise of a dynamic import, kept so a second open shares the first load and ' +
       'cleared when it fails so the next open tries again. Nothing is refused.',

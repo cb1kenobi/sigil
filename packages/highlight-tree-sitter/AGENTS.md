@@ -274,6 +274,9 @@ The list the root `AGENTS.md` gives, paid once more:
   `reads` row -- and the two counts, `10 + examples` manifests and six packages that must
   peer on the runtime, which are 11 and seven now. In `declarations.test.ts`: the published names and `typed`. In
   `shipped-links.test.ts`: the published names.
+- `latch-across-await.test.ts` lists `start()`'s module-level `started`, which is a promise
+  shared by every highlighter and cleared when it fails, the same shape as the one already
+  listed for the site's search. It refuses nothing.
 - `turbo.json` needed no edit, as for the packages before it.
 - `demos/package.json` declares the package, and the demo is
   `demos/components/72-highlight-tree-sitter.js`, filed beside `65-highlight.js`
