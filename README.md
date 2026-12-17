@@ -34,17 +34,18 @@ They are played back, in a terminal, at
 
 ## Packages
 
-This is a pnpm workspace with seven published packages.
+This is a pnpm workspace with eight published packages.
 
-| Package                                        | Name                   | What it is                                                                        |
-| ---------------------------------------------- | ---------------------- | --------------------------------------------------------------------------------- |
-| [`packages/sigil`](packages/sigil)             | `@ttylabs/sigil`       | The runtime an app is written against. **Zero dependencies, always.**             |
-| [`packages/cli`](packages/cli)                 | `@ttylabs/cli`         | The toolchain. Provides the `sigil` bin and may depend on whatever it needs.      |
-| [`packages/config-xml`](packages/config-xml)   | `@ttylabs/config-xml`  | An XML config store for an app that wants one. Opt-in, and brings its own parser. |
-| [`packages/config-yaml`](packages/config-yaml) | `@ttylabs/config-yaml` | A YAML config store, the same way. Opt-in, and brings its own parser.             |
-| [`packages/mcp`](packages/mcp)                 | `@ttylabs/mcp`         | A sigil app's commands as MCP tools, served over stdio. Opt-in.                   |
-| [`packages/pty`](packages/pty)                 | `@ttylabs/pty`         | A pseudo-terminal for the terminal element, under Node and Bun. Opt-in.           |
-| [`packages/screenshot`](packages/screenshot)   | `@ttylabs/screenshot`  | A canvas as SVG or PNG, with the fonts it needs. Opt-in.                          |
+| Package                                                            | Name                             | What it is                                                                                         |
+| ------------------------------------------------------------------ | -------------------------------- | -------------------------------------------------------------------------------------------------- |
+| [`packages/sigil`](packages/sigil)                                 | `@ttylabs/sigil`                 | The runtime an app is written against. **Zero dependencies, always.**                              |
+| [`packages/cli`](packages/cli)                                     | `@ttylabs/cli`                   | The toolchain. Provides the `sigil` bin and may depend on whatever it needs.                       |
+| [`packages/config-xml`](packages/config-xml)                       | `@ttylabs/config-xml`            | An XML config store for an app that wants one. Opt-in, and brings its own parser.                  |
+| [`packages/config-yaml`](packages/config-yaml)                     | `@ttylabs/config-yaml`           | A YAML config store, the same way. Opt-in, and brings its own parser.                              |
+| [`packages/highlight-tree-sitter`](packages/highlight-tree-sitter) | `@ttylabs/highlight-tree-sitter` | A tree-sitter syntax highlighter for every seam that takes one. Opt-in, and brings its own parser. |
+| [`packages/mcp`](packages/mcp)                                     | `@ttylabs/mcp`                   | A sigil app's commands as MCP tools, served over stdio. Opt-in.                                    |
+| [`packages/pty`](packages/pty)                                     | `@ttylabs/pty`                   | A pseudo-terminal for the terminal element, under Node and Bun. Opt-in.                            |
+| [`packages/screenshot`](packages/screenshot)                       | `@ttylabs/screenshot`            | A canvas as SVG or PNG, with the fonts it needs. Opt-in.                                           |
 
 The split exists because the artifacts answer to different constraints. A
 CLI is installed by end users, so install weight is the whole point of the
@@ -52,8 +53,8 @@ zero-dependency rule — but a compiler that has to bundle, tree-shake, and emit
 a binary has no business rewriting rollup. Keeping them apart lets each be
 honest: an app that builds through `@ttylabs/cli` inlines the runtime and ships
 no `node_modules` at all, and an app that skips the build still depends on
-nothing. The last four are separate packages for the same reason: an app that
-wants XML config, an MCP server or screenshots installs a thing that brings what
+nothing. The last five are separate packages for the same reason: an app that
+wants XML config, tree-sitter highlighting, an MCP server or screenshots installs a thing that brings what
 it needs, and an app that does not pays nothing.
 
 See [`packages/sigil/README.md`](packages/sigil/README.md) for the API, and
