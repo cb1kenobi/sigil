@@ -34,13 +34,19 @@ describe('the demos captures', () => {
       const [, folder, file] = /^demos\/([^/]+)\/([^/]+)\.js$/u.exec(name) ?? [];
       const { poster, ...kept } = demoCapture({ folder: folder!, name: file! });
       const same = (capture: unknown) => JSON.stringify(capture) === JSON.stringify(kept);
+      const firstDifference = (capture: { screen: string }): string => {
+        const was = kept.screen.split('\n');
+        const now = capture.screen.split('\n');
+        const at = was.findIndex((line, row) => line !== now[row]);
+        return `${name} line ${at + 1}: committed ${JSON.stringify(was[at])}, now ${JSON.stringify(now[at])}`;
+      };
       let capture = first;
       for (let again = 0; again < ALONE && !same(capture); again++) {
         capture = await captureDemo(name);
       }
 
       if (!same(capture)) {
-        stale.push(name);
+        stale.push(firstDifference(capture));
       }
       assert.ok(poster === undefined || /\S/u.test(poster), `${name}: a poster with nothing on it`);
     }

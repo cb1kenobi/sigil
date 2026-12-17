@@ -91,6 +91,8 @@ export function pinnedEnvironment(color: '0' | '1' = '0'): Record<string, string
     FORCE_COLOR: color,
     ...(color === '0' ? { NO_COLOR: '1' } : {}),
     TERM: 'xterm-256color',
+    // a calendar drawn from a local date is another day's in another zone
+    TZ: 'UTC',
   };
 }
 
