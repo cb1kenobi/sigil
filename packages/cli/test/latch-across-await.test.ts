@@ -69,13 +69,17 @@ describe('a module-level latch held across an await', () => {
   // read when a test asks, so that a file that does not parse fails a test
   // rather than the collection of the whole file
   const names = sources();
+  // parsing the whole tree is the expensive part, several seconds on a busy
+  // macOS runner, so it is done once and shared by the two tests that read it --
+  // done twice, the second one crossed the 10 s default on its own
+  let found: (ReturnType<typeof latchesAcrossAwait>[number] & { file: string })[] | undefined;
   const scan = () =>
-    names.flatMap((file) =>
+    (found ??= names.flatMap((file) =>
       latchesAcrossAwait(file, readFileSync(join(root, file), 'utf8')).map((latch) => ({
         file,
         ...latch,
       }))
-    );
+    ));
 
   it('should have read the source it is about', () => {
     // a glob that matched nothing would read as a clean tree
@@ -94,13 +98,13 @@ describe('a module-level latch held across an await', () => {
           `writes it again at line ${each.clear}, in ${each.fn}()`
       )
     ).toEqual([]);
-  });
+  }, 60_000);
 
   it('should list only latches the tree still holds', () => {
     const held = new Set(scan().map(({ file, fn, binding }) => key(file, fn, binding)));
 
     expect([...ALLOWED.keys()].filter((entry) => !held.has(entry))).toEqual([]);
-  });
+  }, 60_000);
 });
 
 describe('what counts as a latch held across an await', () => {
