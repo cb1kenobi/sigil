@@ -23,6 +23,7 @@ import {
 import type { Highlighter, HighlightSpan } from '@ttylabs/sigil/components';
 import { type CodeLanguage, codeLanguage } from '@ttylabs/sigil/components/highlight';
 import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import { Language, type Node, Parser, Query, type Tree } from 'web-tree-sitter';
 
 /** What to load, and what to add. */
@@ -296,15 +297,20 @@ export async function treeSitterHighlighter(
   ): void {
     for (const match of (entry.injections as Query).matches(root)) {
       let language: string | null | undefined = match.setProperties?.['injection.language'];
+      // the query's own word for a language, as against what a document's text says it is
+      let fromQuery = language !== undefined && language !== null;
       const content: Node[] = [];
       for (const capture of match.captures) {
         if (capture.name === 'injection.content') {
           content.push(capture.node);
         } else if (capture.name === 'injection.language') {
           language = capture.node.text;
+          fromQuery = false;
         }
       }
-      const target = language === INLINE ? loaded.get(INLINE) : find(language ?? undefined);
+      // only the grammar's own query reaches the inline grammar: a fence that names it is not a language
+      const target =
+        fromQuery && language === INLINE ? loaded.get(INLINE) : find(language ?? undefined);
       // a document does not inject itself: `markdown` inside `markdown` is a loop
       // with a depth limit for its only exit, so the limit is not asked to be one
       if (target === undefined || target === entry) {
@@ -495,15 +501,16 @@ function compile(wasm: string | Uint8Array): Promise<Language> {
   if (typeof wasm !== 'string') {
     return Language.load(wasm);
   }
-  let language = compiled.get(wasm);
+  const path = resolve(wasm);
+  let language = compiled.get(path);
   if (language === undefined) {
     const pending = Language.load(wasm);
     language = pending;
-    compiled.set(wasm, pending);
+    compiled.set(path, pending);
     // a grammar that did not compile is not kept: the next highlighter may try again
     pending.catch(() => {
-      if (compiled.get(wasm) === pending) {
-        compiled.delete(wasm);
+      if (compiled.get(path) === pending) {
+        compiled.delete(path);
       }
     });
   }

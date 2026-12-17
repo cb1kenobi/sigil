@@ -437,6 +437,12 @@ describe('what a highlighter holds', () => {
 
     expect(highlight.languages).not.toContain('markdown_inline');
     expect(highlight('*a*', 'markdown_inline')).toStrictEqual([]);
+    // a fence naming it is no more a language than the lexer's `lang` is: the block
+    // keeps the color of the fence it is, and the emphasis in it is not read
+    const fenced = '```markdown_inline\n*a* `b`\n```\n';
+    expect(said(fenced, highlight(fenced, 'md')).map(([, token]) => token)).not.toContain(
+      'emphasis'
+    );
     // and Markdown still reads its paragraphs with it
     expect(said('*a*', highlight('*a*', 'md'))).toStrictEqual([['*a*', 'emphasis']]);
     highlight.dispose();

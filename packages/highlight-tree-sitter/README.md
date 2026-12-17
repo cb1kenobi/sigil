@@ -142,7 +142,7 @@ is how an app finds the ones its grammar uses that this table does not:
 
 One thing the table cannot say: a grammar's `@embedded` marks code inside another
 language's string (a `${...}` in a template literal, a `$(...)` in a shell string),
-and it is drawn as the string around it, so `f` in `\`${f(x)}\``is not a`function`here though`highlightCode()` makes it one.
+and it is drawn as the string around it, so `f` in the `${f(x)}` of a template literal is not a `function` here, though `highlightCode()` makes it one.
 
 ## Incremental
 
@@ -181,7 +181,7 @@ it answers with no spans. What it frees is the parsers, queries and trees. A com
 grammar stays for the life of the process, because `web-tree-sitter` has no way to free
 one: it is shared by every highlighter that reads the same grammar file, so making a
 second costs no recompile and no more memory, and a grammar handed over as bytes is
-compiled each time it is.
+compiled each time it is. A grammar file is read once per process, so one replaced at the same path is not read again.
 
 ## Bundling an app
 

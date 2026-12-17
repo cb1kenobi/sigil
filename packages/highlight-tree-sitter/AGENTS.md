@@ -175,8 +175,8 @@ because a JSON key is not what a `string.special` is.
 - **`@embedded` is a limit of the painting model, and is recorded rather than fixed.**
   A grammar marks code inside a string -- a template literal's `${...}`, a shell string's
   `$(...)` -- `@embedded`, and the row is `null`, so the substitution is drawn as the
-  string around it: `f` in `\`${f(x)}\``is`string`, where `highlightCode()`says`function`(the "wherever both say anything" above is about a character both
-  color, and this one the lexer colors and the grammar colors differently).`ERASE`
+  string around it: `f` in the `${f(x)}` of a template literal is `string`, where `highlightCode()` says `function` (the "wherever both say anything" above is about a character both
+  color, and this is one the lexer and the grammar color differently). `ERASE`
   does not do it: paint order is the global pattern order, and the substitution's pattern
   comes after the number and call patterns it would erase. What would is painting by
   node depth before pattern order, which is the model every real highlighter has and a
@@ -289,7 +289,9 @@ way it expected to be reached.
   promise of a grammar by its file path, a second highlighter shares it, and a promise
   that rejected is dropped so the next call tries again -- a module-level map, which
   `latch-across-await.test.ts` lists like `started`. Bytes an app hands over are not
-  keyed and are compiled each time. What `dispose()` frees is parsers, queries and trees,
+  keyed and are compiled each time, and the key is the resolved path, so a relative path
+  keeps meaning the file it named when it was first read -- and a grammar file replaced at
+  that path is not read again in the process. What `dispose()` frees is parsers, queries and trees,
   and a load that fails frees what the grammars before it built and the query the
   failing one had already compiled (`should free what it built when a later grammar does
   not load`, which counts the `delete()` calls).
