@@ -16,7 +16,7 @@ import {
 } from '../src/build/compile.ts';
 import { run } from '../src/index.js';
 import { serveRuntimes, stubBun } from './bun-cross.ts';
-import { linkedFixture } from './copy-fixture.ts';
+import { copyFixture, linkedFixture } from './copy-fixture.ts';
 import { exampleAddon } from './native-addon.ts';
 import { removeTempDir, tempDir } from './temp.ts';
 import { whichSync } from '@ttylabs/sigil/which';
@@ -24,7 +24,6 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   closeSync,
-  cpSync,
   existsSync,
   mkdirSync,
   openSync,
@@ -1680,7 +1679,7 @@ describe.each([
       const modules = join(dir, 'node_modules');
 
       for (const name of ['node-gyp-build', 'bindings', 'file-uri-to-path']) {
-        cpSync(join(vendored, name), join(modules, name), { recursive: true });
+        copyFixture(join(vendored, name), join(modules, name));
       }
 
       const add = (name: string, files: Record<string, string | Buffer>): void => {
