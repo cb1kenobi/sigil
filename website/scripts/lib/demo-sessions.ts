@@ -152,6 +152,8 @@ export const SESSIONS: readonly Session[] = [
     demo: 'demos/renderer/03-debug.js',
     rows: 24,
     starts: 'ticks: 0',
+    // the debug pane's stats line says how long the last frame took, which is the machine's figure
+    volatile: /(?<=\bf\d+ +)\d+ms\b/u,
     steps: [
       { keys: [KEYS.space, KEYS.space, KEYS.space] },
       { keys: ['l', 'l'] },

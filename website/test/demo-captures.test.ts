@@ -35,6 +35,13 @@ describe('the demos captures', () => {
     for (const [name, first] of Object.entries(now)) {
       const [, folder, file] = /^demos\/([^/]+)\/([^/]+)\.js$/u.exec(name) ?? [];
       const { poster, ...kept } = demoCapture({ folder: folder!, name: file! });
+      // a demo that prints a path in the temporary directory is laid out at that path's length, and
+      // `TMPDIR=/tmp` is what makes it the capture's everywhere but Windows, which has no short one
+      // to hand: there its lines wrap at another column before `/tmp` is written back. CI runs this
+      // file on Linux, which holds these captures to what the demos print
+      if (process.platform === 'win32' && kept.screen.includes('/tmp/')) {
+        continue;
+      }
       const same = (capture: unknown) => JSON.stringify(capture) === JSON.stringify(kept);
       const firstDifference = (capture: typeof kept): string => {
         const was = kept.screen.split('\n');

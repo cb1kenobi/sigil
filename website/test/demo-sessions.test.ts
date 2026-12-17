@@ -93,4 +93,14 @@ describe('the demo recordings', () => {
       `these recordings are out of date: run \`node scripts/capture-transcripts.ts\``
     );
   });
+
+  it('should not call the debug recording stale over how long its frames took', () => {
+    const session = SESSIONS.find((it) => it.demo === 'demos/renderer/03-debug.js')!;
+    const cast = readFileSync(castOf(session.demo), 'utf-8');
+    // the stats line's frame time is the machine's: a busier one says a millisecond or two more
+    const slower = cast.replaceAll(/(\bf\d+ +)\d+ms\b/gu, '$117ms');
+
+    assert.notEqual(slower, cast, 'the recording shows no frame time to measure');
+    assert.equal(said(slower, session), said(cast, session));
+  });
 });

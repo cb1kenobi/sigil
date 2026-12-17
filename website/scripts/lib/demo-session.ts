@@ -152,12 +152,15 @@ async function settled(
   ) {
     await sleep(10);
   }
+  // the settling is timed from here: how long a key took to show anything is the wait above's,
+  // and counting it here too would call a screen that settles in time one that never did
+  const quietFrom = Date.now();
   let seen = -1;
   while (run.output.length !== seen) {
     seen = run.output.length;
     await sleep(QUIET_MS);
     state.answered = await answer(run, state.answered);
-    if (Date.now() - started > SETTLE_LIMIT_MS) {
+    if (Date.now() - quietFrom > SETTLE_LIMIT_MS) {
       throw new Error('the screen never settled');
     }
   }

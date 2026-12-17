@@ -142,11 +142,12 @@ console.log(
 
 const demosDir = join(OUT, 'demos');
 const sessionsDir = join(import.meta.dirname, '../public/demo-sessions');
-// both emptied first, so that a demo that has gone leaves nothing behind
-rmSync(demosDir, { force: true, recursive: true });
-rmSync(sessionsDir, { force: true, recursive: true });
 const demos = await captureDemosAlone();
 const sessions = await recordSessions();
+// both emptied, so that a demo that has gone leaves nothing behind -- and only once both captures
+// are made, so that one that throws leaves what was committed rather than no page with a capture
+rmSync(demosDir, { force: true, recursive: true });
+rmSync(sessionsDir, { force: true, recursive: true });
 for (const [name, capture] of Object.entries(demos)) {
   const path = name.replace(/^demos\//u, '').replace(/\.js$/u, '');
   const file = join(demosDir, `${path}.json`);
