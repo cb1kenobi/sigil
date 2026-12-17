@@ -536,7 +536,8 @@ async function load(
   const parser = new Parser();
   parser.setLanguage(language);
 
-  const rows = new Map<string, CaptureToken>([...overrides, ...grammar.captures]);
+  // the app's rows go last so they win a name both say: what it asked for beats a default
+  const rows = new Map<string, CaptureToken>([...grammar.captures, ...overrides]);
   let query: Query | undefined;
   let injections: Query | undefined;
   try {

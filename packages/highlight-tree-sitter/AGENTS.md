@@ -137,7 +137,11 @@ because a JSON key is not what a `string.special` is.
   `@property` in JavaScript, TypeScript and TSX is **overridden to nothing** on those
   grammars, where it would be every `obj.name`; it is a token in YAML and for a JSON key,
   where it is the point. A grammar's own `captures` rows are read before the table, and an
-  app's `captures` before both, each by the same prefix rule.
+  app's `captures` before both, each by the same prefix rule. Where an app and a grammar
+  name the same capture the app's row wins, which is what lets an app draw `property` in
+  JavaScript at all; the walk is still by name first, so a grammar's `string.special`
+  row beats an app's `string` row, as the more specific name. It read the other way
+  until a review on #1220 found `property` could not be overridden.
 - **A later pattern wins**, which is how every editor reads a query file -- the general
   pattern first, the specific below -- and is how the shipped queries are written
   (`(identifier) @variable` opens JavaScript's). It is implemented by painting each

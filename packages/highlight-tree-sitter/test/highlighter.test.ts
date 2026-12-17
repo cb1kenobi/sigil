@@ -338,11 +338,28 @@ describe('the options', () => {
       languages: [],
     });
 
-    // the grammar's row for `string` beats the app-wide one; `number` has only the latter
+    // the app-wide row for `string` beats the grammar's; `number` has only the app's
     expect(said('[1, "a"]', highlight('[1, "a"]', 'data'))).toStrictEqual([
       ['1', 'constant'],
-      ['"a"', 'invalid'],
+      ['"a"', 'type'],
     ]);
+    highlight.dispose();
+  });
+
+  it("should let an app's row beat a built-in grammar's row for the same capture", async () => {
+    const highlight = await treeSitterHighlighter({
+      captures: { property: 'property', 'string.special': 'string' },
+      languages: ['javascript'],
+    });
+    const code = 'obj.name = /re+/g;';
+
+    // the built-in script grammars draw `property` as nothing and `string.special` as a regexp
+    expect(said(code, highlight(code, 'js'))).toStrictEqual(
+      expect.arrayContaining([
+        ['name', 'property'],
+        ['/re+/g', 'string'],
+      ])
+    );
     highlight.dispose();
   });
 
