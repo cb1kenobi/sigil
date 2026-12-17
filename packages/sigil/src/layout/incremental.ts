@@ -20,6 +20,11 @@ import { attachCount, type LayoutNode, type LayoutResult } from './node.js';
 
 // -- incremental layout (SIG-771) -------------------------------------------------------------
 
+/** Records that describe no layout yet. */
+function newRecords(): Records {
+  return { ambiguous: false, cold: false, most: 0, nodes: 0, pass: 0, table: new WeakMap() };
+}
+
 /**
  * What a layout keeps for the next one: the measurements, and where every node was placed.
  *
@@ -45,13 +50,13 @@ export class LayoutState {
   root: LayoutNode | undefined;
 
   constructor() {
-    this.records = { ambiguous: false, cold: false, most: 0, pass: 0, table: new WeakMap() };
+    this.records = newRecords();
     this.cache = newCache(this.records);
   }
 
   /** Forgets everything: the next layout is the whole tree, from nothing. */
   reset(): void {
-    this.records = { ambiguous: false, cold: false, most: 0, pass: 0, table: new WeakMap() };
+    this.records = newRecords();
     this.cache = newCache(this.records);
     this.opts = undefined;
     this.result = undefined;
@@ -77,6 +82,22 @@ export class LayoutState {
     return currentRecord(this, node)?.result;
   }
 }
+
+/**
+ * A change set is given up on where it makes more than one node in this many dirty, when it is
+ * also more than `MOST_DIRTY` of them (SIG-1253): a layout from nothing is the cheaper one.
+ *
+ * What an incremental layout costs is not how many changes there are but how much of the tree
+ * they reach, which is every node on the way up from each. Changes spread one to a row of a deep
+ * tree reach nearly all of it with a count far under any share of it, and measured at 1.2 to
+ * 1.7 times a layout from nothing. A flat tree of 27,000 nodes with 3,375 changes has 24% dirty
+ * and was about twice as fast as one, and a deep one at 32% dirty was still a little faster
+ * (43.9 ms against 53.3), so a third leaves both incremental.
+ */
+const DIRTY_SHARE = 3;
+
+/** The dirty nodes below which a tree is never judged too dirty, whatever its size. */
+const MOST_DIRTY = 64;
 
 /** What a measure had answered for a node before a change, and the flags beside it. */
 interface Snapshot {
@@ -300,6 +321,15 @@ function relayout(
     }
     for (const at of chain) {
       dirty.add(at);
+      if (
+        dirty.size > MOST_DIRTY &&
+        dirty.size * DIRTY_SHARE > records.nodes &&
+        records.nodes > 0
+      ) {
+        // too much of the tree for a part of it to be the cheaper layout: the caller lays it
+        // out from nothing, which is what a state that has been half-dropped is given anyway
+        return undefined;
+      }
       // what was placed for a node that is not where it was placed is not a record of anything:
       // one left behind would be handed back the day the node was put back, whatever had been
       // done to it in between
@@ -397,6 +427,8 @@ function relayout(
   const reuse: Reuse = {
     count: 0,
     dirty,
+    dx: 0,
+    dy: 0,
     moved: new WeakSet(),
     reused: new WeakSet(),
   };
@@ -448,9 +480,16 @@ function laidAgain(
     const dy = at.result.box.y - at.y;
     // read before the layout, which writes over this record
     const { index } = at;
+    // and what is beneath it that was handed back stands where those scrolls put it already, so
+    // the layout is told how far that is: a result is handed back where it stands there, and is
+    // then not moved again (SIG-1253)
+    reuse.dx = dx;
+    reuse.dy = dy;
     const next = layoutNode(node, at.width, at.height, at.x, at.y, cache, at.frames, at.limit);
+    reuse.dx = 0;
+    reuse.dy = 0;
     if (dx !== 0 || dy !== 0) {
-      shift(next, dx, dy, true);
+      shift(next, dx, dy, true, reuse.reused);
       reuse.moved.add(next);
     }
     const fresh = records.table.get(node);
