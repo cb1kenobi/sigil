@@ -1,6 +1,6 @@
 import { tempDir } from './temp.js';
 import { spawn, spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -83,6 +83,7 @@ function run(blocks: false | 'child' | 'fifo' | 'orphan'): Promise<Ran> {
           SIGIL_TEST_STALL_CACHE: join(dir, 'cache'),
           SIGIL_TEST_STALL_MS: String(STALL_MS),
           ...(blocks ? { SIGIL_STALL_FIXTURE_BLOCKS: blocks } : {}),
+          SIGIL_STALL_FIXTURE_FIFO: join(dir, 'fifo'),
         },
         // a process group of its own on POSIX, which is what the reporter finds a reparented
         // process by: three runs at once in this one's group would find one another's
@@ -107,18 +108,72 @@ function run(blocks: false | 'child' | 'fifo' | 'orphan'): Promise<Ran> {
   });
 }
 
+/**
+ * Runs the `child` fixture in a process group whose leader is a process of pid 1's, which is
+ * what the top of a CI step can be (a runner started as a service), and says whether the
+ * leader outlived the run. A reporter that treats "in vitest's group, reparented to pid 1" as
+ * its own leftover ends the leader as well.
+ *
+ * Three processes, because the leader has to be a group leader (`detached`) whose parent has
+ * gone, and the vitest has to be in its group, which it is by not being `detached` itself: a
+ * launcher starts the leader and exits, and the leader runs vitest and writes `done` when
+ * that has ended, which it can only do if it is still there.
+ */
+async function leaderSurvives(): Promise<boolean> {
+  const dir = tempDir('sigil-test-stall-leader-');
+  const done = join(dir, 'done');
+  const leader = join(dir, 'leader.mjs');
+  const launcher = join(dir, 'launcher.mjs');
+
+  writeFileSync(
+    leader,
+    "import { spawn } from 'node:child_process';\n" +
+      "import { writeFileSync } from 'node:fs';\n" +
+      'const [vitest, config, root, done] = process.argv.slice(2);\n' +
+      "const child = spawn(process.execPath, [vitest, 'run', '--config', config, '--root', root], { env: process.env, stdio: 'ignore' });\n" +
+      "child.on('close', () => writeFileSync(done, 'done'));\n"
+  );
+  writeFileSync(
+    launcher,
+    "import { spawn } from 'node:child_process';\n" +
+      "spawn(process.execPath, process.argv.slice(2), { detached: true, stdio: 'ignore' }).unref();\n"
+  );
+  spawnSync(
+    process.execPath,
+    [launcher, leader, vitest, join(fixtures, 'vitest.config.ts'), fixtures, done],
+    {
+      env: {
+        ...clean(),
+        NO_COLOR: '1',
+        SIGIL_TEST_STALL_CACHE: join(dir, 'cache'),
+        SIGIL_TEST_STALL_MS: String(STALL_MS),
+        SIGIL_STALL_FIXTURE_BLOCKS: 'child',
+      },
+    }
+  );
+
+  // the nested run ends in a few seconds, and the fixture's own block is a minute
+  for (const until = Date.now() + 40_000; Date.now() < until && !existsSync(done);) {
+    await new Promise((settle) => setTimeout(settle, 100));
+  }
+
+  return existsSync(done);
+}
+
 describe('the reporter that ends a run that has gone silent', () => {
   let blocked: Ran;
   let control: Ran;
   let fifo: Ran | undefined;
   let orphan: Ran | undefined;
+  let survived = false;
 
   beforeAll(async () => {
-    [blocked, control, fifo, orphan] = await Promise.all([
+    [blocked, control, fifo, orphan, survived] = await Promise.all([
       run('child'),
       run(false),
       process.platform === 'win32' ? undefined : run('fifo'),
       process.platform === 'win32' ? undefined : run('orphan'),
+      process.platform === 'win32' ? true : leaderSurvives(),
     ]);
   }, RUNS_TIMEOUT);
 
@@ -176,6 +231,12 @@ describe('the reporter that ends a run that has gone silent', () => {
       expect(orphan?.stderr).toMatch(/sleep 60.*reparented to pid 1/);
     }
   );
+
+  it('should not end the process that started the run, though it is reparented to pid 1 in the same group', () => {
+    // the top process of a CI step can be a group leader whose parent is pid 1, and it is
+    // vitest's ancestor, so no orphan of this run's
+    expect(survived).toBe(true);
+  });
 
   it('should say nothing, and end nothing, in a run that does not stall', () => {
     expect(control.code).toBe(0);

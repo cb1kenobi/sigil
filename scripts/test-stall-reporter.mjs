@@ -23,8 +23,9 @@
  * each; the files queued and never started, which are the ones a worker was still
  * loading when it blocked; and on POSIX, the processes below this one, with their
  * state and age, because a hung synchronous spawn is a child that did not exit, and
- * the ones reparented to pid 1 that are still in its process group. Those are killed,
- * and then the process is ended with `SIGKILL` on POSIX (`taskkill /T /F` on Windows),
+ * the ones reparented to pid 1 that are still in its process group and no older than it
+ * (never its own ancestors: the group can be the runner's). Those are killed,
+ * and then the process is ended with `SIGKILL` (after `taskkill /T /F` on Windows),
  * because `process.exit()` joins the worker threads and cannot join a blocked one. It
  * does not try to stop the blocked worker, which cannot be stopped from outside, and a
  * run that was going to hang for hours has nothing left worth a graceful exit. In watch mode it does nothing: a watcher
@@ -51,6 +52,19 @@ function stallLimit(env = process.env) {
   const ms = Number(env.SIGIL_TEST_STALL_MS);
 
   return Number.isFinite(ms) && ms > 0 ? ms : 0;
+}
+
+/**
+ * `ps`'s elapsed time, `[[dd-]hh:]mm:ss`, in seconds (`etimes` is not on macOS).
+ *
+ * @param {string} etime
+ * @returns {number}
+ */
+function seconds(etime) {
+  const [days, clock] = etime.includes('-') ? etime.split('-') : ['0', etime];
+  const parts = clock.split(':').map(Number);
+
+  return parts.reduce((total, part) => total * 60 + part, 0) + Number(days) * 86_400;
 }
 
 /**
@@ -87,6 +101,7 @@ function descendants(root) {
       pgid: Number(match[3]),
       pid: Number(match[1]),
       ppid: Number(match[2]),
+      seconds: seconds(match[5]),
     }));
   const below = new Set([root]);
 
@@ -105,13 +120,32 @@ function descendants(root) {
 
   const not = (row) => row.pid !== root && !/\bps -A -o\b/.test(row.line);
   const mine = rows.filter((row) => below.has(row.pid) && not(row));
-  // a grandchild whose parent has exited is reparented to pid 1 and is no longer below
-  // anything, which is what a `sh -c 'cmd &'` leaves: the shell exits, and the command
-  // goes on holding the pipes the worker's `spawnSync()` is waiting to see close. It is
-  // still in the group this run was started in, which is how it is found
+  // a grandchild whose parent has exited is reparented to pid 1 (under a system service or in
+  // a container, which is CI: a user session on Linux has a subreaper of its own, and there
+  // such a process is not found) and is no longer below anything, which is what a
+  // `sh -c 'cmd &'` leaves: the shell exits, and the command goes on holding the pipes the
+  // worker's `spawnSync()` is waiting to see close. It is still in the group this run was
+  // started in, which is how it is found, and that group is not this run's alone: the
+  // runner's own top process can be its leader, with a parent of pid 1. So it must be
+  // something this run could have started -- no older than vitest -- and never one of
+  // vitest's own ancestors
   const group = rows.find((row) => row.pid === root)?.pgid;
+  const age = rows.find((row) => row.pid === root)?.seconds ?? 0;
+  const ancestors = new Set();
+
+  for (let at = rows.find((row) => row.pid === root); at && !ancestors.has(at.ppid);) {
+    ancestors.add(at.ppid);
+    at = rows.find((row) => row.pid === at?.ppid);
+  }
+
   const orphans = rows.filter(
-    (row) => !below.has(row.pid) && not(row) && row.ppid === 1 && row.pgid === group
+    (row) =>
+      !below.has(row.pid) &&
+      not(row) &&
+      !ancestors.has(row.pid) &&
+      row.ppid === 1 &&
+      row.pgid === group &&
+      row.seconds <= age
   );
   const shown = (row, note = '') => {
     const line = `${row.line}${note}`;
@@ -290,10 +324,8 @@ export default class TestStallReporter {
     // vitest's child holds open, cannot be joined, so the exit never returns and the run
     // is as silent as it was with a report above the silence. The report is already
     // out (a synchronous write), so nothing is lost by not unwinding
-    if (process.platform !== 'win32') {
-      process.kill(process.pid, 'SIGKILL');
-    }
-
+    // (on Windows it is the last resort for a `taskkill` that failed)
+    process.kill(process.pid, 'SIGKILL');
     process.exit(1);
   }
 
