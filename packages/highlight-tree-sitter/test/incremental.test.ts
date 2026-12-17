@@ -303,3 +303,28 @@ describe('splicing spans', () => {
     expect(splice(previous, [], 3, 5, -4)).toStrictEqual([span(0, 2, 'a'), span(6, 8, 'b')]);
   });
 });
+
+describe('where an incremental parse is not a fresh one', () => {
+  // tree-sitter does not promise that a tree edited and parsed again is the tree a
+  // parse from nothing gives while the text has syntax errors, and it is the tree the
+  // spans are read from. This is the case a fuzz found, in bash: one character typed
+  // inside a here-document, with an unterminated `${` after it. If a new
+  // `web-tree-sitter` makes this test fail because the two now agree, the claim in
+  // the README and the AGENTS.md can be made without its condition.
+  const before =
+    '#!/bin/bash\ncat <<EOF2\nhello $f\nEOF2\ncase $a in\n    *) echo${ther ;;\n  esac}\ngo "$@"\n';
+  const after = before.replace('hello', 'hel}lo');
+
+  it('should answer as the edited tree says, which is not what a fresh parse says', async () => {
+    const incremental = await treeSitterHighlighter({ languages: ['bash'] });
+    const fresh = await treeSitterHighlighter({ languages: ['bash'] });
+    incremental(before, 'sh');
+
+    expect(incremental(after, 'sh')).not.toStrictEqual(fresh(after, 'sh'));
+    // the next edit, anywhere, gives the trees back to each other
+    const next = `${after}\n`;
+    expect(incremental(next, 'sh')).toStrictEqual(fresh(next, 'sh'));
+    incremental.dispose();
+    fresh.dispose();
+  });
+});

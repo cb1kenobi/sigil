@@ -1,7 +1,8 @@
-import { treeSitterHighlighter } from '../src/index.js';
+import { ERASE, treeSitterHighlighter } from '../src/index.js';
 import { everything, said } from './helpers.js';
 import { getWasmPath } from 'tree-sitter-wasm';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { Language, Parser, Query } from 'web-tree-sitter';
 
 describe('the highlighter', () => {
   it('should be a synchronous Highlighter once it has resolved', async () => {
@@ -62,8 +63,8 @@ describe('the highlighter', () => {
 
     const tokens = said(code, highlight(code, 'js'));
 
-    expect(tokens).toContainEqual(['/ab+/', 'string']);
-    expect(tokens.filter(([text]) => text.includes('/'))).toStrictEqual([['/ab+/', 'string']]);
+    expect(tokens).toContainEqual(['/ab+/', 'regexp']);
+    expect(tokens.filter(([text]) => text.includes('/'))).toStrictEqual([['/ab+/', 'regexp']]);
   });
 
   it('should leave a keyword used as a property name alone', async () => {
@@ -418,5 +419,93 @@ describe('the options', () => {
 
     expect(two('[1]', 'json')).toHaveLength(1);
     two.dispose();
+  });
+});
+
+describe('a regular expression, in every grammar that has one', () => {
+  it.each(['js', 'ts', 'tsx'])('should draw one as a regexp in %s', async (lang) => {
+    const highlight = await everything();
+    const code = 'if (ok) /re+/g.test(x);';
+
+    expect(said(code, highlight(code, lang))).toContainEqual(['/re+/g', 'regexp']);
+  });
+});
+
+describe('what a highlighter holds', () => {
+  it('should not list the inline grammar as a language, nor read a fence that names it', async () => {
+    const highlight = await treeSitterHighlighter({ languages: ['markdown'] });
+
+    expect(highlight.languages).not.toContain('markdown_inline');
+    expect(highlight('*a*', 'markdown_inline')).toStrictEqual([]);
+    // and Markdown still reads its paragraphs with it
+    expect(said('*a*', highlight('*a*', 'md'))).toStrictEqual([['*a*', 'emphasis']]);
+    highlight.dispose();
+  });
+
+  it('should accept ERASE as a row of an app, which clears what an earlier pattern drew', async () => {
+    const highlight = await treeSitterHighlighter({
+      captures: { number: ERASE },
+      languages: ['json'],
+    });
+
+    expect(highlight('[1]', 'json')).toStrictEqual([]);
+    highlight.dispose();
+  });
+
+  it('should compile a grammar once however many highlighters read it', async () => {
+    const first = await treeSitterHighlighter({ languages: ['json'] });
+    const load = vi.spyOn(Language, 'load');
+
+    const second = await treeSitterHighlighter({ languages: ['json'] });
+    first.dispose();
+    const third = await treeSitterHighlighter({ languages: ['json'] });
+
+    expect(load).not.toHaveBeenCalled();
+    expect(third('[1]', 'json')).toHaveLength(1);
+    second.dispose();
+    third.dispose();
+    load.mockRestore();
+  });
+
+  it('should free what it built when a later grammar does not load', async () => {
+    const parserDeletes = vi.spyOn(Parser.prototype, 'delete');
+    const queryDeletes = vi.spyOn(Query.prototype, 'delete');
+
+    await expect(
+      treeSitterHighlighter({
+        grammars: {
+          broken: {
+            highlights: '(pair) @key',
+            // the first query compiles and this one does not
+            injections: '(nope) @x',
+            wasm: getWasmPath('json'),
+          },
+        },
+        languages: ['json', 'yaml'],
+      })
+    ).rejects.toThrow(/"broken".*did not compile/);
+
+    // json, yaml and the broken grammar's own: one parser and one query each
+    expect(parserDeletes).toHaveBeenCalledTimes(3);
+    expect(queryDeletes).toHaveBeenCalledTimes(3);
+    parserDeletes.mockRestore();
+    queryDeletes.mockRestore();
+  });
+
+  it('should parse again only the paragraph of Markdown that changed', async () => {
+    const highlight = await treeSitterHighlighter({ languages: ['markdown'] });
+    const doc = '*one*\n\n*two*\n\n*three*\n\n*four*\n';
+    highlight(doc, 'md');
+    const parse = vi.spyOn(Parser.prototype, 'parse');
+
+    const after = highlight(doc.replace('two', 'to'), 'md');
+    const whole = await treeSitterHighlighter({ languages: ['markdown'] });
+
+    // the document's own parse and the one paragraph, where it was five
+    expect(parse).toHaveBeenCalledTimes(2);
+    expect(after).toStrictEqual(whole(doc.replace('two', 'to'), 'md'));
+    whole.dispose();
+    parse.mockRestore();
+    highlight.dispose();
   });
 });

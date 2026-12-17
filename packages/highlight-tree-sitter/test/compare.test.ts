@@ -113,7 +113,7 @@ describe('where the lexer guesses and the grammar knows', () => {
     const code = 'if (ok) /ab+/.test(s);';
 
     expect(perCharacter(code, highlightCode(code, 'ts'))[8]).not.toBe('regexp');
-    expect(perCharacter(code, highlight(code, 'ts'))[8]).toBe('string');
+    expect(perCharacter(code, highlight(code, 'ts'))[8]).toBe('regexp');
   });
 
   it('should not draw a keyword used as a property name', async () => {

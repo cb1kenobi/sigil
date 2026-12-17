@@ -28,10 +28,10 @@ export interface Grammar {
   aliases?: readonly string[];
   /**
    * What a capture is drawn as, read before the table in `CAPTURE_TOKENS`: a token
-   * name, or `null` to draw nothing. A capture is looked up by its longest dotted
+   * name, `null` to draw nothing or `ERASE` to clear what an earlier pattern drew. A capture is looked up by its longest dotted
    * prefix, so `{ keyword: 'type' }` covers `@keyword.function` too.
    */
-  captures?: Readonly<Record<string, string | null>>;
+  captures?: Readonly<Record<string, CaptureToken>>;
   /**
    * A highlights query, or several, which are joined in order. **A later pattern
    * wins** where two captures cover the same text, which is the order every editor's
@@ -85,7 +85,7 @@ const queryPath = getQueryPath as (lang: SupportedLanguage, query: string) => st
 /** Where a shipped language comes from: the directory in `tree-sitter-wasm`, and its query files. */
 interface Source {
   aliases?: readonly string[];
-  captures?: Readonly<Record<string, string | null>>;
+  captures?: Readonly<Record<string, CaptureToken>>;
   dir: SupportedLanguage;
   /** Patterns of this package's own, read after the query files so that they win. */
   extra?: string;
@@ -99,7 +99,11 @@ interface Source {
  * `@property` in JavaScript is every `obj.name`, which draws a theme's accent color
  * over half of a program; a key in a JSON or a YAML file is where it earns the color.
  */
-const SCRIPT_CAPTURES: Readonly<Record<string, string | null>> = { property: null };
+const SCRIPT_CAPTURES: Readonly<Record<string, CaptureToken>> = {
+  property: null,
+  // the one thing the JavaScript query calls special is a regular expression
+  'string.special': 'regexp',
+};
 
 const SOURCES: Readonly<Record<BuiltInLanguage, Source>> = {
   bash: {

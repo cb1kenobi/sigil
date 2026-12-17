@@ -70,7 +70,9 @@ thing that brings it, and an app that does not pays nothing.
 - **The whole of `highlightCode()`'s list ships, except where no WebAssembly grammar
   exists, and a grammar an app adds is data it hands over.** `bash`, `diff`,
   `javascript`, `json`, `markdown`, `tsx`, `typescript` and `yaml`, plus
-  `markdown_inline`, which is loaded with `markdown` and is not a name a fence says.
+  `markdown_inline`, which is loaded with `markdown`, is what Markdown hands its
+  paragraphs to, and is **not a name** -- it is not in `languages` and a fence that says
+  it is not highlighted (`should not list the inline grammar as a language`).
   The names a language goes by are `codeLanguage()`'s, from
   `@ttylabs/sigil/components/highlight`, and `tsx` is its own grammar where
   `codeLanguage()` calls it `ts` -- one list of what a fence or an extension is called,
@@ -164,7 +166,21 @@ because a JSON key is not what a `string.special` is.
   not part of a `heading` here, and `this` is a `variable` and not a `keyword`. A
   grammar knows where the lexer guesses -- a regular expression after `if (ok)`, a
   keyword used as a property name -- which is the point of the package and is pinned in
-  both directions.
+  both directions. The regular expression is pinned as `regexp`: the JavaScript query
+  writes it `@string.special`, which has no row of its own and fell to `string` through
+  the prefix rule, so for a round no built-in grammar emitted `regexp` at all -- caught in
+  review and not by `should map every capture`, which asks whether a capture is mapped
+  and not to what. `SCRIPT_CAPTURES` says it, and `a regular expression, in every grammar
+  that has one` asserts the token in `js`, `ts` and `tsx`.
+- **`@embedded` is a limit of the painting model, and is recorded rather than fixed.**
+  A grammar marks code inside a string -- a template literal's `${...}`, a shell string's
+  `$(...)` -- `@embedded`, and the row is `null`, so the substitution is drawn as the
+  string around it: `f` in `\`${f(x)}\``is`string`, where `highlightCode()`says`function`(the "wherever both say anything" above is about a character both
+  color, and this one the lexer colors and the grammar colors differently).`ERASE`
+  does not do it: paint order is the global pattern order, and the substitution's pattern
+  comes after the number and call patterns it would erase. What would is painting by
+  node depth before pattern order, which is the model every real highlighter has and a
+  larger change than a ticket about a package.
 - **`should map every capture a shipped query uses`** compiles each shipped query and
   asks the table about every capture it names, under that grammar's rows. `undefined`
   fails it, since it is a capture nobody decided about and would draw as nothing in
@@ -206,7 +222,31 @@ way it expected to be reached.
   (arrow_function))` colors a key by what its value is -- and "short of the root" is
   because one statement of a file is not a reason to read the file. A grammar with an
   injections query (Markdown) re-reads whole, since an injection is not local; its parse
-  is still incremental.
+  is still incremental, and what an injection was read as is kept from the last call by
+  its text, so a keystroke parses one paragraph again and not all of them.
+  **That is not enough to call it incremental, and it was missed in round one of
+  review.** Measured on a loaded machine, a keystroke in 59 KB of Markdown is about 7 ms
+  (the parse 1.3, the whole-tree `captures()` 2.7 and the injections `matches()` 2.5), where
+  `highlightCode()` is about 1 ms; under a load average of 20 the same keystroke was 18 ms
+  at 59 KB and 114 ms at 728 KB, so read every figure as a ratio and the cost as growing
+  with the value. The cost left is the two whole-tree queries, and a windowed
+  Markdown needs the injections matched per window, which is a design of its own:
+  left, and said in the README.
+- **"What a whole read says" holds when the edited tree is the fresh tree, and tree-sitter
+  does not promise that.** Found in review by fuzzing 12,000 chained edits: three
+  mismatches, two bash and one TSX, all in text with error nodes (an unterminated
+  `${`, an unclosed template string). The window logic had none -- 9,600 single edits
+  and 72 hand-written cases against a raw parser found no stale span while the trees
+  agreed -- and a raw `web-tree-sitter` parser, outside this package, reports
+  `incremental tree == fresh tree: false` for the case pinned in
+  `should answer as the edited tree says, which is not what a fresh parse says`: one
+  character typed inside a here-document, a changed range 140 characters away. The
+  next edit anywhere brings the two back together. **No window can fix it, since the tree
+  is the input**, and parsing afresh when `rootNode.hasError` would cost the whole parse
+  (about 4 ms at 61 KB) on every keystroke of a file that does not parse, which is most
+  of the time while typing. So the claim carries its condition, and that test documents the
+  difference the way `compare.test.ts` holds the one lexer difference: if a new
+  `web-tree-sitter` makes it fail because the two agree, drop the condition.
 - **What pins it is a randomized comparison against a whole read, not a case.** `should
   say what a whole read says, after every edit` makes 40 seeded edits to each of six
   languages -- an insertion, a deletion, a replacement, of characters that open and
@@ -242,6 +282,17 @@ way it expected to be reached.
   `TextArea`. **It is a follow-up ticket**, and nothing here has to change when it lands:
   `lines` would sit beside the function this exports, which is already incremental for the
   seams that ask for a whole value, and is what a text area uses today.
+- **A compiled grammar is shared and never freed, and a failed load frees what it built.**
+  `web-tree-sitter` 0.27.3 has no `Language.delete()`, and each `Language.load()` of the
+  eight built-in grammars costs about 6 MB: round one measured 60 create, one call,
+  `dispose()` rounds taking RSS from 59 MB to 432 MB, linear. So `compile()` keeps the
+  promise of a grammar by its file path, a second highlighter shares it, and a promise
+  that rejected is dropped so the next call tries again -- a module-level map, which
+  `latch-across-await.test.ts` lists like `started`. Bytes an app hands over are not
+  keyed and are compiled each time. What `dispose()` frees is parsers, queries and trees,
+  and a load that fails frees what the grammars before it built and the query the
+  failing one had already compiled (`should free what it built when a later grammar does
+  not load`, which counts the `delete()` calls).
 - **A parse is not cancellable and has no time limit, and one input was found that needs
   a bound.** `web-tree-sitter` accepts a progress callback to abandon a parse and this
   does not use one: a highlighter that gives up answers with no spans, which is a white

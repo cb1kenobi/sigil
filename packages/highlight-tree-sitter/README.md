@@ -135,9 +135,14 @@ await treeSitterHighlighter({
 ```
 
 `null` draws nothing, and `ERASE` -- what `@none` is in the table, typed `CaptureToken`
-along with a token name and `null` -- clears what an earlier pattern drew. A capture no row names draws as nothing too, and is how an app
-finds the ones its grammar uses that this table does not: `tokenForCapture()` answers
-`undefined` for it.
+along with a token name and `null` -- clears what an earlier pattern drew; either is a
+row an app's own `captures` may hold. A capture no row names draws as nothing too, and
+is how an app finds the ones its grammar uses that this table does not:
+`tokenForCapture()` answers `undefined` for it.
+
+One thing the table cannot say: a grammar's `@embedded` marks code inside another
+language's string (a `${...}` in a template literal, a `$(...)` in a shell string),
+and it is drawn as the string around it, so `f` in `\`${f(x)}\``is not a`function`here though`highlightCode()` makes it one.
 
 ## Incremental
 
@@ -149,19 +154,34 @@ the edit, every range tree-sitter says changed shape, the node that holds them a
 its parent, out to whole lines. Everything outside it is the answer it was, shifted.
 
 On a 1,700-line TypeScript file a keystroke in the middle costs about half a
-millisecond against about six for reading it all again, and what is said is exactly what
-a whole read says -- which the tests check after every one of hundreds of random edits.
+millisecond against about six for reading it all again, and what is said is what a whole
+read says -- which the tests check after every one of hundreds of random edits -- **as
+long as the edited tree is the tree a fresh parse would give.** Tree-sitter does not
+promise that while the text has syntax errors, and in rare cases (one in about four
+thousand random edits of broken code, in bash and TSX) the two trees differ and so do
+the spans, until the next edit puts them back. A highlighter cannot tell, and parsing
+afresh on every keystroke of a file that does not parse would give up the speed.
+
+**Markdown is the exception.** Its injections are not local, so it is queried whole on
+every call. What it saves is reading again the paragraphs and fences whose text did not
+change (they are remembered from the last call), so a keystroke costs a few
+milliseconds at 59 KB, about 7 on a loaded machine, against about one for
+`highlightCode()`. A Markdown value of a few hundred kilobytes is not for this.
 
 One tree is kept **per language**, so a highlighter shared by two documents of one
-language reparses a little more than one kept for each; it is still correct. Make one
-per document if that matters.
+language reparses a little more than one kept for each; it is still correct. A
+highlighter per document is cheap, because compiled grammars are shared (below).
 
 ## Cleaning up
 
 A parser, a query and a tree are held in WebAssembly memory, which JavaScript does
 not collect. A highlighter an app keeps for the life of the process has no need to do
 anything. One that is made and thrown away calls `highlight.dispose()`, after which
-it answers with no spans.
+it answers with no spans. What it frees is the parsers, queries and trees. A compiled
+grammar stays for the life of the process, because `web-tree-sitter` has no way to free
+one: it is shared by every highlighter that reads the same grammar file, so making a
+second costs no recompile and no more memory, and a grammar handed over as bytes is
+compiled each time it is.
 
 ## Bundling an app
 

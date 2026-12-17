@@ -63,6 +63,12 @@ const ALLOWED = new Map<string, string>([
       'Nothing is refused (SIG-380).',
   ],
   [
+    'packages/highlight-tree-sitter/src/highlighter.ts::compile::compiled',
+    'the promise of a compiled grammar, by its file, kept so a second highlighter shares the ' +
+      'first compile (the library cannot free one) and dropped when it fails so the next call ' +
+      'tries again. Nothing is refused (SIG-380).',
+  ],
+  [
     'website/src/components/search/site-search.tsx::loadPagefind::runtime',
     'the promise of a dynamic import, kept so a second open shares the first load and ' +
       'cleared when it fails so the next open tries again. Nothing is refused.',
