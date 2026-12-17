@@ -420,6 +420,15 @@ export interface Reuse {
   moved: WeakSet<LayoutResult>;
   /** How many were handed back, for a test to say a layout reached what it means to. */
   count: number;
+  /**
+   * How far the scrolls above the node being placed will move it once its parent has finished,
+   * which is where a result that was handed back stands (SIG-1253). A result is placed at the
+   * position it was **asked** for and is moved by every scroll above it afterwards, so one that
+   * has been moved sits at its asked position plus this, and a result is the one to hand back
+   * only if it does. `0` where nothing above scrolls, which is where it was always compared.
+   */
+  dx: number;
+  dy: number;
 }
 
 export function newCache(records?: Records): MeasureCache {
@@ -475,6 +484,12 @@ export interface Records {
   cold: boolean;
   /** The most questions one node was asked in the last layout from nothing. */
   most: number;
+  /**
+   * How many nodes the last layout from nothing placed, which is the size of the tree a change
+   * set is judged against (SIG-1253). Counted only by a layout from nothing, so it is what the
+   * tree was when the records began and not a running figure.
+   */
+  nodes: number;
   pass: number;
   table: WeakMap<LayoutNode, NodeRecord>;
 }
@@ -534,6 +549,9 @@ function record(
       y,
     };
     records.table.set(node, own);
+    if (records.cold) {
+      records.nodes++;
+    }
   }
 
   const children = node.children;
@@ -2162,10 +2180,13 @@ export function layoutNode(
       before.x === x &&
       before.y === y &&
       before.limit === limit &&
-      // placed where it was asked for, which an ancestor's scroll would have moved it from: a
-      // result that has been moved is not the one to hand back, and is laid out again
-      before.result.box.x === x &&
-      before.result.box.y === y &&
+      // and standing where the scrolls above it put what is asked for here: a result that
+      // stands anywhere else was moved by a scroll that is not this one, and is laid out again
+      // (the scroll loop in `placeNode()` does not move a result that was handed back, so this
+      // is also what makes one that stands at the asked position, with a scroll that is new, be
+      // placed again and not left where it was)
+      before.result.box.x === x + reuse.dx &&
+      before.result.box.y === y + reuse.dy &&
       sameFrames(before.frames, frames)
     ) {
       before.pass = records.pass;
@@ -2230,6 +2251,17 @@ function placeNode(
     return { box, children: [], content, node };
   }
 
+  // what this box scrolls by, which moves every result placed beneath it after it is placed. A
+  // result that an earlier layout placed and then moved is already where this will put it, and
+  // `reuse` is told how far that is for as long as the children are being placed (SIG-1253)
+  const scroll = clips(style) ? node.scroll : undefined;
+  const scrolled = scroll !== undefined && (scroll.x !== 0 || scroll.y !== 0);
+  const { reuse } = cache;
+  if (scrolled && reuse) {
+    reuse.dx -= scroll.x;
+    reuse.dy -= scroll.y;
+  }
+
   // an out-of-flow child is placed against a containing block rather than among
   // its siblings, so the flow never sees it: it takes no space, it moves nothing,
   // and the line it would have been on is the line it would have been on without
@@ -2288,11 +2320,18 @@ function placeNode(
   // after placement rather than by shifting the content box before it, because
   // the content box is what a percentage resolves against and what the flow
   // divides: scrolling must move the result, not the arithmetic
-  const scroll = clips(style) ? node.scroll : undefined;
-  if (scroll && (scroll.x !== 0 || scroll.y !== 0)) {
-    const { reuse } = cache;
+  if (scrolled && reuse) {
+    reuse.dx += scroll.x;
+    reuse.dy += scroll.y;
+  }
+  if (scrolled) {
     for (const child of children) {
-      shift(child, -scroll.x, -scroll.y, reuse !== undefined);
+      // one that was handed back stands where the scroll puts it already, which is what
+      // handing it back required (SIG-1253), and so does everything inside it
+      if (reuse?.reused.has(child)) {
+        continue;
+      }
+      shift(child, -scroll.x, -scroll.y, reuse !== undefined, reuse?.reused);
       reuse?.moved.add(child);
     }
   }
@@ -2306,8 +2345,20 @@ function placeNode(
  * @param result - The subtree.
  * @param dx - Cells to move right.
  * @param dy - Cells to move down.
+ * @param copy - Whether to give each result new boxes rather than move the ones it has.
+ * @param kept - Results that are where they should be already, which are left alone and so is
+ *   everything inside them (SIG-1253).
  */
-export function shift(result: LayoutResult, dx: number, dy: number, copy = false): void {
+export function shift(
+  result: LayoutResult,
+  dx: number,
+  dy: number,
+  copy = false,
+  kept?: WeakSet<LayoutResult>
+): void {
+  if (kept?.has(result)) {
+    return;
+  }
   if (copy) {
     // new boxes rather than the same ones moved: a layout that keeps results from the last one
     // hands the elements the objects they already hold, and a box moved under them is a box
@@ -2321,7 +2372,7 @@ export function shift(result: LayoutResult, dx: number, dy: number, copy = false
     result.content.y += dy;
   }
   for (const child of result.children) {
-    shift(child, dx, dy, copy);
+    shift(child, dx, dy, copy, kept);
   }
 }
 

@@ -331,3 +331,82 @@ describe('a frame that lays out part of the tree', () => {
     view.dispose();
   });
 });
+
+describe('a frame told of many changes in a large tree (SIG-1253)', () => {
+  /**
+   * A screen of rows, each of seven texts, and a body beneath them that a reply is streamed into
+   * by building its content again, as the chat does: every piece is some elements taken out and
+   * some new ones put in, and every one of the new ones is a change of its own.
+   */
+  function screen(rows: number) {
+    const body = box(
+      { 'flex-direction': 'column', height: 8, 'min-height': 0, overflow: 'hidden', width: 30 },
+      text('thinking...')
+    );
+    // a panel of a size of its own, which is where a reply that is wider than it was stops
+    const panel = box(
+      { 'flex-direction': 'column', 'flex-shrink': 0, height: 20, overflow: 'hidden', width: 40 },
+      ...Array.from({ length: rows }, (_, i) =>
+        box(
+          { 'flex-shrink': 0, 'flex-direction': 'column', height: 7, overflow: 'hidden' },
+          ...Array.from({ length: 7 }, (_, j) => text(`row ${i} line ${j}`))
+        )
+      ),
+      body
+    );
+    const root = box({ height: 24, width: 44 }, panel);
+    return { body, root };
+  }
+
+  /** What `arrangeChanged()` said of the frame that last ran, and how many changes it was told. */
+  function lastFrame(arranged: { mock: { calls: unknown[][]; results: { value?: unknown }[] } }) {
+    const call = arranged.mock.calls.at(-1) as unknown[];
+    const result = arranged.mock.results.at(-1)?.value as { partial: boolean };
+    return { changes: (call[5] as Map<Element, boolean>).size, partial: result.partial };
+  }
+
+  /** Builds the body's content again from `pieces` lines, which is what streaming a reply does. */
+  function stream(body: Element, pieces: number): void {
+    for (const child of body.children.slice()) {
+      child.remove();
+    }
+    for (let i = 0; i < pieces; i++) {
+      body.append(text(`piece ${i} of the thinking...`));
+    }
+  }
+
+  it('should lay out only what a reply reached when the changes are a small share of a large tree', () => {
+    const arranged = vi.spyOn(paint, 'arrangeChanged');
+    const { body, root } = screen(120);
+    const { h, view } = mounted(root);
+    stream(body, 90);
+    view.frame();
+    const frame = lastFrame(arranged);
+    // the premise: more changes than the fixed floor, in a tree that is much larger than that
+    expect(frame.changes).toBeGreaterThan(64);
+    expect(elementsOf(root).length).toBeGreaterThan(64 * 8);
+    expect(frame.partial).toBe(true);
+    expect(agrees(root, h.terminal.width, h.terminal.height)).toEqual([]);
+    // and the one after it, which takes those out and puts others in
+    stream(body, 95);
+    view.frame();
+    expect(lastFrame(arranged).partial).toBe(true);
+    expect(agrees(root, h.terminal.width, h.terminal.height)).toEqual([]);
+    view.dispose();
+  });
+
+  it('should lay the whole tree out when the changes are a large share of a small one', () => {
+    // the floor is what a tree too small to be worth the walk keeps: ninety new elements under
+    // a body in a screen of a few dozen is most of what there is
+    const arranged = vi.spyOn(paint, 'arrangeChanged');
+    const { body, root } = screen(3);
+    const { h, view } = mounted(root);
+    stream(body, 90);
+    view.frame();
+    const frame = lastFrame(arranged);
+    expect(frame.changes).toBeGreaterThan(64);
+    expect(frame.partial).toBe(false);
+    expect(agrees(root, h.terminal.width, h.terminal.height)).toEqual([]);
+    view.dispose();
+  });
+});
