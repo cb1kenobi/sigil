@@ -292,8 +292,8 @@ examples is in the README's [Configuration](../../README.md#configuration).
 - `build.addons` lists packages whose native addons `sigil build` copies beside
   the output (see "Output and `dist/`"). A name that is also in
   `build.external` is an error, from `check` too, and a name that no addon is
-  reached from is a build warning. `sigil package` carries every addon it reaches
-  and ignores the list.
+  reached from is a build warning. `sigil package` carries every addon its
+  dependencies hold for the target and ignores the list.
 - `build.sourcemap` writes the `.map` files (on by default). `build.shake`
   trims the utility stylesheet to the classes the source names (on by default),
   and `build.safelist` keeps classes the source builds dynamically -- a `?:`
@@ -325,15 +325,21 @@ it embeds is staged under `node_modules/.sigil/`. Run `sigil build` as well if
   - `--runtime node` for an app that inlines a package whose manifest names
     `node` in `"sigil": { "external" }`, such as `@ttylabs/pty` (`--runtime bun`
     takes it);
-  - a `--target` that none of the addons a native package reaches is for, on
-    Linux down to the C library (a musl addon for a glibc binary, or the
-    reverse; `--target` has no `-musl` spelling, and a Linux target other than
-    the machine's own is glibc): nothing is downloaded. A package that is the only `optionalDependencies`
-    entry of every package importing it (`fsevents` under chokidar), or a `.node`
-    file the bundle does not reach, is a warning and the importer copes or the
-    package's own fallback runs. An addon that a
-    literal `require` or `import` reaches is carried in the binary and written
-    to the user's cache on first run, so leave it out of `external`;
+  - a `--target` whose platform package is not installed, for a native package
+    that picks one by platform (napi-rs's `<name>-<platform>-<arch>` packages):
+    the message names the package and the install flags (pnpm
+    `supportedArchitectures`, npm `--os`, `--cpu` and `--libc`), and nothing is
+    downloaded. A binary carries every `.node` file in the app's
+    `dependencies` and `optionalDependencies` (never `devDependencies`) that fits
+    the target's `os`, `cpu` and `libc`, down to the C library (a musl addon for
+    a glibc binary, or the reverse; `--target` has no `-musl` spelling, and a
+    Linux target other than the machine's own is glibc), writes it to the user's
+    cache on first run, and answers a load of it from the binary -- so leave
+    the package out of `external`. A package that is the only
+    `optionalDependencies` entry of every package importing it (`fsevents` under
+    chokidar) is a warning, and so is one that looks for its addon on disk
+    before it requires it (`bindings`, `node-gyp-build`): a binary has no
+    directory to look in, and the package's own fallback runs;
   - an app that imports `@ttylabs/sigil/updates` without an `updateCheck` in
     `sigil.json` (use `"type": "none"` to say it checks nothing);
   - `--runtime node` for an app with top-level `await` in its own modules.

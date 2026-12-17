@@ -9645,7 +9645,7 @@ about what a valid app is would be the worse half of the feature.
   directory of the test's own -- reuse by inode and mtime, a truncated file, a
   same-size corrupt file, six simultaneous starts. Sabotaged: size-only check
   fails the same-size tests, without `assertAddonsFit()` the three refusals
-  fail, without the stray scan its refusal fails.
+  fail, the stray scan and its refusal were replaced by SIG-1258's.
 
 - **`sigil package` carries every addon its dependencies hold for the target, and
   the binary answers a load of one from itself (SIG-1258).** SIG-1246 carried
@@ -9671,15 +9671,23 @@ about what a valid app is would be the worse half of the feature.
   not by the bundler.** rolldown reports no unresolved `require()` inside a
   `try`, and napi-rs's loader has one for every platform, so a cross-target
   build used to succeed and fail on first use. `assertPlatformPackages()` looks
-  at every installed package that picks between two or more optional
-  dependencies: if some of them are installed, none fits the target and the
-  package is in the bundle, it is refused, naming the package, the platform
-  packages that are installed, the one that is probably missing (napi-rs's
-  `<name>-<platform>-<arch>[-<libc>]`) and how to get it -- pnpm's
-  `supportedArchitectures` and `npm install --os= --cpu= --libc=`, with the
-  target's values filled in. **A package with one optional dependency is a note,
-  not a refusal**: `fsevents` has no Linux build to install, which is the
-  reasoning of the `optionalDependencies` rule above, now read from the tree.
+  at every package in the bundle that lists platform packages among its
+  `optionalDependencies` -- an installed one says so with `os` or `cpu`, an
+  uninstalled one only by its name (`-<platform>-<arch>[-<libc>]`, `PLATFORM_NAMED`).
+  With two or more of them and none installed that fits the target it is
+  refused, **whether some are installed for other platforms or none is** (an
+  install that skipped optional dependencies, which review found was the
+  common way to meet this and was passing). The message names the package, the
+  installed ones, the probable missing one and the pnpm `supportedArchitectures`
+  / npm `--os --cpu --libc` advice with the target's values filled in. **One
+  platform package is a note, not a refusal**: `fsevents` has no Linux build to
+  install, whatever plain optional dependencies sit beside it (review: a
+  `pure-js-extra` beside `fsevents` was counted and refused).
+  `uncarriedPackages()` is the other half: a package that fits the target by
+  its manifest and holds `.node` files, none of them for the target by their
+  headers (a `node-gyp` build made on the packaging machine, `prebuilds/`
+  with no entry for it), is a warning naming the files, because
+  `addonsFor()` dropping them said nothing.
 
   **How an embedded path is keyed.** The build machine's `node_modules` is
   gone at run time and a computed path is relative to the _binary_ (the
@@ -9688,7 +9696,11 @@ about what a valid app is would be the worse half of the feature.
   package-relative path** (`@node-rs/xxhash-darwin-arm64`,
   `xxhash.darwin-arm64.node`), and `findAddon()` in `@ttylabs/sigil/internal/addon`
   matches a request by the **longest path that is a suffix of it, on a segment
-  boundary**; a bare package name answers with that package's `main` addon. Two
+  boundary**, and a request that names its package -- a specifier, or a path
+  through the `node_modules` of an embedded package -- is answered by that
+  package's addon and never a rival's (a path through a `node_modules` that no
+  embedded package is named for is no evidence: a binary installed with npm runs
+  from one); a bare package name answers with that package's `main` addon. Two
   addons with the same path in different packages and different bytes are a
   `CLIError` naming both, not a pick; identical bytes are not ambiguous. The
   embedded copy is the **fallback when normal resolution fails** and never
@@ -9732,7 +9744,10 @@ about what a valid app is would be the worse half of the feature.
   and nothing runtime-specific; the literal-`require()` rewrite of SIG-1246
   **stays**, because rolldown still needs a module for each literal `.node`
   (`UNLOADABLE_DEPENDENCY` otherwise), but it asks the same registry. The hook is
-  installed in **every** `sigil package` binary: which targets carry an addon is
+  installed in **every** `sigil package` binary, by making the bundle's entry import it
+  (`isEntry` from rolldown, not a comparison of paths: the entry's real path and the
+  app as it was named differ under a symlink such as macOS's `/tmp`, which left the hook
+  out of a binary that was reported as built): which targets carry an addon is
   known only after bundling, and a binary with none pays for nothing it calls.
 
   **What no hook can cover: a package that looks at the disk before it

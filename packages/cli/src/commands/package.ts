@@ -84,6 +84,7 @@ import {
   nodeAssets,
   type Embed,
   type TreePackage,
+  uncarriedPackages,
 } from '../build/native-packages.ts';
 import { CONFIG_FILE, readSigilConfig } from '../config.ts';
 import { isQuiet, reportLevel, writeNote, writeSummary } from '../report.ts';
@@ -579,7 +580,12 @@ function assertAddonsCarried(
 
   // a platform package that is not installed, which is the one thing a binary cannot recover from
   for (const target of targets) {
-    notes.push(...assertPlatformPackages(tree, new Set(inlined), target, targetLibc(target)));
+    const libc = targetLibc(target);
+
+    notes.push(...assertPlatformPackages(tree, new Set(inlined), target, libc));
+    notes.push(
+      ...uncarriedPackages(tree, new Set(inlined), carried.get(label(target)) ?? [], target, libc)
+    );
   }
 
   notes.push(...assertAddonsFit(result.addons, targets));

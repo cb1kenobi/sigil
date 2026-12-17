@@ -175,10 +175,12 @@ export function loadAddon(
 }
 
 /** Where a Bun binary's per-target prelude puts the addons it embeds, for the helper to read. */
-const REGISTRY = Symbol.for('@ttylabs/sigil.addons');
+export const ADDON_REGISTRY_KEY: string = '@ttylabs/sigil.addons';
+const REGISTRY = Symbol.for(ADDON_REGISTRY_KEY);
 
 /** Where the helper leaves what a Node single executable's own `require` asks when it refuses. */
-const FALLBACK = Symbol.for('@ttylabs/sigil.require');
+const FALLBACK_KEY = '@ttylabs/sigil.require';
+const FALLBACK = Symbol.for(FALLBACK_KEY);
 
 /** The name of the single-executable asset that lists the addons a Node binary carries. */
 export const ADDON_MANIFEST = 'sigil-addons.json';
@@ -223,8 +225,8 @@ let cached: readonly EmbeddedAddon[] | undefined;
 /**
  * What this binary carries, which is whatever the build put in it for the platform it is for.
  *
- * Under Bun the binary's own prelude registers the list before anything else runs (`embedAddons()`),
- * because which files a Bun binary embeds is decided per target by what it imports. Under Node a
+ * Under Bun the binary's own prelude registers the list before anything else runs (it sets the
+ * global that `ADDON_REGISTRY_KEY` names), because which files a Bun binary embeds is decided per target by what it imports. Under Node a
  * single executable carries `ADDON_MANIFEST` as an asset, and each addon is another. Anything else
  * -- an app that is not packaged -- carries nothing, and every function here is then a no-op.
  *
@@ -261,8 +263,9 @@ export function embeddedAddons(): readonly EmbeddedAddon[] {
 }
 
 /**
- * Registers the addons a Bun binary carries. Called by the prelude `sigil package` writes for each
- * target, which is the first module the binary runs.
+ * Registers the addons a binary carries, as the Bun prelude `sigil package` writes for each target
+ * does by setting the global `ADDON_REGISTRY_KEY` names -- the first module the binary runs. This is
+ * the same thing as a function, for a test and for anything that has the list in hand.
  *
  * @param addons - What the binary embeds.
  */
@@ -277,14 +280,37 @@ function slashed(path: string): string {
 }
 
 /**
+ * The package a path's directory part says it is in: what follows its last `node_modules`, or for
+ * a specifier that is not a path, what it starts with.
+ *
+ * @param directory - The part of a request before the addon's own path, with its trailing `/`.
+ * @param bare - Whether the request is a specifier rather than a path.
+ * @returns The package name, or `undefined` when the directory does not name one.
+ */
+function packageNamed(directory: string, bare: boolean): string | undefined {
+  const parts = directory.split('/').filter(Boolean);
+  const at = parts.lastIndexOf('node_modules');
+  const rest = at === -1 ? (bare ? parts : []) : parts.slice(at + 1);
+  const first = rest[0];
+
+  return first === undefined
+    ? undefined
+    : first.startsWith('@')
+      ? rest.slice(0, 2).join('/')
+      : first;
+}
+
+/**
  * Which embedded addon a request for a `.node` file, or for a package whose `main` is one, is for.
  *
  * What a package computes is relative to **where the bundle ran**, not to the build machine's
  * `node_modules`: `path.join(__dirname, 'native', 'x.node')` is the executable's directory in a Node
  * binary and `/$bunfs/root` in a Bun one. So an addon is found by what it is **in its package** --
- * the longest embedded `path` the request ends with, on a segment boundary. Two packages with the
- * same path are told apart by nothing a request carries, and a request that matches both is an
- * error rather than a guess.
+ * the longest embedded `path` the request ends with, on a segment boundary. A request that names its package -- a specifier,
+ * or a path through the `node_modules` of an embedded package -- is answered by that package's
+ * addon and no other's. Two
+ * packages with the same path are told apart by nothing a request carries when it names none, and
+ * a request that matches both is an error rather than a guess.
  *
  * @param request - The specifier as written: a path, or a package name.
  * @param parent - The file asking, as a path or `file:` URL, to resolve a relative request against.
@@ -322,8 +348,26 @@ export function findAddon(
   }
   const joined = parts.join('/');
 
+  // a specifier that is not a path starts with the package it asks, and a path may run through its
+  // `node_modules`: either way a request that says whose file it wants is not answered with another
+  // package's -- a missing file of one package loading a different package's binary is worse than
+  // the `MODULE_NOT_FOUND` it would have been
+  const bare = !/^(?:\.{1,2}\/|[/\\]|[A-Za-z]:)/.test(request);
   const hits = addons
-    .filter((addon) => joined === addon.path || joined.endsWith(`/${addon.path}`))
+    .filter((addon) => {
+      if (joined !== addon.path && !joined.endsWith(`/${addon.path}`)) {
+        return false;
+      }
+
+      const claimed = packageNamed(joined.slice(0, joined.length - addon.path.length), bare);
+      // a path through a `node_modules` that no embedded package is named for is not evidence: a
+      // binary installed with npm runs from one, and its own computed paths run through it
+      return (
+        claimed === undefined ||
+        claimed === addon.package ||
+        (!bare && !addons.some((other) => other.package === claimed))
+      );
+    })
     .sort((one, other) => other.path.length - one.path.length);
   const best = hits[0];
 
@@ -509,5 +553,7 @@ export function installAddonHook(): void {
  * which hands the error back unless the binary carries what was asked for. A load that works costs one
  * `try`. It lives here rather than in the toolchain so that the symbol it reads is spelled once.
  */
-export const ADDON_REQUIRE_PRELUDE =
-  'var require = (function (r) { var f = function require(id) { try { return r.apply(this, arguments); } catch (e) { var h = globalThis[Symbol.for("@ttylabs/sigil.require")]; if (h !== undefined && e && e.code === "ERR_UNKNOWN_BUILTIN_MODULE" && typeof id === "string") { return h(id, e); } throw e; } }; return Object.assign(f, r); })(require);';
+export const ADDON_REQUIRE_PRELUDE: string =
+  'var require = (function (r) { var f = function require(id) { try { return r.apply(this, arguments); } catch (e) { var h = globalThis[Symbol.for(' +
+  JSON.stringify(FALLBACK_KEY) +
+  ')]; if (h !== undefined && e && e.code === "ERR_UNKNOWN_BUILTIN_MODULE" && typeof id === "string") { return h(id, e); } throw e; } }; return Object.assign(f, r); })(require);';

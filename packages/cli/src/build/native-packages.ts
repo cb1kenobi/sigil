@@ -23,10 +23,10 @@ import { type Addon, type Libc, addonKey, addonName, binaryKind } from './addons
 import type { Target } from './compile.ts';
 import { CLIError } from '@ttylabs/sigil';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
-import type { AddonManifestEntry } from '@ttylabs/sigil/internal/addon';
+import { ADDON_REGISTRY_KEY, type AddonManifestEntry } from '@ttylabs/sigil/internal/addon';
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
-import { dirname, join, relative, sep } from 'node:path';
+import { basename, dirname, join, relative, sep } from 'node:path';
 
 /** What a package says about where it runs. */
 export interface PlatformFields {
@@ -146,7 +146,7 @@ function readPackage(dir: string):
         os: listOf(manifest.os),
       },
       main: main?.endsWith('.node') ? main : undefined,
-      name: typeof manifest.name === 'string' && manifest.name ? manifest.name : real,
+      name: typeof manifest.name === 'string' && manifest.name ? manifest.name : basename(real),
       optionalNames: Object.keys(manifest.optionalDependencies ?? {}),
       required: Object.keys(manifest.dependencies ?? {}),
       version: typeof manifest.version === 'string' ? manifest.version : '0.0.0',
@@ -332,6 +332,10 @@ export function addonsFor(
   );
 }
 
+/** A package name that says it is for a platform, as napi-rs names one: `<name>-<platform>-<arch>[-<libc>]`. */
+const PLATFORM_NAMED =
+  /-(?:darwin|linux|win32|windows|freebsd|openbsd|netbsd|android|openharmony|sunos|aix)-[a-z0-9_]+(?:-[a-z0-9]+)?$/;
+
 /**
  * The platform and architecture a package name says it is for, when it follows napi-rs's naming:
  * `<package>-<platform>-<arch>[-<libc or abi>]`.
@@ -366,15 +370,16 @@ function installAdvice(target: Target, libc: Libc | undefined): string {
  * Refuses a target that a package picks its addon for by platform, and has none installed for.
  *
  * A package that names a platform package for each platform in `optionalDependencies` -- napi-rs's
- * layout, and `@harperfast/rocksdb-js`'s -- loads the one for the machine it runs on. When some of
- * them are installed and **none is for the target**, the binary would carry an addon that does not
- * load on the platform it is built for and die the first time it is used there, with the build
- * having reported success. The package is named, with the one the target needs when its name says.
+ * layout, and `@harperfast/rocksdb-js`'s -- loads the one for the machine it runs on. When **none
+ * that is installed is for the target** -- some are for other platforms, or none is installed at all,
+ * as after an install that skipped the optional dependencies -- the binary would not carry an addon
+ * for the platform it is built for and die the first time it is used there, with the build having
+ * reported success. A platform package that is not installed is known by its name alone. The package is named, with the one the target needs when its name says.
  *
  * Only a package whose code is in the bundle is asked: one that is in `dependencies` and was never
- * imported has nobody to load its addon. A package that lists **one** optional dependency and has it
- * installed for another platform is not a picker but a package that may be absent (`fsevents` under
- * `chokidar`), and is a note rather than a refusal.
+ * imported has nobody to load its addon. A package with **one** platform package among its optional
+ * dependencies, installed for another platform, is not a picker but a package that may be absent
+ * (`fsevents` under `chokidar`), and is a note rather than a refusal -- whatever else it lists.
  *
  * @param tree - The dependency tree.
  * @param inlined - The directory of every package the bundle took code from.
@@ -397,38 +402,96 @@ export function assertPlatformPackages(
       continue;
     }
 
-    const platform = [...one.optional].filter(
-      ([, installed]) =>
-        installed !== undefined &&
-        (installed.fields.os !== undefined || installed.fields.cpu !== undefined)
+    // the optional dependencies that are for a platform: one that is installed says so in its
+    // manifest, and one that is not can only say so by its name
+    const platform = [...one.optional].filter(([name, installed]) =>
+      installed === undefined
+        ? PLATFORM_NAMED.test(name)
+        : installed.fields.os !== undefined || installed.fields.cpu !== undefined
     );
+    const present = platform.filter(([, installed]) => installed !== undefined);
 
     if (
       !platform.length ||
-      platform.some(([, installed]) => packageFits(installed!.fields, target, libc))
+      present.some(([, installed]) => packageFits(installed!.fields, target, libc))
     ) {
       continue;
     }
 
-    const has = platform.map(([name]) => escapeControls(name)).join(', ');
-    const missing = [...one.optional]
+    const has = present.map(([name]) => escapeControls(name)).join(', ');
+    const missing = platform
       .filter(([name, installed]) => installed === undefined && namedFor(name, target, libc))
       .map(([name]) => escapeControls(name));
 
-    if (one.optional.size === 1) {
-      notes.push(
-        `${escapeControls(one.name)} lists ${has} as an optional dependency, and it is not for ${where}. The binary cannot load it there, so what imports the package must cope with its absence.`
-      );
+    // one platform package is a package that may be absent, not a choice between several
+    if (platform.length === 1) {
+      if (present.length) {
+        notes.push(
+          `${escapeControls(one.name)} lists ${has} as an optional dependency, and it is not for ${where}. The binary cannot load it there, so what imports the package must cope with its absence.`
+        );
+      }
       continue;
     }
 
     throw new CLIError(
-      `Cannot package for ${where}: ${escapeControls(one.name)} loads a native addon for the platform it runs on, and none of its optional dependencies that are installed is for ${where} (installed: ${has}).${
+      `Cannot package for ${where}: ${escapeControls(one.name)} loads a native addon for the platform it runs on, and ${
+        present.length
+          ? `none of its optional dependencies that are installed is for ${where} (installed: ${has})`
+          : 'none of its platform packages is installed'
+      }.${
         missing.length
           ? ` The one for ${target.platform}-${target.arch} is ${missing.join(' or ')}, and it is not installed.`
-          : ` None of its other optional dependencies is installed either.`
+          : ` The one for ${target.platform}-${target.arch} is not among its optional dependencies that are installed.`
       }\n  ${installAdvice(target, libc)}`
     );
+  }
+
+  return notes;
+}
+
+/**
+ * Says which packages have a `.node` file and carry none of them for a target.
+ *
+ * A package whose manifest fits the target but whose files are all for another platform -- a
+ * `node-gyp` package built on the machine that packages, or `prebuilds/` with nothing for the
+ * target -- is dropped by `addonsFor()` without a word, and the binary loads nothing from it there.
+ * A package the manifest excludes is deliberate and is not mentioned. Only a package whose code is
+ * in the bundle is asked, for the reason `assertPlatformPackages()` is.
+ *
+ * @param tree - The dependency tree.
+ * @param inlined - The directory of every package the bundle took code from.
+ * @param carried - What `addonsFor()` found for the target.
+ * @param target - What is being packaged for.
+ * @param libc - The libc of the target's binary.
+ * @returns A note for each such package.
+ */
+export function uncarriedPackages(
+  tree: readonly TreePackage[],
+  inlined: ReadonlySet<string>,
+  carried: readonly PackageAddon[],
+  target: Target,
+  libc: Libc | undefined
+): string[] {
+  const where = `${target.platform}-${target.arch}${libc ? ` (${libc})` : ''}`;
+  const notes: string[] = [];
+
+  for (const one of tree) {
+    if (!inlined.has(one.dir) || !packageFits(one.fields, target, libc)) {
+      continue;
+    }
+
+    const files = nodeFilesIn(one.dir);
+
+    if (files.length && !carried.some((addon) => addon.package === one.name)) {
+      const shown = files
+        .slice(0, 3)
+        .map((file) => escapeControls(relative(one.dir, file).split(sep).join('/')))
+        .join(', ');
+
+      notes.push(
+        `${escapeControls(one.name)} holds a native addon, and none is for ${where}: ${shown}${files.length > 3 ? `, and ${files.length - 3} more` : ''}. The binary carries none of them, so a load of one there fails as it does on any machine that has no build for it.`
+      );
+    }
   }
 
   return notes;
@@ -480,7 +543,8 @@ export function embedsFor(
 
   for (const one of reached) {
     const file = realpathOf(one.file);
-    const owner = tree.find((pkg) => pkg.dir === ownerDir(file, tree));
+    const ownedBy = ownerDir(file, tree);
+    const owner = tree.find((pkg) => pkg.dir === ownedBy);
 
     if (files.has(file) || (owner !== undefined && !packageFits(owner.fields, target, libc))) {
       continue;
@@ -568,7 +632,7 @@ export function bunPrelude(embeds: readonly Embed[]): string {
   });
 
   lines.push(
-    `globalThis[Symbol.for('@ttylabs/sigil.addons')] = [`,
+    `globalThis[Symbol.for(${JSON.stringify(ADDON_REGISTRY_KEY)})] = [`,
     ...embeds.map(
       (one, index) =>
         `  { hash: ${JSON.stringify(one.hash)}, ${one.main ? 'main: true, ' : ''}name: ${JSON.stringify(one.name)}, package: ${JSON.stringify(one.package)}, path: ${JSON.stringify(one.path)}, read: () => readFileSync(file${index}), size: ${one.size} },`

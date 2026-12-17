@@ -231,6 +231,45 @@ describe('findAddon', () => {
     expect(findAddon('/a/x.node', undefined, addons)?.package).toBe('shallow');
   });
 
+  it('should answer a request that names its package with that package, and not with a rival', () => {
+    const addons = [
+      embedded('pkg-a', 'build/Release/addon.node'),
+      embedded('pkg-b', 'build/Release/addon.node'),
+      embedded('@scope/pkg-c', 'build/Release/addon.node'),
+    ];
+
+    expect(findAddon('pkg-a/build/Release/addon.node', undefined, addons)?.package).toBe('pkg-a');
+    expect(findAddon('@scope/pkg-c/build/Release/addon.node', undefined, addons)?.package).toBe(
+      '@scope/pkg-c'
+    );
+    expect(
+      findAddon('/x/node_modules/pkg-b/build/Release/addon.node', undefined, addons)?.package
+    ).toBe('pkg-b');
+    expect(
+      findAddon(
+        '/x/node_modules/.pnpm/pkg-a@1/node_modules/pkg-a/build/Release/addon.node',
+        undefined,
+        addons
+      )?.package
+    ).toBe('pkg-a');
+  });
+
+  it('should not answer a specifier for a package that is not embedded with another package', () => {
+    const addons = [embedded('pkg-a', 'index.node')];
+
+    expect(findAddon('not-embedded/index.node', undefined, addons)).toBeUndefined();
+    expect(findAddon('pkg-a/index.node', undefined, addons)?.package).toBe('pkg-a');
+  });
+
+  it('should not read a node_modules no embedded package is named for as a package', () => {
+    // a binary installed by npm runs from one, and its own computed paths run through it
+    const addons = [embedded('pkg-a', 'native/x.node')];
+
+    expect(findAddon('/usr/lib/node_modules/myapp/bin/native/x.node', undefined, addons)).toBe(
+      addons[0]
+    );
+  });
+
   it('should refuse a request two different packages answer equally, rather than guess', () => {
     const addons = [
       embedded('one', 'build/Release/addon.node'),

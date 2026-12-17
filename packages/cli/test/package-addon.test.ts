@@ -30,6 +30,7 @@ import {
   readdirSync,
   readFileSync,
   statSync,
+  symlinkSync,
   truncateSync,
   writeFileSync,
   writeSync,
@@ -1575,7 +1576,12 @@ export default {
       vi.stubEnv('TMPDIR', built.tmp);
       expect(process.env.BUN_INSTALL_CACHE_DIR?.startsWith(root)).toBe(true);
 
-      const { err } = await sigil('package', build(), '--out', out, '--runtime', runtime);
+      // the app is named through a symlink, as `/tmp` is on macOS and a linked workspace is
+      // anywhere: rolldown names the entry by its real path, and the hook was left out of a binary
+      // that was reported as built when the two were compared as strings (review of SIG-1258)
+      const alias = join(root, 'alias');
+      symlinkSync(build(), alias, 'junction');
+      const { err } = await sigil('package', alias, '--out', out, '--runtime', runtime);
 
       expect(err).not.toMatch(/^Error:/m);
       expect(existsSync(binary), err).toBe(true);

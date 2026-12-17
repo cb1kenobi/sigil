@@ -539,7 +539,10 @@ export function addonPlugin(options: AddonPluginOptions): {
     transform: {
       filter: { id: { include: [/./] } },
       handler(code: string, id: string) {
-        if (!hook || resolve(id) !== resolve(input)) {
+        // by what rolldown says is the entry and not by comparing paths: it names the real path
+        // of a file, and an app reached through a symlink (`/tmp` on macOS) is spelled another way
+        // in `input`, which left the hook out of a binary that was reported as built
+        if (!hook || !this.getModuleInfo(id)?.isEntry) {
           return null;
         }
 

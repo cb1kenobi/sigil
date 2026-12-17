@@ -7,6 +7,7 @@ import {
   embedsFor,
   nodeAssets,
   packageFits,
+  uncarriedPackages,
 } from '../src/build/native-packages.ts';
 import { tempDir } from './temp.js';
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -341,11 +342,26 @@ describe('the platform package a target needs', () => {
     expect(assertPlatformPackages(tree, inlined, darwin, undefined)).toEqual([]);
   });
 
-  it('should not refuse when no platform package is installed at all, which names none to ask for', () => {
+  it('should refuse a target when no platform package is installed at all, by their names', () => {
+    // an install that skipped the optional dependencies, which is the common way to meet this
+    const { inlined, tree } = picker([]);
+
+    expect(() => assertPlatformPackages(tree, inlined, linux, 'glibc')).toThrow(
+      /Cannot package for linux-x64 \(glibc\): picker loads a native addon for the platform it runs on, and none of its platform packages is installed\. The one for linux-x64 is picker-linux-x64-gnu, and it is not installed\..*supportedArchitectures/s
+    );
+  });
+
+  it('should not read an optional dependency that names no platform as a platform package', () => {
     const { inlined, tree } = picker([], { 'picker-extra-x64': '1.0.0' });
 
-    // nothing installed says nothing about which package is the picker's, so there is nothing to refuse
-    expect(assertPlatformPackages(tree, inlined, linux, 'glibc')).toEqual([]);
+    expect(() => assertPlatformPackages(tree, inlined, linux, 'glibc')).toThrow(
+      /picker-linux-x64-gnu/
+    );
+    const root = app({ dependencies: { plain: '1.0.0' } });
+    pkg(root, 'plain', { optionalDependencies: { 'extra-x64': '1.0.0' } });
+    const only = dependencyTree(root);
+
+    expect(assertPlatformPackages(only, new Set([only[0]!.dir]), linux, 'glibc')).toEqual([]);
   });
 
   it('should not ask a package whose code is not in the bundle', () => {
@@ -366,6 +382,18 @@ describe('the platform package a target needs', () => {
     expect(notes[0]).toMatch(/watcher lists fsevents as an optional dependency.*not for linux-x64/);
   });
 
+  it('should only note fsevents when the package lists a plain optional dependency beside it', () => {
+    const root = app({ dependencies: { watcher: '1.0.0' } });
+    pkg(root, 'watcher', { optionalDependencies: { fsevents: '1.0.0', 'pure-js-extra': '1.0.0' } });
+    pkg(root, 'fsevents', { os: ['darwin'] }, { 'fsevents.node': 'f' });
+    pkg(root, 'pure-js-extra', {});
+    const tree = dependencyTree(root);
+
+    const notes = assertPlatformPackages(tree, new Set([tree[0]!.dir]), linux, 'glibc');
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toMatch(/watcher lists fsevents as an optional dependency/);
+  });
+
   it('should not touch a package whose optional dependencies name no platform', () => {
     const root = app({ dependencies: { plain: '1.0.0' } });
     pkg(root, 'plain', { optionalDependencies: { extra: '1.0.0', other: '1.0.0' } });
@@ -373,6 +401,37 @@ describe('the platform package a target needs', () => {
     const tree = dependencyTree(root);
 
     expect(assertPlatformPackages(tree, new Set([tree[0]!.dir]), linux, 'glibc')).toEqual([]);
+  });
+});
+
+describe('a package that fits a target and holds nothing for it', () => {
+  it('should say so for a package whose only addon is for another platform', () => {
+    const root = app({ dependencies: { gyp: '1.0.0' } });
+    pkg(root, 'gyp', {}, { 'build/Release/gyp.node': machO() });
+    const tree = dependencyTree(root);
+    const inlined = new Set([tree[0]!.dir]);
+
+    expect(
+      uncarriedPackages(tree, inlined, addonsFor(tree, darwin, undefined), darwin, undefined)
+    ).toEqual([]);
+    const notes = uncarriedPackages(tree, inlined, addonsFor(tree, linux, 'glibc'), linux, 'glibc');
+
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toMatch(
+      /^gyp holds a native addon, and none is for linux-x64 \(glibc\): build\/Release\/gyp\.node\./
+    );
+  });
+
+  it('should leave a package its manifest excludes, and one the bundle does not use, unmentioned', () => {
+    const root = app({ dependencies: { mac: '1.0.0', idle: '1.0.0' } });
+    pkg(root, 'mac', { os: ['darwin'] }, { 'm.node': machO() });
+    pkg(root, 'idle', {}, { 'i.node': machO() });
+    const tree = dependencyTree(root);
+    const mac = tree.find((one) => one.name === 'mac')!;
+
+    expect(
+      uncarriedPackages(tree, new Set([mac.dir]), addonsFor(tree, linux, 'glibc'), linux, 'glibc')
+    ).toEqual([]);
   });
 });
 
@@ -435,7 +494,7 @@ describe('what a binary is told to carry', () => {
 
     expect(prelude).toMatch(/^import \{ readFileSync \} from 'node:fs';/);
     expect(prelude).toMatch(/import file0 from ".*x\.node" with \{ type: 'file' \};/);
-    expect(prelude).toContain("globalThis[Symbol.for('@ttylabs/sigil.addons')] = [");
+    expect(prelude).toContain('globalThis[Symbol.for("@ttylabs/sigil.addons")] = [');
     expect(prelude).toContain(
       'package: "a", path: "native/x.node", read: () => readFileSync(file0)'
     );
