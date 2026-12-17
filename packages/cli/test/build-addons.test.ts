@@ -1,10 +1,9 @@
 import { binaryKind, describeAddon, type Addon } from '../src/build/addons.ts';
 import { run } from '../src/index.js';
-import { linkedFixture } from './copy-fixture.ts';
+import { copyFixture, linkedFixture } from './copy-fixture.ts';
 import { tempDir } from './temp.ts';
 import { spawnSync } from 'node:child_process';
 import {
-  cpSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -438,7 +437,7 @@ export default {
     // copied out of the app, to a place nothing above holds a `node_modules`
     const away = tempDir('sigil-build-addons-away-');
     const elsewhere = tempDir('sigil-build-addons-cwd-');
-    cpSync(out, join(away, 'dist'), { recursive: true });
+    copyFixture(out, join(away, 'dist'));
     expect(existsSync(join(away, 'node_modules'))).toBe(false);
 
     const ran = runBuilt(join(away, 'dist', 'buildable.mjs'), elsewhere);
@@ -466,7 +465,7 @@ export default {
 
     // and where it is not it does not, by saying which package is missing
     const away = tempDir('sigil-build-addons-away-');
-    cpSync(out, join(away, 'dist'), { recursive: true });
+    copyFixture(out, join(away, 'dist'));
     const bare = runBuilt(join(away, 'dist', 'buildable.mjs'), away);
 
     expect(bare.status).not.toBe(0);
