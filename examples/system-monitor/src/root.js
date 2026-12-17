@@ -22,7 +22,7 @@ import {
   Sparkline,
   TextField,
 } from '@ttylabs/sigil/components';
-import { createEffect, For, onCleanup, useContext } from '@ttylabs/sigil/renderer';
+import { For, onCleanup, useContext } from '@ttylabs/sigil/renderer';
 import { Computed, State } from '@ttylabs/sigil/signals';
 import { ui } from '@ttylabs/sigil/template';
 import { AMBER, MONO, NEON, PHOSPHOR, VIOLET } from '@ttylabs/sigil/theme/presets';
@@ -104,15 +104,30 @@ export function App() {
   const memory = new State({ total: 0, used: 0 });
   const net = new State({ rx: 0, tx: 0 });
   const processes = new State(/** @type {import('./data.js').Process[]} */ ([]));
-  const sort = new State(
+  const filter = new State('');
+  const selected = new State(/** @type {number | undefined} */ (undefined));
+  const status = new State('');
+
+  // what the table is sorted by. The footer says so however that came about -- `s`,
+  // a click on a heading, or a digit with the table focused -- and every one of them
+  // writes this state, so the footer is written by the write itself: an effect on the
+  // sort would run at the next frame and replace anything the footer said in between,
+  // a theme or a refused kill. A third click on a heading clears the sort, which
+  // leaves the rows in the pid order they are handed over in. The sort the app starts
+  // with is not news, so the constructor says nothing
+  class Sort extends State {
+    /** @param {import('@ttylabs/sigil/components').DataTableSort | undefined} next */
+    set(next) {
+      super.set(next);
+      status.set(`sorted by ${next?.column ?? 'pid'}`);
+    }
+  }
+  const sort = new Sort(
     /** @type {import('@ttylabs/sigil/components').DataTableSort | undefined} */ ({
       column: 'cpu',
       descending: true,
     })
   );
-  const filter = new State('');
-  const selected = new State(/** @type {number | undefined} */ (undefined));
-  const status = new State('');
   let theme = 0;
 
   // the table sorts, so this is the filtered list, in pid order: the table's sort
@@ -121,20 +136,6 @@ export function App() {
   const rows = new Computed(() =>
     filterProcesses(processes.get(), filter.get()).toSorted((a, b) => a.pid - b.pid)
   );
-
-  // the footer says what the table is sorted by, however that came about: `s`, a
-  // click on a heading, or a digit with the table focused all write `sort`. A third
-  // click on a heading clears it, which leaves the rows in the pid order they are
-  // handed over in. The sort the app starts with is not news, so the first run is
-  // skipped
-  let sortShown = false;
-  createEffect(() => {
-    const by = sort.get()?.column ?? 'pid';
-    if (sortShown) {
-      status.set(`sorted by ${by}`);
-    }
-    sortShown = true;
-  });
 
   // -- sampling ---------------------------------------------------------------
   const sampler = system.sampler();

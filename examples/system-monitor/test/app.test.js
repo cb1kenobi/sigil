@@ -401,6 +401,17 @@ describe('the system monitor', () => {
     expect(app.screen()).toContain('sorted by mem');
   });
 
+  it('should not replace a later footer message with the sort it came after', async () => {
+    // one chunk, so no frame lands between the sort and the theme: a footer written
+    // at the next frame would say `sorted by mem` where the last thing done was a theme
+    const app = mount({ processes: [proc(1, 5, 9), proc(2, 90, 2)] });
+    await app.step();
+    await app.term.press('st');
+    await app.settle();
+    expect(app.screen()).toContain('theme: mono');
+    expect(app.screen()).not.toContain('sorted by');
+  });
+
   it('should cycle the sort column with s', async () => {
     const app = mount({ processes: [proc(1, 5, 9), proc(2, 90, 2), proc(3, 40, 3)] });
     await app.step();
