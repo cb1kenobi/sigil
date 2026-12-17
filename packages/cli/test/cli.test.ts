@@ -421,6 +421,7 @@ describe('@ttylabs/cli', () => {
       'packages/cli/package.json',
       'packages/config-xml/package.json',
       'packages/config-yaml/package.json',
+      'packages/highlight-tree-sitter/package.json',
       'packages/mcp/package.json',
       'packages/pty/package.json',
       'packages/screenshot/package.json',
@@ -438,7 +439,7 @@ describe('@ttylabs/cli', () => {
       // a path that stopped resolving would pass this suite by checking
       // nothing, which is the failure mode a list of paths has
       expect(examples.length).toBeGreaterThan(0);
-      expect(manifests).toHaveLength(10 + examples.length);
+      expect(manifests).toHaveLength(11 + examples.length);
       for (const { json, path } of manifests) {
         expect(json.name, `${path} has no name`).toBeDefined();
       }
@@ -503,7 +504,7 @@ describe('@ttylabs/cli', () => {
       const peered = manifests.filter(
         ({ path }) => path.startsWith('packages/') && path !== 'packages/sigil/package.json'
       );
-      expect(peered.map(({ path }) => path)).toHaveLength(6);
+      expect(peered.map(({ path }) => path)).toHaveLength(7);
 
       for (const { json, path } of peered) {
         expect(json.peerDependencies?.['@ttylabs/sigil'], `${path} peer`).toBe('workspace:^');
@@ -954,6 +955,7 @@ describe('@ttylabs/cli', () => {
         '@ttylabs/cli',
         '@ttylabs/config-xml',
         '@ttylabs/config-yaml',
+        '@ttylabs/highlight-tree-sitter',
         '@ttylabs/mcp',
         '@ttylabs/pty',
         '@ttylabs/screenshot',
@@ -1220,6 +1222,7 @@ describe('@ttylabs/cli', () => {
       expect(configured.map((dir) => basename(dir)).toSorted()).toStrictEqual([
         'config-xml',
         'config-yaml',
+        'highlight-tree-sitter',
         'mcp',
         'pty',
         'screenshot',
@@ -1278,6 +1281,7 @@ describe('@ttylabs/cli', () => {
       '@ttylabs/cli#build',
       '@ttylabs/config-xml#build',
       '@ttylabs/config-yaml#build',
+      '@ttylabs/highlight-tree-sitter#build',
       '@ttylabs/mcp#build',
       '@ttylabs/pty#build',
       '@ttylabs/screenshot#build',
@@ -1331,6 +1335,15 @@ describe('@ttylabs/cli', () => {
       // the same shape, for the same reason: `tsdown` over
       // `tsconfig.build.json` and nothing else
       '@ttylabs/config-yaml#build': [
+        'package.json',
+        'tsconfig.build.json',
+        'tsconfig.json',
+        'tsdown.config.ts',
+      ],
+      // the same shape again: `tsdown` over `tsconfig.build.json`. The grammars and
+      // their queries are `tree-sitter-wasm`'s and are read at run time out of
+      // `node_modules`, never by the build
+      '@ttylabs/highlight-tree-sitter#build': [
         'package.json',
         'tsconfig.build.json',
         'tsconfig.json',

@@ -1,0 +1,330 @@
+import { advance, editBetween, splice } from '../src/edit.js';
+import { type BuiltInLanguage, treeSitterHighlighter } from '../src/index.js';
+import { everything, said } from './helpers.js';
+import type { HighlightSpan } from '@ttylabs/sigil/components';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Parser, Query } from 'web-tree-sitter';
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+/** A deterministic stream of numbers in [0, 1), so a failure is one that can be run again. */
+function random(seed: number): () => number {
+  let state = seed;
+  return () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 2 ** 32;
+  };
+}
+
+const TS = [
+  '// a module',
+  "import { a } from './a.js';",
+  '',
+  'interface Point { x: number; y?: string }',
+  '',
+  'export async function load<T extends Point>(path: string, n = 3): Promise<T[]> {',
+  '  const re = /ab+c/gi;',
+  '  const text = `x ${n} y`;',
+  '  if (n > 0 && this.ok) {',
+  '    return path.split(re).map((part) => fetch(part, { default: 1 }));',
+  '  }',
+  '  /* a block',
+  '     comment */',
+  '  console.log(MAX, true, null, new Map());',
+  '}',
+  '',
+].join('\n');
+
+const SAMPLES: readonly (readonly [
+  lang: string,
+  code: string,
+  languages: readonly BuiltInLanguage[],
+])[] = [
+  ['ts', TS, ['typescript']],
+  ['json', '{\n  "a": 1,\n  "b": [true, null, "x"],\n  "c": { "d": 1.5e3 }\n}\n', ['json']],
+  ['yaml', '# c\nname: foo\nlist:\n  - a: 1\n  - "b"\nanchors: &x [1, true, null]\n', ['yaml']],
+  [
+    'sh',
+    '#!/bin/sh\nexport FOO="bar $BAZ"\nif [ -f x ]; then echo \'ok\' | grep -v foo; fi\n',
+    ['bash'],
+  ],
+  [
+    'md',
+    '# Title\n\nSome *emph* and `code`.\n\n```js\nconst a = 1;\n```\n\n- item\n',
+    ['markdown', 'javascript'],
+  ],
+  ['diff', 'diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n-old\n+new\n ctx\n', ['diff']],
+];
+
+/** One random edit of a text: insert, delete, or replace a few characters. */
+function mutate(text: string, next: () => number): string {
+  const pieces = [
+    'a',
+    ' ',
+    '\n',
+    '{',
+    '}',
+    '"',
+    '`',
+    '/',
+    '*',
+    '(',
+    ')',
+    '1',
+    ': ',
+    '# ',
+    '\u{1F600}',
+  ];
+  const at = Math.floor(next() * (text.length + 1));
+  const piece = pieces[Math.floor(next() * pieces.length)] as string;
+  const kind = next();
+  if (kind < 0.5) {
+    return text.slice(0, at) + piece + text.slice(at);
+  }
+  if (kind < 0.85) {
+    return text.slice(0, at) + text.slice(at + 1 + Math.floor(next() * 3));
+  }
+  return text.slice(0, at) + piece + text.slice(at + 2);
+}
+
+describe('incremental highlighting', () => {
+  it('should say what a whole read says, after every edit', async () => {
+    for (const [lang, start, languages] of SAMPLES) {
+      const incremental = await treeSitterHighlighter({ languages });
+      const next = random(lang.length * 7919);
+      let text = start;
+      for (let i = 0; i < 40; i++) {
+        text = mutate(text, next);
+        const got = incremental(text, lang);
+        // a highlighter made fresh has no tree to reuse, so what it says is a whole read
+        const fresh = await treeSitterHighlighter({ languages });
+        const whole = fresh(text, lang);
+        fresh.dispose();
+        expect(got, `${lang} after ${i + 1} edits: ${JSON.stringify(text)}`).toStrictEqual(whole);
+      }
+      incremental.dispose();
+    }
+  }, 60_000);
+
+  it('should say what a whole read says when the edit is one line of many', async () => {
+    const incremental = await treeSitterHighlighter({ languages: ['typescript'] });
+    const next = random(42);
+    let lines = Array.from({ length: 300 }, (_, i) => `const v${i} = f(${i}, 'a${i}'); // c${i}`);
+    incremental(lines.join('\n'), 'ts');
+    const openers = ['const x = (', "'open", '/* ', 'a / b / c', '}', '`', '// '];
+
+    for (let i = 0; i < 30; i++) {
+      const at = Math.floor(next() * lines.length);
+      lines = lines.with(at, (openers[i % openers.length] as string) + (lines[at] ?? ''));
+      const text = lines.join('\n');
+      const fresh = await treeSitterHighlighter({ languages: ['typescript'] });
+      const whole = fresh(text, 'ts');
+      fresh.dispose();
+      expect(incremental(text, 'ts'), `edit ${i}`).toStrictEqual(whole);
+    }
+    incremental.dispose();
+  }, 60_000);
+
+  it('should read again a key whose color depends on the value, which is a line away', async () => {
+    // `(pair key: (property_identifier) @function.method value: (arrow_function))`: the
+    // edit is in the value, and what changes is the key's color, on another line
+    const incremental = await treeSitterHighlighter({ languages: ['javascript'] });
+    const pairs: [string, string][] = [
+      ['const o = {\n  foo:\n    bar,\n};', 'const o = {\n  foo:\n    () => 1,\n};'],
+      ['const o = {\n  foo:\n    () => 1,\n};', 'const o = {\n  foo:\n    bar,\n};'],
+      ['x = {\n  foo:\n    function () {},\n};', 'x = {\n  foo:\n    bar,\n};'],
+    ];
+
+    for (const [before, after] of pairs) {
+      incremental(before, 'js');
+      const fresh = await treeSitterHighlighter({ languages: ['javascript'] });
+      expect(incremental(after, 'js'), after).toStrictEqual(fresh(after, 'js'));
+      fresh.dispose();
+    }
+    expect(
+      said(
+        'const o = {\n  foo:\n    () => 1,\n};',
+        incremental('const o = {\n  foo:\n    () => 1,\n};', 'js')
+      )
+    ).toContainEqual(['foo', 'function']);
+    incremental.dispose();
+  });
+
+  it('should reuse the tree of the last value rather than parsing the next from nothing', async () => {
+    const highlight = await treeSitterHighlighter({ languages: ['typescript'] });
+    const parse = vi.spyOn(Parser.prototype, 'parse');
+
+    highlight(TS, 'ts');
+    highlight(`${TS}// more`, 'ts');
+
+    expect(parse).toHaveBeenCalledTimes(2);
+    expect(parse.mock.calls[0]?.[1] ?? null).toBeNull();
+    // the second call handed the parser the first call's tree, which is the whole of
+    // what "incremental" means to tree-sitter
+    expect(parse.mock.calls[1]?.[1]).not.toBeNull();
+    highlight.dispose();
+  });
+
+  it('should ask the query about the edit and not about the value', async () => {
+    const highlight = await treeSitterHighlighter({ languages: ['typescript'] });
+    const code = Array.from({ length: 500 }, (_, i) => `const v${i} = ${i}; // c`).join('\n');
+    highlight(code, 'ts');
+    const captures = vi.spyOn(Query.prototype, 'captures');
+    const at = code.indexOf('v250');
+
+    highlight(code.slice(0, at) + 'x' + code.slice(at), 'ts');
+
+    expect(captures).toHaveBeenCalledTimes(1);
+    const { startIndex, endIndex } = captures.mock.calls[0]?.[1] ?? {};
+    // a line or two of five hundred, which is what a keystroke costs
+    expect((endIndex ?? Infinity) - (startIndex ?? 0)).toBeLessThan(200);
+    expect(startIndex).toBeLessThanOrEqual(at);
+    expect(endIndex).toBeGreaterThanOrEqual(at + 1);
+    highlight.dispose();
+  });
+
+  it('should read the whole value again when the edit changed the shape of all of it', async () => {
+    const highlight = await treeSitterHighlighter({ languages: ['typescript'] });
+    const code = Array.from({ length: 50 }, (_, i) => `const v${i} = ${i};`).join('\n');
+    highlight(code, 'ts');
+
+    // a comment round all of it takes every line
+    const edited = `/*${code}*/`;
+    expect(highlight(edited, 'ts')).toStrictEqual([
+      { end: edited.length, start: 0, token: 'comment' },
+    ]);
+    // and closing it again gives them back
+    expect(highlight(code, 'ts')).toHaveLength(100);
+    highlight.dispose();
+  });
+
+  it('should keep a session per language', async () => {
+    const highlight = await everything();
+    const json = '{ "a": 1 }';
+    const ts = 'let a = 1;';
+
+    const before = [highlight(json, 'json'), highlight(ts, 'ts')];
+
+    expect([highlight(json, 'json'), highlight(ts, 'ts')]).toStrictEqual(before);
+    expect(highlight(`${ts} `, 'ts')).toStrictEqual(highlight(ts, 'ts'));
+    expect(highlight(json, 'json')).toStrictEqual(before[0]);
+  });
+});
+
+describe('the edit', () => {
+  it('should describe the least that changed, in indexes and in rows and columns', () => {
+    const edit = editBetween('a\nbcd\ne', 'a\nbXYd\ne');
+
+    expect(edit.startIndex).toBe(3);
+    expect(edit.oldEndIndex).toBe(4);
+    expect(edit.newEndIndex).toBe(5);
+    expect(edit.startPosition).toStrictEqual({ column: 1, row: 1 });
+    expect(edit.oldEndPosition).toStrictEqual({ column: 2, row: 1 });
+    expect(edit.newEndPosition).toStrictEqual({ column: 3, row: 1 });
+  });
+
+  it('should carry a new line into the row and column it ends at', () => {
+    const edit = editBetween('ab', 'a\n\nb');
+
+    expect(edit.startIndex).toBe(1);
+    expect(edit.oldEndIndex).toBe(1);
+    expect(edit.newEndIndex).toBe(3);
+    expect(edit.newEndPosition).toStrictEqual({ column: 0, row: 2 });
+  });
+
+  it('should not let the prefix and the suffix claim the same characters', () => {
+    // 'aa' to 'aaa': the prefix takes both and the suffix has nothing of its own left
+    const edit = editBetween('aa', 'aaa');
+
+    expect(edit.startIndex).toBe(2);
+    expect(edit.oldEndIndex).toBe(2);
+    expect(edit.newEndIndex).toBe(3);
+    expect(editBetween('abc', 'abc').newEndIndex).toBe(3);
+    expect(editBetween('', 'x').newEndIndex).toBe(1);
+    expect(editBetween('x', '').oldEndIndex).toBe(1);
+  });
+
+  it('should count a column in code units, as the parser reads a string', () => {
+    expect(advance({ column: 0, row: 0 }, '\u{1F600}x\ny', 0, 3)).toStrictEqual({
+      column: 3,
+      row: 0,
+    });
+    expect(advance({ column: 0, row: 0 }, '\u{1F600}x\ny', 0, 5)).toStrictEqual({
+      column: 1,
+      row: 1,
+    });
+    expect(advance({ column: 4, row: 2 }, 'ab', 0, 2)).toStrictEqual({ column: 6, row: 2 });
+  });
+});
+
+describe('splicing spans', () => {
+  const span = (start: number, end: number, token: string): HighlightSpan => ({
+    end,
+    start,
+    token,
+  });
+
+  it('should keep what is outside the window, and shift what is after it', () => {
+    // "aa bb cc" -> "aa bXXb cc": the window is the middle word
+    const previous = [span(0, 2, 'a'), span(3, 5, 'b'), span(6, 8, 'c')];
+
+    expect(splice(previous, [span(3, 7, 'b')], 3, 7, 2)).toStrictEqual([
+      span(0, 2, 'a'),
+      span(3, 7, 'b'),
+      span(8, 10, 'c'),
+    ]);
+  });
+
+  it('should clip a span that runs across a boundary and join it to what the window said', () => {
+    const previous = [span(0, 10, 'comment')];
+
+    expect(splice(previous, [span(4, 8, 'comment')], 4, 8, 0)).toStrictEqual([
+      span(0, 10, 'comment'),
+    ]);
+    // the window said it is something else: the two halves are kept either side of it
+    expect(splice(previous, [span(4, 8, 'string')], 4, 8, 0)).toStrictEqual([
+      span(0, 4, 'comment'),
+      span(4, 8, 'string'),
+      span(8, 10, 'comment'),
+    ]);
+  });
+
+  it('should drop what is inside the window and was said again', () => {
+    const previous = [span(0, 1, 'a'), span(2, 3, 'b'), span(4, 5, 'c')];
+
+    expect(splice(previous, [], 2, 3, 0)).toStrictEqual([span(0, 1, 'a'), span(4, 5, 'c')]);
+  });
+
+  it('should shift by a negative delta when the edit removed text', () => {
+    const previous = [span(0, 2, 'a'), span(10, 12, 'b')];
+
+    expect(splice(previous, [], 3, 5, -4)).toStrictEqual([span(0, 2, 'a'), span(6, 8, 'b')]);
+  });
+});
+
+describe('where an incremental parse is not a fresh one', () => {
+  // tree-sitter does not promise that a tree edited and parsed again is the tree a
+  // parse from nothing gives while the text has syntax errors, and it is the tree the
+  // spans are read from. This is the case a fuzz found, in bash: one character typed
+  // inside a here-document, with an unterminated `${` after it. If a new
+  // `web-tree-sitter` makes this test fail because the two now agree, the claim in
+  // the README and the AGENTS.md can be made without its condition.
+  const before =
+    '#!/bin/bash\ncat <<EOF2\nhello $f\nEOF2\ncase $a in\n    *) echo${ther ;;\n  esac}\ngo "$@"\n';
+  const after = before.replace('hello', 'hel}lo');
+
+  it('should answer as the edited tree says, which is not what a fresh parse says', async () => {
+    const incremental = await treeSitterHighlighter({ languages: ['bash'] });
+    const fresh = await treeSitterHighlighter({ languages: ['bash'] });
+    incremental(before, 'sh');
+
+    expect(incremental(after, 'sh')).not.toStrictEqual(fresh(after, 'sh'));
+    // the next edit, anywhere, gives the trees back to each other
+    const next = `${after}\n`;
+    expect(incremental(next, 'sh')).toStrictEqual(fresh(next, 'sh'));
+    incremental.dispose();
+    fresh.dispose();
+  });
+});

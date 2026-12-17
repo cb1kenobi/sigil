@@ -16,7 +16,7 @@
  * the four live charts. `table` is the same screen with the charts left off, which
  * is the table's share of it (SIG-378), and `charts` the same with the table left
  * off, which is the charts' (SIG-379, SIG-818). `monitor` is the example as it is,
- * with the stand-ins those components are meant to replace. Each is measured twice:
+ * which draws with the same components (SIG-383). Each is measured twice:
  * frame after frame as fast as they go, which is the frame's own cost, and paced by
  * the renderer at 30 and at 60 frames a second with a reading every frame.
  *

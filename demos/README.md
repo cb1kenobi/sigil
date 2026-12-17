@@ -370,79 +370,80 @@ says what to pass, exactly as a run without a terminal gets.
 
 ## Components
 
-|                                                                                          |                                                                                     |
-| ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| [`components/01-spinner.js`](components/01-spinner.js)                                   | Work whose length is not known                                                      |
-| [`components/02-progress.js`](components/02-progress.js)                                 | Work whose length is                                                                |
-| [`components/03-table.js`](components/03-table.js)                                       | Columns that line up, whatever is in them                                           |
-| [`components/04-prompts.js`](components/04-prompts.js)                                   | Text, password, select, multiselect, confirm, multiline                             |
-| [`components/05-live-region.js`](components/05-live-region.js)                           | A string frame repainted in place, on its own                                       |
-| [`components/06-ansi-and-wrap.js`](components/06-ansi-and-wrap.js)                       | Styling, wrapping, and display width                                                |
-| [`components/07-typewriter.js`](components/07-typewriter.js)                             | Text that arrives rather than appears                                               |
-| [`components/08-large-text.js`](components/08-large-text.js)                             | Banner text, and the `.flf` format behind it                                        |
-| [`components/09-decrypt.js`](components/09-decrypt.js)                                   | Text that jumbles, then resolves into itself                                        |
-| [`components/10-qrcode.js`](components/10-qrcode.js)                                     | A QR code, in half blocks and in full cells                                         |
-| [`components/11-choices.js`](components/11-choices.js)                                   | Headings, disabled choices, descriptions, and `min`/`max`                           |
-| [`components/12-autocomplete.js`](components/12-autocomplete.js)                         | Type to filter a list, or search an async source                                    |
-| [`components/13-number.js`](components/13-number.js)                                     | A number prompt: range, steps, and the parser's reading                             |
-| [`components/14-group.js`](components/14-group.js)                                       | Prompts as one flow, and the session frame around them                              |
-| [`components/15-tasks.js`](components/15-tasks.js)                                       | A list of work, and a subprocess's output in a window                               |
-| [`components/16-log.js`](components/16-log.js)                                           | Leveled status lines, fields, and text that is still arriving                       |
-| [`components/17-note.js`](components/17-note.js)                                         | A titled, bordered block in a state's colour                                        |
-| [`components/18-path.js`](components/18-path.js)                                         | A text field that completes against the file system                                 |
-| [`components/19-date.js`](components/19-date.js)                                         | A date prompt: segments you step or type into                                       |
-| [`components/20-key-help.js`](components/20-key-help.js)                                 | A key-help footer read off the bindings themselves                                  |
-| [`components/21-list.js`](components/21-list.js)                                         | A list prompt: one line, split, returned as an array                                |
-| [`components/22-group-multiselect.js`](components/22-group-multiselect.js)               | A multiselect with its choices under named groups                                   |
-| [`components/23-autocomplete-multiselect.js`](components/23-autocomplete-multiselect.js) | Type to filter a list, and tick several; ticks outlive the filter                   |
-| [`components/24-select-key.js`](components/24-select-key.js)                             | Choose by pressing a key: numbered, and expanded on `h`                             |
-| [`components/25-sort.js`](components/25-sort.js)                                         | A sort prompt: pick a row up, carry it, put it down                                 |
-| [`components/26-multi-progress.js`](components/26-multi-progress.js)                     | Several progress bars at once, each with a rate and an ETA                          |
-| [`components/27-charts.js`](components/27-charts.js)                                     | A sparkline, bars, a braille line chart and a gauge                                 |
-| [`components/28-calendar.js`](components/28-calendar.js)                                 | A month grid: printed, picked from, or under a date field                           |
-| [`components/29-toggle.js`](components/29-toggle.js)                                     | A toggle prompt: two named states, flipped with the arrows, Tab or Space            |
-| [`components/30-badge.js`](components/30-badge.js)                                       | A short status label, in a table cell, on a line, or live from signals              |
-| [`components/31-rule.js`](components/31-rule.js)                                         | A horizontal divider, with a label set into it                                      |
-| [`components/32-paginator.js`](components/32-paginator.js)                               | Page state, and a dot or numeric indicator of where you are                         |
-| [`components/33-masked-text.js`](components/33-masked-text.js)                           | A masked text prompt: a line that follows a template                                |
-| [`components/34-outline.js`](components/34-outline.js)                                   | Bulleted, numbered and nested lists, and one that changes live                      |
-| [`components/35-file-picker.js`](components/35-file-picker.js)                           | A file picker: browse a directory tree with the arrows                              |
-| [`components/36-select-row.js`](components/36-select-row.js)                             | An interactive table: pick a row, sort by a column                                  |
-| [`components/37-clock.js`](components/37-clock.js)                                       | A stopwatch beside a spinner, and a countdown before an action                      |
-| [`components/38-spinners.js`](components/38-spinners.js)                                 | Every spinner frame set in the package, and the ASCII fallback                      |
-| [`components/39-tree.js`](components/39-tree.js)                                         | A tree printed with guides, a prompt over one, and a directory tree                 |
-| [`components/40-pager.js`](components/40-pager.js)                                       | A pager: `less` keys, line numbers, and `/` search with highlights                  |
-| [`components/41-collapsible.js`](components/41-collapsible.js)                           | A section that opens and closes, and an accordion of them                           |
-| [`components/42-group-back.js`](components/42-group-back.js)                             | Escape back a step in a group, and a prompt that opens on an answer                 |
-| [`components/43-concurrent-tasks.js`](components/43-concurrent-tasks.js)                 | Tasks side by side, subtasks under a parent, a retry, and `failFast`                |
-| [`components/44-editor.js`](components/44-editor.js)                                     | An editor prompt: the answer is written in `$VISUAL` or `$EDITOR`                   |
-| [`components/45-multiline-extras.js`](components/45-multiline-extras.js)                 | A multiline field with line numbers, a gutter, a limit and highlighting             |
-| [`components/46-accessible.js`](components/46-accessible.js)                             | Accessible mode: the prompts as plain lines, for a screen reader                    |
-| [`components/47-diff.js`](components/47-diff.js)                                         | A diff view: unified or side by side, a patch, and a highlight seam                 |
-| [`components/48-tabs.js`](components/48-tabs.js)                                         | Tabs: a row of labels that scrolls, and the panel each one shows                    |
-| [`components/49-modal.js`](components/49-modal.js)                                       | A confirm dialog over a list, with a focus trap and a stack of two                  |
-| [`components/50-text-field.js`](components/50-text-field.js)                             | A rename dialog with a text field in it, and a paste the field keeps                |
-| [`components/51-toast.js`](components/51-toast.js)                                       | Toasts in a corner over a list: a stack of three, the focus untouched               |
-| [`components/52-tooltip.js`](components/52-tooltip.js)                                   | Tooltips: hover or focus, flipped at an edge, following a scrolled row              |
-| [`components/53-settled-answers.js`](components/53-settled-answers.js)                   | Where an answer goes once it is chosen: beside the question, or under it            |
-| [`components/54-markdown.js`](components/54-markdown.js)                                 | A changelog entry from markdown at two widths, themed, and highlighted              |
-| [`components/55-image.js`](components/55-image.js)                                       | A photograph in half blocks: fitted three ways, and RGBA with a soft edge           |
-| [`components/56-panels.js`](components/56-panels.js)                                     | Panels with words in the border, and panes with an edge to drag                     |
-| [`components/57-form-controls.js`](components/57-form-controls.js)                       | A settings form: checkboxes, a switch, a radio set and two buttons                  |
-| [`components/58-list-view.js`](components/58-list-view.js)                               | A list view over two thousand packages: filtered, ticked, updating live             |
-| [`components/59-text-area.js`](components/59-text-area.js)                               | A scratch editor: line numbers, a selection, a copy, and 50,000 lines               |
-| [`components/60-live-charts.js`](components/60-live-charts.js)                           | Live charts fed from a `Series` and sized by the layout: a small monitor            |
-| [`components/61-menus.js`](components/61-menus.js)                                       | A menubar, a dropdown select and a context menu over a file list                    |
-| [`components/62-slider.js`](components/62-slider.js)                                     | A settings screen of sliders: keys, a press, a drag past the edge                   |
-| [`components/63-data-table.js`](components/63-data-table.js)                             | A process table re-read every second: sorted, ticked, narrowed                      |
-| [`components/64-tree-list-view.js`](components/64-tree-list-view.js)                     | A tree list view: a directory read as it opens, a slow branch and a failing one     |
-| [`components/65-highlight.js`](components/65-highlight.js)                               | One highlighter for markdown, a diff and a text area, and a theme that recolours it |
-| [`components/66-diff-view.js`](components/66-diff-view.js)                               | A diff that scrolls, with a cursor on its hunks and a hunk written back to stage    |
-| [`components/67-treemap.js`](components/67-treemap.js)                                   | A treemap of a bundle: divided, gathered, picked, hovered and zoomed by the app     |
-| [`components/68-repl.js`](components/68-repl.js)                                         | A REPL over a word list: history, a completion popup, a suggestion and a footer     |
-| [`components/69-command-repl.js`](components/69-command-repl.js)                         | An app's own commands as a REPL: completed from the parser, the usage in the footer |
-| [`components/70-terminal-view.js`](components/70-terminal-view.js)                       | A program's screen in a box: a child that redraws in place, typed to and read back  |
-| [`components/71-grid-multiselect.js`](components/71-grid-multiselect.js)                 | A grid of checkboxes: columns across, rows down, a heading that ticks its line      |
+|                                                                                          |                                                                                        |
+| ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| [`components/01-spinner.js`](components/01-spinner.js)                                   | Work whose length is not known                                                         |
+| [`components/02-progress.js`](components/02-progress.js)                                 | Work whose length is                                                                   |
+| [`components/03-table.js`](components/03-table.js)                                       | Columns that line up, whatever is in them                                              |
+| [`components/04-prompts.js`](components/04-prompts.js)                                   | Text, password, select, multiselect, confirm, multiline                                |
+| [`components/05-live-region.js`](components/05-live-region.js)                           | A string frame repainted in place, on its own                                          |
+| [`components/06-ansi-and-wrap.js`](components/06-ansi-and-wrap.js)                       | Styling, wrapping, and display width                                                   |
+| [`components/07-typewriter.js`](components/07-typewriter.js)                             | Text that arrives rather than appears                                                  |
+| [`components/08-large-text.js`](components/08-large-text.js)                             | Banner text, and the `.flf` format behind it                                           |
+| [`components/09-decrypt.js`](components/09-decrypt.js)                                   | Text that jumbles, then resolves into itself                                           |
+| [`components/10-qrcode.js`](components/10-qrcode.js)                                     | A QR code, in half blocks and in full cells                                            |
+| [`components/11-choices.js`](components/11-choices.js)                                   | Headings, disabled choices, descriptions, and `min`/`max`                              |
+| [`components/12-autocomplete.js`](components/12-autocomplete.js)                         | Type to filter a list, or search an async source                                       |
+| [`components/13-number.js`](components/13-number.js)                                     | A number prompt: range, steps, and the parser's reading                                |
+| [`components/14-group.js`](components/14-group.js)                                       | Prompts as one flow, and the session frame around them                                 |
+| [`components/15-tasks.js`](components/15-tasks.js)                                       | A list of work, and a subprocess's output in a window                                  |
+| [`components/16-log.js`](components/16-log.js)                                           | Leveled status lines, fields, and text that is still arriving                          |
+| [`components/17-note.js`](components/17-note.js)                                         | A titled, bordered block in a state's colour                                           |
+| [`components/18-path.js`](components/18-path.js)                                         | A text field that completes against the file system                                    |
+| [`components/19-date.js`](components/19-date.js)                                         | A date prompt: segments you step or type into                                          |
+| [`components/20-key-help.js`](components/20-key-help.js)                                 | A key-help footer read off the bindings themselves                                     |
+| [`components/21-list.js`](components/21-list.js)                                         | A list prompt: one line, split, returned as an array                                   |
+| [`components/22-group-multiselect.js`](components/22-group-multiselect.js)               | A multiselect with its choices under named groups                                      |
+| [`components/23-autocomplete-multiselect.js`](components/23-autocomplete-multiselect.js) | Type to filter a list, and tick several; ticks outlive the filter                      |
+| [`components/24-select-key.js`](components/24-select-key.js)                             | Choose by pressing a key: numbered, and expanded on `h`                                |
+| [`components/25-sort.js`](components/25-sort.js)                                         | A sort prompt: pick a row up, carry it, put it down                                    |
+| [`components/26-multi-progress.js`](components/26-multi-progress.js)                     | Several progress bars at once, each with a rate and an ETA                             |
+| [`components/27-charts.js`](components/27-charts.js)                                     | A sparkline, bars, a braille line chart and a gauge                                    |
+| [`components/28-calendar.js`](components/28-calendar.js)                                 | A month grid: printed, picked from, or under a date field                              |
+| [`components/29-toggle.js`](components/29-toggle.js)                                     | A toggle prompt: two named states, flipped with the arrows, Tab or Space               |
+| [`components/30-badge.js`](components/30-badge.js)                                       | A short status label, in a table cell, on a line, or live from signals                 |
+| [`components/31-rule.js`](components/31-rule.js)                                         | A horizontal divider, with a label set into it                                         |
+| [`components/32-paginator.js`](components/32-paginator.js)                               | Page state, and a dot or numeric indicator of where you are                            |
+| [`components/33-masked-text.js`](components/33-masked-text.js)                           | A masked text prompt: a line that follows a template                                   |
+| [`components/34-outline.js`](components/34-outline.js)                                   | Bulleted, numbered and nested lists, and one that changes live                         |
+| [`components/35-file-picker.js`](components/35-file-picker.js)                           | A file picker: browse a directory tree with the arrows                                 |
+| [`components/36-select-row.js`](components/36-select-row.js)                             | An interactive table: pick a row, sort by a column                                     |
+| [`components/37-clock.js`](components/37-clock.js)                                       | A stopwatch beside a spinner, and a countdown before an action                         |
+| [`components/38-spinners.js`](components/38-spinners.js)                                 | Every spinner frame set in the package, and the ASCII fallback                         |
+| [`components/39-tree.js`](components/39-tree.js)                                         | A tree printed with guides, a prompt over one, and a directory tree                    |
+| [`components/40-pager.js`](components/40-pager.js)                                       | A pager: `less` keys, line numbers, and `/` search with highlights                     |
+| [`components/41-collapsible.js`](components/41-collapsible.js)                           | A section that opens and closes, and an accordion of them                              |
+| [`components/42-group-back.js`](components/42-group-back.js)                             | Escape back a step in a group, and a prompt that opens on an answer                    |
+| [`components/43-concurrent-tasks.js`](components/43-concurrent-tasks.js)                 | Tasks side by side, subtasks under a parent, a retry, and `failFast`                   |
+| [`components/44-editor.js`](components/44-editor.js)                                     | An editor prompt: the answer is written in `$VISUAL` or `$EDITOR`                      |
+| [`components/45-multiline-extras.js`](components/45-multiline-extras.js)                 | A multiline field with line numbers, a gutter, a limit and highlighting                |
+| [`components/46-accessible.js`](components/46-accessible.js)                             | Accessible mode: the prompts as plain lines, for a screen reader                       |
+| [`components/47-diff.js`](components/47-diff.js)                                         | A diff view: unified or side by side, a patch, and a highlight seam                    |
+| [`components/48-tabs.js`](components/48-tabs.js)                                         | Tabs: a row of labels that scrolls, and the panel each one shows                       |
+| [`components/49-modal.js`](components/49-modal.js)                                       | A confirm dialog over a list, with a focus trap and a stack of two                     |
+| [`components/50-text-field.js`](components/50-text-field.js)                             | A rename dialog with a text field in it, and a paste the field keeps                   |
+| [`components/51-toast.js`](components/51-toast.js)                                       | Toasts in a corner over a list: a stack of three, the focus untouched                  |
+| [`components/52-tooltip.js`](components/52-tooltip.js)                                   | Tooltips: hover or focus, flipped at an edge, following a scrolled row                 |
+| [`components/53-settled-answers.js`](components/53-settled-answers.js)                   | Where an answer goes once it is chosen: beside the question, or under it               |
+| [`components/54-markdown.js`](components/54-markdown.js)                                 | A changelog entry from markdown at two widths, themed, and highlighted                 |
+| [`components/55-image.js`](components/55-image.js)                                       | A photograph in half blocks: fitted three ways, and RGBA with a soft edge              |
+| [`components/56-panels.js`](components/56-panels.js)                                     | Panels with words in the border, and panes with an edge to drag                        |
+| [`components/57-form-controls.js`](components/57-form-controls.js)                       | A settings form: checkboxes, a switch, a radio set and two buttons                     |
+| [`components/58-list-view.js`](components/58-list-view.js)                               | A list view over two thousand packages: filtered, ticked, updating live                |
+| [`components/59-text-area.js`](components/59-text-area.js)                               | A scratch editor: line numbers, a selection, a copy, and 50,000 lines                  |
+| [`components/60-live-charts.js`](components/60-live-charts.js)                           | Live charts fed from a `Series` and sized by the layout: a small monitor               |
+| [`components/61-menus.js`](components/61-menus.js)                                       | A menubar, a dropdown select and a context menu over a file list                       |
+| [`components/62-slider.js`](components/62-slider.js)                                     | A settings screen of sliders: keys, a press, a drag past the edge                      |
+| [`components/63-data-table.js`](components/63-data-table.js)                             | A process table re-read every second: sorted, ticked, narrowed                         |
+| [`components/64-tree-list-view.js`](components/64-tree-list-view.js)                     | A tree list view: a directory read as it opens, a slow branch and a failing one        |
+| [`components/65-highlight.js`](components/65-highlight.js)                               | One highlighter for markdown, a diff and a text area, and a theme that recolours it    |
+| [`components/66-diff-view.js`](components/66-diff-view.js)                               | A diff that scrolls, with a cursor on its hunks and a hunk written back to stage       |
+| [`components/67-treemap.js`](components/67-treemap.js)                                   | A treemap of a bundle: divided, gathered, picked, hovered and zoomed by the app        |
+| [`components/68-repl.js`](components/68-repl.js)                                         | A REPL over a word list: history, a completion popup, a suggestion and a footer        |
+| [`components/69-command-repl.js`](components/69-command-repl.js)                         | An app's own commands as a REPL: completed from the parser, the usage in the footer    |
+| [`components/70-terminal-view.js`](components/70-terminal-view.js)                       | A program's screen in a box: a child that redraws in place, typed to and read back     |
+| [`components/71-grid-multiselect.js`](components/71-grid-multiselect.js)                 | A grid of checkboxes: columns across, rows down, a heading that ticks its line         |
+| [`components/72-highlight-tree-sitter.js`](components/72-highlight-tree-sitter.js)       | The highlight seam over tree-sitter grammars: what a parser knows that a lexer guesses |
 
 `20-key-help.js` is a footer that is `router.bindings()` rather than a string
 somebody typed: each key is described where it is bound, the footer follows the
@@ -902,6 +903,17 @@ whose pair does not exist is drawn `-`, skipped, and left alone -- or clears the
 they are all ticked, with the heading's box `◐` while only some are. The second prompt is
 `selectableHeadings: false`, where the labels are only labels and the cursor stays on
 the cells, and a column's `hint` is the line under the grid.
+
+`72-highlight-tree-sitter.js` is `65-highlight.js` with a grammar behind the seam instead of a
+lexer, from [`@ttylabs/highlight-tree-sitter`](../packages/highlight-tree-sitter): one
+`await` to load the WebAssembly, and what it resolves to is the same `(code, lang)`
+function the other demo hands `markdown()`, `diff()` and a `TextArea`. It starts with
+what the grammar buys, which it measures rather than asserts -- it asks both
+highlighters about the same two lines and prints the stretches they disagree about:
+a regular expression after `if (ready)`, which the lexer reads as a division, and
+`default` and `class` as property names, which it reads as keywords. Piped there is no
+colour, so that table is the part to read; the drawn blocks under it are the same
+tokens in the same roles.
 
 ### Try them without a terminal
 

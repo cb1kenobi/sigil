@@ -107,6 +107,7 @@ describe('the links in what a package publishes', () => {
       '@ttylabs/cli',
       '@ttylabs/config-xml',
       '@ttylabs/config-yaml',
+      '@ttylabs/highlight-tree-sitter',
       '@ttylabs/mcp',
       '@ttylabs/pty',
       '@ttylabs/screenshot',
