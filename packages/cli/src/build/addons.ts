@@ -13,6 +13,10 @@
  * addon for another platform than the target (a refusal, but for a package its importers list as
  * optional, which is a warning), and a `.node` file in an inlined package that nothing in the bundle
  * reaches by a path the build can see (a warning: the package may have a fallback).
+ *
+ * `sigil build` has the other answer to the same `.node` file (SIG-1249), at the end of this file:
+ * there is no binary to carry it in, so the packages the app lists in `build.addons` have their
+ * addons copied beside the output, and every other package that reaches one is left as an import.
  */
 
 import { isHostTarget, type Runtime, type Target } from './compile.ts';
@@ -20,8 +24,8 @@ import { displayPath } from './diagnostic.ts';
 import { CLIError } from '@ttylabs/sigil';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { createHash } from 'node:crypto';
-import { closeSync, openSync, readdirSync, readFileSync, readSync } from 'node:fs';
-import { basename, dirname, join, resolve, sep } from 'node:path';
+import { closeSync, openSync, readdirSync, readFileSync, readSync, realpathSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import type { Plugin } from 'rolldown';
 
 /** The subpath of `@ttylabs/sigil` the generated modules import. */
@@ -29,6 +33,22 @@ const HELPER = '@ttylabs/sigil/internal/addon';
 
 /** The directory, inside the bundle's output, that an addon is written to for Bun. */
 const ADDON_DIR = 'addons';
+
+/**
+ * What a `.node` file is stored as inside a bundle's output: `addons/<name>-<hash16>.node`.
+ *
+ * Named by the file's content, so two packages that both ship an `index.node` do not meet and two
+ * versions of one never do either. A binary's helper names its cache file the same way, and a
+ * build's directory is named the same way for the one reason that fits it: it is a name, and it
+ * needs to be unique. Neither is a check (SIG-1249).
+ *
+ * @param name - What `addonName()` made of the file.
+ * @param hash - The SHA-256 of its bytes, as hex.
+ * @returns The path, relative to the output.
+ */
+export function addonKey(name: string, hash: string): string {
+  return `${ADDON_DIR}/${name}-${hash.slice(0, 16)}.node`;
+}
 
 /** What the bundle holds of one `.node` file. */
 export interface Addon {
@@ -503,7 +523,7 @@ export function addonPlugin(options: AddonPluginOptions): {
         const hash = createHash('sha256').update(bytes).digest('hex');
         const name = addonName(id);
         const kind = binaryKind(bytes);
-        const key = `${ADDON_DIR}/${name}-${hash.slice(0, 16)}.node`;
+        const key = addonKey(name, hash);
 
         const helper = await this.resolve(HELPER, input);
         if (!helper) {
@@ -638,7 +658,7 @@ export function assertAddonsFit(
       }
 
       const has = known
-        .map((addon) => `${escapeControls(basename(addon.file))} (${describe(addon)})`)
+        .map((addon) => `${escapeControls(basename(addon.file))} (${describeAddon(addon)})`)
         .join(', ');
 
       // an addon for the target's platform and architecture and not its libc is a different mistake,
@@ -782,7 +802,7 @@ function libcAdvice(target: Target, libc: Libc | undefined, host: Host): string 
 }
 
 /** What an addon is for, as a target spells it. */
-function describe(addon: Addon): string {
+export function describeAddon(addon: Addon): string {
   const libc = addon.libc === undefined ? '' : addon.libc === 'musl' ? '-musl' : '-gnu';
 
   return `${addon.platform ?? 'unknown'}-${addon.arches.join('+')}${libc}`;
@@ -911,4 +931,351 @@ export function strayAddons(
   }
 
   return stray.sort((one, other) => (one.file < other.file ? -1 : one.file > other.file ? 1 : 0));
+}
+
+/** What a build that carries addons needs to know. */
+export interface BesideOptions {
+  /**
+   * The packages whose addons are carried: `build.addons`.
+   *
+   * A package matches an addon when it is the package the file is in, or any package whose code
+   * reaches it -- the loader that picks a platform's package, and the app's own dependency in front
+   * of that. So the name an app lists is the one it depends on.
+   */
+  readonly carry: readonly string[];
+  /**
+   * Hands the bundle the refusal to throw as itself, because rolldown wraps what a hook throws.
+   * Called with an `ExternalizeAddons` when a package that is not listed reaches an addon.
+   */
+  readonly refuse: (error: Error) => void;
+  /** The app's root, which is what tells its own modules from a package's. */
+  readonly root: string;
+}
+
+/** A package a build leaves as an import, because it reaches an addon that nothing lists. */
+export interface AddonExternal {
+  /** The addons it reaches, as the files are called, sorted. */
+  readonly addons: readonly string[];
+  /**
+   * What the files are for, as a target spells it -- `darwin-arm64`, `linux-x64-musl` -- sorted, and
+   * only the ones the file's header says.
+   */
+  readonly kinds: readonly string[];
+  /** The packages whose code loads them, which is what `build.addons` can name to carry them. */
+  readonly loaders: readonly string[];
+  /** The package to leave as an import: the one the app's own code imports. */
+  readonly package: string;
+}
+
+/**
+ * The refusal that makes a build run again, with packages left as imports.
+ *
+ * Which package to leave out is only known once the graph is, and the graph is only built by
+ * bundling, so the first pass stops at the end of the build -- before anything is rendered or
+ * written -- and says what the second is to leave out. Never reaches a user: `bundleApp()` catches
+ * it, and a second pass that names every package it asked for reaches none of the addons.
+ */
+export class ExternalizeAddons extends Error {
+  /** The packages to leave as imports, and why. */
+  readonly found: readonly AddonExternal[];
+
+  constructor(found: readonly AddonExternal[]) {
+    super(
+      `Leaving ${found.map((one) => escapeControls(one.package)).join(', ')} as an import for the native addons they reach`
+    );
+    this.name = 'ExternalizeAddons';
+    this.found = found;
+  }
+}
+
+/**
+ * The plugin for `sigil build`: carry the addons of the packages the app lists, beside the output
+ * (SIG-1249).
+ *
+ * A build writes a directory of modules and an addon has nowhere to be in it but beside them, so
+ * each addon of a listed package is written to `addons/` in the output -- the same asset a Bun
+ * binary embeds, with the same name (`addonKey()`) -- and the module that stands in for the
+ * `.node` file loads it from there. What loads it is Node's own `require()` of the file, from a
+ * `createRequire()` at the chunk, which is what `require('./x.node')` was before it was bundled:
+ * the file is the app's own, installed with the rest of the build, so there is nothing to extract,
+ * nothing to cache and nothing to check the bytes of on every start, which is what
+ * `loadAddon()` does for a file that has to be written somewhere the user did not put it. The URL
+ * is rolldown's `import.meta.ROLLUP_FILE_URL_<ref>`, because a chunk is in `chunks/` and the
+ * entry is not, and which one a module ends up in is not known when it is loaded.
+ *
+ * Nothing is guessed from the app's source. A package that reaches an addon and is **not** listed
+ * is the app having said nothing, and what a bundle can do for that is leave the package as an
+ * import -- what `--external` says -- so the build stops once the graph is known, at `buildEnd`,
+ * and throws `ExternalizeAddons` for `bundleApp()` to run again with them left out. The package
+ * is the one the app's own code imports, **by the name it writes in the import** (an alias
+ * installs one package under another's name, and `external` matches the specifier), whichever
+ * package further down loads the file, because
+ * that is the one the app's own manifest has to name for a package manager to install: leaving the
+ * loader out instead would leave an import that resolves from the package that is no longer there.
+ *
+ * @param options - Which packages, which app, and where a refusal goes.
+ * @returns The plugin, what it carried, and the listed packages that matched no addon.
+ */
+export function addonsBesidePlugin(options: BesideOptions): {
+  readonly addons: () => readonly Addon[];
+  readonly plugin: Plugin;
+  readonly unused: () => readonly string[];
+} {
+  const { carry, refuse } = options;
+  const root = realpathOf(options.root);
+  const loaded = new Map<string, Addon>();
+  const owners = new Map<string, string | undefined>();
+  /** The package names the app's own code imports, by the module each resolved to. */
+  const imported = new Map<string, Set<string>>();
+  let unused: readonly string[] = [...carry];
+
+  /**
+   * The directory of the package a module is in: the nearest manifest that **names** a package, or
+   * the app's root, whichever is first. A `{ "type": "module" }` in a `dist/` or under `src/` is
+   * not a package, so a nameless manifest does not make the app's source one.
+   */
+  const ownerOf = (file: string): string | undefined => {
+    const start = dirname(file);
+
+    if (!owners.has(start)) {
+      let found: string | undefined;
+
+      for (let at = start; ; at = dirname(at)) {
+        if (at === root || manifestName(at) !== undefined) {
+          found = at;
+          break;
+        }
+
+        if (dirname(at) === at) {
+          break;
+        }
+      }
+
+      owners.set(start, found);
+    }
+
+    return owners.get(start);
+  };
+
+  /** Whether a module is the app's own, which no package can be left as an import for. */
+  const isOwn = (file: string): boolean => !isAbsolute(file) || ownerOf(file) === root;
+
+  /** The name of the package a module is in, when it has one. */
+  const packageOf = (file: string): string | undefined => {
+    const directory = isAbsolute(file) ? ownerOf(file) : undefined;
+    return directory === undefined ? undefined : manifestName(directory);
+  };
+
+  const plugin: Plugin = {
+    name: 'sigil:addons-beside',
+
+    /**
+     * Records which package an import of the app's own names, and which module it lands on.
+     *
+     * `external` matches the specifier an import is written with, and a package's manifest can name
+     * it something else -- `"hash": "npm:real-hash"` installs `real-hash` as `hash` -- so the name to
+     * leave out is the one the app wrote, and a relative import has none.
+     */
+    resolveId: {
+      filter: { id: /^[@\w]/ },
+      async handler(source: string, importer: string | undefined) {
+        if (
+          importer === undefined ||
+          !isAbsolute(importer) ||
+          isAbsolute(source) ||
+          source.startsWith('node:') ||
+          !isOwn(importer)
+        ) {
+          return null;
+        }
+
+        const resolved = await this.resolve(source, importer, { skipSelf: true });
+
+        if (resolved && !resolved.external) {
+          const parts = source.split('/');
+          const name = source.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0]!;
+          const known = imported.get(resolved.id) ?? new Set<string>();
+          known.add(name);
+          imported.set(resolved.id, known);
+        }
+
+        return null;
+      },
+    },
+
+    load: {
+      filter: { id: /\.node$/ },
+      handler(id: string) {
+        const bytes = readFileSync(id);
+        const hash = createHash('sha256').update(bytes).digest('hex');
+        const name = addonName(id);
+        const kind = binaryKind(bytes);
+        const key = addonKey(name, hash);
+
+        loaded.set(id, {
+          arches: kind.arches,
+          dependents: [],
+          file: id,
+          hash,
+          importers: [],
+          key,
+          libc: kind.libc,
+          name,
+          platform: kind.platform,
+          size: bytes.byteLength,
+        });
+
+        const reference = this.emitFile({ fileName: key, source: bytes, type: 'asset' });
+
+        return {
+          code: [
+            `import { createRequire } from 'node:module';`,
+            `import { fileURLToPath } from 'node:url';`,
+            `const addon = createRequire(import.meta.url)(fileURLToPath(import.meta.ROLLUP_FILE_URL_${reference}));`,
+            `export { addon as 'module.exports' };`,
+          ].join('\n'),
+          moduleType: 'js',
+        };
+      },
+    },
+
+    /**
+     * The graph is complete here and nothing has been rendered, which is the cheapest moment to
+     * ask what reaches each addon.
+     */
+    buildEnd(error?: Error) {
+      if (error) {
+        return;
+      }
+
+      const importersOf = (module: string): string[] => {
+        const info = this.getModuleInfo(module);
+        return [...(info?.importers ?? []), ...(info?.dynamicImporters ?? [])];
+      };
+
+      const listed = new Set(carry);
+      const used = new Set<string>();
+      const external = new Map<
+        string,
+        { addons: Set<string>; kinds: Set<string>; loaders: Set<string> }
+      >();
+
+      for (const [id, addon] of loaded) {
+        // every module that reaches the file, itself included
+        const reaching = new Set<string>([id]);
+        for (const next of reaching) {
+          for (const importer of importersOf(next)) {
+            reaching.add(importer);
+          }
+        }
+
+        // a listed name is the package's own or the one the app imports it by, which differ for an alias
+        const matched = new Set<string>();
+        for (const module of reaching) {
+          for (const name of [packageOf(module), ...(imported.get(module) ?? [])]) {
+            if (name !== undefined && listed.has(name)) {
+              matched.add(name);
+            }
+          }
+        }
+
+        if (matched.size) {
+          for (const name of matched) {
+            used.add(name);
+          }
+          continue;
+        }
+
+        // what the app's own code imports, among the modules that reach the file: the packages a
+        // manifest has to name for them to be installed
+        const boundary = new Set<string>();
+        for (const module of reaching) {
+          if (isOwn(module) || !importersOf(module).some(isOwn)) {
+            continue;
+          }
+
+          // the specifier the app wrote, and nothing else: a package imported by a path has none
+          const names = imported.get(module);
+          if (names === undefined) {
+            boundary.clear();
+            break;
+          }
+          for (const name of names) {
+            boundary.add(name);
+          }
+        }
+
+        const loaders = new Set<string>();
+        for (const importer of importersOf(id)) {
+          const name = isOwn(importer) ? undefined : packageOf(importer);
+          if (name !== undefined) {
+            loaders.add(name);
+          }
+        }
+        const owner = isOwn(id) ? undefined : packageOf(id);
+        if (!loaders.size && owner !== undefined) {
+          loaders.add(owner);
+        }
+
+        if (!boundary.size) {
+          // what can still be done is to carry it, which needs no name to leave out
+          const lists = [...loaders].map((name) => `"${escapeControls(name)}"`).join(' or ');
+          refuse(
+            new CLIError(
+              `Cannot build: the native addon ${escapeControls(displayPath(id))} is loaded by the app's own code, by a package the app imports by a path or through an alias, or from outside the app's root, so there is no package name to leave as an import for it.\n  ${lists ? `List ${lists} in "build.addons" in sigil.json to carry the addon, or run` : 'Run'} "sigil package", which carries the addon inside the binary.`
+            )
+          );
+          this.error(
+            `Cannot build: the native addon ${escapeControls(displayPath(id))} cannot be carried`
+          );
+        }
+
+        const kind = describeAddon(addon);
+
+        for (const name of boundary) {
+          const group = external.get(name) ?? {
+            addons: new Set<string>(),
+            kinds: new Set<string>(),
+            loaders: new Set<string>(),
+          };
+          group.addons.add(basename(id));
+          if (addon.platform !== undefined) {
+            group.kinds.add(kind);
+          }
+          for (const loader of loaders) {
+            group.loaders.add(loader);
+          }
+          external.set(name, group);
+        }
+      }
+
+      unused = carry.filter((name) => !used.has(name));
+
+      if (external.size) {
+        const error = new ExternalizeAddons(
+          [...external]
+            .sort(([one], [other]) => (one < other ? -1 : one > other ? 1 : 0))
+            .map(([name, group]) => ({
+              addons: [...group.addons].sort(),
+              kinds: [...group.kinds].sort(),
+              loaders: [...group.loaders].sort(),
+              package: name,
+            }))
+        );
+        refuse(error);
+        this.error(error.message);
+      }
+    },
+  };
+
+  return { addons: () => [...loaded.values()], plugin, unused: () => unused };
+}
+
+/** A path with its links followed, or as it was where there is nothing to follow. */
+function realpathOf(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
 }

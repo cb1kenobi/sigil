@@ -33,6 +33,7 @@ import {
   checkSchemaUpdateCheck,
   compileTemplates,
   DiagnosticError,
+  describeAddon,
   discoverApp,
   displayPath,
   escapeMessage,
@@ -52,6 +53,7 @@ import {
   walkTree,
   wantsExtension,
   type AppCatalogs,
+  type BundleResult,
   type Diagnostic,
   type DiscoveredApp,
   type ResolvedCommand,
@@ -71,7 +73,7 @@ import { SIGIL_KEYS } from '@ttylabs/sigil/internal/i18n-keys';
 import { writeOut } from '@ttylabs/sigil/output';
 import { isInside } from '@ttylabs/sigil/paths';
 import { existsSync, lstatSync, readFileSync, rmSync, statSync, type BigIntStats } from 'node:fs';
-import nodePath, { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import nodePath, { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 
 /** What reading an app turned up. */
 export interface Inspection {
@@ -881,6 +883,102 @@ export function warnInlinedExternal(inlined: readonly InlinedPackage[]): void {
     ],
     process.stderr
   );
+}
+
+/**
+ * Says what became of the native addons the bundle reached (SIG-1249).
+ *
+ * Two things, and both are prose about what the build did rather than a finding about the app, so
+ * both are notes: a package that reaches an addon nothing carries is **left as an import**, and
+ * the sentence says which, and what to write in `sigil.json` to carry its addon instead; and an
+ * addon that was carried is the build machine's own, which is the one thing about a copied file
+ * that is not obvious from the output directory.
+ *
+ * What it names a package by to carry is the one whose code loads the file, which is the name an
+ * app lists -- not the platform package that holds it, which is a different one on every machine.
+ *
+ * @param result - What the build produced.
+ */
+export function noteAddons(result: Pick<BundleResult, 'addonExternals' | 'addons'>): void {
+  for (const left of result.addonExternals) {
+    const files = namePackages(left.addons);
+    const kinds = left.kinds.length ? ` (${left.kinds.join(', ')})` : '';
+    const lists = left.loaders.map((name) => `"${escapeControls(name)}"`).join(' or ');
+
+    writeNote(
+      [
+        {
+          class: 'cli-warning sigil-warn',
+          text: `${escapeControls(left.package)} is left as an import:`,
+        },
+        `it reaches the native addon ${files}${kinds}, which no bundle can inline, so it has to be installed where the built app runs -- and installing it gets the addon for that machine.`,
+        `To carry the addon in the build instead, list ${lists} in "build.addons" in sigil.json;`,
+        `the copy is this machine's own, so the build then runs on ${left.kinds.length ? left.kinds.join(' and ') : 'this platform'} only.`,
+      ],
+      process.stderr
+    );
+  }
+
+  if (result.addons.length) {
+    // only the ones whose header says what they are for: a file in a format this does not read
+    // is an addon all the same, and the build still runs only where it loads
+    const kinds = [
+      ...new Set(result.addons.filter((addon) => addon.platform !== undefined).map(describeAddon)),
+    ];
+
+    writeNote(
+      [
+        `Carried ${result.addons.length === 1 ? 'a native addon' : `${result.addons.length} native addons`}`,
+        `(${namePackages(result.addons.map((addon) => basename(addon.file)))}) in addons/ beside the entry.`,
+        `${result.addons.length === 1 ? 'It is' : 'They are'} this machine's own, so the build runs on ${kinds.length ? kinds.join(' and ') : 'this platform'} only.`,
+      ],
+      process.stderr
+    );
+  }
+}
+
+/**
+ * What the addons say wrong with the app: a package left as an import that the app does not
+ * install, and a name in `build.addons` that carried nothing (SIG-1249).
+ *
+ * The first is the one that makes the note above true. A package left as an import is found at
+ * run time in `node_modules`, and a package manager puts it there only for what is in
+ * `dependencies` -- a `devDependency` is not installed for whoever installs the app -- so the
+ * built app works on the machine that built it and nowhere else. It is the build's to say and not
+ * `sigil check`'s: which package reaches an addon is a fact about the module graph, which only a
+ * bundle builds. The second is a name that is misspelled, a package the app no longer uses, or one
+ * that is in `--external` as well, and is told for the reason a `commands.json` entry naming no
+ * route is: an entry that says it does something and does nothing is worth one line.
+ *
+ * @param result - What the build produced.
+ * @param where - The app's root, and the manifest and the packages a user installs it with.
+ * @returns Warnings, or none.
+ */
+export function addonDiagnostics(
+  result: Pick<BundleResult, 'addonExternals' | 'unusedAddons'>,
+  where: { installed: readonly string[] | undefined; manifest: string; root: string }
+): Diagnostic[] {
+  const found: Diagnostic[] = [];
+
+  for (const left of result.addonExternals) {
+    if (where.installed !== undefined && !where.installed.includes(left.package)) {
+      found.push({
+        file: where.manifest,
+        message: `"${escapeControls(left.package)}" is left as an import because it reaches a native addon, and it is not in "dependencies", so it is not installed with the app. Add it, or list ${left.loaders.map((name) => `"${escapeControls(name)}"`).join(' or ')} in "build.addons" in sigil.json to carry the addon instead.`,
+        severity: 'warning',
+      });
+    }
+  }
+
+  for (const name of result.unusedAddons) {
+    found.push({
+      file: configFile(where.root),
+      message: `"build.addons" lists "${escapeControls(name)}", but no native addon is reached from it, so it carries nothing. Remove it, or check the name -- it is the package the app depends on, it may also be in "build.external", and a package that reaches it may itself be left as an import (see the note above).`,
+      severity: 'warning',
+    });
+  }
+
+  return found;
 }
 
 /**
