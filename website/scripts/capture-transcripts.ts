@@ -8,11 +8,12 @@ import {
   write,
 } from '../../packages/cli/test/guides.ts';
 import { captureComponents } from './lib/component-capture.ts';
+import { capturedJson, captureDemosAlone, recordSessions } from './lib/demo-capture.ts';
 import { captureHome } from './lib/home-capture.ts';
 import { strip } from '@ttylabs/sigil/ansi';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 
 /**
  * Captures what the guides' commands really print, colour and all, for the
@@ -48,6 +49,11 @@ import { join, relative } from 'node:path';
  * The components pages are the third, from `lib/component-capture.ts`: every
  * component's example run on a faked terminal, and its options read off the
  * built declarations, into `src/transcripts/components/<slug>.json`.
+ *
+ * The Examples pages are the fourth, from `lib/demo-capture.ts`: every file under
+ * `demos/` run as `packages/cli/test/demos.test.ts` runs it, with colour, into
+ * `src/transcripts/demos/<folder>/<name>.json`, and a recording of each that needs a
+ * terminal into `public/demo-sessions/` (SIG-272).
  *
  * It needs `@ttylabs/sigil` built, as the guide test does, and `@ttylabs/cli`
  * for the help screen.
@@ -132,4 +138,29 @@ for (const [slug, capture] of Object.entries(components)) {
 }
 console.log(
   `  wrote ${relative(process.cwd(), componentsDir)}/  ${Object.keys(components).length} components`
+);
+
+const demosDir = join(OUT, 'demos');
+const sessionsDir = join(import.meta.dirname, '../public/demo-sessions');
+const demos = await captureDemosAlone();
+const sessions = await recordSessions();
+// both emptied, so that a demo that has gone leaves nothing behind -- and only once both captures
+// are made, so that one that throws leaves what was committed rather than no page with a capture
+rmSync(demosDir, { force: true, recursive: true });
+rmSync(sessionsDir, { force: true, recursive: true });
+for (const [name, capture] of Object.entries(demos)) {
+  const path = name.replace(/^demos\//u, '').replace(/\.js$/u, '');
+  const file = join(demosDir, `${path}.json`);
+  mkdirSync(dirname(file), { recursive: true });
+  const session = sessions[name];
+  // the screen its recording is posted on is what its card draws, in place of the line it prints to say it cannot run
+  const kept = session ? { ...capture, poster: session.poster } : capture;
+  writeFileSync(file, `${capturedJson(kept)}\n`);
+  if (session) {
+    mkdirSync(join(sessionsDir, dirname(path)), { recursive: true });
+    writeFileSync(join(sessionsDir, `${path}.cast`), session.cast);
+  }
+}
+console.log(
+  `  wrote ${relative(process.cwd(), demosDir)}/  ${Object.keys(demos).length} demos, ${Object.keys(sessions).length} recordings`
 );

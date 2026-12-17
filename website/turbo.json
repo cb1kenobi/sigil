@@ -10,6 +10,7 @@
         "../packages/sigil/docs/**",
         "../packages/sigil/README.md",
         "../docs/about.md",
+        "../demos/**",
         "../packages/sigil/package.json",
         "scripts/**",
         "public/**",

@@ -1,0 +1,4 @@
+{
+  "code": 0,
+  "screen": "[init] options so far: \u001b[33m0\u001b[0m\n[beforeParse] build app.js --added\n[parse] adding --added\n[afterParse] command: build\n[run] { entry: \u001b[32m'app.js'\u001b[0m, added: \u001b[33mtrue\u001b[0m }"
+}

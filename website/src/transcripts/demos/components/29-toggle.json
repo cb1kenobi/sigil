@@ -1,0 +1,4 @@
+{
+  "code": 0,
+  "screen": "-- opened: the inactive state is current\n? Notifications ◉ off  ◯ on\n\n-- Tab: flips to the active state\n? Notifications ◯ off  ◉ on\n\n-- Space: and back\n? Notifications ◉ off  ◯ on\n\n-- Right: chooses the active state outright\n? Notifications ◯ off  ◉ on\n\n-- Right again: stays there, an arrow says where to go\n? Notifications ◯ off  ◉ on\n\n-- Enter: answers with the name of the state\n? Notifications on\n\n{ notifications: \u001b[33mtrue\u001b[0m }\n-- a second prompt, with its own names, starting active\n? Notifications on\n? Telemetry ◯ disabled  ◉ enabled\n\n-- Left: chooses the inactive state\n? Notifications on\n? Telemetry ◉ disabled  ◯ enabled\n\n-- Enter\n? Notifications on\n? Telemetry disabled\n\n{ telemetry: \u001b[33mfalse\u001b[0m }"
+}

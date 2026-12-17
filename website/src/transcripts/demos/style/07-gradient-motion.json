@@ -1,0 +1,4 @@
+{
+  "code": 0,
+  "screen": "\u001b[91m  sigil  ·  command line apps, in colour  \u001b[0m\n\n\u001b[91m╭───────────────────────────────╮\u001b[0m\n\u001b[91m│\u001b[0m Deploying to production       \u001b[91m│\u001b[0m\n\u001b[91m│\u001b[0m step 3 of 5: uploading assets \u001b[91m│\u001b[0m\n\u001b[91m╰───────────────────────────────╯\u001b[0m\n\n\u001b[91m╭─────────\u001b[0m\u001b[33m────────────────────\u001b[0m\u001b[37m──\u001b[0m\u001b[36m────╮\u001b[0m\n\u001b[91m│\u001b[0m A border that runs round the box, \u001b[36m│\u001b[0m\n\u001b[91m│\u001b[0m from one looped ramp.             \u001b[36m│\u001b[0m\n\u001b[91m╰──\u001b[0m\u001b[35m────────\u001b[0m\u001b[94m──────────────\u001b[0m\u001b[36m───────────╯\u001b[0m"
+}

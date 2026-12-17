@@ -1,0 +1,4 @@
+{
+  "code": 0,
+  "screen": "typing a, ab, abc quickly:\n  results: [] (loading)\n  search \"a\" aborted: nobody is waiting for it any more\n  search \"ab\" aborted: nobody is waiting for it any more\n  results: [abc-1, abc-2]\n\na search that fails says why, and the next one clears it:\n  \"abc\" answered \"ABC\"\n  \"abcd\" failed: the search service is down\n  get() rethrows it: the search service is down\n  latest() still holds \"ABC\", for a view to show beside the error\n  \"abcde\" answered \"ABCDE\", error undefined"
+}

@@ -57,8 +57,12 @@ import { createTestTerminal, frame, KEYS } from '@ttylabs/sigil/testing';
 
 const live = process.stdin.isTTY && process.stdout.isTTY;
 
-/** The tooltip's wait before it shows: the default on a terminal, and short when scripted. */
-const TIP_DELAY = live ? undefined : 40;
+/**
+ * The tooltip's wait before it shows: the default on a terminal, and none when
+ * scripted. A real timer of any length is a race with the frame that follows the
+ * pointer, so the capture of a scripted run would be whichever the machine won.
+ */
+const TIP_DELAY = live ? undefined : 0;
 
 /**
  * Each kind's color: an RGB for 256 colors and up, and one of the sixteen at
@@ -326,10 +330,18 @@ if (live) {
   await show('Down, then l: vim: true moves as the arrows do');
 
   await term.press(move(find('32 more')));
-  await show('the pointer on "32 more": onHover says what a click there would pick');
-
-  await new Promise((resolve) => setTimeout(resolve, TIP_DELAY * 2));
-  await show('after a moment: the tooltip, beside the tile under the pointer');
+  // the tooltip is up with no wait, and a frame after the pointer: waited for rather than
+  // assumed, since the frame that draws it is the renderer's to schedule
+  const deadline = Date.now() + 10_000;
+  while (!term.viewport.some((line) => line.includes('files \u00b7'))) {
+    if (Date.now() > deadline) {
+      throw new Error('The tooltip never showed');
+    }
+    await frame(app);
+  }
+  await show(
+    'the pointer on "32 more": onHover says what a click there would pick, and the tooltip what it is'
+  );
 
   await term.press(...click(find('32 more')));
   await show('a click there: the largest of the 32, and onPick is handed all of them');

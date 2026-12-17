@@ -1,0 +1,4 @@
+{
+  "code": 0,
+  "screen": "--- answering everything ---\n\n> a name\n  | ▶ create-app\n  | ? Project name demo-cli\n  | ? Template for demo-cli\n  | ❯ cli\n  |   library\n\n> Enter on the first choice\n  | ▶ create-app\n  | ? Project name demo-cli\n  | ? Template for demo-cli cli\n  | ? Create demo-cli from cli? (Y/n)\n\n> y\n  | ▶ create-app\n  | ? Project name demo-cli\n  | ? Template for demo-cli cli\n  | ? Create demo-cli from cli? yes\n  | ✔ Created demo-cli\n\nreturned: {\"name\":\"demo-cli\",\"template\":\"cli\",\"ok\":true}\n\n--- Ctrl-C at the second question ---\n\n> a name\n  | ▶ create-app\n  | ? Project name demo\n  | ? Template for demo\n  | ❯ app\n  |   library\nanswered before leaving: {\"name\":\"demo\"}\n\n> Ctrl-C\n  | ▶ create-app\n  | ? Project name demo\n  | ✖ Nothing was created\n\nreturned: \u001b[90mundefined\u001b[0m"
+}

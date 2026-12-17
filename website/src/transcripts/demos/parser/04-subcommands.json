@@ -1,0 +1,4 @@
+{
+  "code": 0,
+  "screen": "direction: up steps: \u001b[33m2\u001b[0m\nurl from the parent: postgres://localhost\nverbose from the root: \u001b[33mfalse\u001b[0m\ncontext chain: migrate <- db <- stack"
+}
