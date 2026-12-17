@@ -237,6 +237,59 @@ describe('a package that loads a native addon and is not listed', () => {
     expect(written(out)).not.toMatch(/from\s*["'](?:inner|platform)["']/);
   }, 60_000);
 
+  it('should leave an aliased package out by the name the app imports it by', async () => {
+    // `"hash": "npm:real-hash"` installs real-hash as `hash`, and `external` matches the specifier
+    const root = app(
+      { hash: { ...LOADER, manifest: { name: 'real-hash' } } },
+      { dependencies: { hash: 'npm:real-hash@1.0.0' }, entry: 'hash' }
+    );
+    const out = join(root, 'dist');
+
+    const { err } = await sigil('build', root);
+
+    expect(process.exitCode, err).toBeFalsy();
+    expect(flat(err)).toContain('hash is left as an import:');
+    expect(flat(err)).toContain('list "real-hash" in "build.addons"');
+    expect(flat(err)).not.toContain('is not in "dependencies"');
+    expect(written(out)).toMatch(/from\s*["']hash["']/);
+  }, 60_000);
+
+  it('should not take a manifest with no name under the app for a package of its own', async () => {
+    const root = app({ loader: LOADER }, { dependencies: { loader: '1.0.0' }, entry: 'loader' });
+    writeFileSync(join(root, 'src', 'package.json'), '{"type":"module"}');
+
+    const { err } = await sigil('build', root);
+
+    expect(process.exitCode, err).toBeFalsy();
+    expect(flat(err)).toContain('loader is left as an import:');
+    expect(flat(err)).not.toContain('buildable is left as an import');
+  }, 60_000);
+
+  it('should refuse a package the app imports by a path, which has no name to leave out', async () => {
+    const root = app({}, { entry: undefined });
+    mkdirSync(join(root, 'vendor', 'thing'), { recursive: true });
+    writeFileSync(join(root, 'vendor', 'thing', 'package.json'), '{"name":"thing"}');
+    writeFileSync(join(root, 'vendor', 'thing', 'native.node'), NATIVE);
+    writeFileSync(
+      join(root, 'vendor', 'thing', 'index.cjs'),
+      "module.exports = require('./native.node');"
+    );
+    writeFileSync(
+      join(root, 'src', 'index.ts'),
+      `import thing from '../vendor/thing/index.cjs';
+export default { baseDir: import.meta.dirname, commands: './commands', desc: typeof thing, name: 'buildable' };
+`
+    );
+
+    const { err } = await sigil('build', root);
+
+    expect(flat(err)).toContain(
+      "is loaded by the app's own code, or by a package the app imports by a path"
+    );
+    expect(flat(err)).not.toContain('Leaving');
+    expect(process.exitCode).toBeTruthy();
+  }, 60_000);
+
   it('should refuse an addon that the app loads itself, which has no package to leave out', async () => {
     const root = app({ loader: LOADER }, { dependencies: { loader: '1.0.0' }, entry: 'loader' });
     writeFileSync(join(root, 'src', 'own.node'), NATIVE);
@@ -298,8 +351,11 @@ describe('a package listed in "build.addons"', () => {
     expect(flat(err)).toContain(
       'Carried a native addon (native.node) in addons/ beside the entry.'
     );
-    expect(flat(err)).toContain("It is this machine's own, so the build runs on");
-    expect(flat(err)).toContain(' only.');
+    // the fixture's bytes are in no format a header says a platform for, which is "this platform"
+    // and not `unknown-`
+    expect(flat(err)).toContain(
+      "It is this machine's own, so the build runs on this platform only."
+    );
   }, 60_000);
 
   it('should carry an addon of a package that package loads, because the name is the one the app depends on', async () => {
@@ -345,6 +401,24 @@ export default { baseDir: import.meta.dirname, commands: './commands', desc: typ
     expect(tree(out).filter((name) => name.endsWith('.node'))).toHaveLength(1);
     expect(written(out)).toMatch(/from\s*["']other["']/);
   }, 60_000);
+
+  it('should match a listed name against the package the app imports it by, as well as its own', async () => {
+    const aliased = { hash: { ...LOADER, manifest: { name: 'real-hash' } } };
+
+    for (const name of ['hash', 'real-hash']) {
+      const root = app(aliased, {
+        config: { build: { addons: [name] } },
+        dependencies: { hash: 'npm:real-hash@1.0.0' },
+        entry: 'hash',
+      });
+
+      const { err } = await sigil('build', root);
+
+      expect(process.exitCode, err).toBeFalsy();
+      expect(flat(err), name).toContain('Carried a native addon');
+      expect(flat(err), name).not.toContain('is left as an import');
+    }
+  }, 120_000);
 
   it('should warn about a name that carries nothing', async () => {
     const root = listing(['loader', 'typo']);

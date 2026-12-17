@@ -920,13 +920,17 @@ export function noteAddons(result: Pick<BundleResult, 'addonExternals' | 'addons
   }
 
   if (result.addons.length) {
-    const kinds = [...new Set(result.addons.map(describeAddon))];
+    // only the ones whose header says what they are for: a file in a format this does not read
+    // is an addon all the same, and the build still runs only where it loads
+    const kinds = [
+      ...new Set(result.addons.filter((addon) => addon.platform !== undefined).map(describeAddon)),
+    ];
 
     writeNote(
       [
         `Carried ${result.addons.length === 1 ? 'a native addon' : `${result.addons.length} native addons`}`,
         `(${namePackages(result.addons.map((addon) => basename(addon.file)))}) in addons/ beside the entry.`,
-        `${result.addons.length === 1 ? 'It is' : 'They are'} this machine's own, so the build runs on ${kinds.join(' and ')} only.`,
+        `${result.addons.length === 1 ? 'It is' : 'They are'} this machine's own, so the build runs on ${kinds.length ? kinds.join(' and ') : 'this platform'} only.`,
       ],
       process.stderr
     );
@@ -969,7 +973,7 @@ export function addonDiagnostics(
   for (const name of result.unusedAddons) {
     found.push({
       file: configFile(where.root),
-      message: `"build.addons" lists "${escapeControls(name)}", but no native addon is reached from it, so it carries nothing. Remove it, or check the name -- it is the package the app depends on, and it may also be in "build.external".`,
+      message: `"build.addons" lists "${escapeControls(name)}", but no native addon is reached from it, so it carries nothing. Remove it, or check the name -- it is the package the app depends on, it may also be in "build.external", and a package that reaches it may itself be left as an import (see the note above).`,
       severity: 'warning',
     });
   }

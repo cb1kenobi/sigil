@@ -24,15 +24,7 @@ import { displayPath } from './diagnostic.ts';
 import { CLIError } from '@ttylabs/sigil';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { createHash } from 'node:crypto';
-import {
-  closeSync,
-  existsSync,
-  openSync,
-  readdirSync,
-  readFileSync,
-  readSync,
-  realpathSync,
-} from 'node:fs';
+import { closeSync, openSync, readdirSync, readFileSync, readSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import type { Plugin } from 'rolldown';
 
@@ -1015,7 +1007,9 @@ export class ExternalizeAddons extends Error {
  * is the app having said nothing, and what a bundle can do for that is leave the package as an
  * import -- what `--external` says -- so the build stops once the graph is known, at `buildEnd`,
  * and throws `ExternalizeAddons` for `bundleApp()` to run again with them left out. The package
- * is the one the app's own code imports, whichever package further down loads the file, because
+ * is the one the app's own code imports, **by the name it writes in the import** (an alias
+ * installs one package under another's name, and `external` matches the specifier), whichever
+ * package further down loads the file, because
  * that is the one the app's own manifest has to name for a package manager to install: leaving the
  * loader out instead would leave an import that resolves from the package that is no longer there.
  *
@@ -1030,19 +1024,24 @@ export function addonsBesidePlugin(options: BesideOptions): {
   const { carry, refuse } = options;
   const root = realpathOf(options.root);
   const loaded = new Map<string, Addon>();
-  const manifests = new Map<string, string | undefined>();
-  const names = new Map<string, string | undefined>();
+  const owners = new Map<string, string | undefined>();
+  /** The package names the app's own code imports, by the module each resolved to. */
+  const imported = new Map<string, Set<string>>();
   let unused: readonly string[] = [...carry];
 
-  /** The directory of the nearest `package.json`, of any content, at or above a module. */
-  const manifestOf = (file: string): string | undefined => {
+  /**
+   * The directory of the package a module is in: the nearest manifest that **names** a package, or
+   * the app's root, whichever is first. A `{ "type": "module" }` in a `dist/` or under `src/` is
+   * not a package, so a nameless manifest does not make the app's source one.
+   */
+  const ownerOf = (file: string): string | undefined => {
     const start = dirname(file);
 
-    if (!manifests.has(start)) {
+    if (!owners.has(start)) {
       let found: string | undefined;
 
       for (let at = start; ; at = dirname(at)) {
-        if (existsSync(join(at, 'package.json'))) {
+        if (at === root || manifestName(at) !== undefined) {
           found = at;
           break;
         }
@@ -1052,45 +1051,57 @@ export function addonsBesidePlugin(options: BesideOptions): {
         }
       }
 
-      manifests.set(start, found);
+      owners.set(start, found);
     }
 
-    return manifests.get(start);
+    return owners.get(start);
   };
 
   /** Whether a module is the app's own, which no package can be left as an import for. */
-  const isOwn = (file: string): boolean => !isAbsolute(file) || manifestOf(file) === root;
+  const isOwn = (file: string): boolean => !isAbsolute(file) || ownerOf(file) === root;
 
-  /**
-   * The name of the package a module is in, when it has one: the nearest manifest that names one,
-   * since a `{ "type": "module" }` in a `dist/` is not a package.
-   */
+  /** The name of the package a module is in, when it has one. */
   const packageOf = (file: string): string | undefined => {
-    if (!isAbsolute(file)) {
-      return undefined;
-    }
-
-    const start = dirname(file);
-
-    if (!names.has(start)) {
-      let found: string | undefined;
-
-      for (let at = start; found === undefined; at = dirname(at)) {
-        found = manifestName(at);
-
-        if (dirname(at) === at) {
-          break;
-        }
-      }
-
-      names.set(start, found);
-    }
-
-    return names.get(start);
+    const directory = isAbsolute(file) ? ownerOf(file) : undefined;
+    return directory === undefined ? undefined : manifestName(directory);
   };
 
   const plugin: Plugin = {
     name: 'sigil:addons-beside',
+
+    /**
+     * Records which package an import of the app's own names, and which module it lands on.
+     *
+     * `external` matches the specifier an import is written with, and a package's manifest can name
+     * it something else -- `"hash": "npm:real-hash"` installs `real-hash` as `hash` -- so the name to
+     * leave out is the one the app wrote, and a relative import has none.
+     */
+    resolveId: {
+      filter: { id: /^[@\w]/ },
+      async handler(source: string, importer: string | undefined) {
+        if (
+          importer === undefined ||
+          !isAbsolute(importer) ||
+          isAbsolute(source) ||
+          source.startsWith('node:') ||
+          !isOwn(importer)
+        ) {
+          return null;
+        }
+
+        const resolved = await this.resolve(source, importer, { skipSelf: true });
+
+        if (resolved && !resolved.external) {
+          const parts = source.split('/');
+          const name = source.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0]!;
+          const known = imported.get(resolved.id) ?? new Set<string>();
+          known.add(name);
+          imported.set(resolved.id, known);
+        }
+
+        return null;
+      },
+    },
 
     load: {
       filter: { id: /\.node$/ },
@@ -1158,11 +1169,13 @@ export function addonsBesidePlugin(options: BesideOptions): {
           }
         }
 
+        // a listed name is the package's own or the one the app imports it by, which differ for an alias
         const matched = new Set<string>();
         for (const module of reaching) {
-          const name = packageOf(module);
-          if (name !== undefined && listed.has(name)) {
-            matched.add(name);
+          for (const name of [packageOf(module), ...(imported.get(module) ?? [])]) {
+            if (name !== undefined && listed.has(name)) {
+              matched.add(name);
+            }
           }
         }
 
@@ -1181,18 +1194,21 @@ export function addonsBesidePlugin(options: BesideOptions): {
             continue;
           }
 
-          const name = packageOf(module);
-          if (name === undefined) {
+          // the specifier the app wrote, and nothing else: a package imported by a path has none
+          const names = imported.get(module);
+          if (names === undefined) {
             boundary.clear();
             break;
           }
-          boundary.add(name);
+          for (const name of names) {
+            boundary.add(name);
+          }
         }
 
         if (!boundary.size) {
           refuse(
             new CLIError(
-              `Cannot build: the native addon ${escapeControls(displayPath(id))} is loaded by the app's own code, or by a package that has no name of its own, so there is no package to leave as an import for it. Move it into a package, or run "sigil package", which carries the addon inside the binary.`
+              `Cannot build: the native addon ${escapeControls(displayPath(id))} is loaded by the app's own code, or by a package the app imports by a path rather than by its name, so there is no package to leave as an import for it. Move it into a package the app depends on, or run "sigil package", which carries the addon inside the binary.`
             )
           );
           this.error(

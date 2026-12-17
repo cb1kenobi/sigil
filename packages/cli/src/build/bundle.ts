@@ -522,6 +522,16 @@ export async function bundleApp(options: BundleOptions): Promise<BundleResult> {
     const again = await bundleOnce({
       ...options,
       external: [...(options.external ?? []), ...error.found.map((one) => one.package)],
+    }).catch((second: unknown) => {
+      // leaving a package out that did not leave the addon out is a build the caller cannot be
+      // told to repeat, so it is said as what it is and never as the retry's own signal
+      if (second instanceof ExternalizeAddons) {
+        throw new CLIError(
+          `Cannot build: leaving ${second.found.map((one) => escapeValue(one.package)).join(', ')} as an import did not leave out the native addon ${second.found.flatMap((one) => one.addons.map((file) => escapeValue(file))).join(', ')}, so there is no package to import it from. List the package that loads it in "build.addons" in sigil.json to carry it, or run "sigil package", which carries the addon inside the binary.`
+        );
+      }
+
+      throw second;
     });
 
     return { ...again, addonExternals: error.found };

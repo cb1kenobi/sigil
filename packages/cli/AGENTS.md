@@ -9703,13 +9703,24 @@ about what a valid app is would be the worse half of the feature.
   installs, which is the one its own `import` names -- under pnpm the platform
   package is a sibling of the loader's real directory and resolves from nowhere
   else. The plugin takes the modules that reach the addon, drops the app's own
-  (a module whose nearest `package.json` is the app root's, which covers the
-  generated entry under `node_modules/.sigil/`), and keeps those imported by one
-  of the app's own: their packages are what `external` gets. The note names the
-  package left out and the **loader** to list, which is the package of the
-  module that imports the `.node` file. An addon the app's own code imports, or
-  one in a package with no name, has no package to leave out and is refused with
-  a sentence that points at `sigil package`.
+  (a module whose nearest manifest **that names a package**, or the app root,
+  is the app root -- which covers the generated entry under
+  `node_modules/.sigil/`, and is not fooled by a `{ "type": "module" }` under
+  `src/`, which review found made the app's own entry a "package" to leave
+  out), and keeps those imported by one of the app's own. What `external`
+  gets is **the name the app wrote in the import**, recorded by a `resolveId`
+  that watches the app's own bare imports, and not the manifest's `name`:
+  `external` matches specifiers, and `"hash": "npm:real-hash"` installs
+  `real-hash` as `hash`, where leaving `real-hash` out matched nothing and
+  the second pass found the addon again. A listed name matches the package's
+  own name or the one the app imports it by, so `hash` and `real-hash` both
+  carry. The note names the package left out and the **loader** to list, which is
+  the package of the module that imports the `.node` file. An addon the app's own
+  code imports, or a package it imports **by a path** (`../vendor/thing`), which
+  has no specifier `external` could match, has no package to leave out and is
+  refused with a sentence that points at `sigil package`. A second pass that
+  still reaches an addon is a `CLIError` saying so, never the retry's own
+  signal; no input is known to reach it, and it is not exercised.
 
   **Two passes, and the first writes nothing.** Which packages those are is a
   fact about the graph, and the graph is built by bundling, so `bundleApp()` is
@@ -9761,7 +9772,8 @@ about what a valid app is would be the worse half of the feature.
   for the claim that matters -- a listed build, copied away from every
   `node_modules`, hashes `hello` from `addons/`, and an unlisted one runs where
   it is installed and fails naming the package where it is not. Each rule was
-  sabotaged and failed its own test: matching nothing against `build.addons`
+  sabotaged and failed its own test (review added the alias, the nameless manifest, the
+  listed alias and the unreadable-header note, each failing alone): matching nothing against `build.addons`
   fails six, never leaving a package out fails five, leaving out the package
   that loads the file and not the one the app imports fails the three-package
   case alone, an empty emitted file fails the copy and the run, and removing the
