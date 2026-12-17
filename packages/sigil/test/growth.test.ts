@@ -147,6 +147,80 @@ describe('growthOf()', () => {
     }, 60_000);
   });
 
+  // SIG-1251: `> a` repeated read 26.64 against 24 on a Windows job, after the whole of
+  // its two extra seconds of samples, and `- a` repeated 25.84 on another. One read of
+  // the small side is 4.3 ms there, which fills the span in one read, so the large
+  // side's count was rounded up to one too: a sample of the large side was a read of
+  // eight times the text, 34 ms, against a sample of the small side of 4. On a runner
+  // with more work than cores a sample is cut by the scheduler's slice, and one that
+  // is shorter than the slice can fit between two cuts where one that is longer
+  // cannot -- so the best of any number of samples of the large side was cut and the
+  // best of the small side was not, which is not noise that more samples take out. The
+  // scheduler is made here by hand: whenever the work done crosses a multiple of the
+  // slice, the sample that did it waits. A sample that is the same work on both sides
+  // is cut alike, and the ratio is the walk's
+  describe('on a runner that cuts every sample that is longer than a scheduler slice', () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+      vi.resetModules();
+    });
+
+    const SLICE = 15_000;
+    const WAIT = 40_000;
+    // a linear read: 4.3 milliseconds for the small side and eight times that for the large
+    const walk = (source: string): number => (source.length / 4096) * 4300;
+    const slicing = (): ((call: number, source: string) => number) => {
+      let work = 0;
+      return (_call, source) => {
+        const cost = walk(source);
+        const cuts = Math.floor((work + cost) / SLICE) - Math.floor(work / SLICE);
+        work += cost;
+        return cost + cuts * WAIT;
+      };
+    };
+    const small = text(4096);
+    const large = text(32768);
+
+    it.skipIf(typeof process.threadCpuUsage !== 'function')(
+      'should read a linear walk as the factor where the large side is cut by every slice it spans',
+      async () => {
+        const clock = await fakeClock(slicing());
+        expect(clock.growthOf(clock.read, small, large, 8, 'sliced', SPAN, 24)).toBeLessThan(24);
+      }
+    );
+
+    it.skipIf(typeof process.threadCpuUsage !== 'function')(
+      'should read an awaited linear walk as the factor where the large side is cut by every slice it spans',
+      async () => {
+        const clock = await fakeClock(slicing());
+        expect(
+          await clock.growthOfAsync(
+            async (source) => clock.read(source),
+            small,
+            large,
+            8,
+            'sliced',
+            SPAN,
+            24
+          )
+        ).toBeLessThan(24);
+      }
+    );
+
+    it.skipIf(typeof process.threadCpuUsage !== 'function')(
+      'should still read a quadratic walk as growth under the same scheduler',
+      async () => {
+        const cut = slicing();
+        // eight times what the linear walk costs the large side, which is sixty-four
+        const clock = await fakeClock((call, source) =>
+          source === small ? cut(call, source) : cut(call, source) * 8
+        );
+        expect(clock.growthOf(clock.read, small, large, 8, 'sliced', SPAN, 24)).toBeGreaterThan(24);
+      },
+      60_000
+    );
+  });
+
   // the async form is the same measurement over a read that is awaited, which a
   // prompt opening is (SIG-657): it has to wait out what the read waits on and
   // still read the walk's growth, not the wait's
