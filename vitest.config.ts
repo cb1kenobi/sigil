@@ -78,6 +78,12 @@ function exampleProjects(setupFiles: string[]): TestProjectInlineConfiguration[]
     });
 }
 
+/** The reporters this run asked for by environment variable, in the order they are listed. */
+const extraReporters = [
+  ...(process.env.SIGIL_TEST_DURATIONS ? ['./scripts/test-durations-reporter.mjs'] : []),
+  ...(Number(process.env.SIGIL_TEST_STALL_MS) > 0 ? ['./scripts/test-stall-reporter.mjs'] : []),
+];
+
 const config: ViteUserConfig = defineConfig({
   test: {
     // coverage is workspace-global rather than per-project, so each package's
@@ -93,14 +99,19 @@ const config: ViteUserConfig = defineConfig({
     // per directory, so a file beside them (examples/AGENTS.md) is not a project
     // and is not read as a config. See the comment on exampleProjects()
     projects: ['packages/*', ...exampleProjects(exampleSetup)],
-    // a second reporter, beside whatever vitest would have used (its own default
+    // reporters of ours, beside whatever vitest would have used (its own default
     // list, which is the agent reporter under an agent and adds
-    // `github-actions` on Actions), only when a run asks for it by naming a
-    // file. CI does, to keep every test's duration, which the
-    // default reporter prints only for a slow one. See "Every test's duration
-    // is kept in CI" in packages/sigil/src/testing/AGENTS.md
-    ...(process.env.SIGIL_TEST_DURATIONS
-      ? { reporters: [...configDefaults.reporters, './scripts/test-durations-reporter.mjs'] }
+    // `github-actions` on Actions), each only when a run asks for it by an
+    // environment variable. CI asks for both. `SIGIL_TEST_DURATIONS` names a file
+    // that keeps every test's duration, which the default reporter prints only
+    // for a slow one (see "Every test's duration is kept in CI" in
+    // packages/sigil/src/testing/AGENTS.md). `SIGIL_TEST_STALL_MS` ends a run
+    // in which nothing has happened for that long and names the file it was
+    // stuck in (SIG-1254; "A run that goes silent is ended, and says which
+    // file", in the same file). A run that names neither has no `reporters`
+    // key at all and is exactly the run it was
+    ...(extraReporters.length > 0
+      ? { reporters: [...configDefaults.reporters, ...extraReporters] }
       : {}),
     silent: false,
     watch: false,

@@ -1,7 +1,8 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { ChildProcess } from 'node:child_process';
-import { writeSync } from 'node:fs';
-import { basename } from 'node:path';
+import { writeFileSync, writeSync } from 'node:fs';
+import { basename, join } from 'node:path';
+import { threadId } from 'node:worker_threads';
 import { afterAll, afterEach, aroundEach, beforeEach } from 'vitest';
 import type { RunnerTask as Task, RunnerTestSuite as Suite } from 'vitest';
 
@@ -716,3 +717,38 @@ afterAll(async ({}, suite) => {
     }
   }
 }, WAIT + 10_000);
+
+/**
+ * Which test this worker is in, written where `scripts/test-stall-reporter.mjs`
+ * can read it when the run goes silent (SIG-1254).
+ *
+ * A worker that blocks in a synchronous call cannot say what it was doing: vitest
+ * reports a test to the main process in batches, and the batch holding "this test
+ * started" is still in the worker when the worker stops. So the worker writes the
+ * name itself, to a file of its own, before the test runs and empties it after. It
+ * is a plain synchronous write, which is the one thing that gets out of a thread
+ * about to block. Only when the reporter has made a directory for it and named it
+ * in `SIGIL_TEST_STALL_DIR`, which is CI's run and nobody's local one.
+ */
+const stallNote = process.env.SIGIL_TEST_STALL_DIR
+  ? join(process.env.SIGIL_TEST_STALL_DIR, `${process.pid}-${threadId}`)
+  : undefined;
+
+if (stallNote) {
+  beforeEach(({ task }) => {
+    try {
+      // `file > describe > test`, which is how the report above names it too
+      writeFileSync(stallNote, `${task.file.projectName ?? ''} ${nameOf(task)}`.trim());
+    } catch {
+      // a note that cannot be written is a stall that is named by its file only
+    }
+  });
+
+  afterEach(() => {
+    try {
+      writeFileSync(stallNote, '');
+    } catch {
+      // as above
+    }
+  });
+}
