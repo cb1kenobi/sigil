@@ -34,6 +34,7 @@ jobs:
   changes:
     name: Changes
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       packages: ${{ steps.scope.outputs.packages }}
 
@@ -74,6 +75,7 @@ jobs:
   check:
     name: Check
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
@@ -131,6 +133,14 @@ jobs:
     # it at once and share its home directory: anything a step installs goes
     # somewhere of the job's own, never a fixed path under `~` (SIG-1139).
     runs-on: ${{ (matrix.self-hosted && !github.event.pull_request.head.repo.fork) && fromJSON(matrix.self-hosted) || matrix.os }}
+    # A job with no limit holds its runner for GitHub's six hours, and a macOS job
+    # did for four, silent, until it was cancelled by hand (SIG-1254). The slowest
+    # job in the last 40 runs took 17 minutes (a Windows one, with coverage) and the
+    # median is 10, so 45 is 2.6 times the slowest: well clear of a slow runner, and
+    # a hang that gets past the stall check on `Run tests` below still frees the
+    # machine in under an hour. A job that runs out is cancelled, which is a red job
+    # and not a silent one.
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -242,10 +252,20 @@ jobs:
       # run came to, because a job that failed is the one worth reading (a run killed
       # before vitest ended writes nothing, and that is all a reporter can do).
       # `scripts/test-durations.mjs` reads these artifacts back.
+      #
+      # `SIGIL_TEST_STALL_MS` adds a third, which ends the run, and names the file and
+      # the test, when no test, hook or file has started or finished for that long
+      # (SIG-1254). A worker blocked in a synchronous call is never timed out by
+      # vitest, whose timers run in the thread that is blocked, so the one job in this
+      # matrix that hung was silent for four hours. Ten minutes is 2.8 times the
+      # slowest single file seen in CI (211 s, `app.test.ts` on Windows), and a running
+      # suite finishes a test every few tens of milliseconds, so a quiet ten minutes is a hang
+      # and not a slow run.
       - name: Run tests
         run: pnpm coverage
         env:
           SIGIL_TEST_DURATIONS: ${{ runner.temp }}/test-durations.json
+          SIGIL_TEST_STALL_MS: 600000
           VITEST_MAX_WORKERS: ${{ runner.environment == 'self-hosted' && '8' || '' }}
 
       # The name carries the attempt because a re-run of a job uploads again into
@@ -292,6 +312,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.packages == 'true'
     runs-on: ${{ matrix.os }}
+    # the same reason as the matrix job's, and the same 45: this job runs the suite
+    # one project at a time and takes about as long as one matrix job (SIG-1254)
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:

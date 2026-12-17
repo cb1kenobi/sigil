@@ -113,6 +113,23 @@ describe('writeExecutable()', () => {
     );
   });
 
+  it.skipIf(!POSIX)('should end a shell that never finishes, and say which file (SIG-1254)', () => {
+    const dir = tempDir('sigil-executable-');
+    const fifo = join(dir, 'fifo');
+
+    // a write to a FIFO nobody reads blocks in `open()` for ever, which is a `sh` that
+    // does not exit. Without the limit this call never returns, and nothing a test sets
+    // can end it: it is a synchronous call in the thread that would have to
+    expect(spawnSync('mkfifo', [fifo]).status).toBe(0);
+
+    const began = Date.now();
+
+    expect(() => writeExecutable(fifo, SAYS('x'), 0o755, 300)).toThrow(
+      new RegExp(`Could not write .*fifo: sh did not finish in 300 ms`)
+    );
+    expect(Date.now() - began).toBeLessThan(10_000);
+  });
+
   it('should say which file it could not write when the stub outlasts the shell', () => {
     const dir = tempDir('sigil-executable-');
     // more than a pipe or the socket pair's buffer holds, so `sh` has always
