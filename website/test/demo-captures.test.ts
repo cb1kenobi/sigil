@@ -36,11 +36,23 @@ describe('the demos captures', () => {
       const [, folder, file] = /^demos\/([^/]+)\/([^/]+)\.js$/u.exec(name) ?? [];
       const { poster, ...kept } = demoCapture({ folder: folder!, name: file! });
       const same = (capture: unknown) => JSON.stringify(capture) === JSON.stringify(kept);
-      const firstDifference = (capture: { screen: string }): string => {
+      const firstDifference = (capture: typeof kept): string => {
         const was = kept.screen.split('\n');
         const now = capture.screen.split('\n');
-        const at = was.findIndex((line, row) => line !== now[row]);
-        return `${name} line ${at + 1}: committed ${JSON.stringify(was[at])}, now ${JSON.stringify(now[at])}`;
+        // over the longer of the two, so lines added or dropped at the end are found too
+        const at = Array.from({ length: Math.max(was.length, now.length) }, (_, row) => row).find(
+          (row) => was[row] !== now[row]
+        );
+        if (at !== undefined) {
+          return `${name} line ${at + 1}: committed ${JSON.stringify(was[at])}, now ${JSON.stringify(now[at])}`;
+        }
+        // the screen is the same, so what moved is another field: the exit code or stderr
+        const fields = Object.keys({ ...kept, ...capture }).filter(
+          (key) =>
+            JSON.stringify(kept[key as keyof typeof kept]) !==
+            JSON.stringify(capture[key as keyof typeof kept])
+        );
+        return `${name}: the screen is the same, and ${fields.join(', ')} changed`;
       };
       let capture = first;
       for (let again = 0; again < ALONE && !same(capture); again++) {

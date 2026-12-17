@@ -119,12 +119,17 @@ export function relocated(text: string, to: string, tmp: string): string {
   const here = root.split(sep).join('/');
   const tmpHere = tmp.split(sep).join('/');
 
+  // on Windows what follows the temporary directory is still backslashed, so the mask below
+  // would not see it: the rest of that path is written with `/`, as the directory now is
+  const slashed = (_: string, rest: string): string => `/tmp${rest.replaceAll('\\', '/')}`;
+
   return text
     .replaceAll(pathToFileURL(root).href, `file://${to}`)
     .replaceAll(root, to)
     .replaceAll(here, to)
     .replaceAll(tmp, '/tmp')
     .replaceAll(tmpHere, '/tmp')
+    .replaceAll(/\/tmp((?:\\[^\\\s'"`]+)+)/g, slashed)
     .replaceAll('\r\n', '\n')
     .replaceAll(/(\/tmp\/sigil-[\w-]*-demo)-[A-Za-z0-9]{6}(?!\w)/g, '$1-XXXXXX');
 }

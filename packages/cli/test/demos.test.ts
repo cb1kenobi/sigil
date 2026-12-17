@@ -75,6 +75,24 @@ function imports(source: string): DemoImport[] {
   return found;
 }
 
+describe('what a demo wrote, with the machine taken out', () => {
+  it("should mask a temporary directory's random suffix where the path is backslashed", () => {
+    // Windows: no `TMPDIR=/tmp` reaches the child, so it prints the real directory
+    const tmp = 'C:\\Users\\you\\AppData\\Local\\Temp';
+    const printed = `made ${tmp}\\sigil-path-demo-ab12cd\\src\\a.js\nand ${tmp}\\sigil-path-demo-Zy9x8W`;
+
+    expect(relocated(printed, '<root>', tmp)).toBe(
+      'made /tmp/sigil-path-demo-XXXXXX/src/a.js\nand /tmp/sigil-path-demo-XXXXXX'
+    );
+  });
+
+  it('should mask the suffix where the path is already forward-slashed', () => {
+    expect(
+      relocated('/var/folders/x/T/sigil-file-picker-demo-q1W2e3/b', '<root>', '/var/folders/x/T')
+    ).toBe('/tmp/sigil-file-picker-demo-XXXXXX/b');
+  });
+});
+
 describe('the demos', () => {
   const files = scripts(demos);
 
