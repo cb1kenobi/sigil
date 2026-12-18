@@ -31,7 +31,25 @@ export const SCHEMA_VERSION = 1;
  *   so the spread between rounds is visible and not only the pooled figure.
  * @property {Summary} [rss] - Peak resident set size of a spawned process, in bytes,
  *   from runs that were not timed. Only a `spawn` result has it.
+ * @property {Footprint} [footprint] - What installing or importing it costs, in bytes
+ *   and counts. Deterministic, so a number and not a summary.
  * @property {string} [notes] - What this side does that another does not.
+ */
+
+/**
+ * What a competitor weighs, every field optional and a non-negative number: only the footprint
+ * suite writes them, and which it writes depends on what it measured.
+ *
+ * @typedef {object} Footprint
+ * @property {number} [packedBytes] - The tarballs of every package in the installed tree.
+ * @property {number} [unpackedBytes] - Every file of every package in it, apparent size.
+ * @property {number} [codeBytes] - Of those, the `.js`, `.mjs` and `.cjs` files.
+ * @property {number} [nativeBytes] - Of those, the `.node`, `.wasm`, `.so` and `.dylib` files.
+ * @property {number} [packages] - Packages in the tree, a nested copy counted again.
+ * @property {number} [files] - Files in it.
+ * @property {number} [installScripts] - Packages in it that npm would run an install script for.
+ * @property {number} [modules] - Bundles that a static `import` of one entry loads.
+ * @property {number} [staticBytes] - The bytes of those bundles.
  *
  * @typedef {object} Result
  * @property {1} schema - `SCHEMA_VERSION`.
@@ -80,7 +98,29 @@ function checkKeys(value, allowed, where, errors) {
   }
 }
 
-const COMPETITOR_KEYS = ['name', 'package', 'version', 'timing', 'rounds', 'rss', 'notes'];
+const COMPETITOR_KEYS = [
+  'name',
+  'package',
+  'version',
+  'timing',
+  'rounds',
+  'rss',
+  'footprint',
+  'notes',
+];
+
+/** The fields of a competitor's `footprint`, which is how "later suites add no fields" holds for it. */
+export const FOOTPRINT_KEYS = [
+  'packedBytes',
+  'unpackedBytes',
+  'codeBytes',
+  'nativeBytes',
+  'packages',
+  'files',
+  'installScripts',
+  'modules',
+  'staticBytes',
+];
 
 /** What `Date.prototype.toISOString()` writes. */
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
@@ -269,6 +309,19 @@ export function validateResult(result) {
         }
         checkSummary(competitor.rss, `${where}.rss`, errors);
       }
+      if (competitor.footprint !== undefined) {
+        const footprint = competitor.footprint;
+        if (!isObject(footprint) || Object.keys(footprint).length === 0) {
+          errors.push(`${where}.footprint must be an object with at least one field`);
+        } else {
+          checkKeys(footprint, FOOTPRINT_KEYS, `${where}.footprint`, errors);
+          for (const [key, value] of Object.entries(footprint)) {
+            if (!isNumber(value) || value < 0 || !Number.isInteger(value)) {
+              errors.push(`${where}.footprint.${key} must be a non-negative integer`);
+            }
+          }
+        }
+      }
       if (competitor.notes !== undefined) {
         checkString(competitor.notes, `${where}.notes`, errors);
       }
@@ -291,6 +344,8 @@ export function validateResult(result) {
  * @property {string} name - What the report calls it.
  * @property {string} package - An installed npm package, or a `node:` builtin.
  * @property {string} [notes] - What this side does that another does not.
+ * @property {string} [from] - A directory with its own `node_modules` that the package
+ *   was installed into, when it is not `benchmarks/node_modules`. Not written to the result.
  */
 
 /**
@@ -305,7 +360,7 @@ export function validateResult(result) {
  * @param {string} fields.description
  * @param {'in-process' | 'spawn'} fields.kind
  * @param {Record<string, string | number | boolean>} fields.settings
- * @param {(CompetitorInput & { timing: Summary, rounds: number[], rss?: Summary })[]} fields.competitors
+ * @param {(CompetitorInput & { timing: Summary, rounds: number[], rss?: Summary, footprint?: Footprint })[]} fields.competitors
  * @param {string} fields.startedAt - From `new Date().toISOString()` before the run.
  * @param {Machine} fields.machine - From `describeMachine()` before the run.
  * @param {string[]} [fields.notes]
@@ -321,9 +376,9 @@ export function createResult(fields) {
     finishedAt: new Date().toISOString(),
     machine: finishMachine(machine),
     revision: describeRevision(),
-    competitors: competitors.map(({ name, package: pkg, notes, ...measured }) => ({
+    competitors: competitors.map(({ name, package: pkg, notes, from, ...measured }) => ({
       name,
-      ...versionOf(pkg),
+      ...versionOf(pkg, from),
       ...measured,
       ...(notes === undefined ? {} : { notes }),
     })),
@@ -391,11 +446,17 @@ export function formatResult(result) {
     `${result.suite} / ${result.scenario} (${result.kind}, ${result.machine.os} ${result.machine.arch}, node ${result.machine.node})`,
     `load before ${result.machine.load.before.join(' ')}, after ${result.machine.load.after.join(' ')}`,
   ];
-  for (const { name, version, timing, rss } of result.competitors) {
+  for (const { name, version, timing, rss, footprint } of result.competitors) {
     const ratio = fastest > 0 ? ` x${(timing.median / fastest).toFixed(2)}` : '';
     const memory = rss === undefined ? '' : `  rss ${(rss.median / 1024 / 1024).toFixed(1)} MiB`;
+    const weight =
+      footprint === undefined
+        ? ''
+        : Object.entries(footprint)
+            .map(([key, value]) => `  ${key} ${value.toLocaleString('en-US')}`)
+            .join('');
     lines.push(
-      `  ${name.padEnd(width)}  ${version.padEnd(10)} median ${timing.median.toFixed(4)} ms  p95 ${timing.p95.toFixed(4)} ms${ratio}${memory}`
+      `  ${name.padEnd(width)}  ${version.padEnd(10)} median ${timing.median.toFixed(4)} ms  p95 ${timing.p95.toFixed(4)} ms${ratio}${memory}${weight}`
     );
   }
   return lines.join('\n');

@@ -331,6 +331,13 @@ fields; a change to a field's meaning moves `schema`.
 
 A `spawn` result's competitors also carry `rss`, a summary of the same shape in bytes, and
 only a `spawn` result may. A result with a field this list does not name is refused.
+A competitor may also carry `footprint`, what installing or importing it weighs, as
+non-negative integers: `packedBytes` (the tarballs of everything in the installed tree),
+`unpackedBytes`, `codeBytes` (`.js`, `.mjs` and `.cjs`), `nativeBytes` (`.node`,
+`.wasm`, `.so`, `.dylib`), `packages`, `files`, `installScripts`, `modules` and
+`staticBytes` (the bundles a static `import` of one entry loads). No other key is accepted.
+`from` in `createResult()` names a directory with its own `node_modules` to read a
+competitor's version from, for a suite that installs what it measures somewhere of its own.
 `timing` and `rounds` are milliseconds. A percentile is the nearest rank, so it is
 always a sample that was measured. `n` is a sample count: calls for an in-process
 result, spawns for a spawn result.
@@ -403,6 +410,61 @@ root `--help` and an unknown command and one for a run; sigil reads the same fro
 source and built. What that costs is the gap between an eager row and the floor,
 and the numbers come from SIG-1283 on an idle machine, not from the one that
 wrote this paragraph.
+
+## The footprint suite
+
+`pnpm bench footprint` weighs sigil against the stacks it replaces and times the import of
+each. It needs a network (npm installs each stack) and `pnpm build` at the root.
+
+| Scenario         | sigil                                    | Against                                                                   |
+| ---------------- | ---------------------------------------- | ------------------------------------------------------------------------- |
+| `parser-only`    | `@ttylabs/sigil`                         | commander, yargs, `@oclif/core`, cac, citty, one install each             |
+| `typical-cli`    | the root, `/ansi`, `/components`         | commander, chalk, ora, cli-table3, `@inquirer/prompts`, dotenv, debug     |
+| `full-screen`    | `/app`, `/components`, `/jsx-runtime`    | ink, react, ink-text-input, ink-select-input                              |
+| `toolchain`      | `@ttylabs/cli`, reported on its own      | (the `rolldown` and `oxc-parser` it loads; a devDependency, not compared) |
+| `sigil-subpaths` | every public subpath of `@ttylabs/sigil` | (itself: what an app pays for what it imports)                            |
+
+Each stack is installed into a fresh directory under `os.tmpdir()` with **npm**, from the
+`package.json` and `package-lock.json` in `suites/footprint/stacks/<stack>/` (`npm ci`, install
+scripts off), with npm's cache, configuration and registry set inside that directory so
+nothing touches `~/.npm`. sigil and the toolchain are `pnpm pack`ed from this checkout, which
+is the tarball a publish ships, and installed from it. The directory is removed afterwards.
+
+Every result carries, for each stack, what the install weighs and how long a fresh `node`
+takes to import its entry points, beside `node -e ''` and `node` running the same script with
+nothing to import. Import time is not subtracted in the result; a report subtracts. sigil
+loads its parser and help screen at `main()`, so its import is less work than a package that
+does its work at load, and each result says so. Not a CI gate and not part of `pnpm test`:
+the correctness tests (`pnpm test` here) install the stacks and import every entry, and
+`SIGIL_BENCH_OFFLINE=1` skips the part that needs a network.
+
+### What it found
+
+As of the change that added it, measured on macOS arm64 with node 26.15.1. Bytes and counts
+do not depend on load, so they can be quoted; times are not here, and come from SIG-1283's
+run on an idle machine. The native figure is the platform's.
+
+| Install                                                          | Packages | Files |  Packed | Unpacked |             Of which code |
+| ---------------------------------------------------------------- | -------: | ----: | ------: | -------: | ------------------------: |
+| `@ttylabs/sigil` (whole tarball)                                 |        1 |   659 | 2.05 MB |  6.32 MB |                   1.24 MB |
+| commander                                                        |        1 |    12 | 52.6 kB |   207 kB |                    127 kB |
+| yargs                                                            |       15 |   150 |  147 kB |   558 kB |                    310 kB |
+| `@oclif/core`                                                    |       39 |   567 |  699 kB |  2.63 MB |                   1.27 MB |
+| cac                                                              |        1 |     5 | 13.3 kB |  41.7 kB |                   19.1 kB |
+| citty                                                            |        1 |     7 | 10.3 kB |  34.6 kB |                   18.8 kB |
+| commander + chalk + ora + cli-table3 + inquirer + dotenv + debug |       49 |   369 |  347 kB |  1.16 MB |                    537 kB |
+| ink + react + ink-text-input + ink-select-input                  |       47 | 5,248 | 1.55 MB |  8.88 MB |                   4.73 MB |
+| `@ttylabs/cli` + sigil + rolldown + oxc-parser (devDependency)   |        9 |   782 | 14.0 MB |  35.1 MB | 3.57 MB (+25.8 MB native) |
+
+Read it for what it says. sigil is **one package with no install scripts and no dependencies**,
+and that is the claim it makes. It is not the smallest thing on disk: it is larger than every
+parser it is set against taken alone, larger than the seven-package CLI stack, and smaller
+than Ink's tree only in unpacked bytes and file count. What sigil ships is the parser **and**
+the terminal, the components, the renderer and the toolchain's runtime; the bytes of the
+tarball are 1.24 MB of runtime code (`dist/` `.mjs`) and the rest is declarations (1.74 MB),
+`registry/` (the sources `sigil add` copies, 2.19 MB) and the package's README (748 kB). An
+app imports a subpath, not the tarball: `sigil-subpaths` has the static graph of each, from
+1.3 kB (`/suggest`) to 841 kB (`/components`).
 
 ## Files
 
