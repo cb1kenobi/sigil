@@ -200,7 +200,6 @@ export async function run({ quick = false } = {}) {
         competitors.push({
           name: floor.name,
           package: 'node:process',
-          from: undefined,
           ...measured[commands.length + index],
         });
       }
@@ -213,9 +212,7 @@ export async function run({ quick = false } = {}) {
           settings: { ...settings, NODE_ENV: ENV.NODE_ENV },
           startedAt,
           machine,
-          competitors: competitors.map(({ from, ...rest }) =>
-            from === undefined ? rest : { from, ...rest }
-          ),
+          competitors,
           notes: scenario.notes,
         })
       );
@@ -252,7 +249,6 @@ export async function run({ quick = false } = {}) {
       competitors.push({
         name: floor.name,
         package: 'node:process',
-        from: /** @type {any} */ (undefined),
         ...measuredSubpaths[subpathCommands.length + index],
       });
     }
@@ -266,9 +262,7 @@ export async function run({ quick = false } = {}) {
         settings: { ...settings, NODE_ENV: ENV.NODE_ENV },
         startedAt,
         machine,
-        competitors: competitors.map(({ from, ...rest }) =>
-          from === undefined ? rest : { from, ...rest }
-        ),
+        competitors,
         notes: [
           'modules and staticBytes are the bundles a static import of the entry reaches, read off the installed dist/ by staticGraph() from packages/sigil/test/static-graph.ts. An import() inside one is not on that graph, so they are what loading the entry costs and not what calling it will.',
           'The ninety-nine per-component subpaths (`./components/<name>`) and `./internal/*` are left out: an app imports a component one at a time and `./components` is all of them.',

@@ -272,7 +272,11 @@ export async function packedBytes(dir, size = remoteSize) {
  */
 export function execute(command, args, { cwd, env }) {
   return new Promise((resolvePromise, reject) => {
-    const child = spawn(command, args, {
+    // through a shell, which joins the arguments with spaces: a temp directory under a
+    // user name with one in it has to be quoted for that
+    const quoted =
+      process.platform === 'win32' ? args.map((arg) => (/\s/.test(arg) ? `"${arg}"` : arg)) : args;
+    const child = spawn(command, quoted, {
       cwd,
       env: Object.fromEntries(
         Object.entries({ ...process.env, ...env }).filter(([, value]) => value !== undefined)
