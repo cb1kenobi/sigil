@@ -33,6 +33,10 @@ export const SCHEMA_VERSION = 1;
  *   from runs that were not timed. Only a `spawn` result has it.
  * @property {Footprint} [footprint] - What installing or importing it costs, in bytes
  *   and counts. Deterministic, so a number and not a summary.
+ * @property {Summary} [bytes] - Bytes written per iteration: to the terminal for a frame, the
+ *   length of a string for a render. One sample is one iteration, as in `timing`.
+ * @property {Summary} [allocated] - Bytes V8 allocated per iteration, from
+ *   `v8.getHeapStatistics().total_allocated_bytes`: the heap and nothing native.
  * @property {string} [notes] - What this side does that another does not.
  */
 
@@ -106,6 +110,8 @@ const COMPETITOR_KEYS = [
   'rounds',
   'rss',
   'footprint',
+  'bytes',
+  'allocated',
   'notes',
 ];
 
@@ -322,6 +328,11 @@ export function validateResult(result) {
           }
         }
       }
+      for (const key of ['bytes', 'allocated']) {
+        if (competitor[key] !== undefined) {
+          checkSummary(competitor[key], `${where}.${key}`, errors);
+        }
+      }
       if (competitor.notes !== undefined) {
         checkString(competitor.notes, `${where}.notes`, errors);
       }
@@ -360,7 +371,7 @@ export function validateResult(result) {
  * @param {string} fields.description
  * @param {'in-process' | 'spawn'} fields.kind
  * @param {Record<string, string | number | boolean>} fields.settings
- * @param {(CompetitorInput & { timing: Summary, rounds: number[], rss?: Summary, footprint?: Footprint })[]} fields.competitors
+ * @param {(CompetitorInput & { timing: Summary, rounds: number[], rss?: Summary, footprint?: Footprint, bytes?: Summary, allocated?: Summary })[]} fields.competitors
  * @param {string} fields.startedAt - From `new Date().toISOString()` before the run.
  * @param {Machine} fields.machine - From `describeMachine()` before the run.
  * @param {string[]} [fields.notes]
@@ -446,9 +457,14 @@ export function formatResult(result) {
     `${result.suite} / ${result.scenario} (${result.kind}, ${result.machine.os} ${result.machine.arch}, node ${result.machine.node})`,
     `load before ${result.machine.load.before.join(' ')}, after ${result.machine.load.after.join(' ')}`,
   ];
-  for (const { name, version, timing, rss, footprint } of result.competitors) {
+  for (const { name, version, timing, rss, footprint, bytes, allocated } of result.competitors) {
     const ratio = fastest > 0 ? ` x${(timing.median / fastest).toFixed(2)}` : '';
     const memory = rss === undefined ? '' : `  rss ${(rss.median / 1024 / 1024).toFixed(1)} MiB`;
+    const written = bytes === undefined ? '' : `  written ${Math.round(bytes.median)} B`;
+    const heap =
+      allocated === undefined
+        ? ''
+        : `  allocated ${(allocated.median / 1024 / 1024).toFixed(2)} MiB`;
     const weight =
       footprint === undefined
         ? ''
@@ -456,7 +472,7 @@ export function formatResult(result) {
             .map(([key, value]) => `  ${key} ${value.toLocaleString('en-US')}`)
             .join('');
     lines.push(
-      `  ${name.padEnd(width)}  ${version.padEnd(10)} median ${timing.median.toFixed(4)} ms  p95 ${timing.p95.toFixed(4)} ms${ratio}${memory}${weight}`
+      `  ${name.padEnd(width)}  ${version.padEnd(10)} median ${timing.median.toFixed(4)} ms  p95 ${timing.p95.toFixed(4)} ms${ratio}${written}${heap}${memory}${weight}`
     );
   }
   return lines.join('\n');

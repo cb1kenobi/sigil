@@ -23,6 +23,7 @@ pnpm install                      # its own install, its own lockfile
 pnpm test                         # the correctness tests
 pnpm bench                        # every suite; writes results/*.json and prints a table
 pnpm bench smoke --quick          # one suite, a short run to see that it works
+pnpm bench tui                    # sigil against Ink: five scenarios, a few minutes
 node scripts/run.mjs --out /tmp/results smoke    # results somewhere else
 ```
 
@@ -72,6 +73,8 @@ benchmarks/
     scenario.mjs   what both sides do (by convention)
     *.test.mjs     the scenario's correctness test
   suites/startup/  the cold-start suite: tree.mjs, generate.mjs, variants.mjs, scenarios.mjs
+
+  suites/tui/            sigil against Ink (see "The tui suite"): scenario.mjs, sigil.mjs, ink.mjs, child.mjs
   results/         one JSON per run; ignored by git
 ```
 
@@ -265,6 +268,34 @@ that does not move.
   never decorate), and a CLI calls `main()` once per process. The wide tree is one
   size, so how the cost grows with the tree is not measured.
 
+## The tui suite
+
+sigil's renderer against [Ink](https://github.com/vadimdemedes/ink) 8 and React 19, on
+what a full-screen app goes through. `pnpm bench tui` runs it; `pnpm bench tui --quick`
+proves that it works and is not a run to quote.
+
+| Scenario             | What one sample is                                                                                                          |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `static-render`      | One call: a 40-element tree (boxes, borders, flex rows, text) rendered to a string at 80 columns                            |
+| `stress-frame`       | One frame: SIG-933's screen, a thousand rows sorted in the frame and four chart panels as strings, 200 by 60                |
+| `incremental-update` | One update: a counter in one row of a 500-row list changes, and the frame it causes                                         |
+| `list-scroll`        | One frame: a 10,000-item list scrolled by one row                                                                           |
+| `first-frame`        | One run: from just before the process starts on a pty until the first frame is on it, with the peak memory of separate runs |
+
+Ink runs in React's production and development builds and with `incrementalRendering` on
+and off, and each of those is a contender with its own row. `bytes` is bytes written to
+the terminal per frame, which is where a terminal spends its time and what a paint diff is
+for; `allocated` is V8 heap bytes per frame.
+
+Before anything is timed, `verify()` mounts every contender, reads the screen back
+through a terminal emulator and compares it with sigil's: the same screen, row for row,
+for the static tree, the update and the scroll, and for the stress frame the same chart
+panels and the same table rows (see `AGENTS.md` for what differs on purpose). The same
+check is the suite's test, so `pnpm test` runs it.
+
+`first-frame` needs a real terminal for both sides and uses `@ttylabs/pty`, which is
+`link:../packages/pty` here and needs `pnpm build` at the root.
+
 ## The result format
 
 One JSON file per scenario per run, `results/<suite>_<scenario>_<yyyymmddThhmmss.mmmZ>.json`.
@@ -338,6 +369,11 @@ non-negative integers: `packedBytes` (the tarballs of everything in the installe
 `staticBytes` (the bundles a static `import` of one entry loads). No other key is accepted.
 `from` in `createResult()` names a directory with its own `node_modules` to read a
 competitor's version from, for a suite that installs what it measures somewhere of its own.
+
+only a `spawn` result may. Any result's competitors may carry `bytes` (bytes written per
+iteration: to the terminal for a frame, the length of a string for a render) and `allocated`
+(bytes V8 allocated per iteration, `v8.getHeapStatistics().total_allocated_bytes`, so the
+heap and nothing native), summaries of the same shape, where a sample is one iteration. A result with a field this list does not name is refused.
 `timing` and `rounds` are milliseconds. A percentile is the nearest rank, so it is
 always a sample that was measured. `n` is a sample count: calls for an in-process
 result, spawns for a spawn result.
@@ -540,5 +576,5 @@ where `unicodeSupported()` says no.
 ## Files
 
 - [`AGENTS.md`](AGENTS.md): the decisions, and the measurements behind them.
-- [`../docs/ink-opentui/`](../docs/ink-opentui): the Ink and OpenTUI comparison that
-  predates this directory, still run by hand from a copy until its suite moves in.
+- [`../docs/history/a-full-screen-performance-budget.md`](../docs/history/a-full-screen-performance-budget.md):
+  what the Ink and OpenTUI comparison that `suites/tui/` came from ran, and found.
