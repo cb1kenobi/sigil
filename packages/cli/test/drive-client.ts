@@ -34,7 +34,9 @@ export function endClients(): void {
 
 /** A client of `sigil mcp`, over the child's stdin and stdout. */
 export class McpClient {
-  readonly child: ChildProcessByStdio<Writable, Readable, null>;
+  readonly child: ChildProcessByStdio<Writable, Readable, Readable>;
+  /** What the server wrote to stderr, which is where a warning goes. */
+  stderr = '';
   /** Resolves once the server has gone, with how. */
   readonly exited: Promise<{ code: number | null; signal: NodeJS.Signals | null }>;
   readonly #waiting = new Map<number, (response: Response) => void>();
@@ -49,7 +51,10 @@ export class McpClient {
     this.child = spawn(process.execPath, [entry, 'mcp', ...args], {
       cwd,
       env: { ...process.env, NODE_NO_WARNINGS: '1', ...env },
-      stdio: ['pipe', 'pipe', 'inherit'],
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    this.child.stderr.setEncoding('utf-8').on('data', (chunk: string) => {
+      this.stderr += chunk;
     });
     started.add(this);
     createInterface({ input: this.child.stdout }).on('line', (line) => {

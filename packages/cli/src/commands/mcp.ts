@@ -12,7 +12,7 @@
  * a protocol and a pty.
  */
 
-import { resolveAllow, resolveRoot } from '../drive/limits.ts';
+import { interpreterWarning, resolveAllow, resolveRoot } from '../drive/limits.ts';
 import { serveDriver } from '../drive/server.ts';
 import { command, type AnyCommand, CLIError } from '@ttylabs/sigil';
 import { readFileSync } from 'node:fs';
@@ -28,7 +28,7 @@ const mcp: AnyCommand = command({
   desc: 'Serve a full-screen app to an agent over MCP: start it, press keys, read the screen',
   options: {
     '--allow [command]': {
-      desc: 'Start only this command, as written or as PATH resolves it',
+      desc: 'Start only this command, as written or as PATH resolves it. It limits which program starts, not what the program does',
       multiple: true,
     },
     '--cwd [dir]': {
@@ -45,6 +45,12 @@ const mcp: AnyCommand = command({
       allow = entries === undefined ? undefined : resolveAllow(entries);
     } catch (err) {
       throw new CLIError(err instanceof Error ? err.message : String(err));
+    }
+    const warning = allow === undefined ? undefined : interpreterWarning(allow);
+    if (warning !== undefined) {
+      // stderr, once: stdout is the protocol, and a tool answer would reach the agent
+      // when the person who typed the flag is who needs to read it
+      process.stderr.write(`${warning}\n`);
     }
     await serveDriver(toolchainVersion(), { allow, cwd });
   },

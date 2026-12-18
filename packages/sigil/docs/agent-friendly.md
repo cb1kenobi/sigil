@@ -340,8 +340,10 @@ the directory the client names, the way a shell tool does, and an MCP client's o
 approval of each tool call is the control. The host can narrow that in the server's
 arguments: `sigil mcp --cwd <dir>` holds every session to that directory or inside it,
 and `sigil mcp --allow <command>` (repeatable) starts only the commands it names. A
-refusal says what is allowed. Neither is a sandbox -- a program that was allowed can
-still do whatever the user can, and its arguments and environment are the client's. Every program is ended
+refusal says what is allowed. Neither is a sandbox -- `--allow` limits which program starts and not what it does: a program that was allowed can
+still do whatever the user can, `--allow node` still runs `node -e`, and its arguments and environment are the client's
+(`NODE_OPTIONS` and `LD_PRELOAD` load code before the program's own first line). The server prints one line on stderr as it starts when an
+entry is an interpreter such as `node` or `sh`. Every program is ended
 when the client closes its input, when the server gets `SIGTERM`, `SIGINT` or
 `SIGHUP`, and when it exits any other way -- a hangup first and a kill for what
 ignores it, with the process group of what it started. A server that is itself
