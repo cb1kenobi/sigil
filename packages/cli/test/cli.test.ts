@@ -342,12 +342,14 @@ describe('@ttylabs/cli', () => {
       // inlining it made the bundle four times the size. `@ttylabs/pty` is the
       // first kind (node-pty is native, and its manifest says it cannot be
       // inlined under Node) and `@ttylabs/mcp` the second: `sigil mcp` serves
-      // the protocol layer an app's own `mcpCommand()` shares (SIG-1268)
+      // the protocol layer an app's own `mcpCommand()` shares (SIG-1268). `@ttylabs/screenshot`
+      // reads its fonts from beside its own `dist/`, which an inlined copy would lose (SIG-1287)
       const config = readSigilConfig(root);
 
       for (const dep of [
         '@ttylabs/mcp',
         '@ttylabs/pty',
+        '@ttylabs/screenshot',
         '@ttylabs/sigil',
         'oxc-parser',
         'rolldown',
@@ -378,6 +380,7 @@ describe('@ttylabs/cli', () => {
       expect(Object.keys(pkg.dependencies).sort()).toEqual([
         '@ttylabs/mcp',
         '@ttylabs/pty',
+        '@ttylabs/screenshot',
         '@ttylabs/sigil',
         'oxc-parser',
         'rolldown',

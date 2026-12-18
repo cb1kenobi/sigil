@@ -8,7 +8,8 @@
  * a JSON-RPC error: the protocol was fine, the call was wrong.
  */
 
-import { screenText, styleRuns } from './screen.ts';
+import { footer, screenText, styleRuns } from './screen.ts';
+import { MAX_SCREENSHOT_CELLS, screenPng } from './screenshot.ts';
 import { sizeOf, type Session, type WaitReason } from './session.ts';
 import { Sessions } from './sessions.ts';
 import { type ProtocolTool, type ToolResult } from '@ttylabs/mcp/protocol';
@@ -360,15 +361,43 @@ export function driveTools(sessions: Sessions): ProtocolTool[] {
         readOnlyHint: true,
       },
       description:
-        'Read the screen of a session now: the rows as drawn, the cursor, the title and whether the program is still running. With format "styled", also the runs of cells that are bold, coloured or highlighted.',
+        'Read the screen of a session now: the rows as drawn, the cursor, the title and whether the program is still running. With format "styled", also the runs of cells that are bold, coloured or highlighted. With format "png", an image of the screen at the terminal\'s own size, to judge how it looks (layout, colour, alignment); it comes with the one status line and no rows.',
       inputSchema: {
         additionalProperties: false,
-        properties: { format: FORMAT, scrollback: SCROLLBACK, session: SESSION },
+        properties: {
+          format: {
+            ...FORMAT,
+            description: `${FORMAT.description} "png" is a picture of the screen as it stands, for a terminal of at most ${MAX_SCREENSHOT_CELLS} cells; scrollback is for the text formats.`,
+            enum: ['text', 'styled', 'png'],
+          },
+          scrollback: SCROLLBACK,
+          session: SESSION,
+        },
         required: ['session'],
         type: 'object',
       },
       name: 'app_screen',
-      run: async (args) => screenResult(sessions.get(args.session), args),
+      run: async (args) => {
+        const session = sessions.get(args.session);
+        if (args.format !== 'png') {
+          return screenResult(session, args);
+        }
+        if (args.scrollback !== undefined) {
+          throw new TypeError(
+            'Expected no scrollback with format "png", which is the screen alone'
+          );
+        }
+        const png = await screenPng(session.emulator);
+        // the facts are the text form's, without its rows: the picture is the screen
+        const facts = screenResult(session, { format: 'text' });
+        return {
+          content: [
+            { data: Buffer.from(png).toString('base64'), mimeType: 'image/png', type: 'image' },
+            { text: footer(session.emulator, session.exit), type: 'text' },
+          ],
+          structuredContent: facts.structuredContent,
+        };
+      },
       title: 'Read the screen',
     }),
 
