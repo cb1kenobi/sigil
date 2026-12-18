@@ -18,6 +18,18 @@
  * built. `isFatal()` is what decides, in one place, so `check` and `build`
  * cannot disagree about what stops a build either.
  *
+ * ## It returns data, and a format presents it
+ *
+ * `format: true` is what gives it `--json` and `--format`, and the report is
+ * what `run()` returns, so there is one function for the two forms rather than
+ * an `if (json)` around the printing: `checkReport()` is the data, and without a
+ * format selected the same diagnostics are drawn on stderr exactly as they were.
+ * With one selected stdout belongs to the serializer, so the report is not also
+ * drawn -- the body is the report, once -- and the exit code is the text form's:
+ * `1` when anything is fatal, which is set here and not thrown, because a
+ * thrown error leaves through the serializer's error form and takes the body
+ * with it.
+ *
  * ## Why the module is loaded rather than declared inline
  *
  * The schema declares `check` with a `desc` and a `load`, which is the same
@@ -34,6 +46,7 @@ import {
   appRuns,
   assertBuildable,
   checkConfig,
+  checkReport,
   checkExtensionKey,
   commandsFound,
   failure,
@@ -41,7 +54,7 @@ import {
   printTree,
   reportDiagnostics,
 } from './_inspect.ts';
-import { command, type AnyCommand } from '@ttylabs/sigil';
+import { CLIError, command, type AnyCommand } from '@ttylabs/sigil';
 import { resolve } from 'node:path';
 
 /**
@@ -66,6 +79,8 @@ const check: AnyCommand = command({
   // `composite` -- a cache the app asked its compiler for, which its own
   // `type-check` script writes too. Found by review
   idempotent: true,
+  // `--json` and `--format`, over what `run()` returns (SIG-1267)
+  format: true,
   options: {
     '--bin [file]': {
       desc: 'Check the app as sigil build --bin would build it, with an executable of your own',
@@ -84,7 +99,15 @@ const check: AnyCommand = command({
 
   readOnly: true,
 
-  run({ argv }) {
+  run({ argv, format }) {
+    // `--tree` writes a table to stdout, which a selected format owns: refused
+    // before anything is read, rather than interleaving the two on one stream
+    if (format !== undefined && argv.tree) {
+      throw new CLIError(
+        '--tree writes a table to stdout, where --json and --format write the report. Choose one: the command tree is not part of the report.'
+      );
+    }
+
     const inspected = inspect({
       checkOnly: true,
       commands: argv.commands as string | undefined,
@@ -103,6 +126,23 @@ const check: AnyCommand = command({
         ...checkExtensionKey(inspected),
       ],
     };
+
+    if (format !== undefined) {
+      const report = checkReport(found);
+
+      // what the text form does in the same order: a fatal diagnostic ends the run
+      // before the `--bin` pairing is asked about
+      if (!report.ok) {
+        process.exitCode = 1;
+        return report;
+      }
+
+      assertBuildable(
+        found,
+        argv.bin === undefined ? undefined : resolve(found.app.root, String(argv.bin))
+      );
+      return report;
+    }
 
     if (argv.tree) {
       printTree(found.commands, found.app.root);

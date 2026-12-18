@@ -99,6 +99,35 @@ bundled, and `check --bin` refuses the combinations `build --bin` refuses
 (a commands directory, the `sigil.extension` key). It does not read the file,
 so a missing one is found by the build.
 
+**Read the result as data with `sigil check --json`** (or `--format json`) instead of
+scraping the prose. stdout is one JSON document and stderr stays empty:
+
+```json
+{
+  "diagnostics": [
+    {
+      "code": "TS2322",
+      "column": 7,
+      "file": "commands/ship.ts",
+      "line": 2,
+      "message": "TS2322: Type 'string' is not assignable to type 'number'.",
+      "severity": "error"
+    }
+  ],
+  "ok": false,
+  "types": { "checked": true, "skipped": null }
+}
+```
+
+`file` is relative to the app and written with forward slashes; `line`, `column` and
+`code` are `null` when the diagnostic has none (a `SIGIL_` code or a TypeScript one is
+`code`; the `message` still carries it). `ok` is `false` when any diagnostic has severity
+`error`, and the exit code is the same as without `--json`: `1` then, `0` otherwise, so
+branch on either. `types.skipped` is the reason the type check did not run, when that is
+news. Two cases are not in the body: a directory that is not an app, and a `--bin` the build
+would refuse, are errors, so stdout is empty and stderr holds `{ "error": { "message": ... } }`
+with exit 1. `--tree` and `--json` are refused together, since both write stdout.
+
 `check`, `build` and `package` first compare the `@ttylabs/sigil` installed for the
 app with the range `@ttylabs/cli` declares as a peer, because the code a build
 writes imports helpers from that runtime. An installed version outside the range,
