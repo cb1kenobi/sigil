@@ -2201,7 +2201,8 @@ Run it with `pnpm build && node examples/system-monitor/stress/benchmark.js`.
 
 - **"At 30 and at 60" is the renderer's own clock, and the frame's cost is measured
   without it.** `measurePaced()` runs the app with `frameMs` at the rate and feeds a
-  reading at the same rate, which answers whether the loop keeps up.
+  reading at the same rate, which answers whether the loop keeps up -- after a
+  warm-up that fills the charts' history, which a figure of bytes needs (SIG-1256).
   `measureFrames()` steps and paints frame after frame with nothing in between,
   which gives the frame's own time, bytes and allocation. That number does not
   move with the rate: a frame at 60 does the same work as one at 30, and only the

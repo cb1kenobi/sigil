@@ -17168,6 +17168,64 @@ the probes and the sabotage pass are in
   rebuilds the rows in view at the new width, as it did. The stress workload's
   table-alone figure is under "A full-screen performance budget" in `src/renderer`.
 
+- **A live table writes the cells that changed and nothing else, and its bytes and its
+  elements per row are at the floor the canvas and the theme set (SIG-1256).** The
+  ticket read the system monitor's `DataTable` writing 3.3 KiB a frame as rows
+  repainted when unchanged or cells rewritten whole, and neither is what happens.
+  Taken from one frame of the stress workload's `table` (200 by 60, a reading that
+  moves every figure of a thousand processes sorted by CPU, node 26.15.1 on an Apple
+  M5 Pro), the frame is **3,488 bytes**: 2,241 of glyphs, 1,247 of cursor movement
+  (286 moves, 56 of them the `ESC[1B` and carriage return that start the next row and
+  the rest `ESC[nC` into a row), and **no style sequence at all**. Of the 2,241 cells
+  written, 1,800 differ from the frame before (1,792 of them in the character) and 441
+  are cells that did not change, written because a gap of four or fewer is cheaper to
+  write through than to jump -- `diff.ts`'s `GAP`, which is right: a jump is `ESC[nC`,
+  four bytes for a gap under ten, so five is the first gap that a jump wins. Every one
+  of the 57 visible rows differs, because the table is sorted by a live column and a
+  reading of the stress machine moves each process's CPU, memory and RSS by a random
+  step, so the 57 rows on screen after the re-sort are mostly other processes than the
+  57 before it -- the 3.3 KiB is the workload doing what it is built to do, and a row
+  that did not change cost nothing. An optimal cover of those 1,800 cells by runs,
+  with the same cursor sequences (a dynamic program over each row's changed cells, run
+  once for this entry), is **3,486 bytes**: the diff's greedy one is within two. So the floor under this
+  encoding is the change set, and it is reached.
+
+  **A reading that leaves a row as it was writes nothing for it, and one that changes
+  a cell writes the cell.** Measured over a thousand rows replaced by new objects with
+  the same figures: 0 bytes and no painted frame. One figure changed: 1 cell and 10
+  bytes (a move down, a move right, the digit). A column's widest value leaving does
+  not move the other rows, because the column only grows -- the rule under
+  "Column widths" below, which is also the one that decides the bytes. Pinned by
+  `test/components/data-table-frame.test.ts`, which counts the renderer's own
+  `bytes` and `cells` for a frame and was sabotaged three ways: a table that rewrites
+  each cell's text on every reading fails all three of its tests, one whose columns
+  shrink to the rows in view fails `should not move a column when the widest value
+  leaves` with 383 cells where seven are the most, and a canvas diff that reports every
+  cell changed fails two of the three with 1,600 cells where 1 is expected (the third,
+  which asserts nothing is painted, never reaches the diff).
+
+  **The elements a visible row costs are classes a theme styles, so they are not
+  cut.** A row is the scroll box's slot, the list's row, its pointer, its content
+  box, the table's row box and a text per column: eleven for the stress table's six
+  columns, and 656 elements for that table alone on a screen of 57 rows. Every one is in the framework sheet's
+  list of names a theme may write against, and the cell is the one an app reaches (the
+  theme's own documentation warns what a layout property written there does to a
+  measured width, which presumes a theme writes there); the dashboard reads a row's last
+  `sigil-table-cell`. Drawing a text row as one padded
+  string would cut it to five elements and take away every one of those, and the frame
+  would not change -- the same cells go to the same canvas, so it saves layout and
+  allocation, not a byte. It is recorded as a thing that works against the contract
+  rather than a thing nobody thought of. A row with a `TableCellView` in it is built as
+  before.
+
+  **Not done, and measured:** the diff's own encoding has two cheaper spellings. `CNL`
+  (`ESC[E`, three bytes) does what `ESC[1B` and a carriage return (five) do, and a
+  parameterless `ESC[B` is a byte under `ESC[1B`: together about two bytes a row, 3 to
+  5% of this frame, on every component. They are the same relative-movement design the
+  canvas records, in sequences a terminal reads the same, and it is a change to what
+  every backend writes for a saving this size, so it was left to be asked for by a
+  ticket of its own.
+
 - **The cursor keeps its place by default, and `follow` makes it ride with its
   row.** The first version followed the row's key always, which reads well for a
   list and was unusable for the table it was built for: sorted by a live column,

@@ -184,7 +184,13 @@ export async function measureFrames(workload, opts = {}) {
  * Runs a workload on the renderer's own clock for a while, fed at a rate.
  *
  * @param {Workload} workload
- * @param {{ columns?: number, rows?: number, fps: number, seconds?: number }} opts
+ * @param {{ columns?: number, rows?: number, fps: number, seconds?: number, warmup?: number }} opts -
+ *   `warmup` is seconds fed at the same rate before anything is counted (SIG-1256). A chart
+ *   keeps a screen's width of readings and draws them from the right edge, so once its
+ *   history is full every reading shifts the whole row -- but one that drew them from the
+ *   left wrote a column a reading until then, and a run that starts empty measured that
+ *   fill and called it the workload. The monitor keeps 120 readings and the stress charts 200,
+ *   which is nearly seven seconds at 30 a second.
  * @returns {Promise<{ painted: number, fed: number, seconds: number, durations: number[],
  *   bytes: number, utilization: number }>}
  */
@@ -192,6 +198,7 @@ export async function measurePaced(workload, opts) {
   const columns = opts.columns ?? 200;
   const rows = opts.rows ?? 60;
   const seconds = opts.seconds ?? 5;
+  const warmup = opts.warmup ?? 0;
   const period = 1000 / opts.fps;
   const { app, sink } = start(workload, { columns, frameMs: period, rows });
 
@@ -207,13 +214,20 @@ export async function measurePaced(workload, opts) {
     }
   });
 
-  const bytes = sink.bytes;
-  const elu = performance.eventLoopUtilization();
-  const t0 = performance.now();
   const feed = setInterval(() => {
     fed++;
     void workload.step();
   }, period);
+  if (warmup > 0) {
+    await new Promise((resolve) => setTimeout(resolve, warmup * 1000));
+    // what the warm-up painted is not what is being measured
+    painted = 0;
+    fed = 0;
+    durations.length = 0;
+  }
+  const bytes = sink.bytes;
+  const elu = performance.eventLoopUtilization();
+  const t0 = performance.now();
   await new Promise((resolve) => setTimeout(resolve, seconds * 1000));
   clearInterval(feed);
   const elapsed = (performance.now() - t0) / 1000;
