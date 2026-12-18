@@ -94,6 +94,7 @@ describe('proxyAnswer', () => {
     for (const path of [
       '/llms.txt',
       '/llms-full.txt',
+      '/llms-full/cli.txt',
       '/docs/parser.md',
       '/reference.md',
       '/reference/add.md',

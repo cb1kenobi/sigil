@@ -75,18 +75,19 @@ sigil completion zsh                           # a named shell prints the script
 
 ## Tasks
 
-| To                                      | Run                                                       | Read                                                                     |
-| --------------------------------------- | --------------------------------------------------------- | ------------------------------------------------------------------------ |
-| Find out what is wrong without building | `sigil check`, with `--tree` to see the resolved commands | [check](#sigil-check)                                                    |
-| Build the app                           | `sigil build`                                             | [build](#sigil-build)                                                    |
-| Make it a single binary                 | `sigil package --runtime bun`                             | [package](#sigil-package), [README](../../README.md#packaging-a-binary)  |
-| Release for several platforms           | `sigil package --runtime bun --target linux-x64 ...`      | [README](../../README.md#packaging-a-binary)                             |
-| Ship a macOS binary other people run    | `sigil package --sign "<identity>"`, then notarize        | [README](../../README.md#signing-and-what-is-not-done-for-you)           |
-| Customize a built-in component          | restyle its classes first; `sigil add <name> --yes`       | [add](#sigil-add)                                                        |
-| Keep docs of the command surface        | `sigil reference --out docs/reference`                    | [reference](#sigil-reference)                                            |
-| Fail CI when a flag or command moves    | `sigil reference --json --check`                          | [README](../../README.md#the-command-reference-and-the-surface-snapshot) |
-| Configure the build once for every run  | edit `sigil.json`                                         | [sigil.json](#sigiljson), [README](../../README.md#configuration)        |
-| Add a full-screen app to a new project  | `sigil new my-cli --tui` or `--tui-command <name>`        | [README](../../README.md#a-full-screen-app-in-the-scaffold)              |
+| To                                       | Run                                                       | Read                                                                       |
+| ---------------------------------------- | --------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Find out what is wrong without building  | `sigil check`, with `--tree` to see the resolved commands | [check](#sigil-check)                                                      |
+| Build the app                            | `sigil build`                                             | [build](#sigil-build)                                                      |
+| Make it a single binary                  | `sigil package --runtime bun`                             | [package](#sigil-package), [README](../../README.md#packaging-a-binary)    |
+| Release for several platforms            | `sigil package --runtime bun --target linux-x64 ...`      | [README](../../README.md#packaging-a-binary)                               |
+| Depend on a package with a `.node` addon | `sigil build` with `build.addons`, or `sigil package`     | [build](#sigil-build), `node_modules/@ttylabs/sigil/docs/native-addons.md` |
+| Ship a macOS binary other people run     | `sigil package --sign "<identity>"`, then notarize        | [README](../../README.md#signing-and-what-is-not-done-for-you)             |
+| Customize a built-in component           | restyle its classes first; `sigil add <name> --yes`       | [add](#sigil-add)                                                          |
+| Keep docs of the command surface         | `sigil reference --out docs/reference`                    | [reference](#sigil-reference)                                              |
+| Fail CI when a flag or command moves     | `sigil reference --json --check`                          | [README](../../README.md#the-command-reference-and-the-surface-snapshot)   |
+| Configure the build once for every run   | edit `sigil.json`                                         | [sigil.json](#sigiljson), [README](../../README.md#configuration)          |
+| Add a full-screen app to a new project   | `sigil new my-cli --tui` or `--tui-command <name>`        | [README](../../README.md#a-full-screen-app-in-the-scaffold)                |
 
 ## `sigil check`
 
@@ -99,6 +100,35 @@ stdout; diagnostics go to stderr. `--bin <file>` checks the app as
 bundled, and `check --bin` refuses the combinations `build --bin` refuses
 (a commands directory, the `sigil.extension` key). It does not read the file,
 so a missing one is found by the build.
+
+**Read the result as data with `sigil check --json`** (or `--format json`) instead of
+scraping the prose. stdout is one JSON document and stderr stays empty:
+
+```json
+{
+  "diagnostics": [
+    {
+      "code": "TS2322",
+      "column": 7,
+      "file": "commands/ship.ts",
+      "line": 2,
+      "message": "TS2322: Type 'string' is not assignable to type 'number'.",
+      "severity": "error"
+    }
+  ],
+  "ok": false,
+  "types": { "checked": true, "skipped": null }
+}
+```
+
+`file` is relative to the app and written with forward slashes; `line`, `column` and
+`code` are `null` when the diagnostic has none (a `SIGIL_` code or a TypeScript one is
+`code`; the `message` still carries it). `ok` is `false` when any diagnostic has severity
+`error`, and the exit code is the same as without `--json`: `1` then, `0` otherwise, so
+branch on either. `types.skipped` is the reason the type check did not run, when that is
+news. Two cases are not in the body: a directory that is not an app, and a `--bin` the build
+would refuse, are errors, so stdout is empty and stderr holds `{ "error": { "message": ... } }`
+with exit 1. `--tree` and `--json` are refused together, since both write stdout.
 
 `check`, `build` and `package` first compare the `@ttylabs/sigil` installed for the
 app with the range `@ttylabs/cli` declares as a peer, because the code a build
@@ -254,7 +284,9 @@ does not run at build time. What follows from that:
   picks. Listing also carries the addons in that package's installed tree, so a
   platform package a loader names at run time and nothing imports is copied too.
   `sigil check` cannot say which package reaches an addon -- only a
-  bundle knows -- so the notes and warnings are the build's.
+  bundle knows -- so the notes and warnings are the build's. The guide for both
+  commands, with every note, warning and error and what to do about it, is
+  `node_modules/@ttylabs/sigil/docs/native-addons.md`.
 - **An inlined package that looks a dependency up at run time gets a loader hook.**
   `createRequire(import.meta.url).resolve('<name>-<platform>')` from `dist/`
   fails under pnpm, so the build makes the app retry a name that fails from the
@@ -353,7 +385,8 @@ it embeds is staged under `node_modules/.sigil/`. Run `sigil build` as well if
     requires it through `node-gyp-build-optional-packages`, `prebuild-install` or
     `@mapbox/node-pre-gyp`: a binary has no directory to look in, and the
     package's own fallback runs. `node-gyp-build` and `bindings` themselves are
-    answered from the binary;
+    answered from the binary. Packaging for another target, with the install
+    commands, is in `node_modules/@ttylabs/sigil/docs/native-addons.md`;
   - an app that imports `@ttylabs/sigil/updates` without an `updateCheck` in
     `sigil.json` (use `"type": "none"` to say it checks nothing);
   - `--runtime node` for an app with top-level `await` in its own modules.

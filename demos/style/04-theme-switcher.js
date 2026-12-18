@@ -43,7 +43,8 @@
  * and it still takes its colour from the role it wears.
  */
 import { supportsColor } from '@ttylabs/sigil/ansi';
-import { table, tableView } from '@ttylabs/sigil/components';
+import { table } from '@ttylabs/sigil/components';
+import { tableView } from '@ttylabs/sigil/components/table';
 import { box, cellStyle, raw, renderToString, text } from '@ttylabs/sigil/element';
 import { createInput, isAbort } from '@ttylabs/sigil/input';
 import { render } from '@ttylabs/sigil/renderer';

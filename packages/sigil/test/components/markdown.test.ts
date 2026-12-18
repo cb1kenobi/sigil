@@ -6,9 +6,9 @@ import {
   type MarkdownBlock,
   type MarkdownOptions,
   markdownText,
-  markdownView,
   parseMarkdown,
 } from '../../src/components/index.js';
+import { markdownView } from '../../src/components/markdown.js';
 import { type Element, renderToString } from '../../src/element/index.js';
 import { render } from '../../src/renderer/index.js';
 import { createTestTerminal } from '../../src/testing/index.js';

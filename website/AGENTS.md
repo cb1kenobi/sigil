@@ -15,3 +15,48 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
 
 <!-- END:nextjs-agent-upgrade -->
+
+## The website is type-checked by `pnpm check`, through two scripts (SIG-1290)
+
+`website/package.json` has `"type-check": "tsc --noEmit"` and `"typegen": "next typegen"`.
+Until SIG-1290 the website had no `type-check` script, so `turbo run type-check` listed
+`website#type-check` as `<NONEXISTENT>` and compiled nothing, and the site's TypeScript was
+checked only by `next build`, which `pnpm check` does not run. The typed corpus tables behind
+`llms-full` (SIG-1269) are the code that made that visible: their completeness is enforced by
+types, and the tests happen to catch the same mistake at run time, which is luck and not a gate.
+
+**The type-check is plain `tsc`, and the generated types come from a task in front of it.**
+The App Router's `PageProps`, `LayoutProps` and `RouteContext` are globals declared in
+`.next/types/routes.d.ts`, which `next-env.d.ts` imports -- and both are written by `next dev`,
+`next build` or `next typegen`, and are gitignored. On a clean checkout `tsc --noEmit` alone
+fails with `Cannot find name 'PageProps'` on fourteen lines. The Next docs' answer is
+`next typegen && tsc --noEmit`, which `should be able to list the files of every type-check
+script` (SIG-1074, root `AGENTS.md`) refuses by design: a chain with a part that is not plain
+`tsc` is a program that test cannot reproduce. So `typegen` is its own turbo task in
+`website/turbo.json` and `type-check` has `"dependsOn": ["^build", "typegen"]`, which leaves the
+script plain. `next typegen` takes about 0.2 s and writes `.next/types/**` and `next-env.d.ts`,
+which are the task's `outputs`, so a cache hit restores them; its `inputs` are `src/**`,
+`next.config.ts`, the tsconfigs and `package.json`. The alternative, excluding the generated
+files and writing the route types by hand, would have left every `page.tsx` untyped against its
+own route, which is what the helpers are for.
+
+**What the type-check hashes.** The override repeats the root's `type-check` inputs (`inputs`
+replaces rather than extends, and `should let no type-check override drop a root type-check
+input` is the drift check) and adds what the website's `include` of `**/*.ts` compiles beyond
+them: `scripts/**`, `instrumentation-client.ts`, `next.config.ts`, and the ten files its
+`scripts/` import from `packages/cli` and `packages/sigil` (`../packages/cli/src/scaffold/**`,
+`test/installed-sigil.ts`, `own-suite.ts`, `guides.ts`, `demos.ts`, `spawned.ts`,
+`recordings/cast.ts`, and `../packages/sigil/test/growth.ts`).
+
+**The guard learned that a generated file is not an input.** `should hash every file that a
+type-check task compiles` compares what `tsc --listFilesOnly` names against the task's hashed
+files, and `.next/types/*` and `next-env.d.ts` are gitignored, so no `inputs` entry names them.
+What decides their content is the producing task's hash, which the type-check's hash includes
+through `dependsOn`. The test now exempts a compiled file only when it matches an `outputs`
+pattern of a task the type-check depends on **in its own package** (`generatedFor()`), so
+deleting `next-env.d.ts` from `typegen`'s `outputs`, or a hashed website import from the
+list above, fails it again -- both were sabotaged. It does not read a `^build` dependency's
+outputs, which `compiledBy()` already leaves out.
+
+The type-check reads `tsconfig.json`'s `incremental: true` and leaves a gitignored
+`tsconfig.tsbuildinfo` beside it; that is `tsc`'s and is left alone.

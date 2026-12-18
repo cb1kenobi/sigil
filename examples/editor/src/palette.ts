@@ -13,7 +13,6 @@
 import type { App } from '@ttylabs/sigil/app';
 import {
   highlightRuns,
-  keyLabel,
   listControl,
   ListView,
   openModal,
@@ -21,6 +20,7 @@ import {
   rankBy,
   TextField,
 } from '@ttylabs/sigil/components';
+import { keyLabel } from '@ttylabs/sigil/components/key-help';
 import { box, type Element, text } from '@ttylabs/sigil/element';
 import type { InputRouter } from '@ttylabs/sigil/input';
 import { Computed, State } from '@ttylabs/sigil/signals';

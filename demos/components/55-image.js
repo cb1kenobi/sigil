@@ -1,5 +1,6 @@
 import { ansi } from '@ttylabs/sigil/ansi';
-import { image, imageView } from '@ttylabs/sigil/components';
+import { image } from '@ttylabs/sigil/components';
+import { imageView } from '@ttylabs/sigil/components/image';
 import { box, renderToString, text } from '@ttylabs/sigil/element';
 /**
  * An image: a photograph fitted to its box and drawn in half blocks.

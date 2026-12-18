@@ -4,9 +4,9 @@ import {
   type MarkdownOptions,
   type MarkdownInline,
   markdownText,
-  markdownView,
   parseMarkdown,
 } from '../../src/components/index.js';
+import { markdownView } from '../../src/components/markdown.js';
 import { type Element, renderToString } from '../../src/element/index.js';
 import { themedCascade } from '../../src/theme/index.js';
 import { growthOf } from '../growth.js';

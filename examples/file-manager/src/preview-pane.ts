@@ -17,14 +17,14 @@
 import { entryClass, entryLabel } from './common.ts';
 import type { PreviewFor } from './preview.ts';
 import {
-  codeView,
   highlightCode,
-  imageView,
-  markdownView,
   ScrollBox,
   type ScrollControl,
   scrollControl,
 } from '@ttylabs/sigil/components';
+import { codeView } from '@ttylabs/sigil/components/code-view';
+import { imageView } from '@ttylabs/sigil/components/image';
+import { markdownView } from '@ttylabs/sigil/components/markdown';
 import { box, type Element, printable, text } from '@ttylabs/sigil/element';
 import { createEffect } from '@ttylabs/sigil/renderer';
 import { untrack } from '@ttylabs/sigil/signals';

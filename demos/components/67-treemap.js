@@ -49,7 +49,8 @@
  */
 import { runApp, useApp } from '@ttylabs/sigil/app';
 import { palette, rgb, rgbChannels } from '@ttylabs/sigil/canvas';
-import { describeTreemap, keyHelp, Treemap } from '@ttylabs/sigil/components';
+import { keyHelp, Treemap } from '@ttylabs/sigil/components';
+import { describeTreemap } from '@ttylabs/sigil/components/treemap';
 import { box, text } from '@ttylabs/sigil/element';
 import { State } from '@ttylabs/sigil/signals';
 import { quantizeColor } from '@ttylabs/sigil/style';
