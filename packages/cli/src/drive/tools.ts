@@ -382,9 +382,9 @@ export function driveTools(sessions: Sessions): ProtocolTool[] {
         if (args.format !== 'png') {
           return screenResult(session, args);
         }
-        if (args.scrollback !== undefined) {
+        if (args.scrollback !== undefined && args.scrollback !== 0) {
           throw new TypeError(
-            'Expected no scrollback with format "png", which is the screen alone'
+            'Expected scrollback to be 0 with format "png", which is the screen alone'
           );
         }
         const png = await screenPng(session.emulator);

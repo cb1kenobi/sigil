@@ -88,6 +88,14 @@ describe('screenPng()', () => {
     );
   });
 
+  it('should draw an inverse cell with the colours swapped, which is how many apps show a focus', async () => {
+    const vt = createEmulator({ cols: 12, rows: 3 });
+    vt.write(`${ESC}[7m ${ESC}[0m`);
+    const image = decodePng(await screenPng(vt));
+
+    expect(pixel(image, 0, 0)).toStrictEqual(channels(BUILTIN_PALETTES.dark.foreground));
+  });
+
   it('should refuse a screen too large to be a picture', async () => {
     const vt = createEmulator({ cols: 1000, rows: 1000 });
     await expect(screenPng(vt)).rejects.toThrow(`at most ${MAX_SCREENSHOT_CELLS} cells`);
@@ -106,7 +114,7 @@ describe('EmulatorGrid', () => {
     const vt = createEmulator({ cols: 6, rows: 2 });
     vt.write(`${ESC}[1;31mb${ESC}[0m${ESC}]8;;https://example.com${ESC}\\l${ESC}]8;;${ESC}\\`);
     const grid = new EmulatorGrid(vt);
-    expect(grid.cellStyle(0, 0)).toMatchObject({ bg: -1, fg: 1, link: '' });
+    expect(grid.cellStyle(0, 0)).toMatchObject({ attrs: 1, bg: -1, fg: 1, link: '' });
     expect(grid.cellStyle(1, 0)).toMatchObject({ link: 'https://example.com' });
     expect(grid.cellStyle(2, 0)).toMatchObject({ attrs: 0, fg: -1, link: '' });
   });

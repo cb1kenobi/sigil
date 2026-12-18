@@ -11651,7 +11651,7 @@ same `structuredContent`. The code is `src/drive/screenshot.ts`.
 - **A format and not a tool.** The tool list stays at seven, the description grows by one
   sentence, and an agent already knows where the screen comes from. `app_keys`, `app_type`,
   `app_wait` and `app_resize` keep `text` and `styled` and refuse `png` (their schema does not
-  list it): an image after every key is a cost nobody asked for, and the way to see the result
+  list it, and one passed anyway is refused after the call has acted, as any bad `format` always was on them): an image after every key is a cost nobody asked for, and the way to see the result
   of one is `app_screen` after it.
 - **The adapter is a view, and it lives here.** `EmulatorGrid` is a `CellGrid` over an emulator
   because a `Line`'s `fg`, `bg` and `attrs` already are the canvas's colour numbering and
@@ -11674,12 +11674,13 @@ same `structuredContent`. The code is `src/drive/screenshot.ts`.
   cursor is not drawn, which is the screenshot package's rule. The screen is refused above 20,000
   cells (`MAX_SCREENSHOT_CELLS`, 200 by 100 and about 1,700 pixels a side; the cap is the
   tool's and not the package's, which allows far more): a 1000 by 1000 session would be a
-  picture of 8,000 by 17,000 pixels, more than a client shows. A PNG at the cap took about 85 ms
-  to draw. `scrollback` with `png` is an error, since the image is the screen alone.
+  picture of 8,000 by 18,000 pixels, more than a client shows. A PNG at the cap took about 85 ms
+  to draw. `scrollback` other than 0 with `png` is an error, since the image is the screen alone.
 - **Tested** in `test/drive-screenshot.test.ts`: the emulator is fed bytes and the PNG is decoded
   with `@ttylabs/sigil/png`, for its size (a whole number of pixels per cell, and twice as wide
   for twice the columns), its blank-versus-drawn pixels, a palette background and a 24-bit one,
   the size cap, the adapter's wide cells and link, and one end to end over the protocol.
   Sabotaged by drawing every cell in the default style (the colour test fails), every cell as a
-  space (the drawn, wide-cell and end to end tests fail), the cap out (the cap test fails) and the
-  scrollback check out (the end to end test fails).
+  space (the drawn, wide-cell and end to end tests fail), the cap out (the cap test fails), the
+  attributes left out of `cellStyle()` (the inverse and adapter tests fail) and the scrollback check
+  out (the end to end test fails). Inverse is the one that matters: many apps show a focus with it.

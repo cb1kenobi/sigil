@@ -13,7 +13,7 @@ import type { Emulator } from '@ttylabs/sigil/vt';
 
 /**
  * The most cells a screenshot is taken of. A session may be 1000 by 1000, which
- * would be a PNG some 8,000 by 17,000 pixels and many megabytes of base64 in
+ * would be a PNG some 8,000 by 18,000 pixels and many megabytes of base64 in
  * one tool result -- more than a client will show, whatever the format allows.
  * 20,000 is 200 by 100: about 1,700 by 1,700 pixels at the default size.
  */
