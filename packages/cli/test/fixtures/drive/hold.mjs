@@ -3,6 +3,7 @@
 //
 //   hold.mjs              ends on a hangup, as a program does by default
 //   hold.mjs ignore       ignores the hangup and the termination signal, so only a kill ends it
+//   hold.mjs mixed        ends on a hangup itself, and holds a child that ignores it
 import { spawn } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,11 +16,15 @@ if (ignore) {
 
 const child = spawn(
   process.execPath,
-  [join(dirname(fileURLToPath(import.meta.url)), 'held.mjs'), ...process.argv.slice(2)],
+  [
+    join(dirname(fileURLToPath(import.meta.url)), 'held.mjs'),
+    process.argv[2] === 'mixed' ? 'ignore' : process.argv[2],
+  ],
   {
-    stdio: 'ignore',
+    stdio: ['ignore', 'pipe', 'ignore'],
   }
 );
-process.stdout.write(`pids ${process.pid} ${child.pid}\r\n`);
+// said once the child has installed its handlers: a signal that arrives before them is the default's
+child.stdout.once('data', () => process.stdout.write(`pids ${process.pid} ${child.pid}\r\n`));
 // ends by itself after two minutes, so a test that fails to kill it leaves nothing for ever
 setTimeout(() => process.exit(0), 120_000);

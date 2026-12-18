@@ -37,11 +37,22 @@ export async function serveDriver(version: string): Promise<void> {
   const onExit = (): void => sessions.killNow();
   process.on('exit', onExit);
 
+  // `on` and not `once`: a second signal while the first is still waiting out the
+  // grace -- an impatient supervisor, a double Ctrl-C -- would take Node's default
+  // and end the server with nothing killed, since no `exit` event follows a death
+  // by signal. It kills at once instead
+  let ending = false;
   const handlers = ENDING.map((signal) => {
     const handler = (): void => {
-      void sessions.closeAll().finally(() => process.exit(128 + (constants.signals[signal] ?? 0)));
+      const status = 128 + (constants.signals[signal] ?? 0);
+      if (ending) {
+        sessions.killNow();
+        process.exit(status);
+      }
+      ending = true;
+      void sessions.closeAll().finally(() => process.exit(status));
     };
-    process.once(signal, handler);
+    process.on(signal, handler);
     return [signal, handler] as const;
   });
 

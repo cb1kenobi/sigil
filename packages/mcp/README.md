@@ -106,7 +106,8 @@ app's commands does not copy it. `serveTools()` takes the tools -- a name, an
 `inputSchema`, optional `annotations`, and a `call(args, call)` that answers a
 result -- and serves them over stdio until the input closes. `call` is handed
 what a call may use: a `signal` aborted when the client cancels or goes, `progress()`,
-and `elicit()`. `sigil mcp` in `@ttylabs/cli` is built this way, and so is
+and `elicit()`. A call that waits on `elicit()` has to honor `signal` itself, since
+the server ends only once every call has settled. `sigil mcp` in `@ttylabs/cli` is built this way, and so is
 `mcpCommand()`, which is why the two cannot disagree about the protocol.
 
 ```js

@@ -116,6 +116,25 @@ describe('serveTools()', () => {
     expect(lines()).toStrictEqual([]);
   });
 
+  it('should leave a cancelled call unanswered even where it then throws', async () => {
+    const slow: ProtocolTool = {
+      call: (_args, call) =>
+        new Promise((_resolve, reject) => {
+          call.signal.addEventListener('abort', () => reject(new Error('stopped')));
+        }),
+      inputSchema: { type: 'object' },
+      name: 'slow',
+    };
+    const { done, input, lines, send } = server([slow]);
+    send({ id: 7, method: 'tools/call', params: { name: 'slow' } });
+    await settle();
+    send({ method: 'notifications/cancelled', params: { requestId: 7 } });
+    await settle();
+    input.end();
+    await done;
+    expect(lines()).toStrictEqual([]);
+  });
+
   it('should abort every call still running when the input closes, and wait for them', async () => {
     let aborted = false;
     const slow: ProtocolTool = {

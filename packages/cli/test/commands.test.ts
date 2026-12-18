@@ -27,7 +27,7 @@ function routes(): string[] {
 }
 
 describe('the command directory', () => {
-  it('should be the six commands and nothing else', () => {
+  it('should be the seven commands and nothing else', () => {
     expect(routes()).toStrictEqual(['add', 'build', 'check', 'mcp', 'new', 'package', 'reference']);
   });
 

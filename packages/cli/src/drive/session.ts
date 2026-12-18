@@ -56,6 +56,9 @@ const MAX_SIZE = 1000;
  */
 const TEXT_SETTLE_MS = 50;
 
+/** How long after a program ended its process group is still swept for what it left. */
+const SWEEP_WINDOW_MS = 60_000;
+
 /** How long `stop()` waits for the hangup before it kills what is left. */
 const GRACE_MS = 1500;
 
@@ -91,6 +94,14 @@ export class Session {
   /** When the screen last changed, which is what idleness is measured from. */
   lastChange: number = Date.now();
 
+  /**
+   * Whether there is anything for quiet to be measured from: the program has drawn,
+   * or a key was sent to it. A program that has not written a byte yet is not idle,
+   * it is starting, and a wait that called it idle returned a blank screen.
+   */
+  #started = false;
+  #exitedAt = 0;
+
   readonly #child: EmulatorPty;
   readonly #listeners = new Set<() => void>();
 
@@ -100,10 +111,12 @@ export class Session {
     this.emulator = emulator;
     this.#child = child;
     emulator.on('change', () => {
+      this.#started = true;
       this.lastChange = Date.now();
       this.#notify();
     });
     void child.exited.then((exit) => {
+      this.#exitedAt = Date.now();
       this.exit = { code: exit.code, signal: exit.signal };
       this.#notify();
     });
@@ -155,6 +168,7 @@ export class Session {
    * @throws {KeySpecError} Where the spec is not a key.
    */
   press(spec: string): void {
+    this.#started = true;
     this.lastChange = Date.now();
     for (const pattern of parseKeys(spec)) {
       this.#child.write(encodeKey({ ...pattern, sequence: '' }, this.emulator.modes));
@@ -169,6 +183,7 @@ export class Session {
    * @param paste - Send it as one paste rather than as keys.
    */
   type(text: string, paste = false): void {
+    this.#started = true;
     this.lastChange = Date.now();
     if (paste) {
       this.#child.write(encodePaste(text, this.emulator.modes));
@@ -225,14 +240,24 @@ export class Session {
           arm('text', TEXT_SETTLE_MS);
         } else if (this.exit !== undefined) {
           finish('exit');
-        } else if (opts.idleMs !== undefined) {
+        } else if (opts.idleMs !== undefined && this.#started) {
           arm('idle', opts.idleMs);
         } else {
           clearTimeout(idle);
         }
       };
       const onAbort = (): void => finish('timeout');
-      const deadline = setTimeout(() => finish('timeout'), opts.timeoutMs);
+      // the text on the screen at the deadline is the text found: a program that
+      // redraws every few milliseconds never gives the quiet the settle asks for
+      const deadline = setTimeout(
+        () =>
+          finish(
+            opts.text !== undefined && this.emulator.text().join('\n').includes(opts.text)
+              ? 'text'
+              : 'timeout'
+          ),
+        opts.timeoutMs
+      );
       opts.signal?.addEventListener('abort', onAbort, { once: true });
       this.#listeners.add(check);
       check();
@@ -258,6 +283,9 @@ export class Session {
       }
       await this.#child.exited;
     }
+    // a program that ended on the hangup may have left what it started, and what
+    // it started may ignore the hangup: the group is still the one to ask
+    this.#sweep();
     return this.exit!;
   }
 
@@ -267,20 +295,36 @@ export class Session {
    */
   kill(): void {
     if (this.exit !== undefined) {
+      this.#sweep();
       return;
     }
     // the pty's own `kill()` is a signal to the child alone, and a program that
     // started others -- `npm start` -- would leave them. The child leads its
-    // session and so its group, which is the one thing a negative pid names;
-    // only asked while it is alive, because a pid whose process has gone may be
-    // somebody else's by now
+    // session and so its group, which is the one thing a negative pid names
+    this.#signalGroup();
+    this.#child.pty.kill('SIGKILL');
+  }
+
+  /**
+   * Kills what is left in the group of a program that has ended. A group's id
+   * is its leader's pid and cannot be given to another while the group has
+   * members, but an empty one can: so this is asked only for a minute after the
+   * program ended, which is when a stop wants it, and not of a session that
+   * ended an hour ago and was never stopped.
+   */
+  #sweep(): void {
+    if (Date.now() - this.#exitedAt < SWEEP_WINDOW_MS) {
+      this.#signalGroup();
+    }
+  }
+
+  #signalGroup(): void {
     if (process.platform !== 'win32') {
       try {
         process.kill(-this.pid, 'SIGKILL');
       } catch {
-        // already gone, or never a group of its own
+        // nothing in the group, or never a group of its own
       }
     }
-    this.#child.pty.kill('SIGKILL');
   }
 }

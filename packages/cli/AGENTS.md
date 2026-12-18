@@ -11496,7 +11496,7 @@ string and a guess. `sigil mcp` is an MCP server over stdio whose tools start a 
 under a pty, press keys, wait, resize and read the screen back as text. The code is
 `src/commands/mcp.ts` (the command, and nothing else) and `src/drive/`: `session.ts` is one
 program and its emulator, `sessions.ts` the table of them and the promise that none outlives
-the server, `screen.ts` the screen as text, `tools.ts` the seven tools and `server.ts` the
+the server, `screen.ts` the screen as text, `tools.ts` the tools and `server.ts` the
 signal handling around `serveTools()`.
 
 - **It is the toolchain's and not an app's.** The toolchain is a devDependency and may
@@ -11526,8 +11526,8 @@ signal handling around `serveTools()`.
   says it cannot be inlined under Node, the second so an app's `mcpCommand()` and this share
   one copy of the protocol. `should leave its native dependencies as imports` and `should
   declare every dependency it has taken, and no more` in `test/cli.test.ts` hold both.
-- **The tools are the ticket's seven, and the screen comes back from the ones that change it.**
-  `app_start`, `app_keys`, `app_screen`, `app_wait`, `app_resize`, `app_stop` as proposed, and
+- **The tools are the ticket's six and one more, and the screen comes back from the ones that change it.**
+  `app_start`, `app_keys`, `app_screen`, `app_wait`, `app_resize` and `app_stop` as proposed, and
   `app_type`, which the ticket did not list: text is not a key spec (`hello` is not a key
   name), and `parseKeys('h e l l o')` is a way to type a word nobody would write. A
   second syntax was refused and so was no way to type. `app_keys`, `app_type` and `app_resize`
@@ -11555,8 +11555,12 @@ signal handling around `serveTools()`.
 - **A wait is a text, a quiet, or the end, and a timeout is a result.** `app_wait` ends on
   whichever comes first and says which (`text`, `idle`, `exit`, `timeout`), and a timeout is
   not `isError`: the agent asked for a condition and the answer is that it did not hold, with
-  the screen. With nothing to wait for it waits 300 ms of quiet. A program that animates never
-  goes quiet, which the tool says. **A wait for text settles for 50 ms before it answers**,
+  the screen. With nothing to wait for it waits 300 ms of quiet, counted only once the program
+  has written something or a key has been pressed: a bare wait straight after `app_start` on a
+  program that has not drawn yet used to answer a blank screen as "quiet". A program that
+  animates never goes quiet, which the tool says, and a wait for text that is on the screen at
+  its deadline answers `text` and not `timeout`, since the 50 ms settle below can never be
+  met by a program that redraws every 20 ms. **A wait for text settles for 50 ms before it answers**,
   found by the first end-to-end run: the text of a frame was on the screen while the rest of
   it was still arriving, and `0 presses` was asserted against half a box. Each write of a key
   also moves the quiet clock, so `settle_ms` is measured from the press and not from the
@@ -11583,18 +11587,33 @@ signal handling around `serveTools()`.
   signal's number. The `exit` event kills what is left, synchronously, for a crash or a
   `process.exit()`. And a server killed outright runs nothing, so what stands is the terminal
   closing under the program, which the kernel hangs up. `Session.kill()` is a `SIGKILL` to the
-  process group (`-pid`: the child leads its session and so its group) and then to the child,
-  only while it has not exited, because a pid that has gone may be somebody else's. That is
-  the half that reaches what the program started -- `npm start` is a node under a shell -- and
-  it is POSIX's: Windows has no groups, and ConPTY ending ends what is on its console.
+  process group (`-pid`: the child leads its session and so its group) and then to the child.
+  That is the half that reaches what the program started -- `npm start` is a node under a
+  shell -- and it is POSIX's: Windows has no groups, and ConPTY ending ends what is on its
+  console. A program that ended on the hangup may have left a child that ignores it, so the
+  group is signalled after an exit as well (`#sweep()`), and only for a minute after the exit:
+  a group id is its leader's pid and cannot be given to another while the group has members,
+  but an empty group's can, so a session that ended an hour ago and was never stopped is not
+  asked. Inside that minute a reused pid is theoretically possible and is not guarded
+  against. A **second** signal while the first is waiting out the grace kills everything at
+  once and exits with the same status: a handler registered with `once` would let Node's
+  default end the server at the second one with nothing killed, since no `exit` event
+  follows a death by signal.
   Measured on macOS with `fixtures/drive/hold.mjs`, which holds a child of its own: a
   `SIGKILL`ed server ended a program that does not ignore the hangup and **left that
   program's own child running**, and left a program that ignores it. That is the limit of
   "killed on exit" and is recorded rather than worked around, since nothing runs in a process
   that has been `SIGKILL`ed. The tests are in `test/drive.test.ts` under `a server that ends`;
   sabotaged by taking the group kill out (the `ignore` case and the three signals fail on the
-  held child), the signal handlers out (the three signals fail) and `kill()` out entirely
-  (the `ignore` case and the signals fail).
+  held child), the signal handlers out (the three signals fail), `kill()` out entirely
+  (the `ignore` case and the signals fail), `#sweep()` out (the two `mixed` cases fail:
+  the program goes on the hangup and its child, which ignores it, stays) and the handlers back
+  to `once` (the second-signal case fails, with the server dying of the signal). The `mixed`
+  fixture says its pids only once the child has installed its handlers, because a hangup that
+  arrives while node is still starting is the default's, and the first version of those cases
+  passed with the sweep taken out for exactly that reason.
+- **A `SIGKILL`ed server is tested for the program and promised for no more.** The test
+  kills the held child itself after asserting the program is gone.
 - **The fixtures end themselves.** `hold.mjs` and `held.mjs` exit after two minutes, so a
   test that fails to kill them leaves nothing running on a developer's machine -- the
   sabotage runs above left ten.

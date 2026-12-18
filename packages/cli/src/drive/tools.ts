@@ -44,6 +44,14 @@ const FORMAT = {
   type: 'string',
 };
 
+const SETTLE = {
+  default: DEFAULT_SETTLE_MS,
+  description: `How long the output has to be quiet before the screen is read, at most ${SETTLE_CAP_MS}. 0 returns at once.`,
+  maximum: SETTLE_CAP_MS,
+  minimum: 0,
+  type: 'integer',
+};
+
 const SESSION = { description: 'The session id app_start returned.', type: 'string' };
 
 const SCROLLBACK = {
@@ -123,6 +131,7 @@ function screenResult(
     body += `\n\nstyles (rows and columns count from 0 at the top left of the screen):\n${runs.length > 0 ? runs.join('\n') : "(none: every cell is in the terminal's own colours)"}`;
   }
   const { cursor } = emulator;
+  const history = Math.min(scrollback ?? 0, emulator.scrollbackLength);
   return {
     content: [{ text: body, type: 'text' }],
     structuredContent: {
@@ -130,6 +139,9 @@ function screenResult(
       cols: emulator.cols,
       cursor: { visible: cursor.visible, x: cursor.x, y: cursor.y },
       exit: exit ?? null,
+      // the cursor is screen-relative; the footer in the text counts the history
+      // above the screen, which is this many rows
+      history,
       rows: emulator.rows,
       running: exit === undefined,
       session: session.id,
@@ -293,13 +305,7 @@ export function driveTools(sessions: Sessions): ProtocolTool[] {
           },
           scrollback: SCROLLBACK,
           session: SESSION,
-          settle_ms: {
-            default: DEFAULT_SETTLE_MS,
-            description: `How long the output has to be quiet before the screen is read, at most ${SETTLE_CAP_MS}. 0 returns at once.`,
-            maximum: SETTLE_CAP_MS,
-            minimum: 0,
-            type: 'integer',
-          },
+          settle_ms: SETTLE,
         },
         required: ['session', 'keys'],
         type: 'object',
@@ -325,13 +331,7 @@ export function driveTools(sessions: Sessions): ProtocolTool[] {
           paste: { default: false, description: 'Send the text as a paste.', type: 'boolean' },
           scrollback: SCROLLBACK,
           session: SESSION,
-          settle_ms: {
-            default: DEFAULT_SETTLE_MS,
-            description: `How long the output has to be quiet before the screen is read, at most ${SETTLE_CAP_MS}. 0 returns at once.`,
-            maximum: SETTLE_CAP_MS,
-            minimum: 0,
-            type: 'integer',
-          },
+          settle_ms: SETTLE,
           text: { description: 'What to type.', type: 'string' },
         },
         required: ['session', 'text'],
@@ -432,7 +432,7 @@ export function driveTools(sessions: Sessions): ProtocolTool[] {
     tool({
       annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: false },
       description:
-        'Give a session a new terminal size. The program is told by SIGWINCH and redraws; follow with app_wait to see it.',
+        'Give a session a new terminal size and return the screen once the program has redrawn and gone quiet. The program is told by SIGWINCH.',
       inputSchema: {
         additionalProperties: false,
         properties: {
@@ -441,6 +441,7 @@ export function driveTools(sessions: Sessions): ProtocolTool[] {
           rows: { maximum: 1000, minimum: 1, type: 'integer' },
           scrollback: SCROLLBACK,
           session: SESSION,
+          settle_ms: SETTLE,
         },
         required: ['session', 'cols', 'rows'],
         type: 'object',
@@ -478,11 +479,15 @@ export function driveTools(sessions: Sessions): ProtocolTool[] {
         const before = screenResult(session, { scrollback: args.scrollback });
         const { exit } = await sessions.stop(args.session, args.force === true);
         const after = screenResult(session, { scrollback: args.scrollback });
-        const drew = session.emulator.text().some((line) => line !== '');
         const body = (result: ToolResult): string => {
           const first = result.content[0];
           return first?.type === 'text' ? first.text : '';
         };
+        // a program that drew on the main screen all along leaves the same one
+        // behind, and saying it twice is noise; the footer differs, so the rows are compared
+        const rows = (result: ToolResult): string =>
+          body(result).split('\n').slice(0, -1).join('\n');
+        const drew = rows(after).trim() !== '' && rows(after) !== rows(before);
         return {
           content: [
             {

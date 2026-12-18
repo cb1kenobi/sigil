@@ -51,7 +51,9 @@ export interface ToolCall {
   readonly reports: boolean;
   /**
    * Aborted when the client cancels the call and when stdin closes, which is when
-   * a call that holds something -- a child process, a wait -- lets it go.
+   * a call that holds something -- a child process, a wait -- lets it go. A call
+   * that waits on `elicit()` has to honor it too: the question is not cancelled
+   * with the call, and the server ends only once every call has settled.
    */
   readonly signal: AbortSignal;
 }

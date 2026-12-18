@@ -437,7 +437,7 @@ disk: the app discovered from its manifest and entry, the command tree resolved
 ahead of time, the static `desc`/`hidden` lift, the `ui` templates found in a
 module, the schema literal all of that is printed as, and the type check — and
 `src/build/compile.ts`, which embeds a runtime in what rolldown wrote. Its
-commands are `src/commands/`: `add`, `build`, `check`, `new`, `package` and
+commands are `src/commands/`: `add`, `build`, `check`, `mcp`, `new`, `package` and
 `reference`. That sentence used to end "its commands are not written yet, and
 neither is the bundling stage that feeds `src/build`'s output to rolldown",
 which was true when it was written and had been false for a long time — the

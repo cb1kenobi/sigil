@@ -125,17 +125,20 @@ describe('sigil mcp', () => {
         expect(ready).toContain('ready 40x10');
 
         // text is typed as a keyboard would, and a line break is Enter
-        const typed = await client.text('app_type', { session: id, text: 'hello there\n' });
-        expect(typed).toContain('got:hello there');
+        await client.text('app_type', { session: id, text: 'hello there\n' });
+        expect(await client.text('app_wait', { session: id, text: 'got:hello there' })).toContain(
+          'got:hello there'
+        );
 
         // a key spelt as a binding is
-        expect(await client.text('app_keys', { keys: 'a b c enter', session: id })).toContain(
+        await client.text('app_keys', { keys: 'a b c enter', session: id });
+        expect(await client.text('app_wait', { session: id, text: 'got:abc' })).toContain(
           'got:abc'
         );
 
         // a resize reaches the program, and the screen is its new size
         const resized = await client.text('app_resize', { cols: 50, rows: 12, session: id });
-        expect(resized).toContain('50x12');
+        expect(resized).toMatch(/-- 50x12 /);
         expect(await client.text('app_wait', { session: id, text: 'size 50x12' })).toContain(
           'size 50x12'
         );
@@ -150,8 +153,10 @@ describe('sigil mcp', () => {
         expect(timedOut.structuredContent).toMatchObject({ waited: { reason: 'timeout' } });
 
         // Ctrl-C is a key like another, and ends this program with its own code
-        const stopped = await client.text('app_keys', { keys: 'ctrl+c', session: id });
-        expect(stopped).toContain('^C seen');
+        await client.text('app_keys', { keys: 'ctrl+c', session: id });
+        expect(await client.text('app_wait', { session: id, text: '^C seen' })).toContain(
+          '^C seen'
+        );
         const ended = await client.call('app_stop', { session: id });
         expect(ended.structuredContent).toMatchObject({ exit: { code: 7 } });
 
@@ -191,6 +196,34 @@ describe('sigil mcp', () => {
         await client.exited;
       }
     );
+  });
+
+  describe('a wait', () => {
+    it(
+      'should not call a screen quiet that has not been drawn yet',
+      { timeout: SLOW },
+      async () => {
+        const { client, id } = await started(process.execPath, [fixture('slow.mjs')]);
+        const waited = await client.text('app_wait', { session: id });
+        expect(waited).toContain('drawn at last');
+        expect(waited).toContain('the screen went quiet');
+        client.close();
+        await client.exited;
+      }
+    );
+
+    it('should find text on a screen that never goes quiet', { timeout: SLOW }, async () => {
+      const { client, id } = await started(process.execPath, [fixture('anim.mjs')]);
+      const waited = await client.call('app_wait', {
+        session: id,
+        text: 'loaded ok',
+        timeout_ms: 500,
+      });
+      expect(waited.isError).toBeUndefined();
+      expect(waited.structuredContent).toMatchObject({ waited: { reason: 'text' } });
+      client.close();
+      await client.exited;
+    });
   });
 
   describe('a call that is wrong', () => {
@@ -267,9 +300,10 @@ describe('a server that ends', () => {
   }
 
   /** A server holding a program, and the two process ids that program printed. */
-  async function holding(mode: 'ignore' | 'plain'): Promise<{
+  async function holding(mode: 'ignore' | 'mixed' | 'plain'): Promise<{
     client: McpClient;
     held: number;
+    id: string;
     program: number;
   }> {
     const { client, id } = await started(process.execPath, [fixture('hold.mjs'), mode]);
@@ -278,7 +312,7 @@ describe('a server that ends', () => {
     expect(program, screen).toBeDefined();
     expect(alive(Number(program))).toBe(true);
     expect(alive(Number(held))).toBe(true);
-    return { client, held: Number(held), program: Number(program) };
+    return { client, held: Number(held), id, program: Number(program) };
   }
 
   it('should kill what it started when stdin closes', { timeout: SLOW }, async () => {
@@ -288,6 +322,35 @@ describe('a server that ends', () => {
     expect(await gone(program), 'the program').toBe(true);
     expect(await gone(held), 'what the program started').toBe(true);
   });
+
+  it(
+    'should kill what a program started that ends on the hangup and left a child that ignores it',
+    { timeout: SLOW },
+    async () => {
+      // the program goes at the first hangup; its child is nobody's but the group's
+      const { client, held, program } = await holding('mixed');
+      client.close();
+      await client.exited;
+      expect(await gone(program), 'the program').toBe(true);
+      if (process.platform !== 'win32') {
+        expect(await gone(held), 'what the program started').toBe(true);
+      }
+    }
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'should kill what a stopped program started, as it does when it ends the server',
+    { timeout: SLOW },
+    async () => {
+      const { client, held, id, program } = await holding('mixed');
+      const stopped = await client.call('app_stop', { session: id });
+      expect(stopped.isError, stopped.content[0]?.text).toBeUndefined();
+      expect(await gone(program), 'the program').toBe(true);
+      expect(await gone(held), 'what the program started').toBe(true);
+      client.close();
+      await client.exited;
+    }
+  );
 
   it(
     'should kill a program that ignores the hangup, and what it started',
@@ -319,13 +382,33 @@ describe('a server that ends', () => {
       }
     );
 
-    it('should leave nothing running when it is killed outright', { timeout: SLOW }, async () => {
-      // nothing in the server runs at SIGKILL, so what ends the program is the
-      // terminal closing under it: the kernel hangs the session up
-      const { client, program } = await holding('plain');
-      client.child.kill('SIGKILL');
-      await client.exited;
+    it(
+      'should end a program that takes the hangup when it is killed outright',
+      { timeout: SLOW },
+      async () => {
+        // nothing in the server runs at SIGKILL, so what ends the program is the
+        // terminal closing under it: the kernel hangs the session up. What the
+        // program started is not promised -- the contract in packages/cli/AGENTS.md
+        const { client, held, program } = await holding('plain');
+        client.child.kill('SIGKILL');
+        await client.exited;
+        expect(await gone(program), 'the program').toBe(true);
+        process.kill(held, 'SIGKILL');
+        expect(await gone(held)).toBe(true);
+      }
+    );
+
+    it('should take a second signal as an order to go now', { timeout: SLOW }, async () => {
+      // a program that ignores the hangup holds the server for its grace; asking
+      // again is how a person says they cannot wait
+      const { client, held, program } = await holding('ignore');
+      client.child.kill('SIGTERM');
+      await new Promise((settle) => setTimeout(settle, 100));
+      client.child.kill('SIGTERM');
+      const exit = await client.exited;
+      expect(exit.code).toBe(143);
       expect(await gone(program), 'the program').toBe(true);
+      expect(await gone(held), 'what the program started').toBe(true);
     });
   });
 });
