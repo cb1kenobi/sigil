@@ -11488,3 +11488,121 @@ a local `VERSION` or `LINUX` as well. A use of those two does not demand the imp
 listing spells `'9.9.9'` and never names them. A read seam written `afterRead?.()` is refused
 with it. A file that names none of the helpers is not required to import the fixture, and a
 digest field (`sha256:`) is not a name.
+
+### `sigil mcp`: an agent runs a full-screen app and reads its screen (SIG-1268)
+
+An agent that writes a screen could not see one: the loop was a test, a render to a
+string and a guess. `sigil mcp` is an MCP server over stdio whose tools start a program
+under a pty, press keys, wait, resize and read the screen back as text. The code is
+`src/commands/mcp.ts` (the command, and nothing else) and `src/drive/`: `session.ts` is one
+program and its emulator, `sessions.ts` the table of them and the promise that none outlives
+the server, `screen.ts` the screen as text, `tools.ts` the seven tools and `server.ts` the
+signal handling around `serveTools()`.
+
+- **It is the toolchain's and not an app's.** The toolchain is a devDependency and may
+  depend on anything, so the runtime gains nothing, and `claude mcp add sigil -- npx sigil mcp`
+  is the whole setup. The alternative the ticket named, an export of `@ttylabs/mcp`, would
+  have made every app that wants an agent to see its screen add a package and a command; the
+  program being driven is not the app's to serve. It is **not** `mcpCommand()`, and the
+  difference is the reason it exists: that runs each call in a fresh child, so nothing survives
+  from one call to the next, and a screen needs a program that keeps running between "press
+  down" and "what is on screen now".
+- **The protocol is one definition, published.** `@ttylabs/mcp/protocol` is `serveTools()`:
+  the JSON-RPC lines, negotiation, `tools/list` and `tools/call`, cancellation, progress and
+  elicitation, which were inside `mcpCommand()`'s `serve()` and are now what `serve()` is
+  served through. A tool is a name, a schema and `call(args, { signal, progress, elicit })`;
+  the child-per-call server hands it tools whose call spawns, and this one hands it tools whose
+  call drives a session. `signal` replaced the child list the old loop held, so a cancelled call
+  and a closed stdin both abort what a call holds -- a child process there, a wait here --
+  and `mcp.test.ts`'s 27 cases, written against the old loop, pass unchanged.
+- **`@ttylabs/pty` is a dependency, loaded on the first `app_start`.** Not optional, because
+  `npx sigil mcp` has to work and an optional peer is a second install step an agent cannot see
+  the reason for; it has no install script and its prebuilt addon is an optional dependency
+  per platform, so the cost is one small binary. Not at import, so `initialize` and
+  `tools/list` answer on a machine whose addon is missing and `app_start` says what to do
+  (the load error is `@ttylabs/pty`'s own). Under Node it is `@lydell/node-pty` and the
+  toolchain runs under Node; under Bun the package uses Bun's terminal, which is not a case
+  here. It is in `sigil.json`'s `external` with `@ttylabs/mcp`: the first because its manifest
+  says it cannot be inlined under Node, the second so an app's `mcpCommand()` and this share
+  one copy of the protocol. `should leave its native dependencies as imports` and `should
+  declare every dependency it has taken, and no more` in `test/cli.test.ts` hold both.
+- **The tools are the ticket's seven, and the screen comes back from the ones that change it.**
+  `app_start`, `app_keys`, `app_screen`, `app_wait`, `app_resize`, `app_stop` as proposed, and
+  `app_type`, which the ticket did not list: text is not a key spec (`hello` is not a key
+  name), and `parseKeys('h e l l o')` is a way to type a word nobody would write. A
+  second syntax was refused and so was no way to type. `app_keys`, `app_type` and `app_resize`
+  answer with the screen once the output has been quiet for `settle_ms` (100 ms, at most
+  2 s, 0 for none) rather than leaving the agent to ask next, because the
+  reading it would otherwise take is the stale one: a frame is drawn on the app's own clock,
+  about thirty a second, and not once per key.
+- **Keys are `parseKeys()` and `encodeKey()`, and nothing else.** The spec `src/input`
+  parses for a binding is what `app_keys` takes, and each key is encoded with the emulator's
+  own `modes`, so a program in application cursor mode or the Kitty keyboard protocol gets
+  what it asked for -- the function `TerminalView` uses. The pattern is given an empty
+  `sequence`, which `encodeKey()` reads only for `enter` and `backspace`, where an empty
+  one is Return and DEL: the keys a person types. A bad spec is an `isError` result carrying
+  `KeySpecError`'s message, which lists the names.
+- **The screen is plain cells first.** The rows as drawn with trailing blanks cut, the blank
+  rows below the last drawn one dropped (the cursor's row kept), and one footer line: size,
+  cursor (row then column, from 0, with history counted in), title, running or how it ended.
+  The facts also go in `structuredContent`, **without the rows**, because a client that
+  forwards both would say the screen twice. `format: "styled"` adds the runs of cells that are
+  not in the terminal's own colours, as `row 5 col 2-57: fg=ansi:7 bg=ansi:4`, bold and the
+  other attributes by name, `ansi:N` for a palette colour and `#rrggbb` for a 24-bit one. A
+  blank cell with a background counts, since a highlighted row is how most full-screen apps
+  show a focus and text cannot say it. `examples/hello`'s border is `ansi:8`, so a styled
+  screen of it is long; that is the screen and not the format.
+- **A wait is a text, a quiet, or the end, and a timeout is a result.** `app_wait` ends on
+  whichever comes first and says which (`text`, `idle`, `exit`, `timeout`), and a timeout is
+  not `isError`: the agent asked for a condition and the answer is that it did not hold, with
+  the screen. With nothing to wait for it waits 300 ms of quiet. A program that animates never
+  goes quiet, which the tool says. **A wait for text settles for 50 ms before it answers**,
+  found by the first end-to-end run: the text of a frame was on the screen while the rest of
+  it was still arriving, and `0 presses` was asserted against half a box. Each write of a key
+  also moves the quiet clock, so `settle_ms` is measured from the press and not from the
+  last time the screen changed, which may be ten seconds ago.
+- **A pty has one output stream, so there is no stderr to return.** The ticket asked
+  `app_stop` for the exit code and stderr; a program on a terminal writes both to the same
+  place and the kernel keeps no record of which. `app_stop` returns how it ended and **two
+  screens**: the one read before the hangup, and the one after if the program left anything
+  behind. A full-screen app leaves the alternate screen as it ends, so what it was showing is
+  gone from the emulator by the time `exited` has resolved -- measured, the first version
+  returned a blank "last screen" for `hello`.
+- **What it may start is anything, and the description says so.** `app_start` takes a
+  `command`, `args`, `cwd`, `env`, `cols` and `rows`, runs it with the user's power in any
+  directory they can reach, and is annotated `openWorldHint`. There is no shell: `command` is
+  one program (`sh -c` is how to run a line), which is what `@ttylabs/pty` refuses a batch
+  file for on Windows. Not sandboxed, and not claimed to be: the client's approval of each tool
+  call is the control, as it is for a shell tool. Sixteen sessions at most (`MAX_SESSIONS`),
+  a slot being held from the start of `app_start` so a burst cannot pass it; an ended
+  session keeps its slot until `app_stop`, because its screen is the thing the agent
+  has not read yet.
+- **Every program is ended when the server is, in four layers.** Stdin closing ends
+  `serveTools()`, whose `finally` calls `closeAll()`: a hangup to each, a kill for what is
+  still there 1.5 s later. `SIGTERM`, `SIGINT` and `SIGHUP` do the same and exit 128 plus the
+  signal's number. The `exit` event kills what is left, synchronously, for a crash or a
+  `process.exit()`. And a server killed outright runs nothing, so what stands is the terminal
+  closing under the program, which the kernel hangs up. `Session.kill()` is a `SIGKILL` to the
+  process group (`-pid`: the child leads its session and so its group) and then to the child,
+  only while it has not exited, because a pid that has gone may be somebody else's. That is
+  the half that reaches what the program started -- `npm start` is a node under a shell -- and
+  it is POSIX's: Windows has no groups, and ConPTY ending ends what is on its console.
+  Measured on macOS with `fixtures/drive/hold.mjs`, which holds a child of its own: a
+  `SIGKILL`ed server ended a program that does not ignore the hangup and **left that
+  program's own child running**, and left a program that ignores it. That is the limit of
+  "killed on exit" and is recorded rather than worked around, since nothing runs in a process
+  that has been `SIGKILL`ed. The tests are in `test/drive.test.ts` under `a server that ends`;
+  sabotaged by taking the group kill out (the `ignore` case and the three signals fail on the
+  held child), the signal handlers out (the three signals fail) and `kill()` out entirely
+  (the `ignore` case and the signals fail).
+- **The fixtures end themselves.** `hold.mjs` and `held.mjs` exit after two minutes, so a
+  test that fails to kill them leaves nothing running on a developer's machine -- the
+  sabotage runs above left ten.
+- **Not done.** A PNG screenshot: `@ttylabs/screenshot` takes a `CellGrid`, which an adapter
+  over the emulator's `Line`s would be, but it is a dependency of about two megabytes of fonts
+  for every install of the toolchain, and it is not the text's problem; the image content type
+  is already in `ToolContent`. Progress and elicitation (SIG-722) -- nothing a session does is
+  a question. Windows was not measured here: the tests that name pids and signals are skipped
+  there except the stdin close, and the `hello` test runs there on trust in ConPTY's redraw.
+  A `sigil mcp --cwd` or an allow-list of commands: the ticket's proposal was whatever the
+  client names, documented as having exactly that power.

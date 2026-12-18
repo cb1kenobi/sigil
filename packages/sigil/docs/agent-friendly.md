@@ -6,7 +6,8 @@ and they can't tell from a command's name whether running it will delete
 something. This guide covers the five things sigil gives an app so an agent can
 use it safely: a description of every command's input, a statement of what
 running each command does, prompts that never wait, a generated agent skill, and
-an MCP server.
+an MCP server. A sixth is for the full-screen app: `sigil mcp` lets an agent run
+it and read the screen.
 
 The examples continue the `my-cli` app from [Getting started](getting-started.md).
 They add two commands: `status`, which only reads, and `deploy`, which asks two
@@ -266,6 +267,85 @@ can't elicit gets the same "pass `--region`" error as a run without a terminal.
 client together and prints every exchange, and the
 [`@ttylabs/mcp` README](https://github.com/cb1kenobi/sigil/blob/main/packages/mcp/README.md) covers the protocol details.
 
+## Let an agent see a full-screen app: `sigil mcp`
+
+Everything above is for a command-line tool, whose result is text. A full-screen
+app's result is what it draws, and an agent that writes one can run a test but
+cannot see the screen. `sigil mcp`, in `@ttylabs/cli`, is an MCP server that
+closes that gap: it starts a program under a pseudo-terminal, presses keys, and
+hands the screen back as text. It is the toolchain's, not the app's, so there is
+nothing to add to the app:
+
+```sh
+claude mcp add sigil -- npx sigil mcp
+```
+
+It is a different thing from `mcpCommand()` above. That one runs each call in a
+fresh process, which is right for a command and cannot work for a screen: the app
+has to keep running between "press down" and "what is on screen now". Here a
+session does.
+
+| Tool         | What it does                                                                                |
+| ------------ | ------------------------------------------------------------------------------------------- |
+| `app_start`  | Runs `command` with `args`, in `cwd`, at `cols` by `rows`; answers a session id             |
+| `app_keys`   | Presses keys and answers the screen once the output has gone quiet                          |
+| `app_type`   | Types text, a line break being Enter, and answers the screen the same way                   |
+| `app_screen` | Reads the screen now: the rows, the cursor, the title and whether the program still runs    |
+| `app_wait`   | Waits for `text` to be on the screen, for `idle_ms` of quiet, or for the program to end     |
+| `app_resize` | Gives the terminal a new size, which the program hears as `SIGWINCH`                        |
+| `app_stop`   | Hangs the program up (and kills it if it ignores that), answers how it ended and its screen |
+
+A session of the `hello` example, as an agent sees it:
+
+```text
+app_start    { "command": "node", "args": ["dist/hello.mjs"], "cols": 60, "rows": 16 }
+             Started s1: node (pid 4121), 60x16. Use app_wait to see its screen.
+app_wait     { "session": "s1", "text": "hello, full screen" }
+app_keys     { "session": "s1", "keys": "enter down enter" }
+             ╭──────────────────────────────────────────────────────────╮
+             │ hello, full screen                                       │
+             │ Tab or the arrows move, Enter counts, q quits            │
+             │                                                          │
+             │  parser                                               1  │
+             │  canvas                                               1  │
+             │  layout                                               0  │
+             ...
+             │ 2 presses                                                │
+             ╰──────────────────────────────────────────────────────────╯
+             -- 60x16 | cursor hidden (last at row 14 col 3) | running
+```
+
+- **Keys are the spelling a key binding is written in.** `down`, `enter`,
+  `ctrl+c`, `alt+x`, `shift+tab`, `g g` for two presses; it is the grammar
+  `bind()` reads, so a binding `'ctrl+x ctrl+s'` is driven by `"ctrl+x ctrl+s"`.
+  What is sent is what a terminal would send for each key, given what the program
+  asked for. A key that is not one is an error that lists the names.
+- **The screen is plain cells.** Rows as drawn, trailing blanks cut, then a line
+  with the size, the cursor (row then column, from 0), the title and whether the
+  program is running. A full-screen app often shows its focus only as a colour, so
+  `format: "styled"` adds the runs of cells that are bold, coloured or
+  highlighted: `row 5 col 2-57: fg=ansi:7 bg=ansi:4`. `ansi:N` is a palette
+  colour and `#rrggbb` a 24-bit one.
+- **A program can draw before it reads the keyboard.** `app_wait` for its text and
+  then for a quiet moment (`app_wait` with nothing else) before the first key.
+  Waiting for `text` is what to do for a program that animates, since it never
+  goes quiet; a timeout is a result that says so, not an error.
+- **There is one output stream.** A pty gives a program one terminal, so what it
+  wrote to stderr is in the screen with the rest, and `app_stop` returns the
+  screen from just before it ended and what it left behind after.
+
+It starts **any program the server's user can run**, with the arguments and in the
+directory the client names, the way a shell tool does; there is no sandbox, and an
+MCP client's own approval of each tool call is the control. Every program is ended
+when the client closes its input, when the server gets `SIGTERM`, `SIGINT` or
+`SIGHUP`, and when it exits any other way -- a hangup first and a kill for what
+ignores it, with the process group of what it started. A server that is itself
+killed outright cannot do that; its terminals close with it, and the kernel hangs
+up what was on them, which ends a program that does not ignore the hangup.
+
+Not done, and a follow-up: a screenshot as a PNG, which an agent that can read
+images would use for a layout the text flattens.
+
 ## Which to use
 
 The `schema` command is already there. Returning data, annotations and prompts
@@ -273,3 +353,5 @@ that name their option cost a few properties per command, and they help every
 caller that has no terminal: an agent, a CI job, or a script. Add the skill when
 agents work in repositories that use your CLI, and the MCP server when you want
 an agent to call the commands as tools rather than through a shell.
+`sigil mcp` is for the one thing none of them show: what a full-screen app looks
+like while it runs.

@@ -1,0 +1,505 @@
+/**
+ * The tools `sigil mcp` serves: start a program under a pty, press keys, read
+ * the screen, wait, resize, stop (SIG-1268).
+ *
+ * A tool is a function from arguments to a result, and every failure an agent
+ * can cause -- a name that is not a session, a key that is not a key, a program
+ * that is not there -- is an `isError` result with a message it can act on, never
+ * a JSON-RPC error: the protocol was fine, the call was wrong.
+ */
+
+import { screenText, styleRuns } from './screen.ts';
+import { sizeOf, type Session, type WaitReason } from './session.ts';
+import { Sessions } from './sessions.ts';
+import { type ProtocolTool, type ToolResult } from '@ttylabs/mcp/protocol';
+
+/** How long a wait lasts when nothing says. */
+const DEFAULT_TIMEOUT_MS = 5000;
+
+/** The longest a wait may last, so a call cannot hold a session's agent for ever. */
+const MAX_TIMEOUT_MS = 600_000;
+
+/** How long output has to be quiet after a key for the screen to be read. */
+const DEFAULT_SETTLE_MS = 100;
+
+/** The longest a key waits for the screen to settle, which a spinner never lets it do. */
+const SETTLE_CAP_MS = 2000;
+
+/** How long output has to be quiet for `app_wait` with nothing else to wait for. */
+const DEFAULT_IDLE_MS = 300;
+
+/** What each wait's reason is called to the reader. */
+const REASONS: Record<WaitReason, string> = {
+  exit: 'the program ended',
+  idle: 'the screen went quiet',
+  text: 'the text appeared',
+  timeout: 'timed out',
+};
+
+const FORMAT = {
+  default: 'text',
+  description:
+    '"text" is the screen as plain cells. "styled" adds a list of the runs of cells that are not in the terminal\'s own colours -- bold, a colour, a highlighted row, which is how a focus shows.',
+  enum: ['text', 'styled'],
+  type: 'string',
+};
+
+const SESSION = { description: 'The session id app_start returned.', type: 'string' };
+
+const SCROLLBACK = {
+  description: 'Rows of history above the screen to include. Default 0.',
+  minimum: 0,
+  type: 'integer',
+};
+
+/**
+ * An argument that must be a string.
+ *
+ * @param args - The call's arguments.
+ * @param name - Which one.
+ * @returns It.
+ * @throws Where it is not a string.
+ */
+function text(args: Record<string, unknown>, name: string): string {
+  const value = args[name];
+  if (typeof value !== 'string') {
+    throw new TypeError(`Expected ${name} to be a string`);
+  }
+  return value;
+}
+
+/**
+ * An argument that, when there, must be a whole number in a range.
+ *
+ * @param args - The call's arguments.
+ * @param name - Which one.
+ * @param min - The least.
+ * @param max - The most.
+ * @returns It, or `undefined` where it was not given.
+ * @throws Where it is not a whole number in the range.
+ */
+function whole(
+  args: Record<string, unknown>,
+  name: string,
+  min: number,
+  max: number
+): number | undefined {
+  const value = args[name];
+  if (value === undefined) {
+    return undefined;
+  }
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) {
+    throw new RangeError(`Expected ${name} to be a whole number from ${min} to ${max}`);
+  }
+  return value;
+}
+
+/**
+ * The screen as a tool result: the text, and the facts about it in
+ * `structuredContent` -- without the lines, which would be said twice.
+ *
+ * @param session - The session.
+ * @param args - The call's arguments, for `format` and `scrollback`.
+ * @param waited - What a wait came to, to say beside the cursor.
+ * @returns The result.
+ */
+function screenResult(
+  session: Session,
+  args: Record<string, unknown>,
+  waited?: { reason: WaitReason; waitedMs: number }
+): ToolResult {
+  const format = args.format ?? 'text';
+  if (format !== 'text' && format !== 'styled') {
+    throw new TypeError('Expected format to be "text" or "styled"');
+  }
+  const scrollback = whole(args, 'scrollback', 0, 100_000);
+  const { emulator, exit } = session;
+  let body = screenText(emulator, exit, { scrollback });
+  if (waited !== undefined) {
+    body += ` | waited ${waited.waitedMs} ms: ${REASONS[waited.reason]}`;
+  }
+  if (format === 'styled') {
+    const runs = styleRuns(emulator);
+    body += `\n\nstyles (rows and columns count from 0 at the top left of the screen):\n${runs.length > 0 ? runs.join('\n') : "(none: every cell is in the terminal's own colours)"}`;
+  }
+  const { cursor } = emulator;
+  return {
+    content: [{ text: body, type: 'text' }],
+    structuredContent: {
+      altScreen: emulator.altScreen,
+      cols: emulator.cols,
+      cursor: { visible: cursor.visible, x: cursor.x, y: cursor.y },
+      exit: exit ?? null,
+      rows: emulator.rows,
+      running: exit === undefined,
+      session: session.id,
+      title: emulator.title,
+      ...(waited ? { waited } : {}),
+    },
+  };
+}
+
+/**
+ * Lets what was just sent land: waits for the output to go quiet, for as long
+ * as `settle_ms` says and no longer than the cap.
+ *
+ * @param session - The session.
+ * @param args - The call's arguments.
+ * @param signal - Ends the wait early.
+ */
+async function settle(
+  session: Session,
+  args: Record<string, unknown>,
+  signal: AbortSignal
+): Promise<void> {
+  const idleMs = whole(args, 'settle_ms', 0, SETTLE_CAP_MS) ?? DEFAULT_SETTLE_MS;
+  if (idleMs > 0) {
+    await session.wait({ idleMs, signal, timeoutMs: SETTLE_CAP_MS });
+  }
+}
+
+/**
+ * Turns a thrown error into the tool result the agent reads.
+ *
+ * @param err - What was thrown.
+ * @returns A failed result.
+ */
+function failed(err: unknown): ToolResult {
+  const message = err instanceof Error ? err.message : String(err);
+  return { content: [{ text: message, type: 'text' }], isError: true };
+}
+
+/**
+ * The tools, over a table of sessions.
+ *
+ * @param sessions - Where the sessions live.
+ * @returns The tools, in the order a first use meets them.
+ */
+export function driveTools(sessions: Sessions): ProtocolTool[] {
+  const tool = (
+    definition: Omit<ProtocolTool, 'call'> & {
+      run: (args: Record<string, unknown>, signal: AbortSignal) => Promise<ToolResult>;
+    }
+  ): ProtocolTool => ({
+    annotations: undefined,
+    ...definition,
+    call: async (args, call) => {
+      try {
+        return await definition.run(args, call.signal);
+      } catch (err) {
+        return failed(err);
+      }
+    },
+  });
+
+  return [
+    tool({
+      annotations: { destructiveHint: false, idempotentHint: false, openWorldHint: true },
+      description:
+        'Start a program under a pseudo-terminal and give it a session id. It runs until app_stop or until this server exits, when every session is killed. There is no shell: command is one program and args are its arguments, so to run a shell line use command "sh" with args ["-c", "..."]. This starts any program the server\'s user can run, in any directory they can reach. Follow with app_wait to see its first screen.',
+      inputSchema: {
+        additionalProperties: false,
+        properties: {
+          args: {
+            description: "The program's arguments.",
+            items: { type: 'string' },
+            type: 'array',
+          },
+          cols: {
+            default: 80,
+            description: 'Terminal width in cells.',
+            maximum: 1000,
+            minimum: 1,
+            type: 'integer',
+          },
+          command: {
+            description: 'The program: a name looked up on PATH, or a path.',
+            type: 'string',
+          },
+          cwd: { description: "The working directory. Default: the server's.", type: 'string' },
+          env: {
+            additionalProperties: { type: 'string' },
+            description: "Environment variables, over the server's own.",
+            type: 'object',
+          },
+          rows: {
+            default: 24,
+            description: 'Terminal height in cells.',
+            maximum: 1000,
+            minimum: 1,
+            type: 'integer',
+          },
+        },
+        required: ['command'],
+        type: 'object',
+      },
+      name: 'app_start',
+      run: async (args) => {
+        const argv = args.args ?? [];
+        if (!Array.isArray(argv) || argv.some((arg) => typeof arg !== 'string')) {
+          throw new TypeError('Expected args to be an array of strings');
+        }
+        const env = args.env;
+        if (
+          env !== undefined &&
+          (env === null ||
+            typeof env !== 'object' ||
+            Array.isArray(env) ||
+            Object.values(env).some((value) => typeof value !== 'string'))
+        ) {
+          throw new TypeError('Expected env to be an object of strings');
+        }
+        if (args.cwd !== undefined && typeof args.cwd !== 'string') {
+          throw new TypeError('Expected cwd to be a string');
+        }
+        const session = await sessions.start({
+          args: argv as string[],
+          cols: sizeOf(args.cols, 80, 'cols'),
+          command: text(args, 'command'),
+          cwd: args.cwd as string | undefined,
+          env: env as Record<string, string> | undefined,
+          rows: sizeOf(args.rows, 24, 'rows'),
+        });
+        const { emulator } = session;
+        return {
+          content: [
+            {
+              text: `Started ${session.id}: ${session.command} (pid ${session.pid}), ${emulator.cols}x${emulator.rows}. Use app_wait to see its screen.`,
+              type: 'text',
+            },
+          ],
+          structuredContent: {
+            cols: emulator.cols,
+            pid: session.pid,
+            rows: emulator.rows,
+            session: session.id,
+          },
+        };
+      },
+      title: 'Start a program under a pty',
+    }),
+
+    tool({
+      annotations: { destructiveHint: false, idempotentHint: false, openWorldHint: true },
+      description:
+        'Press keys in a session and return the screen once it has gone quiet. Keys are separated by spaces and spelled as a sigil key binding is: single characters (q, A, /), names (enter, escape, tab, space, backspace, up, down, left, right, home, end, pageup, pagedown, f1..f12), and modifiers joined with + (ctrl+c, alt+x, shift+tab). Use app_type for text. Shift is written by case for a character: A, not shift+a.',
+      inputSchema: {
+        additionalProperties: false,
+        properties: {
+          format: FORMAT,
+          keys: {
+            description: 'For example "down down enter" or "ctrl+x ctrl+s".',
+            type: 'string',
+          },
+          scrollback: SCROLLBACK,
+          session: SESSION,
+          settle_ms: {
+            default: DEFAULT_SETTLE_MS,
+            description: `How long the output has to be quiet before the screen is read, at most ${SETTLE_CAP_MS}. 0 returns at once.`,
+            maximum: SETTLE_CAP_MS,
+            minimum: 0,
+            type: 'integer',
+          },
+        },
+        required: ['session', 'keys'],
+        type: 'object',
+      },
+      name: 'app_keys',
+      run: async (args, signal) => {
+        const session = sessions.get(args.session);
+        session.press(text(args, 'keys'));
+        await settle(session, args, signal);
+        return screenResult(session, args);
+      },
+      title: 'Press keys',
+    }),
+
+    tool({
+      annotations: { destructiveHint: false, idempotentHint: false, openWorldHint: true },
+      description:
+        'Type text into a session, as a keyboard would, and return the screen once it has gone quiet. A line break is the Enter key. With paste, the text goes as one bracketed paste where the program asked for them.',
+      inputSchema: {
+        additionalProperties: false,
+        properties: {
+          format: FORMAT,
+          paste: { default: false, description: 'Send the text as a paste.', type: 'boolean' },
+          scrollback: SCROLLBACK,
+          session: SESSION,
+          settle_ms: {
+            default: DEFAULT_SETTLE_MS,
+            description: `How long the output has to be quiet before the screen is read, at most ${SETTLE_CAP_MS}. 0 returns at once.`,
+            maximum: SETTLE_CAP_MS,
+            minimum: 0,
+            type: 'integer',
+          },
+          text: { description: 'What to type.', type: 'string' },
+        },
+        required: ['session', 'text'],
+        type: 'object',
+      },
+      name: 'app_type',
+      run: async (args, signal) => {
+        const session = sessions.get(args.session);
+        session.type(text(args, 'text'), args.paste === true);
+        await settle(session, args, signal);
+        return screenResult(session, args);
+      },
+      title: 'Type text',
+    }),
+
+    tool({
+      annotations: {
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+        readOnlyHint: true,
+      },
+      description:
+        'Read the screen of a session now: the rows as drawn, the cursor, the title and whether the program is still running. With format "styled", also the runs of cells that are bold, coloured or highlighted.',
+      inputSchema: {
+        additionalProperties: false,
+        properties: { format: FORMAT, scrollback: SCROLLBACK, session: SESSION },
+        required: ['session'],
+        type: 'object',
+      },
+      name: 'app_screen',
+      run: async (args) => screenResult(sessions.get(args.session), args),
+      title: 'Read the screen',
+    }),
+
+    tool({
+      annotations: {
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+        readOnlyHint: true,
+      },
+      description: `Wait until the screen shows text, goes quiet for idle_ms, or the program ends -- whichever comes first -- or timeout_ms passes, and return the screen. With nothing to wait for, it waits for ${DEFAULT_IDLE_MS} ms of quiet. A program that animates never goes quiet, so wait for its text instead. A timeout is not an error: the result says why the wait ended.`,
+      inputSchema: {
+        additionalProperties: false,
+        properties: {
+          exit: {
+            default: false,
+            description: 'Wait for the program to end, with no default quiet period.',
+            type: 'boolean',
+          },
+          format: FORMAT,
+          idle_ms: {
+            description: 'Output has been quiet for this many milliseconds.',
+            minimum: 1,
+            type: 'integer',
+          },
+          scrollback: SCROLLBACK,
+          session: SESSION,
+          text: {
+            description:
+              'Text that is on the screen, matched exactly against its rows joined by line breaks.',
+            type: 'string',
+          },
+          timeout_ms: {
+            default: DEFAULT_TIMEOUT_MS,
+            description: `Give up after this long, at most ${MAX_TIMEOUT_MS}.`,
+            maximum: MAX_TIMEOUT_MS,
+            minimum: 1,
+            type: 'integer',
+          },
+        },
+        required: ['session'],
+        type: 'object',
+      },
+      name: 'app_wait',
+      run: async (args, signal) => {
+        const session = sessions.get(args.session);
+        const wanted = args.text;
+        if (wanted !== undefined && typeof wanted !== 'string') {
+          throw new TypeError('Expected text to be a string');
+        }
+        let idleMs = whole(args, 'idle_ms', 1, MAX_TIMEOUT_MS);
+        if (idleMs === undefined && wanted === undefined && args.exit !== true) {
+          idleMs = DEFAULT_IDLE_MS;
+        }
+        const waited = await session.wait({
+          idleMs,
+          signal,
+          text: wanted,
+          timeoutMs: whole(args, 'timeout_ms', 1, MAX_TIMEOUT_MS) ?? DEFAULT_TIMEOUT_MS,
+        });
+        return screenResult(session, args, waited);
+      },
+      title: 'Wait for the screen',
+    }),
+
+    tool({
+      annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      description:
+        'Give a session a new terminal size. The program is told by SIGWINCH and redraws; follow with app_wait to see it.',
+      inputSchema: {
+        additionalProperties: false,
+        properties: {
+          cols: { maximum: 1000, minimum: 1, type: 'integer' },
+          format: FORMAT,
+          rows: { maximum: 1000, minimum: 1, type: 'integer' },
+          scrollback: SCROLLBACK,
+          session: SESSION,
+        },
+        required: ['session', 'cols', 'rows'],
+        type: 'object',
+      },
+      name: 'app_resize',
+      run: async (args, signal) => {
+        const session = sessions.get(args.session);
+        session.resize(sizeOf(args.cols, 0, 'cols'), sizeOf(args.rows, 0, 'rows'));
+        await settle(session, args, signal);
+        return screenResult(session, args);
+      },
+      title: 'Resize',
+    }),
+
+    tool({
+      annotations: { destructiveHint: true, idempotentHint: false, openWorldHint: false },
+      description:
+        'End a session: hang the program up as closing its terminal would, kill it if it has not gone within a second and a half (or at once with force), forget the session, and return how it ended with the screen from just before and, where the program left output behind, after. A pty has one output stream, so what the program wrote to stderr is in the screen, not apart from it.',
+      inputSchema: {
+        additionalProperties: false,
+        properties: {
+          force: { default: false, description: 'Kill at once (SIGKILL).', type: 'boolean' },
+          scrollback: SCROLLBACK,
+          session: SESSION,
+        },
+        required: ['session'],
+        type: 'object',
+      },
+      name: 'app_stop',
+      run: async (args) => {
+        const session = sessions.get(args.session);
+        // read before the hangup: a full-screen program leaves the alternate
+        // screen as it ends, so what it was showing is gone from the emulator
+        // by the time it has exited
+        const before = screenResult(session, { scrollback: args.scrollback });
+        const { exit } = await sessions.stop(args.session, args.force === true);
+        const after = screenResult(session, { scrollback: args.scrollback });
+        const drew = session.emulator.text().some((line) => line !== '');
+        const body = (result: ToolResult): string => {
+          const first = result.content[0];
+          return first?.type === 'text' ? first.text : '';
+        };
+        return {
+          content: [
+            {
+              text: `${session.id} ${
+                exit.signal ? `ended by ${exit.signal}` : `exited with code ${exit.code}`
+              }.\n\nThe screen just before it was stopped:\n${body(before)}${
+                drew
+                  ? `\n\nThe screen after it ended, where it left something behind:\n${body(after)}`
+                  : ''
+              }`,
+              type: 'text',
+            },
+          ],
+          structuredContent: { exit, session: session.id },
+        };
+      },
+      title: 'Stop a program',
+    }),
+  ];
+}

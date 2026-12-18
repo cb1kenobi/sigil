@@ -292,6 +292,19 @@
       ]
     },
     {
+      "args": [],
+      "default": false,
+      "hidden": false,
+      "options": [],
+      "path": [
+        "mcp"
+      ],
+      "runnable": true,
+      "tokens": [
+        "mcp"
+      ]
+    },
+    {
       "args": [
         {
           "choices": [],

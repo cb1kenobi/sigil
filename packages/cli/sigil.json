@@ -3,8 +3,12 @@
     // `oxc-parser` and `rolldown` are JavaScript around a native `.node`
     // binding, and nothing inlines one of those -- so they stay imports and
     // npm installs them. `@ttylabs/sigil` is external because this is a
-    // devDependency of an app rather than part of what the app ships.
-    "external": ["@ttylabs/sigil", "oxc-parser", "rolldown"],
+    // devDependency of an app rather than part of what the app ships. The two
+    // `@ttylabs` packages are `sigil mcp`'s and are imports for different
+    // reasons: `@ttylabs/pty` cannot be inlined under Node, which is what its
+    // manifest says, and `@ttylabs/mcp` is the protocol layer an app's own
+    // `mcpCommand()` shares, so there is one copy of it to install.
+    "external": ["@ttylabs/mcp", "@ttylabs/pty", "@ttylabs/sigil", "oxc-parser", "rolldown"],
 
     // 203 kB of maps against 38 kB of code, published with the package.
     "sourcemap": false

@@ -1,0 +1,62 @@
+/**
+ * `sigil mcp`: the server, its signal handling, and the promise that every
+ * program it started ends with it (SIG-1268).
+ *
+ * The protocol is `@ttylabs/mcp/protocol`'s, which `mcpCommand()` serves an
+ * app's own commands over too; what is here is only which tools to hand it.
+ */
+
+import { Sessions } from './sessions.ts';
+import { driveTools } from './tools.ts';
+import { serveTools } from '@ttylabs/mcp/protocol';
+import { constants } from 'node:os';
+
+/** What the agent is told when it connects, which is the whole of how to use the tools. */
+export const INSTRUCTIONS = `Drives a full-screen terminal program the way a person at a keyboard would. app_start runs a program under a pseudo-terminal and returns a session id. app_wait returns its screen as text once it has drawn. app_keys presses keys (down enter ctrl+c) and app_type types text; both return the screen when the output has gone quiet. app_screen reads the screen again, app_resize changes its size, and app_stop ends the program and returns how it ended. A program runs until it is stopped or this server exits, and then it is killed. app_start runs any program the server's user can run.`;
+
+/**
+ * The signals that end the server, and the exit status each is conventionally
+ * reported as: 128 and the signal's number.
+ */
+const ENDING = ['SIGHUP', 'SIGINT', 'SIGTERM'] as const;
+
+/**
+ * Serves the tools over stdin and stdout until stdin closes.
+ *
+ * Every session is ended when stdin closes, when a signal ends the server, and
+ * -- synchronously, killing what is left -- when the process exits any other
+ * way. A server that is itself killed outright cannot do any of it; the ptys
+ * close with it and the kernel hangs up each session, which is the one thing
+ * left standing between that and a program nobody is looking at.
+ *
+ * @param version - What `initialize` reports.
+ */
+export async function serveDriver(version: string): Promise<void> {
+  const sessions = new Sessions();
+
+  const onExit = (): void => sessions.killNow();
+  process.on('exit', onExit);
+
+  const handlers = ENDING.map((signal) => {
+    const handler = (): void => {
+      void sessions.closeAll().finally(() => process.exit(128 + (constants.signals[signal] ?? 0)));
+    };
+    process.once(signal, handler);
+    return [signal, handler] as const;
+  });
+
+  try {
+    await serveTools({
+      instructions: INSTRUCTIONS,
+      name: 'sigil',
+      tools: driveTools(sessions),
+      version,
+    });
+  } finally {
+    await sessions.closeAll();
+    for (const [signal, handler] of handlers) {
+      process.off(signal, handler);
+    }
+    process.off('exit', onExit);
+  }
+}

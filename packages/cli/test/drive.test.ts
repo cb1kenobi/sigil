@@ -1,0 +1,331 @@
+import { endClients, hello, McpClient } from './drive-client.ts';
+import { existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterEach, describe, expect, it } from 'vitest';
+
+/**
+ * `sigil mcp`: an agent starts a full-screen app, presses keys and reads the
+ * screen (SIG-1268).
+ *
+ * Every test is end to end: the server is a real child process speaking JSON-RPC
+ * on its stdio, the program is a real one under a real pty, and what is asserted
+ * is what an agent would read. `examples/hello` is the app a screen is read
+ * from, so it has to be built, which `pnpm test` does first.
+ */
+
+const here = dirname(fileURLToPath(import.meta.url));
+const fixture = (name: string): string => join(here, 'fixtures', 'drive', name);
+
+/** A test that starts a server, a program and a wait for each of them has a lot of node to start. */
+const SLOW = 60_000;
+
+afterEach(endClients);
+
+/**
+ * The session id out of an `app_start` answer.
+ *
+ * @param answer - What `app_start` answered.
+ * @returns The id.
+ */
+function sessionOf(answer: { structuredContent?: Record<string, unknown> }): string {
+  return String(answer.structuredContent?.session);
+}
+
+/** A running server with a program started in it. */
+async function started(
+  command: string,
+  args: string[],
+  extra: Record<string, unknown> = {}
+): Promise<{ client: McpClient; id: string }> {
+  const client = new McpClient();
+  await client.initialize();
+  const answer = await client.call('app_start', { args, command, ...extra });
+  expect(answer.isError, answer.content[0]?.text).toBeUndefined();
+  return { client, id: sessionOf(answer) };
+}
+
+describe('sigil mcp', () => {
+  it('should list the tools, and say how to use them', { timeout: SLOW }, async () => {
+    const client = new McpClient();
+    const info = await client.initialize();
+    expect(info.serverInfo).toMatchObject({ name: 'sigil' });
+    expect(String(info.instructions)).toContain('app_start');
+
+    const listed = await client.request('tools/list');
+    const tools = (listed.result as { tools: { inputSchema: unknown; name: string }[] }).tools;
+    expect(tools.map((tool) => tool.name)).toStrictEqual([
+      'app_start',
+      'app_keys',
+      'app_type',
+      'app_screen',
+      'app_wait',
+      'app_resize',
+      'app_stop',
+    ]);
+    for (const tool of tools) {
+      expect(tool.inputSchema, tool.name).toMatchObject({ type: 'object' });
+    }
+    client.close();
+    expect(await client.exited).toStrictEqual({ code: 0, signal: null });
+  });
+
+  describe('examples/hello', () => {
+    it('should count what Enter presses, as the screen says it', { timeout: SLOW }, async () => {
+      expect(existsSync(hello), `${hello} is not built; run pnpm build`).toBe(true);
+      const { client, id } = await started(process.execPath, [hello], { cols: 60, rows: 16 });
+
+      // the first frame, and then the app has had its moment to take the keyboard
+      const first = await client.text('app_wait', { session: id, text: 'hello, full screen' });
+      expect(first).toContain('0 presses');
+      expect(first).toContain('╭');
+      expect(first).toMatch(/-- 60x16 \| .*running \| waited \d+ ms: the text appeared/);
+      await client.text('app_wait', { session: id });
+
+      // Enter counts the row that has the focus, Down moves it
+      await client.text('app_keys', { session: id, keys: 'enter down enter' });
+      const counted = await client.text('app_wait', { session: id, text: '2 presses' });
+      expect(counted).toMatch(/│ +parser +1 +│/);
+      expect(counted).toMatch(/│ +canvas +1 +│/);
+      expect(counted).toMatch(/│ +layout +0 +│/);
+
+      // the focus is the one thing the text cannot say, and the styles can: a
+      // blue run along the row that has it
+      const styled = await client.text('app_screen', { format: 'styled', session: id });
+      expect(styled).toMatch(/^row 5 col \d+-\d+: .*bg=ansi:4/m);
+      expect(styled).toMatch(/^row 1 col \d+-\d+: bold$/m);
+
+      // q quits, and what the stop says is how it went
+      await client.text('app_keys', { keys: 'q', session: id });
+      const waited = await client.call('app_wait', { exit: true, session: id });
+      expect(waited.structuredContent).toMatchObject({
+        exit: { code: 0, signal: null },
+        running: false,
+        waited: { reason: 'exit' },
+      });
+      const stopped = await client.call('app_stop', { session: id });
+      expect(stopped.content[0]?.text).toContain(`${id} exited with code 0`);
+      expect(stopped.structuredContent).toMatchObject({ exit: { code: 0 }, session: id });
+
+      client.close();
+      expect(await client.exited).toStrictEqual({ code: 0, signal: null });
+    });
+  });
+
+  describe('a program that reads a line at a time', () => {
+    it(
+      'should take typed text, a resize and a key, and report the exit',
+      { timeout: SLOW },
+      async () => {
+        const { client, id } = await started(process.execPath, [fixture('echo.mjs')], {
+          cols: 40,
+          rows: 10,
+        });
+        const ready = await client.text('app_wait', { session: id, text: 'ready 40x10' });
+        expect(ready).toContain('ready 40x10');
+
+        // text is typed as a keyboard would, and a line break is Enter
+        const typed = await client.text('app_type', { session: id, text: 'hello there\n' });
+        expect(typed).toContain('got:hello there');
+
+        // a key spelt as a binding is
+        expect(await client.text('app_keys', { keys: 'a b c enter', session: id })).toContain(
+          'got:abc'
+        );
+
+        // a resize reaches the program, and the screen is its new size
+        const resized = await client.text('app_resize', { cols: 50, rows: 12, session: id });
+        expect(resized).toContain('50x12');
+        expect(await client.text('app_wait', { session: id, text: 'size 50x12' })).toContain(
+          'size 50x12'
+        );
+
+        // a wait that cannot be satisfied says so and is not an error
+        const timedOut = await client.call('app_wait', {
+          session: id,
+          text: 'never printed',
+          timeout_ms: 200,
+        });
+        expect(timedOut.isError).toBeUndefined();
+        expect(timedOut.structuredContent).toMatchObject({ waited: { reason: 'timeout' } });
+
+        // Ctrl-C is a key like another, and ends this program with its own code
+        const stopped = await client.text('app_keys', { keys: 'ctrl+c', session: id });
+        expect(stopped).toContain('^C seen');
+        const ended = await client.call('app_stop', { session: id });
+        expect(ended.structuredContent).toMatchObject({ exit: { code: 7 } });
+
+        client.close();
+        await client.exited;
+      }
+    );
+
+    it('should give the program its exit code where it chose one', { timeout: SLOW }, async () => {
+      const { client, id } = await started(process.execPath, [fixture('echo.mjs')]);
+      await client.text('app_wait', { session: id, text: 'ready' });
+      await client.text('app_type', { session: id, text: 'quit 3\n', settle_ms: 0 });
+      const waited = await client.call('app_wait', { exit: true, session: id });
+      expect(waited.structuredContent).toMatchObject({ exit: { code: 3 }, running: false });
+      client.close();
+      await client.exited;
+    });
+
+    it(
+      'should hang a program up that is stopped, and say how it ended',
+      { timeout: SLOW },
+      async () => {
+        const { client, id } = await started(process.execPath, [fixture('echo.mjs')]);
+        await client.text('app_wait', { session: id, text: 'ready' });
+        const stopped = await client.call('app_stop', { session: id });
+        // node's default for a hangup is to end, by that signal; Windows has no signals
+        if (process.platform !== 'win32') {
+          expect(stopped.structuredContent).toMatchObject({
+            exit: { code: null, signal: 'SIGHUP' },
+          });
+        }
+        // and the session is gone
+        const again = await client.call('app_screen', { session: id });
+        expect(again.isError).toBe(true);
+        expect(again.content[0]?.text).toContain(`no session "${id}"`);
+        client.close();
+        await client.exited;
+      }
+    );
+  });
+
+  describe('a call that is wrong', () => {
+    it(
+      'should answer with an error the agent can act on, and go on serving',
+      { timeout: SLOW },
+      async () => {
+        const { client, id } = await started(process.execPath, [fixture('echo.mjs')]);
+        await client.text('app_wait', { session: id, text: 'ready' });
+
+        const key = await client.call('app_keys', { keys: 'bogus+', session: id });
+        expect(key.isError).toBe(true);
+        expect(key.content[0]?.text).toContain('Unknown key name "bogus+"');
+
+        const missing = await client.call('app_start', { command: 'sigil-no-such-program' });
+        expect(missing.isError).toBe(true);
+        expect(missing.content[0]?.text).toMatch(/ENOENT|not found|no such/i);
+
+        const directory = await client.call('app_start', {
+          command: process.execPath,
+          cwd: fixture('no-such-directory'),
+        });
+        expect(directory.isError).toBe(true);
+
+        const size = await client.call('app_resize', { cols: 0, rows: 5, session: id });
+        expect(size.isError).toBe(true);
+        expect(size.content[0]?.text).toContain('cols');
+
+        const session = await client.call('app_screen', { session: 's99' });
+        expect(session.isError).toBe(true);
+        expect(session.content[0]?.text).toContain(`the sessions are: ${id}`);
+
+        const named = await client.call('app_start', { args: [1], command: process.execPath });
+        expect(named.isError).toBe(true);
+
+        // and the session that was there is as it was
+        expect(await client.text('app_screen', { session: id })).toContain('ready');
+        client.close();
+        await client.exited;
+      }
+    );
+  });
+});
+
+/**
+ * The promise a server makes: every program it started ends with it.
+ *
+ * What is asked is whether the process ids are alive, and so it is asked of the
+ * kernel: a program and the child it holds, both named on the screen by the
+ * fixture. Gone is `ESRCH` from `kill(pid, 0)`. Windows has no process groups to
+ * kill and no signals to send the server, so only the way every client ends a
+ * server there -- closing its stdin -- is held on that platform.
+ */
+describe('a server that ends', () => {
+  /** Whether a process is there. */
+  function alive(pid: number): boolean {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (err) {
+      return (err as NodeJS.ErrnoException).code === 'EPERM';
+    }
+  }
+
+  /** Waits for a process to be gone, which is a turn or two of the kernel's reaping. */
+  async function gone(pid: number): Promise<boolean> {
+    for (let waited = 0; waited < 10_000; waited += 50) {
+      if (!alive(pid)) {
+        return true;
+      }
+      await new Promise((settle) => setTimeout(settle, 50));
+    }
+    return false;
+  }
+
+  /** A server holding a program, and the two process ids that program printed. */
+  async function holding(mode: 'ignore' | 'plain'): Promise<{
+    client: McpClient;
+    held: number;
+    program: number;
+  }> {
+    const { client, id } = await started(process.execPath, [fixture('hold.mjs'), mode]);
+    const screen = await client.text('app_wait', { session: id, text: 'pids ' });
+    const [, program, held] = /pids (\d+) (\d+)/.exec(screen) ?? [];
+    expect(program, screen).toBeDefined();
+    expect(alive(Number(program))).toBe(true);
+    expect(alive(Number(held))).toBe(true);
+    return { client, held: Number(held), program: Number(program) };
+  }
+
+  it('should kill what it started when stdin closes', { timeout: SLOW }, async () => {
+    const { client, held, program } = await holding('plain');
+    client.close();
+    expect(await client.exited).toStrictEqual({ code: 0, signal: null });
+    expect(await gone(program), 'the program').toBe(true);
+    expect(await gone(held), 'what the program started').toBe(true);
+  });
+
+  it(
+    'should kill a program that ignores the hangup, and what it started',
+    { timeout: SLOW },
+    async () => {
+      const { client, held, program } = await holding('ignore');
+      client.close();
+      await client.exited;
+      expect(await gone(program), 'the program').toBe(true);
+      // a process group is POSIX's, and Windows ends what is on a console with it
+      if (process.platform !== 'win32') {
+        expect(await gone(held), 'what the program started').toBe(true);
+      }
+    }
+  );
+
+  describe.skipIf(process.platform === 'win32')('by a signal', () => {
+    it.each(['SIGTERM', 'SIGINT', 'SIGHUP'] as const)(
+      'should kill what it started on %s',
+      { timeout: SLOW },
+      async (signal) => {
+        const { client, held, program } = await holding('ignore');
+        client.child.kill(signal);
+        const exit = await client.exited;
+        // the conventional status for being ended by a signal: 128 and its number
+        expect(exit.code).toBeGreaterThan(128);
+        expect(await gone(program), 'the program').toBe(true);
+        expect(await gone(held), 'what the program started').toBe(true);
+      }
+    );
+
+    it('should leave nothing running when it is killed outright', { timeout: SLOW }, async () => {
+      // nothing in the server runs at SIGKILL, so what ends the program is the
+      // terminal closing under it: the kernel hangs the session up
+      const { client, program } = await holding('plain');
+      client.child.kill('SIGKILL');
+      await client.exited;
+      expect(await gone(program), 'the program').toBe(true);
+    });
+  });
+});
