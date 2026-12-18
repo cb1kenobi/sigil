@@ -445,7 +445,10 @@ That needs the package installed where the app runs, which an app that lists it 
 `dependencies` already has. It is not specific to addons, and an app whose inlined
 packages declare nothing the bundle left out installs no hook and pays for none. It
 cannot answer a lookup by file system -- `readdirSync()` of a directory beside the
-file that moved -- since no loader sees one.
+file that moved -- since no loader sees one. Under Bun a lookup made with
+`import()` is not answered either, since Bun gives a hook only what `require()`
+and `createRequire()` ask; Node answers both. And the shared form of an extension
+(`extension.shared.mjs`) imports its runtime from the host and gets no hook.
 
 **What is carried is the addon of the machine that built it**: its operating
 system, its architecture and, on Linux, its C library. A build that carries an

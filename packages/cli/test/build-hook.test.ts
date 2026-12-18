@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -24,7 +25,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 const addon = exampleAddon();
 const bun = whichSync('bun');
-const here = dirname(new URL(import.meta.url).pathname);
+const here = dirname(fileURLToPath(import.meta.url));
 
 /** The platform package a package that picks one by `process` asks for, on this machine. */
 const PLATFORM = `resolver-${process.platform}-${process.arch}`;
@@ -262,7 +263,10 @@ describe.skipIf(addon === undefined)(
   'a built app that inlines a package that finds its addon at run time',
   () => {
     /** The apps, built once: each case runs the same output under each runtime. */
-    const apps = {} as Record<'listed' | 'transitive' | 'unlisted', { out: string; root: string }>;
+    const apps = {} as Record<
+      'imported' | 'listed' | 'transitive' | 'unlisted',
+      { out: string; root: string }
+    >;
     let said: Record<keyof typeof apps, string>;
 
     beforeAll(async () => {
@@ -288,14 +292,37 @@ describe.skipIf(addon === undefined)(
         entry: 'resolver',
       });
 
+      // a package that asks with `import()`, which Node's hook is asked about and Bun's is not
+      const imported = pnpmApp(
+        {
+          picker: {
+            direct: true,
+            files: {
+              'index.js': 'export default (await import(`plat-${process.platform}`)).default;\n',
+            },
+            manifest: {
+              optionalDependencies: { [`plat-${process.platform}`]: '1.0.0' },
+              type: 'module',
+            },
+            siblings: [`plat-${process.platform}`],
+          },
+          [`plat-${process.platform}`]: {
+            files: { 'index.js': 'export default { xxh64: 1 };\n' },
+            manifest: { type: 'module' },
+          },
+        },
+        { entry: 'picker' }
+      );
+
       said = {
+        imported: await sigil('build', imported),
         listed: await sigil('build', listed),
         transitive: await sigil('build', transitive),
         unlisted: await sigil('build', unlisted),
       };
       expect(process.exitCode, JSON.stringify(said)).toBeFalsy();
 
-      for (const [name, root] of Object.entries({ listed, transitive, unlisted })) {
+      for (const [name, root] of Object.entries({ imported, listed, transitive, unlisted })) {
         apps[name as keyof typeof apps] = { out: join(root, 'dist'), root };
       }
     }, 240_000);
@@ -336,6 +363,15 @@ describe.skipIf(addon === undefined)(
         });
       });
     }
+
+    it('should find a package an inlined package imports at run time under node, which answers an import() as well as a require()', () => {
+      const { out, root } = apps.imported;
+      const ran = runBuilt('node', join(out, 'buildable.mjs'), root);
+
+      expect(ran.stderr).toBe('');
+      expect(ran.stdout).toMatch(/^number MODULE_NOT_FOUND\n$/);
+      expect(ran.status).toBe(0);
+    });
 
     it('should fail where the inlined package is not installed, which is the one thing an unlisted package needs', () => {
       const away = tempDir('sigil-build-hook-bare-');
@@ -475,4 +511,23 @@ describe('what the hook is told', () => {
     ]);
     expect(carriedAddons(root, ['nobody']).addons).toEqual([]);
   });
+
+  it('should not count a listed package that carries nothing as matched because another one carries a file', async () => {
+    const root = pnpmApp({ ...resolverPackages(), ...PLAIN }, { entry: 'resolver' });
+
+    expect(carriedAddons(root, ['resolver', 'outer']).matched).toEqual(['resolver']);
+
+    writeFileSync(
+      join(root, 'sigil.json'),
+      JSON.stringify({ build: { addons: ['resolver', 'outer'] } })
+    );
+
+    const output = await sigil('build', root);
+
+    expect(process.exitCode, output).toBeFalsy();
+    expect(output).toContain(
+      '"build.addons" lists "outer", but no native addon is reached from it'
+    );
+    expect(output).not.toContain('lists "resolver"');
+  }, 60_000);
 });

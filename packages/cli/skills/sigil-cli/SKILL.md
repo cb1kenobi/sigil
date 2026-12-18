@@ -260,7 +260,8 @@ does not run at build time. What follows from that:
   installed directory of the inlined package that declares it in
   `dependencies` or `optionalDependencies`. The package must be installed where the
   app runs. An app whose inlined packages declare nothing the bundle left out
-  has no hook.
+  has no hook. Under Bun only a CommonJS lookup is answered, not a dynamic `import`, and
+  a lookup by file system is answered by neither runtime.
 - **A `sigil.extension` key makes the build write `extension.mjs` too.** An app
   whose `package.json` says `"sigil": { "extension": "./dist/extension.mjs" }`
   can be mounted into another sigil app as a command. `extension.mjs` exports a

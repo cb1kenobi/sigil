@@ -998,7 +998,7 @@ function hookResolution(
             return next(specifier, { ...context, parentURL: pathToFileURL(from).href });
           } catch {
             // and a `require()` is not: its parent is the module that called it, whatever the
-            // context says (measured, 24 and 26), so it is asked of a `require` made for the file
+            // context says (measured, 26.15), so it is asked of a `require` made for the file
           }
 
           try {

@@ -682,7 +682,7 @@ export function bunPrelude(embeds: readonly Embed[]): string {
  *
  * @param root - The app's root.
  * @param listed - `build.addons`.
- * @returns The files, and the listed names some package was found for.
+ * @returns The files, and the listed names whose own tree carries at least one of them.
  */
 export function carriedAddons(
   root: string,
@@ -709,24 +709,32 @@ export function carriedAddons(
   }
 
   const tree = new Map<string, TreePackage>();
+  const trees = new Map<string, TreePackage[]>();
   for (const [dir, name] of roots) {
-    matched.add(name);
-    for (const one of dependencyTree(dir, [dir])) {
+    const own = dependencyTree(dir, [dir]);
+    trees.set(name, [...(trees.get(name) ?? []), ...own]);
+    for (const one of own) {
       tree.set(one.dir, one);
     }
   }
 
   try {
     const target = hostTarget();
+    const libc = targetLibc(target);
 
-    return {
-      addons: addonsFor([...tree.values()], target, targetLibc(target)),
-      matched: [...matched],
-    };
+    // a listed name is matched when its own tree carries something, which is what keeps a package
+    // that carries nothing warned about when another listed package carries a file
+    for (const [name, own] of trees) {
+      if (addonsFor(own, target, libc).length > 0) {
+        matched.add(name);
+      }
+    }
+
+    return { addons: addonsFor([...tree.values()], target, libc), matched: [...matched] };
   } catch {
     // a host this toolchain cannot name has no target to hold a file to: nothing is carried that
     // the graph did not reach, which is what a build did before this
-    return { addons: [], matched: [...matched] };
+    return { addons: [], matched: [] };
   }
 }
 

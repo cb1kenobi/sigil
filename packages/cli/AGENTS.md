@@ -10109,14 +10109,21 @@ about what a valid app is would be the worse half of the feature.
   **Not covered, and said so.** A lookup that goes through the file system rather
   than the loader: rocksdb-js's first step, `readdirSync(build/Release)` beside
   its own file, is relative to the moved file and no hook sees it (it falls
-  through to the named package, which is the step this answers). A package
+  through to the named package, which is the step this answers). **Under Bun
+  only a `require()` is answered, not an `import()`**: Node's `registerHooks()` is
+  asked about both, and Bun asks the patched `_resolveFilename()` for
+  `require()` and `createRequire()` alone -- reproduced with an inlined ESM
+  package doing `await import(\`plat-${process.platform}\`)`, which found its
+  package under Node and failed under `bun --no-install`. `Bun.plugin()`'s
+  `onResolve`is not asked for a failed one, as recorded above, so there is
+  nothing to hook; the Node half is pinned by`build-hook.test.ts`and the Bun
+  half is a limit of Bun's, not a choice. A package
   installed under an alias is found by the name its manifest gives, not the
-  directory it is in. An app's `@ttylabs/sigil` older than this one fails the
-  build with rolldown's `MISSING_EXPORT` for `installBuildHook`, as one older than
-  SIG-1246 does for `requireAddon`: `@ttylabs/cli` pins the version it was built
+  directory it is in. An app's`@ttylabs/sigil`older than this one fails the
+  build with rolldown's`MISSING_EXPORT`for`installBuildHook`, as one older than
+  SIG-1246 does for `requireAddon`: `@ttylabs/cli`pins the version it was built
   with. Node 22 is **not measured locally** -- no Node 22 is installed here and
-  downloading one was refused -- so whether `registerHooks()` sees a
-  `createRequire().resolve()` there is for CI's `node: [22, 24, 26]` matrix.
+  downloading one was refused -- so whether`registerHooks()`sees a`createRequire().resolve()`there is for CI's`node: [22, 24, 26]` matrix.
 
   Pinned by `test/build-hook.test.ts`: a real `sigil build` over an app laid out
   as pnpm lays one out (the store, a link from the app for what it depends on and

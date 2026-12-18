@@ -31,7 +31,7 @@ import { ADDON_REQUIRE_PRELUDE } from '@ttylabs/sigil/internal/addon';
 import { createHash } from 'node:crypto';
 import { closeSync, openSync, readFileSync, readSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import type { Plugin } from 'rolldown';
+import type { Plugin, TransformPluginContext } from 'rolldown';
 
 /** The subpath of `@ttylabs/sigil` the generated modules import. */
 const HELPER = '@ttylabs/sigil/internal/addon';
@@ -493,7 +493,7 @@ interface Resolver {
  *
  * @param context - The plugin context.
  * @param input - The module the bundle starts at.
- * @returns Its id, or `undefined` when the app's `@ttylabs/sigil` has no ${HELPER}.
+ * @returns Its id, or `undefined` when the app's `@ttylabs/sigil` has no `internal/addon`.
  */
 async function helperFor(context: Resolver, input: string): Promise<string | undefined> {
   return (await context.resolve(HELPER, input))?.id;
@@ -1288,15 +1288,23 @@ export function addonsBesidePlugin(options: BesideOptions): {
       },
     },
 
-    /** The entry imports the hook module first, so it runs before any module that resolves something. */
-    transform: {
-      filter: { id: { include: [/./] } },
-      handler(code: string, id: string) {
-        return hook === undefined || !this.getModuleInfo(id)?.isEntry
-          ? null
-          : { code: withHookImport(code), map: null };
-      },
-    },
+    /**
+     * The entry imports the hook module first, so it runs before any module that resolves
+     * something. Registered only for a build with a hook, so every other build does not cross into
+     * JavaScript for each module to be told nothing.
+     */
+    ...(hook === undefined
+      ? {}
+      : {
+          transform: {
+            filter: { id: { include: [/./] } },
+            handler(this: TransformPluginContext, code: string, id: string) {
+              return this.getModuleInfo(id)?.isEntry
+                ? { code: withHookImport(code), map: null }
+                : null;
+            },
+          },
+        }),
 
     load: {
       filter: { id: /(?:\.node|^sigil:addon-hook)$/ },
@@ -1470,8 +1478,9 @@ export function addonsBesidePlugin(options: BesideOptions): {
         }
       }
 
-      // a listed package that has addons in its tree is not unused for the graph never having
-      // reached them: the platform package a loader names at run time is in none
+      // a listed package whose own tree carries an addon is not unused for the graph never having
+      // reached it: the platform package a loader names at run time is in none. One that carries
+      // nothing is still warned about, whatever another listed package carries
       const found = new Set(hook?.listed);
       unused = carry.filter((name) => !used.has(name) && !found.has(name));
 
