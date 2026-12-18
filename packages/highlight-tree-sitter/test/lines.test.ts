@@ -648,7 +648,7 @@ describe('the lines of a highlighter', () => {
     // the area asks `start()` again for a whole write, and is told there is nothing
     text.set('{"b": 2}');
     flush();
-    expect(() => frame()).not.toThrow();
+    expect(frame().join('\n')).toContain('"b"');
     expect(highlight.lines.line('x', undefined as never).spans).toStrictEqual([]);
     expect(area).toBeDefined();
     input.stop();
