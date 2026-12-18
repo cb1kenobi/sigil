@@ -1,3 +1,4 @@
+import { writeExecutable } from '../../sigil/test/executable.ts';
 import { type Answer, endClients, McpClient } from './drive-client.ts';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -338,7 +339,7 @@ describe('sigil mcp --allow', () => {
         proj
       );
       const planted = join(proj, process.platform === 'win32' ? 'node.exe' : 'node');
-      writeFileSync(planted, '#!/bin/sh\necho planted\n', { mode: 0o755 });
+      writeExecutable(planted, '#!/bin/sh\necho planted\n');
       const message = await refused(client, { args: [where], command: 'node' });
       expect(message).toContain('not one of the commands');
       // the file is found as `PATHEXT` spells it, which is not how it was written
