@@ -2,6 +2,7 @@ import { COMPONENTS, componentHref } from '../src/lib/components.ts';
 import {
   CORPORA,
   CORPUS_CAP,
+  MODULE_OVERRIDES,
   approximateTokens,
   corpusForSegment,
   corpusOf,
@@ -340,16 +341,37 @@ describe('the corpora', () => {
         assert.ok(at >= from, `${corpus.id}: ${page.href} is missing or out of order`);
         from = at;
       }
-      assert.deepEqual(
-        inCorpus.get(corpus.id)!.map((page) => page.href),
-        pages.filter((page) => corpusOf(page) === corpus.id).map((page) => page.href)
+    }
+  });
+
+  it('should read the testing, extensions and reference APIs with their guides', () => {
+    const corpusOfHref = (href: string) => corpusOf(pages.find((page) => page.href === href)!);
+    assert.equal(corpusOfHref('/docs/modules/testing'), corpusOfHref('/docs/testing'));
+    assert.equal(corpusOfHref('/docs/modules/extensions'), corpusOfHref('/docs/extensions'));
+    assert.equal(corpusOfHref('/docs/modules/reference'), corpusOfHref('/reference'));
+    for (const slug of Object.keys(MODULE_OVERRIDES)) {
+      assert.ok(
+        pages.some((page) => page.href === `/docs/modules/${slug}`),
+        slug
       );
     }
   });
 
+  it('should be served by a route that names the same segments', () => {
+    // `lands()` is built from the same list as the addresses, so it cannot see a
+    // route that moved or stopped naming `.txt`, and every link would be a 404
+    const route = readFileSync(
+      join(process.cwd(), 'src', 'app', 'llms-full', '[corpus]', 'route.ts'),
+      'utf-8'
+    );
+    assert.match(route, /corpusSegment\(corpus\.id\)/u);
+    assert.match(route, /corpusForSegment\(corpus\)/u);
+    assert.match(route, /dynamicParams = false/u);
+  });
+
   it('should keep each corpus one fetch’s worth', () => {
     // SIG-1269: the whole docs were 1,146,221 bytes, about 290k tokens, and the
-    // cap on that one file had been raised twice (SIG-1038). A corpus over this
+    // cap on that one file had been raised once (SIG-1038) and was 54 kB away. A corpus over this
     // is moved to another by a line in `corpora.ts`, and not trimmed.
     for (const [id, text] of corpora) {
       assert.ok(Buffer.byteLength(text, 'utf8') < CORPUS_CAP, id);
@@ -362,7 +384,7 @@ describe('the corpora', () => {
 
   it('should have the version, the area and the way to the other corpora at the top of each', () => {
     for (const corpus of CORPORA) {
-      const top = corpora.get(corpus.id)!.split('\n').slice(0, 4).join('\n');
+      const top = corpora.get(corpus.id)!.split('\n').slice(0, 6).join('\n');
       assert.ok(top.startsWith(`# sigil: ${corpus.title.toLowerCase()}`), corpus.id);
       assert.ok(top.includes(`v${VERSION}`), corpus.id);
       assert.ok(top.includes(`${SITE_URL}/llms-full.txt`), corpus.id);

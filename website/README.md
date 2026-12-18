@@ -202,8 +202,8 @@ is the list of them (SIG-1269).
   `.md`.
 - **`/llms-full.txt` is an index of corpora and not the whole docs, and that is
   deliberate (SIG-1269).** It was every page in one file, 1,146,221 bytes at the
-  time, about 290k tokens: more than an agent takes into one context, and past
-  a cap that had been raised once already (SIG-1038). The whole docs do not fit
+  time, about 290k tokens: more than an agent takes into one context, and 54 kB
+  under a cap that SIG-1038 had already raised once. The whole docs do not fit
   under any cap an agent can use, so there is no one file for them; the old
   address keeps answering, with each corpus, what it is for and about how large it
   is, and a link to it lands on that rather than on a 404. `src/lib/corpora.ts`
@@ -212,7 +212,7 @@ is the list of them (SIG-1269).
   not compile until it is placed. Each corpus is a filter over `docsPages()`, the
   sidebar's order, and **under `CORPUS_CAP`, 320,000 bytes: about 81k tokens at
   the 3.95 bytes a token the corpus measured**, so a corpus is well under the
-  100k tokens the split was for and the largest, at the split, was 279,983 bytes.
+  100k tokens the split was for and the largest, at the split, was 280,017 bytes.
   When one reaches it, move a page or a group to another corpus by editing a
   table there; do not shorten a guide to fit. `test/llms.test.ts` holds each
   page to being in exactly one corpus, each corpus under the cap, and the list to

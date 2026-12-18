@@ -10,8 +10,8 @@ import type { GUIDE_SLUGS } from './nav.ts';
  *
  * `llms-full.txt` was every page in one file, and at 1.15 MB, about 290k tokens,
  * it was the one file meant for an agent that no agent could read: more than
- * most take into one context, and it had already reached its cap twice
- * (SIG-1038). Shortening a guide to fit is the wrong fix, so the file is split
+ * most take into one context, and it had already reached its 1,000,000-byte cap
+ * once, which SIG-1038 raised to 1,200,000 and left it 54 kB under. Shortening a guide to fit is the wrong fix, so the file is split
  * at the places a reader's question already splits: someone writing a
  * command-line app does not need the layout engine, and someone building a
  * full-screen one does not need `sigil add`.
@@ -31,7 +31,7 @@ import type { GUIDE_SLUGS } from './nav.ts';
  * A corpus is under {@link CORPUS_CAP} bytes. The ticket's goal was well under
  * 100k tokens, and the corpus measured 3.95 bytes a token (1,146,221 bytes, about
  * 290k tokens), so 320,000 bytes is about 81k. The largest corpus at the split
- * was 279,983 bytes, so there is about 13% to grow into before it is a decision;
+ * was 280,017 bytes, so there is about 13% to grow into before it is a decision;
  * and what that decision is is moving a page or a group to another corpus, which
  * is a line in a table below, rather than trimming a guide.
  */
@@ -41,27 +41,27 @@ export const CORPORA = [
   {
     id: 'cli',
     title: 'Command-line apps',
-    when: 'Writing a command-line app: getting started, the parser (commands, options, arguments, hooks, routing), errors and exit codes, writing for agents, and the modules a parsed command line is made of.',
+    when: 'Writing a command-line app: getting started, the parser (commands, options, arguments, hooks, routing), errors and exit codes, writing for agents, About, and the modules a parsed command line is made of (help, output, errors, i18n, coercion, suggestions).',
   },
   {
     id: 'components',
     title: 'Prompts and output components',
-    when: 'Asking questions and reporting progress in a command: the prompts, spinner, progress bar, table and the other output components, each with its options and its captured output.',
+    when: 'Asking questions and reporting progress in a command: the prompts, spinner, progress bar, table and the other output components, each with its options and its captured output. The index here also lists the full-screen components, which are in the full-screen file.',
   },
   {
     id: 'full-screen',
     title: 'Full-screen apps',
-    when: 'Building an app that owns the whole terminal: the full-screen guide, the full-screen components, and the runner, renderer, terminal and input modules under them.',
+    when: 'Building an app that owns the whole terminal: the full-screen guide, the full-screen components, and the runner, renderer, terminal, input, form and vt (terminal emulator) modules under them.',
   },
   {
     id: 'drawing',
     title: 'Drawing and styling',
-    when: 'The layers a full-screen app is painted with: elements, templates, styles, themes, layout, the canvas, signals, and terminal text (ANSI, wrapping, width).',
+    when: 'The layers a full-screen app is painted with: elements, templates, styles, themes, layout, the canvas, signals, images (png), and terminal text (ANSI, wrapping, width).',
   },
   {
     id: 'toolchain',
     title: 'Toolchain, testing and extensions',
-    when: 'Testing, shipping and extending an app: the testing guide, telemetry, mounting and installing extensions, the `sigil` command reference, and the config, paths and update-check modules.',
+    when: 'Testing, shipping and extending an app: the testing guide, telemetry, mounting and installing extensions, the `sigil` command reference, the config, paths, which, trash and update-check modules, and the API modules for testing, extensions and `sigil reference`.',
   },
 ] as const;
 
@@ -114,13 +114,25 @@ const FAMILIES: Record<FamilyId, CorpusId> = {
   fullscreen: 'full-screen',
 };
 
-/** Where each group of modules goes. */
+/** Where each group of modules goes, unless a module is in `MODULE_OVERRIDES`. */
 const GROUPS: Record<ModuleGroupId, CorpusId> = {
   'terminal-text': 'drawing',
   drawing: 'drawing',
   'running-an-app': 'full-screen',
   'command-lines': 'cli',
   system: 'toolchain',
+};
+
+/**
+ * The modules that go with their guides rather than with their group: the
+ * testing, extensions and `sigil reference` APIs are in the command-lines or
+ * system groups by what they are, and read with the testing guide, the
+ * extensions guides and the command reference, which are in `toolchain`.
+ */
+export const MODULE_OVERRIDES: Readonly<Record<string, CorpusId>> = {
+  testing: 'toolchain',
+  extensions: 'toolchain',
+  reference: 'toolchain',
 };
 
 /**
@@ -151,7 +163,7 @@ export function corpusOf(page: DocsPage): CorpusId {
     case 'modules':
       return 'cli';
     case 'module':
-      return GROUPS[moduleEntry(slug)!.group];
+      return MODULE_OVERRIDES[slug] ?? GROUPS[moduleEntry(slug)!.group];
   }
 }
 

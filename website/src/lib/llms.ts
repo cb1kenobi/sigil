@@ -40,8 +40,8 @@ import { REPO_URL, SITE_NAME, TAGLINE, absoluteUrl } from './site.ts';
  * ## `llms-full.txt` is an index of corpora, not a corpus
  *
  * It was every page in one file, with a cap that fails `test/llms.test.ts`
- * when crossed, and it crossed it (SIG-1038, then SIG-1269): 1.15 MB, about 290k
- * tokens, is more than an agent takes into one context. Every page is still
+ * when crossed, which SIG-1038 raised once, to 1,200,000 bytes, and which the
+ * file was within 54 kB of again (SIG-1269): 1.15 MB, about 290k tokens, is more than an agent takes into one context. Every page is still
  * served, in one corpus per area (`corpora.ts`, at `/llms-full/<id>.txt`), each
  * under its own cap; `/llms-full.txt` keeps answering and now lists them, with
  * what each holds and about how large it is. The whole site did not fit under
@@ -184,7 +184,7 @@ export function llmsTxt(): string {
     `- [Full text, by area](${absoluteUrl('/llms-full.txt')}): the corpora below, and when to read each.`,
     ...CORPORA.map(
       (corpus) =>
-        `- [${corpus.title}](${corpusAddress(corpus.id)}): every page about it as one file, in this order. ${corpus.when}`
+        `- [${corpus.title}](${corpusAddress(corpus.id)}): ${corpus.when} Every page of it, as one file.`
     ),
     `- [Source](${REPO_URL}): the repository, and where to file an issue.`,
     `- [@ttylabs/sigil on npm](https://www.npmjs.com/package/@ttylabs/sigil): ${TAGLINE}`,
@@ -229,7 +229,9 @@ export function corpusTxt(
   const header = [
     `# ${SITE_NAME}: ${corpus.title.toLowerCase()}`,
     '',
-    `> ${corpus.when} ${SITE_NAME} v${sigilVersion()}. The other areas are listed at ${absoluteUrl('/llms-full.txt')} and every page is indexed at ${absoluteUrl('/llms.txt')}.`,
+    `> ${corpus.when}`,
+    '>',
+    `> ${SITE_NAME} v${sigilVersion()}. The other areas are listed at ${absoluteUrl('/llms-full.txt')} and every page is indexed at ${absoluteUrl('/llms.txt')}.`,
     '',
   ].join('\n');
 
