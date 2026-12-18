@@ -8,7 +8,7 @@
  * specification to drift from it, and `writeResult()` refuses a result it does
  * not accept.
  */
-import { describeMachine, finishMachine } from './machine.mjs';
+import { describeMachine, describeRevision, finishMachine } from './machine.mjs';
 import { versionOf } from './versions.mjs';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -44,9 +44,30 @@ export const SCHEMA_VERSION = 1;
  * @property {Record<string, string | number | boolean>} settings - Rounds, warmup and
  *   anything else that decides how the figures were taken, so two runs compare honestly.
  * @property {Machine} machine - Where it ran.
+ * @property {import('./machine.mjs').Revision} revision - Which checkout of this repository.
  * @property {Competitor[]} competitors - At least two.
  * @property {string[]} [notes] - What a reader needs to know that the figures do not say.
  */
+
+/** Every field a result may have; one that is not here is a field somebody added. */
+const RESULT_KEYS = [
+  'schema',
+  'suite',
+  'scenario',
+  'description',
+  'kind',
+  'startedAt',
+  'finishedAt',
+  'settings',
+  'machine',
+  'revision',
+  'competitors',
+  'notes',
+];
+const COMPETITOR_KEYS = ['name', 'package', 'version', 'timing', 'rounds', 'rss', 'notes'];
+
+/** What `Date.prototype.toISOString()` writes. */
+const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
 /** A suite or scenario name: lower case, digits and dashes, so it is a safe file name. */
 const NAME = /^[a-z0-9][a-z0-9-]*$/;
@@ -90,6 +111,9 @@ function checkSummary(value, where, errors) {
   if (!Number.isInteger(n) || n < 1) {
     errors.push(`${where}.n must be a positive integer`);
   }
+  if (min < 0) {
+    errors.push(`${where}.min must not be negative`);
+  }
   if (!(min <= median && median <= p95 && p95 <= max && min <= mean && mean <= max)) {
     errors.push(`${where} must satisfy min <= median <= p95 <= max, and min <= mean <= max`);
   }
@@ -118,6 +142,11 @@ export function validateResult(result) {
   if (!isObject(result)) {
     return ['a result must be an object'];
   }
+  for (const key of Object.keys(result)) {
+    if (!RESULT_KEYS.includes(key)) {
+      errors.push(`${key} is not a field of a result`);
+    }
+  }
   if (result.schema !== SCHEMA_VERSION) {
     errors.push(`schema must be ${SCHEMA_VERSION}`);
   }
@@ -132,8 +161,8 @@ export function validateResult(result) {
   }
   for (const key of ['startedAt', 'finishedAt']) {
     const value = result[key];
-    if (typeof value !== 'string' || Number.isNaN(Date.parse(value))) {
-      errors.push(`${key} must be an ISO 8601 date`);
+    if (typeof value !== 'string' || !ISO.test(value) || Number.isNaN(Date.parse(value))) {
+      errors.push(`${key} must be an ISO 8601 UTC date, as toISOString() writes it`);
     }
   }
   if (!isObject(result.settings)) {
@@ -171,6 +200,21 @@ export function validateResult(result) {
     }
   }
 
+  const revision = result.revision;
+  if (!isObject(revision)) {
+    errors.push('revision must be an object');
+  } else {
+    if (
+      revision.commit !== null &&
+      (typeof revision.commit !== 'string' || revision.commit === '')
+    ) {
+      errors.push('revision.commit must be a commit, or null when there is none');
+    }
+    if (typeof revision.dirty !== 'boolean') {
+      errors.push('revision.dirty must be a boolean');
+    }
+  }
+
   if (!Array.isArray(result.competitors) || result.competitors.length < 2) {
     errors.push('competitors must list at least two, because a benchmark compares');
   } else {
@@ -180,6 +224,11 @@ export function validateResult(result) {
       if (!isObject(competitor)) {
         errors.push(`${where} must be an object`);
         return;
+      }
+      for (const key of Object.keys(competitor)) {
+        if (!COMPETITOR_KEYS.includes(key)) {
+          errors.push(`${where}.${key} is not a field of a competitor`);
+        }
       }
       for (const key of ['name', 'package', 'version']) {
         checkString(competitor[key], `${where}.${key}`, errors);
@@ -251,6 +300,7 @@ export function createResult(fields) {
     ...rest,
     finishedAt: new Date().toISOString(),
     machine: finishMachine(machine),
+    revision: describeRevision(),
     competitors: competitors.map(({ name, package: pkg, notes, ...measured }) => ({
       name,
       ...versionOf(pkg),
@@ -273,17 +323,20 @@ export function assertResult(result) {
   }
 }
 
-/** `benchmarks/results/`, or `SIGIL_BENCH_RESULTS` when it is set. */
+/** `benchmarks/results/`, or `SIGIL_BENCH_RESULTS` when it is set and not empty. */
 export function resultsDir() {
   return (
-    process.env.SIGIL_BENCH_RESULTS ??
+    process.env.SIGIL_BENCH_RESULTS ||
     join(dirname(fileURLToPath(import.meta.url)), '..', 'results')
   );
 }
 
 /**
- * Writes a result to `<dir>/<suite>-<scenario>-<startedAt>.json`. The stamp has
- * no colon, which Windows does not allow in a file name.
+ * Writes a result to `<dir>/<suite>_<scenario>_<startedAt>.json`. The stamp has
+ * no colon, which Windows does not allow in a file name, and carries the
+ * milliseconds so that two runs in one second do not share a file. The
+ * underscore is the separator because a name cannot contain one: `a-b` and `c`
+ * are not `a` and `b-c`.
  *
  * @param {Result} result - A valid result.
  * @param {string} [dir] - Where to write it. Defaults to `resultsDir()`.
@@ -291,8 +344,8 @@ export function resultsDir() {
  */
 export function writeResult(result, dir = resultsDir()) {
   assertResult(result);
-  const stamp = result.startedAt.replace(/[-:]/g, '').replace(/\.\d+/, '');
-  const file = join(dir, `${result.suite}-${result.scenario}-${stamp}.json`);
+  const stamp = result.startedAt.replace(/[-:]/g, '');
+  const file = join(dir, `${result.suite}_${result.scenario}_${stamp}.json`);
   mkdirSync(dir, { recursive: true });
   writeFileSync(file, `${JSON.stringify(result, null, 2)}\n`);
   return file;

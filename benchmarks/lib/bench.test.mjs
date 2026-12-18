@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 const quick = { rounds: 2, timeMs: 20, warmupMs: 0 };
 
 describe('measureInProcess', () => {
-  it('should time every contender, sync or async, once per sample and per round', async () => {
+  it('should time every contender, sync or async, in every round', async () => {
     let sync = 0;
     let async = 0;
     const [a, b] = await measureInProcess({
@@ -44,6 +44,61 @@ describe('measureInProcess', () => {
     });
 
     expect(slow.timing.median).toBeGreaterThan(fast.timing.median * 5);
+  });
+
+  it('should give a slow function the same time as a fast one, and not a count of iterations', async () => {
+    // tinybench keeps running until its time budget *and* 64 iterations are both met,
+    // so a 10 ms function with a 100 ms budget ran 64 times (640 ms) where the fast
+    // function ran for 100
+    const [, slow] = await measureInProcess({
+      contenders: [
+        { name: 'fast', run: () => {} },
+        {
+          name: 'slow',
+          run: () => {
+            const end = performance.now() + 10;
+            while (performance.now() < end) {
+              // 10 ms of nothing
+            }
+          },
+        },
+      ],
+      rounds: 1,
+      timeMs: 100,
+      warmupMs: 0,
+    });
+
+    expect(slow.timing.n).toBeLessThan(20);
+  });
+
+  it('should fail with what a contender threw', async () => {
+    await expect(
+      measureInProcess({
+        contenders: [
+          { name: 'ok', run: () => {} },
+          {
+            name: 'boom',
+            run: () => {
+              throw new Error('the real reason');
+            },
+          },
+        ],
+        ...quick,
+      })
+    ).rejects.toThrow('the real reason');
+  });
+
+  it('should refuse a round count that is not one', async () => {
+    await expect(
+      measureInProcess({
+        contenders: [
+          { name: 'a', run: () => {} },
+          { name: 'b', run: () => {} },
+        ],
+        ...quick,
+        rounds: 0,
+      })
+    ).rejects.toThrow('rounds must be');
   });
 
   it('should time nothing when the contenders disagree', async () => {

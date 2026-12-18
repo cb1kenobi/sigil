@@ -27,6 +27,8 @@ describe('versionOf', () => {
   });
 
   it('should name the missing package and where to install it', () => {
-    expect(() => versionOf('a-package-nobody-installed')).toThrow(/not installed in benchmarks/);
+    expect(() => versionOf('a-package-nobody-installed')).toThrow(
+      /Cannot resolve a-package-nobody-installed/
+    );
   });
 });

@@ -94,9 +94,18 @@ two of five pairs better, three worse), because the scenario file and its
   test-context API (`test('x', async ({ bench }) => ...)`) with no per-run result
   file, so the result shape below would have been assembled out of a reporter
   anyway.
+- **Every contender runs for the same time, whatever its speed.** tinybench's default
+  is to run until the time budget and 64 iterations are both met, so a function slower
+  than `timeMs / 64` (4.7 ms at the default 300) got a longer window than a fast one
+  and `timeMs` did not describe the run (found in review round 1: a 10 ms function
+  at `timeMs: 20` ran 64 times per round, about 640 ms). `iterations` and
+  `warmupIterations` are set to one, so the budget is the time and only the time; a
+  function slower than `timeMs` gets one sample per round, and a suite of such
+  functions raises `timeMs`. `throws: true` is set so that a contender that throws
+  fails the run with what it threw.
 - **Each call is timed by itself** and the figures are a distribution. The timer's
   own cost (a p50 of 0.04 microseconds on the machine above, measured on an empty
-  function) is in every sample of every competitor, which is about 1.5 per cent of
+  function) is in every sample of every competitor, which is about 1.5 percent of
   `parseArgs` and nothing on anything slower. A suite whose functions are faster
   than a microsecond has to batch calls itself and say so in its result `notes`.
 - **mitata was not measured.** tinybench was enough to answer the question and is
@@ -141,8 +150,11 @@ ignored so that no command pays to fill a pipe, and takes memory from separate r
 - **A timed run never has the preload,** which a test pins from inside the child by
   logging `NODE_OPTIONS` and the memory file's variable on every run. What it
   measures is **the peak of that process**: a command that spawns grandchildren does
-  not have theirs counted, and a command that is not node cannot be asked and reports
-  no `rss`. Both are said in the README.
+  not have theirs counted, and a command that is not node, or is node behind a
+  launcher, reports no `rss`. The preload writes only when its parent is the harness
+  (`SIGIL_BENCH_RSS_PARENT`): the environment is inherited, so without that a node
+  the command started in turn wrote the same file, and the figure was a
+  grandchild's under the launcher's name (review round 1). Both are said in the README.
 - **No shell.** `command` and `args` go to the operating system as written. A suite
   runs `process.execPath` with a script, which is the only form that is the same on
   Windows, where a `.cmd` shim needs `cmd.exe` and that is a different program to
@@ -164,12 +176,22 @@ change to a field's meaning moves `SCHEMA_VERSION`.
   and `createResult()` reads the installed `package.json` (`lib/versions.mjs`, which
   walks up from where the package's entry resolves, because most packages do not
   export `./package.json`). A `node:` builtin is the node that ran it.
-- **The file is `<suite>-<scenario>-<yyyymmddThhmmssZ>.json` in `results/`,** which is
+- **The file is `<suite>_<scenario>_<yyyymmddThhmmss.mmmZ>.json` in `results/`,** which is
   ignored: a result is a claim about one machine on one day. The stamp has no colon,
-  which Windows refuses in a name. `SIGIL_BENCH_RESULTS` or `--out` moves it, which is
+  which Windows refuses in a name, and carries milliseconds so that two runs in one
+  second do not share a file; the separator is an underscore because a suite or
+  scenario name cannot hold one, so `a-b` with `c` is not `a` with `b-c`. `SIGIL_BENCH_RESULTS` or `--out` moves it, which is
   also how a test writes into a temp directory.
 - **At least two competitors, unique names, and `rss` only on a spawn result.** A
   benchmark compares, and a result with one side is a measurement of something else.
+  A field the validator does not name is refused, so "later suites add no fields" is
+  enforced and not only written.
+- **A result names the checkout it measured.** sigil is reached by a link, so its
+  version is the unreleased `0.0.1` of whatever is checked out; `revision` is the
+  commit and whether the tree was dirty, because `dist/` is built from the tree. The
+  commit is `null` outside a git checkout. It is read when the result is created,
+  which is after the run, so a suite that checks out another commit mid-run is
+  wrong.
 
 ### The smoke scenario calls `main()`, because `parse()` is not exported
 

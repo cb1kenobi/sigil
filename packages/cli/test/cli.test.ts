@@ -537,17 +537,20 @@ describe('@ttylabs/cli', () => {
   });
 
   /**
-   * `benchmarks/` is a pnpm root of its own, and the point of that is that
-   * nothing a benchmark compares against is ever installed by, or named in, the
-   * repository's own workspace.
+   * `benchmarks/` is a pnpm root of its own, and the point of that is that the
+   * repository's own manifest never names what a benchmark compares against.
    *
    * Ink, React, Commander and the rest are the competitors; sigil's claim is that
    * it replaces them, and a root `package.json` that listed them would be a
    * repository that depends on what it says it replaces. So the stronger form
-   * than "not a devDependency" is asserted: the root manifest, workspace file and
-   * lockfile say nothing of `benchmarks`, and a plain `pnpm install` at the root
-   * installs none of it. Read from the files rather than by running an install,
-   * which would write to the lockfile this is asserting about.
+   * than "not a devDependency" is asserted: the root manifest names none of them,
+   * the workspace file does not glob `benchmarks` in, and the lockfile has no
+   * importer for it, so a plain `pnpm install` at the root does not install this
+   * directory. What it does not say is that no competitor is in the root lockfile:
+   * the website brings React and a toolchain dependency brings picocolors, for
+   * their own reasons, and the lockfile is not asked about packages. Read from the
+   * files rather than by running an install, which would write to the lockfile
+   * this is asserting about.
    *
    * These tests need no install in `benchmarks/`. The benchmarks' own tests do,
    * and are run from there: see `benchmarks/README.md`.
@@ -573,6 +576,11 @@ describe('@ttylabs/cli', () => {
       expect(start, 'a packages: list').toBeGreaterThanOrEqual(0);
       const globs: string[] = [];
       for (const line of lines.slice(start + 1)) {
+        // a blank line or a comment inside the list is still inside it; the list
+        // ends at the next key, which starts in the first column
+        if (/^\s*(#.*)?$/.test(line)) {
+          continue;
+        }
         const item = /^\s+-\s+['"]?([^'"#]+?)['"]?\s*(#.*)?$/.exec(line);
         if (!item) {
           break;
@@ -584,15 +592,25 @@ describe('@ttylabs/cli', () => {
 
     /** Whether a workspace glob would take `dir` in: `*` is one segment, `**` is any. */
     function globMatches(glob: string, dir: string): boolean {
-      const pattern = glob
+      // braces, classes, `?` and negation are things pnpm reads and this does not:
+      // fail loudly on one rather than answer "no" about a glob it cannot read
+      expect(glob, 'a workspace glob this test can read').not.toMatch(/[{}[\]?!()]/);
+      const tail = glob.endsWith('/**') ? '(?:/.*)?' : '';
+      const pattern = (tail ? glob.slice(0, -3) : glob)
         .replace(/^\.\//, '')
         .replace(/\/$/, '')
-        .split('/')
-        .map((segment) =>
-          segment === '**' ? '.*' : segment.split('*').map(escapeRegExp).join('[^/]*')
+        .split(/(\*\*\/|\*\*|\*)/)
+        .map((part) =>
+          part === '**/'
+            ? '(?:.*/)?'
+            : part === '**'
+              ? '.*'
+              : part === '*'
+                ? '[^/]*'
+                : escapeRegExp(part)
         )
-        .join('/');
-      return new RegExp(`^${pattern}$`).test(dir);
+        .join('');
+      return new RegExp(`^${pattern}${tail}$`).test(dir);
     }
 
     it('should be a private ES module package that is a pnpm root of its own', () => {
@@ -622,11 +640,31 @@ describe('@ttylabs/cli', () => {
 
     it('should know every glob shape that would take it in', () => {
       // the matcher above is only worth trusting if it refuses what it should
-      for (const glob of ['benchmarks', 'benchmarks/', './benchmarks', '*', '**', 'bench*']) {
+      for (const glob of [
+        'benchmarks',
+        'benchmarks/',
+        './benchmarks',
+        '*',
+        '**',
+        'bench*',
+        '**/*',
+        '*/**',
+        '**/benchmarks',
+        'benchmarks/**',
+      ]) {
         expect(globMatches(glob, 'benchmarks'), glob).toBe(true);
       }
       for (const glob of ['packages/*', 'demos', 'examples/*', 'benchmarks/*', 'website']) {
         expect(globMatches(glob, 'benchmarks'), glob).toBe(false);
+      }
+    });
+
+    it('should read a packages list with a comment or a blank line in it, and refuse a glob it cannot read', () => {
+      expect(workspaceGlobs("packages:\n  - 'a'\n\n  # why\n  - 'benchmarks'\nother: 1\n")).toEqual(
+        ['a', 'benchmarks']
+      );
+      for (const glob of ['{benchmarks,demos}', 'benchmark?', '[b]enchmarks', '!benchmarks']) {
+        expect(() => globMatches(glob, 'benchmarks'), glob).toThrow();
       }
     });
 

@@ -16,8 +16,9 @@
  *   So after the timed rounds each command runs `rssRuns` more times with
  *   `rss-preload.mjs` loaded, which writes the kernel's peak RSS for the child
  *   at exit. Those runs are never timed. It is the peak of **that process**:
- *   a command that spawns grandchildren does not have theirs counted, and a
- *   command that is not node cannot be asked, so it has no `rss`.
+ *   the preload writes only when its parent is the harness, so a command that
+ *   spawns grandchildren does not have theirs counted, and a command that is
+ *   not node, or is node behind a launcher, has no `rss`.
  * - **No shell.** `command` and `args` are handed to the operating system as
  *   they are. A suite that wants node runs `process.execPath` with a script,
  *   which is also the only form that works the same on Windows, where a `.cmd`
@@ -65,14 +66,25 @@ const preload = pathToFileURL(fileURLToPath(new URL('./rss-preload.mjs', import.
  */
 
 /**
- * Environment for a child: this process's, with `overrides` laid over it.
+ * Environment for a child: `base` with `overrides` laid over it. On Windows a
+ * variable's name has no case, so an override replaces the spelling `base`
+ * already has instead of sitting beside it (`Path` and `PATH` in one block is
+ * a child that sees whichever the system lists first).
  *
  * @param {Record<string, string | undefined> | undefined} overrides
+ * @param {Record<string, string | undefined>} [base] - Defaults to this process's.
+ * @param {string} [platform] - Defaults to this process's.
  * @returns {Record<string, string>}
  */
-function childEnv(overrides) {
+export function childEnv(overrides, base = process.env, platform = process.platform) {
   /** @type {Record<string, string | undefined>} */
-  const env = { ...process.env, ...overrides };
+  const env = { ...base };
+  const spelled = new Map(Object.keys(env).map((key) => [key.toUpperCase(), key]));
+  for (const [name, value] of Object.entries(overrides ?? {})) {
+    const key = (platform === 'win32' && spelled.get(name.toUpperCase())) || name;
+    env[key] = value;
+    spelled.set(name.toUpperCase(), key);
+  }
   for (const key of Object.keys(env)) {
     if (env[key] === undefined) {
       delete env[key];
@@ -105,16 +117,22 @@ export function runOnce(spec, { env, timeoutMs = 60_000, stdio = 'ignore' } = {}
     let stderr = '';
     child.stdout?.on('data', (chunk) => (stdout += chunk));
     child.stderr?.on('data', (chunk) => (stderr += chunk));
+    let timedOut = false;
     const timer = setTimeout(() => {
+      timedOut = true;
       child.kill('SIGKILL');
-      reject(new Error(`${spec.name} did not exit within ${timeoutMs} ms`));
     }, timeoutMs);
     child.once('error', (err) => {
       clearTimeout(timer);
       reject(err);
     });
+    // rejected on `close`, so the child is gone when the caller hears of it
     child.once('close', (code, signal) => {
       clearTimeout(timer);
+      if (timedOut) {
+        reject(new Error(`${spec.name} did not exit within ${timeoutMs} ms`));
+        return;
+      }
       resolve({ ms: performance.now() - start, code, signal, stdout, stderr });
     });
   });
@@ -154,15 +172,21 @@ async function rssRun(spec, timeoutMs) {
   const dir = mkdtempSync(join(tmpdir(), 'sigil-bench-rss-'));
   const file = join(dir, 'rss');
   try {
-    const inherited = childEnv(spec.env).NODE_OPTIONS;
+    const env = childEnv(spec.env);
+    const inherited =
+      env[Object.keys(env).find((key) => key.toUpperCase() === 'NODE_OPTIONS') ?? ''];
     const nodeOptions = `${inherited ? `${inherited} ` : ''}--import=${preload}`;
-    const { code } = await runOnce(spec, {
+    const { code, signal } = await runOnce(spec, {
       timeoutMs,
-      env: { NODE_OPTIONS: nodeOptions, SIGIL_BENCH_RSS_FILE: file },
+      env: {
+        NODE_OPTIONS: nodeOptions,
+        SIGIL_BENCH_RSS_FILE: file,
+        SIGIL_BENCH_RSS_PARENT: String(process.pid),
+      },
     });
     if (code !== (spec.expectExit ?? 0)) {
       throw new Error(
-        `${spec.name} exited ${code} on a memory run where it was expected to exit 0`
+        `${spec.name} exited ${code ?? signal} on a memory run where ${spec.expectExit ?? 0} was expected`
       );
     }
     try {

@@ -1,4 +1,4 @@
-import { measureSpawn, runOnce } from './spawn.mjs';
+import { childEnv, measureSpawn, runOnce } from './spawn.mjs';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -156,6 +156,27 @@ describe('measureSpawn', () => {
     expect(big.rss.median - small.rss.median).toBeGreaterThan(150 * 1024 * 1024);
   });
 
+  it('should not count a process the command started in turn as the command', async () => {
+    // the environment is inherited, so a node that a launcher starts would write the
+    // memory file too. This child hands a 300 MiB grandchild the file and then takes
+    // the variable away from itself, so the only writer left is the grandchild
+    const code = `
+      const { execFileSync } = require('node:child_process');
+      execFileSync(process.execPath, ['-e', 'let b = Buffer.alloc(300 * 1024 * 1024, 1); b = null']);
+      delete process.env.SIGIL_BENCH_RSS_FILE;
+    `;
+
+    const [launcher] = await measureSpawn({
+      commands: [{ name: 'launcher', command: process.execPath, args: ['-e', code] }],
+      rounds: 1,
+      runs: 1,
+      warmup: 0,
+      rssRuns: 2,
+    });
+
+    expect(launcher.rss).toBeUndefined();
+  });
+
   it('should keep NODE_OPTIONS the command already had', async () => {
     const log = scratch();
     const code = `require('node:fs').appendFileSync(process.env.LOG, process.env.NODE_OPTIONS + '\\n')`;
@@ -225,12 +246,44 @@ describe('measureSpawn', () => {
     ).rejects.toThrow('hang did not exit within 300 ms');
   });
 
+  it('should say what a memory run exited with when it was not what was expected', async () => {
+    await expect(
+      measureSpawn({
+        commands: [
+          { name: 'e3', command: process.execPath, args: ['-e', 'process.exit(4)'], expectExit: 3 },
+        ],
+        rounds: 1,
+        warmup: 0,
+        rssRuns: 1,
+      })
+    ).rejects.toThrow(/e3 exited 4 where 3 was expected/);
+  });
+
   it('should refuse commands with one name, and numbers that are not counts', async () => {
     const spec = { name: 'a', command: process.execPath, args: ['-e', '0'] };
 
     await expect(measureSpawn({ commands: [spec, spec] })).rejects.toThrow('its own name');
     await expect(measureSpawn({ commands: [spec], rounds: 0 })).rejects.toThrow('rounds');
     await expect(measureSpawn({ commands: [] })).rejects.toThrow('at least one');
+  });
+});
+
+describe('childEnv', () => {
+  it('should replace the spelling a Windows variable already has instead of adding another', () => {
+    const base = { Path: 'C:\\a', Other: 'x' };
+
+    expect(childEnv({ PATH: 'C:\\b' }, base, 'win32')).toStrictEqual({ Path: 'C:\\b', Other: 'x' });
+    // elsewhere a name has a case, and two spellings are two variables
+    expect(childEnv({ PATH: '/b' }, { Path: '/a' }, 'linux')).toStrictEqual({
+      Path: '/a',
+      PATH: '/b',
+    });
+  });
+
+  it('should take a variable away when it is undefined', () => {
+    expect(childEnv({ GONE: undefined }, { gone: '1', kept: '3' }, 'win32')).toStrictEqual({
+      kept: '3',
+    });
   });
 });
 

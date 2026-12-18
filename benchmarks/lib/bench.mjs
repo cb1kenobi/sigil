@@ -6,7 +6,7 @@
  * measured decision rather than a preference (see `AGENTS.md`). Vitest's
  * module runner rewrites every `import` into a property read on a module
  * object, so a hot call to an imported function costs more than it does in
- * node, and on the smoke scenario that read both sides lower, by 12 to 17 per cent at
+ * node, and on the smoke scenario that read both sides lower, by 12 to 17 percent at
  * the median over eight paired runs. A runner that changes the number is one
  * the number cannot be quoted from.
  *
@@ -17,7 +17,13 @@
  *   own cost, about 0.04 microseconds, is in every sample of every competitor.
  * - **Interleaved.** A round runs every competitor for `timeMs` each, in an
  *   order that rotates, so drift in the machine falls on all of them. Warmup
- *   runs first, per competitor, and is discarded.
+ *   runs first, per competitor, and is discarded. tinybench's own default is to
+ *   run until the time budget **and** 64 iterations are both met, so a function
+ *   slower than `timeMs / 64` would be given a longer window than a fast one;
+ *   the minimum is set to one iteration here, so every contender gets the same
+ *   time and a function slower than `timeMs` gets one sample per round. A suite
+ *   whose functions take milliseconds raises `timeMs` rather than relying on a
+ *   count.
  * - **Checked first.** `verify()` runs before anything is timed, so a suite
  *   that times two functions which disagree fails instead of reporting a
  *   speed for work that was not the same work.
@@ -59,7 +65,14 @@ async function sample({ name, run }, timeMs, warmupMs) {
     time: timeMs,
     warmup: warmupMs > 0,
     warmupTime: warmupMs,
+    // one iteration is the least tinybench takes: the budget is then the time
+    // and only the time, for a function of any speed
+    iterations: 1,
+    warmupIterations: 1,
     retainSamples: true,
+    // a contender that throws fails the run, with what it threw, and not as a
+    // task in the `errored` state with the error left on the result
+    throws: true,
   });
   bench.add(name, run);
   await bench.run();
@@ -83,6 +96,15 @@ export async function measureInProcess({
   timeMs = 300,
   warmupMs = 200,
 }) {
+  for (const [label, value, min] of [
+    ['rounds', rounds, 1],
+    ['timeMs', timeMs, 1],
+    ['warmupMs', warmupMs, 0],
+  ]) {
+    if (!Number.isFinite(value) || value < min) {
+      throw new RangeError(`${label} must be a number of at least ${min}`);
+    }
+  }
   if (contenders.length < 2) {
     throw new RangeError('A benchmark compares: give at least two contenders');
   }

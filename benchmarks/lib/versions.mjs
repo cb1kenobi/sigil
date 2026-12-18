@@ -27,9 +27,11 @@ export function installedPackage(name) {
   try {
     entry = fileURLToPath(import.meta.resolve(name));
   } catch (err) {
-    throw new Error(`${name} is not installed in benchmarks/. Run pnpm install there.`, {
-      cause: err,
-    });
+    throw new Error(
+      `Cannot resolve ${name} from benchmarks/: is it installed (pnpm install there), and does its ` +
+        `"exports" have an entry for "." that \`import\` can take? Give the package name, not a subpath.`,
+      { cause: err }
+    );
   }
   for (let dir = dirname(entry); dir !== dirname(dir); dir = dirname(dir)) {
     const manifest = join(dir, 'package.json');

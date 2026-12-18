@@ -5,10 +5,13 @@ Zig frameworks are left out on purpose: comparing a JavaScript runtime with nati
 code says nothing about either.
 
 This directory is a **pnpm root of its own**, not a member of the repository's
-workspace. The competitors (Commander, Ink, React and the rest) are installed here
-and nowhere else, so the root `package.json`, `pnpm-workspace.yaml` and
-`pnpm-lock.yaml` never name them, and `pnpm install` at the root installs none of
-them. The reasons, and what was measured to decide each choice, are in
+workspace. The competitors (Commander, Ink, React and the rest) are dependencies of
+this directory and of nothing else the repository installs on purpose: the root
+`package.json` names none of them, neither the root `pnpm-workspace.yaml` nor the
+root `pnpm-lock.yaml` has an entry for this directory, and a plain `pnpm install`
+at the root does not install what is installed here. (A package that the website
+or a toolchain dependency already brings, such as React, is in the root lockfile for
+that reason and not for this one.) The reasons, and what was measured to decide each choice, are in
 [`AGENTS.md`](AGENTS.md).
 
 ## Run it
@@ -165,9 +168,10 @@ const measured = await measureSpawn({
 - Time is from just before `spawn()` to `close`, standard input and output ignored.
   Every round runs every command, and the order rotates.
 - Peak memory is read from **separate runs** that load `lib/rss-preload.mjs`, never
-  from a timed one. It is the peak of the child process itself: a command that
-  spawns grandchildren does not have theirs counted, and a command that is not node
-  has no `rss`.
+  from a timed one. It is the peak of the child process itself, and the preload only
+  writes when its parent is the harness: a command that spawns grandchildren does
+  not have theirs counted, and a command that is not node, or is node behind a
+  launcher, has no `rss`.
 - There is no shell. Run `process.execPath` with a script; a `NODE_OPTIONS` the
   command already has is kept. `env: { NODE_ENV: undefined }` takes a variable away.
 - A command that does not exit with `expectExit` (default 0) fails the run, with what
@@ -175,7 +179,7 @@ const measured = await measureSpawn({
 
 ## The result format
 
-One JSON file per scenario per run, `results/<suite>-<scenario>-<yyyymmddThhmmssZ>.json`.
+One JSON file per scenario per run, `results/<suite>_<scenario>_<yyyymmddThhmmss.mmmZ>.json`.
 The specification is `validateResult()` in `lib/results.mjs`, and `writeResult()`
 refuses a result it does not accept. Later suites add scenarios and competitors, not
 fields; a change to a field's meaning moves `schema`.
@@ -200,6 +204,7 @@ fields; a change to a field's meaning moves `schema`.
     "node": "v26.15.1",
     "load": { "before": [1.2, 3.4, 5.6], "after": [1.9, 3.5, 5.6] }, // 1, 5, 15 minute; zeros on Windows
   },
+  "revision": { "commit": "467ffb6c12de45cc60c634cb5f1392fe5b437cd3", "dirty": false }, // null commit when not a git checkout
   "competitors": [
     // at least two, names unique
     {
@@ -215,14 +220,29 @@ fields; a change to a field's meaning moves `schema`.
         "max": 1.2,
       },
       "rounds": [0.0027, 0.0027, 0.0028, 0.0027, 0.0027], // median of each round
-      "rss": { "n": 3, "min": 0, "median": 0, "mean": 0, "p95": 0, "max": 0 }, // spawn only, bytes
       "notes": "optional: what this side does that another does not",
+    },
+    {
+      "name": "sigil main()",
+      "package": "@ttylabs/sigil",
+      "version": "0.0.1",
+      "timing": {
+        "n": 9000,
+        "min": 0.05,
+        "median": 0.11,
+        "mean": 0.12,
+        "p95": 0.2,
+        "max": 9.1,
+      },
+      "rounds": [0.11, 0.11, 0.12, 0.11, 0.11],
     },
   ],
   "notes": ["optional: what a reader needs to know that the figures do not say"],
 }
 ```
 
+A `spawn` result's competitors also carry `rss`, a summary of the same shape in bytes, and
+only a `spawn` result may. A result with a field this list does not name is refused.
 `timing` and `rounds` are milliseconds. A percentile is the nearest rank, so it is
 always a sample that was measured. `n` is a sample count: calls for an in-process
 result, spawns for a spawn result.

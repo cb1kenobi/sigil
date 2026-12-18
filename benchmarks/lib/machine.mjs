@@ -6,7 +6,9 @@
  * bytes. So the load average is read before the run and after it, and the
  * report can say a result was taken on a busy machine rather than hide it.
  */
+import { spawnSync } from 'node:child_process';
 import { arch, availableParallelism, cpus, loadavg, platform, release, totalmem } from 'node:os';
+import { fileURLToPath } from 'node:url';
 
 /**
  * @typedef {object} Machine
@@ -21,6 +23,34 @@ import { arch, availableParallelism, cpus, loadavg, platform, release, totalmem 
  *   load averages before the run and after it. Windows has no load average and
  *   reports zeros, which is what `os.loadavg()` says there.
  */
+
+/**
+ * @typedef {object} Revision
+ * @property {string | null} commit - `git rev-parse HEAD` of the checkout the benchmarks
+ *   ran in, or `null` when it is not a git checkout or git is not installed.
+ * @property {boolean} dirty - Whether the working tree differs from that commit. The
+ *   runtime is measured from `dist/`, which is built from the working tree, so a result
+ *   taken with `dirty: true` is not reproducible from the commit alone.
+ */
+
+/**
+ * Which checkout was measured. sigil is reached by a link, so its version is
+ * the unreleased `0.0.1` of whatever is checked out and says nothing about
+ * which code that was; the commit does.
+ *
+ * @returns {Revision}
+ */
+export function describeRevision() {
+  const cwd = fileURLToPath(new URL('..', import.meta.url));
+  const git = (/** @type {string[]} */ ...args) =>
+    spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
+  const head = git('rev-parse', 'HEAD');
+  if (head.status !== 0) {
+    return { commit: null, dirty: false };
+  }
+  const status = git('status', '--porcelain');
+  return { commit: head.stdout.trim(), dirty: status.status === 0 && status.stdout.trim() !== '' };
+}
 
 /**
  * The 1, 5 and 15 minute load averages, rounded to two places.
