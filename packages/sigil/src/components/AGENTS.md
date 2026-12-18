@@ -17195,7 +17195,7 @@ the probes and the sabotage pass are in
   the same figures: 0 bytes and no painted frame. One figure changed: 1 cell and 10
   bytes (a move down, a move right, the digit). A column's widest value leaving does
   not move the other rows, because the column only grows -- the rule under
-  "Column widths" above, which is also the one that decides the bytes. Pinned by
+  "Column widths" below, which is also the one that decides the bytes. Pinned by
   `test/components/data-table-frame.test.ts`, which counts the renderer's own
   `bytes` and `cells` for a frame and was sabotaged three ways: a table that rewrites
   each cell's text on every reading fails all three of its tests, one whose columns
@@ -17207,10 +17207,11 @@ the probes and the sabotage pass are in
   **The elements a visible row costs are classes a theme styles, so they are not
   cut.** A row is the scroll box's slot, the list's row, its pointer, its content
   box, the table's row box and a text per column: eleven for the stress table's six
-  columns, and 656 elements for that table alone on a screen of 57 rows. Every one is in the framework sheet's list of names a
-  theme may write against, and the cell is the one an app does: `.sigil-table-cell {
-  padding-left: 3 }` is the example the theme's own documentation gives, and the
-  dashboard reads a row's last `sigil-table-cell`. Drawing a text row as one padded
+  columns, and 656 elements for that table alone on a screen of 57 rows. Every one is in the framework sheet's
+  list of names a theme may write against, and the cell is the one an app reaches (the
+  theme's own documentation warns what a layout property written there does to a
+  measured width, which presumes a theme writes there); the dashboard reads a row's last
+  `sigil-table-cell`. Drawing a text row as one padded
   string would cut it to five elements and take away every one of those, and the frame
   would not change -- the same cells go to the same canvas, so it saves layout and
   allocation, not a byte. It is recorded as a thing that works against the contract

@@ -96,6 +96,7 @@ describe('what a live table writes in a frame', () => {
     read();
     const same = read();
 
+    expect(same.painted).toBe(false);
     expect(same.bytes).toBe(0);
     expect(same.cells).toBe(0);
   });
@@ -127,11 +128,12 @@ describe('what a live table writes in a frame', () => {
     expect(wide.cells).toBeGreaterThan(0);
 
     // and comes back. The column only grows, so every other row stays where it is
-    // and the one row's figure is the whole of the frame (`12345.0` to `    2.5` is six
-    // cells); a table that shrank to what is in view would write every visible row's
-    // columns to the right of it
-    const back = read((p, i) => (i === 2 ? { ...p, cpu: 2 } : p));
-    expect(back.cells).toBeLessThanOrEqual(7);
+    // and the one row's figure is the whole of the frame: `12345.0` to `    2.5` changes
+    // six cells and writes the seven from the first to the last, the point between
+    // them too. A table that shrank to what is in view would write every visible
+    // row's columns to the right of it
+    const back = read((p, i) => (i === 2 ? { ...p, cpu: 2.5 } : p));
+    expect(back.cells).toBe(7);
 
     // the same reading again writes nothing
     const again = read();
