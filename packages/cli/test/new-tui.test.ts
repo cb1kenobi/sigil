@@ -1175,6 +1175,8 @@ describe('a script that runs with arguments', () => {
         // bounded: a synchronous spawn that never returns is not one vitest can
         // time out, since its timer runs in the thread that is blocked. The
         // bound is below the test's own, so the report below is what is printed
+        // (on Windows the bound ends the shell and not what it started, so a timed-out
+        // run may leave npm holding the directory, which is on a path that already failed)
         const options = { cwd: dir, encoding: 'utf-8', timeout: SCRIPT_SPAWN_TIMEOUT } as const;
         const started = performance.now();
         const ran =

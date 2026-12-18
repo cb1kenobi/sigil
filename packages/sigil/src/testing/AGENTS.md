@@ -2072,13 +2072,14 @@ assertion's message was `stdout + stderr` of a `spawnSync` that had no bound, an
 that string is the same whether npm never started, was killed, ran out of time or
 exited without running the script. It reports the command, the exit status, the
 signal, the spawn's own `error`, the pid, the elapsed time and both streams (with
-their lengths, so an empty string and a `null` differ) through `spawnReport()`, and
+their lengths, so an empty string and a missing stream differ) through `spawnReport()`, and
 the first line says outright whether the process exited, was killed by a signal,
 did not start, or was ended by its bound. The bound is `SCRIPT_SPAWN_TIMEOUT`, 45 s,
 under a `SCRIPT_TEST_TIMEOUT` of 60 s: a synchronous spawn is not one vitest can time
-out, because its timer runs in the thread that is blocked, so a bound inside the
-test's own 10 s default would be reported by vitest as a timeout with none of the
-above, and one above the test's would never be reached. Sabotaged by giving the spawn
+out, because its timer runs in the thread that is blocked. The spawn's bound has to be
+below the test's, or vitest's timeout is what is reported and none of the above is; both
+are raised from the 10 s default so that a package manager on a loaded runner has room
+to be slow and still be answered for. Sabotaged by giving the spawn
 a 1 ms bound (`was ended after its 1 ms bound after 1 ms`, `error: ETIMEDOUT`) and by
 pointing it at a node that kills itself with `SIGABRT` (`was killed by SIGABRT after
 88 ms`, `status: null, signal: SIGABRT`). The assertion is not loosened.
@@ -2113,16 +2114,18 @@ pointing it at a node that kills itself with `SIGABRT` (`was killed by SIGABRT a
   once.
 - **What is left is what the real test has and a probe does not.** It is in one file,
   among 226 tests that spawn builds and end process trees, 48 s into it, with the file's
-  other tests and the other files' in the neighbouring workers. `endTree()` in that
-  file sends `SIGSTOP` and `SIGKILL` to pids from a `ps` snapshot, and a reused pid is a
-  way for one test to end another's process; the five failures do not say it was that,
-  and the report will, since a `SIGKILL` is a signal and not a silent exit.
+  other tests and the other files' in the neighbouring workers. The file's own
+  `endTree()` is ruled out: it is synchronous, it runs in the worker thread that a
+  `spawnSync` blocks, and it is called only when a test aborts, which none of the five
+  jobs had. What can signal an npm in that window is another file's worker, which the
+  pool runs in parallel in the same process, calling `process.kill()` on a pid it stored,
+  or the operating system. The five failures do not say which, and the report will.
 - **No retry, because there is no condition to key it on.** SIG-1236 refused one for the
   same reason: an npm that ended with nothing printed is also what an npm that mishandled
   `--` looks like, and the test exists to check that. A retry would also take away the only
   thing that can say what this is, since the next failure is the first one with a report.
 - **If it comes back, read the first line of the message.** `was killed by SIGKILL`
-  points at another test's `endTree()` or at the runner; `SIGABRT` or `SIGSEGV` at node
+  points at another file's worker killing a stale pid, or at the runner; `SIGABRT` or `SIGSEGV` at node
   or npm crashing; `exited 0` with empty output at npm doing nothing; `was ended after
   its 45000 ms bound` at the machine. Search a job log for `to the script as given`,
   with `filter=all` for a rerun's first attempt. A retry is justified when the same line
