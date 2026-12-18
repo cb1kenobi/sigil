@@ -2,13 +2,8 @@
 
 import 'asciinema-player/dist/bundle/asciinema-player.css';
 import './recording-player.css';
+import { CONTROL_BAR_PX, LINE_HEIGHT, recordingBox } from '@/lib/recording-box';
 import { useEffect, useRef, useState } from 'react';
-
-/** The terminal's line height, in ems. */
-const LINE_HEIGHT = 1.1;
-
-/** About how wide a column is in the page, in pixels: what stops a small terminal being blown up to the page's width. */
-const COLUMN_PX = 10.5;
 
 /** `npt:M:SS.mmm`, the form the player reads a poster time in, to the millisecond a marker is written to. */
 export function posterAt(seconds: number): string {
@@ -43,9 +38,11 @@ export interface RecordingPlayerProps {
  * asked for, and `prefers-reduced-motion` is a request the player does not read;
  * the poster is a frame worth stopping on, and the controls are the way in.
  *
- * Until it loads, and if it cannot, the box is the size the terminal will be,
- * with a link to the file: a failed import is a link to what it would have
- * played, and not an empty box.
+ * Until it loads, and if it cannot, the box is the size the player will be -- the
+ * terminal and the control bar the player adds under it -- with a link to the file:
+ * a failed import is a link to what it would have played, and not an empty box.
+ * Once the player is in, the box is whatever height the player is, so that it can
+ * never draw past it, whatever the reservation guessed (SIG-1259).
  *
  * @param props - The recording and what it is of.
  * @returns The player's box.
@@ -53,6 +50,12 @@ export interface RecordingPlayerProps {
 export function RecordingPlayer({ columns, label, poster, rows, src }: RecordingPlayerProps) {
   const host = useRef<HTMLDivElement>(null);
   const [failed, setFailed] = useState(false);
+  // a player that is in sets its own height, so the reservation is dropped; it is
+  // dropped for the recording the player was made for, so that a new one in the same
+  // component is reserved for again
+  const identity = `${src}#${poster}`;
+  const [loaded, setLoaded] = useState<string | null>(null);
+  const box = recordingBox(columns, rows);
 
   useEffect(() => {
     const element = host.current;
@@ -69,11 +72,15 @@ export function RecordingPlayer({ columns, label, poster, rows, src }: Recording
           return;
         }
         const player = create(src, element, {
+          // the size the box was reserved for: until the recording has been fetched the player
+          // draws at 80 by 24, so a box that is dropped at once would jump to that shape and back
+          cols: columns,
           controls: 'auto',
           fit: 'width',
           idleTimeLimit: 3,
           poster: posterAt(poster),
           preload: true,
+          rows,
           // the site's own mono face, with the box drawing and the block elements
           // its own family carries, which is what a terminal block draws with
           terminalFontFamily: 'var(--font-mono)',
@@ -83,6 +90,7 @@ export function RecordingPlayer({ columns, label, poster, rows, src }: Recording
           theme: 'sigil',
         });
         dispose = () => player.dispose();
+        setLoaded(identity);
       } catch {
         setFailed(true);
       }
@@ -113,7 +121,7 @@ export function RecordingPlayer({ columns, label, poster, rows, src }: Recording
       observer.disconnect();
       dispose?.();
     };
-  }, [poster, src]);
+  }, [columns, identity, poster, rows, src]);
 
   return (
     <>
@@ -121,14 +129,26 @@ export function RecordingPlayer({ columns, label, poster, rows, src }: Recording
         aria-label={label}
         className="recording rounded-panel border border-line-term bg-terminal"
         role="group"
-        // a terminal cell is about 0.6 wide and a line-height tall in the player's own face, so
-        // the box is held at the shape the terminal will be and the page does not move
-        style={{
-          aspectRatio: `${columns * 0.6} / ${rows * LINE_HEIGHT}`,
-          maxWidth: `${Math.round(columns * COLUMN_PX)}px`,
-        }}
+        style={{ maxWidth: `${box.maxWidth}px` }}
       >
-        <div className="h-full w-full" ref={host} />
+        {/*
+          a terminal cell is 0.6 wide and a line-height tall in the player's own face, and the
+          player pads the terminal and adds its control bar under it, so until the player is in
+          the host is held at that shape and the page does not move; `content-box` so that the
+          control bar is added to the ratio's height and not taken out of it
+        */}
+        <div
+          ref={host}
+          style={
+            loaded === identity
+              ? undefined
+              : {
+                  aspectRatio: box.aspectRatio,
+                  boxSizing: 'content-box',
+                  paddingBottom: `${CONTROL_BAR_PX}px`,
+                }
+          }
+        />
       </div>
       {failed ? (
         <p className="font-mono text-small text-muted">

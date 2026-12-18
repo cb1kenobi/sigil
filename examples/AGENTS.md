@@ -3317,6 +3317,33 @@ with no VHS; the rest is recorded here.
   character `sources.test.ts` refuses -- the format characters, every space but the ordinary
   one, the default-ignorable code points -- is written as an escape too, by `cast.ts`.
 
+- **A player's box is the height the player draws at, which is the terminal padded plus a
+  control bar, and it is released to the player once the player is in (SIG-1259).**
+  `RecordingPlayer` drew taller than its box, by as much as 44 px, and the demo pages hid it
+  with a `pb-12` wrapper. The cause is two figures the box did not hold. `asciinema-player`
+  with `fit: 'width'` scales the terminal to the width it is given and puts a 32 px control
+  bar under it, shown or not (`CONTROL_BAR_HEIGHT` in its source), and the terminal is
+  padded by `1.25ch` each side and `14/24` of a line each end, so its shape is
+  `(columns + 2.5) * 0.6` over `(rows + 7/6) * 1.1` and not `columns * 0.6` over
+  `rows * 1.1`. The box held the second shape and nothing for the bar, so the overflow was
+  the bar less whatever slack the wrong shape happened to leave -- from none to 44 px by
+  recording and width, measured in Chrome over the gallery's twelve and four of the demo
+  pages at 375, 768, 1280 and 1920 px. Whether it showed also depended on the parent: in the gallery's
+  flex column the box grew to its content, on a demo page it did not. `recordingBox()` in
+  `website/src/lib/recording-box.ts` is the shape and the bar, the host is held at them
+  until the player is created (`content-box`, so the 32 px is added to the ratio's height
+  and not taken out of it), and then the reservation is dropped so that the box is whatever
+  the player is: a reservation that is wrong about a font that did not load can no longer
+  overflow, only shift. The player is also given `cols` and `rows`, because until the
+  recording has been fetched it draws at its default 80 by 24, and a box released the moment
+  `create()` returned jumped to that shape and back on every recording that is not 80 by 24
+  (a `ResizeObserver` height history at 500 ms of latency: 309.7, 491.5, 309.7 px for
+  `element/03-focus`). With them every box kept one height from the reservation to the
+  loaded player, in 66 loads over the gallery and all thirteen demo pages (375 and 768 px, and part of 1280), and none drew past
+  its box. `website/test/recording-box.test.ts` reads the bar, `--pad-x` and `--pad-y` out of
+  the installed package, so an upgrade that moves one fails there. What a test cannot say is
+  what a browser lays out, which is why the numbers above are from one.
+
 ### Which of an example's errors are messages and which are crashes (SIG-820)
 
 The rule is the one under "Three kinds of failure" in `packages/sigil/src/parser/AGENTS.md`:
