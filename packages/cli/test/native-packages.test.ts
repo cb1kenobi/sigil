@@ -121,7 +121,7 @@ describe('the dependency tree', () => {
     expect(names).toEqual(['outer', 'outer-darwin']);
   });
 
-  it('should not follow the devDependencies of a package, which is how rocksdb-js bundles itself', () => {
+  it('should not follow the devDependencies of a package, which is where a package lists the bundler it builds itself with', () => {
     const root = app({ dependencies: { bundled: '1.0.0' } });
     pkg(root, 'bundled', {
       devDependencies: { rolldown: '1.0.0' },

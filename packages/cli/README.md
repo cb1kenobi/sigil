@@ -429,8 +429,8 @@ warns about when it is not.
 
 A listed package carries more than the files its code reaches: the `.node` files of
 its **installed dependency tree** are copied too, which is how a platform package
-that a loader picks by a name built at run time -- `@harperfast/rocksdb-js-darwin-arm64`,
-imported by nothing -- gets carried. The built app installs a hook on Node's module
+that a loader picks by a name built at run time -- a `<name>-darwin-arm64` beside
+`<name>-linux-x64` and the rest, imported by nothing -- gets carried. The built app installs a hook on Node's module
 loader (Bun's, under Bun) that answers a lookup that failed with the copy, so the
 package finds its addon where nobody told it to look, and the app runs copied away
 from every `node_modules`.

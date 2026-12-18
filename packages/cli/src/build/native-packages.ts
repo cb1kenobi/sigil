@@ -385,7 +385,7 @@ function installAdvice(target: Target, libc: Libc | undefined): string {
  * Refuses a target that a package picks its addon for by platform, and has none installed for.
  *
  * A package that names a platform package for each platform in `optionalDependencies` -- napi-rs's
- * layout, and `@harperfast/rocksdb-js`'s -- loads the one for the machine it runs on. When **none
+ * layout, and that of a package that resolves its platform package by a name it builds at run time -- loads the one for the machine it runs on. When **none
  * that is installed is for the target** -- some are for other platforms, or none is installed at all,
  * as after an install that skipped the optional dependencies -- the binary would not carry an addon
  * for the platform it is built for and die the first time it is used there, with the build having

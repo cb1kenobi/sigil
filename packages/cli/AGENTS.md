@@ -10035,12 +10035,12 @@ about what a valid app is would be the worse half of the feature.
 
 - **A built app installs the loader hook when an inlined package finds something
   at run time that the bundle cannot show (SIG-1261).** `sigil build` inlines a
-  package that loads its addon by a name it builds at run time -- rocksdb-js
-  does `createRequire(import.meta.url).resolve('@harperfast/rocksdb-js-<platform>-<arch><libc>')` -- and says nothing, because no `.node` file is in the graph for SIG-1249's
+  package that loads its addon by a name it builds at run time -- one that
+  does `createRequire(import.meta.url).resolve('<name>-<platform>-<arch><libc>')` -- and says nothing, because no `.node` file is in the graph for SIG-1249's
   plugin to see. The package then runs from `dist/chunks/`, and under pnpm the
-  platform package is a sibling of rocksdb-js's **real** directory in `.pnpm/`
-  and is nowhere the output is, so the first use failed with `Unable to locate
-  rocksdb-js native binding`. The answer is the hook SIG-1258 wrote for a
+  platform package is a sibling of that package's **real** directory in `.pnpm/`
+  and is nowhere the output is, so the first use failed, with the package's own
+  error that it could not find its binding. The answer is the hook SIG-1258 wrote for a
   binary, installed in the built app, answering only what failed to resolve.
   `hookResolution()` in `@ttylabs/sigil/internal/addon` is now the one place the
   runtime's loader is patched (a patched `Module._resolveFilename()` on both runtimes, plus
@@ -10099,7 +10099,7 @@ about what a valid app is would be the worse half of the feature.
   calls `Module._resolveFilename` directly and never reaches the hooks (only a
   real `require()` does, and `require.resolve()` was routed through them in
   24.16), and `createRequire(import.meta.url).resolve()` is exactly the lookup
-  rocksdb-js makes -- the three Node cases of `build-hook.test.ts` failed with
+  such a package makes -- the three Node cases of `build-hook.test.ts` failed with
   `Cannot find module 'resolver-<platform>'` on Node 22 and passed on 24 and 26.
   The patch is the same function the Bun branch always used, so there is one.
   Under Node a `require()` is also **not** re-rooted by
@@ -10113,14 +10113,14 @@ about what a valid app is would be the worse half of the feature.
   without `--no-install` hides the whole bug**: with no `node_modules` on the way
   up it fetches the platform package from the registry and answers the very lookup
   under test, so a hook that was never installed still passed -- and wrote
-  `~/.bun/install/cache/@harperfast` on the first measurement, before the test
+  the user's own `~/.bun/install/cache` on the first measurement, before the test
   said so. Every Bun run in `build-hook.test.ts` is `bun --no-install`, with
   `BUN_INSTALL_CACHE_DIR` and the XDG cache in a directory of the test's own.
 
   **Not covered, and said so.** A lookup that goes through the file system rather
-  than the loader: rocksdb-js's first step, `readdirSync(build/Release)` beside
-  its own file, is relative to the moved file and no hook sees it (it falls
-  through to the named package, which is the step this answers). **Under Bun
+  than the loader: a package's `readdirSync(build/Release)` beside
+  its own file, is relative to the moved file and no hook sees it (a loader that tries it
+  first and then resolves a package by name is still answered at that second step). **Under Bun
   only a CommonJS lookup is answered, not a dynamic `import`**: Node's
   `registerHooks()` is asked about both, and Bun asks the patched
   `_resolveFilename()` for `require()` and `createRequire()` alone -- reproduced
