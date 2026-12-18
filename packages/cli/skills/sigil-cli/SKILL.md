@@ -252,7 +252,7 @@ summary are not drawn, and stderr stays empty when the build worked.
     { "file": "dist/chunks/theme-B1TbFC4l.mjs", "loads": "dynamic", "size": 144340 },
     { "file": "dist/app.mjs", "loads": "entry", "size": 6145 }
   ],
-  "inlined": [{ "bytes": 412873, "name": "@ttylabs/sigil" }],
+  "inlined": [{ "bytes": 533675, "name": "@ttylabs/sigil" }],
   "notes": [],
   "ok": true,
   "out": "dist",

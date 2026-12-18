@@ -3567,7 +3567,7 @@ other is refused with numbers.
   reader of that line depend on it. The reasoning, the clock-shaped evidence that
   is refused, and what an unbuilt app gets are under "The utility layer" in
   `packages/sigil/src/style/AGENTS.md`. `--no-shake` ships the base set and no
-  variant, because nothing reads the evidence; `warnEmptyShake()` counts a
+  variant, because nothing reads the evidence; `emptyShakeNotes()` counts a
   variant as something kept.
 
 - **Measured on `test/fixtures/styled/`, which draws with utilities**: 383 rules
@@ -3828,7 +3828,7 @@ other is refused with numbers.
   - **The shapes that are not read are listed where an author will find them**,
     which is `packages/cli/README.md` under "What the shake reads", the
     `build.safelist` JSDoc in `src/config.ts`, and `skills/sigil-cli/SKILL.md`.
-    The message `warnEmptyShake()` writes is unchanged: it is only printed when
+    The message `emptyShakeNotes()` writes is unchanged: it is only printed when
     _everything_ was dropped, and naming the shapes there would say nothing to an
     app that dropped some.
 
@@ -3884,7 +3884,7 @@ other is refused with numbers.
   bound on what it added, since the rest of the app may have kept some of the
   same rules, and it is what can be named per file where the summary's count is
   one sum over all of them. It goes through `writeNote()` beside
-  `warnEmptyShake()`, a note rather than a diagnostic for that function's
+  `emptyShakeNotes()`, a note rather than a diagnostic for that function's
   reason -- the build's own finding about the app's whole sheet, with no line to
   point at -- so it is dropped under `--quiet` and is not counted in the
   summary's warnings. The path is shown relative to the app root through
@@ -3893,7 +3893,7 @@ other is refused with numbers.
   deliberately not offered as the fix: it adds rules and this is about having
   too many. What does work is making the file shallow enough to parse, or
   `--no-shake`, which keeps every rule anyway. `sigil package` says it too
-  (SIG-645), through the same function: `warnUnparsed()` lives in
+  (SIG-645), through the same function: `unparsedNotes()` lives in
   `commands/_inspect.ts` beside `utilityRules()`, which is the other thing both
   commands say about a shake, rather than in `build.ts` with a copy in
   `package.ts`. It prints after the update-check refusals, so an app that is not
@@ -3904,11 +3904,11 @@ other is refused with numbers.
   "not counted as a warning" is not asserted for `package`: it holds because a
   note never touches the counts, and `build`'s test reaches its summary.
 
-  **`warnEmptyShake()` is shared the same way** (SIG-655). It had stayed in
-  `build.ts` when `warnUnparsed()` moved, so a packaged binary could ship with
+  **`emptyShakeNotes()` is shared the same way** (SIG-655). It had stayed in
+  `build.ts` when `unparsedNotes()` moved, so a packaged binary could ship with
   an empty utility sheet and no word about why -- the same absence `sigil build`
   prints a note for. It lives in `commands/_inspect.ts` now and `package` calls
-  it before `warnUnparsed()`, in `build`'s order, after the update-check
+  it before `unparsedNotes()`, in `build`'s order, after the update-check
   refusals `package` has and before anything is compiled. Its tests sit in the same stub-`node` block as
   SIG-645's, and are skipped on Windows with it.
 
@@ -9989,7 +9989,7 @@ about what a valid app is would be the worse half of the feature.
   build with nothing unlisted runs once.
 
   **What it tells whom.** Two notes, which are prose about what the build did
-  (`noteAddons()`, silenced by `--quiet`, uncounted): the package left as an
+  (`addonNotes()`, silenced by `--quiet`, uncounted): the package left as an
   import, the addon and what it is for, and the line to add; and that an addon
   was carried and is the machine's own. Two warnings, counted and located
   (`addonDiagnostics()`): a package left as an import that is not in the app's
@@ -11627,8 +11627,9 @@ serializer's and the text report is **not also drawn**; and a fatal result is re
 - **`ok` is whether the output was written, which is the exit code's fact.** A warning found after
   the read -- an addon entry that carries nothing -- is in `diagnostics` and does not change it, as
   in the text form, where only the read's own errors and a refused bundle stop a build. Set from
-  whether the run got as far as writing, and not recomputed from the diagnostics, so the two cannot
-  come apart if a later producer ever emits an error.
+  whether the run got as far as writing and not read off the diagnostics, so the two cannot come
+  apart if a later producer ever emits an error; today they are equivalent, and nothing pins which
+  of the two a report was built from.
 - **A refused bundle is a report; a refused request is an error.** A template the bundle cannot
   compile is a finding about a file, so it is a diagnostic with `ok: false` and exit 1, as a type
   error is. Everything the text form throws that is about the request -- not an app, an `--out` that
@@ -11646,6 +11647,11 @@ serializer's and the text report is **not also drawn**; and a fatal result is re
   producers (`emptyShakeNotes()` and the others) that return notes and write nothing; the commands
   say them. `plainText()` in `report.ts` is the one definition of what a note's words are, shared
   with the summary's plain form.
+- **A refusal that is thrown takes what was found before it.** Warnings and notes the text form
+  wrote to stderr before a request was refused (a read warning, `Using bun from sigil.json`, a
+  download line) are not in the serialized error, which is only the refusal's message. That is
+  `check`'s `--bin` precedent, and the alternative -- a report beside an error -- is two documents.
+  `notes` carries what stderr would have said **of a run that produced a report**.
 - **Diagnostics are not drawn under a format, which `writeDiagnostics()` does not check.** Unlike a
   note it is not quiet-aware -- a diagnostic is the answer, so it survives `-q` -- so each command
   asks `format !== undefined` once and counts with `tally()` where it would have written. That is
