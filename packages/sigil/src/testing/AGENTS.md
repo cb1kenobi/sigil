@@ -2063,6 +2063,74 @@ The pull request changed TypeScript types only and the rerun passed. All figures
   now, and the three tests' own messages are left as they were: `spawn.test.ts` is
   SIG-1203's, and a message that only says "empty" is accurate.
 
+### `npm run` that printed nothing, five times in 615 macOS jobs, is reported now and has no cause yet (SIG-1263)
+
+**`a script that runs with arguments > npm > should hand %j to the script as given`
+in `packages/cli/test/new-tui.test.ts` failed with `expected undefined to be
+'["ops"]'` and an empty message, and the message could not say why.** The
+assertion's message was `stdout + stderr` of a `spawnSync` that had no bound, and
+that string is the same whether npm never started, was killed, ran out of time or
+exited without running the script. It reports the command, the exit status, the
+signal, the spawn's own `error`, the pid, the elapsed time and both streams (with
+their lengths, so an empty string and a missing stream differ) through `spawnReport()`, and
+the first line says outright whether the process exited, was killed by a signal,
+did not start, or was ended by its bound. The bound is `SCRIPT_SPAWN_TIMEOUT`, 45 s,
+under a `SCRIPT_TEST_TIMEOUT` of 60 s: a synchronous spawn is not one vitest can time
+out, because its timer runs in the thread that is blocked. The spawn's bound has to be
+below the test's, or vitest's timeout is what is reported and none of the above is; both
+are raised from the 10 s default so that a package manager on a loaded runner has room
+to be slow and still be answered for. Sabotaged by giving the spawn
+a 1 ms bound (`was ended after its 1 ms bound after 1 ms`, `error: ETIMEDOUT`) and by
+pointing it at a node that kills itself with `SIGABRT` (`was killed by SIGABRT after
+88 ms`, `status: null, signal: SIGABRT`). The assertion is not loosened.
+
+- **It is five occurrences in 615 jobs, and all five are the npm half.** Every job of
+  the 200 most recent `Test` runs (2026-12-16 10:10 to 2026-12-18 06:50 UTC), every
+  attempt, was fetched with `runs/<id>/jobs?filter=all` and each failed macOS job's log
+  searched for the test: 615 macOS jobs, 29 of them failed, **5 are this test**. One npm
+  case failed in each, and the other two npm cases and all three pnpm cases passed:
+  `node 22` on 12-16 (`yojimbo-3`, `["ops","--help"]`, 576 ms), `node 22` on 12-17
+  (`yojimbo-3`, `["ops","--help"]`, 559 ms), **`node 26`** on 12-17 (`yojimbo`,
+  `["--help"]`, 418 ms), and `node 22` twice on 12-18 (`yojimbo`, `["ops"]`, 263 ms;
+  `yojimbo-2`, `["--help"]`, 240 ms). A failing case took as long as a passing one, so
+  npm started and ended. It is not node 22's npm 10.9.9, which is what the ticket first
+  read: node 26 has its own npm. All three runner slots are in it, so it is not one of
+  the three. The sweep has to ask for every attempt: the default job list is the latest
+  one, and run 50239574444 reads as a success because its rerun passed.
+- **Nothing measured here reproduces it.** About 11,000 `npm run dev -- ops` under
+  npm 10.9.9 on node 24 locally, up to 40 at a time, with 36 busy processes beside them, with
+  24 started at the same instant every two seconds, and sharing one npm cache: one
+  `SIGABRT` after 209 ms and an empty output, in the first 600 spawns, and then none in
+  the rest -- including a run with `--report-on-fatalerror`, which wrote no report. That
+  one is not attributed either (nothing in the repository sends `SIGABRT`; macOS wrote no
+  crash report). On the runner, from a probe on this ticket's draft pull request that ran
+  in every `Test on ... macos` job beside the whole suite: 3,600 npm spawns, then 12,000
+  npm and 12,000 `node` spawns in twelve files at once, then 1,800 npm and 1,800 `node`
+  at the same wall-clock second in all three jobs (which is what the same test file at
+  the same moment in three jobs does) -- **no failure in any of them**, at a median of
+  about 420 ms. At the rate the sweep above found, 0.27% of the npm spawns the test makes,
+  17,400 would have failed about 47 times. So it is not a rate per spawn under load, not
+  three jobs sharing `~/.npm` (which every probe did), and not three starting npm at
+  once.
+- **What is left is what the real test has and a probe does not.** It is in one file,
+  among 226 tests that spawn builds and end process trees, 48 s into it, with the file's
+  other tests and the other files' in the neighbouring workers. The file's own
+  `endTree()` is ruled out: it is synchronous, it runs in the worker thread that a
+  `spawnSync` blocks, and it is called only when a test aborts, which none of the five
+  jobs had. What can signal an npm in that window is another file's worker, which the
+  pool runs in parallel in the same process, calling `process.kill()` on a pid it stored,
+  or the operating system. The five failures do not say which, and the report will.
+- **No retry, because there is no condition to key it on.** SIG-1236 refused one for the
+  same reason: an npm that ended with nothing printed is also what an npm that mishandled
+  `--` looks like, and the test exists to check that. A retry would also take away the only
+  thing that can say what this is, since the next failure is the first one with a report.
+- **If it comes back, read the first line of the message.** `was killed by SIGKILL`
+  points at another file's worker killing a stale pid, or at the runner; `SIGABRT` or `SIGSEGV` at node
+  or npm crashing; `exited 0` with empty output at npm doing nothing; `was ended after
+  its 45000 ms bound` at the machine. Search a job log for `to the script as given`,
+  with `filter=all` for a rerun's first attempt. A retry is justified when the same line
+  repeats and names a runner fault, and it goes in this entry beside that line.
+
 ### A run that goes silent is ended, and says which file (SIG-1254)
 
 **A suite whose worker blocks in a synchronous call is silent until somebody cancels

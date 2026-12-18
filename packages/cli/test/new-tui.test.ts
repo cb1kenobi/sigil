@@ -14,7 +14,7 @@ import { NESTED_VITEST_CACHE, OWN_SUITE } from './own-suite.ts';
 import { REMOVAL_TIMEOUT, removeTempDir, tempDir } from './temp.ts';
 import { ttyPreload, typeKeys } from './tty-child.ts';
 import { whichSync } from '@ttylabs/sigil/which';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn, spawnSync, type SpawnSyncReturns } from 'node:child_process';
 import {
   existsSync,
   mkdirSync,
@@ -1172,16 +1172,23 @@ describe('a script that runs with arguments', () => {
         // are plain words, so there is nothing to quote
         const command = runScript(manager, 'dev', ...args);
         const [cmd, ...argv] = command.split(' ') as [string, ...string[]];
+        // bounded: a synchronous spawn that never returns is not one vitest can
+        // time out, since its timer runs in the thread that is blocked. The
+        // bound is below the test's own, so the report below is what is printed
+        // (on Windows the bound ends the shell and not what it started, so a timed-out
+        // run may leave npm holding the directory, which is on a path that already failed)
+        const options = { cwd: dir, encoding: 'utf-8', timeout: SCRIPT_SPAWN_TIMEOUT } as const;
+        const started = performance.now();
         const ran =
           process.platform === 'win32'
-            ? spawnSync(command, { cwd: dir, encoding: 'utf-8', shell: true })
-            : spawnSync(cmd, argv, { cwd: dir, encoding: 'utf-8' });
+            ? spawnSync(command, { ...options, shell: true })
+            : spawnSync(cmd, argv, options);
+        const report = spawnReport(command, ran, performance.now() - started);
 
-        expect(ran.stderr).not.toContain('DEP0190');
-        expect(/^ARGS(.*)$/m.exec(ran.stdout)?.[1], ran.stdout + ran.stderr).toBe(
-          JSON.stringify(args)
-        );
-      }
+        expect(ran.stderr, report).not.toContain('DEP0190');
+        expect(/^ARGS(.*)$/m.exec(ran.stdout ?? '')?.[1], report).toBe(JSON.stringify(args));
+      },
+      SCRIPT_TEST_TIMEOUT
     );
   });
 });
@@ -1824,6 +1831,46 @@ function endTree(pid: number, list: () => string = listProcesses): void {
       }
     }
   }
+}
+
+/** How long a package manager running a one-line script is given before it is ended. */
+const SCRIPT_SPAWN_TIMEOUT = 45_000;
+
+/** The test's own limit, above the spawn's so that the spawn's report is what fails. */
+const SCRIPT_TEST_TIMEOUT = 60_000;
+
+/**
+ * What a spawned process did, as one message that says why it printed nothing.
+ *
+ * `npm run dev -- ops` that printed nothing at all, on a CI runner, was reported
+ * as `expected undefined to be '["ops"]'` with an empty message -- which is the
+ * same text whether npm never started, was killed, ran out of time or exited
+ * without running the script (SIG-1263). So the message carries the command, the
+ * exit status, the signal, the spawn's own error and how long it took, and says
+ * outright when a bound ended it, with the streams beside them.
+ *
+ * @param command - The command line, for the reader.
+ * @param ran - What `spawnSync` returned.
+ * @param elapsed - Milliseconds from just before the spawn to just after it.
+ * @returns The message.
+ */
+function spawnReport(command: string, ran: SpawnSyncReturns<string>, elapsed: number): string {
+  const error = ran.error as (NodeJS.ErrnoException & { code?: string }) | undefined;
+  return [
+    `\`${command}\` ${
+      error?.code === 'ETIMEDOUT'
+        ? `was ended after its ${SCRIPT_SPAWN_TIMEOUT} ms bound`
+        : ran.signal !== null
+          ? `was killed by ${ran.signal}`
+          : ran.status === null
+            ? 'did not start'
+            : `exited ${ran.status}`
+    } after ${Math.round(elapsed)} ms`,
+    `status: ${ran.status}, signal: ${ran.signal}, pid: ${ran.pid}`,
+    `error: ${error === undefined ? 'none' : `${error.code ?? error.name}: ${error.message}`}`,
+    `stdout (${ran.stdout?.length ?? 'none'}): ${JSON.stringify(ran.stdout)}`,
+    `stderr (${ran.stderr?.length ?? 'none'}): ${JSON.stringify(ran.stderr)}`,
+  ].join('\n');
 }
 
 /**
