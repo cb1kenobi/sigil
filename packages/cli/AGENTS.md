@@ -10043,8 +10043,8 @@ about what a valid app is would be the worse half of the feature.
   rocksdb-js native binding`. The answer is the hook SIG-1258 wrote for a
   binary, installed in the built app, answering only what failed to resolve.
   `hookResolution()` in `@ttylabs/sigil/internal/addon` is now the one place the
-  runtime's loader is patched (`Module.registerHooks()` under Node, a patched
-  `Module._resolveFilename()` under Bun), and `installAddonHook()` (a binary's)
+  runtime's loader is patched (a patched `Module._resolveFilename()` on both runtimes, plus
+  `Module.registerHooks()` on Node for `import`), and `installAddonHook()` (a binary's)
   and `installBuildHook()` (a built app's) each hand it what to answer with.
   `findAddon()` is shared too, over any list that names a package and a path.
 
