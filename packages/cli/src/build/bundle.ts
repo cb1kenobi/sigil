@@ -1701,7 +1701,8 @@ export function inlinedDirectories(root: string, modules: readonly string[]): st
   const directories = new Set<string>();
 
   for (const id of modules) {
-    const file = landsAt(id);
+    // already physical, so only resolved: `modules` is asked of the file system where it is made
+    const file = resolve(id);
 
     if (isAppsOwn(file, app)) {
       continue;
@@ -1710,7 +1711,7 @@ export function inlinedDirectories(root: string, modules: readonly string[]): st
     // the generated entry sits under `node_modules/.sigil`, so it is not the app's own and the
     // manifest above it is -- the app, which is not a package it inlined
     const owner = packageOf(dirname(file), owners);
-    if (owner !== undefined && landsAt(owner.directory) !== app) {
+    if (owner !== undefined && resolve(owner.directory) !== app) {
       directories.add(owner.directory);
     }
   }

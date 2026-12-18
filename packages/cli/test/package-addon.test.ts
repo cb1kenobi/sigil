@@ -889,7 +889,7 @@ module.exports = addon;`;
     expect(readdirSync(out)).toEqual([]);
   }, 60_000);
 
-  it('should package an app named through a symlink as it does by its real path, and not take it for a package it inlined', async () => {
+  it('should not take an app named through a symlink for a package it inlined, and report an addon of its own as one', async () => {
     // SIG-1260. A module is known by its real path, so an app reached through a link was none of
     // its own modules and its own manifest was a package the bundle took code from: the tree then
     // held the app, and every `.node` file under it was said to be a package's, and carried. The

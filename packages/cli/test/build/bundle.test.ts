@@ -8,7 +8,7 @@ import {
   undo,
   WORK_DIR,
 } from '../../src/build/bundle.js';
-import { discoverApp, readAppCommands } from '../../src/build/discover.js';
+import { discoverApp, landsAt, readAppCommands } from '../../src/build/discover.js';
 import { parseModule } from '../../src/build/parse-module.js';
 import { resolveCommandTree } from '../../src/build/tree.js';
 import { buildOutDir } from '../../src/commands/_inspect.ts';
@@ -22,7 +22,6 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
-  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -1447,7 +1446,7 @@ describe('the inlined packages', () => {
     // The link is made here rather than taken from the temporary directory, so this fails on every
     // platform; a junction, which Windows makes without a privilege
     const reached = (): { link: string; modules: string[]; real: string } => {
-      const base = realpathSync(tempDir('sigil-inlined-link-'));
+      const base = landsAt(tempDir('sigil-inlined-link-'));
       const real = join(base, 'app');
       const dep = join(real, 'node_modules', 'dep');
       mkdirSync(join(real, 'src'), { recursive: true });
