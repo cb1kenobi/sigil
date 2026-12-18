@@ -12,8 +12,9 @@
  * a protocol and a pty.
  */
 
+import { resolveRoot } from '../drive/limits.ts';
 import { serveDriver } from '../drive/server.ts';
-import { command, type AnyCommand } from '@ttylabs/sigil';
+import { command, type AnyCommand, CLIError } from '@ttylabs/sigil';
 import { readFileSync } from 'node:fs';
 
 /** This toolchain's own manifest, for the version the server reports. */
@@ -25,8 +26,30 @@ function toolchainVersion(): string {
 /** Annotated rather than inferred, which `--isolatedDeclarations` requires of a default export. */
 const mcp: AnyCommand = command({
   desc: 'Serve a full-screen app to an agent over MCP: start it, press keys, read the screen',
-  async run() {
-    await serveDriver(toolchainVersion());
+  options: {
+    '--allow [command]': {
+      desc: 'Start only this command, as written or as PATH resolves it',
+      multiple: true,
+    },
+    '--cwd [dir]': {
+      desc: 'Run programs in this directory or inside it, and nowhere else',
+    },
+  },
+  async run({ argv }) {
+    const allow = argv.allow as string[] | undefined;
+    if (allow?.some((entry) => entry === '')) {
+      throw new CLIError('--allow needs a command, and an empty one names none');
+    }
+    const dir = argv.cwd as string | undefined;
+    let cwd: string | undefined;
+    if (dir !== undefined) {
+      try {
+        cwd = await resolveRoot(dir);
+      } catch (err) {
+        throw new CLIError(err instanceof Error ? err.message : String(err));
+      }
+    }
+    await serveDriver(toolchainVersion(), { allow, cwd });
   },
 });
 

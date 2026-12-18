@@ -1,0 +1,288 @@
+import { type Answer, endClients, McpClient } from './drive-client.ts';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+
+/**
+ * `app_list`, and what `app_start` may be told to refuse (SIG-1288).
+ *
+ * The same shape as `drive.test.ts`: a real server over stdio and real programs
+ * under a real pty. A directory of each test's own is the root a `--cwd` holds
+ * sessions to, with a sibling outside it that a refused start tries to reach.
+ */
+
+const here = dirname(fileURLToPath(import.meta.url));
+const where = join(here, 'fixtures', 'drive', 'where.mjs');
+const echo = join(here, 'fixtures', 'drive', 'echo.mjs');
+
+const SLOW = 60_000;
+const BOOT = 30_000;
+
+/** What `realpath()` spells a directory as, which is what a limit reports. */
+let sandbox: string;
+let root: string;
+let outside: string;
+
+beforeAll(() => {
+  sandbox = realpathSync.native(mkdtempSync(join(tmpdir(), 'sigil-limits-')));
+  root = join(sandbox, 'root');
+  outside = join(sandbox, 'outside');
+  mkdirSync(join(root, 'inner'), { recursive: true });
+  mkdirSync(outside);
+  // a junction is a directory link that Windows makes without a privilege
+  symlinkSync(outside, join(root, 'escape'), 'junction');
+  symlinkSync(join(root, 'inner'), join(root, 'shortcut'), 'junction');
+});
+
+afterAll(() => {
+  rmSync(sandbox, { force: true, recursive: true });
+});
+
+afterEach(endClients);
+
+/** A server's environment with `PATH` set, under whichever spelling the platform has. */
+function pathEnv(value: string): Record<string, string> {
+  const key = Object.keys(process.env).find((name) => name.toUpperCase() === 'PATH') ?? 'PATH';
+  return { [key]: value };
+}
+
+/** What an `app_list` answered, as the structured sessions. */
+function sessionsOf(answer: Answer): Record<string, unknown>[] {
+  return (answer.structuredContent?.sessions ?? []) as Record<string, unknown>[];
+}
+
+/** A started server. */
+async function server(args: string[] = [], env: Record<string, string> = {}): Promise<McpClient> {
+  const client = new McpClient(args, env);
+  await client.initialize();
+  return client;
+}
+
+/** The text of an answer that was refused. */
+async function refused(client: McpClient, args: Record<string, unknown>): Promise<string> {
+  const answer = await client.call('app_start', args);
+  expect(answer.isError, 'was started').toBe(true);
+  return answer.content[0]?.text ?? '';
+}
+
+describe('app_list', () => {
+  it(
+    'should list sessions that run and sessions that ended, until they are stopped',
+    {
+      timeout: SLOW,
+    },
+    async () => {
+      const client = await server();
+      expect(await client.text('app_list')).toBe('There are no sessions.');
+
+      const running = await client.call('app_start', {
+        args: [echo],
+        command: process.execPath,
+        cols: 50,
+        rows: 12,
+      });
+      const ended = await client.call('app_start', {
+        args: [where],
+        command: process.execPath,
+        cols: 100,
+      });
+      const [a, b] = [running, ended].map((answer) => String(answer.structuredContent?.session));
+      await client.call('app_wait', { exit: true, session: b, timeout_ms: BOOT });
+
+      const listed = await client.call('app_list');
+      expect(listed.isError).toBeUndefined();
+      const sessions = sessionsOf(listed);
+      expect(sessions).toHaveLength(2);
+      expect(sessions[0]).toMatchObject({
+        args: [echo],
+        cols: 50,
+        command: process.execPath,
+        cwd: process.cwd(),
+        exit: null,
+        id: a,
+        rows: 12,
+        running: true,
+      });
+      expect(sessions[1]).toMatchObject({ cols: 100, exit: { code: 0 }, id: b, running: false });
+      const text = listed.content[0]?.text ?? '';
+      expect(text).toContain(`${a} running: ${process.execPath} ${echo}`);
+      expect(text).toContain(`${b} exited with code 0`);
+
+      // the session that is stopped is the session that is forgotten
+      await client.call('app_stop', { session: b });
+      const after = await client.call('app_list');
+      expect(sessionsOf(after).map((s) => s.id)).toStrictEqual([a]);
+      await client.call('app_stop', { force: true, session: a });
+      expect(await client.text('app_list')).toBe('There are no sessions.');
+      client.close();
+      await client.exited;
+    }
+  );
+});
+
+describe('sigil mcp --cwd', () => {
+  it('should run a program in the directory, and in one inside it', { timeout: SLOW }, async () => {
+    const client = await server(['--cwd', root]);
+    expect(String((await client.initialize()).instructions)).toContain(root);
+
+    // the default is the directory itself, whatever the server was started in
+    const here = await client.call('app_start', {
+      args: [where],
+      command: process.execPath,
+      cols: 400,
+    });
+    expect(here.isError, here.content[0]?.text).toBeUndefined();
+    const id = String(here.structuredContent?.session);
+    expect(await client.text('app_wait', { exit: true, session: id, timeout_ms: BOOT })).toContain(
+      `cwd:${root}`
+    );
+
+    // a relative directory is relative to it, and a link that stays inside is inside
+    for (const cwd of ['inner', 'shortcut', join(root, 'inner'), '.']) {
+      const answer = await client.call('app_start', {
+        args: [where],
+        command: process.execPath,
+        cwd,
+      });
+      expect(answer.isError, `${cwd}: ${answer.content[0]?.text}`).toBeUndefined();
+    }
+    const sessions = sessionsOf(await client.call('app_list'));
+    // a link is reported as the directory it is
+    expect(sessions.map((s) => s.cwd)).toStrictEqual([
+      root,
+      join(root, 'inner'),
+      join(root, 'inner'),
+      join(root, 'inner'),
+      root,
+    ]);
+    client.close();
+    await client.exited;
+  });
+
+  it('should refuse a directory outside it, however it is spelled', { timeout: SLOW }, async () => {
+    const client = await server(['--cwd', root]);
+    const spellings = [
+      outside,
+      '..',
+      join('inner', '..', '..'),
+      join('..', basename(outside)),
+      // a link inside the directory that leads out of it
+      'escape',
+      join('escape', '.'),
+      sandbox,
+    ];
+    for (const cwd of spellings) {
+      const message = await refused(client, { args: [where], command: process.execPath, cwd });
+      expect(message, cwd).toContain('outside');
+      expect(message, cwd).toContain(root);
+    }
+    // what is not there is said so
+    expect(await refused(client, { command: process.execPath, cwd: 'missing' })).toContain(
+      'does not exist'
+    );
+    // nothing that was refused is a session
+    expect(await client.text('app_list')).toBe('There are no sessions.');
+    client.close();
+    await client.exited;
+  });
+
+  it('should not start without a directory that exists', { timeout: SLOW }, async () => {
+    const client = new McpClient(['--cwd', join(sandbox, 'nowhere')]);
+    const exit = await client.exited;
+    expect(exit.code).toBe(1);
+  });
+});
+
+describe('sigil mcp --allow', () => {
+  it(
+    'should start a program on the list, however its path is spelled',
+    {
+      timeout: SLOW,
+    },
+    async () => {
+      const client = await server(['--allow', process.execPath]);
+      const exec = dirname(process.execPath);
+      for (const command of [
+        process.execPath,
+        // the same file through a `..`, which is one path once it is read
+        join(exec, '..', basename(exec), basename(process.execPath)),
+      ]) {
+        const answer = await client.call('app_start', { args: [where], command });
+        expect(answer.isError, `${command}: ${answer.content[0]?.text}`).toBeUndefined();
+      }
+      client.close();
+      await client.exited;
+    }
+  );
+
+  it('should refuse a command that is not on it, and say what is', { timeout: SLOW }, async () => {
+    const client = await server(['--allow', process.execPath]);
+    expect(String((await client.initialize()).instructions)).toContain(process.execPath);
+    const other = process.platform === 'win32' ? 'cmd' : 'sh';
+    const message = await refused(client, { args: ['-c', 'echo hi'], command: other });
+    expect(message).toContain('not one of the commands');
+    expect(message).toContain(process.execPath);
+    expect(await refused(client, { command: join(sandbox, 'no-such-program') })).toContain(
+      'Cannot find'
+    );
+    expect(await client.text('app_list')).toBe('There are no sessions.');
+    client.close();
+    await client.exited;
+  });
+
+  it(
+    "should resolve a name on the server's PATH, and not on the client's",
+    {
+      timeout: SLOW,
+    },
+    async () => {
+      const decoy = join(sandbox, 'decoy');
+      mkdirSync(decoy, { recursive: true });
+      writeFileSync(
+        join(decoy, process.platform === 'win32' ? 'node.exe' : 'node'),
+        'not a program'
+      );
+      const client = await server(['--allow', 'node'], pathEnv(dirname(process.execPath)));
+      // the client's own PATH is the one thing it can write, and it decides nothing
+      const answer = await client.call('app_start', {
+        args: [where],
+        command: 'node',
+        env: pathEnv(decoy),
+      });
+      expect(answer.isError, answer.content[0]?.text).toBeUndefined();
+      const [info] = sessionsOf(await client.call('app_list')) as { command: string }[];
+      expect(dirname(info!.command)).toBe(dirname(process.execPath));
+      expect(basename(info!.command).toLowerCase()).toMatch(/^node(\.exe)?$/);
+      client.close();
+      await client.exited;
+    }
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'should refuse a link to a program that is on the list',
+    { timeout: SLOW },
+    async () => {
+      // a link is another name, and a list that followed it would let busybox's
+      // `ls` entry start busybox's `sh`
+      const link = join(sandbox, 'node-link');
+      symlinkSync(process.execPath, link);
+      const client = await server(['--allow', process.execPath]);
+      expect(await refused(client, { args: [where], command: link })).toContain(
+        'not one of the commands'
+      );
+      client.close();
+      await client.exited;
+    }
+  );
+
+  it('should hold --allow and --cwd together', { timeout: SLOW }, async () => {
+    const client = await server(['--allow', process.execPath, '--cwd', root]);
+    expect(await refused(client, { command: process.execPath, cwd: outside })).toContain('outside');
+    const answer = await client.call('app_start', { args: [where], command: process.execPath });
+    expect(answer.isError, answer.content[0]?.text).toBeUndefined();
+    client.close();
+    await client.exited;
+  });
+});

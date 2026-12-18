@@ -40,9 +40,13 @@ export class McpClient {
   readonly #waiting = new Map<number, (response: Response) => void>();
   #id = 0;
 
-  constructor() {
-    this.child = spawn(process.execPath, [entry, 'mcp'], {
-      env: { ...process.env, NODE_NO_WARNINGS: '1' },
+  /**
+   * @param args - What follows `sigil mcp`: its flags.
+   * @param env - What to set in the server's environment, over the test's own.
+   */
+  constructor(args: readonly string[] = [], env: Record<string, string> = {}) {
+    this.child = spawn(process.execPath, [entry, 'mcp', ...args], {
+      env: { ...process.env, NODE_NO_WARNINGS: '1', ...env },
       stdio: ['pipe', 'pipe', 'inherit'],
     });
     started.add(this);

@@ -1,0 +1,140 @@
+/**
+ * What `sigil mcp` may be told to refuse: a working directory outside one
+ * directory, and a command outside a list (SIG-1288).
+ *
+ * Both are off by default, and neither is a sandbox -- see "What `app_start`
+ * may run" in `packages/cli/AGENTS.md` for what each does and does not promise.
+ */
+
+import type { StartOptions } from './session.ts';
+import { whichSync } from '@ttylabs/sigil/which';
+import { realpath } from 'node:fs/promises';
+import { isAbsolute, relative, resolve, sep } from 'node:path';
+
+/** What a server was started with. */
+export interface Limits {
+  /** The commands that may be started, as the user wrote them. Unset is any. */
+  readonly allow?: readonly string[];
+  /** The directory a session's working directory must be, or be inside, as `realpath()` spells it. */
+  readonly cwd?: string;
+}
+
+/**
+ * Reads the directory `--cwd` names, once, as the server starts.
+ *
+ * @param dir - What was typed, relative to where the server was started.
+ * @returns The directory, resolved through every symlink.
+ * @throws Where it is not there.
+ */
+export async function resolveRoot(dir: string): Promise<string> {
+  try {
+    return await realpath(resolve(dir));
+  } catch {
+    throw new Error(`--cwd ${JSON.stringify(dir)} is not a directory that exists`);
+  }
+}
+
+/**
+ * Whether a path is a directory or inside one. Both are real paths, so there is
+ * no symlink or `..` left for the answer to be wrong about.
+ *
+ * @param root - The directory.
+ * @param path - The path.
+ * @returns Whether it is inside.
+ */
+function inside(root: string, path: string): boolean {
+  const rel = relative(root, path);
+  // `..foo` is a name; `..` and `../x` are the parent. Another Windows drive has
+  // no relative path at all and `relative()` answers with the absolute one
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+}
+
+/** A path as it is compared: Windows reads two spellings of one name as one. */
+function canonical(path: string): string {
+  return process.platform === 'win32' ? path.toLowerCase() : path;
+}
+
+/**
+ * Which program an `--allow` list lets a command be.
+ *
+ * Both sides are resolved the way a shell would -- `which()` against the
+ * server's own `PATH`, a path against `cwd` -- and compared as the paths that
+ * came out, so `node` and `/usr/local/bin/node` are one entry where `PATH` says
+ * they are, and a `PATH` the client put in `env` decides nothing. The path
+ * compared is the path returned, and it is what is started.
+ *
+ * @param entries - What `--allow` was given.
+ * @param command - What the client asked to run.
+ * @param cwd - Where it will run, which a relative path resolves against.
+ * @returns The absolute path to start.
+ * @throws Where the command is not there, or is not on the list.
+ */
+function allowed(entries: readonly string[], command: string, cwd: string): string {
+  const found = whichSync(command, { cwd });
+  if (found === undefined) {
+    throw new Error(`Cannot find ${JSON.stringify(command)}, in ${cwd} or on the server's PATH`);
+  }
+  const want = canonical(found);
+  if (!entries.some((entry) => canonical(whichSync(entry) ?? '') === want)) {
+    throw new Error(
+      `${JSON.stringify(command)} (${found}) is not one of the commands this server runs: ${entries.join(', ')}`
+    );
+  }
+  return found;
+}
+
+/**
+ * Holds a start to the limits.
+ *
+ * @param limits - What the server was started with.
+ * @param opts - What the client asked for.
+ * @returns What to start: the same, with the working directory settled and, under
+ *   `--allow`, the command as the path it resolved to.
+ * @throws Where it is outside what is allowed, naming what is.
+ */
+export async function limit(limits: Limits, opts: StartOptions): Promise<StartOptions> {
+  // a relative directory is relative to the one sessions are held to, where there is one
+  let cwd = resolve(limits.cwd ?? process.cwd(), opts.cwd ?? '.');
+  if (limits.cwd !== undefined) {
+    let real: string;
+    try {
+      real = await realpath(cwd);
+    } catch {
+      throw new Error(`The working directory ${cwd} does not exist`);
+    }
+    if (!inside(limits.cwd, real)) {
+      throw new Error(
+        `The working directory ${JSON.stringify(opts.cwd ?? '.')} is ${real}, which is outside ${limits.cwd}: this server runs programs in that directory or inside it`
+      );
+    }
+    // what was checked is what is used, so a link changed since is not followed
+    cwd = real;
+  }
+  const command =
+    limits.allow === undefined ? opts.command : allowed(limits.allow, opts.command, cwd);
+  return { ...opts, command, cwd };
+}
+
+/**
+ * What a server says about what it runs, to the agent: its instructions and the
+ * description of `app_start` both end with it.
+ *
+ * @param limits - What the server was started with.
+ * @returns A sentence.
+ */
+export function describeLimits(limits: Limits): string {
+  const parts: string[] = [];
+  if (limits.cwd !== undefined) {
+    parts.push(
+      `Programs run in ${limits.cwd} or inside it, and cwd is relative to it (its default)`
+    );
+  }
+  if (limits.allow !== undefined) {
+    parts.push(`only these commands may be started: ${limits.allow.join(', ')}`);
+  }
+  if (parts.length === 0) {
+    return "app_start runs any program the server's user can run, in any directory they can reach.";
+  }
+  const text = parts.join('; ');
+  return `${text[0]!.toUpperCase()}${text.slice(1)}. Anything else is refused.`;
+}

@@ -46,11 +46,13 @@ claude mcp add sigil -- npx sigil mcp
 An MCP server over stdio whose tools start a program under a pseudo-terminal, press
 keys, wait for text or for the output to go quiet, resize, and read the screen back
 as text -- `app_start`, `app_keys`, `app_type`, `app_screen`, `app_wait`,
-`app_resize` and `app_stop`. The sessions live between calls, which is what
+`app_resize`, `app_stop` and `app_list`. The sessions live between calls, which is what
 `mcpCommand()` in `@ttylabs/mcp` (a fresh process per call) cannot give. Keys are
 spelled as a key binding is, the screen comes with the cursor and title and, on
 request, the colours and styles, and every program is killed when the server ends.
-It starts whatever program the client names, with the power of the user running it.
+It starts whatever program the client names, with the power of the user running it,
+unless the server is started with `--cwd <dir>` (programs run there or inside it) or
+`--allow <command>` (repeatable; only those commands).
 [Let an agent see a full-screen app](https://github.com/cb1kenobi/sigil/blob/main/packages/sigil/docs/agent-friendly.md#let-an-agent-see-a-full-screen-app-sigil-mcp)
 has the tools in full.
 
