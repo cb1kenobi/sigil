@@ -60,6 +60,17 @@ describe('the table scenario', () => {
     expect(() => table.verify('ascii', [swaps])).toThrow(/drew row 4 as/);
   });
 
+  it('should be told when cli-table3 draws no colour', () => {
+    // it decides when it draws, so a run that lost FORCE_COLOR by then drew plain cells
+    const [first] = table.contenders;
+    const plain = {
+      ...first,
+      run: (/** @type {table.TableInput} */ input) => strip(first.run(input)),
+    };
+
+    expect(() => table.verify('ascii', [plain])).toThrow(/cli-table3 wrote no colour/);
+  });
+
   it('should give sigil no border to draw, which is why a bordered table is not applicable', () => {
     const [header] = table.cells(table.contenders.at(-1)?.run(table.inputFor('ascii')) ?? '', {
       skipsIndexColumn: false,
@@ -84,6 +95,39 @@ describe('the spinner scenario', () => {
     expect(written).toHaveLength(spinner.UPDATES + 2);
     expect(written[0]).toBe('Step 0');
     expect(written.at(-1)).toBe(`✔ ${spinner.FINAL}`);
+  });
+
+  it('should check a pipe the way the pipe scenario is timed', () => {
+    expect(() => spinner.verify(undefined, { isTTY: false })).not.toThrow();
+    const [, sigil] = spinner.contenders;
+    const quiet = {
+      ...sigil,
+      run: (/** @type {import('./fake-tty.mjs').Rig} */ rig) =>
+        rig.output.write(`✔ ${spinner.FINAL}\n`),
+    };
+
+    expect(() => spinner.verify([quiet], { isTTY: false })).toThrow(
+      /wrote 1 lines to a pipe ending .*, not 1002/
+    );
+  });
+
+  it('should draw ora on a terminal under CI and TERM=dumb, as the stream says', () => {
+    // is-interactive says no under either whatever the stream claims, and ora then wrote
+    // its pipe lines on a terminal: spinner-tty failed its check in CI
+    const saved = { CI: process.env.CI, TERM: process.env.TERM };
+    process.env.CI = 'true';
+    process.env.TERM = 'dumb';
+    try {
+      expect(() => spinner.verify()).not.toThrow();
+    } finally {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) {
+          delete process.env[key];
+        } else {
+          process.env[key] = value;
+        }
+      }
+    }
   });
 
   it('should be told when a spinner leaves its frame behind', () => {
@@ -124,6 +168,19 @@ describe('the progress scenario', () => {
 
     expect(lines(cli)).toStrictEqual([]);
     expect(lines(sigil)).toStrictEqual(Array.from({ length: 11 }, (_, i) => `Download ${i * 10}%`));
+  });
+
+  it('should check a pipe the way the pipe scenario is timed', () => {
+    expect(() => progress.verify(undefined, { isTTY: false })).not.toThrow();
+    const [, sigil] = progress.contenders;
+    const quiet = {
+      ...sigil,
+      run: (/** @type {import('./fake-tty.mjs').Rig} */ rig) => rig.output.write('Download 100%\n'),
+    };
+
+    expect(() => progress.verify([quiet], { isTTY: false })).toThrow(
+      /wrote \["Download 100%"\] to a pipe, not \["Download 0%"/
+    );
   });
 
   it('should be told when a bar stops short of the end', () => {

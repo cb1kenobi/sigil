@@ -643,7 +643,11 @@ work, so what differs has to be said.
   library another suite imported first keeps what it decided then, which is why every
   check that depends on colour reads the output (`assertColoured()`) and fails rather
   than measuring something else. cli-progress and `console.table()` draw no colour by
-  default and are not asked to; sigil's bar is coloured, and the note says so.
+  default and are not asked to; sigil's bar is coloured, and the note says so. The table
+  check asks it of both cli-table3 rows and of sigil's, since cells are compared without
+  colour and a plain table would otherwise pass. `TERM=dumb` is lifted while colour is
+  held, because kleur, which `prompts` draws with, is off under it whatever `FORCE_COLOR`
+  says.
 - **A thousand updates are a thousand paints where the library can paint them.** ora's
   `text` setter only stores a string and paints from a timer, so the scenario calls
   `render()`, which its README documents as "manually render a new frame", after each
@@ -654,12 +658,17 @@ work, so what differs has to be said.
   paint per update by calling its internal `render()`. `discardStdin: false` is set on
   ora because its default attaches to the real `process.stdin` of whoever runs the
   benchmark when it is a terminal; ora also hooks `process.stdout` and `process.stderr`
-  while it spins, which is part of what it costs and is left in.
+  while it spins, which is part of what it costs and is left in. `isEnabled` is the fake
+  stream's `isTTY`, because ora otherwise asks `is-interactive`, which says no under `CI`
+  or `TERM=dumb` whatever the stream claims: `spinner-tty` then failed its check in CI,
+  and without the check would have timed ora's pipe mode.
 - **The pipe scenarios assert the documented rules, so a change in either library is
   noticed.** sigil writes a line per spinner change and a line per ten percent of a bar;
   ora writes the start and the end, and cli-progress writes nothing unless
-  `noTTYOutput` is on. `components.test.mjs` pins each, which is the opposite of
-  normalizing them away.
+  `noTTYOutput` is on. `verify()` takes `isTTY` and the pipe scenarios are checked
+  against those rules before they are timed, as the terminal ones are against the screen
+  they leave, so a library that stopped writing them fails the run rather than being
+  timed doing less. The opposite of normalizing them away.
 - **The table has no bordered row for sigil, and says so.** `table()` is written for a
   build tool's log and has no `border` option, so a bordered table is not-applicable and
   is not emulated. The like-for-like row is cli-table3 with the borderless recipe from its

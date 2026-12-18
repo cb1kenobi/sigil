@@ -80,3 +80,24 @@ describe('the fake terminal', () => {
     }
   });
 });
+
+describe('forceTruecolor()', () => {
+  it('should lift TERM=dumb while it is held, and put it back', () => {
+    // kleur, which `prompts` draws with, is off under TERM=dumb whatever FORCE_COLOR
+    // says, so every prompt check failed on a dumb terminal
+    const before = process.env.TERM;
+    process.env.TERM = 'dumb';
+    try {
+      const restore = forceTruecolor();
+      expect(process.env.TERM).not.toBe('dumb');
+      restore();
+      expect(process.env.TERM).toBe('dumb');
+    } finally {
+      if (before === undefined) {
+        delete process.env.TERM;
+      } else {
+        process.env.TERM = before;
+      }
+    }
+  });
+});

@@ -19,7 +19,7 @@
  *   column headings, so it gets the same rows as objects, built outside the
  *   timed call.
  */
-import { Table } from './competitors.mjs';
+import { assertColoured, Table } from './competitors.mjs';
 import { FakeOutput } from './fake-tty.mjs';
 import { strip } from '@ttylabs/sigil/ansi';
 import { table as sigilTable } from '@ttylabs/sigil/components/table';
@@ -111,6 +111,7 @@ const NO_BORDERS = {
  * @property {string} name
  * @property {string} package
  * @property {boolean} skipsIndexColumn - Whether the first token of a row is an index to drop.
+ * @property {boolean} coloured - Whether it colours its heading, and so has to have drawn colour.
  * @property {(input: TableInput) => string} run - Returns what it rendered.
  * @property {string} [notes]
  */
@@ -121,6 +122,9 @@ export const contenders = [
     name: 'cli-table3',
     package: 'cli-table3',
     skipsIndexColumn: false,
+    // cli-table3 decides on colour when it draws, so a run that lost `FORCE_COLOR` by
+    // then compares a plain table against sigil's coloured one
+    coloured: true,
     run({ headers, rows }) {
       const table = new Table({ head: headers, ...NO_BORDERS });
       table.push(...rows);
@@ -131,6 +135,7 @@ export const contenders = [
     name: 'cli-table3 (default borders)',
     package: 'cli-table3',
     skipsIndexColumn: false,
+    coloured: true,
     run({ headers, rows }) {
       const table = new Table({ head: headers });
       table.push(...rows);
@@ -141,6 +146,8 @@ export const contenders = [
     name: 'console.table',
     package: 'node:console',
     skipsIndexColumn: true,
+    // `colorMode: false`: it colours values by type, which no other side does
+    coloured: false,
     run({ objects }) {
       const sink = new FakeOutput({ isTTY: false, retain: true });
       new Console({ stdout: sink, colorMode: false }).table(objects);
@@ -151,6 +158,7 @@ export const contenders = [
     name: 'sigil table()',
     package: '@ttylabs/sigil',
     skipsIndexColumn: false,
+    coloured: true,
     run({ headers, rows }) {
       return sigilTable(rows, {
         columns: headers.map((header) => ({ header })),
@@ -202,7 +210,8 @@ export function cells(rendered, { skipsIndexColumn }) {
 
 /**
  * Throws unless every contender's table holds the same cells, in the same
- * order, as the data it was given: the headings, then each row.
+ * order, as the data it was given: the headings, then each row. One that colours
+ * its heading has to have drawn colour, since the cells are compared without it.
  *
  * @param {keyof typeof DATA} script
  * @param {TableContender[]} [list] - Who is checked. Default all of them; a test passes a broken one.
@@ -212,7 +221,11 @@ export function verify(script, list = contenders) {
   const input = inputFor(script);
   const expected = [input.headers, ...input.rows];
   for (const contender of list) {
-    const got = cells(contender.run(input), contender);
+    const rendered = contender.run(input);
+    if (contender.coloured) {
+      assertColoured(contender.name, rendered);
+    }
+    const got = cells(rendered, contender);
     if (got.length !== expected.length) {
       throw new Error(
         `${contender.name} drew ${got.length} rows of cells for ${expected.length} given (${script})`

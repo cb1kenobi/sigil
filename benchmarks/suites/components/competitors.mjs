@@ -19,7 +19,7 @@
  * is a failure and not a quiet difference.
  */
 
-const FORCED = ['FORCE_COLOR', 'NO_COLOR', 'NODE_DISABLE_COLORS'];
+const FORCED = ['FORCE_COLOR', 'NO_COLOR', 'NODE_DISABLE_COLORS', 'TERM'];
 
 /**
  * Forces truecolor on for this process.
@@ -31,6 +31,11 @@ export function forceTruecolor() {
   process.env.FORCE_COLOR = '3';
   delete process.env.NO_COLOR;
   delete process.env.NODE_DISABLE_COLORS;
+  // kleur, which `prompts` draws with, is off under `TERM=dumb` whatever `FORCE_COLOR`
+  // says, so a dumb terminal is a capable one for as long as this is held
+  if (process.env.TERM === 'dumb') {
+    process.env.TERM = 'xterm-256color';
+  }
   return () => {
     for (const key of FORCED) {
       if (saved[key] === undefined) {

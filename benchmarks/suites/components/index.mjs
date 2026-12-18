@@ -140,7 +140,7 @@ function streamResults(scenarioModule, timing, labels, differences) {
           notes: `${written(scenarioModule, contender, isTTY)} ${differences[contender.name][/** @type {'tty' | 'pipe'} */ (kind)]}`,
         };
       }),
-      verify: () => scenarioModule.verify(),
+      verify: () => scenarioModule.verify(undefined, { isTTY }),
       timing,
       settings: { updates: scenarioModule.UPDATES },
     });
