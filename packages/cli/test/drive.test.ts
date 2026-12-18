@@ -353,7 +353,8 @@ describe('a server that ends', () => {
 
   /**
    * What is still running of a program and the child it held, once what ended them
-   * has had its turn. What is left is killed, so a failing run leaves nothing on the machine,
+   * has had its turn. What is left is killed, so a run that fails here leaves nothing on the
+   * machine (one that fails earlier leaves the fixtures to their own two minutes),
    * and the answer is printed whichever way the assertion goes: it is a measurement.
    */
   async function left(
