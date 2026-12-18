@@ -1,0 +1,22 @@
+{
+  "name": "@ttylabs/benchmarks",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Formal benchmarks of sigil against the Node.js packages it replaces. Its own pnpm root, not a member of the repository's workspace",
+  "type": "module",
+  "scripts": {
+    "bench": "node scripts/run.mjs",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@ttylabs/sigil": "link:../packages/sigil"
+  },
+  "devDependencies": {
+    "tinybench": "6.2.4",
+    "vitest": "5.1.2"
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "packageManager": "pnpm@12.29.0"
+}

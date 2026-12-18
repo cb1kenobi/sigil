@@ -46,3 +46,8 @@ packages/*/.bootstrap-*
 # node resolves that by walking up from the file. Same deal: it cleans up after
 # itself, and this is for the run that did not get to.
 packages/*/.splice-*
+
+# `benchmarks/` writes one JSON per run here (SIG-1276). A result is a claim about
+# one machine on one day, so a run's output is not committed by default; the report
+# that quotes results says which ones.
+benchmarks/results/

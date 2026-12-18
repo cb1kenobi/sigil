@@ -24,6 +24,11 @@ import { describe, it } from 'node:test';
 
 const EXAMPLES = join(import.meta.dirname, '../src/content/components');
 
+/** The published manifest, for the subpaths. */
+const sigil = JSON.parse(
+  readFileSync(join(import.meta.dirname, '../../packages/sigil/package.json'), 'utf-8')
+) as { exports: Record<string, unknown> };
+
 /** Every value the barrel exports, as an app sees it at run time. */
 const exported = Object.keys(barrel).sort();
 
@@ -63,9 +68,20 @@ describe('the components list', () => {
     assert.deepEqual(twice, []);
   });
 
-  it('should list nothing the barrel does not export', () => {
-    const gone = [...listings().keys()].filter((name) => !exported.includes(name));
+  it('should list nothing that no component subpath exports', async () => {
+    // the barrel keeps to what an app calls (SIG-1266), so a page's `describe*()` and a helper
+    // that is plumbing are listed here and are exported by the subpath that owns them
+    const subpaths = Object.keys(sigil.exports).filter((key) => key.startsWith('./components/'));
+    const reachable = new Set(exported);
+    for (const subpath of subpaths) {
+      const entry = (await import(`@ttylabs/sigil/${subpath.slice(2)}`)) as Record<string, unknown>;
+      for (const name of Object.keys(entry)) {
+        reachable.add(name);
+      }
+    }
+    const gone = [...listings().keys()].filter((name) => !reachable.has(name));
 
+    assert.ok(subpaths.length > 50, 'the subpaths this reads');
     assert.deepEqual(gone, []);
   });
 

@@ -23,13 +23,13 @@ import {
 import { useApp } from '@ttylabs/sigil/app';
 import {
   confirmModal,
-  describeTreeListView,
-  describeTreemap,
   type NoteVariant,
   showToast,
   type TreeChoice,
   treeListControl,
 } from '@ttylabs/sigil/components';
+import { describeTreeListView } from '@ttylabs/sigil/components/tree-list-view';
+import { describeTreemap } from '@ttylabs/sigil/components/treemap';
 import { type Element, printable } from '@ttylabs/sigil/element';
 import type { InputRouter, KeyEvent } from '@ttylabs/sigil/input';
 import {

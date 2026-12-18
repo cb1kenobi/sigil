@@ -21,12 +21,8 @@
  * keyboard and printed after each step.
  */
 import { createInlineCanvas } from '@ttylabs/sigil/canvas';
-import {
-  Collapsible,
-  collapsibleGroup,
-  describeCollapsible,
-  keyHelp,
-} from '@ttylabs/sigil/components';
+import { Collapsible, collapsibleGroup, keyHelp } from '@ttylabs/sigil/components';
+import { describeCollapsible } from '@ttylabs/sigil/components/collapsible';
 import { box, renderToString, text } from '@ttylabs/sigil/element';
 import { createInput, isAbort } from '@ttylabs/sigil/input';
 import { render } from '@ttylabs/sigil/renderer';

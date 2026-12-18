@@ -12,12 +12,16 @@ import { describe, expect, it } from 'vitest';
  * them is a name an app can import and so can never quietly change. The rule is
  * mechanical, which is what lets this be a test rather than a review comment:
  * every module in `src/components/` has a subpath named after its file, except
- * the ones in `INTERNAL`; each subpath is a facade in `subpaths/` exporting what
- * the barrel publishes from that module; and the barrel is `export *` over the
- * facades -- so `@ttylabs/sigil/components` is the union of its subpaths and
- * nothing else. A module added without a subpath, or a subpath left behind by a module
- * that went, fails here naming itself. The reasoning is under "A subpath per
- * component" in `src/components/AGENTS.md`.
+ * the ones in `INTERNAL`; and each subpath is a facade in `subpaths/` exporting
+ * what that module publishes. A module added without a subpath, or a subpath left
+ * behind by a module that went, fails here naming itself.
+ *
+ * The barrel is the other half, and since SIG-1266 it is a list of what an app
+ * calls rather than the union of the facades: each name it exports comes from a
+ * facade, as the very binding the subpath exports, and the rest of what a facade
+ * exports is on the subpath alone. What the list may hold is
+ * `api-surface.test.ts`'s to say. The reasoning is under "A subpath per component"
+ * and "The barrel is what an app uses" in `src/components/AGENTS.md`.
  *
  * The first half reads the source and the manifest; the second reads `dist/`, so
  * it needs a build first, like `dist.test.ts`.
@@ -40,10 +44,12 @@ const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf-8')) as {
 const INTERNAL = new Set(['spinner-frames']);
 
 /**
- * Names a subpath exports and the barrel does not, each with the reason.
+ * Names a subpath exports that the barrel must never export, each with the reason.
  *
- * A list rather than a rule, so that the next one is a decision somebody makes.
- * `isAbort()` is `@ttylabs/sigil/input`'s, and `components/keys` keeps it because the
+ * The barrel is a list since SIG-1266, so a name is off it by not being written there
+ * and what a subpath exports beyond the barrel is not enumerated here. This is the one
+ * name that was on it and left for a reason of its own, so that a `export *` written
+ * back in cannot return it. `isAbort()` is `@ttylabs/sigil/input`'s, and `components/keys` keeps it because the
  * menu and the modal `sigil add` copies import it from there -- a copied component's
  * imports are public API, so that spelling can never go. The barrel is the third place
  * it would have been, which is the one SIG-1226 took away.
@@ -103,8 +109,8 @@ describe('a subpath per component', () => {
     // a facade, rather than the module itself as the entry, because an entry's
     // every export is published and a module exports what its siblings share:
     // `addDays()` for the date prompt, the path prompt's segment helpers,
-    // nineteen values in all that the barrel never published. So a subpath
-    // exports what the barrel exports from that module and nothing more
+    // nineteen values in all that were never published. So a subpath
+    // exports what is published from that module and nothing more: the facade is the list
     expect(facades).toEqual(subpaths);
     for (const name of facades) {
       const source = readFileSync(join(components, 'subpaths', `${name}.ts`), 'utf-8');
@@ -117,12 +123,17 @@ describe('a subpath per component', () => {
     }
   });
 
-  it('should be the union of the subpaths, so the barrel exports nothing a subpath does not', () => {
+  it('should export from the barrel only what a subpath exports', () => {
     // so that every name `@ttylabs/sigil/components` exports can be reached from
     // a subpath, and an app moving to subpaths never keeps the barrel for one
     // leftover helper. It re-exports nothing from outside the directory: the
     // theme was the one, and is `@ttylabs/sigil/theme` alone (SIG-1226)
-    expect(barrelled).toEqual(subpaths.map((name) => `./subpaths/${name}.js`).sort());
+    const facaded = new Set(subpaths.map((name) => `./subpaths/${name}.js`));
+
+    expect(barrelled.filter((specifier) => !facaded.has(specifier))).toEqual([]);
+    // an `export *` is the one spelling that lets a module's next export onto the barrel
+    // unasked, which is what the list is for (SIG-1266)
+    expect(readFileSync(join(components, 'index.ts'), 'utf-8')).not.toMatch(/export \* from/);
   });
 
   it('should name each subpath after its file, and point it at its own build output', () => {
@@ -158,7 +169,7 @@ describe('a subpath per component, as built', () => {
     expect(existsSync(join(dist, 'components', `${name}.d.mts`)), `${name}.d.mts`).toBe(true);
   });
 
-  it('should export from the barrel the very bindings the subpaths export', async () => {
+  it('should export from the barrel the very bindings the subpaths export, or none', async () => {
     // the property "shared, not copied" comes down to for an app: one module
     // instance behind both spellings, so a `PromptError` thrown by a prompt
     // imported one way is `instanceof` the class imported the other, and a
@@ -180,11 +191,15 @@ describe('a subpath per component, as built', () => {
         if (NOT_ON_BARREL[key] === name) {
           continue;
         }
-        expect(barrel[key], `${key} from components/${name}`).toBe(value);
+        // the barrel keeps to what an app calls (SIG-1266), so a name may be missing from it
+        // and is never a different binding
+        if (key in barrel) {
+          expect(barrel[key], `${key} from components/${name}`).toBe(value);
+        }
       }
     }
 
-    // and the barrel has nothing else, except where it leaves a name out on purpose
+    // and the barrel has nothing else
     const rest = Object.keys(barrel).filter((key) => !reached.has(key));
     expect(rest).toEqual([]);
     for (const key of Object.keys(NOT_ON_BARREL)) {

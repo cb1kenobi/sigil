@@ -39,7 +39,8 @@
  * which element painted a cell.
  */
 import { createFullscreenCanvas } from '@ttylabs/sigil/canvas';
-import { captureConsole, createLogRing, enableDebugOverlay } from '@ttylabs/sigil/components';
+import { enableDebugOverlay } from '@ttylabs/sigil/components';
+import { captureConsole, createLogRing } from '@ttylabs/sigil/components/console-capture';
 import { box, text } from '@ttylabs/sigil/element';
 import { createInput, isAbort } from '@ttylabs/sigil/input';
 import { createEffect, render } from '@ttylabs/sigil/renderer';

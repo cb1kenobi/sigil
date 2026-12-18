@@ -24,13 +24,8 @@
  * the demo prints it after each step.
  */
 import { createInlineCanvas } from '@ttylabs/sigil/canvas';
-import {
-  describeDiffView,
-  DiffView,
-  diffStops,
-  hunkPatch,
-  keyHelp,
-} from '@ttylabs/sigil/components';
+import { DiffView, diffStops, hunkPatch, keyHelp } from '@ttylabs/sigil/components';
+import { describeDiffView } from '@ttylabs/sigil/components/diff-view';
 import { box, renderToString, text } from '@ttylabs/sigil/element';
 import { createInput, isAbort } from '@ttylabs/sigil/input';
 import { render } from '@ttylabs/sigil/renderer';

@@ -32,7 +32,6 @@
  */
 import { createInlineCanvas } from '@ttylabs/sigil/canvas';
 import {
-  describeListView,
   highlightRuns,
   keyHelp,
   listControl,
@@ -40,6 +39,7 @@ import {
   rankBy,
   TextField,
 } from '@ttylabs/sigil/components';
+import { describeListView } from '@ttylabs/sigil/components/list-view';
 import { box, renderToString, text } from '@ttylabs/sigil/element';
 import { createInput, isAbort } from '@ttylabs/sigil/input';
 import { createEffect, render } from '@ttylabs/sigil/renderer';

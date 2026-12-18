@@ -36,3 +36,11 @@ sigil package [options] [dir]
 | `--target [target]` | `string` | A \<platform\>-\<arch\> to build for, repeatable. Defaults to this machine (may be repeated) |
 | `--format [name]` | `string` | Present the result in this format |
 | `--json` | `bool` | Present the result as JSON |
+
+## Examples
+
+Package for another platform; a package with a native addon needs that platform's addon installed first (https://ttylabs.dev/docs/native-addons)
+
+```
+sigil package --runtime bun --target linux-x64
+```

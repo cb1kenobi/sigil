@@ -35,3 +35,11 @@ sigil build [options] [dir]
 | `--out [dir]` | `string` | Where the bundle goes, relative to the app (default: dist) |
 | `--format [name]` | `string` | Present the result in this format |
 | `--json` | `bool` | Present the result as JSON |
+
+## Examples
+
+Leave a package that loads a native addon as an import; the guide covers carrying it in the build instead (https://ttylabs.dev/docs/native-addons)
+
+```
+sigil build --external @node-rs/xxhash
+```

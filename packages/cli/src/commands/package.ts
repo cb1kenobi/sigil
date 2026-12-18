@@ -110,6 +110,7 @@ import {
   failure,
   inspect,
   type Inspection,
+  NATIVE_ADDONS_GUIDE,
   namePackages,
   type Notes,
   reportDiagnostics,
@@ -154,6 +155,13 @@ const DEFAULT_OUT = 'release';
 const pkg: AnyCommand = command({
   args: [{ desc: "The app's root, defaulting to the working directory", name: '[dir]' }],
   desc: 'Build an app and compile it into a single executable',
+  // see `build.ts`: the pointer is written here, since the reference pages are generated from it
+  examples: [
+    {
+      label: `Package for another platform; a package with a native addon needs that platform's addon installed first (${NATIVE_ADDONS_GUIDE})`,
+      text: 'sigil package --runtime bun --target linux-x64',
+    },
+  ],
   // `--json` and `--format`, over what `run()` returns (SIG-1286)
   format: true,
   options: {

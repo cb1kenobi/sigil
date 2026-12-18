@@ -77,6 +77,7 @@ plain JavaScript, with the commands worth trying at the top of every one.
 - [Making a CLI agent-friendly](docs/agent-friendly.md) — input schemas, annotations, prompts that never wait, skills, MCP
 - [Extensions](docs/extensions.md) — mounting a sigil app, a Node program or a binary as a command, and writing, building and debugging one
 - [Letting users install extensions](docs/installing-extensions.md) — `extensionsCommand()`, and what an install checks
+- [Native addons](docs/native-addons.md) — what `sigil build` and `sigil package` do with a package that loads a `.node` file
 - [The root entry](#the-root-entry) — `main()`, `command()`, `options()`, errors
 - [Declaring options](#declaring-options)
 - [Declaring arguments](#declaring-arguments)
@@ -3715,11 +3716,11 @@ it; style on `:focus-within` there instead. A wrapper that forwards `props` type
 `ElementPropsWithout<...>` with the same hooks: a value typed plain `ElementProps`
 no longer fits, because it may carry a handler the component would replace.
 `refuseOwnedHooks(who, props, hooks)` from
-`@ttylabs/sigil/components` is the check they share, for an ejected or a
+`@ttylabs/sigil/components/owned-hooks` is the check they share, for an ejected or a
 hand-written component that spreads `props` into its host and sets a hook there.
 
 `holdsControl(value)`, `controlFault(what, value)` and `refuseControl(what, value)`
-from `@ttylabs/sigil/components` are the check every configured glyph shares: a
+from `@ttylabs/sigil/components/control-character` are the check every configured glyph shares: a
 spinner frame, a progress bar's `filled` and `empty`, a page indicator's dots, an
 outline marker, a toggle's state names and a text area's `gutter`. A control
 character is `\p{Cc}`, and a glyph that holds one is refused where it is configured
@@ -4362,10 +4363,11 @@ the import to write:
 import { createSpinner } from '@ttylabs/sigil/components/spinner';
 ```
 
-`@ttylabs/sigil/components` still exports every component. The difference is
-what an import loads: the subpath loads the component and the stack it is drawn
-with, and the barrel loads every component. In an app run straight from
-`node_modules`, that was 195 KB over 30 modules and about 9 ms to import the
+`@ttylabs/sigil/components` still exports every component an app calls, and what it
+passes them. A component that is only a `*View()` builder, `codeView()`, is on its
+subpath alone. The difference is what an import loads: the subpath loads the
+component and the stack it is drawn with, and the barrel loads every component.
+In an app run straight from `node_modules`, that was 195 KB over 30 modules and about 9 ms to import the
 spinner on its own, against 496 KB over 110 modules and about 22 ms for the
 whole set, measured when the subpaths were added. An app built with
 `sigil build` is tree-shaken either way, and the subpath still left it 18% less
@@ -4375,9 +4377,20 @@ The rule is one subpath per module of `src/components/`, named after the file
 rather than the export: `select()`, `confirm()` and the rest of the prompts are
 `@ttylabs/sigil/components/prompt`, `groupMultiselect()` is
 `@ttylabs/sigil/components/group-multiselect`, and `stopwatch()` and `timer()`
-are `@ttylabs/sigil/components/clock`. Each exports what the barrel exports
-from that module and nothing more, so `@ttylabs/sigil/components` is exactly
-the union of the subpaths, with one exception: `isAbort()` is on
+are `@ttylabs/sigil/components/clock`. Each exports what that module publishes,
+and the barrel is the part of them an app calls.
+
+**The barrel is what an app calls, and the rest is on the subpath that owns it.**
+`@ttylabs/sigil/components` has each component's element (`TextField`), the function
+that uses it (`select()`, `createSpinner()`, `table()`), the options and props types
+of those, and the constants an app passes them (`DOTS`, `ARC`). It leaves off what
+components share in their implementation (`promptHeadLine()`, `listRowInset()`,
+`refuseOwnedHooks()`), `describe*()`, which is for the help and accessibility layers,
+and every `*View()` builder, so `badgeView()` is
+`@ttylabs/sigil/components/badge`'s and `describeButton()` is
+`@ttylabs/sigil/components/button`'s. Those names are public, documented and
+importable from their subpath, and a component `sigil add` copies imports from the
+subpath and never from the barrel. `isAbort()` is on
 `@ttylabs/sigil/components/keys` and `@ttylabs/sigil/input`, and not on the barrel.
 The theme is `@ttylabs/sigil/theme`, not a part of either. A
 component's page on the website names its subpath, and its example imports
@@ -9889,7 +9902,7 @@ These five are called on their own, rather than being a helper another built-in 
 
 A component with a tree in a full-screen app has its tree as a function of its
 own, so that an app can place it. These are published, each from its own subpath
-and from `@ttylabs/sigil/components`:
+and not from `@ttylabs/sigil/components`, which is what an app calls:
 
 - `calendarView(options)`, from `@ttylabs/sigil/components/calendar`, is the tree
   for one month: `date` is any day in it, `selected` the day to draw in reverse.

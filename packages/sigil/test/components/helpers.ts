@@ -1,5 +1,6 @@
 import { type Ansi, createAnsi } from '../../src/ansi/index.js';
-import type * as Components from '../../src/components/index.js';
+import type * as Barrel from '../../src/components/index.js';
+import type { runLinePrompt, runPrompt } from '../../src/components/prompt.js';
 import {
   createTerminal,
   type InputStream,
@@ -373,6 +374,19 @@ type TakesSignal<P> = P extends object
   : never;
 
 /**
+ * The barrel, and the two prompt engines.
+ *
+ * `runPrompt()` and `runLinePrompt()` are what every prompt is written on and are not on the
+ * barrel -- an app calls a prompt rather than the engine under it (SIG-1266) -- but they are
+ * prompts all the same, answer with a promise and take a signal, and the two tables built on
+ * `PromptName` ask them directly as well, so they are put back here for the tables to read.
+ */
+export type Components = typeof Barrel & {
+  runLinePrompt: typeof runLinePrompt;
+  runPrompt: typeof runPrompt;
+};
+
+/**
  * Every export of `@ttylabs/sigil/components` that is a prompt, worked out from
  * the barrel rather than written down: a function that answers with a promise
  * and takes an `AbortSignal` in its options.
@@ -387,11 +401,9 @@ type TakesSignal<P> = P extends object
  * covers `./test`, and a runtime cannot see a type.
  */
 export type PromptName = {
-  [K in keyof typeof Components]: (typeof Components)[K] extends (
-    ...args: infer A
-  ) => Promise<unknown>
+  [K in keyof Components]: Components[K] extends (...args: infer A) => Promise<unknown>
     ? [TakesSignal<NonNullable<A[number]>>] extends [never]
       ? never
       : K
     : never;
-}[keyof typeof Components];
+}[keyof Components];

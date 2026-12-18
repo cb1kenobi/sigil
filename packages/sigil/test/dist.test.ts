@@ -190,20 +190,22 @@ describe('what importing the package costs', () => {
   // absence from the root entry is pinned by nothing it can be renamed out of.
   // `ScrollBox` was missing for the same reason `createTypewriter` was: the list
   // is not derived from anything, so it is a list somebody has to add to
+  // A name is one the barrel's graph still carries: the barrel keeps to what an app calls
+  // (SIG-1266), so a `*View()` or a `describe*()` is not on it and is no longer in that
+  // graph, and the component's function stands for it here.
   const IMPLEMENTATIONS = [
     'createSpinner',
     'createProgress',
     'createMultiProgress',
     'stopwatch',
     'createTypewriter',
-    'largeTextView',
+    'largeText',
     'createDecrypt',
-    'mountLive',
     'PromptError',
     'renderBar',
     'ScrollBox',
-    'describeCollapsible',
-    'describeTabs',
+    'collapsibleGroup',
+    'Tabs',
     'createPager',
     'tableView',
     'enableDebugOverlay',
@@ -215,13 +217,13 @@ describe('what importing the package costs', () => {
     'menubarControl',
     'Dropdown',
     'markdownView',
-    'qrcodeView',
+    'encodeQr',
     'commandPalette',
     'noteView',
     'Panel',
     'paneControl',
-    'logView',
-    'barChartView',
+    'createLog',
+    'barChart',
     'taskLog',
     'calendarView',
     'ruleView',
@@ -229,7 +231,7 @@ describe('what importing the package costs', () => {
     'outlineView',
     'filePicker',
     'selectRow',
-    'treeView',
+    'selectTree',
     'imageView',
     'describeSlider',
   ];

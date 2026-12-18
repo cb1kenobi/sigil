@@ -86,6 +86,7 @@ import {
   failure,
   inspect,
   type Inspection,
+  NATIVE_ADDONS_GUIDE,
   reportDiagnostics,
   reportMore,
   resolveOut,
@@ -108,6 +109,14 @@ import { join, relative, resolve } from 'node:path';
 const build: AnyCommand = command({
   args: [{ desc: "The app's root, defaulting to the working directory", name: '[dir]' }],
   desc: 'Build an app into a bundle that depends on nothing',
+  // the native addons guide is where a package that loads a `.node` file is explained (SIG-1264); the
+  // reference pages are generated from this, so a pointer is written here and not in the page
+  examples: [
+    {
+      label: `Leave a package that loads a native addon as an import; the guide covers carrying it in the build instead (${NATIVE_ADDONS_GUIDE})`,
+      text: 'sigil build --external @node-rs/xxhash',
+    },
+  ],
   // `--json` and `--format`, over what `run()` returns (SIG-1286)
   format: true,
   options: {

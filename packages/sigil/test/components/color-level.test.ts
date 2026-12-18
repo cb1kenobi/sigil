@@ -1,5 +1,5 @@
 import { createAnsi } from '../../src/ansi/index.js';
-import { colorLevelOf } from '../../src/components/index.js';
+import { colorLevelOf } from '../../src/components/color-level.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 /**
