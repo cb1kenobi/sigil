@@ -70,6 +70,8 @@ import {
   parseSpec,
   resolve,
   type BundleResult,
+  type Diagnostic,
+  DiagnosticError,
   type Lease,
   type Spec,
   fetchNote,
@@ -87,7 +89,7 @@ import {
   uncarriedPackages,
 } from '../build/native-packages.ts';
 import { CONFIG_FILE, readSigilConfig } from '../config.ts';
-import { isQuiet, reportLevel, writeNote, writeSummary } from '../report.ts';
+import { isQuiet, reportLevel, writeSummary } from '../report.ts';
 import { word } from '../shell.ts';
 import {
   appRuns,
@@ -99,16 +101,22 @@ import {
   clean,
   commandsFound,
   buildOutDir,
+  checkReport,
+  type CheckReport,
+  createNotes,
+  emptyShakeNotes,
   escaped,
   externalUnder,
   failure,
   inspect,
+  type Inspection,
   namePackages,
+  type Notes,
   reportDiagnostics,
   resolveOut,
+  tally,
+  unparsedNotes,
   utilityRules,
-  warnEmptyShake,
-  warnUnparsed,
 } from './_inspect.ts';
 import { command, type AnyCommand, CLIError } from '@ttylabs/sigil';
 import { PromptError, select, text } from '@ttylabs/sigil/components/prompt';
@@ -146,6 +154,8 @@ const DEFAULT_OUT = 'release';
 const pkg: AnyCommand = command({
   args: [{ desc: "The app's root, defaulting to the working directory", name: '[dir]' }],
   desc: 'Build an app and compile it into a single executable',
+  // `--json` and `--format`, over what `run()` returns (SIG-1286)
+  format: true,
   options: {
     '--commands [dir]': {
       desc: "The app's command directory, when its entry does not say",
@@ -182,15 +192,23 @@ const pkg: AnyCommand = command({
     },
   },
 
-  async run({ argv }) {
+  async run({ argv, format }) {
+    // the one place that asks, as `build.ts` records: with a format selected stdout is the
+    // serializer's, so what is drawn here is carried by the report instead (SIG-1286)
+    const data = format !== undefined;
+    const notes = createNotes();
+
     const found = inspect({
       commands: argv.commands as string | undefined,
       cwd: String(argv.dir ?? '.'),
       entry: argv.entry as string | undefined,
     });
 
-    const counts = reportDiagnostics(found);
+    const counts = data ? tally(found.diagnostics) : reportDiagnostics(found);
     if (counts.fatal) {
+      if (data) {
+        return packageReport(found, notes.said);
+      }
       throw failure(found, counts);
     }
 
@@ -216,13 +234,10 @@ const pkg: AnyCommand = command({
     // silently -- asked twice as "why doesn't it prompt me?", which is the
     // question a line of output answers once and a doc page never does.
     if (argv.runtime === undefined && config.runtime !== undefined) {
-      writeNote(
-        [
-          `Using ${config.runtime} from ${CONFIG_FILE}.`,
-          'Pass --runtime to override, or remove "package.runtime" to be asked.',
-        ],
-        process.stderr
-      );
+      notes.say([
+        `Using ${config.runtime} from ${CONFIG_FILE}.`,
+        'Pass --runtime to override, or remove "package.runtime" to be asked.',
+      ]);
     }
     const external = (argv.external as string[] | undefined) ?? build.external ?? [];
     const out = resolveOut(
@@ -266,7 +281,7 @@ const pkg: AnyCommand = command({
     // Both fetches write under the runtime cache, whose root is `XDG_CACHE_HOME`'s,
     // and a file system error names the path it failed on: escaped on the way
     // out, as the bundle's are (SIG-510)
-    const exec = await resolveExec(spec, targets[0] as Target).catch((error: unknown) => {
+    const exec = await resolveExec(spec, targets[0] as Target, notes).catch((error: unknown) => {
       throw quoting(error);
     });
 
@@ -274,7 +289,7 @@ const pkg: AnyCommand = command({
     // fetched and checked here for the reason `exec` is: after the pre-flight
     // and before `clean()`. Bun would otherwise download it itself while
     // compiling and embed whatever it got -- see `bunTargetRuntime()`
-    const embeds = await resolveEmbeds(runtime, exec, targets).catch((error: unknown) => {
+    const embeds = await resolveEmbeds(runtime, exec, targets, notes).catch((error: unknown) => {
       throw quoting(error);
     });
 
@@ -353,8 +368,16 @@ const pkg: AnyCommand = command({
           packageName: found.app.manifest.name,
         }),
       }).catch((e: unknown) => {
+        // a template the bundle refused is a finding about a file, which a report carries
+        if (data && e instanceof DiagnosticError) {
+          return e;
+        }
         throw bundleFailure(found, counts, e);
       });
+
+      if (result instanceof DiagnosticError) {
+        return packageReport(found, notes.said, result.diagnostics);
+      }
 
       // the first moment there is an answer: whether the update check is in
       // the app is a question about the module graph, and there is no graph
@@ -395,17 +418,14 @@ const pkg: AnyCommand = command({
           ),
         ])
       );
-      assertAddonsCarried(result, targets, found.app.root, tree, carried);
+      assertAddonsCarried(result, targets, found.app.root, tree, carried, notes);
       // the schema's checker serves the automatic check and a hand-called
       // `check()` reads `sigil.json` (SIG-609), and a checker named through a
       // call may not come back from it (SIG-593, SIG-676)
-      for (const note of verdict.notes) {
-        writeNote([note], process.stderr);
-      }
+      notes.say(...verdict.notes.map((note) => [note]));
       // after the refusals above, so an app that is not going to be packaged
       // is not also told what its sheet would have cost
-      warnEmptyShake(result.styles);
-      warnUnparsed(result.styles, found.app.root);
+      notes.say(...emptyShakeNotes(result.styles), ...unparsedNotes(result.styles, found.app.root));
 
       // whether `out` holds a module from the graph, before the runtime look
       // (SIG-1193). The look fetches, and this refusal used to live only inside
@@ -490,6 +510,10 @@ const pkg: AnyCommand = command({
         ],
         process.stderr
       );
+
+      if (data) {
+        return packageReport(found, notes.said, [], { compiled, out, result, runtime });
+      }
     } finally {
       try {
         rmSync(staging, { force: true, recursive: true });
@@ -504,6 +528,81 @@ const pkg: AnyCommand = command({
 });
 
 export default pkg;
+
+/** What `sigil package` returns, and so what a selected format presents (SIG-1286). */
+export interface PackageReport extends CheckReport {
+  /** What was written, in the order the targets were named, as the table lists it. */
+  readonly binaries: readonly {
+    file: string;
+    signed: string | null;
+    size: number;
+    target: string;
+  }[];
+  /** What the report says besides its diagnostics, in the words a terminal is shown. */
+  readonly notes: readonly string[];
+  /** Where the binaries went, relative to the app, or `null` when nothing was built. */
+  readonly out: string | null;
+  /** Which runtime each binary embeds, or `null` when nothing was built. */
+  readonly runtime: Runtime | null;
+  /** What shaking the utility sheet came to, or `null` when it did not shake. */
+  readonly styles: { kept: number; total: number; variants: number } | null;
+}
+
+/**
+ * What the package produced, as the data `sigil package` returns, on top of what `check` reports.
+ *
+ * `checkReport()` is the diagnostics and the type check; this adds what `build` adds -- where
+ * the output went, and what -- and the two things only a package has, the runtime and each
+ * binary's target. Paths are relative to the app and written with forward slashes, a binary's
+ * size is its bytes, and `signed` is what the Signed column says (`ad-hoc` or the identity) or
+ * `null` where signing is not a thing. `ok` is whether the binaries were written, which is what
+ * the exit code says; nothing written is `ok: false` with every other field empty rather than
+ * absent.
+ *
+ * @param found - What reading the app turned up.
+ * @param notes - What the run said besides its diagnostics.
+ * @param later - What the bundle's refusal added to what the read found.
+ * @param built - What was written, or nothing when it did not get that far.
+ * @returns The report, with the exit code set when it is not `ok`.
+ */
+function packageReport(
+  found: Inspection,
+  notes: readonly string[],
+  later: readonly Diagnostic[] = [],
+  built?: {
+    readonly compiled: readonly Built[];
+    readonly out: string;
+    readonly result: BundleResult;
+    readonly runtime: Runtime;
+  }
+): PackageReport {
+  const report = { ...checkReport(found, later), notes, ok: built !== undefined };
+
+  if (!built) {
+    // set beside the report and not thrown: see `check.ts`
+    process.exitCode = 1;
+
+    return { ...report, binaries: [], out: null, runtime: null, styles: null };
+  }
+
+  const { compiled, out, result, runtime } = built;
+  const shown = (file: string): string => displayPath(relative(found.app.root, file) || file);
+
+  return {
+    ...report,
+    binaries: compiled.map((one) => ({
+      file: shown(join(out, one.file)),
+      signed: describeSigning(one.signed) || null,
+      size: one.size,
+      target: label(one.target),
+    })),
+    out: shown(out),
+    runtime,
+    styles: result.styles
+      ? { kept: result.styles.kept, total: result.styles.total, variants: result.styles.variants }
+      : null,
+  };
+}
 
 /**
  * Refuses an app that has declared it is not self-contained.
@@ -567,6 +666,7 @@ function assertSelfContained(external: readonly string[]): void {
  * @param result - What the bundle came to.
  * @param targets - What is being built.
  * @param root - The app's root.
+ * @param said - Where the warnings go.
  * @throws If a loader has no addon for a target and its package is not an optional one.
  */
 function assertAddonsCarried(
@@ -574,7 +674,8 @@ function assertAddonsCarried(
   targets: readonly Target[],
   root: string,
   tree: readonly TreePackage[],
-  carried: ReadonlyMap<string, readonly Embed[]>
+  carried: ReadonlyMap<string, readonly Embed[]>,
+  said: Notes
 ): void {
   const inlined = inlinedDirectories(root, result.modules).map((dir) => realpathOf(dir));
   const notes: string[] = [];
@@ -624,9 +725,7 @@ function assertAddonsCarried(
     }
   }
 
-  for (const note of notes) {
-    writeNote([note], process.stderr);
-  }
+  said.say(...notes.map((note) => [note]));
 }
 
 /**
@@ -872,11 +971,12 @@ async function askRuntime(target: Target): Promise<Spec> {
  *
  * @param spec - The runtime and any version.
  * @param target - What is being built, for naming Bun's cached runtimes.
+ * @param notes - Where to say that a runtime is being fetched.
  * @returns The executable to compile with.
  */
-async function resolveExec(spec: Spec, target: Target): Promise<Lease> {
+async function resolveExec(spec: Spec, target: Target, notes: Notes): Promise<Lease> {
   if (spec.version !== undefined) {
-    return fetchIfAbsent(spec.runtime, spec.version, target);
+    return fetchIfAbsent(spec.runtime, spec.version, target, notes);
   }
 
   // no version named, so the host's is the one to use -- if it can do the job.
@@ -913,7 +1013,7 @@ async function resolveExec(spec: Spec, target: Target): Promise<Lease> {
     );
   }
 
-  return fetchIfAbsent(spec.runtime, newest, target);
+  return fetchIfAbsent(spec.runtime, newest, target, notes);
 }
 
 /**
@@ -922,16 +1022,22 @@ async function resolveExec(spec: Spec, target: Target): Promise<Lease> {
  * @param runtime - Which runtime.
  * @param version - The version to use.
  * @param target - What is being built.
+ * @param notes - Where to say that it is being fetched.
  * @returns The executable, with what resolves it again if another build removes it (SIG-1156).
  */
-async function fetchIfAbsent(runtime: Runtime, version: string, target: Target): Promise<Lease> {
+async function fetchIfAbsent(
+  runtime: Runtime,
+  version: string,
+  target: Target,
+  notes: Notes
+): Promise<Lease> {
   const again = (): Promise<string> =>
     resolve(runtime, version, target, (which, discarded, left) => {
       // said rather than left silent: fetching a runtime is tens of megabytes and
       // several seconds, and a build that appears to hang is worse than a slow one.
       // A copy that was not used says so, and whether it could be removed, because "not on this machine" is
       // untrue of it and the next question is where it went
-      writeNote([fetchNote(runtime, which, discarded, undefined, left)], process.stderr);
+      notes.say([fetchNote(runtime, which, discarded, undefined, left)]);
     });
 
   return { again, name: `${runtime} ${version}`, path: await again() };
@@ -1032,13 +1138,15 @@ function assertSignable(identity: string | undefined, targets: readonly Target[]
  * @param runtime - Which runtime is being embedded.
  * @param exec - The `bun` that does the bundling.
  * @param targets - What is being built.
+ * @param notes - Where to say that a runtime is being fetched.
  * @returns The runtime to embed, by target label, each with what resolves it again (SIG-1156).
  * @throws If one could not be fetched or did not match what npm publishes.
  */
 async function resolveEmbeds(
   runtime: Runtime,
   exec: Lease,
-  targets: readonly Target[]
+  targets: readonly Target[],
+  notes: Notes
 ): Promise<Map<string, Lease>> {
   const embeds = new Map<string, Lease>();
   const cross = runtime === 'bun' ? targets.filter((target) => !isHostTarget(target)) : [];
@@ -1054,7 +1162,7 @@ async function resolveEmbeds(
   for (const target of cross) {
     const again = (): Promise<string> =>
       bunTargetRuntime(version, target, (which, discarded, left) => {
-        writeNote([fetchNote('bun', which, discarded, target, left)], process.stderr);
+        notes.say([fetchNote('bun', which, discarded, target, left)]);
       });
 
     embeds.set(label(target), {

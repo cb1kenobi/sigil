@@ -33,3 +33,5 @@ sigil build [options] [dir]
 | `--no-shake` | `bool` | Keep every utility rule, rather than only the ones the source can name |
 | `--no-sourcemap` | `bool` | Skip the sourcemaps, which are several times the size of the code |
 | `--out [dir]` | `string` | Where the bundle goes, relative to the app (default: dist) |
+| `--format [name]` | `string` | Present the result in this format |
+| `--json` | `bool` | Present the result as JSON |

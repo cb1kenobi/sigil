@@ -63,7 +63,7 @@ import {
   type TypeCheckResult,
 } from '../build/index.ts';
 import { CONFIG_FILES, readSigilConfig, type SigilConfig } from '../config.ts';
-import { reportLevel, writeDiagnostics, writeNote, writeSummary } from '../report.ts';
+import { plainText, reportLevel, writeDiagnostics, writeNote, writeSummary } from '../report.ts';
 import { word } from '../shell.ts';
 import { CLIError } from '@ttylabs/sigil';
 import { table } from '@ttylabs/sigil/components/table';
@@ -469,15 +469,82 @@ export function checkExtensionKey(found: Inspection): Diagnostic[] {
 export function reportMore(
   found: Inspection,
   more: readonly Diagnostic[],
-  counts: { errors: number; fatal: boolean; warnings: number }
-): { errors: number; fatal: boolean; warnings: number } {
+  counts: DiagnosticCounts
+): DiagnosticCounts {
   writeDiagnostics(more, { relativeTo: relativeTo(found.app), stream: process.stderr });
 
+  return addCounts(counts, more);
+}
+
+/** How many diagnostics of each severity there are, and whether any of them stops a build. */
+export interface DiagnosticCounts {
+  readonly errors: number;
+  readonly fatal: boolean;
+  readonly warnings: number;
+}
+
+/**
+ * Counts diagnostics without writing them, for a command whose format owns the output (SIG-1286).
+ *
+ * @param diagnostics - What was found.
+ * @returns How many of each, and whether to stop.
+ */
+export function tally(diagnostics: readonly Diagnostic[]): DiagnosticCounts {
+  return addCounts({ errors: 0, fatal: false, warnings: 0 }, diagnostics);
+}
+
+/**
+ * A count with more diagnostics in it, which is all `reportMore()` does besides write them.
+ *
+ * @param counts - What was counted.
+ * @param more - What was found since.
+ * @returns The count with these in it.
+ */
+export function addCounts(counts: DiagnosticCounts, more: readonly Diagnostic[]): DiagnosticCounts {
   const errors = more.filter((d) => d.severity === 'error').length;
+
   return {
     errors: counts.errors + errors,
     fatal: counts.fatal || errors > 0,
     warnings: counts.warnings + more.length - errors,
+  };
+}
+
+/** One note: the runs `writeNote()` takes. */
+export type Note = readonly (TextRun | string)[];
+
+/** What a command says about what it did that is not a diagnostic (SIG-1286). */
+export interface Notes {
+  /** Every note said so far, as plain words, in the order they were said. */
+  readonly said: readonly string[];
+  /** Says one: drawn on stderr as a note always was, and kept for the report. */
+  say(...notes: readonly Note[]): void;
+}
+
+/**
+ * Where a build or a package says what is not a diagnostic: a package left as an import, a
+ * runtime being fetched, a sheet that kept nothing.
+ *
+ * Both halves, in one place, because a note has two readers and they must not drift: a terminal
+ * gets it drawn the moment it is said -- a download line is only worth anything before the
+ * download -- and a report gets the same words, so `--json` carries what stderr would have
+ * (SIG-1286). Drawing is `writeNote()`'s, which is quiet when a format was selected, so under a
+ * format nothing reaches stderr and the report holds all of it. It is kept either way, since
+ * what is not drawn is what a report is for.
+ *
+ * @returns An empty set of notes.
+ */
+export function createNotes(): Notes {
+  const said: string[] = [];
+
+  return {
+    said,
+    say(...notes) {
+      for (const note of notes) {
+        writeNote(note, process.stderr);
+        said.push(plainText(note));
+      }
+    },
   };
 }
 
@@ -647,11 +714,7 @@ export function printTree(commands: readonly ResolvedCommand[], root: string): v
  * @param found - What reading the app turned up.
  * @returns How many of each, and whether to stop.
  */
-export function reportDiagnostics(found: Inspection): {
-  errors: number;
-  fatal: boolean;
-  warnings: number;
-} {
+export function reportDiagnostics(found: Inspection): DiagnosticCounts {
   const { app, diagnostics, types } = found;
   const stream = process.stderr;
 
@@ -667,9 +730,7 @@ export function reportDiagnostics(found: Inspection): {
     );
   }
 
-  const errors = diagnostics.filter((d) => d.severity === 'error').length;
-
-  return { errors, fatal: isFatal(diagnostics), warnings: diagnostics.length - errors };
+  return tally(diagnostics);
 }
 
 /** One diagnostic as `sigil check --json` writes it: every field present, `null` where unknown. */
@@ -714,14 +775,18 @@ const DIAGNOSTIC_CODE = /^(?:\[(SIGIL_[A-Z0-9_]+)\]|(TS\d+):)/;
  * `undefined` asks of data (`lossyAs()`).
  *
  * @param found - What reading the app turned up.
+ * @param more - What was found after the read, which a build or a package learns as it goes
+ *   (SIG-1286): the `sigil` key's warning, an addon's, a template the bundle refused. After the
+ *   read's own, which is the order the text form writes them in.
  * @returns The report.
  */
-export function checkReport(found: Inspection): CheckReport {
+export function checkReport(found: Inspection, more: readonly Diagnostic[] = []): CheckReport {
   const shown = relativeTo(found.app);
   const { checked, skipped } = found.types;
+  const all = [...found.diagnostics, ...more];
 
   return {
-    diagnostics: found.diagnostics.map((d) => ({
+    diagnostics: all.map((d) => ({
       code: DIAGNOSTIC_CODE.exec(d.message)?.slice(1).find(Boolean) ?? null,
       column: d.column ?? null,
       file: displayPath(shown(d.file)),
@@ -729,7 +794,7 @@ export function checkReport(found: Inspection): CheckReport {
       message: d.message,
       severity: d.severity,
     })),
-    ok: !isFatal(found.diagnostics),
+    ok: !isFatal(all),
     types: { checked, skipped: skipped ?? null },
   };
 }
@@ -918,19 +983,24 @@ export function namePackages(names: readonly string[]): string {
  * names on its first line; the same bundle run by Bun is fine, which is why this is
  * a warning rather than a refusal, and why `sigil package --runtime bun` takes it.
  *
- * A note like `warnEmptyShake()`'s, with no file or line, for its reason: the
+ * A note like `emptyShakeNotes()`'s, with no file or line, for its reason: the
  * finding is about a package, not about a line the app wrote.
  *
+ * A producer rather than a writer since SIG-1286, like the three beside it: a note is a
+ * finding that a report carries when a format was asked for and a terminal draws when not,
+ * and what says it is the command's `Notes`.
+ *
  * @param inlined - What the bundle inlined.
+ * @returns The note, or none.
  */
-export function warnInlinedExternal(inlined: readonly InlinedPackage[]): void {
+export function inlinedExternalNotes(inlined: readonly InlinedPackage[]): Note[] {
   const names = externalUnder(inlined, 'node');
   if (!names.length) {
-    return;
+    return [];
   }
   const one = names.length === 1;
 
-  writeNote(
+  return [
     [
       {
         class: 'cli-warning sigil-warn',
@@ -943,8 +1013,7 @@ export function warnInlinedExternal(inlined: readonly InlinedPackage[]): void {
         .map((name) => `--external ${escapeControls(word(name))}`)
         .join(' ')}, or list ${one ? 'it' : 'them'} in "build.external" in sigil.json.`,
     ],
-    process.stderr
-  );
+  ];
 }
 
 /**
@@ -960,25 +1029,25 @@ export function warnInlinedExternal(inlined: readonly InlinedPackage[]): void {
  * app lists -- not the platform package that holds it, which is a different one on every machine.
  *
  * @param result - What the build produced.
+ * @returns The notes, in the order they are said.
  */
-export function noteAddons(result: Pick<BundleResult, 'addonExternals' | 'addons'>): void {
+export function addonNotes(result: Pick<BundleResult, 'addonExternals' | 'addons'>): Note[] {
+  const notes: Note[] = [];
+
   for (const left of result.addonExternals) {
     const files = namePackages(left.addons);
     const kinds = left.kinds.length ? ` (${left.kinds.join(', ')})` : '';
     const lists = left.loaders.map((name) => `"${escapeControls(name)}"`).join(' or ');
 
-    writeNote(
-      [
-        {
-          class: 'cli-warning sigil-warn',
-          text: `${escapeControls(left.package)} is left as an import:`,
-        },
-        `it reaches the native addon ${files}${kinds}, which no bundle can inline, so it has to be installed where the built app runs -- and installing it gets the addon for that machine.`,
-        `To carry the addon in the build instead, list ${lists} in "build.addons" in sigil.json;`,
-        `the copy is this machine's own, so the build then runs on ${left.kinds.length ? left.kinds.join(' and ') : 'this platform'} only.`,
-      ],
-      process.stderr
-    );
+    notes.push([
+      {
+        class: 'cli-warning sigil-warn',
+        text: `${escapeControls(left.package)} is left as an import:`,
+      },
+      `it reaches the native addon ${files}${kinds}, which no bundle can inline, so it has to be installed where the built app runs -- and installing it gets the addon for that machine.`,
+      `To carry the addon in the build instead, list ${lists} in "build.addons" in sigil.json;`,
+      `the copy is this machine's own, so the build then runs on ${left.kinds.length ? left.kinds.join(' and ') : 'this platform'} only.`,
+    ]);
   }
 
   if (result.addons.length) {
@@ -988,15 +1057,14 @@ export function noteAddons(result: Pick<BundleResult, 'addonExternals' | 'addons
       ...new Set(result.addons.filter((addon) => addon.platform !== undefined).map(describeAddon)),
     ];
 
-    writeNote(
-      [
-        `Carried ${result.addons.length === 1 ? 'a native addon' : `${result.addons.length} native addons`}`,
-        `(${namePackages(result.addons.map((addon) => basename(addon.file)))}) in addons/ beside the entry.`,
-        `${result.addons.length === 1 ? 'It is' : 'They are'} this machine's own, so the build runs on ${kinds.length ? kinds.join(' and ') : 'this platform'} only.`,
-      ],
-      process.stderr
-    );
+    notes.push([
+      `Carried ${result.addons.length === 1 ? 'a native addon' : `${result.addons.length} native addons`}`,
+      `(${namePackages(result.addons.map((addon) => basename(addon.file)))}) in addons/ beside the entry.`,
+      `${result.addons.length === 1 ? 'It is' : 'They are'} this machine's own, so the build runs on ${kinds.length ? kinds.join(' and ') : 'this platform'} only.`,
+    ]);
   }
+
+  return notes;
 }
 
 /**
@@ -1063,21 +1131,21 @@ export function addonDiagnostics(
  * binary can ship an empty sheet for the same reason a build does (SIG-655).
  *
  * @param styles - What shaking came to, or nothing when it did not shake.
+ * @returns The note, or none.
  */
-export function warnEmptyShake(styles: ShakenStyles | undefined): void {
+export function emptyShakeNotes(styles: ShakenStyles | undefined): Note[] {
   if (!styles || styles.kept > 0 || styles.variants > 0) {
-    return;
+    return [];
   }
 
-  writeNote(
+  return [
     [
       { class: 'cli-warning sigil-warn', text: 'No utility class is named anywhere in this app,' },
       `so all ${styles.total} rules were dropped from the sheet it asked for.`,
       'If its classes are built out of values that are never literals in the source,',
       'name them in "build.safelist" in sigil.json, or pass --no-shake.',
     ],
-    process.stderr
-  );
+  ];
 }
 
 /**
@@ -1108,23 +1176,19 @@ export function warnEmptyShake(styles: ShakenStyles | undefined): void {
  *
  * @param styles - What shaking came to, or nothing when it did not shake.
  * @param root - The app root, which the paths are shown relative to.
+ * @returns A note per file.
  */
-export function warnUnparsed(styles: ShakenStyles | undefined, root: string): void {
-  for (const file of styles?.unparsed ?? []) {
-    writeNote(
-      [
-        {
-          class: 'cli-warning sigil-warn',
-          text: `${escapeControls(displayPath(relative(root, file.path) || file.path))} was read without parsing,`,
-        },
-        'because its brackets nest too deep for the parser to be trusted with.',
-        `Every token in it counts as a class it might name, so on its own it keeps ${file.kept} of ${file.total} utility rules.`,
-        'Flatten the file, or move its deeply nested data out of the source tree.',
-        '--no-shake builds without the analysis and keeps every rule.',
-      ],
-      process.stderr
-    );
-  }
+export function unparsedNotes(styles: ShakenStyles | undefined, root: string): Note[] {
+  return (styles?.unparsed ?? []).map((file) => [
+    {
+      class: 'cli-warning sigil-warn',
+      text: `${escapeControls(displayPath(relative(root, file.path) || file.path))} was read without parsing,`,
+    },
+    'because its brackets nest too deep for the parser to be trusted with.',
+    `Every token in it counts as a class it might name, so on its own it keeps ${file.kept} of ${file.total} utility rules.`,
+    'Flatten the file, or move its deeply nested data out of the source tree.',
+    '--no-shake builds without the analysis and keeps every rule.',
+  ]);
 }
 
 /**

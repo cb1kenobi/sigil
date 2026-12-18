@@ -11540,6 +11540,68 @@ Without a format selected it returns nothing and writes what it always wrote, by
   in the first two, and the third is a verdict about the pairing of two flags and not about a file:
   squeezing it into a diagnostic would invent a `file` for it. Order is the text form's: a fatal
   diagnostic ends the run before the `--bin` pairing is asked.
-- **Not done here:** `sigil build` and `sigil reference --check` have the same prose-only shape and
-  are follow-ups. `build`'s output is a report of work done and `reference --check` already has
-  `--json` meaning something else (the surface snapshot), so neither is the same one-line change.
+- **Not done here:** `sigil reference --check` has the same prose-only shape and `--json` already
+  means something else there (the surface snapshot), so it is not the same one-line change.
+  `build` and `package` were the other follow-up, and are the next entry.
+
+#### `sigil build` and `sigil package` return theirs too (SIG-1286)
+
+An agent could read `check`'s result as data and not `build`'s or `package`'s, which print the
+diagnostics, the files written and the binary's path as text. Both are `format: true` now, with the
+shape `check` settled on, so the three agree: the report is what `run()` returns and the serializer
+is the framework's; without a format the output is exactly what it was; with one, stdout is the
+serializer's and the text report is **not also drawn**; and a fatal result is returned with
+`process.exitCode = 1` written beside it, never thrown, for the reason the entry above gives.
+
+- **One report per command, built on `checkReport()` and not beside it.** A build's report is
+  `check`'s `{ ok, diagnostics, types }` with what the build added: `out`, `bin`, `extension`,
+  `shared`, `files`, `inlined`, `styles` and `notes`. A package's is the same base with `out`,
+  `runtime`, `binaries`, `styles` and `notes`. `buildReport()` and `packageReport()` live in their
+  own commands, since what they add is each command's own; `checkReport(found, more)` grew the one
+  parameter, because both commands learn diagnostics after the read -- the `sigil` key's warning,
+  an addon's, a template the bundle refused -- and the report lists them after the read's own, which
+  is the order the text form writes them in.
+- **Every field is present on every report.** A report of a run that built nothing has `bin`, `out`
+  and the rest as `null` or empty, never absent, for the reason `check`'s records have every field:
+  a key that comes and goes is the silent loss `lossyAs()` exists to stop.
+- **Paths are relative to the app, with forward slashes, bytes for sizes.** A diagnostic names its
+  file that way and the report reads as one thing; a size is a number a script can compare, and the
+  table's `kB` and `MB` are the text form's. An `--out` outside the app is a path that climbs
+  (`../../out/app.mjs`), which is what the summary line already says. `files` is the chunk table,
+  sourcemaps left out as the table leaves them out; `signed` is the Signed column's word
+  (`ad-hoc` or the identity), `null` where signing is not a thing.
+- **`ok` is whether the output was written, which is the exit code's fact.** A warning found after
+  the read -- an addon entry that carries nothing -- is in `diagnostics` and does not change it, as
+  in the text form, where only the read's own errors and a refused bundle stop a build. Set from
+  whether the run got as far as writing, and not recomputed from the diagnostics, so the two cannot
+  come apart if a later producer ever emits an error.
+- **A refused bundle is a report; a refused request is an error.** A template the bundle cannot
+  compile is a finding about a file, so it is a diagnostic with `ok: false` and exit 1, as a type
+  error is. Everything the text form throws that is about the request -- not an app, an `--out` that
+  would empty the source, `--runtime` missing where nobody can be asked, a target Bun cannot build,
+  a runtime that cannot be fetched -- is still thrown, so under a format it is the serialized error
+  on stderr with stdout empty, which `check` does for `--bin`. A package at a terminal with no
+  runtime named is still asked: a prompt is the one thing a format does not silence, because the
+  alternative is a refusal for someone who can answer.
+- **What the text form draws on stderr is a note, and a note is kept.** `createNotes()` in
+  `_inspect.ts` is where a build or a package `say()`s one: it draws it, which `writeNote()` does
+  not do under a format because a format implies quiet, and keeps its words for `notes`. Drawing and
+  keeping are one call so the two readers cannot drift, and the download line is the case that
+  needs it: it has to be drawn _before_ the download, so it cannot be gathered afterwards.
+  `warnEmptyShake()`, `warnUnparsed()`, `warnInlinedExternal()` and `noteAddons()` became
+  producers (`emptyShakeNotes()` and the others) that return notes and write nothing; the commands
+  say them. `plainText()` in `report.ts` is the one definition of what a note's words are, shared
+  with the summary's plain form.
+- **Diagnostics are not drawn under a format, which `writeDiagnostics()` does not check.** Unlike a
+  note it is not quiet-aware -- a diagnostic is the answer, so it survives `-q` -- so each command
+  asks `format !== undefined` once and counts with `tally()` where it would have written. That is
+  the one place `run()` asks, as `check`'s does.
+- **Not in the report, deliberately:** the command count and the template count the summary line
+  says, and the sourcemaps. They are prose about work done, and `--tree` is where an app's command
+  list lives. `reference --check` stays as the entry above leaves it.
+
+Measured with `sigil build` and `sigil package --runtime bun` over `test/fixtures/buildable`: stdout
+is one document and stderr is empty, the exit code is the text form's, and the cross-target run's
+only note is the download line. Sabotaged: drawing the read's diagnostics under a format, dropping
+`process.exitCode`, dropping what a refused bundle returns, dropping `notes` and passing `checkReport()`
+no `more` each fail a test in `build-command.test.ts` or `package-command.test.ts`.

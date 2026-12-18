@@ -628,13 +628,26 @@ export function writeSummary(
   const shown = runs.map((run) =>
     typeof run === 'string' ? escapeControls(run) : { ...run, text: escapeControls(run.text) }
   );
-  const plain = (): string =>
-    shown.map((run) => (typeof run === 'string' ? run : run.text)).join(' ');
 
   writeTo(
     stream,
-    `\n${isTerminal(stream) ? render((width) => summaryView(shown, width), stream) : plain()}\n`
+    `\n${isTerminal(stream) ? render((width) => summaryView(shown, width), stream) : plainText(shown)}\n`
   );
+}
+
+/**
+ * What runs say with the styling taken off: the words, joined by a space.
+ *
+ * The plain form of a summary and a note, and what a report puts in its `notes`
+ * (SIG-1286) -- so the two say the same words and a format carries what a
+ * terminal draws. Not escaped: `writeSummary()` escapes before it asks, and a
+ * JSON string escapes a control character itself.
+ *
+ * @param runs - What the line says.
+ * @returns The words.
+ */
+export function plainText(runs: readonly (TextRun | string)[]): string {
+  return runs.map((run) => (typeof run === 'string' ? run : run.text)).join(' ');
 }
 
 /**
