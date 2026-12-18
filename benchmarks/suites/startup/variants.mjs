@@ -3,8 +3,8 @@
  * checked against.
  *
  * A competitor is a framework *and a way of using it*, and the way is part of the
- * name: Commander is measured eager (what most apps are) and lazy (its documented
- * way of deferring work), so a row never says "commander" and leaves the reader
+ * name: Commander is measured eager (what most apps are) and lazy (an `import()` in the
+ * action, the common pattern), so a row never says "commander" and leaves the reader
  * to guess which. `entry` is the file node is given, relative to the variant's
  * directory under the run.
  */
@@ -57,7 +57,7 @@ export const VARIANTS = [
     describesGroups: true,
     loads: 'lazy',
     notes:
-      'The output of sigil build: the command tree baked in, the runtime bundled, one chunk per command. Zero dependencies.',
+      'The output of sigil build: the command tree baked in, the runtime bundled, one chunk per command. Zero dependencies. The build minifies, so each command chunk is about half the size of its stand-in source.',
   },
   {
     id: 'commander-eager',

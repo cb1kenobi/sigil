@@ -408,7 +408,7 @@ that look arbitrary:
   (`generate.mjs`) write `suites/startup/apps/run-XXXX/<variant>/`, which is
   removed when the run ends (`setupRun().cleanup()`; a run that was killed leaves
   its directory, which is ignored and safe to delete). Committing them was refused:
-  eleven apps are about 1,700 files (and 27 MB, half of it `sigil build`'s chunks) that nobody reviews, that drift
+  eleven apps are about 1,700 files (and 27 MB, 3.8 MB of it sourcemaps from `sigil build`) that nobody reviews, that drift
   from the description the day it changes, and the generator is the thing a review
   can read. They have to sit **inside** `benchmarks/`, and not in a temp
   directory, because a generated file's `import 'commander'` is resolved by walking
@@ -428,9 +428,11 @@ that look arbitrary:
 - **A variant is a framework and a way of writing it, and the way is in its name.**
   sigil three ways (a routed `commands/` from source, the same with a
   `commands.json` per level, and `sigil build` output), Commander, yargs and citty
-  each eager and lazy, oclif without and with its manifest. "Lazy" is each
-  framework's own documented deferral: a dynamic `import()` in an action for
-  Commander and yargs, `subCommands` as functions for citty, the manifest for oclif.
+  each eager and lazy, oclif without and with its manifest. "Lazy" is the deferral each
+  framework offers: `subCommands` as functions for citty and the manifest for oclif
+  are documented by them; a dynamic `import()` in an action or a handler, for
+  Commander and yargs, is the common hand-written pattern and is not in their READMEs
+  (Commander documents only stand-alone executables, which are not measured).
   The lazy Commander and yargs apps declare the tree in the entry and put only the
   body in a module, which is how a lazy app is written and means the tree exists
   twice; the eager ones put everything in the module.
@@ -456,12 +458,22 @@ that look arbitrary:
   `.version()` explicitly: in ESM it looks for a `package.json` from the directory
   holding the `node_modules` it was installed in, which here is `benchmarks/` and
   printed `0.0.0` -- the check found it, which is what it is for.
+  The scenarios time one leaf, so `checkEveryLeaf()` also runs all 60 in every app
+  before anything is timed (about 700 spawns, 8 at a time). It exists because review
+  round 1 found the three sigil apps had 57: the tree had a group called `index`,
+  which a routed directory reads as the directory itself and never as a command, so
+  `db index *` was silently not there and `sigil check` said "80 commands" with no
+  warning. No node in the tree is called `index` now, and a test says so. The built
+  app's schema carries no `version`, because `sigil build` reads `package.json`
+  and adds the flag itself.
 - **Every spawned app sees a home of its own,** under `os.tmpdir()`: `HOME`,
   `USERPROFILE` and the four XDG directories, and the working directory is there too.
   `sigil build` and `oclif manifest` run in it as well. Nothing here can write to
-  `~/Library/Caches/sigil` or `~/.cache`, and an app that keeps state between runs
-  (oclif does) is measured against its own run's, which warmup fills, not whatever
-  the last user left. `NO_COLOR=1` is set because citty writes SGR codes to a pipe and
+  `~/Library/Caches/sigil` or `~/.cache`, and an app that kept state between runs would be
+  measured against its own run's and not whatever the last user left (none of the
+  eleven writes anything today; the oclif CLI that writes the manifest did, an
+  update check that asked the npm registry, which `OCLIF_SKIP_NEW_VERSION_CHECK`
+  now turns off). `NO_COLOR=1` is set because citty writes SGR codes to a pipe and
   the others do not.
 - **The module trace is what says whether "lazy" is true.** On a run that is not
   timed, `trace-modules.mjs` is loaded with `--import` and a sync `load` hook counts

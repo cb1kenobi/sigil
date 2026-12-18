@@ -10,7 +10,7 @@ import { runOnce } from '../../lib/spawn.mjs';
  */
 import { APPS_DIR, isolatedEnv, prepare, writeApps } from './generate.mjs';
 import { scenarios } from './scenarios.mjs';
-import { buildTree, leaves } from './tree.mjs';
+import { buildTree, leaves, ranLine } from './tree.mjs';
 import { FLOOR, VARIANTS } from './variants.mjs';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -140,7 +140,7 @@ export async function check(run) {
 
 /** Throws unless every variant does the same work. */
 export async function verify(run) {
-  const problems = await check(run);
+  const problems = [...(await check(run)), ...(await checkEveryLeaf(run))];
   if (problems.length > 0) {
     throw new Error(`The apps do not do the same work:\n  ${problems.join('\n  ')}`);
   }
@@ -174,4 +174,43 @@ export async function loadedModules(variant, run, scenario) {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+/**
+ * Runs **every** leaf in every variant once, which is what says all of them have sixty
+ * commands. The scenarios use one leaf, so an app that dropped another (a routed sigil
+ * tree drops a group called `index`, which is the directory itself) would be timed
+ * against competitors doing more work and nothing else would notice.
+ *
+ * @param {Run} run
+ * @returns {Promise<string[]>} One line per problem; empty when every leaf ran everywhere.
+ */
+export async function checkEveryLeaf(run) {
+  const scenario = run.scenarios.find((s) => s.id === 'run-leaf');
+  if (!scenario) {
+    throw new Error('There is no run-leaf scenario');
+  }
+  const flags = scenario.argv.slice(run.leaf.path.length);
+  const jobs = [];
+  for (const variant of VARIANTS) {
+    for (const leaf of leaves(run.tree)) {
+      jobs.push({ variant, leaf });
+    }
+  }
+  const found = [];
+  const width = 8;
+  for (let i = 0; i < jobs.length; i += width) {
+    await Promise.all(
+      jobs.slice(i, i + width).map(async ({ variant, leaf }) => {
+        const spec = commandFor(variant, run, [...leaf.path, ...flags]);
+        const out = await runOnce(spec, { stdio: 'pipe' });
+        if (out.code !== 0 || out.stdout.trim() !== ranLine(leaf) || out.stderr.trim() !== '') {
+          found.push(
+            `${variant.name} / ${leaf.path.join(' ')}: exited ${out.code}, stdout ${JSON.stringify(out.stdout)}, stderr ${JSON.stringify(out.stderr.trim().slice(0, 200))}`
+          );
+        }
+      })
+    );
+  }
+  return found;
 }

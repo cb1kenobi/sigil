@@ -1,6 +1,7 @@
 import { validateResult } from '../../lib/results.mjs';
+import { runOnce } from '../../lib/spawn.mjs';
 import { run as runSuite } from './index.mjs';
-import { appEnv, check, commandFor, loadedModules, setupRun } from './setup.mjs';
+import { appEnv, check, checkEveryLeaf, commandFor, loadedModules, setupRun } from './setup.mjs';
 import { STANDIN_BYTES, standinSource } from './standin.mjs';
 import { buildTree, groups, isLeaf, leaves } from './tree.mjs';
 import { FLOOR, VARIANTS } from './variants.mjs';
@@ -19,6 +20,14 @@ describe('the command tree', () => {
     expect(new Set(all.map((leaf) => leaf.path.length))).toStrictEqual(new Set([3]));
     expect(groups(tree)).toHaveLength(1 + 4 + 20);
     expect(new Set(all.map((leaf) => leaf.id)).size).toBe(60);
+  });
+
+  it('should name no route `index`, which a routed directory reads as the directory itself', () => {
+    // a group called index was in this tree once and the three sigil apps came out with 57
+    // commands where the others had 60
+    const names = [...groups(tree), ...leaves(tree)].map((node) => node.name);
+
+    expect(names.filter((name) => name === 'index')).toStrictEqual([]);
   });
 
   it('should name its children once in each group', () => {
@@ -140,7 +149,7 @@ describe('the apps', () => {
     60_000
   );
 
-  it('should run every app with the user directories pointing at the run', () => {
+  it('should run every app with the user directories pointing at the run', async () => {
     const env = appEnv(session.home);
 
     for (const key of [
@@ -152,9 +161,24 @@ describe('the apps', () => {
     ]) {
       expect(env[key], key).toContain(session.home);
     }
+    // and a child sees it: what node says its home is, is what was handed over
+    const child = await runOnce(
+      {
+        name: 'home',
+        command: process.execPath,
+        args: ['-p', 'require("node:os").homedir()'],
+        env,
+      },
+      { stdio: 'pipe' }
+    );
+    expect(child.stdout.trim()).toBe(session.home);
     expect(commandFor(VARIANTS[0], session, []).cwd).toBe(session.home);
     expect(commandFor(FLOOR, session, []).args).toStrictEqual(['-e', '']);
   });
+
+  it('should run every one of the sixty commands in every app', async () => {
+    await expect(checkEveryLeaf(session)).resolves.toStrictEqual([]);
+  }, 180_000);
 
   it('should be refused by the check when an app prints something else', async () => {
     // the check is only worth its name if it fails: change what one leaf prints and it must say which

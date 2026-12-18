@@ -3,7 +3,7 @@ import { standinSource } from './standin.mjs';
  * Writes every framework's version of the app from the one tree in `tree.mjs`.
  *
  * The apps are not committed: sixty commands in each of a dozen shapes is
- * several hundred files that nobody reviews and that would drift from the
+ * about 1,700 files that nobody reviews and that would drift from the
  * description the day it changed. They are written at bench time into
  * `apps/<run>/<variant>/` (ignored by git) beside the suite, which is inside
  * `benchmarks/`, so a bare `import 'commander'` in a generated file resolves to
@@ -113,15 +113,23 @@ function sigilCommands(tree, files, { prefix, json }) {
   }
 }
 
-const sigilSchema = (versionPath) => `import { readFileSync } from 'node:fs';
-
-const manifest = new URL(${q(versionPath)}, import.meta.url);
-
-export default {
+/**
+ * The schema. From source it names its version the documented way, a function that reads
+ * `package.json` and is called only for `--version`; `sigil build` reads the version
+ * itself and adds the flag, so the built app's schema says none (`versionPath` is null).
+ */
+const sigilSchema = (versionPath) => `${
+  versionPath
+    ? "import { readFileSync } from 'node:fs';\n\nconst manifest = new URL(" +
+      q(versionPath) +
+      ', import.meta.url);\n\n'
+    : ''
+}export default {
   name: ${q(APP.name)},
   desc: ${q(APP.desc)},
-  version: () => JSON.parse(readFileSync(manifest, 'utf8')).version,
-  baseDir: import.meta.dirname,
+${
+  versionPath ? "  version: () => JSON.parse(readFileSync(manifest, 'utf8')).version,\n" : ''
+}  baseDir: import.meta.dirname,
   commands: './commands',
 };
 `;
@@ -149,7 +157,7 @@ export function renderSigilBuild(tree) {
       dependencies: { '@ttylabs/sigil': '*' },
     })
   );
-  files.set('src/index.js', sigilSchema('../package.json'));
+  files.set('src/index.js', sigilSchema(null));
   sigilCommands(tree, files, { prefix: 'src/', json: false });
   return files;
 }
@@ -584,7 +592,9 @@ export function writeApps(tree, root) {
  * @param {string} home - A directory the toolchains may write to.
  */
 export async function prepare(root, home) {
-  const env = { ...process.env, ...isolatedEnv(home) };
+  // the oclif CLI has an update-check plugin that spawns a detached process to ask the npm
+  // registry, which is a network call per setup and a child that outlives it
+  const env = { ...process.env, ...isolatedEnv(home), OCLIF_SKIP_NEW_VERSION_CHECK: '1' };
   const sigil = join(benchmarksDir, 'node_modules', '@ttylabs', 'cli', 'dist', 'sigil.mjs');
   await run(process.execPath, [sigil, 'build', '--quiet'], {
     cwd: join(root, 'sigil-build'),

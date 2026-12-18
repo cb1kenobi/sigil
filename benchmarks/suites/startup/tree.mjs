@@ -26,7 +26,7 @@ export const LEAF_OPTIONS = Object.freeze({
 const LEAVES = ['create', 'list', 'remove'];
 
 const GROUPS = {
-  db: ['migrate', 'seed', 'backup', 'index', 'replica'],
+  db: ['migrate', 'seed', 'backup', 'shard', 'replica'],
   cloud: ['bucket', 'queue', 'cache', 'domain', 'secret'],
   project: ['task', 'label', 'member', 'release', 'webhook'],
   user: ['token', 'team', 'invite', 'session', 'profile'],

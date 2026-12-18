@@ -24,7 +24,7 @@ export const UNKNOWN = 'nope';
  * @property {string} id - Lower case and dashes: it is in the result's file name.
  * @property {string} description
  * @property {string[]} argv
- * @property@property {(variant: Variant) => number} exitFor - The exit code it must have.
+ * @property {(variant: Variant) => number} exitFor - The exit code it must have.
  * @property {(out: Output, variant: Variant) => string[]} problems - Empty when it printed what it should.
  */
 
@@ -77,10 +77,14 @@ export function scenarios(tree, leaf) {
       description: `Run ${leaf.path.join(' ')} with both its options, which prints one line.`,
       argv: [...leaf.path, `--${LEAF_OPTIONS.flag.long}`, `--${LEAF_OPTIONS.value.long}`, 'prod'],
       exitFor: () => 0,
-      problems: (out) =>
-        out.stdout.trim() === ranLine(leaf)
+      problems: (out) => [
+        ...(out.stdout.trim() === ranLine(leaf)
           ? []
-          : [`stdout was ${JSON.stringify(out.stdout)}, not ${JSON.stringify(ranLine(leaf))}`],
+          : [`stdout was ${JSON.stringify(out.stdout)}, not ${JSON.stringify(ranLine(leaf))}`]),
+        ...(out.stderr.trim() === ''
+          ? []
+          : [`stderr was ${JSON.stringify(out.stderr.trim().slice(0, 200))}`]),
+      ],
     },
     {
       id: 'unknown-command',
