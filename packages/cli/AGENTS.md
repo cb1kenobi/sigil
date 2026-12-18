@@ -11601,8 +11601,8 @@ signal handling around `serveTools()`.
   closing under the program, which the kernel hangs up. `Session.kill()` is a `SIGKILL` to the
   process group (`-pid`: the child leads its session and so its group) and then to the child.
   That is the half that reaches what the program started -- `npm start` is a node under a
-  shell -- and it is POSIX's: Windows has no groups, and ConPTY ending ends what is on its
-  console. A program that ended on the hangup may have left a child that ignores it, so the
+  shell -- and it is POSIX's: Windows has no groups, and what reaches the children there is
+  the console (see "What a Windows session leaves" below, which is measured). A program that ended on the hangup may have left a child that ignores it, so the
   group is signalled after an exit as well (`#sweep()`), and only for a minute after the exit:
   a group id is its leader's pid and cannot be given to another while the group has members,
   but an empty group's can, so a session that ended an hour ago and was never stopped is not
@@ -11639,7 +11639,64 @@ signal handling around `serveTools()`.
   over the emulator's `Line`s would be, but it is a dependency of about two megabytes of fonts
   for every install of the toolchain, and it is not the text's problem; the image content type
   is already in `ToolContent`. Progress and elicitation (SIG-722) -- nothing a session does is
-  a question. Windows was not measured here: the tests that name pids and signals are skipped
-  there except the stdin close, and the `hello` test runs there on trust in ConPTY's redraw.
+  a question. Windows was measured afterwards (SIG-1289, below).
   A `sigil mcp --cwd` or an allow-list of commands: the ticket's proposal was whatever the
   client names, documented as having exactly that power.
+
+#### What a Windows session leaves running, measured (SIG-1289)
+
+The promise that a program and whatever it started end with the session or the server was
+measured on POSIX and only assumed on Windows, where there are no process groups to kill and no
+signals to send a server, and the cases that would have checked it were skipped. They are
+measured now, on GitHub's `windows-latest`, by `left()` in `test/drive.test.ts`:
+`fixtures/drive/hold.mjs` starts a child of its own and says both pids, the test asks
+`process.kill(pid, 0)` of each once the session or server has ended (`ESRCH` is gone, on Windows
+too), kills what is still there, and prints `MEASURED win32 ...`. Run 50391849105 (commit
+`a8b95669d`; node 24 job 155471738310, node 26 job 155471738278, node 22 job 155471738317), and
+the same again on run 50394558240 (commit `4cc7e94cd`; node 22 job 155484222631, node 26 job
+155484222905):
+
+| how it ended                                                | the program | what it started |
+| ----------------------------------------------------------- | ----------- | --------------- |
+| `app_stop`, a program that takes the hangup                 | gone        | gone            |
+| `app_stop`, a program that ignores it                       | gone        | gone            |
+| `app_stop`, a program that ends and a child that does not   | gone        | gone            |
+| stdin closed, a program that ends and a child that does not | gone        | gone            |
+| stdin closed, a program that ignores the hangup             | gone        | gone            |
+| the server terminated outright (`TerminateProcess`)         | gone        | gone            |
+
+So **nothing was left, and no mechanism was added**: no `taskkill /T /F`, no job object, no
+native code. Every process was gone within the ten seconds `gone()` allows. What ends them is
+what `@ttylabs/pty` already does, recorded in `packages/pty/AGENTS.md`: a child under ConPTY
+shares the pseudoconsole's console with everything it starts that stays on it, and `kill()`
+there -- the only half of `Session.kill()` that reaches Windows, since `#signalGroup()` is a no-op
+-- closes that console, which ends every process on it, whether or not it ignores a hangup (there
+is none). The measurement says that they ended and not which of the two did it, the `kill()` or
+the console closing; the last row is the one with no `kill()` in it, so the console closing is
+enough on its own. It is better than POSIX there: a **killed** server leaves nothing on Windows,
+where on macOS it leaves the program's child (above).
+
+What is **not** reached is a child that left the console, and that is the limit on every platform:
+a child started with `detached: true` -- a session of its own on POSIX, no console at all on
+Windows -- is in neither the group that is signalled nor the console that is closed, and **survives
+`app_stop` on both**: measured on macOS and by run 50394558240 (node 22 job 155484222631, node 26
+job 155484222905: `MEASURED win32 detached child, stopped: alive true`). It is not worked around.
+A program that deliberately leaves what started it is outside what "ended with the session" can
+mean, and a job object, the only thing that would reach it, is native code. `should leave a child
+that a program detached` asserts the limit on every platform, so the day something reaches it,
+that test says the documentation is out of date.
+
+The tests that stay POSIX-only say why. `by a signal` is skipped on Windows because
+`child.kill('SIGTERM')` there is `TerminateProcess`: no handler of the server's runs, so nothing
+about its signal handling could be asserted, and the killed-outright row above is what stands in
+for it. A stopped program's own exit is asserted on both: `SIGHUP` where there are signals and
+`0xC000013A` (`STATUS_CONTROL_C_EXIT`, what a closing console ends a program with) where there
+are not.
+
+The `MEASURED` lines stay in the tests, since a run that passes should still say what it saw, and
+the assertion beside each is what fails if a platform one day leaves something behind. Sabotaged
+on macOS by taking the group kill out of `#signalGroup()`: the four cases with a child that
+ignores the hangup fail (and the three signals and the second-signal case with them), where
+`plain, stopped` passes, since its child ends on the hangup by itself. Not covered: a child that
+a program started through a shell (`npm start`'s `cmd.exe`) was not measured, since a grandchild
+of the same console is the same case as the one measured.
