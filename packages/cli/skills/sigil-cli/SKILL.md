@@ -250,8 +250,17 @@ does not run at build time. What follows from that:
   machine's own** operating system, architecture and C library, and the output
   runs there only; leave the package unlisted for a build that must run
   anywhere. List the package the app depends on, not the platform package it
-  picks. `sigil check` cannot say which package reaches an addon -- only a
+  picks. Listing also carries the addons in that package's installed tree, so a
+  platform package a loader names at run time and nothing imports is copied too.
+  `sigil check` cannot say which package reaches an addon -- only a
   bundle knows -- so the notes and warnings are the build's.
+- **An inlined package that looks a dependency up at run time gets a loader hook.**
+  `createRequire(import.meta.url).resolve('<name>-<platform>')` from `dist/`
+  fails under pnpm, so the build makes the app retry a name that fails from the
+  installed directory of the inlined package that declares it in
+  `dependencies` or `optionalDependencies`. The package must be installed where the
+  app runs. An app whose inlined packages declare nothing the bundle left out
+  has no hook.
 - **A `sigil.extension` key makes the build write `extension.mjs` too.** An app
   whose `package.json` says `"sigil": { "extension": "./dist/extension.mjs" }`
   can be mounted into another sigil app as a command. `extension.mjs` exports a

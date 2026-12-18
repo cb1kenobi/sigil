@@ -68,7 +68,10 @@ export interface BuildConfig {
    *
    * The names are the packages an app depends on -- `@node-rs/xxhash`, not the
    * `@node-rs/xxhash-darwin-arm64` it picks at run time. Not guessed from the app's source, and
-   * nothing here makes a package carry an addon that is not listed.
+   * nothing here makes a package carry an addon that is not listed. What is carried includes the
+   * `.node` files of the listed package's installed dependency tree, which are not in the module
+   * graph when a loader names its platform package at run time, and the built app answers a
+   * lookup of one that failed with the copy (SIG-1261).
    */
   readonly addons?: readonly string[];
   /**

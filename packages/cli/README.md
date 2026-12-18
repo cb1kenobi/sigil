@@ -427,6 +427,26 @@ never carried, and a package left as an import is named in a note when the build
 ends -- with the line to add -- and has to be in `dependencies`, which the build
 warns about when it is not.
 
+A listed package carries more than the files its code reaches: the `.node` files of
+its **installed dependency tree** are copied too, which is how a platform package
+that a loader picks by a name built at run time -- `@harperfast/rocksdb-js-darwin-arm64`,
+imported by nothing -- gets carried. The built app installs a hook on Node's module
+loader (Bun's, under Bun) that answers a lookup that failed with the copy, so the
+package finds its addon where nobody told it to look, and the app runs copied away
+from every `node_modules`.
+
+A package that finds its addon at run time and is **not** listed is inlined all the
+same, and then looks for it from `dist/`, where under pnpm a package's own
+dependencies are not. The build reads the manifests of the packages it inlined, and
+for each name they declare in `dependencies` or `optionalDependencies` that the
+bundle did not inline it installs the same hook: when that name fails to resolve,
+it is looked for again from the installed directory of the package that declares it.
+That needs the package installed where the app runs, which an app that lists it in
+`dependencies` already has. It is not specific to addons, and an app whose inlined
+packages declare nothing the bundle left out installs no hook and pays for none. It
+cannot answer a lookup by file system -- `readdirSync()` of a directory beside the
+file that moved -- since no loader sees one.
+
 **What is carried is the addon of the machine that built it**: its operating
 system, its architecture and, on Linux, its C library. A build that carries an
 addon runs there and nowhere else, and says so. A build that has to run on several
