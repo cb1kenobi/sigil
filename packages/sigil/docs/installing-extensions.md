@@ -298,7 +298,10 @@ incomplete` on the line (and on the warning, when the scripts are off) rather th
 about the rest.
 
 Your own `ignore-scripts` setting does not undo the flag, whichever manager runs: the second
-install overrides it for npm, pnpm, bun and Yarn 1.
+install overrides it for npm, pnpm, bun and Yarn 1. Nor does npm's own install-script policy
+(`allow-scripts` and `strict-allow-scripts`, npm 11.16 and later, and on by default in npm 12):
+the second install passes `--dangerously-allow-all-scripts`, so every dependency's script runs,
+including one your npm configuration or the package's `allowScripts` would block.
 
 A `.npmrc`, `.pnpmfile.cjs`, `.pnpmfile.mjs`, `.yarnrc`, `.yarnrc.yml`, `bunfig.toml` or
 `pnpm-workspace.yaml` inside the package is removed before the manager runs: it is the publisher's configuration,

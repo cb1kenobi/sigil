@@ -189,6 +189,8 @@ jobs:
       # for a difference that is the same on every platform. Hosted runners only: a self-hosted
       # machine's node is shared, and a global install would change it for every job after this
       # one. It fails when the result is not npm 12, so a runner image that stops allowing it is seen.
+      # Switching on the Linux self-hosted entry in the matrix below takes this job away -- the
+      # condition is false there and nothing fails -- so it has to move to another hosted job first.
       - name: Use npm 12
         if: matrix.node == 26 && matrix.os == 'ubuntu-latest' && runner.environment == 'github-hosted'
         run: |

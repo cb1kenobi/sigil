@@ -80,10 +80,10 @@ const MANAGERS: readonly Manager[] = [
     allow: [
       // a user's own `ignore-scripts=true` would otherwise make the second install a copy of the first
       '--ignore-scripts=false',
-      // and npm 11.21 and later run a dependency's script only if `allow-scripts` names it, which
+      // and npm 11.16 and later run a dependency's script only if `allow-scripts` names it, which
       // `--allow-scripts` cannot on a project install (EALLOWSCRIPTS) and which a user's own
       // `allow-scripts` or `strict-allow-scripts` would otherwise decide (SIG-1262). Earlier
-      // npm reads it as a flag it has no use for and says nothing
+      // npm reads it as a flag it has no use for, at worst with a warning the install's log level hides
       '--dangerously-allow-all-scripts',
     ],
     name: 'npm',

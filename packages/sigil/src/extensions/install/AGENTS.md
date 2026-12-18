@@ -1431,16 +1431,20 @@ scripts it will not run are something a caller has to be told; they arrive as
     once. Without the flag the same file fails the install, `ESTRICTALLOWSCRIPTS`, which is the
     user's own policy undoing the opt-in loudly instead of quietly. A manifest `allowScripts` of
     `{ "left": false }` is bypassed too, which is what "every dependency's script" says.
-  - **npm 11.21.3:** has the same settings and does not enforce the policy by default (the script
-    ran under `--ignore-scripts=false`, with a warning), but `strict-allow-scripts=true` or
+  - **npm 11.16 to 11.21.3:** the settings exist from 11.16.0 (a Fable review ran 8.19.4 to 12.2.3
+    and found `strict-allow-scripts` failing the install from 11.16.0 and not on 11.12.0). They do
+    not enforce the policy by default (the script ran under `--ignore-scripts=false`, with a warning), but `strict-allow-scripts=true` or
     a user's `allow-scripts` list under it makes the install fail the same way, and the flag
-    beats them. **npm 10.9.11** reads the flag as one it has no use for, and says nothing at
-    `warn` either: the script ran with it and without it. So **no version is detected** -- the flag
-    goes to every npm, and what it costs an old one is nothing measured. Detecting a version would
+    beats them. **Older npm** reads the flag as one it has no use for: the script ran with it and without
+    it on 8.19.4, 9.9.4, 10.0.0, 10.9.x and 11.0.0 with no output, and 11.6.2 and 11.12.0 print
+    `Unknown cli config "--dangerously-allow-all-scripts"` at `warn`, which the install's
+    `--loglevel=error` hides. So **no version is detected** -- the flag goes to every npm, and
+    what it costs an old one is a hidden warning at worst (npm 12 knows the flag, so it never
+    becomes the error that warning threatens). Detecting a version would
     be a `npm --version` spawn and a rule about which one, to withhold a flag that is harmless
     where it is not needed.
   - **Naming the packages instead was measured and refused.** `--allow-scripts=<names>` is an
-    error on a project install in 11.21 and 12 (`EALLOWSCRIPTS`: "Add the entries to the
+    error on a project install in 11.21.3 and 12 (`EALLOWSCRIPTS`: "Add the entries to the
     `allowScripts` field in package.json, or to .npmrc"). The manifest `allowScripts` field was
     written with `left` and with `left@1.2.3` and the user's strict `.npmrc` still failed the
     install, and npm then warned that the user's own `allow-scripts` was _ignored_ because the
@@ -1457,13 +1461,13 @@ scripts it will not run are something a caller has to be told; they arrive as
     opted into` on clean `main`, and neither has an equivalent that this needs; Yarn 1 was not on this
     machine, so it was not run; it predates npm's policy and its flags are untouched.
   - **What pins it.** `should name no package to npm 12, and allow every dependency's script over
-    the user's own allow-scripts` and `should pass npm's bypass to pnpm` / `bun` pin the arguments.
+    the user's own allow-scripts` and `should not pass npm’s bypass to pnpm` / `bun` / `yarn` pin the arguments.
     The real-npm case in `the real package managers, with the scripts opted into` writes
     `allow-scripts` and `strict-allow-scripts` into npm's user configuration beside
     `ignore-scripts=true`, and with the flag taken out it fails npm 12 (`npm ran the script when
     asked: expected false to be true` on a user config without them, `ESTRICTALLOWSCRIPTS` with
-    them). CI's `Test on node 26 and ubuntu-latest` installs `npm@12.2.3` and fails if `npm --version`
-    is not 12 first: every job's own npm was **10.9.9** on node 22 and **11.21.3** on 24 and 26 (read from the
+    them). CI's `Test on node 26 and ubuntu-latest` installs `npm@12.2.3` and fails the job, before
+    the tests, unless `npm --version` is `12.2.3`: every job's own npm was **10.9.9** on node 22 and **11.21.3** on 24 and 26 (read from the
     `setup-node` log of a green `main` run), which is why `main` was green with the test failing
     on a machine whose node ships npm 12. One job rather than an axis of the matrix: the
     cost is one `npm install -g` of a few seconds where a new axis is nine more jobs, and the
