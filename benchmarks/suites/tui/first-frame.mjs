@@ -16,6 +16,7 @@
  * puts the terminal into the alternate screen and what takes it out again.
  */
 import { summarize } from '../../lib/stats.mjs';
+import { COLOR_ENV } from './rounds.mjs';
 import { FIRST_FRAME, stripControl } from './scenario.mjs';
 import { spawn } from '@ttylabs/pty';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -26,6 +27,17 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const preload = pathToFileURL(
   fileURLToPath(new URL('../../lib/rss-preload.mjs', import.meta.url))
 ).href;
+
+/**
+ * What the shell that runs the suite must not decide: Ink draws only to the end when
+ * it thinks it is in CI (it reads `CI` and `CONTINUOUS_INTEGRATION`), which is a
+ * different mode from the one the contender is labelled with, and colour is pinned as
+ * the frame scenarios pin it.
+ */
+const PINNED_ENV = { ...COLOR_ENV, CI: undefined, CONTINUOUS_INTEGRATION: undefined };
+
+/** The sequence that enters the alternate screen, written so that no control character is in source. */
+const ENTER_ALTERNATE = `${String.fromCharCode(0x1b)}[?1049h`;
 
 /**
  * @typedef {object} FirstFrameContender
@@ -40,12 +52,12 @@ const preload = pathToFileURL(
  * @param {FirstFrameContender} contender
  * @param {{ rss?: boolean, timeoutMs?: number }} [options] - `rss` reads the child's peak
  *   memory, which needs the preload and so is not a run to take a time from.
- * @returns {Promise<{ ms: number | undefined, bytes: number, rss: number | undefined }>}
+ * @returns {Promise<{ ms: number | undefined, bytes: number, rss: number | undefined, alternate: boolean }>}
  */
 export async function runOnce(contender, { rss = false, timeoutMs = 20_000 } = {}) {
   const dir = rss ? mkdtempSync(join(tmpdir(), 'sigil-bench-tui-rss-')) : undefined;
   const file = dir === undefined ? undefined : join(dir, 'rss');
-  const env = { ...contender.env };
+  const env = { ...PINNED_ENV, ...contender.env };
   if (file !== undefined) {
     const inherited = process.env.NODE_OPTIONS;
     env.NODE_OPTIONS = `${inherited ? `${inherited} ` : ''}--import=${preload}`;
@@ -56,6 +68,7 @@ export async function runOnce(contender, { rss = false, timeoutMs = 20_000 } = {
     const decoder = new TextDecoder();
     let seen = '';
     let bytes = 0;
+    let alternate = false;
     /** @type {number | undefined} */
     let ms;
     const t0 = performance.now();
@@ -66,8 +79,10 @@ export async function runOnce(contender, { rss = false, timeoutMs = 20_000 } = {
     });
     pty.onData((data) => {
       bytes += data.length;
+      const text = typeof data === 'string' ? data : decoder.decode(data, { stream: true });
+      alternate ||= text.includes(ENTER_ALTERNATE);
       if (ms === undefined) {
-        seen += decoder.decode(data, { stream: true });
+        seen += text;
         if (stripControl(seen).includes(FIRST_FRAME.marker)) {
           ms = performance.now() - t0;
         }
@@ -92,7 +107,7 @@ export async function runOnce(contender, { rss = false, timeoutMs = 20_000 } = {
         peak = undefined;
       }
     }
-    return { ms, bytes, rss: peak };
+    return { ms, bytes, rss: peak, alternate };
   } finally {
     if (dir !== undefined) {
       rmSync(dir, { recursive: true, force: true });

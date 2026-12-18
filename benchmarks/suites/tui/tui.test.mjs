@@ -11,6 +11,7 @@ import { sameLines, sameStress, verify, INK } from './verify.mjs';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import React from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 
@@ -185,6 +186,24 @@ describe('the first frame', () => {
     expect(bytes).toBeGreaterThanOrEqual('Static render'.length);
   });
 
+  it('should run a contender the same whether or not the shell is in CI', async () => {
+    // Ink draws only at the end when CI is set, so a first frame timed under it is a
+    // different mode's; the fixture is the real one and the variable is the shell's
+    const script = fileURLToPath(new URL('./first-frame/ink.mjs', import.meta.url));
+    const before = process.env.CI;
+    process.env.CI = 'true';
+    try {
+      const { alternate } = await runOnce({ name: 'ink', script, env: { NODE_ENV: 'production' } });
+      expect(alternate).toBe(true);
+    } finally {
+      if (before === undefined) {
+        delete process.env.CI;
+      } else {
+        process.env.CI = before;
+      }
+    }
+  }, 30_000);
+
   it('should refuse a process that never draws it, naming the heading it waited for', async () => {
     const script = fixture('process.stdout.write("nothing to see\\r\\n");');
 
@@ -197,6 +216,19 @@ describe('the first frame', () => {
     const script = fixture('process.stdout.write("boom\\r\\n"); process.exit(3);');
 
     await expect(runOnce({ name: 'fails', script, env: {} })).rejects.toThrow(/exited 3.*boom/s);
+  });
+});
+
+describe("sigil's timed frames", () => {
+  it.each([
+    ['update', () => sigil.measureUpdate({ frames: 20, warmup: 5 })],
+    ['scroll', () => sigil.measureScroll({ frames: 20, warmup: 5 })],
+  ])('should draw something in every timed %s frame', async (_name, measure) => {
+    // a change settled too late paints the old screen: the frame is timed and writes nothing
+    const samples = await measure();
+
+    expect(samples.bytes).toHaveLength(20);
+    expect(samples.bytes.every((b) => b > 0)).toBe(true);
   });
 });
 
@@ -223,6 +255,8 @@ describe('the tui suite', () => {
     const frames = results.slice(1, 4);
     for (const result of frames) {
       expect(result.competitors.every((c) => c.allocated !== undefined)).toBe(true);
+      // every contender wrote something each frame, and a frame that drew nothing is no frame
+      expect(result.competitors.every((c) => c.bytes.min > 0)).toBe(true);
       expect(result.competitors.map((c) => c.name)).toStrictEqual([
         'sigil',
         'ink',
@@ -236,6 +270,13 @@ describe('the tui suite', () => {
       ['ink', '8.0.0'],
       ['ink', '8.0.0'],
     ]);
+    // `incrementalRendering` reaches Ink: it writes what changed, so the rows of a
+    // list that did not change cost it nothing
+    const update = Object.fromEntries(results[2].competitors.map((c) => [c.name, c]));
+    expect(update['ink incremental'].bytes.median).toBeLessThan(update.ink.bytes.median);
+    expect(update['ink incremental (development)'].bytes.median).toBeLessThan(
+      update['ink (development)'].bytes.median
+    );
     expect(results[4].kind).toBe('spawn');
     expect(results[4].competitors.every((c) => c.rss !== undefined)).toBe(true);
   }, 180_000);

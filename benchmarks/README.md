@@ -285,16 +285,23 @@ proves that it works and is not a run to quote.
 Ink runs in React's production and development builds and with `incrementalRendering` on
 and off, and each of those is a contender with its own row. `bytes` is bytes written to
 the terminal per frame, which is where a terminal spends its time and what a paint diff is
-for; `allocated` is V8 heap bytes per frame.
+for; `allocated` is V8 heap bytes per frame, and reading the counter allocates a little
+itself (a read costs roughly 0.2 to 0.35 MiB), which is in every frame sample of every
+contender: read `allocated` as a comparison between rows, and a small allocation as
+below its floor.
 
 Before anything is timed, `verify()` mounts every contender, reads the screen back
 through a terminal emulator and compares it with sigil's: the same screen, row for row,
 for the static tree, the update and the scroll, and for the stress frame the same chart
-panels and the same table rows (see `AGENTS.md` for what differs on purpose). The same
-check is the suite's test, so `pnpm test` runs it.
+panels (their words, numbers and curves; rules and border glyphs are taken out) and the
+same table rows (see `AGENTS.md` for what differs on purpose). `first-frame` is the
+exception: its heading is checked, not its screen. The same check is the suite's test,
+so `pnpm test` runs it.
 
 `first-frame` needs a real terminal for both sides and uses `@ttylabs/pty`, which is
-`link:../packages/pty` here and needs `pnpm build` at the root.
+`link:../packages/pty` here and needs `pnpm build` at the root. Its children are run with
+truecolor and without `CI` set, whatever the shell has: Ink does not draw until it ends
+when it thinks it is in CI.
 
 ## The result format
 

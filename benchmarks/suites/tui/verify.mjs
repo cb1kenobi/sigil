@@ -14,6 +14,9 @@ import { staticScreen as sigilStatic } from './sigil-static.mjs';
 import * as sigil from './sigil.mjs';
 import { H, CHART_ROWS, W } from './stress-data.mjs';
 
+/** A screen is read in a second or two; a child whose frame never arrives is ended after this, not after five minutes. */
+const SCREEN_MS = 60_000;
+
 /** Every Ink configuration the suite measures, by scenario. */
 export const INK = {
   static: [
@@ -120,7 +123,7 @@ export async function verify() {
   const checks = [];
   for (const contender of INK.static) {
     checks.push(
-      runChild('static', contender, ['--screen']).then((lines) =>
+      runChild('static', contender, ['--screen'], SCREEN_MS).then((lines) =>
         sameLines(`static render, ${contender.name}`, ours.static, lines)
       )
     );
@@ -128,13 +131,13 @@ export async function verify() {
   for (const contender of INK.frames) {
     for (const scenario of /** @type {const} */ (['update', 'scroll'])) {
       checks.push(
-        runChild(scenario, contender, ['--screen']).then((lines) =>
+        runChild(scenario, contender, ['--screen'], SCREEN_MS).then((lines) =>
           sameLines(`${scenario}, ${contender.name}`, ours[scenario], lines)
         )
       );
     }
     checks.push(
-      runChild('stress', contender, ['--screen']).then((lines) =>
+      runChild('stress', contender, ['--screen'], SCREEN_MS).then((lines) =>
         sameStress(`stress frame, ${contender.name}`, ours.stress, lines)
       )
     );

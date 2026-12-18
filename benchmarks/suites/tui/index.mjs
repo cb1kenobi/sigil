@@ -35,7 +35,7 @@ const NOTES = {
     ink: `renderToString() from ink, over React elements made in the timed call, at ${STATIC.columns} columns. React's synchronous renderer, Yoga's layout and Ink's output.`,
   },
   stress:
-    "Ink is handed chart strings that carry their own colour and sigil the uncoloured set (a text paints no escape sequence), so the bytes are not comparable between the two; the time is. The table is a DataTable in sigil, with a sort indicator, a pointer and a scrollbar, and hand-written rows in Ink. sigil's timer is `view.frame()` with the reading written before it, and Ink's runs from the state update to `onRender`, which includes React's scheduler hop.",
+    "Ink is handed chart strings that carry their own colour and sigil the uncoloured set (a text paints no escape sequence). That colour is about 2% of Ink's bytes and 3% of its time (measured with it made a parameter), so the two compare. The table is a DataTable in sigil, with a sort indicator, a pointer and a scrollbar, and hand-written rows in Ink. sigil's timer is `view.frame()` with the reading written before it, and Ink's runs from the state update to `onRender`, which includes React's scheduler hop.",
   update:
     'sigil holds a State per row and writes one; Ink holds the counters in one state and memoizes the rows, so one row is rendered again. Both draw the same screen. Both time the change and the frame it caused.',
   scroll:
@@ -165,7 +165,7 @@ export async function run({ quick = false } = {}) {
         competitors: measured.map((m) => ({ ...m, ...describe(m.name, undefined, undefined) })),
         notes: [
           note,
-          'timing is milliseconds a frame, bytes is bytes written to the terminal a frame, and allocated is V8 heap bytes a frame; every sample is one frame.',
+          'timing is milliseconds a frame, bytes is bytes written to the terminal a frame, and allocated is V8 heap bytes a frame; every sample is one frame. Reading the allocation counter costs about 0.2 to 0.35 MiB a frame, so allocated compares rows and is not an absolute.',
         ],
       })
     );
@@ -195,7 +195,14 @@ export async function run({ quick = false } = {}) {
         scenario: 'first-frame',
         description: `From just before the process is started on a pty until the first frame of the static tree is on the terminal, at ${FIRST_FRAME.columns} by ${FIRST_FRAME.rows}.`,
         kind: 'spawn',
-        settings: { rounds: quick ? 2 : 10, runs: quick ? 1 : 3, pty: '@ttylabs/pty' },
+        settings: {
+          rounds: quick ? 2 : 10,
+          runs: quick ? 1 : 3,
+          warmup: 1,
+          rssRuns: quick ? 1 : 3,
+          color: 'truecolor',
+          pty: '@ttylabs/pty',
+        },
         startedAt,
         machine,
         competitors: measured.map((m) => ({

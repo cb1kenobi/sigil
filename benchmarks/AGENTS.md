@@ -31,8 +31,8 @@ devDependency, and not by way of the workspace either.
   here are the identity of a result -- a report that says "commander 14.0.0" has to
   stay true -- so they move when someone decides to re-run the suite, not on a
   schedule.
-- **It is not copied out the way `docs/ink-opentui/` is.** That directory is
-  installed by copy with `npm ci` so that no `node_modules` ever appears in the
+- **It is not copied out the way `docs/ink-opentui/` was.** That directory was
+  installed by copy with `npm ci` so that no `node_modules` ever appeared in the
   tree, for reasons recorded in
   [`docs/history/a-full-screen-performance-budget.md`](../docs/history/a-full-screen-performance-budget.md).
   An in-place install was tried first, as the ticket asked, and nothing above
@@ -737,7 +737,8 @@ order a reader meets it.
   parent pools every round's frames for the summary and keeps each round's median in
   `rounds`. That is why the suite does not use `lib/bench.mjs`, which times calls in
   the process it runs in, or `measureSpawn()`, which times a process and not what is
-  in it; `runOnce()` and `childEnv()` from `lib/spawn.mjs` are what it spawns with. A
+  in it; `runOnce()` from `lib/spawn.mjs`, which builds the environment with `childEnv()`, is
+  what it spawns with, and `first-frame` uses neither: it spawns on a pty. A
   child prints one `TUI_BENCH ` line and exits itself, because Ink leaves handles
   behind a frame loop. `should load the %s build of React` pins that `NODE_ENV`
   reaches React: the build is told by `React.act`, which only the development build
@@ -745,7 +746,7 @@ order a reader meets it.
   `react/index.js` to read the names it exports.
 - **Ink is four contenders: production and development, incremental on and off.**
   Production is what `NODE_ENV=production` gives a deployed app and is the
-  headline; development is what an unset `NODE_ENV` gives, was every figure quoted
+  headline; development is `NODE_ENV=development`, the build an unset `NODE_ENV` gives, which was every figure quoted
   from SIG-290 to SIG-933, and costs Ink about a third of its frame. The static render
   has two, since `renderToString()` has no incremental mode. sigil is told
   `NODE_ENV=production` and does not read it.
@@ -758,8 +759,11 @@ order a reader meets it.
   from the strings it was handed. Ink's own bold now paints, as sigil's does. The
   stress frame still hands Ink chart strings that carry their colour and sigil the
   uncoloured set (SIG-933, kept as it was): a `text` paints no escape sequence, so
-  sigil's bytes are not comparable with Ink's on that scenario and the result's note
-  says so.
+  sigil's bytes differ from Ink's by that colour and nothing else. Measured with
+  the chart colour level made a parameter, Ink's frame is 15,973 bytes coloured and
+  15,661 uncoloured (2%, incremental 11,248 and 10,948) and 3.3 against 3.2 ms (3%), so
+  the two sides' bytes and times can be read as comparable to that much, and the
+  result's note says so.
 - **The frames are proven alike before they are timed, and that is a test**
   (`verify.mjs`, SIG-933's check made a function). sigil's screen is read from the
   test terminal in this process and Ink's from a child in the configuration that will
@@ -771,10 +775,28 @@ order a reader meets it.
   the `DataTable` has a sort indicator, a pointer and a scrollbar, and it fits one
   row more than Ink's panel, so the chart panels are compared as their words and
   numbers (spaces and rules taken out, which is what SIG-933 compared) and the table
-  row by row after what the `DataTable` adds is taken off, for at least 40 rows.
+  row by row after what the `DataTable` adds is taken off, for at least 40 rows. That is
+  looser than "the same screen" in two ways worth knowing: the rules and border glyphs
+  are taken out even where they are the chart's axis, so a missing axis is not seen, and
+  whitespace is collapsed, so the columns' alignment is not compared (the two tables
+  align their headings differently today). The curves, the bars, the numbers and the
+  row order are compared, and swapped chart rows were caught. `first-frame` is the
+  exception to the whole paragraph: it checks that its heading arrived, and not the
+  screen. sigil's frames are read in this process through a test terminal and are timed
+  through `countingTerminal` and `view.frame()` after a `settle()`, which is not the same
+  path; `should draw something in every timed %s frame` pins that the timed path draws,
+  which a `settle()` that was too short would not.
   Sabotaged four ways, each caught: Ink given 41 rows (SIG-933's own defect), the
   update on the wrong row, sigil scrolling two rows, and the gutter missing from
   Ink's scroll rows.
+- **`allocated` has a floor.** Reading `getHeapStatistics()` allocates (two reads with
+  nothing between them differ by 0.2 to 0.35 MiB), and each frame sample is one read
+  pair, so it is in every frame's figure on both sides, and Ink's window also spans the
+  2 ms wait that gets past its throttle, which allocates a timer. The static render
+  batches 50 calls and is clear of it. The column compares contenders and does not
+  measure an allocation smaller than its floor. Reading it that way is recorded in the
+  README and the notes, and was not engineered away: subtracting a floor would be a
+  second thing to defend.
 - **The timer is the change and the frame it causes, and it begins before the
   change.** For the update and the scroll sigil times `change()`, the microtasks it
   schedules and `view.frame()`; Ink times from the state update to `onRender`, which
@@ -801,7 +823,7 @@ order a reader meets it.
   gutter a `ListView`'s pointer column occupies, so that the screens are the same.
   sigil's first runs were slower than Ink's slice on this scenario, under load and not
   quotable: that is a finding for the report (SIG-1283), and nothing here is tuned to it.
-- **`first-frame` runs on a pty, through `@ttylabs/pty`** (`link:../packages/pty`),
+- **`first-frame` runs on a pty, through `@ttylabs/pty`, with the environment pinned** (`link:../packages/pty`),
   because `runApp()` refuses a pipe and Ink's alternate screen wants a terminal, and
   Bun's `terminal` is not available under node. The clock starts before `spawn()` and
   stops at the first chunk whose visible text holds the frame's heading. Both sides
@@ -809,7 +831,12 @@ order a reader meets it.
   also asks the terminal what it is, and `render(<App />, { alternateScreen: true })`),
   and end themselves 150 ms after, so a memory run reads a process that exited. Peak
   RSS is read by `lib/rss-preload.mjs` on separate runs, which works under a pty
-  because node-pty starts the child as ours. `bytes` is everything the process wrote.
+  because node-pty starts the child as ours. `bytes` is everything the process wrote. The
+  pty lays the child's environment over the shell's, and Ink reads `CI` and
+  `CONTINUOUS_INTEGRATION` to decide it is not interactive, which on a CI runner made
+  its first frame wait for the unmount (281 ms against 126 to 143, with nothing
+  failing): the children are given truecolor and no `CI`, as the frame scenarios'
+  are, and `should run a contender the same whether or not the shell is in CI` pins it.
 - **Not here: OpenTUI, `charts-only.mjs` and blessed.** OpenTUI's renderer is native
   Zig behind FFI, so it left the formal set (SIG-1275) and went with the directory;
   what it measured is in `docs/history/a-full-screen-performance-budget.md`. The
