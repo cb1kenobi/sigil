@@ -1158,6 +1158,17 @@ export function commandsFound(found: Inspection): string {
 export const DEFAULT_BUILD_OUT = 'dist';
 
 /**
+ * Where the guide to native addons is, for the `sigil build` and `sigil package` help to point at
+ * (SIG-1264).
+ *
+ * A repository address on `main`, as a guide's own links out of its package are written, and the one the
+ * website's generated reference sends to the guide's page (`referenceLink()` in
+ * `website/src/lib/reference.ts`). `native-addons-guide.test.ts` holds it to the file.
+ */
+export const NATIVE_ADDONS_GUIDE =
+  'https://github.com/cb1kenobi/sigil/blob/main/packages/sigil/docs/native-addons.md';
+
+/**
  * The directory `sigil.json` sends a build to, the default included, resolved.
  *
  * What the class-evidence walk leaves out besides the directory being written,

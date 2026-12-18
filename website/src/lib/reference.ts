@@ -15,6 +15,8 @@
  * title only a human could find -- none of that would be possible.
  */
 
+import { guideLink } from './guide-links.ts';
+import { REPO_URL } from './site.ts';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -210,12 +212,19 @@ export const REFERENCE_SUMMARY = 'Every sigil command, with its arguments and op
  * So every link off the index 404'd. Measured. Found by review.
  *
  * Only a relative `.md` is rewritten, so an absolute or external href a page
- * might hold one day is left as it was.
+ * might hold one day is left as it was -- with one exception, an address in this
+ * repository, which is how a command points at a guide (SIG-1264): the help text
+ * is read on a terminal, where only a full address is a link, so the page sends it
+ * to the guide's page on this site as the guides' own links to each other are
+ * (`guideLink()`), and leaves any other as written.
  *
  * @param href - What the markdown said.
  * @returns Where it goes.
  */
 export function referenceLink(href: string | undefined): string | undefined {
+  if (href?.startsWith(`${REPO_URL}/`)) {
+    return guideLink(href);
+  }
   if (href === undefined || !href.endsWith('.md') || /^[a-z]+:|^\//iu.test(href)) {
     return href;
   }

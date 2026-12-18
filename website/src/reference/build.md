@@ -33,3 +33,11 @@ sigil build [options] [dir]
 | `--no-shake` | `bool` | Keep every utility rule, rather than only the ones the source can name |
 | `--no-sourcemap` | `bool` | Skip the sourcemaps, which are several times the size of the code |
 | `--out [dir]` | `string` | Where the bundle goes, relative to the app (default: dist) |
+
+## Examples
+
+Leave a package that loads a native addon as an import; the guide covers carrying it in the build instead (https://github.com/cb1kenobi/sigil/blob/main/packages/sigil/docs/native-addons.md)
+
+```
+sigil build --external @node-rs/xxhash
+```

@@ -34,3 +34,11 @@ sigil package [options] [dir]
 | `--runtime [runtime]` | `string` | Which runtime the binary embeds, as bun or node, optionally bun@1.3.14 |
 | `--sign [identity]` | `string` | A codesigning identity for macOS. Ad-hoc by default, which is what makes it run |
 | `--target [target]` | `string` | A \<platform\>-\<arch\> to build for, repeatable. Defaults to this machine (may be repeated) |
+
+## Examples
+
+Package for another platform; a package with a native addon needs that platform's addon installed first (https://github.com/cb1kenobi/sigil/blob/main/packages/sigil/docs/native-addons.md)
+
+```
+sigil package --runtime bun --target linux-x64
+```
