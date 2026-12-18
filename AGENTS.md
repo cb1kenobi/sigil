@@ -369,9 +369,10 @@ as a cache hit. Each now overrides `type-check` with the root's list plus
 `type-check` and `build` and no other task. Adding the override moved those two
 examples' `type-check` and `build` hashes once, which is the package-`turbo.json`
 effect already recorded above. `tsc --listFilesOnly` over every task that runs
-`tsc` found no other unhashed file: `website`, `demos` and
-`examples/system-monitor` have no `type-check` script, so their task is
-`<NONEXISTENT>` and compiles nothing, whatever the website's tsconfig includes.
+`tsc` found no other unhashed file: `demos` and `examples/system-monitor` have no
+`type-check` script, so their task is `<NONEXISTENT>` and compiles nothing. The
+website had none either until SIG-1290 gave it one, with its route types generated
+by a task in front of it; see `website/AGENTS.md`.
 `should hash every file that a type-check task compiles` is the guard and reads the
 compiler rather than a list kept by hand, so the next directory an `include` names
 fails it; `should let no type-check override drop a root type-check input` is
@@ -394,8 +395,8 @@ first naming the task. Nothing uses either shape today.
 One cosmetic surprise comes with workspace membership: `turbo run build
 --dry-run` now lists an `@ttylabs/demos#build` whose command is `<NONEXISTENT>`,
 because `demos` has no `build` script. Turbo skips it, `pnpm build` is three tasks
-as before, and it is not even new -- `website#type-check` has always been exactly
-that, for exactly the same reason.
+as before, and it is not even new -- `website#type-check` was exactly that, for
+exactly the same reason, until SIG-1290.
 
 `the build hash` in `packages/cli/test/cli.test.ts` is the guard, and it reads
 turbo's own dry-run rather than `turbo.json`: the manifest is the cause and the
