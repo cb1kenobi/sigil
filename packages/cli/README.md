@@ -211,27 +211,29 @@ its `node_modules`. This is why the `sigil` CLI itself cannot be packaged: it
 declares two native bindings external.
 
 A native addon does not need an external, and `sigil package` does not read
-`build.addons`, which is for `sigil build`: it carries every addon it reaches
-(how it should do that is SIG-1258's). A
-package that loads a `.node` file
-with a literal `require()` or `import` -- the napi-rs shape, as in
-`@node-rs/xxhash` -- is packaged with the addon inside the binary: it is
+`build.addons`, which is for `sigil build`: it carries **every** `.node` file in
+the packages the app depends on (`dependencies` and `optionalDependencies`,
+never `devDependencies`) that fits the target's `os`, `cpu` and `libc`, and nothing
+else. A `require()` of one in the binary is answered from the binary, whether the
+path is a literal, napi-rs's platform switch, or computed at run time. Each is
 written to your cache directory the first time the binary runs, checked against
 its SHA-256 on every start, and loaded from there. Pin the package's version
 exactly, because it is the addon installed on the machine that packages that
-ships. A target other than that machine's is refused when a package's addon is not
-for it and nothing installed is, and nothing is downloaded. On Linux that
-includes the C library: a musl addon is refused for a glibc binary and the
-reverse, naming the addon, because it would fail the first time it loads. A
-binary is glibc for every Linux target but the machine's own and musl on a musl
-machine such as Alpine, where `--target` has no `-musl` spelling to ask for; an
-addon that does not say (a static one) is not refused. The one exception to all
-of that is a
-package that is the only `optionalDependencies` entry of every package importing
-it (`fsevents` under `chokidar`): that is a warning, and what imports it copes
-with its absence. So is a `.node` file the bundle does not reach (`bindings`,
-`node-gyp-build`, a prebuild with a JavaScript fallback), which the binary does
-not carry, and the package's own fallback is what runs.
+ships. A target whose platform package is not installed is refused, naming the
+package and how to install it (pnpm's `supportedArchitectures`, npm's
+`--os`, `--cpu` and `--libc`), and nothing is downloaded. On Linux that
+includes the C library: a musl addon is not carried for a glibc binary and the
+reverse, because it would fail the first time it loads. A binary is glibc for
+every Linux target but the machine's own and musl on a musl machine such as
+Alpine, where `--target` has no `-musl` spelling to ask for. A package that is
+the only `optionalDependencies` entry of every package importing it (`fsevents`
+under `chokidar`) is a warning, since it has no build for the target to install.
+`node-gyp-build` and `bindings`, which look for their file on disk before they require it,
+are replaced in the bundle by a module that answers from the binary, for each package that
+imports one, by `node-gyp-build`'s own rules. What is **not** covered is a package that does
+the same through `node-gyp-build-optional-packages`, `prebuild-install` or
+`@mapbox/node-pre-gyp`: a binary has no directory to look in, so `sigil package` warns, and
+the package's own fallback is what runs.
 `examples/xxhash` is a complete one.
 
 A dependency can say for itself that it cannot be inlined under one runtime, with

@@ -1384,8 +1384,12 @@ const CEILINGS: Record<string, [kib: number, measured: number]> = {
   // says the figure is the key table and not something pulled in beside it
   'internal/i18n-keys': [18, 8_197],
   // SIG-1246: what a packaged binary runs to load an addon it carries, 4,557 B over four modules --
-  // the cache path, the `CLIError` brand and `escapeControls()`, and `node:` builtins
-  'internal/addon': [10, 4_557],
+  // the cache path, the `CLIError` brand and `escapeControls()`, and `node:` builtins. SIG-1258 made it
+  // 7,485 B over the same four, with the registry, the suffix lookup and the two loader hooks; the
+  // ceiling was 10 KiB, which is 1.37x of that. SIG-1258 again, with the two loaders that look for an
+  // addon on disk (`gypBuild()` and `bindingsFor()`) answered from the binary: 11,981 B over the same
+  // four, under a ceiling of 20 KiB, which is 1.7x
+  'internal/addon': [20, 11_981],
   // SIG-324: a `commands.json` is read with the config module's JSONC reader,
   // which brings `__` and the debug logger with it -- 2,604 B over two before
   'internal/routes': [32, 16_234],

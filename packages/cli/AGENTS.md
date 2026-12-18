@@ -9639,13 +9639,230 @@ about what a valid app is would be the worse half of the feature.
   Pinned by `packages/sigil/test/addon.test.ts` (the helper: reuse, truncated,
   same-size corrupt, empty, concurrent writer, the cache directory, the
   mismatched embedded copy) and `packages/cli/test/package-addon.test.ts`: the
-  header reader, the fit check, the stray scan, the refusals through a real
+  header reader, the fit check, the stray scan (which SIG-1258 replaced), the refusals through a real
   `sigil package`, and `examples/xxhash` packaged for each runtime the machine
   has and run from an empty directory with every cache variable pointed at a
   directory of the test's own -- reuse by inode and mtime, a truncated file, a
   same-size corrupt file, six simultaneous starts. Sabotaged: size-only check
   fails the same-size tests, without `assertAddonsFit()` the three refusals
-  fail, without the stray scan its refusal fails.
+  fail, the stray scan and its refusal were replaced by SIG-1258's.
+
+- **`sigil package` carries every addon its dependencies hold for the target, and
+  the binary answers a load of one from itself (SIG-1258).** SIG-1246 carried
+  the `.node` files the bundle _reached_ by a literal `require()` or `import`, so
+  a package that picks its file at run time carried nothing. What is carried now
+  is a fact about the **installed dependency tree** and not about the graph:
+  `dependencyTree()` (`src/build/native-packages.ts`) walks the app's
+  `dependencies` and `optionalDependencies` -- an optional one is a regular one
+  here, since the target's platform package is always one -- and **never
+  `devDependencies`**, reading every manifest off disk with pnpm's layout found
+  by climbing `node_modules` from each package's real directory. The packages the
+  bundle inlined are extra roots, because a fixture or a phantom dependency is
+  in the bundle without being in a manifest. `addonsFor()` keeps the `.node`
+  files of the packages whose `os`, `cpu` and `libc` fit the target (a field
+  that is absent matches everything, `!x` denies, `windows` is `win32`, and
+  `libc` is asked only of a target that has one -- the SIG-1250 logic), then
+  drops a file whose own header says another platform, architecture or C
+  library, because a package that ships every platform in one directory
+  (`prebuilds/`) fits all of them by its manifest and not by its files.
+  `embedsFor()` holds a file the bundle reached to the same two tests before
+  putting it back, so a loader's literal `require()` of every platform's file
+  does not carry every platform's file into each binary (`headerFits()` is the
+  one definition of the header half).
+  `sigil package` does not read `build.addons`, which is `sigil build`'s.
+
+  **A platform package that is not installed is refused from `package.json`,
+  not by the bundler.** rolldown reports no unresolved `require()` inside a
+  `try`, and napi-rs's loader has one for every platform, so a cross-target
+  build used to succeed and fail on first use. `assertPlatformPackages()` looks
+  at every package in the bundle that lists platform packages among its
+  `optionalDependencies` -- an installed one says so with `os` or `cpu`, an
+  uninstalled one only by its name (`-<platform>-<arch>[-<libc>]`, `PLATFORM_NAMED`).
+  With two or more of them and none installed that fits the target it is
+  refused, **whether some are installed for other platforms or none is** (an
+  install that skipped optional dependencies, which review found was the
+  common way to meet this and was passing). The message names the package, the
+  installed ones, the probable missing one and the pnpm `supportedArchitectures`
+  / npm `--os --cpu --libc` advice with the target's values filled in. **One
+  platform package is a note, not a refusal**: `fsevents` has no Linux build to
+  install, whatever plain optional dependencies sit beside it (review: a
+  `pure-js-extra` beside `fsevents` was counted and refused).
+  `uncarriedPackages()` is the other half: a package that fits the target by
+  its manifest and holds `.node` files, none of them for the target by their
+  headers (a `node-gyp` build made on the packaging machine, `prebuilds/`
+  with no entry for it), is a warning naming the files, because
+  `addonsFor()` dropping them said nothing.
+
+  **How an embedded path is keyed.** The build machine's `node_modules` is
+  gone at run time and a computed path is relative to the _binary_ (the
+  executable's directory under Node, `/$bunfs/root` under Bun), so a path cannot
+  be matched whole. Each addon is recorded as its **package name and its
+  package-relative path** (`@node-rs/xxhash-darwin-arm64`,
+  `xxhash.darwin-arm64.node`), and `findAddon()` in `@ttylabs/sigil/internal/addon`
+  matches a request by the **longest path that is a suffix of it, on a segment
+  boundary**, and a request that names its package -- a specifier, or a path
+  through the `node_modules` of an embedded package -- is answered by that
+  package's addon and never a rival's (a path through a `node_modules` that no
+  embedded package is named for is no evidence: a binary installed with npm runs
+  from one); a bare package name answers with that package's `main` addon. Two
+  addons with the same path in different packages and different bytes are a
+  `CLIError` naming both, not a pick; identical bytes are not ambiguous. The
+  embedded copy is the **fallback when normal resolution fails** and never
+  shadows a file on disk, so an unbundled run and a package that is really
+  installed load as they always did. The addon is then written to the cache and
+  verified by `loadAddon()`, unchanged.
+
+  **The hook, and what each runtime needed.** Measured before it was written
+  (the spike is recorded on the ticket). `process.dlopen()` is **not a seam**:
+  patching it is not seen by `Module._extensions['.node']`, on either runtime.
+  - **Node (single executable).** The main script's `require` is the embedder's,
+    which resolves builtins and throws `ERR_UNKNOWN_BUILTIN_MODULE` for
+    anything else before any `Module` machinery runs, so a hook on `Module`
+    alone never sees the call. The bundle's `banner` wraps that `require`
+    (`ADDON_REQUIRE_PRELUDE`): on that error it asks a function stored at
+    `Symbol.for('@ttylabs/sigil.require')`. The function is a
+    `createRequire(process.execPath)` plus `Module.registerHooks({ resolve })`,
+    which is synchronous, in-thread, and works in a single executable, and
+    covers every `createRequire()` and `import()` a package makes. The `resolve`
+    hook returns `{ url, shortCircuit: true }` **without a `format`**: with
+    `format: 'commonjs'` the loader reads the real file as source and the load
+    is a `SyntaxError`.
+  - **Bun.** `Bun.plugin({ onResolve })` is honored for a `.node` path and **not**
+    for a bare package name that does not resolve, so the `main`-addon case
+    failed. Patching `Module._resolveFilename` works in a compiled binary for
+    `require`, a relative path, `createRequire()` and a bare name, and is what
+    is used: it tries the original first and asks the registry only if that
+    throws.
+
+  **Each target embeds its own addons.** The bundle is shared by every target and
+  the files are not. Under Node each compile gets its own `assets`: the files
+  as `addons/<name>-<hash16>.node` and a `sigil-addons.json` manifest (package,
+  path, hash, size, asset name). Under Bun there is a per-target prelude module
+  that imports each file `with { type: 'file' }` -- by an absolute path, which
+  also fixes a bug SIG-1246 left: an addon reached from a **lazily loaded chunk**
+  imported `./addons/x.node` relative to the module in `chunks/` and failed the
+  Bun compile -- and sets `globalThis[Symbol.for('@ttylabs/sigil.addons')]`,
+  and a per-target entry that imports the prelude and then the bundle (two
+  modules, because imports hoist). The `sigil:addons` plugin's generated module
+  for a literal `.node` is now `requireAddon(package, path, version)` -- the version
+  because two installed copies of one package are one name and one path, and
+  without it one copy's JavaScript could load the other's binary; a call that
+  still cannot tell two copies apart is refused, as `gypBuild()` refuses -- and carries no bytes
+  and nothing runtime-specific. The plugin records that same version on the addon, and the binary's
+  list takes it from there rather than from the dependency tree: an addon the bundle reached outside
+  the tree, such as one in the app's own directory, has no package in the tree to read a version off,
+  and recording `0.0.0` for it made the binary carry the file and then refuse to load it; the literal-`require()` rewrite of SIG-1246
+  **stays**, because rolldown still needs a module for each literal `.node`
+  (`UNLOADABLE_DEPENDENCY` otherwise), but it asks the same registry. The hook is
+  installed in **every** `sigil package` binary, by making the bundle's entry import it
+  (`isEntry` from rolldown, not a comparison of paths: the entry's real path and the
+  app as it was named differ under a symlink such as macOS's `/tmp`, which left the hook
+  out of a binary that was reported as built): which targets carry an addon is
+  known only after bundling, and a binary with none pays for nothing it calls.
+
+  **`node-gyp-build` and `bindings` are replaced in the bundle, because no hook
+  can answer them.** `node-gyp-build` does `readdirSync(<__dirname>/prebuilds)`
+  and `readdirSync(dirname(execPath)/prebuilds)` to _choose_ a file, and
+  `bindings` reads a stack trace and walks up looking for a `package.json`
+  and a `node_modules`: both fail before any `require()` happens ("No native
+  build was found", measured on Node and Bun), so there is no module load to
+  redirect. The first shape of this ticket warned and left the package to its
+  fallback; the decision is to **put sigil's own module in place of each**. The
+  plugin's `resolveId` answers an import of `node-gyp-build` or `bindings` --
+  after resolving it, so a file of the app's called `bindings` is left alone, and
+  checking that the package it found is that one -- with
+  `sigil:loader/<which>/<its version>/<the importing package>`, a module whose body is
+  `gypBuild("<package>", "<version>")` or `bindingsFor("<package>", "<version>")` from
+  `@ttylabs/sigil/internal/addon` and which exports the result as
+  `module.exports`. **The key is who imported, which the build knows, and not
+  where**: measured inside a packaged binary, every module's `__dirname` is the
+  executable's directory under Node and `/$bunfs/root` under Bun, and every
+  stack frame is the bundle, so neither the argument `node-gyp-build` is handed
+  nor `bindings`' call stack says which package asked. One module per importing
+  package, and per version of it, is what makes two packages that both use `node-gyp-build` each get their
+  own addon -- and two installed versions of one package each get theirs, as `requireAddon()` is asked
+  by version, rather than both being refused at their first load as copies nobody can tell apart -- and a package with nothing for this platform get the error rather
+  than a neighbour's file. The cost of that key is that the `dir` argument is
+  read only to tell two directories of prebuilds in one package apart (the
+  one it ends with, else the shallowest), and **a miss in that one directory is a
+  miss**: a package with only an Electron prebuild at its root and a Node one
+  under `test/fixtures/` gets the error, as the original gives it, and `bindings`
+  takes the shallowest module root that holds the name in a place it tries. An
+  app's own import of either loader has no tree package to answer for it and
+  fails with the original's error.
+
+  The module exports the loader as both `module.exports` and `default`: a
+  `require()` reads the first, and an `import`, a namespace import and `import()`
+  of a CommonJS package read the second (review found that with only the first an
+  ES module package's `import load from 'node-gyp-build'` failed the build with
+  `MISSING_EXPORT`). Two installed versions of one package share a name and so a
+  key, so a package that carries **more than one version** (the manifest entry
+  and the Bun registry now hold `version`), or one path twice with different
+  contents, is refused naming the package, as `findAddon()` refuses two
+  packages, rather than running one version's JavaScript over the other's
+  binary. The alternative, keying by name and version, would make both work and
+  was not done.
+
+  **The selection is `node-gyp-build`'s own, ported, over what the binary
+  carries, in one directory.** `build/Release` and then `build/Debug` first unless
+  `PREBUILDS_ONLY`, then `prebuilds/<platform>-<arch>` -- a single-architecture
+  directory before a universal one (`darwin-x64+arm64`) -- and in it the file whose
+  tags fit: `parseTags()`, `matchTags()` and `compareTags()` are the original's
+  (runtime, `napi`, `abiNNN`, `uvN`, `armvN`, `glibc`/`musl`), so `node.napi.node` is
+  for any ABI, an `abi` of this runtime beats it, and a different one is not
+  chosen. Embedding already dropped what is not for the target, so this is the
+  choice among what was carried. `bindings` is looked up by name in the places it
+  tries, in its order (`build`, `build/Debug`, `build/Release`, `out/...`,
+  `compiled/<version>/<platform>/<arch>`, `lib/binding/node-v<abi>-...`), and
+  `{ path: true }` answers the extracted file. When nothing fits each throws what
+  the original throws, `No native build was found for platform=... ` and `Could
+  not locate the bindings file. Tried:` with `err.tries`, and adds the package
+  name and what the binary carries: **no silent fallback**. Not carried over:
+  `<NAME>_PREBUILD` and the `prebuilds` beside the executable, which name a
+  directory on disk; `bindings.getRoot`, `getFileName` and the `try` and
+  `module_root` options; `node-gyp-build`'s test helpers; `npm_config_arch` and
+  `npm_config_platform`, which name another machine than the one running;
+  Electron and NW.js, which a binary is neither of; and `bindings`'
+  `NODE_BINDINGS_ARROW` and per-call `compiled`, `version`, `platform` and
+  `arch`. A root the binary carries nothing from is invisible, so "a miss in that
+  directory is a miss" holds when the root carries something; two roots of equal
+  depth that both hold a name `bindings` tries are answered by whichever comes
+  first. A package that
+  imports the loader some other way -- `node-gyp-build-optional-packages`,
+  `prebuild-install`, `@mapbox/node-pre-gyp` -- is not replaced, and `sigil
+  package` still **warns** about those (`PROBING`) when the binary carries an
+  addon under a directory they read that the bundle does not reach. The old
+  stray-addon scan is gone: it asked the same question less precisely.
+
+  **Neither package is used here, as a dependency or as a copy (Chris,
+  2026-12-17).** `node-gyp-build` is not code this repository takes on, and
+  `bindings` is eight years old and trivial; finding and loading an addon is
+  ours to write, and `gypBuild()` and `bindingsFor()` are that code. The tests
+  held verbatim copies of both under `test/fixtures/vendored/` for one review
+  round, and those are gone: the packaging test installs a stand-in under each
+  name whose module throws if it ever runs, so a binary that loads its addons is
+  one whose bundle answered the import itself -- which is the claim, and a
+  stronger one than the real loaders running would have made. Each package over
+  them is over the one real addon `examples/xxhash` installed.
+
+  **Whether this makes `build.addons` unnecessary for `sigil package`: it
+  already was, and still is not what this replaces.** `sigil package` never read
+  it. For `sigil build` the same discovery would apply, but a hook has no binary
+  to answer from -- it would copy the files beside `dist/` and redirect the
+  paths, which is `build.addons` done by discovery. Not done, and
+  `build.addons` is not removed.
+
+  Pinned by `packages/cli/test/native-packages.test.ts` (the fit, the walk, the
+  per-target files, the refusal and its advice), `packages/cli/test/addon-hook.test.ts`
+  (the hook in a child process on Node and Bun, with a real addon),
+  `packages/sigil/test/addon.test.ts` also holds `gypBuild()` and `bindingsFor()` (the
+  selection, one case per rule of the original), `package-addon.test.ts` packages
+  the packages that import them, over stand-ins that throw, on both runtimes,
+  `packages/sigil/test/addon.test.ts` (`findAddon()`: suffix, segment boundary,
+  longest, ambiguity) and `packages/cli/test/package-addon.test.ts` (a real
+  `sigil package` per runtime: a literal path, a computed path through
+  `require()` and through `createRequire()`, a `main` addon by name, and a
+  package for another OS that is **not** carried).
 
 - **`sigil build` carries the addons an app lists in `build.addons`, and leaves
   every other package that reaches one as an import (SIG-1249).** A build
@@ -9766,9 +9983,9 @@ about what a valid app is would be the worse half of the feature.
   target with `sigil package`.
 
   **`sigil package` is unchanged, and does not read the list.** It carries
-  every addon the bundle reaches, for the one target it builds (SIG-1246), and
-  `build.addons` neither limits nor widens that. How a binary should carry
-  and load every addon is SIG-1258's, and is not decided here. The old hint on `UNLOADABLE_DEPENDENCY` is
+  every addon its dependencies hold for the one target it builds (SIG-1246, SIG-1258), and
+  `build.addons` neither limits nor widens that. What a binary carries and how it loads it
+  is SIG-1258's entry above. The old hint on `UNLOADABLE_DEPENDENCY` is
   gone from `bundleError()`: the plugin now loads every `.node` file in both
   modes, so the error it explained cannot arise.
 

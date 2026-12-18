@@ -3,10 +3,12 @@
  *
  * A bundler cannot inline a `.node` file, so a package that loads one was left to the app to ship
  * beside its `node_modules`. `sigil package` makes a binary of it instead: the bundle holds a
- * module for each `.node` file the graph reaches, that module hands the file's bytes to
- * `loadAddon()` in `@ttylabs/sigil/internal/addon`, and the bytes travel in the binary -- as a
- * single-executable asset under Node, as a file embedded by `bun build --compile` under Bun. What
- * happens at run time is that helper's, and is recorded beside it.
+ * module for each `.node` file the graph reaches, that module asks `requireAddon()` in
+ * `@ttylabs/sigil/internal/addon` for the file by package and path, and the bytes travel in the
+ * binary -- as single-executable assets under Node, as files a per-target prelude imports under Bun
+ * (`native-packages.ts` decides which, from the dependency tree). What happens at run time is that
+ * helper's, and is recorded beside it. A `.node` the bundle cannot see is answered by the hook the
+ * same helper installs (SIG-1258).
  *
  * This file is the build's half: the plugin that makes those modules, a reader for what platform a
  * `.node` file is for, and the two checks that follow from knowing what the bundle holds -- an
@@ -23,9 +25,10 @@ import { isHostTarget, type Runtime, type Target } from './compile.ts';
 import { displayPath } from './diagnostic.ts';
 import { CLIError } from '@ttylabs/sigil';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
+import { ADDON_REQUIRE_PRELUDE } from '@ttylabs/sigil/internal/addon';
 import { createHash } from 'node:crypto';
-import { closeSync, openSync, readdirSync, readFileSync, readSync, realpathSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
+import { closeSync, openSync, readFileSync, readSync, realpathSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { Plugin } from 'rolldown';
 
 /** The subpath of `@ttylabs/sigil` the generated modules import. */
@@ -69,15 +72,21 @@ export interface Addon {
   readonly importers: readonly string[];
   /** What the cached file is called, without the hash and the extension. */
   readonly name: string;
+  /** The package the file is in, by the name its manifest gives (SIG-1258). */
+  readonly package: string;
+  /** Where it is in that package, with `/` for a separator. */
+  readonly path: string;
   /** The platform the file is for, or `undefined` when its format says none the toolchain knows. */
   readonly platform: Target['platform'] | undefined;
   /** How many bytes it is. */
   readonly size: number;
-  /**
-   * What it is stored as: the single-executable asset's name under Node, and the file's name
-   * inside the bundle's output under Bun.
-   */
+  /** What it is stored as, which is `addonKey()` of its name and hash. */
   readonly key: string;
+  /**
+   * The version of that package, which is what the module made for the file asks for: a binary
+   * records it as this, whether or not the package is in the app's dependency tree.
+   */
+  readonly version: string;
 }
 
 /** The C library a Linux binary is linked against, or the one a target's runtime carries. */
@@ -457,11 +466,34 @@ export function addonName(file: string): string {
 
 /** What the plugin needs to know. */
 export interface AddonPluginOptions {
+  /**
+   * Whether the binary hooks the module loader, because it carries an addon for some target
+   * (SIG-1258). The entry then runs `installAddonHook()` before anything else does, and under Node
+   * the bundle's `require` is wrapped to ask it when the single executable's own has refused.
+   */
+  readonly hook?: boolean;
   /** The module the bundle starts at, which is where the helper is looked for from. */
   readonly input: string;
-  /** Which runtime the bytes travel by. */
+  /** Which runtime the binary is made with. */
   readonly runtime: Runtime;
 }
+
+/** The module id of what installs the hook, which the entry imports first. */
+const HOOK_MODULE = 'sigil:addon-hook';
+
+/**
+ * What a module made for a package that imports `node-gyp-build` or `bindings` is called:
+ * `sigil:loader/<which>/<its version>/<the importing package>`. The version is part of it because two
+ * installed versions of one package are one name, and each asks for its own addons; a version holds no
+ * `/` and a scoped name does, which is why the name is last.
+ */
+const LOADER = 'sigil:loader/';
+
+/** The two loaders that look for an addon on disk, and the helper that answers for each. */
+const LOADERS: Readonly<Record<string, string>> = {
+  bindings: 'bindingsFor',
+  'node-gyp-build': 'gypBuild',
+};
 
 /**
  * The plugin that turns each `.node` file the graph reaches into a module that loads it.
@@ -472,65 +504,146 @@ export interface AddonPluginOptions {
  * it gives -- the packages that load an addon do it from CommonJS, and want the addon and not a
  * namespace around it.
  *
- * Under Node the bytes are `node:sea`'s asset, named by `key`, which `sigil package` puts in the
- * single-executable config. Under Bun the file is emitted into the bundle's output and imported
- * with `type: 'file'`, which is what makes `bun build --compile` embed it -- and read back with
- * `readFileSync()`, so that the same helper decides where it goes and whether it is whole. Bun
- * would extract an addon it saw through a plain `require()` to the temporary directory by itself,
- * which was measured and is not used: it checks nothing but the size, and a `noexec` temporary
- * directory refuses it.
+ * The module holds no bytes and no runtime-specific code. It asks `requireAddon()` for the file by
+ * the package it is in and its path there, and what the binary carries is decided per target outside
+ * the bundle: a bundle is shared by every target of a run, and a Linux binary and a macOS one carry
+ * different files of the same package. A file the target's binary does not carry is a missing module
+ * to whoever required it, which is what a platform switch written as a chain of `try`s is waiting for.
+ * Bun would extract an addon it saw through a plain `require()` to the temporary directory by
+ * itself, which was measured and is not used: it checks nothing but the size, and a `noexec`
+ * temporary directory refuses it.
+ *
+ * With `hook` it also makes the entry install the loader hook first, and wraps a Node bundle's
+ * `require`; see `installAddonHook()`. And with it, a package's import of `node-gyp-build` or
+ * `bindings` -- which look for the addon on disk before they require it, so no loader hook can answer
+ * for them -- is a module made for that package that answers from what the binary carries
+ * (`gypBuild()` and `bindingsFor()`).
  *
  * @param options - Where to start, and which runtime.
  * @returns The plugin, and a function that answers what it found -- in the order it was loaded,
- *   with each addon's importers once the bundle has been generated.
+ *   with each addon's importers once the bundle has been generated -- and one that names the packages
+ *   whose `node-gyp-build` or `bindings` it replaced.
  */
 export function addonPlugin(options: AddonPluginOptions): {
   readonly addons: () => readonly Addon[];
   readonly plugin: Plugin;
+  readonly served: () => readonly string[];
 } {
-  const { input, runtime } = options;
+  const { hook = false, input, runtime } = options;
   const loaded = new Map<string, Addon>();
+  const served = new Set<string>();
+
+  /** The helper, which the entry's directory is where an app resolves it from. */
+  const helperOf = async (
+    context: { resolve(id: string, importer: string): Promise<{ id: string } | null> },
+    id: string
+  ): Promise<string> => {
+    const helper = await context.resolve(HELPER, input);
+
+    if (!helper) {
+      throw new CLIError(
+        `Cannot embed the native addon ${escapeControls(id)}: the app's @ttylabs/sigil has no ${HELPER}, which a packaged binary loads it with. Install the @ttylabs/sigil version @ttylabs/cli was built with.`
+      );
+    }
+
+    return helper.id;
+  };
 
   const plugin: Plugin = {
     name: 'sigil:addons',
 
-    /**
-     * Leaves the embedded file as an import, for Bun to see: relative to the output, and named by
-     * the `addons/` directory the file is emitted to.
-     *
-     * Only the one import the module generated for an addon makes, from that module and for that
-     * file. A filter on the specifier alone took `./addons/` from **any** importer, and an app with
-     * a `src/addons/` directory of its own -- no native addon anywhere -- was packaged with the
-     * import left unresolved: a Node binary that died at start, and a Bun compile that refused.
-     * Node needs none of it, since the bytes are an asset and nothing is imported.
-     */
-    resolveId:
-      runtime === 'bun'
-        ? {
-            filter: { id: new RegExp(`^\\./${ADDON_DIR}/.+\\.node$`) },
-            handler(source: string, importer: string | undefined) {
-              const own = importer === undefined ? undefined : loaded.get(importer);
+    /** The Node bundle's own `require`, wrapped, before anything in it runs. */
+    banner: () => (hook && runtime === 'node' ? ADDON_REQUIRE_PRELUDE : ''),
 
-              return own && source === `./${own.key}` ? { external: true, id: source } : null;
-            },
-          }
-        : undefined,
+    resolveId: {
+      filter: {
+        id: /^(?:sigil:addon-hook|node-gyp-build(?:\/(?:index|node-gyp-build)(?:\.js)?)?|bindings)$/,
+      },
+      async handler(source: string, importer: string | undefined) {
+        if (source === HOOK_MODULE) {
+          return hook ? { id: HOOK_MODULE } : null;
+        }
+
+        // `node-gyp-build` and `bindings` look for the addon on disk before they require it, which
+        // no loader hook can answer, and what they would find in a bundle is the bundle. Each package
+        // that imports one gets a module in its place that answers from what the binary carries, made
+        // for that package: who asked is what a bundle still knows, and where it is is not
+        if (!hook || importer === undefined || !isAbsolute(importer)) {
+          return null;
+        }
+
+        const resolved = await this.resolve(source, importer, { skipSelf: true });
+        const which = source.startsWith('bindings') ? 'bindings' : 'node-gyp-build';
+
+        if (!resolved || resolved.external || nameOf(packageDirOf(resolved.id)) !== which) {
+          return null;
+        }
+
+        const asking = packageDirOf(importer);
+        const asker = nameOf(asking);
+
+        served.add(asker);
+        return { id: `${LOADER}${which}/${versionOf(asking)}/${asker}` };
+      },
+    },
+
+    /** The entry imports the hook module first, so it runs before any module that loads an addon. */
+    transform: {
+      filter: { id: { include: [/./] } },
+      handler(code: string, id: string) {
+        // by what rolldown says is the entry and not by comparing paths: it names the real path
+        // of a file, and an app reached through a symlink (`/tmp` on macOS) is spelled another way
+        // in `input`, which left the hook out of a binary that was reported as built
+        if (!hook || !this.getModuleInfo(id)?.isEntry) {
+          return null;
+        }
+
+        // after a hashbang, which is only a hashbang on the first line
+        const line = code.startsWith('#!') ? code.indexOf('\n') + 1 || code.length : 0;
+        const first = `import ${JSON.stringify(HOOK_MODULE)};\n`;
+
+        return { code: `${code.slice(0, line)}${first}${code.slice(line)}`, map: null };
+      },
+    },
 
     load: {
-      filter: { id: /\.node$/ },
+      filter: { id: /(?:\.node|^sigil:addon-hook|^sigil:loader\/.*)$/ },
       async handler(id: string) {
+        if (id.startsWith(LOADER)) {
+          const [which = '', version = '', ...asker] = id.slice(LOADER.length).split('/');
+          const helper = await helperOf(this, id);
+
+          return {
+            code: [
+              `import { ${LOADERS[which]} } from ${JSON.stringify(helper)};`,
+              // by version as well as name, as `requireAddon()` is asked below
+              `const loader = ${LOADERS[which]}(${JSON.stringify(asker.join('/'))}, ${JSON.stringify(version)});`,
+              // `module.exports` is what a `require()` reads and `default` is what an `import` of a
+              // CommonJS package gets, from a static import, a namespace or `import()`
+              `export { loader as default, loader as 'module.exports' };`,
+            ].join('\n'),
+            moduleType: 'js',
+          };
+        }
+
+        if (id === HOOK_MODULE) {
+          const helper = await helperOf(this, id);
+
+          return {
+            code: `import { installAddonHook } from ${JSON.stringify(helper)};\ninstallAddonHook();`,
+            moduleType: 'js',
+          };
+        }
+
         const bytes = readFileSync(id);
         const hash = createHash('sha256').update(bytes).digest('hex');
         const name = addonName(id);
         const kind = binaryKind(bytes);
         const key = addonKey(name, hash);
-
-        const helper = await this.resolve(HELPER, input);
-        if (!helper) {
-          this.error(
-            `Cannot embed the native addon ${escapeControls(id)}: the app's @ttylabs/sigil has no ${HELPER}, which a packaged binary loads it with. Install the @ttylabs/sigil version @ttylabs/cli was built with.`
-          );
-        }
+        const owner = packageDirOf(id);
+        const path = relative(owner, id).split(sep).join('/');
+        const helper = await helperOf(this, id);
+        const version = versionOf(owner);
 
         loaded.set(id, {
           arches: kind.arches,
@@ -541,33 +654,18 @@ export function addonPlugin(options: AddonPluginOptions): {
           importers: [],
           key,
           name,
+          package: nameOf(owner),
+          path,
           platform: kind.platform,
           size: bytes.byteLength,
+          version,
         });
-
-        const args = `${JSON.stringify(name)}, ${JSON.stringify(hash)}, ${bytes.byteLength}`;
-        const helperImport = `import { loadAddon } from ${JSON.stringify(helper.id)};`;
-
-        if (runtime === 'node') {
-          return {
-            code: [
-              helperImport,
-              `import { getRawAsset } from 'node:sea';`,
-              `const addon = loadAddon(${args}, () => getRawAsset(${JSON.stringify(key)}));`,
-              `export { addon as 'module.exports' };`,
-            ].join('\n'),
-            moduleType: 'js',
-          };
-        }
-
-        this.emitFile({ fileName: key, source: bytes, type: 'asset' });
 
         return {
           code: [
-            helperImport,
-            `import { readFileSync } from 'node:fs';`,
-            `import file from ${JSON.stringify(`./${key}`)} with { type: 'file' };`,
-            `const addon = loadAddon(${args}, () => readFileSync(file));`,
+            `import { requireAddon } from ${JSON.stringify(helper)};`,
+            // and the version, since two installed copies of one package are one name and one path
+            `const addon = requireAddon(${JSON.stringify(nameOf(owner))}, ${JSON.stringify(path)}, ${JSON.stringify(version)});`,
             `export { addon as 'module.exports' };`,
           ].join('\n'),
           moduleType: 'js',
@@ -593,7 +691,7 @@ export function addonPlugin(options: AddonPluginOptions): {
     },
   };
 
-  return { addons: () => [...loaded.values()], plugin };
+  return { addons: () => [...loaded.values()], plugin, served: () => [...served] };
 }
 
 /**
@@ -831,18 +929,31 @@ function ownerOf(file: string): string {
   }
 }
 
-/** The SHA-256 of a file as hex, or `undefined` when it cannot be read. */
-function sha256(file: string): string | undefined {
-  try {
-    return createHash('sha256').update(readFileSync(file)).digest('hex');
-  } catch {
-    return undefined;
-  }
-}
-
 /** What a package calls itself, or its directory when its manifest does not say. */
 function nameOf(directory: string): string {
   return manifestName(directory) ?? basename(directory);
+}
+
+/**
+ * The version a manifest says, or `0.0.0` when it says none: what a binary's list of addons records
+ * for the package a file is in, and what a module made for the file asks for.
+ *
+ * @param manifest - The parsed `package.json`.
+ * @returns The version.
+ */
+export function manifestVersion(manifest: { version?: unknown }): string {
+  return typeof manifest.version === 'string' ? manifest.version : '0.0.0';
+}
+
+/** The version in a directory's `package.json`, as `manifestVersion()` reads one. */
+function versionOf(directory: string): string {
+  try {
+    return manifestVersion(
+      JSON.parse(readFileSync(join(directory, 'package.json'), 'utf-8')) as { version?: unknown }
+    );
+  } catch {
+    return manifestVersion({});
+  }
 }
 
 /** The `name` in a directory's `package.json`, or `undefined` when there is none that reads. */
@@ -855,82 +966,6 @@ function manifestName(directory: string): string | undefined {
   } catch {
     return undefined;
   }
-}
-
-/**
- * The `.node` files that sit in the packages the bundle inlined and that the bundle does not carry.
- *
- * A package that loads its addon by a path the bundler cannot follow -- `bindings`, `node-gyp-build`,
- * a `require()` of a computed name -- inlines its JavaScript and loses its addon, and the binary
- * fails the first time the addon is used. The file is still in the package, so a `.node` file in
- * an inlined package that the graph never reached is that: there is nothing the toolchain could
- * embed, because it could not see what is loaded. Only the packages the bundle took code from are
- * read, and not what is installed below them.
- *
- * Two things are not a loader the bundle failed to follow, and are left alone: a file whose bytes
- * are an addon the bundle carries (node-gyp leaves a second copy under `obj.target/`), and any file
- * in a package that has an addon carried -- that package loads by a literal path, so another
- * `.node` in it is another platform's build or a fixture. The file's name is not a test of either.
- *
- * @param directories - The root of each package the bundle inlined.
- * @param carried - The addons the bundle holds, as the bundler resolved them.
- * @returns The files, sorted, each with the package it is in and that package's directory.
- */
-export function strayAddons(
-  directories: Iterable<string>,
-  carried: readonly Addon[]
-): { directory: string; file: string; name: string }[] {
-  const held = new Set(carried.map((addon) => resolve(addon.file)));
-  const hashes = new Set(carried.map((addon) => addon.hash));
-  const stray: { directory: string; file: string; name: string }[] = [];
-
-  const walk = (directory: string, root: string): void => {
-    let entries;
-    try {
-      entries = readdirSync(directory, { withFileTypes: true });
-    } catch {
-      return;
-    }
-
-    for (const entry of entries) {
-      const path = join(directory, entry.name);
-
-      if (entry.isDirectory()) {
-        // what is installed below a package is a package of its own, and is read if it was inlined
-        if (entry.name !== 'node_modules' && entry.name !== '.git') {
-          walk(path, root);
-        }
-      } else if (
-        entry.name.endsWith('.node') &&
-        !held.has(resolve(path)) &&
-        !hashes.has(sha256(path) ?? '')
-      ) {
-        stray.push({ directory: root, file: path, name: nameOf(root) });
-      }
-    }
-  };
-
-  for (const directory of directories) {
-    // a package that loads one addon by a literal path has shown how it loads: a second file in it
-    // is node-gyp's copy under `obj.target/`, another platform's build, or a fixture -- not a
-    // loader the bundle failed to follow
-    const prefix = `${resolve(directory)}${sep}`;
-
-    // owned by this package, and not by one installed below it: what is under a `node_modules` is a
-    // package of its own, as the walk below treats it
-    if (
-      [...held].some(
-        (file) =>
-          file.startsWith(prefix) && !file.slice(prefix.length).split(sep).includes('node_modules')
-      )
-    ) {
-      continue;
-    }
-
-    walk(directory, directory);
-  }
-
-  return stray.sort((one, other) => (one.file < other.file ? -1 : one.file > other.file ? 1 : 0));
 }
 
 /** What a build that carries addons needs to know. */
@@ -1121,8 +1156,11 @@ export function addonsBesidePlugin(options: BesideOptions): {
           key,
           libc: kind.libc,
           name,
+          package: nameOf(packageDirOf(id)),
+          path: relative(packageDirOf(id), id).split(sep).join('/'),
           platform: kind.platform,
           size: bytes.byteLength,
+          version: versionOf(packageDirOf(id)),
         });
 
         const reference = this.emitFile({ fileName: key, source: bytes, type: 'asset' });

@@ -30,6 +30,7 @@
  * per-platform build, and a mandatory `codesign` on macOS.
  */
 
+import { targetLibc } from '../build/addons.ts';
 import {
   assertCompilable,
   assertToolchain,
@@ -62,7 +63,6 @@ import {
   choices,
   hash,
   inlinedDirectories,
-  strayAddons,
   installed,
   WORK_DIR,
   latest,
@@ -74,6 +74,18 @@ import {
   type Spec,
   fetchNote,
 } from '../build/index.ts';
+import {
+  addonLabel,
+  addonsFor,
+  assertPlatformPackages,
+  bunPrelude,
+  dependencyTree,
+  embedsFor,
+  nodeAssets,
+  type Embed,
+  type TreePackage,
+  uncarriedPackages,
+} from '../build/native-packages.ts';
 import { CONFIG_FILE, readSigilConfig } from '../config.ts';
 import { isQuiet, reportLevel, writeNote, writeSummary } from '../report.ts';
 import { word } from '../shell.ts';
@@ -103,9 +115,10 @@ import { PromptError, select, text } from '@ttylabs/sigil/components/prompt';
 import { table } from '@ttylabs/sigil/components/table';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
 import { canReadKeys } from '@ttylabs/sigil/input';
+import { ADDON_MANIFEST } from '@ttylabs/sigil/internal/addon';
 import { writeOut } from '@ttylabs/sigil/output';
-import { mkdirSync, rmSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, join, relative, sep } from 'node:path';
 
 /** One binary that was produced, as the summary and the table read it. */
 type Built = CompileResult & { readonly file: string; readonly target: Target };
@@ -305,6 +318,10 @@ const pkg: AnyCommand = command({
     // happens, which is `entryLocation()`'s rule for the generated entry
     try {
       const result = await bundleApp({
+        // the loader is hooked in every binary, whether or not the app has an addon: which targets
+        // carry one is only known once the bundle says what it inlined, and a hook with nothing to
+        // answer for is one `try` (SIG-1258)
+        addonHook: true,
         // a binary can carry a native addon, which a directory of modules cannot (SIG-1246)
         addons: runtime,
         app: found.app,
@@ -358,7 +375,27 @@ const pkg: AnyCommand = command({
       assertInlinable(result.inlined, runtime);
       // and the addons it carries: whether they are for what is being built, and whether any is
       // left in a package where the bundle could not see it loaded (SIG-1246)
-      assertAddonsCarried(result, targets, found.app.root);
+      // what each target's binary carries from the dependency tree, which is every `.node` file of a
+      // package that is for it (SIG-1258). The tree starts at the app's manifest and at every package the
+      // bundle took code from, since a package the bundler resolved is one the binary needs whether or
+      // not a manifest names it
+      const tree = dependencyTree(
+        found.app.root,
+        inlinedDirectories(found.app.root, result.modules)
+      );
+      const carried = new Map(
+        targets.map((target) => [
+          label(target),
+          embedsFor(
+            addonsFor(tree, target, targetLibc(target)),
+            result.addons,
+            tree,
+            target,
+            targetLibc(target)
+          ),
+        ])
+      );
+      assertAddonsCarried(result, targets, found.app.root, tree, carried);
       // the schema's checker serves the automatic check and a hand-called
       // `check()` reads `sigil.json` (SIG-609), and a checker named through a
       // call may not come back from it (SIG-593, SIG-676)
@@ -416,8 +453,8 @@ const pkg: AnyCommand = command({
       }
 
       const compiled = await compileAll(runtime, {
-        // by the name the bundle reads each under, which is how a Node single executable is given them
-        assets: Object.fromEntries(result.addons.map((addon) => [addon.key, addon.file])),
+        // what each binary carries, written where the compiler reads it from
+        carry: carrying(runtime, staging, result.bin, carried),
         embeds,
         entry: result.bin,
         exec,
@@ -508,24 +545,24 @@ function assertSelfContained(external: readonly string[]): void {
   const named = external.map((pkg) => `"${escapeControls(pkg)}"`).join(', ');
 
   throw new CLIError(
-    `Cannot package an app with external packages: ${named}.\n  An external is the app saying that package must be installed where it runs, and a single binary is the app saying nothing has to be installed -- so the binary could not work. On the node runtime it would be built and reported successfully and then fail on first use, because a single executable cannot resolve anything outside itself.\n  A native addon is carried in the binary when the bundle reaches it, so a package that loads an N-API addon needs no external here -- leave it out. A package that cannot work that way, because it loads its addon by a path the bundler cannot follow, is a "sigil build" plus its node_modules rather than a binary.`
+    `Cannot package an app with external packages: ${named}.\n  An external is the app saying that package must be installed where it runs, and a single binary is the app saying nothing has to be installed -- so the binary could not work. On the node runtime it would be built and reported successfully and then fail on first use, because a single executable cannot resolve anything outside itself.\n  A native addon is carried in the binary, found in the app's dependencies for the target and loaded from the binary when a package requires it, so a package that loads an N-API addon needs no external here -- leave it out. A package that looks for its addon on disk through a loader other than node-gyp-build or bindings cannot work that way, and is a "sigil build" plus its node_modules rather than a binary.`
   );
 }
 
 /**
- * Refuses the addons a bundle carries that cannot work in what is being built, and says what it
- * could not carry (SIG-1246).
+ * Refuses what a binary cannot carry for a target, and says what it carries but cannot load
+ * (SIG-1246, SIG-1258).
  *
- * An addon for another platform than a target is a binary that fails on its first use there, so it
- * is refused naming the target and the addons the bundle has -- unless the package is one every
- * module importing it lists in `optionalDependencies` (`fsevents`), which is a warning, and so is a
- * `.node` file in a package the bundle inlined that nothing in the bundle reaches. That one is a
- * package that loads it by a path computed at run time -- `bindings`, `node-gyp-build`, a
- * `require()` of a variable -- which no bundler follows, and the binary does not carry it. Whether
- * that matters is the package's: `ws` loads `bufferutil` in a `try`, and `bufferutil` loads its
- * prebuild in another and falls back to JavaScript, an app that packaged and ran before the addon
- * was carried and has to go on doing so. A refusal there would leave nothing to do, since
- * `--external` is refused too.
+ * A target whose platform package is not installed is refused first, naming the package and how to
+ * install it -- that is a check of `package.json` and not of the bundler, which does not report an
+ * unresolved `require()` inside a `try`. Then an addon the bundle reaches for another platform than
+ * a target is refused naming both, unless the package is one every module importing it lists in
+ * `optionalDependencies` (`fsevents`), which is a warning. And a package that looks for its addon on
+ * disk before it requires it through a loader other than `node-gyp-build` and `bindings` (which the
+ * bundle answers from the binary) is a warning too: the binary carries the file and answers a
+ * `require()` of it, but a directory listing has nothing to answer, so such a package falls back to
+ * whatever it does when it finds none. An app that packaged and ran before has to go on doing so, so
+ * this is not a refusal.
  *
  * @param result - What the bundle came to.
  * @param targets - What is being built.
@@ -533,30 +570,139 @@ function assertSelfContained(external: readonly string[]): void {
  * @throws If a loader has no addon for a target and its package is not an optional one.
  */
 function assertAddonsCarried(
-  result: Pick<BundleResult, 'addons' | 'modules'>,
+  result: Pick<BundleResult, 'addons' | 'answered' | 'modules'>,
   targets: readonly Target[],
-  root: string
+  root: string,
+  tree: readonly TreePackage[],
+  carried: ReadonlyMap<string, readonly Embed[]>
 ): void {
-  const notes: string[] = assertAddonsFit(result.addons, targets);
+  const inlined = inlinedDirectories(root, result.modules).map((dir) => realpathOf(dir));
+  const notes: string[] = [];
+  const answered = new Set(result.answered);
 
-  const stray = strayAddons(inlinedDirectories(root, result.modules), result.addons);
-  const first = stray[0];
+  // a platform package that is not installed, which is the one thing a binary cannot recover from
+  for (const target of targets) {
+    const libc = targetLibc(target);
 
-  if (first) {
-    const files = stray.map(
-      (one) =>
-        `"${escapeControls(displayPath(relative(one.directory, one.file)))}" in ${escapeControls(one.name)}`
-    );
-    const shown = files.slice(0, 3).join(', ');
-
+    notes.push(...assertPlatformPackages(tree, new Set(inlined), target, libc));
     notes.push(
-      `${escapeControls(first.name)} holds a native addon file the bundle does not reach -- ${shown}${files.length > 3 ? `, and ${files.length - 3} more` : ''}. The binary does not carry it. If the package finds its addon by a path worked out at run time -- through bindings, node-gyp-build or a require() of a variable -- then that load fails in the binary, and whatever fallback the package has is what runs.`
+      ...uncarriedPackages(tree, new Set(inlined), carried.get(label(target)) ?? [], target, libc)
     );
+  }
+
+  notes.push(...assertAddonsFit(result.addons, targets));
+
+  // what a loader that looks for its file on disk cannot find: a package the bundle inlined, whose
+  // addon the binary carries and the bundle never reaches by a path it can see
+  const probing = result.modules.some((module) => {
+    const path = module.split(sep).join('/');
+    return PROBING.some((name) => path.includes(`/node_modules/${name}/`));
+  });
+
+  if (probing) {
+    const reached = new Set(result.addons.map((addon) => realpathOf(addon.file)));
+    const seen = new Set<string>();
+    const unreached = [...carried.values()].flat().filter((one) => {
+      const fresh = !reached.has(one.file) && !seen.has(one.file);
+      seen.add(one.file);
+      return (
+        fresh &&
+        !answered.has(one.package) &&
+        PROBED.test(one.path) &&
+        inlined.some((dir) => one.file.startsWith(`${dir}${sep}`))
+      );
+    });
+    const first = unreached[0];
+
+    if (first) {
+      const files = unreached.map((one) => addonLabel(one));
+      const shown = files.slice(0, 3).join(', ');
+
+      notes.push(
+        `${escapeControls(first.package)} holds a native addon file the bundle does not reach -- ${shown}${files.length > 3 ? `, and ${files.length - 3} more` : ''}. The binary carries it, and a require() of its path is answered from the binary. But the bundle holds a loader that looks for the file on disk first (${PROBING.join(', ')}), and a binary has no directory to find it in, so if that is how the package loads it the load fails and whatever fallback the package has is what runs.`
+      );
+    }
   }
 
   for (const note of notes) {
     writeNote([note], process.stderr);
   }
+}
+
+/**
+ * The directories a loader that looks for its addon on disk looks in, under a package: what
+ * `node-gyp-build` reads (`prebuilds/`, `build/Release`) and what `bindings` tries after them.
+ */
+const PROBED =
+  /^(?:prebuilds|build\/(?:Release|Debug)|out\/(?:Release|Debug)|Release|Debug|compiled|addon-build|lib\/binding)\//;
+
+/**
+ * The packages that look for an addon in a directory, which no module hook can answer for.
+ * `node-gyp-build` and `bindings` are not among them: they are replaced by a module that answers
+ * from the binary (SIG-1258).
+ */
+const PROBING = ['node-gyp-build-optional-packages', 'prebuild-install', '@mapbox/node-pre-gyp'];
+
+/** A path with its symlinks resolved, or as it was when it cannot be. */
+function realpathOf(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
+}
+
+/**
+ * What each target's compile is given to carry (SIG-1258): the assets a Node single executable
+ * embeds, or the entry a Bun compile starts from.
+ *
+ * Node's `assets` are the addon files and a manifest the binary reads back; the bundle is the one
+ * script. Bun embeds what a module imports, so a target with addons gets an entry of its own that
+ * imports a prelude -- which imports the files and registers the list -- before the bundle.
+ *
+ * @param runtime - Which runtime the binary embeds.
+ * @param staging - The directory the bundle is in, which is where these are written.
+ * @param bin - The bundle's entry.
+ * @param carried - What each target carries.
+ * @returns What to pass to the compile of each target, by label.
+ */
+function carrying(
+  runtime: Runtime,
+  staging: string,
+  bin: string,
+  carried: ReadonlyMap<string, readonly Embed[]>
+): ReadonlyMap<string, { readonly assets: Record<string, string>; readonly entry: string }> {
+  const out = new Map<string, { assets: Record<string, string>; entry: string }>();
+
+  for (const [name, embeds] of carried) {
+    if (!embeds.length) {
+      out.set(name, { assets: {}, entry: bin });
+      continue;
+    }
+
+    if (runtime === 'node') {
+      const { assets, manifest } = nodeAssets(embeds);
+      const file = join(staging, `addons.${name}.json`);
+
+      writeFileSync(file, manifest);
+      out.set(name, { assets: { ...assets, [ADDON_MANIFEST]: file }, entry: bin });
+      continue;
+    }
+
+    const prelude = join(staging, `addons.${name}.mjs`);
+    const entry = join(staging, `entry.${name}.mjs`);
+
+    writeFileSync(prelude, bunPrelude(embeds));
+    // two modules rather than one, because imports are hoisted: the prelude has to have run when the
+    // bundle's first line does
+    writeFileSync(
+      entry,
+      `import ${JSON.stringify(`./${basename(prelude)}`)};\nimport ${JSON.stringify(`./${basename(bin)}`)};\n`
+    );
+    out.set(name, { assets: {}, entry });
+  }
+
+  return out;
 }
 
 /**
@@ -943,7 +1089,10 @@ async function resolveEmbeds(
 async function compileAll(
   runtime: Runtime,
   options: {
-    readonly assets: Readonly<Record<string, string>>;
+    readonly carry: ReadonlyMap<
+      string,
+      { readonly assets: Readonly<Record<string, string>>; readonly entry: string }
+    >;
     readonly embeds: ReadonlyMap<string, Lease>;
     readonly entry: string;
     readonly exec: Lease;
@@ -953,7 +1102,7 @@ async function compileAll(
     readonly targets: readonly Target[];
   }
 ): Promise<Built[]> {
-  const { assets, embeds, entry, exec, identity, name, out, targets } = options;
+  const { carry, embeds, entry, exec, identity, name, out, targets } = options;
   const compiled: Built[] = [];
 
   for (const target of targets) {
@@ -968,9 +1117,9 @@ async function compileAll(
       // cache entry another build removed in between is fetched again, once (SIG-1156)
       const result = await holding(embed ? [exec, embed] : [exec], () =>
         one({
-          assets,
+          assets: carry.get(label(target))?.assets ?? {},
           embed: embed?.path,
-          entry,
+          entry: carry.get(label(target))?.entry ?? entry,
           exec: exec.path,
           out: join(out, file),
           sign: identity,
