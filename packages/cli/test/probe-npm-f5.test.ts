@@ -1,2 +1,2 @@
 import { probe } from './probe-npm-1.ts';
-probe('f5', 1000);
+probe('f5', 50);
