@@ -45,11 +45,11 @@ import { posix } from 'node:path';
  *
  * Two read it. Site search (SIG-254, `search-records.ts`) indexes the guides and
  * the command reference from it, and the Markdown corpus (SIG-267, `llms.ts`)
- * serves every page as a `.md` and concatenates them into `llms-full.txt`. Each
- * part of the site is one function below, reading what its route reads -- a
- * guide through `guide()`, a command through `referenceDoc()`, a component
- * through its capture -- so neither reader can say something about a page the
- * page does not.
+ * serves every page as a `.md` and concatenates them into the corpora under
+ * `llms-full/` (`corpora.ts`). Each part of the site is one function below,
+ * reading what its route reads -- a guide through `guide()`, a command through
+ * `referenceDoc()`, a component through its capture -- so neither reader can say
+ * something about a page the page does not.
  *
  * ## What a page's markdown is
  *

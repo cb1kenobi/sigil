@@ -187,8 +187,9 @@ own address plus `.md` -- `/docs/parser.md`, `/docs/components/select.md`,
 `/reference.md`, `/reference/add.md` -- and the page's own address answers with
 it when the request's `Accept` prefers `text/markdown`. Each page's head names
 its copy with `<link rel="alternate" type="text/markdown">` (`pageMetadata()`).
-`/llms.txt` is the index, to the llmstxt.org convention, and `/llms-full.txt` is
-every page concatenated, both in the docs sidebar's order.
+`/llms.txt` is the index, to the llmstxt.org convention, in the docs sidebar's order.
+The full text is one file per area, `/llms-full/<id>.txt`, and `/llms-full.txt`
+is the list of them (SIG-1269).
 
 - `src/lib/docs-pages.ts` is the one loader of the docs as Markdown, and search
   (`search-records.ts`) reads the guides and the reference through it too. A
@@ -202,6 +203,23 @@ every page concatenated, both in the docs sidebar's order.
   (`<!-- sigil v0.0.1 · https://.../docs/parser -->`, from
   `packages/sigil/package.json`) and every link absolute, a docs page's to its
   `.md`.
+- **`/llms-full.txt` is an index of corpora and not the whole docs, and that is
+  deliberate (SIG-1269).** It was every page in one file, 1,146,221 bytes at the
+  time, about 290k tokens: more than an agent takes into one context, and 54 kB
+  under a cap that SIG-1038 had already raised once. The whole docs do not fit
+  under any cap an agent can use, so there is no one file for them; the old
+  address keeps answering, with each corpus, what it is for and about how large it
+  is, and a link to it lands on that rather than on a 404. `src/lib/corpora.ts`
+  says which corpus a page is in, through tables typed over the guides, the
+  component families, the module groups and the kinds of page, so a new one does
+  not compile until it is placed. Each corpus is a filter over `docsPages()`, the
+  sidebar's order, and **under `CORPUS_CAP`, 320,000 bytes: about 81k tokens at
+  the 3.95 bytes a token the corpus measured**, so a corpus is well under the
+  100k tokens the split was for and the largest, at the split, was 280,017 bytes.
+  When one reaches it, move a page or a group to another corpus by editing a
+  table there; do not shorten a guide to fit. `test/llms.test.ts` holds each
+  page to being in exactly one corpus, each corpus under the cap, and the list to
+  naming them all.
 - A `route.ts` cannot share a segment with a `page.tsx`, so `next.config.ts`
   rewrites the `.md` suffix onto `app/md/[...path]`, and `src/proxy.ts` refuses
   `/md/...` asked for by name and negotiates on `Accept`. That keeps every one
@@ -217,7 +235,8 @@ every page concatenated, both in the docs sidebar's order.
 `test/llms.test.ts` holds it to the real docs: every page the sitemap lists
 under `/docs` and `/reference` has a copy, every `llms.txt` link lands on a page
 and an anchor that page has, every link into the repository is a file that is
-there, and nothing from the site's chrome is in any file.
+there, every page is in exactly one corpus, and nothing from the site's chrome
+is in any file.
 
 ## Analytics
 
