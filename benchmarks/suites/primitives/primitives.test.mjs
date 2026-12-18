@@ -45,8 +45,8 @@ describe('the corpus', () => {
     expect(inputs.cjk).toMatch(/[぀-ヿ]/);
     expect(inputs.cjk).toMatch(/[가-힯]/);
     expect(inputs.cjk).toMatch(/[一-鿿]/);
-    expect(inputs.emoji).toContain('‍');
-    expect(inputs.emoji).toContain('️');
+    expect(inputs.emoji).toContain('\u200d');
+    expect(inputs.emoji).toContain('\ufe0f');
     expect(inputs.emoji).toMatch(/\u{1F1EF}\u{1F1F5}/u);
   });
 });
