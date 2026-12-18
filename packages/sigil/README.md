@@ -77,6 +77,7 @@ plain JavaScript, with the commands worth trying at the top of every one.
 - [Making a CLI agent-friendly](docs/agent-friendly.md) — input schemas, annotations, prompts that never wait, skills, MCP
 - [Extensions](docs/extensions.md) — mounting a sigil app, a Node program or a binary as a command, and writing, building and debugging one
 - [Letting users install extensions](docs/installing-extensions.md) — `extensionsCommand()`, and what an install checks
+- [Native addons](docs/native-addons.md) — what `sigil build` and `sigil package` do with a package that loads a `.node` file
 - [The root entry](#the-root-entry) — `main()`, `command()`, `options()`, errors
 - [Declaring options](#declaring-options)
 - [Declaring arguments](#declaring-arguments)
