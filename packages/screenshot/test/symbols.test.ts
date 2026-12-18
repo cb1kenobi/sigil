@@ -80,10 +80,11 @@ async function exported(): Promise<Map<string, Set<string>>> {
   };
   const subpaths = Object.keys(manifest.exports).filter((key) => key.startsWith('./components/'));
   expect(subpaths.length, 'the subpaths this walks').toBeGreaterThan(50);
-  for (const subpath of subpaths) {
-    const entry: Record<string, unknown> = await import(
-      /* @vite-ignore */ `@ttylabs/sigil/${subpath.slice(2)}`
-    );
+  // at once: one by one, a loaded macOS runner spent over 10 s on these imports alone
+  const entries: Record<string, unknown>[] = await Promise.all(
+    subpaths.map((subpath) => import(/* @vite-ignore */ `@ttylabs/sigil/${subpath.slice(2)}`))
+  );
+  for (const entry of entries) {
     for (const [name, value] of Object.entries(entry)) {
       if (typeof value !== 'function') {
         add(name, value);
@@ -196,24 +197,29 @@ function uncovered(sources: Map<string, Set<string>>): string[] {
 }
 
 describe('the characters sigil draws', () => {
-  it('should draw every character the components export without a box', async () => {
-    const sources = await exported();
-    // the walk has to have found what it is for, or it would pass on nothing
-    expect([...sources.keys()]).toEqual(
-      expect.arrayContaining([
-        'ARC',
-        'CIRCLE',
-        'CP437',
-        'DOTS',
-        'OUTCOME_SYMBOLS',
-        'PROMPT_SYMBOLS',
-        'spinner-frames STAR',
-        'spinner-frames TOGGLE',
-        "treeGlyphs('rounded', false)",
-      ])
-    );
-    expect(uncovered(sources)).toEqual([]);
-  });
+  // it imports every components subpath, which a loaded runner has taken 9 s over
+  it(
+    'should draw every character the components export without a box',
+    { timeout: 30_000 },
+    async () => {
+      const sources = await exported();
+      // the walk has to have found what it is for, or it would pass on nothing
+      expect([...sources.keys()]).toEqual(
+        expect.arrayContaining([
+          'ARC',
+          'CIRCLE',
+          'CP437',
+          'DOTS',
+          'OUTCOME_SYMBOLS',
+          'PROMPT_SYMBOLS',
+          'spinner-frames STAR',
+          'spinner-frames TOGGLE',
+          "treeGlyphs('rounded', false)",
+        ])
+      );
+      expect(uncovered(sources)).toEqual([]);
+    }
+  );
 
   it("should draw every character in the components' string literals without a box", () => {
     const sources = literals();
