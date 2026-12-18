@@ -11823,15 +11823,15 @@ A stopped program's own exit is asserted on both: `SIGHUP` where there are signa
 `0xC000013A` (`STATUS_CONTROL_C_EXIT`, what a closing console ends a program with) where there
 are not.
 
-**`app_start` answers `pid: 0` on Windows, found by this measurement and not fixed here.**
-`Session.pid` is read from node-pty when the answer is built, and node-pty on Windows learns it
-only once the child has started, so the id the agent is shown is wrong there (`MEASURED win32 a
-shell's pid at app_start: 0`). Nothing in the server uses it on Windows -- `#signalGroup()` is
-the one reader and it is POSIX's -- but a test that signalled it would have signalled `0`: the
-first version of the shell case did, and ended its own test runner with no message. So the shell
-cases ask for the child's pid, which the child prints, and never for the program's. A fix is a
-getter that waits for the pid, or leaving it out of the answer on Windows; it belongs with the
-tool's answer and is a follow-up.
+**`app_start` answered `pid: 0` on Windows, which this measurement found.** `Session.pid` was
+read from node-pty when the answer was built, and node-pty on Windows learns it only once the
+child has started (`MEASURED win32 a shell's pid at app_start: 0`). Nothing in the server uses it
+on Windows -- `#signalGroup()` is the one reader and it is POSIX's -- but a test that signalled it
+would have signalled `0`: the first version of the shell case did, and ended its own test runner
+with no message. So the shell cases ask for the child's pid, which the child prints, and never
+for the program's. #1240 fixed the answer: `Session.start()` now waits for the pid (see
+"`app_start` waits for the pid where Windows has not named it yet" above), and the `MEASURED`
+line goes on printing what it was given.
 
 The `MEASURED` lines stay in the tests, since a run that passes should still say what it saw, and
 the assertion beside each is what fails if a platform one day leaves something behind. Sabotaged

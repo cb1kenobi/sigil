@@ -481,8 +481,8 @@ describe('a server that ends', () => {
     const screen = await client.text('app_wait', { session: id, text: 'held ', timeout_ms: BOOT });
     const [, child] = /held (\d+)/.exec(screen) ?? [];
     expect(child, screen).toBeDefined();
-    // the shell's own pid is not asked for: it is what `app_start` answered, and on Windows
-    // node-pty learns it only once the child has started
+    // the shell's own pid is not asked for, only printed: `app_start` answered 0 for it on
+    // Windows until `Session.start()` waited for node-pty to learn it
     console.log(
       `MEASURED ${process.platform} a shell's pid at app_start: ${answer.structuredContent?.pid}`
     );
