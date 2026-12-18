@@ -9864,6 +9864,34 @@ about what a valid app is would be the worse half of the feature.
   `require()` and through `createRequire()`, a `main` addon by name, and a
   package for another OS that is **not** carried).
 
+- **An app reached through a link is still the app, because the root is asked as the file
+  system names it (SIG-1260).** `inlinedDirectories()` and `inlinedPackages()` compare the
+  root against module paths, and a module is known by its **real** path -- rolldown resolves
+  through links, and `BundleResult.modules` is `landsAt()` of each id. The root was only
+  `resolve()`d, so an app named through a link (`/var` for `/private/var` on macOS, which is
+  where `os.tmpdir()` is) was none of its own modules: `isAppsOwn()` said no for every one, the
+  owner of each was the app's own manifest, and `resolve(owner.directory) !== app` could not
+  exclude it. The app was then a package the bundle inlined -- listed in the build summary under
+  its own name, and, in `sigil package`, a start of the dependency tree, so every `.node` file
+  under it was carried whatever it loaded and a foreign one was reported as a package's. SIG-1258's
+  end-to-end test did not see it for the same reason and packaged `realpathSync(build())` to get
+  around it. Both functions now read the root through
+  `landsAt()`, the build's one answer to where a path lands (`physicalPath()` underneath, which
+  follows a junction and spells a Windows directory by its long name), and so does
+  `inlinedPackages()` for each rolldown id and for the entry -- so the spelling `isAppsOwn()` is
+  handed is made in one place, rather than a `realpath` at each caller. `inlinedDirectories()`
+  leaves `modules` alone, which is physical by its contract. The root is not normalized where the
+  build takes it, because `app.root` is the spelling the app was named by and every message that
+  prints a path is entitled to it. Pinned by `an app reached through a link` in
+  `test/build/bundle.test.ts`, which makes its own junction (so it fails on a machine whose
+  temporary directory is no link) and compares each function through the link with its real path,
+  and by `should not take an app named through a symlink for a package it inlined` in
+  `package-addon.test.ts`, where a `.node` file nothing loads, in the app and not for this
+  machine, is not reported as a package's. A fixture's expected path is spelled by `landsAt()` as
+  well, since `realpathSync` leaves a Windows short name (`RUNNER~1`) that `landsAt()` expands.
+  Sabotaged by putting `resolve()` back: all three fail. `package-addon.test.ts`'s own
+  `buildable` end-to-end test passes either way, which is why it is not the guard.
+
 - **`sigil build` carries the addons an app lists in `build.addons`, and leaves
   every other package that reaches one as an import (SIG-1249).** A build
   writes a directory of modules and has no binary to put a `.node` file in, so

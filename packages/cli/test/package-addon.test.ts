@@ -29,7 +29,6 @@ import {
   openSync,
   readdirSync,
   readFileSync,
-  realpathSync,
   statSync,
   symlinkSync,
   truncateSync,
@@ -889,6 +888,27 @@ module.exports = addon;`;
     expect(process.exitCode).toBeTruthy();
     expect(readdirSync(out)).toEqual([]);
   }, 60_000);
+
+  it('should not take an app named through a symlink for a package it inlined, and report an addon of its own as one', async () => {
+    // SIG-1260. A module is known by its real path, so an app reached through a link was none of
+    // its own modules and its own manifest was a package the bundle took code from: the tree then
+    // held the app, and every `.node` file under it was said to be a package's, and carried. The
+    // file here is nothing the app loads and is not for this machine, which a package that was
+    // one would be told about. The link is made here and not the temporary directory's own, so
+    // this holds on a machine whose temporary directory is not one
+    const root = app({ 'index.js': 'module.exports = 1;' });
+    mkdirSync(join(root, 'native'), { recursive: true });
+    writeFileSync(join(root, 'native', 'unreached.node'), foreign());
+    const link = join(tempDir('sigil-addon-link-'), 'app');
+    symlinkSync(root, link, 'junction');
+
+    const { err } = await pack(link);
+
+    expect(err).not.toMatch(/Cannot package|^Error:/m);
+    expect(err).not.toContain('buildable holds a native addon');
+    expect(err).not.toContain('unreached.node');
+    expect(process.exitCode).toBeFalsy();
+  }, 120_000);
 
   describe.skipIf(process.platform === 'win32')('for a Linux target other than the host', () => {
     /** The cross target, and an addon for it that links the libc `needed` names. */
@@ -1843,17 +1863,7 @@ export default {
       vi.stubEnv('TMPDIR', built.tmp);
       expect(process.env.BUN_INSTALL_CACHE_DIR?.startsWith(root)).toBe(true);
 
-      // by its real path: an app named through a symlink, as a temporary directory is on macOS, is
-      // also taken for a package the bundle took code from, which puts it in the tree, and its own
-      // addon has to be outside the tree to be the case this checks
-      const { err } = await sigil(
-        'package',
-        realpathSync(build()),
-        '--out',
-        out,
-        '--runtime',
-        runtime
-      );
+      const { err } = await sigil('package', build(), '--out', out, '--runtime', runtime);
 
       expect(err).not.toMatch(/^Error:|Cannot package/m);
       expect(err).not.toContain('looks for the file on disk first');
