@@ -724,6 +724,8 @@ describe('@ttylabs/cli', () => {
         'ink',
         'inquirer',
         'kleur',
+        'minimist',
+        'mri',
         'ora',
         'picocolors',
         'react',
@@ -732,6 +734,7 @@ describe('@ttylabs/cli', () => {
         'strip-ansi',
         'wrap-ansi',
         'yargs',
+        'yargs-parser',
       ];
       const rootNames = [
         ...Object.keys(rootManifest.dependencies ?? {}),

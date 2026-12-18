@@ -299,3 +299,91 @@ result and no function to the harness.
 - **Not done: dotenv, `which` and `debug`.** They are not cheap: each needs its own
   correctness story (dotenv's expansion rules, which's PATHEXT) and `which`
   touches the file system. A follow-up, as the ticket allows.
+
+### The parse suite: build + parse for everyone, and what each framework is n/a for (SIG-1277)
+
+`suites/parse/`. Seven scenarios (flags, typed, subcommands, inherited, wide-tree,
+variadic, errors) over Commander, sigil, yargs, cac, citty, Clipanion and
+`util.parseArgs`, with the raw tokenizers (minimist, mri, yargs-parser) as a floor in
+results of their own.
+
+- **Every sigil row is "build + parse", because there is no entry that parses
+  against a schema built once.** `parse()` is not exported (the README says so), and
+  `main()` initializes the schema it is given on every call: an object literal built
+  outside the timed function saves the literal and not the initialization, so a
+  "prebuilt" sigil row would be a build + parse row under another name. The suite
+  therefore writes two results per scenario. `<scenario>` times the build and the
+  parse together, on every call, for everyone: each competitor builds its program
+  inside the timed function, so the comparison is like for like. `<scenario>-prebuilt`
+  builds once and times the parse, for every framework that allows it, and says in
+  its notes that sigil is n/a. `construction` times the build of the wide tree alone,
+  for the same frameworks. **A public parse against a prebuilt schema is the
+  follow-up that would fill the gap**; nothing under `packages/` was changed to make
+  one, because a benchmark measures sigil as it ships.
+- **"The same work" is `expected` in `scenarios.mjs`, written once per scenario,
+  and each framework's `shape()` turns its own result into it.** `shape()` runs in
+  `verify()` and never in a timed function, so the mapping costs nobody anything. A
+  boolean that was not given is `false` (sigil reports it, Commander does not), a
+  value not given is `null`, and the sigil differences that make "equal" mean
+  something per scenario are the ones in the `AGENTS.md` root: the default data type
+  is `string` (so a coerced scenario declares `int`/`number`), an option takes one
+  value per use (so `--tag a --tag b` is how a repeated option is spelled, and every
+  framework is given exactly that), and `<value>` makes the option required (so
+  sigil's valued options are `[value]`). The ported cases under
+  `packages/sigil/test/parser/commander/` and `yargs/` were read for what each
+  framework is expected to do and **are not fixtures**: they assert against sigil's
+  internal parse state (`state._`, `cmd.name`), which is not what a competitor
+  returns, so the scenarios were written for this suite.
+- **Valued options hold words and not numbers.** The first version of `flags` read
+  `--port 8080`, and cac cannot be told to keep it a string (`mri` makes it a number,
+  and a `type: [String]` makes it an array): the choice was to mark cac n/a for a
+  scenario it can plainly do, or to give the scenario a value that is a string for
+  everyone. `--name widget` and `--env staging` is the second, and coercion is the
+  `typed` scenario's business alone.
+- **A framework that cannot express a scenario is n/a, with the reason in its
+  `na` map, and nothing is emulated.** A test fails on a missing
+  scenario without a reason and on a reason for a scenario it does take. The calls: `util.parseArgs` has no commands, no
+  coercion and no `choices`; cac has no nesting, no `choices` and no error for an
+  unknown command (it dispatches a `command:*` event); citty has no number type, no
+  repeated option and no variadic positional, and does not inherit options (a root
+  option after a sub command is the sub command's own, and declaring it again is not
+  the same option); Clipanion has no inherited options (a base class declares them
+  again on each command). `typed` is only for frameworks that **refuse** a value
+  outside `choices`, which `verifyRefusals()` asserts, so a framework that accepts
+  `--mode bogus` is n/a and is not timed doing less.
+- **What is timed is the call that parses and matches, and where a framework can
+  only say what matched by calling a handler, the handler only records.** Commander
+  (`program.parse(argv, { from: 'user' })`), citty (`runCommand`) and sigil
+  (`main()`) call the matched command's handler, which stores what it was given.
+  cac (`parse(..., { run: false })`), Clipanion (`cli.process()`) and yargs
+  (`parseSync()` with no handler) return the match and run nothing. The result says
+  which in each competitor's `notes`. `main()` also resolves a `RunResult`, calls
+  hooks and awaits, so it is the only one that is always async, and citty is the other
+  (`runCommand` is a promise); the rest are synchronous and are not charged one.
+- **An error is timed to the point where the object exists, and nothing renders
+  it.** Commander is given `exitOverride()` and a no-op `outputError`, which is how
+  its README says to throw and write nothing; sigil is given `settings.errorHandler:
+  false`, which rethrows what `main()` would have rendered; yargs is given
+  `strictCommands()` and `fail(false)`, which throws; citty and Clipanion throw out of
+  the call as they are. Each error's message must name the token, and a framework that
+  says something else fails the check.
+- **A reused program must be clean, and "prebuilt" is checked for it.** `verify()`
+  in `prebuilt` mode parses the scenario's argv, then `other` (a second argv whose
+  values share nothing with the first), then the first again, against one program:
+  a tag array that kept growing, or an option that stuck, fails. Commander's
+  repeatable default array is the case that would, and the test sabotaged it.
+- **yargs declares a command's options in a builder that runs when the command is
+  reached,** so even a "prebuilt" yargs instance declares them during the parse. That
+  is how yargs is written and is not emulated away; it is said in its `notes`.
+- **Clipanion is `4.0.0-rc.4` because that is npm's `latest` tag,** and it needs
+  `typanion` (a peer) for the `isNumber()`/`isEnum()` validators its README shows,
+  which is why `typanion` is a dependency here and not the root's. Its classes are
+  generated by a function, because fifty commands with ten options cannot be written
+  as fifty class bodies; a field initializer is a constructor assignment, so the
+  declarations are the same ones.
+- **The floor is a separate result and not a row.** minimist, mri and yargs-parser
+  tokenize and validate nothing, so a table that put them beside Commander would
+  tell the reader that they are faster at a smaller job. They are given the same
+  argv, with the hints each README shows, and are checked to produce the same values
+  (they guess a number from a numeric string, which the `typed` values rely on); only
+  `flags`, `typed` and `variadic` are things a tokenizer can be given.
