@@ -22,16 +22,16 @@ import { type Command, openPalette } from './palette.ts';
 import { WorkspaceContext } from './workspace.ts';
 import { useApp } from '@ttylabs/sigil/app';
 import {
-  describeTreeListView,
   directoryRoot,
   highlightCode,
   openModal,
-  tabRowView,
   TextArea,
   type TreeChoice,
   treeListControl,
   unicodeSupported,
 } from '@ttylabs/sigil/components';
+import { tabRowView } from '@ttylabs/sigil/components/tabs';
+import { describeTreeListView } from '@ttylabs/sigil/components/tree-list-view';
 import type { Element } from '@ttylabs/sigil/element';
 import type { InputRouter, KeyEvent } from '@ttylabs/sigil/input';
 import {

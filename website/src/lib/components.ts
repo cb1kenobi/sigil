@@ -9,12 +9,14 @@
  * bar), or an element for a full-screen app. Its other forms -- the `View` that
  * returns the same thing as an element, the `State` behind it, the companion
  * that wires its keys into a router -- are on the same page, and are listed in
- * its `exports`.
+ * its `exports`. They are on the component's own subpath and **not on the barrel**,
+ * which keeps to what an app calls (SIG-1266): `describe*()`, a `*View()` builder
+ * and a `*State()` are `@ttylabs/sigil/components/<name>`'s.
  *
- * Everything else the barrel exports is a **helper**: the pieces a prompt of
- * your own is built from, the line editor, fuzzy matching, the parsers and
- * encoders under a component, formatting, glyph sets and the theme. Those are
- * listed in `HELPERS` under the reason they are not components.
+ * Everything else the barrel exports is a **helper**: a guard an app narrows with, a
+ * glyph set it passes in, a parser or encoder it calls on its own. The pieces a prompt
+ * of your own is built from are on a subpath too and are listed here under the same
+ * reason. Those are listed in `HELPERS` under the reason they are not components.
  *
  * `test/components.test.ts` holds the barrel to exactly those two lists: an
  * export that is in neither fails it, so a new component cannot ship without a
@@ -905,7 +907,8 @@ export const COMPONENTS: readonly ComponentEntry[] = [
  *
  * Every other export of `@ttylabs/sigil/components` is in some entry's
  * `exports`; `test/components.test.ts` checks that the two lists between them
- * are the barrel, exactly.
+ * hold the barrel and name nothing that no subpath exports. They also hold the
+ * plumbing the barrel leaves off, which is on the subpath that owns it (SIG-1266).
  */
 export const HELPERS: Readonly<Record<string, readonly string[]>> = {
   'The engine and the parts a prompt of your own is built from': [

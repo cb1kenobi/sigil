@@ -25,12 +25,12 @@ import { CLIError } from '@ttylabs/sigil';
 import { useApp } from '@ttylabs/sigil/app';
 import {
   confirmModal,
-  describeListView,
   type NoteVariant,
   openModal,
   showToast,
   TextField,
 } from '@ttylabs/sigil/components';
+import { describeListView } from '@ttylabs/sigil/components/list-view';
 import { type Element, printable } from '@ttylabs/sigil/element';
 import type { InputRouter, KeyEvent } from '@ttylabs/sigil/input';
 import {

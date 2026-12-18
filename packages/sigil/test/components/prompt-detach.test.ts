@@ -1,4 +1,5 @@
-import { confirm, runLinePrompt, select, text } from '../../src/components/index.js';
+import { confirm, select, text } from '../../src/components/index.js';
+import { runLinePrompt } from '../../src/components/prompt.js';
 import { DISABLE_PASTE } from '../../src/terminal/sequences.js';
 import { setup, tick } from './helpers.js';
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest';

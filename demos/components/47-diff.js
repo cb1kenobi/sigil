@@ -5,7 +5,8 @@
  *   node demos/components/47-diff.js
  *   NO_COLOR=1 node demos/components/47-diff.js
  */
-import { DIFF_SIDE_BY_SIDE_MIN_WIDTH, diff, diffView } from '@ttylabs/sigil/components';
+import { DIFF_SIDE_BY_SIDE_MIN_WIDTH, diff } from '@ttylabs/sigil/components';
+import { diffView } from '@ttylabs/sigil/components/diff';
 
 const before = `import { read } from './fs.js';
 

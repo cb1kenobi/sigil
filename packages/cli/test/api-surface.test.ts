@@ -300,6 +300,33 @@ describe('the published surface', () => {
     });
   });
 
+  describe('the components barrel keeps to what an app uses (SIG-1266)', () => {
+    it("should document in the README's components section every name the barrel exports", () => {
+      // stricter than "every export is decided", which a copied component's import settles
+      // across subpaths: the plumbing a component shares is imported by copied components, is
+      // public on its own subpath, and is not what the barrel lists. A name joins the barrel by
+      // being written in `src/components/index.ts` and shown as code in the section about it
+      const shown = documented.get('./components');
+      const names = runtime.get('./components') ?? [];
+
+      expect(names.length, 'the barrel this reads').toBeGreaterThan(100);
+      expect(
+        names.filter((name) => !shown?.has(name)),
+        'A name on the barrel is one an app calls. Show it in the README under sigil/components, ' +
+          'or leave it on its own subpath by not listing it in src/components/index.ts'
+      ).toEqual([]);
+    });
+
+    it('should leave describe*() and the *View() builders on their own subpaths', () => {
+      // `describe*()` is for the help and accessibility layers and a `*View()` is the element
+      // a component's function wraps, so neither is what an app calls; each is on the subpath
+      // of its component (`@ttylabs/sigil/components/badge` has `badgeView()`)
+      const names = runtime.get('./components') ?? [];
+
+      expect(names.filter((name) => /^describe[A-Z]|^[a-z]\w*View$/.test(name))).toEqual([]);
+    });
+  });
+
   describe('the runtime and the declarations agree', () => {
     it('should declare as a value every name a built entry exports, and nothing else', () => {
       // only the names on DROPPED_BY_EMITTER are tolerated, and only while the emitter

@@ -4,7 +4,8 @@
  *   node demos/components/30-badge.js
  *   NO_COLOR=1 node demos/components/30-badge.js
  */
-import { Badge, badge, badgeView, table } from '@ttylabs/sigil/components';
+import { Badge, badge, table } from '@ttylabs/sigil/components';
+import { badgeView } from '@ttylabs/sigil/components/badge';
 import { renderToString } from '@ttylabs/sigil/element';
 import { flush, State } from '@ttylabs/sigil/signals';
 import { themedCascade } from '@ttylabs/sigil/theme';
