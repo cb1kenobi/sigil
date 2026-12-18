@@ -1,4 +1,5 @@
-import { displayPath } from '../src/build/index.ts';
+import { displayPath, type Diagnostic } from '../src/build/index.ts';
+import { checkReport, type Inspection } from '../src/commands/_inspect.ts';
 import { run, schema } from '../src/index.js';
 import { linkedFixture } from './copy-fixture.ts';
 import { readRoutes } from '@ttylabs/sigil/internal/routes';
@@ -924,6 +925,207 @@ describe('sigil check', () => {
       expect(err).not.toContain('Cannot combine');
       expect(process.exitCode).toBeFalsy();
     }, 60_000);
+  });
+
+  describe('--json and --format, over what run() returns (SIG-1267)', () => {
+    /** The body `check --json` wrote, parsed. */
+    function body(out: string): {
+      diagnostics: {
+        code: string | null;
+        column: number | null;
+        file: string;
+        line: number | null;
+        message: string;
+        severity: string;
+      }[];
+      ok: boolean;
+      types: { checked: boolean; skipped: string | null };
+    } {
+      return JSON.parse(out);
+    }
+
+    it('should write a clean app as ok with no diagnostics, and leave the exit code alone', async () => {
+      const { err, out } = await sigil('check', join(fixtures, 'discover', 'single-app'), '--json');
+
+      expect(body(out)).toMatchObject({ diagnostics: [], ok: true });
+      // the body is the report, once: nothing is drawn beside it
+      expect(err).toBe('');
+      expect(process.exitCode).toBeFalsy();
+    });
+
+    it('should write warnings as diagnostics and still be ok, with the exit code left alone', async () => {
+      const { err, out } = await sigil('check', join(fixtures, 'app'), '--json');
+      const report = body(out);
+
+      expect(report.ok).toBe(true);
+      expect(report.diagnostics).toStrictEqual([
+        {
+          code: null,
+          column: 24,
+          file: displayPath(join('commands', 'computed.js')),
+          line: 2,
+          message: expect.stringContaining('"desc" is computed'),
+          severity: 'warning',
+        },
+      ]);
+      expect(err).toBe('');
+      expect(process.exitCode).toBeFalsy();
+    });
+
+    it('should write errors as diagnostics with ok false, and exit 1 as the text form does', async () => {
+      const { err, out } = await sigil('check', join(fixtures, 'typecheck', 'broken'), '--json');
+      const report = body(out);
+
+      expect(report.ok).toBe(false);
+      expect(report.diagnostics.length).toBeGreaterThan(0);
+      expect(report.diagnostics[0]).toMatchObject({
+        code: 'TS2322',
+        severity: 'error',
+      });
+      expect(typeof report.diagnostics[0]!.line).toBe('number');
+      expect(typeof report.diagnostics[0]!.column).toBe('number');
+      expect(report.types.checked).toBe(true);
+      // the body takes the place of the failure line, so stderr is empty and the
+      // body is on stdout where a pipe reads it
+      expect(err).toBe('');
+      expect(process.exitCode).toBe(1);
+    }, 60_000);
+
+    it('should write null, not nothing, for a position and a code it does not have', async () => {
+      // a serializer refuses `undefined`, and a field that comes and goes is one a
+      // consumer has to test for: every record has every field
+      const { out } = await sigil('check', join(fixtures, 'discover', 'bad-tree'), '--json');
+      // a tree that cannot exist is reported against its directory, with no line
+      const first = body(out).diagnostics.find((d) => d.message.includes('"dupe"'));
+
+      expect(Object.keys(first ?? {}).sort()).toStrictEqual([
+        'code',
+        'column',
+        'file',
+        'line',
+        'message',
+        'severity',
+      ]);
+      expect(first).toMatchObject({ column: null, line: null, severity: 'error' });
+      expect(process.exitCode).toBe(1);
+    });
+
+    it('should say why the type check did not run, when that is news', async () => {
+      const { out } = await sigil('check', join(fixtures, 'app'), '--json');
+
+      expect(body(out).types.checked).toBe(false);
+      expect(body(out).types.skipped).toContain('no tsconfig.json');
+    });
+
+    it('should write the same body for --format json as for --json', async () => {
+      const json = await sigil('check', join(fixtures, 'app'), '--json');
+      const format = await sigil('check', join(fixtures, 'app'), '--format', 'json');
+
+      expect(format.out).toBe(json.out);
+    });
+
+    it('should name its own options, --json and --format among them', async () => {
+      const { out } = await sigil('check', '--help');
+
+      expect(out).toContain('--json');
+      expect(out).toContain('--format');
+    });
+
+    it('should leave the text form exactly as it was when no format is asked for', async () => {
+      const { err, out } = await sigil('check', join(fixtures, 'app'));
+
+      // diagnostics and the verdict on stderr, nothing on stdout
+      expect(out).toBe('');
+      expect(err).toContain('warning: "desc" is computed');
+      expect(err).toContain('1 warning');
+    });
+
+    it('should refuse --tree beside a format, which both write to stdout', async () => {
+      const { err, out } = await sigil('check', join(fixtures, 'app'), '--json', '--tree');
+
+      expect(out).toBe('');
+      expect(err).toContain('--tree');
+      expect(process.exitCode).toBe(1);
+    });
+
+    it('should still refuse what is not an app as an error, in the serialized form on stderr', async () => {
+      // there is no app to report on, so there is no report: this is the
+      // framework's "errors are data too", with the same exit code as the text form
+      const { err, out } = await sigil('check', join(fixtures, 'discover', 'not-an-app'), '--json');
+
+      expect(out).toBe('');
+      expect(JSON.parse(err).error.message).toContain('does not depend on @ttylabs/sigil');
+      expect(process.exitCode).toBe(1);
+    });
+
+    it('should refuse an executable of its own beside a command directory under a format, as the text form does', async () => {
+      const { err, out } = await sigil(
+        'check',
+        join(fixtures, 'buildable'),
+        '--json',
+        '--bin',
+        'src/index.ts'
+      );
+
+      expect(out).toBe('');
+      expect(JSON.parse(err).error.message).toContain('Cannot combine --bin');
+      expect(process.exitCode).toBe(1);
+    }, 60_000);
+
+    describe('checkReport()', () => {
+      /** An inspection holding only what the report reads. */
+      function inspection(diagnostics: Diagnostic[], types: Inspection['types']): Inspection {
+        return {
+          app: { root: join(fixtures, 'app') },
+          diagnostics,
+          types,
+        } as unknown as Inspection;
+      }
+
+      it('should lift a SIGIL_ code and a TypeScript code out of the front of a message', () => {
+        const report = checkReport(
+          inspection(
+            [
+              {
+                file: join(fixtures, 'app', 'a.ts'),
+                message: '[SIGIL_TEMPLATE_SYNTAX] a template that does not parse',
+                severity: 'error',
+              },
+              {
+                file: join(fixtures, 'app', 'b.ts'),
+                message: 'TS2322: Type string is not assignable',
+                severity: 'error',
+              },
+              {
+                file: join(fixtures, 'app', 'c.ts'),
+                message: 'the "x" command is a package the app cannot load: [SIGIL_NOPE] y',
+                severity: 'warning',
+              },
+            ],
+            { checked: true, diagnostics: [] }
+          )
+        );
+
+        expect(report.diagnostics.map((d) => d.code)).toStrictEqual([
+          'SIGIL_TEMPLATE_SYNTAX',
+          'TS2322',
+          null,
+        ]);
+        // the message is what the text report prints, code and all
+        expect(report.diagnostics[0]!.message).toBe(
+          '[SIGIL_TEMPLATE_SYNTAX] a template that does not parse'
+        );
+      });
+
+      it('should be ok when nothing is fatal and not when anything is', () => {
+        const warning: Diagnostic = { file: 'x', message: 'm', severity: 'warning' };
+        const error: Diagnostic = { file: 'x', message: 'm', severity: 'error' };
+        const types = { checked: true, diagnostics: [] };
+
+        expect(checkReport(inspection([warning], types)).ok).toBe(true);
+        expect(checkReport(inspection([warning, error], types)).ok).toBe(false);
+      });
+    });
   });
 
   it('should default to the working directory', async () => {

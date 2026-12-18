@@ -11488,3 +11488,58 @@ a local `VERSION` or `LINUX` as well. A use of those two does not demand the imp
 listing spells `'9.9.9'` and never names them. A read seam written `afterRead?.()` is refused
 with it. A file that names none of the helpers is not required to import the fixture, and a
 digest field (`sha256:`) is not a name.
+
+### `sigil check` returns its report as data (SIG-1267)
+
+`check` is the command an agent runs most often after an edit, and it declared `readOnly` and
+`idempotent` but no `format`, so the file, the line and the code only came out as prose. It is
+`format: true` now, which is the one-line way sigil gives a command `--json` and `--format`
+(`docs/agent-friendly.md` tells every app author to do the same), and `run()` returns the report.
+Without a format selected it returns nothing and writes what it always wrote, byte for byte.
+
+- **The shape is `{ ok, diagnostics, types }`.** A record is `{ severity, code, message, file, line,
+  column }`, in the order the text report prints them. `ok` is `!isFatal(diagnostics)`, the same
+  function `build` stops on. `types` is `{ checked, skipped }`, which is the `Not type-checked: ...`
+  note the text form writes beside the verdict: without it an `ok: true` would not say that nothing
+  was type-checked. `checkReport()` in `src/commands/_inspect.ts` builds it, from the same
+  diagnostics and the same `relativeTo()` that `reportDiagnostics()` uses, so the two forms cannot
+  disagree about where a problem is.
+- **Every field is present on every record, `null` where it is not known.** `line` and `column` are
+  absent from a diagnostic about a directory, and a serializer refuses `undefined` anyway
+  (`lossyAs()`: a key that comes and goes is the silent loss it exists to stop). A consumer tests
+  `=== null` and never `in`.
+- **`code` is lifted from the front of the message and the message is left whole.** A `Diagnostic`
+  has no `code` field, and the two kinds that have one write it first: `[SIGIL_...]` for a coded
+  sigil error and `TS2322:` for the compiler (`typecheck.ts` keeps it in the message "because it is
+  what they will search for"). Adding a field to `Diagnostic` would touch every producer; reading a
+  prefix touches none, and a code that is not at the front -- `... cannot load: [SIGIL_X] ...`,
+  which `oneLine()` embeds in a sentence -- is `null` rather than guessed at. The message keeps its
+  code so the JSON and the text read alike. The guide's line is not in it, which is already so for a
+  diagnostic: `docs/errors.md` is found by the code.
+- **The exit code is the text form's, and it is set rather than thrown.** `1` when anything is
+  fatal, `0` otherwise. A thrown `CLIError` leaves through the serializer's error form on stderr
+  and takes the body with it, which is the one thing an agent asked for; so a fatal report is
+  returned and `process.exitCode = 1` is written beside it, the way `spawn.ts` writes a child's.
+  The cost is that `main()` resolves `{ ok: true, value: report }` for a run whose process will
+  exit 1, which is what a command writing `process.exitCode` itself has always done: a caller reads
+  `value.ok`. Sabotaged: without the line the error case fails.
+- **A selected format means the body is the report, once.** The summary line is already quiet (a
+  format implies `-q`), and the diagnostics are not drawn either, so stderr is empty and stdout is
+  one document. The other answer, prose on stderr beside the JSON, doubles every diagnostic in an
+  agent's context when it captures both streams, and the framework's own note is that drawing to
+  stderr "needs no branch" -- which is the case for a command that draws, not a reason for this one
+  to. This is the one place `run()` asks whether a format was selected, which the format
+  documentation allows: stdout belongs to the serializer once one was.
+- **`--tree` and a format are refused together.** Both write to stdout. Putting the tree in the body
+  would add a second shape to learn for something nothing has asked for; interleaving a table with
+  JSON is a document nobody can parse. It is refused before the app is read.
+- **What is not about a file is still an error, not a body.** A directory that is not an app, an
+  entry that is not there and a `--bin` the build would refuse (`assertBuildable()`) throw as they
+  always did, so with a format selected they are the framework's serialized error on stderr
+  (`{ "error": { "message": ... } }`) with exit 1, and stdout is empty. There is no app to report on
+  in the first two, and the third is a verdict about the pairing of two flags and not about a file:
+  squeezing it into a diagnostic would invent a `file` for it. Order is the text form's: a fatal
+  diagnostic ends the run before the `--bin` pairing is asked.
+- **Not done here:** `sigil build` and `sigil reference --check` have the same prose-only shape and
+  are follow-ups. `build`'s output is a report of work done and `reference --check` already has
+  `--json` meaning something else (the surface snapshot), so neither is the same one-line change.

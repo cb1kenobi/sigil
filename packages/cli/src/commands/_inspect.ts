@@ -672,6 +672,68 @@ export function reportDiagnostics(found: Inspection): {
   return { errors, fatal: isFatal(diagnostics), warnings: diagnostics.length - errors };
 }
 
+/** One diagnostic as `sigil check --json` writes it: every field present, `null` where unknown. */
+export interface DiagnosticRecord {
+  /** One-based column, or `null`. */
+  readonly column: number | null;
+  /** The diagnostic's own code -- `SIGIL_...` or `TS2322` -- or `null`. */
+  readonly code: string | null;
+  /** The file, relative to the app and written with forward slashes. */
+  readonly file: string;
+  /** One-based line, or `null`. */
+  readonly line: number | null;
+  /** The message as the producer wrote it, a code in front of it and all. */
+  readonly message: string;
+  /** `error` stops a build and `warning` does not. */
+  readonly severity: 'error' | 'warning';
+}
+
+/** What `sigil check` returns, and so what a selected format presents. */
+export interface CheckReport {
+  /** Every diagnostic, in the order the text report prints them. */
+  readonly diagnostics: readonly DiagnosticRecord[];
+  /** Whether nothing is fatal: the same fact the exit code carries. */
+  readonly ok: boolean;
+  /** Whether the type check ran, and why not when that is news. */
+  readonly types: { readonly checked: boolean; readonly skipped: string | null };
+}
+
+/** A diagnostic's own code: a leading `[SIGIL_...]` or the `TS1234:` a compiler writes. */
+const DIAGNOSTIC_CODE = /^(?:\[(SIGIL_[A-Z0-9_]+)\]|(TS\d+):)/;
+
+/**
+ * What reading the app turned up, as the data `sigil check` returns.
+ *
+ * The same diagnostics `reportDiagnostics()` writes, in the same order, with the
+ * same file naming -- through `relativeTo()` and `displayPath()` -- so a report
+ * and its body cannot disagree about where a problem is. The message is left as
+ * the producer wrote it: JSON escapes a control character itself, so nothing
+ * here reaches a terminal as one, and a newline in a message stays a newline
+ * for a reader that wants the lines. Every field is present on every record,
+ * `null` where it is not known, which is also what a serializer that refuses
+ * `undefined` asks of data (`lossyAs()`).
+ *
+ * @param found - What reading the app turned up.
+ * @returns The report.
+ */
+export function checkReport(found: Inspection): CheckReport {
+  const shown = relativeTo(found.app);
+  const { checked, skipped } = found.types;
+
+  return {
+    diagnostics: found.diagnostics.map((d) => ({
+      code: DIAGNOSTIC_CODE.exec(d.message)?.slice(1).find(Boolean) ?? null,
+      column: d.column ?? null,
+      file: displayPath(shown(d.file)),
+      line: d.line ?? null,
+      message: d.message,
+      severity: d.severity,
+    })),
+    ok: !isFatal(found.diagnostics),
+    types: { checked, skipped: skipped ?? null },
+  };
+}
+
 /**
  * How a report spells a file: relative to the app.
  *
