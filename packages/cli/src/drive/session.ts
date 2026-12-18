@@ -63,16 +63,24 @@ const SWEEP_WINDOW_MS = 60_000;
 const GRACE_MS = 1500;
 
 /**
+ * How long `start()` waits for Windows to name the program's pid, which comes
+ * once the program has started rather than with `spawn()`.
+ */
+const PID_WAIT_MS = 5000;
+
+/**
  * A size, read as the whole number it has to be.
  *
  * @param value - What was asked for.
- * @param fallback - What to use when nothing was.
+ * @param fallback - What to use when nothing was, or `undefined` where the size is
+ *   required: a client does not always enforce a schema's `required`, and a
+ *   missing size read as a fallback of 0 resized the terminal to nothing.
  * @param name - Which dimension, for the message.
  * @returns The size.
- * @throws Where it is not a whole number from 1 to 1000.
+ * @throws Where it is not a whole number from 1 to 1000, or is required and missing.
  */
-export function sizeOf(value: unknown, fallback: number, name: string): number {
-  if (value === undefined) {
+export function sizeOf(value: unknown, fallback: number | undefined, name: string): number {
+  if (value === undefined && fallback !== undefined) {
     return fallback;
   }
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > MAX_SIZE) {
@@ -148,7 +156,24 @@ export class Session {
       cwd: opts.cwd,
       env: opts.env ? { ...opts.env } : undefined,
     });
-    return new Session(id, opts.command, emulator, child);
+    const session = new Session(id, opts.command, emulator, child);
+    await session.#named();
+    return session;
+  }
+
+  /**
+   * Waits for the program's pid where it is not known yet. node-pty on Windows
+   * learns it once the child has started, after `spawn()` has returned, so
+   * `app_start` answered `pid 0` there -- and 0 is not a pid to an agent that
+   * signals it, but its own process group. Nothing waits anywhere else, where
+   * the pid is the spawn's. Ends at the exit as well, and at a bound, after
+   * which the answer says the pid is not known rather than naming 0.
+   */
+  async #named(): Promise<void> {
+    const until = Date.now() + PID_WAIT_MS;
+    while (this.pid === 0 && this.exit === undefined && Date.now() < until) {
+      await new Promise((settle) => setTimeout(settle, 10));
+    }
   }
 
   /** The program's process id. */
@@ -314,6 +339,8 @@ export class Session {
     // started others -- `npm start` -- would leave them. The child leads its
     // session and so its group, which is the one thing a negative pid names
     this.#signalGroup();
+    // on Windows there are no signals and node-pty refuses one: @ttylabs/pty drops it there
+    // and ends what is on the console, which `drive.test.ts` asks of a forced stop
     this.#child.pty.kill('SIGKILL');
   }
 

@@ -282,13 +282,13 @@ export function driveTools(sessions: Sessions): ProtocolTool[] {
         return {
           content: [
             {
-              text: `Started ${session.id}: ${session.command} (pid ${session.pid}), ${emulator.cols}x${emulator.rows}. Use app_wait to see its screen.`,
+              text: `Started ${session.id}: ${session.command} (${session.pid === 0 ? 'pid not known' : `pid ${session.pid}`}), ${emulator.cols}x${emulator.rows}. Use app_wait to see its screen.`,
               type: 'text',
             },
           ],
           structuredContent: {
             cols: emulator.cols,
-            pid: session.pid,
+            pid: session.pid === 0 ? null : session.pid,
             rows: emulator.rows,
             session: session.id,
           },
@@ -486,7 +486,7 @@ export function driveTools(sessions: Sessions): ProtocolTool[] {
       name: 'app_resize',
       run: async (args, signal) => {
         const session = sessions.get(args.session);
-        session.resize(sizeOf(args.cols, 0, 'cols'), sizeOf(args.rows, 0, 'rows'));
+        session.resize(sizeOf(args.cols, undefined, 'cols'), sizeOf(args.rows, undefined, 'rows'));
         await settle(session, args, signal);
         return screenResult(session, args);
       },

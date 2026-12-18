@@ -233,7 +233,10 @@ binary says nothing has to be, so such an app ships as `sigil build` output plus
 its `node_modules`. This is why the `sigil` CLI itself cannot be packaged: it
 declares two native bindings external.
 
-A native addon does not need an external, and `sigil package` does not read
+A native addon does not need an external. The
+[native addons guide](https://github.com/cb1kenobi/sigil/blob/main/packages/sigil/docs/native-addons.md)
+says how each kind of package loads one, which command to use, and what every note and error
+means; this is the short form. `sigil package` does not read
 `build.addons`, which is for `sigil build`: it carries **every** `.node` file in
 the packages the app depends on (`dependencies` and `optionalDependencies`,
 never `devDependencies`) that fits the target's `os`, `cpu` and `libc`, and nothing
@@ -427,15 +430,21 @@ to say so in the name; both at once is an error.
 }
 ```
 
-`external` names packages to import rather than inline. You need it for a
-package carrying a **native binding** — nothing inlines a `.node`, so its
+`external` names packages to import rather than inline. Nothing inlines a
+`.node`, so a package carrying a **native binding** has to be imported, or its
 JavaScript would be bundled and then look for a binary that is no longer beside
-it. Anything listed has to be installed where the app runs, and the build says
-so when it finishes. The build also warns when it inlines a package whose own
+it. `sigil build` already does that for a package whose addon the bundle can see,
+and says so in a note; list one here to say it up front, or for a package that
+finds its addon by listing a directory, which `addons` cannot help (see the
+[native addons guide](https://github.com/cb1kenobi/sigil/blob/main/packages/sigil/docs/native-addons.md)).
+Anything listed has to be installed where the app runs, and the build says so
+when it finishes. The build also warns when it inlines a package whose own
 manifest says `"sigil": { "external": ["node"] }`, such as `@ttylabs/pty`, and
 names the `--external` that fixes it.
 
-`addons` names packages whose **native addons** the build carries, and it is
+`addons` names packages whose **native addons** the build carries. The
+[native addons guide](https://github.com/cb1kenobi/sigil/blob/main/packages/sigil/docs/native-addons.md)
+is the full account of it, and of `sigil package`; this is the reference. It is
 the only way `sigil build` carries one: `sigil build` writes a directory of modules, and a package
 that loads a `.node` file -- the napi-rs shape, as in `@node-rs/xxhash` -- is
 left as an import, as if `--external` named it, unless it is listed here. A listed

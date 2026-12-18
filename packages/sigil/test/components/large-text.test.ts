@@ -1,10 +1,5 @@
-import {
-  type FigFont,
-  largeText,
-  largeTextView,
-  parseFlf,
-  renderFiglet,
-} from '../../src/components/index.js';
+import { type FigFont, largeText, parseFlf, renderFiglet } from '../../src/components/index.js';
+import { largeTextView } from '../../src/components/large-text.js';
 import { box, renderToString } from '../../src/element/index.js';
 import { measureSubtree } from '../../src/layout/index.js';
 import { themedCascade } from '../../src/theme/index.js';

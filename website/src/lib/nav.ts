@@ -98,6 +98,7 @@ export const GUIDE_SLUGS = [
   'errors',
   'extensions',
   'installing-extensions',
+  'native-addons',
   'parser',
 ] as const;
 

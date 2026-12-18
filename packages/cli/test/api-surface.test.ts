@@ -300,6 +300,37 @@ describe('the published surface', () => {
     });
   });
 
+  describe('the components barrel keeps to what an app uses (SIG-1266)', () => {
+    it("should document in the README's components section every name the barrel exports", () => {
+      // a name nobody documented cannot join the barrel, which "every export is decided" lets
+      // through when a copied component imports it from a subpath. It is the floor and not the
+      // rule: the section also shows plumbing as code, so what keeps a documented helper off is
+      // that `src/components/index.ts` is an explicit list (`component-subpaths.test.ts` refuses
+      // an `export *`) and the patterns below
+      const shown = documented.get('./components');
+      const names = runtime.get('./components') ?? [];
+
+      expect(names.length, 'the barrel this reads').toBeGreaterThan(100);
+      expect(
+        names.filter((name) => !shown?.has(name)),
+        'A name on the barrel is one an app calls. Show it in the README under sigil/components, ' +
+          'or leave it on its own subpath by not listing it in src/components/index.ts'
+      ).toEqual([]);
+    });
+
+    it('should leave describe*(), the *View() builders and the *State() and *Reveal() helpers on their own subpaths', () => {
+      // `describe*()` is for the help and accessibility layers, a `*View()` is the element a
+      // component's function wraps, and `*State()` and `*Reveal()` are what a view is made of, so
+      // none is what an app calls; each is on the subpath of its component
+      // (`@ttylabs/sigil/components/badge` has `badgeView()`)
+      const names = runtime.get('./components') ?? [];
+
+      expect(
+        names.filter((name) => /^describe[A-Z]|^[a-z]\w*(?:View|State|Reveal)$/.test(name))
+      ).toEqual([]);
+    });
+  });
+
   describe('the runtime and the declarations agree', () => {
     it('should declare as a value every name a built entry exports, and nothing else', () => {
       // only the names on DROPPED_BY_EMITTER are tolerated, and only while the emitter

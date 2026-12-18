@@ -334,8 +334,9 @@ SIG-329. `fonts/DejaVuSans.ttf` is looked in after every face and every
   document is a font writer this package does not have. The PNG is the format
   that cannot borrow, so it is the only one that bundles.
 - **The guard derives what the components draw rather than listing it.** Two
-  halves. Every data export of `@ttylabs/sigil/components` is walked for its
-  strings -- the spinner sets, `OUTCOME_SYMBOLS`, `PROMPT_SYMBOLS`,
+  halves. Every data export of every `@ttylabs/sigil/components/<name>` subpath is
+  walked for its strings (the barrel left the plumbing's constants off in SIG-1266,
+  and walking it would have stopped covering them) -- the spinner sets, `OUTCOME_SYMBOLS`, `PROMPT_SYMBOLS`,
   `CP437`, `ASCII` -- with `treeGlyphs()` in each style and the
   registry's `spinner-frames.ts`, which ships as a file for `sigil add` rather
   than as an export; a new export is covered without being named. Then the

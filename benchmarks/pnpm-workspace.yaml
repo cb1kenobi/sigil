@@ -1,0 +1,13 @@
+# An empty `packages` list is what makes this directory a pnpm root of its own:
+# pnpm walks up from here for a workspace file, and finds this one first. The
+# repository's `pnpm-workspace.yaml` does not glob `benchmarks`, so a plain
+# `pnpm install` at the root never reaches it, and nothing installed here can
+# reach the root's lockfile.
+packages: []
+
+permissions:
+  # `@ttylabs/sigil` ships an agent skill and pnpm asks before copying one. A
+  # benchmark directory has no agent to teach, so the answer is no and the
+  # install stops asking.
+  '@ttylabs/sigil':
+    skills: false

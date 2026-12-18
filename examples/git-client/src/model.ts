@@ -25,9 +25,6 @@ import {
 import { useApp } from '@ttylabs/sigil/app';
 import {
   confirmModal,
-  describeDiffView,
-  describeListView,
-  type DiffBlock,
   type DiffFile,
   type DiffStop,
   diffStops,
@@ -43,6 +40,9 @@ import {
   TextField,
   unicodeSupported,
 } from '@ttylabs/sigil/components';
+import { type DiffBlock } from '@ttylabs/sigil/components/diff';
+import { describeDiffView } from '@ttylabs/sigil/components/diff-view';
+import { describeListView } from '@ttylabs/sigil/components/list-view';
 import { box, type Element, text } from '@ttylabs/sigil/element';
 import type { InputRouter, KeyEvent } from '@ttylabs/sigil/input';
 import {

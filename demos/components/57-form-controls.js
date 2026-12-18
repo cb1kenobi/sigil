@@ -22,17 +22,11 @@
  * keyboard and printed after each step.
  */
 import { createInlineCanvas } from '@ttylabs/sigil/canvas';
-import {
-  Button,
-  Checkbox,
-  describeButton,
-  describeCheckbox,
-  describeRadioSet,
-  describeSwitch,
-  keyHelp,
-  RadioSet,
-  Switch,
-} from '@ttylabs/sigil/components';
+import { Button, Checkbox, keyHelp, RadioSet, Switch } from '@ttylabs/sigil/components';
+import { describeButton } from '@ttylabs/sigil/components/button';
+import { describeCheckbox } from '@ttylabs/sigil/components/checkbox';
+import { describeRadioSet } from '@ttylabs/sigil/components/radio-set';
+import { describeSwitch } from '@ttylabs/sigil/components/switch';
 import { box, renderToString, text } from '@ttylabs/sigil/element';
 import { createInput, isAbort } from '@ttylabs/sigil/input';
 import { render } from '@ttylabs/sigil/renderer';

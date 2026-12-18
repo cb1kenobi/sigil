@@ -398,37 +398,57 @@ habits that break here come from React and Ink:
 - **A `Computed` may not write a signal or read itself**, and either throws. An
   effect may write.
 - **An effect may not be `async`.** Returning a promise from an effect body
-  throws, because tracking stops at the first `await`.
-- **There is no async signal primitive.** Load asynchronously by hand: read the
-  signals you depend on before the first `await`, write the result into a
-  `State` when it lands, and drop answers that a newer request overtook, with a
-  counter:
+  throws, because tracking stops at the first `await`. Use `resource()`.
+- **A value that loads is a `resource()`.** `resource(key, load)` from
+  `@ttylabs/sigil/signals` calls `load(key, signal)` whenever the key it computes changes.
+  In a component use `createResource()` from `@ttylabs/sigil/renderer`, which
+  takes the same arguments and ties the load to the component: unmounting aborts
+  the one in flight. Write no request counter and no "still mounted" flag: an
+  answer from a load that a newer key replaced or that was aborted is dropped,
+  whether it resolved, rejected or ignored `signal`. Pass `signal` on to `fetch`,
+  `fs` or `child_process` so the replaced load stops too.
 
-  ```ts
-  const rows = new State<Row[]>([]);
-  const problem = new State<unknown>(undefined);
-  let latest = 0;
+  ```tsx
+  import { createResource, For, Loading } from '@ttylabs/sigil/renderer';
+  import type { State } from '@ttylabs/sigil/signals';
 
-  async function load(query: string): Promise<void> {
-    const token = ++latest;
-    try {
-      const next = await fetchRows(query);
-      if (token === latest) rows.set(next);
-    } catch (err) {
-      if (token === latest) problem.set(err);
-    }
+  function Results(props: { query: State<string> }) {
+    const rows = createResource(
+      () => props.query.get(), // the key: what it reads starts a load
+      (query, signal) => fetchRows(query, signal), // not tracked, and may be async
+      { initial: [] as Row[] }
+    );
+    return (
+      <Loading
+        resource={rows}
+        fallback={() => <text>Loading...</text>}
+        error={(err) => <text>{() => `Failed: ${String(err())}`}</text>}
+      >
+        {(latest) => <For each={latest}>{(row: Row) => <text>{row.name}</text>}</For>}
+      </Loading>
+    );
   }
-
-  // in a component: the body stays synchronous. It reads query, starts the
-  // load and returns nothing
-  createEffect(() => {
-    void load(query.get());
-  });
   ```
 
-  A load that can finish after the component is gone should also check a flag
-  that an `onCleanup()` sets. The file manager in the repository's `examples/`
-  is a complete app written this way.
+  - **Tracking is the key's.** Read every signal the load depends on in `key`,
+    which is why there are two functions rather than one `async` body. A signal
+    read inside `load` is untracked and starts nothing.
+  - **Reads keep the last value while the next load runs.** `rows.pending()`
+    says a load is in flight, `rows.latest()` is the held value, `rows.error()`
+    is the last failure, and `rows.get()` is the held value that throws that
+    failure. `latest` and `error` never throw. Without `initial` a read is
+    `undefined` before the first answer.
+  - **A key that recomputes to the same value starts nothing, and there is no
+    `refetch`.** Put a counter in the key and bump it to load the same thing
+    again.
+  - **`Loading` is the view.** Its children get `latest` and stay mounted across
+    later loads, so a scroll position survives; add `reload` to draw the
+    fallback on each one. An action that a key press starts, a save or a delete,
+    is not a value that follows a signal. Write it as an async function that
+    sets a `State`.
+
+  See [`resource()`](../../README.md#resource). The file manager in the
+  repository's `examples/` is a complete app written this way.
 
 ## Config files
 

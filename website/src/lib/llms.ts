@@ -1,3 +1,11 @@
+import {
+  CORPORA,
+  CORPUS_CAP,
+  approximateTokens,
+  corpusOf,
+  corpusSegment,
+  type CorpusId,
+} from './corpora.ts';
 import { docsPage, docsPages, docsSections, type DocsPage } from './docs-pages.ts';
 import { HOME_LEDE } from './home.ts';
 import { sigilVersion } from './includes.ts';
@@ -29,14 +37,17 @@ import { REPO_URL, SITE_NAME, TAGLINE, absoluteUrl } from './site.ts';
  * is in it without anything here changing. A hand-maintained index would be
  * correct for about a week.
  *
- * ## No cap on `llms-full.txt`
+ * ## `llms-full.txt` is an index of corpora, not a corpus
  *
- * titaniumsdk.com caps its full corpus at 1MB and drops pages from the back,
- * because its API reference is 13MB of YAML. sigil's docs are a few hundred KB
- * end to end, so every page goes in and `test/llms.test.ts` fails if the file
- * grows past the size a reader can still take in one fetch -- at which point
- * the cap, and deciding what falls off, is the next ticket rather than a
- * surprise.
+ * It was every page in one file, with a cap that fails `test/llms.test.ts`
+ * when crossed, which SIG-1038 raised once, to 1,200,000 bytes, and which the
+ * file was within 54 kB of again (SIG-1269): 1.15 MB, about 290k tokens, is more than an agent takes into one context. Every page is still
+ * served, in one corpus per area (`corpora.ts`, at `/llms-full/<id>.txt`), each
+ * under its own cap; `/llms-full.txt` keeps answering and now lists them, with
+ * what each holds and about how large it is. The whole site did not fit under
+ * any cap an agent could use, which is the reason it is not offered as one file
+ * any more -- and a link to the old address lands on the list of the new ones
+ * rather than on a 404.
  */
 
 /**
@@ -153,7 +164,7 @@ export function llmsTxt(): string {
     '',
     `- This index documents ${SITE_NAME} v${version}. Every file it links to starts with the version it describes; an API remembered from an older release may have changed since.`,
     `- Working in a ${SITE_NAME} app? Paste the agent instructions into the project's AGENTS.md or CLAUDE.md first: [Use sigil with an agent](${link('/docs/getting-started#agents')}).`,
-    `- Each link below is a page's Markdown. The page itself is the same address without \`.md\`, and every page in one file is ${absoluteUrl('/llms-full.txt')}.`,
+    `- Each link below is a page's Markdown. The page itself is the same address without \`.md\`, and the whole docs are too large for one fetch, so the full text is split by area: see Optional, or ${absoluteUrl('/llms-full.txt')}.`,
     '',
   ];
 
@@ -170,7 +181,11 @@ export function llmsTxt(): string {
   out.push(
     '## Optional',
     '',
-    `- [Every page in one file](${absoluteUrl('/llms-full.txt')}): the Markdown of every page above, concatenated in this order.`,
+    `- [Full text, by area](${absoluteUrl('/llms-full.txt')}): the corpora below, and when to read each.`,
+    ...CORPORA.map(
+      (corpus) =>
+        `- [${corpus.title}](${corpusAddress(corpus.id)}): ${corpus.when} Every page of it, as one file.`
+    ),
     `- [Source](${REPO_URL}): the repository, and where to file an issue.`,
     `- [@ttylabs/sigil on npm](https://www.npmjs.com/package/@ttylabs/sigil): ${TAGLINE}`,
     ''
@@ -179,21 +194,84 @@ export function llmsTxt(): string {
   return out.join('\n');
 }
 
+/** A corpus's address on the site. */
+export function corpusAddress(id: CorpusId): string {
+  return absoluteUrl(`/llms-full/${corpusSegment(id)}`);
+}
+
 /**
- * `/llms-full.txt`: every docs page's Markdown, in the sidebar's order, each
- * with its own version line, so a page cut out of the file still says what it
- * describes.
+ * The pages in a corpus, in the order the sidebar reaches them.
+ *
+ * @param id - The corpus.
+ * @param all - Every page, in the sidebar's order, for a caller that has them already.
+ * @returns The pages.
+ */
+export function corpusPages(id: CorpusId, all: readonly DocsPage[] = docsPages()): DocsPage[] {
+  return all.filter((page) => corpusOf(page) === id);
+}
+
+/**
+ * One corpus, `/llms-full/<id>.txt`: the Markdown of every page about an area, in
+ * the sidebar's order, each with its own version line so a page cut out of the
+ * file still says what it describes.
+ *
+ * @param id - The corpus.
+ * @param pages - Its pages, for a caller that has them already.
+ * @param isPage - Whether a route is a docs page, shared across a run of files.
+ * @returns The file.
+ */
+export function corpusTxt(
+  id: CorpusId,
+  pages: readonly DocsPage[] = corpusPages(id),
+  isPage = pageCheck()
+): string {
+  const corpus = CORPORA.find((it) => it.id === id)!;
+  const header = [
+    `# ${SITE_NAME}: ${corpus.title.toLowerCase()}`,
+    '',
+    `> ${corpus.when}`,
+    '>',
+    `> ${SITE_NAME} v${sigilVersion()}. The other areas are listed at ${absoluteUrl('/llms-full.txt')} and every page is indexed at ${absoluteUrl('/llms.txt')}.`,
+    '',
+  ].join('\n');
+
+  return [header, ...pages.map((page) => pageMarkdown(page, isPage))].join('\n---\n\n');
+}
+
+/**
+ * `/llms-full.txt`: the list of corpora, which is where every page of the docs
+ * is as full text.
+ *
+ * Not the pages themselves: see "`llms-full.txt` is an index of corpora" above.
+ * Each entry says what it is for and about how many tokens it is, so an agent can
+ * decide before it fetches rather than after.
  *
  * @returns The file.
  */
 export function llmsFullTxt(): string {
+  const all = docsPages();
   const isPage = pageCheck();
-  const header = [
-    `# ${SITE_NAME}: every docs page`,
+  const out = [
+    `# ${SITE_NAME}: the docs as full text, by area`,
     '',
-    `> Every page of the ${SITE_NAME} docs as Markdown, concatenated in the order the site lists them, ${SITE_NAME} v${sigilVersion()}. The index is ${absoluteUrl('/llms.txt')}.`,
+    `> The Markdown of every ${SITE_NAME} docs page, in ${CORPORA.length} files by area, ${SITE_NAME} v${sigilVersion()}. All of it would be too large to take in one fetch, so read the one that matches the task. The index of every page is ${absoluteUrl('/llms.txt')}.`,
     '',
-  ].join('\n');
+    `- Each file is a corpus: its pages in the order the site lists them, each starting with the version it describes. A file is under ${CORPUS_CAP.toLocaleString('en-US')} bytes, and a size below is an estimate.`,
+    `- Working in a ${SITE_NAME} app? Paste the agent instructions into the project's AGENTS.md or CLAUDE.md first: [Use sigil with an agent](${absoluteUrl('/docs/getting-started.md#agents')}).`,
+    '',
+    '## Corpora',
+    '',
+  ];
 
-  return [header, ...docsPages().map((page) => pageMarkdown(page, isPage))].join('\n---\n\n');
+  for (const corpus of CORPORA) {
+    const pages = corpusPages(corpus.id, all);
+    const size = approximateTokens(Buffer.byteLength(corpusTxt(corpus.id, pages, isPage), 'utf8'));
+    const count = pages.length;
+    out.push(
+      `- [${corpus.title}](${corpusAddress(corpus.id)}): ${corpus.when} About ${size / 1000}k tokens, ${count} pages.`
+    );
+  }
+
+  out.push('');
+  return out.join('\n');
 }

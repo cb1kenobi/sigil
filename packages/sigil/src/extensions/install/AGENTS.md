@@ -1233,6 +1233,41 @@ scripts it will not run are something a caller has to be told; they arrive as
   start makes that stop and that wait grow together, past the test's own 60 s. It is the 6 s
   timeout.
 
+- **A test reads the stub's log only up to its last newline, and a test that fails while an
+  install runs ends that install before it ends (SIG-1285).** Two tests of
+  `dependencies.test.ts` failed together on one CI run, and the second failure was the first's
+  doing. `everyRun()` parsed the stub's log whenever the file existed, and the stub creates it
+  and then writes: `appendFileSync()` is an open and a write, so a reader between the two finds
+  an empty file, `.trim().split('\n')` is `['']`, and `JSON.parse('')` is `Unexpected end of
+  JSON input`, thrown out of the `waitFor()` the signal-listener test waits in. Reproduced
+  outside the suite with two writers appending a line to a fresh log while a reader polled it in
+  a loop: the old reader threw in 157 of 300 rounds and the new one in none. The test polls every
+  25 ms, so it meets the window rarely, which is why it took a loaded runner to show it. A
+  record is a line that ends in a newline and the text after the last one is a write under way,
+  so it is left for the next look, which is what `pidOf()` already does for a pid (it is read
+  only when it is all digits). The second failure, `taskkill was never run: expected '/pid 6663
+  /T /F' to be '/pid 10900 /T /F'`, is that test's two installs outliving it. They had a 30 s
+  deadline and a manager waiting on a file only the test's last line wrote, so a throw left both
+  running into the tests that followed. When a later test has made `process.platform` say
+  `win32` and set `SystemRoot` and `STUB_PIDS`, a leftover deadline fires, takes the Windows
+  branch, and spawns the stand-in `taskkill` for **its** manager with the **current** test's
+  environment, which `spawn()` reads at the moment it spawns. The stand-in writes
+  `taskkill-argv` into the current test's `pids/`, with the leftover manager's pid, which is
+  lower because it started earlier. Reproduced by making the signal-listener test throw after
+  both installs had started and shortening their deadline to 250, 350 and 450 ms: the
+  `localized, exit 255` case failed with the same message and a lower pid in the argument each
+  time, and not at 150 ms, where the deadline fired before the other test got to its stop.
+  Nothing in `installDependencies()` is wrong: it reads the platform when it stops, which is the
+  subject of those tests. The signal-listener test and the lock test, the
+  two that wait on a `release` file, write it in a `finally` and wait for the install to settle
+  there, so a failed assertion ends the installs before the test does. **Left alone:** the other tests
+  that stop a stub with a deadline of their own, which end it within seconds and are awaited
+  before they return. Pinned by `should read no record from a log that is empty or whose last
+  line is not all written`, which fails with the same `SyntaxError` when the reader is put
+  back. Under load, 72 of 72 runs of the five tests (12 copies at once, six rounds) and 12 of 12
+  runs of the whole file (six copies at once, two rounds) passed both before and after, so the
+  load proof shows no difference and the probe and the injection above are the evidence.
+
 - **`--allow-scripts` is the opt-in, and it is two installs, because the names have to come
   first (SIG-1045).** The planner's rule is that before anything runs, one line names the
   packages whose scripts will. Nothing is known about a package until it has been fetched,

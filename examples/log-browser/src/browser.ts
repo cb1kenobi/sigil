@@ -25,10 +25,10 @@ import {
   type DataTableColumn,
   dataTableControl,
   createPager,
-  describeDataTable,
   type Pager,
   rankBy,
 } from '@ttylabs/sigil/components';
+import { describeDataTable } from '@ttylabs/sigil/components/data-table';
 import type { Element } from '@ttylabs/sigil/element';
 import type { InputRouter, KeyEvent } from '@ttylabs/sigil/input';
 import {

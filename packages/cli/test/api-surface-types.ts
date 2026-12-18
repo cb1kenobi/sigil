@@ -55,46 +55,6 @@ export const ALLOWED_TYPES: readonly {
   {
     name: 'EntryCache',
     reason: `What \`entryCache()\` returns: \`get()\`, \`has()\` and \`load()\` over a directory read once. ${RETURNED}`,
-    subpath: './components',
-  },
-  {
-    name: 'ProgressTracker',
-    reason: `What \`trackProgress()\` returns: one method, \`update()\`. ${RETURNED}`,
-    subpath: './components',
-  },
-  {
-    name: 'PromptAnswerSlot',
-    reason: `What \`promptAnswerSlot()\` returns, where a prompt's answer settles. ${ENGINE}`,
-    subpath: './components',
-  },
-  {
-    name: 'PromptHandlers',
-    reason: `What the callback of \`runPrompt()\` returns, a prompt's tree and its key handling. ${ENGINE}`,
-    subpath: './components',
-  },
-  {
-    name: 'PromptLineChoice',
-    reason: `The second argument of \`promptLineChoice()\`, how a numbered list of choices is asked as lines. ${ENGINE}`,
-    subpath: './components',
-  },
-  {
-    name: 'PromptLineKeyAt',
-    reason: `The second argument of a line form's \`key()\`, where in a reply the key arrived. ${ENGINE}`,
-    subpath: './components',
-  },
-  {
-    name: 'PromptLineKeyDone',
-    reason: `What a line form's \`key()\` returns, what the engine does with the key it took. ${ENGINE}`,
-    subpath: './components',
-  },
-  {
-    name: 'PromptLineRead',
-    reason: `What a line form's \`read()\` returns, the answer a reply came to. ${ENGINE}`,
-    subpath: './components',
-  },
-  {
-    name: 'EntryCache',
-    reason: `What \`entryCache()\` returns: \`get()\`, \`has()\` and \`load()\` over a directory read once. ${RETURNED}`,
     subpath: './components/path',
   },
   {
