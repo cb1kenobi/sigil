@@ -1,9 +1,10 @@
 /**
  * Describing an edit to tree-sitter, and keeping spans in step with one.
  *
- * The seam hands a highlighter a value and never an edit, so the edit is recovered
- * from the two values -- and every function here is pure, which is what lets them be
- * tested without a parser.
+ * The seam hands a highlighter a value and never an edit, so for every seam but a text
+ * area's `lines` the edit is recovered from the two values; `lines` is handed the
+ * rows it replaced, and recovers the edit only inside those. Every function here is
+ * pure, which is what lets them be tested without a parser.
  */
 
 import type { HighlightSpan } from '@ttylabs/sigil/components';
@@ -36,7 +37,8 @@ export function advance(from: Point, text: string, start: number, end: number): 
  * prefix, then the longest shared suffix of what is left.
  *
  * The seam hands a highlighter a value, never an edit, so this is how the edit is
- * recovered -- and it is always a **correct** one, which is all `Tree.edit()` needs:
+ * recovered, and how the rows a text area replaced are narrowed to what changed in
+ * them -- and it is always a **correct** one, which is all `Tree.edit()` needs:
  * it says what to throw away and what to keep, and a larger edit than the
  * user's costs a little more parsing and changes nothing about the answer.
  */
@@ -117,6 +119,56 @@ export function splice(
   }
   for (const span of after) {
     add(span);
+  }
+  return out;
+}
+
+/**
+ * An edit found inside a stretch of a text, as an edit of the whole text.
+ *
+ * The stretch starts at column `0` of row `row`, which is what a run of whole lines
+ * does, so only the rows move: `at` is the offset it starts at in the text.
+ */
+export function shiftEdit(inner: Edit, at: number, row: number): Edit {
+  const place = (point: Point): Point => ({ column: point.column, row: point.row + row });
+  return new Edit({
+    newEndIndex: inner.newEndIndex + at,
+    newEndPosition: place(inner.newEndPosition),
+    oldEndIndex: inner.oldEndIndex + at,
+    oldEndPosition: place(inner.oldEndPosition),
+    startIndex: inner.startIndex + at,
+    startPosition: place(inner.startPosition),
+  });
+}
+
+/**
+ * A painted stretch of whole lines cut into one list of spans per line.
+ *
+ * Offsets are into the line, and a span that runs on over the break ends one past
+ * the line's end, which is what `LineLexer` says: the area joins a comment over
+ * several lines by adjacency, as a whole read's spans are. `painted` starts at the
+ * first character of a line, and holds each line's break but the last line of the
+ * text, which has none to paint.
+ *
+ * @param text - The text the painted stretch is of.
+ * @param at - The offset of the first line in it.
+ * @param rows - How many lines to cut.
+ * @param read - Reads the spans of one line's painted cells.
+ */
+export function cutLines<T>(
+  text: string,
+  at: number,
+  rows: number,
+  read: (from: number, to: number) => T
+): T[] {
+  const out: T[] = [];
+  let from = at;
+  for (let row = 0; row < rows; row++) {
+    const newline = text.indexOf('\n', from);
+    const end = newline < 0 ? text.length : newline;
+    // the break is a cell of the line when there is one
+    out.push(read(from, newline < 0 ? end : end + 1));
+    from = end + 1;
   }
   return out;
 }

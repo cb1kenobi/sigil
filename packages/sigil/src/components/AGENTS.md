@@ -18275,7 +18275,52 @@ measurements, the review findings and the sabotage pass are in
     removed, inserted)` that the area calls before it re-lexes, which is additive
     and breaks no lexer written to this seam, and it was not added here because
     nothing could exercise it. What it cannot be is asynchronous, for the reason
-    the first entry above gives.
+    the first entry above gives. SIG-380 did find it too clumsy, and the extension
+    is the next entry (SIG-1257).
+  - **A line lexer that is told the edit (SIG-1257).** `LineLexer` has an optional
+    `edited(state, first, removed, inserted, lines)`, and the area calls it once per
+    edit, **before** `begun` and `spans` are spliced and before any line is lexed, with
+    the state line `first` began in, the lines the edit replaced and put there, and the
+    value as it now is -- the one array the area holds and changes in place, so a lexer
+    that keeps anything copies it. A lexer that reads the value as one tree needs this and
+    nothing else does: `line()` is a pure function of a line and a state and stays one.
+    It was the extension SIG-382 named, and what the first caller needed beyond the
+    three numbers it named is the lines themselves, which are the edit's text.
+    - **It is additive, and nothing that was written to the seam behaves differently.**
+      A lexer with no `edited` is not called, and `highlightCode.lines` has none:
+      `should not ask a lexer that has no edited() anything` is the area's side of it, and
+      the whole of the existing suite, which drives `highlightCode.lines`, is the rest.
+    - **A whole value is the same call.** `rehighlight()` -- the first read, a write the
+      app made, and the lexing after one that threw -- makes a fresh state with `start()`
+      and reports the value as that state's one empty line replaced: `(state, 0, 1, n,
+      lines)`. One call and not a second hook, because a lexer with a tree has the same
+      two questions either way (what is the document, and what is different about it), and
+      `start()` stays a function of nothing but the language, which is what lets the area
+      call it just to ask whether the language can be read this way.
+    - **It may return a line above the edit to lex from.** A line is a function of the
+      tree for a lexer that keeps one, and an edit changes the color of a line above it
+      -- a key whose value became an arrow function two lines down -- which the area has
+      no way to know. The answer is the first such line, and it is lexed from the state
+      the area already holds for it. A return that is not a number, or is not at or above
+      zero and below `first`, is read as no answer, and a fraction is rounded down: the
+      area lexes from `first`, and from the line above where `peeks()` says so, whichever
+      is earlier. It is a number and
+      not a state because the area owns `begun`, and the only thing it needs to know is
+      where to start.
+    - **It is not asynchronous and may not throw to say a line is unreadable.** A throw
+      leaves `begun` and `spans` as they were and `unsure` set, so the next edit lexes
+      the whole value, which is the same answer the area has always given a lexer that
+      threw (SIG-851).
+    - **What pins it.** `a text area and a line lexer that is told what an edit did` in
+      `text-area-highlight.test.ts`: the call's arguments for a keystroke, Enter, a join, a
+      paste and a write the app made; that it is made once and before the first line of the
+      edit is read; the state it is handed is the one the line before it returned; each
+      form of an answer that must be ignored; and the line returned above the edit being
+      the first one lexed. The first implementation, in `@ttylabs/highlight-tree-sitter`,
+      is what drives the rest: `packages/highlight-tree-sitter/test/lines.test.ts` runs a
+      real area over a real parser. Sabotaged by not calling it: that package's seven
+      frame comparisons and its count tests fail, since a lexer that is never told what the
+      value is has none to read.
   - **The shell, a line at a time (SIG-848), and what it carries.** The state is
     what the whole-value lexer's locals held across a line break, and nothing is
     guessed: `cases` and `pattern` (a `case` pattern is next), `command`, `naming`

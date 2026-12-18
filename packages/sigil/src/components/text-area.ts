@@ -160,7 +160,8 @@ export interface TextAreaProps {
    * instead -- for the languages it says it can read -- so an edit lexes the lines
    * it changed and as many after them as it takes to reach one that ends in the
    * state it ended in before, and not the whole value. `highlightCode()` does for
-   * JavaScript, TypeScript, JSON, the shell, YAML, a diff and Markdown.
+   * JavaScript, TypeScript, JSON, the shell, YAML, a diff and Markdown. A lexer that
+   * keeps a parse of the whole value is also told the edit, through its `edited()`.
    */
   highlight?: Highlighter;
   /**
@@ -1099,6 +1100,8 @@ export function TextArea(props: TextAreaProps = {}): Element {
       begun = slots(lines.length);
       begun[0] = lineLexer.start(lang);
       spans = slots(lines.length);
+      // a value of one empty line, replaced by this one, is what a start state stands for
+      told(lineLexer, begun[0], 0, 1, lines.length);
       relex(lineLexer, 0, lines.length);
       unsure = false;
       return;
@@ -1221,10 +1224,31 @@ export function TextArea(props: TextAreaProps = {}): Element {
   }
 
   /**
+   * Tells a lexer that reads the value as a whole what an edit did to it, and answers
+   * the line to lex from: the first one the lexer says an edit may have changed above
+   * `first`, or `first` when it names none, a line that is not above it, or has no
+   * `edited()` at all.
+   */
+  function told(
+    lexer: LineLexer,
+    state: unknown,
+    first: number,
+    removed: number,
+    inserted: number
+  ): number {
+    const earlier = lexer.edited?.(state, first, removed, inserted, lines);
+    return typeof earlier === 'number' && earlier >= 0 && earlier < first
+      ? Math.floor(earlier)
+      : first;
+  }
+
+  /**
    * Makes `spans` and `begun` the length the value now is, and lexes what an edit
    * changed: the lines it put there, and the one above them where that reads on.
    */
   function relexAfter(lexer: LineLexer, first: number, removed: number, inserted: number): void {
+    // told before `begun` moves, so the state it is handed is the one the line was in
+    const earlier = told(lexer, begun[first], first, removed, inserted);
     if (inserted !== removed) {
       // a concat rather than a spread into a call, for the paste that overflowed the
       // stack once, and it keeps the holes -- a line nothing marked is not an entry
@@ -1232,7 +1256,7 @@ export function TextArea(props: TextAreaProps = {}): Element {
       spans = spans.slice(0, first).concat(slots(inserted), spans.slice(first + removed));
     }
     const above = first > 0 && peeked(lexer, begun[first - 1]) ? first - 1 : first;
-    relex(lexer, above, first + inserted);
+    relex(lexer, Math.min(above, earlier), first + inserted);
   }
 
   /**

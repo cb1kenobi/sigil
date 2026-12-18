@@ -92,6 +92,39 @@ export interface LineLexer<State = unknown> {
    */
   equal?(a: State, b: State): boolean;
   /**
+   * Told what an edit did to the value, once, before `line()` is asked about any line
+   * of it -- which is how a lexer that keeps a parse of the whole value (SIG-1257)
+   * learns the value changed, since `line()` is handed one line at a time and never
+   * an edit.
+   *
+   * It is the one call the area makes that is not a pure question, so what it does
+   * is bounded: it may change what the lexer holds for the value that `state` belongs
+   * to, and nothing the area holds. The area still re-lexes the lines it always did,
+   * from the first one the edit changed and on as far as a state differs.
+   *
+   * A value just set -- the area starting over, with the state `start()` answered --
+   * is reported as that start state's one empty line replaced by the whole value:
+   * `first` is `0`, `removed` is `1` and `inserted` is the number of lines there are.
+   *
+   * @param state - The state the first replaced line began in, before the edit.
+   * @param first - The first line the edit replaced.
+   * @param removed - How many lines of the value before it the edit replaced.
+   * @param inserted - How many lines it put there, which is at least one.
+   * @param lines - Every line of the value as it now is. Read it and do not keep it:
+   * the area changes the array it holds in place.
+   * @returns The first line above `first` whose spans the edit may have changed, where
+   * there is one, and the area lexes from there. A line is a function of the lines
+   * around it for a lexer that reads the value as a tree, and the area has no way to
+   * know which. Nothing, or a line not above `first`, leaves it at `first`.
+   */
+  edited?(
+    state: State,
+    first: number,
+    removed: number,
+    inserted: number,
+    lines: readonly string[]
+  ): number | void;
+  /**
    * Whether `line()` reads `next` when it is called in this state. A unified diff
    * needs it to tell a `---` header from a removed line that starts with `--`, so a
    * line there depends on the one after it, and the area re-lexes the line above an

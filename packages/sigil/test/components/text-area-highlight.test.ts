@@ -638,3 +638,218 @@ describe('a text area whose line lexer throws partway through an edit', () => {
     expect(frame()).toEqual(fresh.frame());
   });
 });
+
+describe('a text area and a line lexer that is told what an edit did (SIG-1257)', () => {
+  interface Told {
+    first: number;
+    inserted: number;
+    lines: string[];
+    removed: number;
+    state: unknown;
+  }
+
+  /**
+   * `highlightCode()`'s lexer with an `edited()` that writes down what it was told, and
+   * answers `earlier` -- the first line above the edit it says may have changed.
+   */
+  function listening(earlier?: (told: Told) => unknown) {
+    const told: Told[] = [];
+    const read: string[] = [];
+    /** What each line left, in the order the lines were read. */
+    const left: unknown[] = [];
+    const lines: LineLexer = {
+      ...highlightCode.lines,
+      // a copy of the lines, since the area changes the array it holds in place
+      edited: (state, first, removed, inserted, all) => {
+        const entry = { first, inserted, lines: [...all], removed, state };
+        told.push(entry);
+        return earlier?.(entry) as number | undefined;
+      },
+      line: (text, state, next) => {
+        read.push(text);
+        const done = highlightCode.lines.line(text, state, next);
+        left.push(done.state);
+        return done;
+      },
+    };
+    return {
+      highlight: Object.assign(highlightCode.bind(null), { lines }),
+      left,
+      read,
+      told,
+    };
+  }
+
+  it('should tell it the value as a replaced start state, when it first reads it', () => {
+    const { highlight, told } = listening();
+    mount({ highlight, lang: 'ts', value: 'a\nb\nc' });
+
+    expect(told).toHaveLength(1);
+    const [first] = told;
+    expect(first).toMatchObject({ first: 0, inserted: 3, lines: ['a', 'b', 'c'], removed: 1 });
+    // the state `start()` made, which the first line begins in
+    expect(first?.state).toStrictEqual(highlightCode.lines.start('ts'));
+  });
+
+  it('should tell it each edit once, before a line of it is read, in the lines the edit replaced', async () => {
+    const { highlight, read, told } = listening();
+    const { frame, input, term } = mount({
+      caret: { col: 1, line: 1 },
+      highlight,
+      lang: 'ts',
+      value: 'a\nbc\nd',
+    });
+    frame();
+    told.length = 0;
+    read.length = 0;
+
+    await term.press('x');
+    flush();
+    expect(told).toHaveLength(1);
+    expect(told[0]).toMatchObject({ first: 1, inserted: 1, lines: ['a', 'bxc', 'd'], removed: 1 });
+
+    // Enter splits a line in two: one line replaced by two
+    await term.press(KEYS.enter);
+    flush();
+    expect(told.at(-1)).toMatchObject({
+      first: 1,
+      inserted: 2,
+      lines: ['a', 'bx', 'c', 'd'],
+      removed: 1,
+    });
+
+    // Backspace over the break joins them again: two replaced by one
+    await term.press(KEYS.backspace);
+    flush();
+    expect(told.at(-1)).toMatchObject({
+      first: 1,
+      inserted: 1,
+      lines: ['a', 'bxc', 'd'],
+      removed: 2,
+    });
+
+    // a paste of three lines over one
+    await term.paste('p\nq\nr');
+    flush();
+    expect(told.at(-1)).toMatchObject({ first: 1, inserted: 3, removed: 1 });
+    frame();
+    // told before anything was read for the edit: nothing was read that a call had not
+    // been made for, and each edit read at least the line it changed
+    expect(told).toHaveLength(4);
+    expect(read.length).toBeGreaterThanOrEqual(4);
+    input.stop();
+  });
+
+  it('should hand it the state the first replaced line began in, which is the one it made', async () => {
+    const { highlight, left, told } = listening();
+    const { input, term } = mount({
+      caret: { col: 0, line: 2 },
+      highlight,
+      lang: 'ts',
+      value: '/* a\nb\nc */\nd',
+    });
+    told.length = 0;
+    await term.press('x');
+    flush();
+    // line 2 begins in what line 1 left, which is the second state the first read made
+    expect(told[0]?.first).toBe(2);
+    expect(told[0]?.state).toBe(left[1]);
+    input.stop();
+  });
+
+  it('should tell it the whole value again when the app writes one', async () => {
+    const { highlight, told } = listening();
+    const text = new State('a');
+    const { frame, input } = mount({ highlight, lang: 'ts', value: text });
+    told.length = 0;
+
+    text.set('x\ny');
+    flush();
+    frame();
+
+    expect(told).toHaveLength(1);
+    expect(told[0]).toMatchObject({ first: 0, inserted: 2, lines: ['x', 'y'], removed: 1 });
+    input.stop();
+  });
+
+  it('should lex from the line it names above the edit, and stop at the edit as it always did', async () => {
+    const { highlight, read, told } = listening((entry) =>
+      entry.first >= 3 ? entry.first - 2 : undefined
+    );
+    const { frame, input, term } = mount({
+      caret: { col: 0, line: 5 },
+      highlight,
+      lang: 'ts',
+      value: 'a0;\na1;\na2;\na3;\na4;\na5;\na6;\na7;',
+    });
+    frame();
+    read.length = 0;
+    await term.press('x');
+    flush();
+    frame();
+
+    expect(told.at(-1)).toMatchObject({ first: 5 });
+    // the two lines above, the line typed on, and no more: nothing after it changed state
+    expect(read).toStrictEqual(['a3;', 'a4;', 'xa5;']);
+    input.stop();
+  });
+
+  it.each([
+    ['at the edit', (told: Told) => told.first],
+    ['past it', (told: Told) => told.first + 1],
+    ['before the value', () => -1],
+    ['not a number', () => 'a'],
+    ['not a whole number', () => Number.NaN],
+    ['nothing', () => undefined],
+  ])('should lex from the edit when the lexer names a line %s', async (_, earlier) => {
+    const { highlight, read } = listening(earlier as (told: Told) => unknown);
+    const { frame, input, term } = mount({
+      caret: { col: 0, line: 3 },
+      highlight,
+      lang: 'ts',
+      value: 'a0;\na1;\na2;\na3;\na4;',
+    });
+    frame();
+    read.length = 0;
+    await term.press('x');
+    flush();
+    frame();
+    expect(read).toStrictEqual(['xa3;']);
+    input.stop();
+  });
+
+  it('should round a line it names that is not whole down to one that is', async () => {
+    const { highlight, read } = listening((entry) => entry.first - 1.5);
+    const { frame, input, term } = mount({
+      caret: { col: 0, line: 3 },
+      highlight,
+      lang: 'ts',
+      value: 'a0;\na1;\na2;\na3;\na4;',
+    });
+    frame();
+    read.length = 0;
+    await term.press('x');
+    flush();
+    frame();
+    // 1.5 is line 1 and not line 2, which is above the edit and was asked for
+    expect(read).toStrictEqual(['a1;', 'a2;', 'xa3;']);
+    input.stop();
+  });
+
+  it('should not ask a lexer that has no edited() anything, which is every lexer written before it', async () => {
+    const counts = counting();
+    const { frame, input, term } = mount({
+      caret: { col: 0, line: 1 },
+      highlight: counts.highlight,
+      lang: 'ts',
+      value: 'a;\nb;\nc;',
+    });
+    frame();
+    counts.reset();
+    await term.press('x');
+    flush();
+    frame();
+    expect(counts.lexed()).toBe(1);
+    input.stop();
+  });
+});

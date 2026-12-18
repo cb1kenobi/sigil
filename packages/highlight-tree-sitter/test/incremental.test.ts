@@ -1,4 +1,4 @@
-import { advance, editBetween, splice } from '../src/edit.js';
+import { advance, cutLines, editBetween, shiftEdit, splice } from '../src/edit.js';
 import { type BuiltInLanguage, treeSitterHighlighter } from '../src/index.js';
 import { everything, said } from './helpers.js';
 import type { HighlightSpan } from '@ttylabs/sigil/components';
@@ -107,6 +107,55 @@ describe('incremental highlighting', () => {
       incremental.dispose();
     }
   }, 60_000);
+
+  it('should say what a whole read says of a long Markdown document, after every edit', async () => {
+    const parts: string[] = [];
+    for (let i = 0; i < 30; i++) {
+      parts.push(`Paragraph ${i} has *emphasis*, **strong** and \`code\` and [a link](u${i}).`);
+      if (i % 5 === 4) {
+        parts.push(`\`\`\`json\n{ "key": ${i}, "list": [true, null] }\n\`\`\``);
+      }
+      if (i % 7 === 6) {
+        parts.push('- a\n- b\n- c');
+      }
+    }
+    const incremental = await treeSitterHighlighter({ languages: ['markdown', 'json'] });
+    const next = random(97);
+    let text = parts.join('\n\n');
+    incremental(text, 'md');
+    for (let i = 0; i < 60; i++) {
+      text = mutate(text, next);
+      const fresh = await treeSitterHighlighter({ languages: ['markdown', 'json'] });
+      const whole = fresh(text, 'md');
+      fresh.dispose();
+      expect(incremental(text, 'md'), `after ${i + 1} edits`).toStrictEqual(whole);
+    }
+    incremental.dispose();
+  }, 60_000);
+
+  it('should ask both queries about the paragraph typed in, and not about the document', async () => {
+    const highlight = await treeSitterHighlighter({ languages: ['markdown', 'json'] });
+    const paragraphs = Array.from(
+      { length: 200 },
+      (_, i) => `Paragraph ${i} with *emphasis* and \`code\`.`
+    );
+    const code = paragraphs.join('\n\n');
+    highlight(code, 'md');
+    const captures = vi.spyOn(Query.prototype, 'captures');
+    const matches = vi.spyOn(Query.prototype, 'matches');
+    const at = code.indexOf('Paragraph 100');
+
+    highlight(code.slice(0, at) + 'x' + code.slice(at), 'md');
+
+    for (const call of [...captures.mock.calls, ...matches.mock.calls]) {
+      const { startIndex, endIndex } = call[1] ?? {};
+      // a paragraph or two of two hundred
+      expect((endIndex ?? Infinity) - (startIndex ?? 0)).toBeLessThan(400);
+    }
+    expect(captures).toHaveBeenCalled();
+    expect(matches).toHaveBeenCalled();
+    highlight.dispose();
+  });
 
   it('should say what a whole read says when the edit is one line of many', async () => {
     const incremental = await treeSitterHighlighter({ languages: ['typescript'] });
@@ -256,6 +305,52 @@ describe('the edit', () => {
       row: 1,
     });
     expect(advance({ column: 4, row: 2 }, 'ab', 0, 2)).toStrictEqual({ column: 6, row: 2 });
+  });
+});
+
+describe('an edit found inside whole lines', () => {
+  it('should be the edit of the whole text, as the text before and after the lines say', () => {
+    const before = 'one\ntwo\nthree\nfour';
+    const after = 'one\ntwo\nthrXXee\nfour';
+    const at = 'one\ntwo\n'.length;
+    const inner = editBetween('three', 'thrXXee');
+    const edit = shiftEdit(inner, at, 2);
+
+    expect(edit).toStrictEqual(editBetween(before, after));
+    expect(edit.startPosition).toStrictEqual({ column: 3, row: 2 });
+  });
+
+  it('should carry a new row into the rows the lines are among', () => {
+    const edit = shiftEdit(editBetween('ab', 'a\nb'), 4, 1);
+
+    expect(edit.newEndPosition).toStrictEqual({ column: 0, row: 2 });
+    expect(edit.oldEndPosition).toStrictEqual({ column: 1, row: 1 });
+    expect(edit.newEndIndex).toBe(6);
+  });
+});
+
+describe('cutting painted lines', () => {
+  it('should read each line with its break, and the last line without one', () => {
+    const asked: [number, number][] = [];
+
+    cutLines('ab\n\ncd', 0, 3, (from, to) => asked.push([from, to]));
+
+    expect(asked).toStrictEqual([
+      [0, 3],
+      [3, 4],
+      [4, 6],
+    ]);
+  });
+
+  it('should start where it is told and cut as many as it is asked for', () => {
+    const asked: [number, number][] = [];
+
+    cutLines('ab\ncd\nef\ngh', 3, 2, (from, to) => asked.push([from, to]));
+
+    expect(asked).toStrictEqual([
+      [3, 6],
+      [6, 9],
+    ]);
   });
 });
 

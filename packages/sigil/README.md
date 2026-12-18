@@ -7163,6 +7163,17 @@ lines, however long the file. The function is still there for every other seam a
 for the languages `start()` answers `undefined` for. `highlightCode.lines` reads
 JavaScript, TypeScript, JSON, the shell, YAML, a diff and Markdown this way.
 
+A lexer that reads the whole value as one tree -- a parser's, which can answer a line only
+from the tree round it -- also needs to be told what the edit was, and `line()` is handed
+one line and never an edit. It can carry an optional `edited(state, first, removed,
+inserted, lines)`, which the area calls once per edit before it lexes anything, and once
+for a value it has just been given (reported as the start state's one empty line replaced
+by the whole value). `first`, `removed` and `inserted` are the lines the edit replaced
+and put there, `state` is the one line `first` began in, and `lines` is every line as it
+now is, which the area changes in place, so copy what you keep. It may answer the first
+line above `first` whose spans the edit may have changed, and the area lexes from there.
+A lexer without it is read exactly as before.
+
 It is a lexer and not a grammar: one pass that knows what a comment, a string, a
 number, a keyword, a key and a command look like, and that guesses where every
 quick highlighter guesses -- a `/` after an operand divides, a capitalized name is a
