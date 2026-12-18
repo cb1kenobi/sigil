@@ -1,4 +1,4 @@
-import { tree, typed, wideBooleans, wideNames, wideValued, wideCount } from '../scenarios.mjs';
+import { tree, typed, wideBooleans, wideNames, wideValued } from '../scenarios.mjs';
 /**
  * yargs, written as its README shows: `yargs()`, `.option()`, `.command()` with
  * a builder, then `.parse()`.
@@ -27,14 +27,16 @@ function parse(instance, argv) {
  * @param {import('yargs').Argv} y
  * @param {typeof tree.commands} nodes
  */
-function addCommands(y, nodes) {
+function addCommands(y, nodes, out) {
   for (const node of nodes) {
     y.command(node.name, `The ${node.name} command`, (child) => {
+      // a builder runs only for a command that was reached: the last one to run is the match
+      out.value = node.name;
       if (node.options) {
         child.option('dry-run', { type: 'boolean' }).option('env', { type: 'string' });
       }
       if (node.commands) {
-        addCommands(child, node.commands);
+        addCommands(child, node.commands, out);
       }
       return child;
     });
@@ -44,20 +46,21 @@ function addCommands(y, nodes) {
 /** @param {boolean} withVerbose */
 function buildTree(withVerbose, strict = false) {
   const y = yargs();
+  const out = { value: undefined };
+  y.matched = out;
   if (strict) {
     y.strictCommands().fail(false);
   }
   if (withVerbose) {
     y.option('verbose', { type: 'boolean' });
   }
-  addCommands(y, tree.commands);
+  addCommands(y, tree.commands, out);
   return y;
 }
 
-function shapeTree(argv, withVerbose) {
-  const path = argv._;
+function shapeTree(argv, program, withVerbose) {
   return {
-    command: path.at(-1),
+    command: program.matched.value,
     dryRun: argv.dryRun ?? false,
     env: argv.env ?? null,
     ...(withVerbose ? { verbose: argv.verbose ?? false } : {}),
@@ -103,14 +106,25 @@ export const scenarios = {
     shape: (argv) => ({ port: argv.port, ratio: argv.ratio, mode: argv.mode, tag: argv.tag }),
   },
 
-  subcommands: { build: () => buildTree(false), parse, shape: (raw) => shapeTree(raw, false) },
-  inherited: { build: () => buildTree(true), parse, shape: (raw) => shapeTree(raw, true) },
+  subcommands: {
+    build: () => buildTree(false),
+    parse,
+    shape: (raw, program) => shapeTree(raw, program, false),
+  },
+  inherited: {
+    build: () => buildTree(true),
+    parse,
+    shape: (raw, program) => shapeTree(raw, program, true),
+  },
 
   'wide-tree': {
     build() {
       const y = yargs();
+      const out = { value: undefined };
+      y.matched = out;
       for (const commandName of wideNames) {
         y.command(commandName, `The ${commandName} command`, (child) => {
+          out.value = commandName;
           for (const option of wideBooleans) {
             child.option(option, { type: 'boolean' });
           }
@@ -123,8 +137,8 @@ export const scenarios = {
       return y;
     },
     parse,
-    shape: (argv) => ({
-      command: argv._.at(-1),
+    shape: (argv, program) => ({
+      command: program.matched.value,
       ...Object.fromEntries(wideBooleans.map((option) => [option, argv[option] ?? false])),
       ...Object.fromEntries(wideValued.map((option) => [option, argv[option] ?? null])),
     }),
@@ -146,4 +160,3 @@ export const scenarios = {
 };
 
 export const na = {};
-void wideCount;

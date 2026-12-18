@@ -5,7 +5,11 @@ import { tree, typed, wideBooleans, wideNames, wideValued } from '../scenarios.m
  *
  * Timed entry point: `cli.process(argv)`, which parses, resolves the command and
  * returns an instance of its class with the options filled in. It does not call
- * `execute()`, and that is the only entry here that does not run a handler.
+ * `execute()`. The README shows `runExit()` and `run()`, which also execute; the
+ * `Cli#process()` method they call is the one that stops before. It compiles the
+ * registered commands into a state machine **on every call** (`builder.compile()`
+ * in `Cli.js`), so a "prebuilt" Clipanion program is recompiled by each parse and
+ * `register()` is not where its build cost is.
  * Building is defining the classes and registering them on a `Cli`; a program
  * does that once at load, and the "build + parse" rows do it every call. The
  * README declares options as class fields, and a field initializer is a

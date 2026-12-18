@@ -25,6 +25,10 @@ import { scenarioNames } from './scenarios.mjs';
 
 export const name = 'parse';
 
+/** True of every framework result, and none of the figures says it. */
+const defaultsNote =
+  'Each framework is used at its defaults for an option nobody declared: Commander, cac, Clipanion and parseArgs refuse one, and sigil (allowUnknownOptions is on by default), yargs and citty accept it. No scenario passes one.';
+
 /** The scenarios the raw tokenizers can be given, which take no commands. */
 const floorScenarios = ['flags', 'typed', 'variadic'];
 
@@ -33,10 +37,9 @@ const floorScenarios = ['flags', 'typed', 'variadic'];
  * it does beyond parsing.
  *
  * @param {any} framework
- * @param {string} mode
  * @returns {string}
  */
-function noteFor(framework, mode) {
+function noteFor(framework) {
   const parts = [`timed: ${framework.entry}`];
   if (framework.name.startsWith('sigil')) {
     parts.push(
@@ -51,8 +54,13 @@ function noteFor(framework, mode) {
   if (framework.name === 'commander' || framework.name === 'citty') {
     parts.push("the matched command's handler is called and only records what it was given.");
   }
-  if (mode === 'prebuilt' && framework.name === 'cac') {
-    parts.push('cac matches and parses with run: false, so no action is called.');
+  if (framework.name === 'cac') {
+    parts.push("parse() validates and calls the matched command's action, which does nothing.");
+  }
+  if (framework.name === 'clipanion') {
+    parts.push(
+      'process() returns the command and runs no handler, and it compiles the registered commands into a state machine on every call, so a prebuilt program is recompiled by each parse.'
+    );
   }
   return parts.join(' ');
 }
@@ -120,7 +128,7 @@ export async function run({ quick = false, only } = {}) {
         machine,
         competitors: taking.map((framework, index) => ({
           package: framework.packageName,
-          notes: noteFor(framework, mode),
+          notes: noteFor(framework),
           ...measured[index],
         })),
         notes,
@@ -140,7 +148,7 @@ export async function run({ quick = false, only } = {}) {
       list: frameworks,
       mode: 'build',
       description: `${data.description} Build the program and parse, every call.`,
-      notes: [...notAvailable(frameworks, scenario), ...rejected],
+      notes: [...notAvailable(frameworks, scenario), ...rejected, defaultsNote],
     });
 
     const prebuilt = frameworks.filter((framework) => specFor(framework, scenario, 'prebuilt'));
@@ -154,6 +162,7 @@ export async function run({ quick = false, only } = {}) {
         notes: [
           ...notAvailable(frameworks, scenario),
           'n/a, sigil main(): no public entry parses against a schema built once; see the build + parse result.',
+          defaultsNote,
         ],
       });
     }
@@ -186,6 +195,7 @@ export async function run({ quick = false, only } = {}) {
           'wide-tree'
         ),
         'n/a, sigil main(): its schema is a plain object and the work of initializing it happens inside main(), so it cannot be timed apart from the parse.',
+        'Clipanion compiles its commands into a state machine inside process(), so that cost is in the parse and not in this build.',
         "yargs declares a command's options in a builder that runs when the command is reached, so its construction here is the instance and fifty command registrations and not the options.",
       ],
       contenderFor: (framework) => () => framework.scenarios['wide-tree'].build(),

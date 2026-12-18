@@ -100,10 +100,16 @@ export async function verify(list, scenario, mode = 'build') {
       continue;
     }
     if (scenario === 'errors') {
-      const error = await contender(framework, scenario, mode).run();
-      const message = String(/** @type {any} */ (error)?.message ?? error);
-      if (!(error instanceof Error) || !message.includes(names)) {
-        throw new Error(`${framework.name} did not report ${names}: ${message}`);
+      // a program that is reused must refuse the same way every time
+      const runner = contender(framework, scenario, mode);
+      for (let call = 0; call < (mode === 'prebuilt' ? 3 : 1); call++) {
+        const error = await runner.run();
+        const message = String(/** @type {any} */ (error)?.message ?? error);
+        if (!(error instanceof Error) || !message.includes(names)) {
+          throw new Error(
+            `${framework.name} did not report ${names} on call ${call + 1}: ${message}`
+          );
+        }
       }
       continue;
     }

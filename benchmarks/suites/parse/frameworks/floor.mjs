@@ -1,4 +1,4 @@
-import { files, flags } from '../scenarios.mjs';
+import { flags } from '../scenarios.mjs';
 /**
  * The raw tokenizers: minimist, mri and yargs-parser. They take an argv and a
  * few hints and return an object. They have no commands, no `choices` and no
@@ -67,4 +67,3 @@ export const tokenizers = [
     yargsParser(argv, hints)
   ),
 ];
-void files;

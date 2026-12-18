@@ -355,11 +355,15 @@ results of their own.
   only say what matched by calling a handler, the handler only records.** Commander
   (`program.parse(argv, { from: 'user' })`), citty (`runCommand`) and sigil
   (`main()`) call the matched command's handler, which stores what it was given.
-  cac (`parse(..., { run: false })`), Clipanion (`cli.process()`) and yargs
-  (`parseSync()` with no handler) return the match and run nothing. The result says
+  cac (`parse()` with a no-op action: `{ run: false }` skips cac's validation of
+  unknown options and missing values, which would time it doing less) validates and
+  calls an action that does nothing. Clipanion (`cli.process()`) and yargs
+  (`parseSync()`, where a builder records the match) run no handler. A yargs check
+  that read `argv._` alone passed with every `.command()` deleted, since that is only
+  the positionals; recording in the builder is what makes the match checked. The result says
   which in each competitor's `notes`. `main()` also resolves a `RunResult`, calls
-  hooks and awaits, so it is the only one that is always async, and citty is the other
-  (`runCommand` is a promise); the rest are synchronous and are not charged one.
+  hooks and awaits, so it is always async, as citty's `runCommand` is; the rest are synchronous and are
+  not charged a promise.
 - **An error is timed to the point where the object exists, and nothing renders
   it.** Commander is given `exitOverride()` and a no-op `outputError`, which is how
   its README says to throw and write nothing; sigil is given `settings.errorHandler:
@@ -387,3 +391,8 @@ results of their own.
   argv, with the hints each README shows, and are checked to produce the same values
   (they guess a number from a numeric string, which the `typed` values rely on); only
   `flags`, `typed` and `variadic` are things a tokenizer can be given.
+- **Unknown options are each framework's default, and the notes say so.** Commander,
+  cac, Clipanion and `parseArgs` refuse an undeclared option; sigil
+  (`allowUnknownOptions` is on), yargs and citty accept it. No scenario passes one, so
+  it is a difference in what the frameworks check and not in what is timed, and it is
+  in every scenario result's notes.

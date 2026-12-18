@@ -245,12 +245,16 @@ that does not move.
   sigil pays on every call and cannot avoid today. **A public parse against a schema
   built once would complete the comparison**, and is the follow-up.
 - **yargs is the slowest framework on every scenario but `wide-tree`**: 30 to 180x
-  Commander on build + parse and 6 to 230x on a prebuilt program, because a command's
-  builder runs when the command is reached, so it declares options during the parse
-  even when the instance was built once.
+  Commander on build + parse and 6 to 230x on a prebuilt program. Two causes show:
+  building a yargs instance is itself expensive (`flags`, which has no commands, is
+  131 microseconds to build and parse and 28 prebuilt), and a command's builder runs
+  when the command is reached, so a tree declares its options during the parse even
+  when the instance was built once.
 - **Clipanion is slowest on the wide tree and on variadic arguments** (1.5 ms and 0.7
-  ms) and the cost is in the parse and not the build: the prebuilt rows are the same
-  figures as build + parse. The reason is not known.
+  ms), and the prebuilt rows are the same figures as build + parse. That one is
+  Clipanion's design: `Cli#process()` compiles every registered command into a state
+  machine on each call, so a program built once is compiled again by every parse, and
+  the compile grows with the number of commands and options.
 - **`util.parseArgs` is the fastest framework on `flags`** (about a microsecond) and
   mri the fastest tokenizer (0.3 microseconds); Commander is faster than
   `parseArgs` on `variadic`.
