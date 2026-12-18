@@ -2661,6 +2661,25 @@ describe('--allow-scripts over a user’s own ignore-scripts', () => {
     expect(runs()[1]?.argv).toContain('--ignore-scripts=false');
   });
 
+  it('should name no package to npm 12, and allow every dependency’s script over the user’s own allow-scripts (SIG-1262)', async () => {
+    onPath(manager('npm', SCRIPT));
+    await installExtension(pack(), { allowScripts: true, dir });
+
+    // npm 11.16 and later run a dependency's script only for a package `allow-scripts` names, and
+    // refuse `--allow-scripts` on a project install, so what the opt-in passes is the flag that
+    // bypasses the policy -- on the second install only, which is the one that is asked for
+    expect(runs()[0]?.argv).not.toContain('--dangerously-allow-all-scripts');
+    expect(runs()[1]?.argv).toContain('--dangerously-allow-all-scripts');
+    expect(runs()[1]?.argv.some((arg) => arg.startsWith('--allow-scripts'))).toBe(false);
+  });
+
+  it.each(['pnpm', 'bun', 'yarn'])('should not pass npm’s bypass to %s', async (name) => {
+    onPath(manager(name, SCRIPT));
+    await installExtension(pack(), { allowScripts: true, dir });
+
+    expect(runs()[1]?.argv).not.toContain('--dangerously-allow-all-scripts');
+  });
+
   it('should turn them back on for pnpm, over a config.yaml and an environment that say not to', async () => {
     onPath(manager('pnpm', SCRIPT));
     await installExtension(pack(), { allowScripts: true, dir });
@@ -3295,7 +3314,13 @@ describe('the real package managers, with the scripts opted into', () => {
     const config = join(scratch, 'xdg-config');
 
     mkdirSync(join(config, 'pnpm'), { recursive: true });
-    writeFileSync(join(scratch, 'userrc'), 'ignore-scripts=true\n');
+    // and, for npm, its own install-script policy (SIG-1262): npm 11.16 and later read an
+    // `allow-scripts` list that names nothing the extension depends on, and `strict-allow-scripts`
+    // fails an install over any script that list does not cover. Earlier npm warns of both as unknown
+    writeFileSync(
+      join(scratch, 'userrc'),
+      `ignore-scripts=true\n${name === 'npm' ? 'allow-scripts=not-left\nstrict-allow-scripts=true\n' : ''}`
+    );
     writeFileSync(join(scratch, 'globalrc'), '');
     writeFileSync(join(config, '.bunfig.toml'), '[install]\nignoreScripts = true\n');
     writeFileSync(join(config, 'pnpm', 'config.yaml'), 'ignoreScripts: true\n');

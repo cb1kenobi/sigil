@@ -180,6 +180,24 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
 
+      # Every job's npm is the one its node ships -- 10.9.9 on node 22, 11.21.3 on 24 and 26 -- and
+      # npm 12 changed what `--ignore-scripts=false` means: a dependency's install script runs
+      # only for a package `allow-scripts` names (SIG-1262). `extensions install
+      # --allow-scripts` ran no script under npm 12 while `main` was green, because nothing here
+      # ran it. One job takes npm 12 -- the ubuntu one on the newest node, which runs the real-npm
+      # test that is skipped on Windows -- rather than a new matrix axis, which is nine more jobs
+      # for a difference that is the same on every platform. Hosted runners only: a self-hosted
+      # machine's node is shared, and a global install would change it for every job after this
+      # one. It fails when the result is not npm 12, so a runner image that stops allowing it is seen.
+      # Switching on the Linux self-hosted entry in the matrix below takes this job away -- the
+      # condition is false there and nothing fails -- so it has to move to another hosted job first.
+      - name: Use npm 12
+        if: matrix.node == 26 && matrix.os == 'ubuntu-latest' && runner.environment == 'github-hosted'
+        run: |
+          npm install -g npm@12.2.3
+          npm --version
+          test "$(npm --version)" = '12.2.3'
+
       # `dest` defaults to `~/setup-pnpm`, which every runner on a self-hosted
       # machine shares: two jobs starting together installed pnpm into the same
       # directory, and one failed with `ENOTEMPTY` or a tar `ENOENT` before a test

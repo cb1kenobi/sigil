@@ -12826,7 +12826,8 @@ command's `--allow-scripts`) runs them: the package manager is run twice, the fi
 time with scripts off, then `onScripts(packages)` is told which packages declare one --
 that is where the line naming them is written -- and then it installs again with scripts
 on, over an `ignore-scripts` of the user's own for npm, pnpm, bun and
-Yarn 1. `onScripts`'s second argument says,
+Yarn 1, and for npm over its own install-script policy (`allow-scripts`,
+`strict-allow-scripts`) as well: every dependency's script runs. `onScripts`'s second argument says,
 when the scan of the installed packages was cut short, what it did not read. A package
 whose tree holds a git or URL dependency is refused `allowScripts`: its `prepare` runs
 and cannot be named first. `progress: true` draws a spinner on stderr while it installs, when stderr is a
