@@ -726,6 +726,7 @@ describe('@ttylabs/cli', () => {
         'kleur',
         'minimist',
         'mri',
+        'oclif',
         'ora',
         'picocolors',
         'react',

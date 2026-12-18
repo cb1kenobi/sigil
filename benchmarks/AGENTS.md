@@ -396,3 +396,92 @@ results of their own.
   (`allowUnknownOptions` is on), yargs and citty accept it. No scenario passes one, so
   it is a difference in what the frameworks check and not in what is timed, and it is
   in every scenario result's notes.
+
+### The startup suite: sixty commands written for eleven apps at bench time, and every one checked first (SIG-1278)
+
+`suites/startup/` is the cold-start suite: a CLI with 60 commands in three levels,
+spawned, for what a user feels between Enter and the first output. The decisions
+that look arbitrary:
+
+- **The apps are generated when the suite runs, into a directory git ignores.** One
+  description of the tree (`tree.mjs`) and one renderer per framework
+  (`generate.mjs`) write `suites/startup/apps/run-XXXX/<variant>/`, which is
+  removed when the run ends (`setupRun().cleanup()`; a run that was killed leaves
+  its directory, which is ignored and safe to delete). Committing them was refused:
+  eleven apps are about 1,700 files (and 27 MB, half of it `sigil build`'s chunks) that nobody reviews, that drift
+  from the description the day it changes, and the generator is the thing a review
+  can read. They have to sit **inside** `benchmarks/`, and not in a temp
+  directory, because a generated file's `import 'commander'` is resolved by walking
+  up to `benchmarks/node_modules`, which is the pinned install.
+- **"60 commands" is sixty that run.** 4 groups, 5 groups in each, 3 leaves in
+  each of those: the 60 leaves are what a user types last, and the 24 groups on the
+  way to them hold others and run nothing. The ticket's phrase "across three levels"
+  does not say which it meant, and counting leaves is the one that makes "a framework
+  that loads every command pays for sixty modules" true.
+- **Every leaf imports a stand-in of its own** (`standin.mjs`): 24 KiB of plain
+  functions and a table built at load, seeded by the leaf's id so that no two are
+  alike (a shared one would be loaded once and the eager apps would pay for one). The
+  size is a constant a test holds, and it is a choice, not a measurement of what a
+  real command imports: a result says `standinBytes` in its `settings`. Each has a
+  `'standin-NN'` string literal, which survives a bundler and is how the module trace
+  below counts them.
+- **A variant is a framework and a way of writing it, and the way is in its name.**
+  sigil three ways (a routed `commands/` from source, the same with a
+  `commands.json` per level, and `sigil build` output), Commander, yargs and citty
+  each eager and lazy, oclif without and with its manifest. "Lazy" is each
+  framework's own documented deferral: a dynamic `import()` in an action for
+  Commander and yargs, `subCommands` as functions for citty, the manifest for oclif.
+  The lazy Commander and yargs apps declare the tree in the entry and put only the
+  body in a module, which is how a lazy app is written and means the tree exists
+  twice; the eager ones put everything in the module.
+- **cac is not measured, and the suite says so in every result and tests the claim.**
+  cac matches the first word of the command line against a command name, so
+  `db migrate create` is not declarable (`cli.command('db migrate create')` is never
+  matched: `db` is). Emulating three levels with flat names would be measuring
+  something else. "Where a framework cannot express a scenario, mark it n/a" is the
+  epic's rule, and a result competitor needs numbers, so the n/a is a result `notes`
+  entry plus a test that fails the day cac learns to match. Commander's
+  `executableDir` (a process per level) is likewise not measured; it is a different
+  shape from the others.
+- **Equivalence is "printed what it is for", not "printed the same text".** Help
+  differs by design. `scenarios.mjs` checks: the version; every top-level group's
+  name and, where the framework can say it, its description (`describesGroups`; a
+  routed sigil app lists names only until a module loads, which is what the suite
+  is about); the leaf's description and both its options; exactly the one line a leaf
+  prints; and for an unknown command a failure that names the word. The exit code of
+  that last one differs and is per variant (`unknownExit`: sigil and oclif 2,
+  Commander, yargs and citty 1), because a code is part of what a framework
+  promises. `check()` runs every variant through every scenario with output kept
+  before anything is timed, and the same function is the test. yargs is given
+  `.version()` explicitly: in ESM it looks for a `package.json` from the directory
+  holding the `node_modules` it was installed in, which here is `benchmarks/` and
+  printed `0.0.0` -- the check found it, which is what it is for.
+- **Every spawned app sees a home of its own,** under `os.tmpdir()`: `HOME`,
+  `USERPROFILE` and the four XDG directories, and the working directory is there too.
+  `sigil build` and `oclif manifest` run in it as well. Nothing here can write to
+  `~/Library/Caches/sigil` or `~/.cache`, and an app that keeps state between runs
+  (oclif does) is measured against its own run's, which warmup fills, not whatever
+  the last user left. `NO_COLOR=1` is set because citty writes SGR codes to a pipe and
+  the others do not.
+- **The module trace is what says whether "lazy" is true.** On a run that is not
+  timed, `trace-modules.mjs` is loaded with `--import` and a sync `load` hook counts
+  the distinct stand-ins whose source node read (`registerHooks`, node 22.15 and up,
+  covers `import` and `require`). It is the same question for an unbundled app and
+  a `sigil build` one, which a file count is not (a bundle names a chunk after its
+  leaf and nothing else). Each competitor's `notes` carries the count for that
+  scenario, and `startup.test.mjs` holds each variant to its `loads`: an eager app
+  reads 60 on every scenario including `--version`, a lazy one reads 0 on
+  `--version`, the root `--help` and an unknown command, at most 1 on a leaf's
+  `--help`, and exactly 1 on a run. Measured: oclif without a manifest is eager (it
+  loads every command to learn its flags), with one it is lazy; citty's lazy form
+  reads the leaf for `--help` where Commander's does not, because citty resolves a
+  command to describe it.
+- **sigil's competitor package is `@ttylabs/sigil`, not `@ttylabs/cli`.** The
+  toolchain is a devDependency (`link:../packages/cli`, same as the runtime) and is
+  what writes the `sigil build` app; its `exports` has no `.`, so `versionOf()`
+  could not read a version from it, and the app that runs is the runtime's. Both are
+  `0.0.1` and both are this checkout.
+- **A run takes about three minutes at full settings** (12 rounds of 3 runs, 36
+  samples a command after 2 warmup rounds, and 3 memory runs, for 12 commands and 5
+  scenarios), and `--quick` about 25 seconds (both measured on a loaded machine, load 7 to 12). `sigil build` and `oclif manifest`
+  are part of the setup and are not timed.

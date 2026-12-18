@@ -9,6 +9,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@oclif/core": "5.1.18",
     "@ttylabs/sigil": "link:../packages/sigil",
     "ansis": "4.6.0",
     "cac": "7.1.1",
@@ -33,6 +34,8 @@
     "yargs-parser": "22.0.1"
   },
   "devDependencies": {
+    "@ttylabs/cli": "link:../packages/cli",
+    "oclif": "6.0.20",
     "tinybench": "6.2.4",
     "vitest": "5.1.2"
   },
