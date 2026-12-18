@@ -4,7 +4,7 @@ import { readShot } from '../src/grid.js';
 import { findGlyph } from '../src/rasterize.js';
 import { frame } from './helpers.js';
 import { ATTR } from '@ttylabs/sigil/canvas';
-import * as components from '@ttylabs/sigil/components';
+import { treeGlyphs } from '@ttylabs/sigil/components/tree-choice';
 import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
@@ -19,12 +19,14 @@ import { parseAst } from 'vitest/node';
  *
  * The characters come from two places, and the first is the one that matters.
  *
- * - **What the components export.** Every data export of
- *   `@ttylabs/sigil/components` is walked for its strings -- the spinner sets,
- *   `OUTCOME_SYMBOLS`, `PROMPT_SYMBOLS`, decrypt's `CP437` and `ASCII` -- along with `treeGlyphs()` in every style, and the
- *   registry's `spinner-frames.ts`, the long tail of spinner sets that ships as a
- *   file for `sigil add` rather than as an export. Walked rather than named, so a
- *   new export is covered without anybody remembering to list it here.
+ * - **What the components export.** Every data export of every
+ *   `@ttylabs/sigil/components/<name>` subpath is walked for its strings -- the spinner
+ *   sets, `OUTCOME_SYMBOLS`, `PROMPT_SYMBOLS`, decrypt's `CP437` and `ASCII` -- along with
+ *   `treeGlyphs()` in every style, and the registry's `spinner-frames.ts`, the long tail of
+ *   spinner sets that ships as a file for `sigil add` rather than as an export. The subpaths
+ *   and not the barrel: the barrel is what an app calls and leaves a component's own
+ *   constants off (SIG-1266), and walking it would stop covering them. Walked rather than
+ *   named, so a new export is covered without anybody remembering to list it here.
  * - **The string literals of `packages/sigil/src/components/`**, because some of
  *   what a component draws is a module-private constant no import can reach:
  *   `markdown.ts`'s task-list boxes `☐` and `☒`, `group-multiselect.ts`'s
@@ -73,14 +75,25 @@ async function exported(): Promise<Map<string, Set<string>>> {
       sources.set(name, strings);
     }
   };
-  for (const [name, value] of Object.entries(components)) {
-    if (typeof value !== 'function') {
-      add(name, value);
+  const manifest = JSON.parse(readFileSync(join(sigil, 'package.json'), 'utf8')) as {
+    exports: Record<string, unknown>;
+  };
+  const subpaths = Object.keys(manifest.exports).filter((key) => key.startsWith('./components/'));
+  expect(subpaths.length, 'the subpaths this walks').toBeGreaterThan(50);
+  // at once: one by one, a loaded macOS runner spent over 10 s on these imports alone
+  const entries: Record<string, unknown>[] = await Promise.all(
+    subpaths.map((subpath) => import(/* @vite-ignore */ `@ttylabs/sigil/${subpath.slice(2)}`))
+  );
+  for (const entry of entries) {
+    for (const [name, value] of Object.entries(entry)) {
+      if (typeof value !== 'function') {
+        add(name, value);
+      }
     }
   }
   for (const guide of ['plain', 'rounded'] as const) {
     for (const ascii of [false, true]) {
-      add(`treeGlyphs('${guide}', ${String(ascii)})`, components.treeGlyphs(guide, { ascii }));
+      add(`treeGlyphs('${guide}', ${String(ascii)})`, treeGlyphs(guide, { ascii }));
     }
   }
   const registry: Record<string, unknown> = await import(
@@ -184,24 +197,29 @@ function uncovered(sources: Map<string, Set<string>>): string[] {
 }
 
 describe('the characters sigil draws', () => {
-  it('should draw every character the components export without a box', async () => {
-    const sources = await exported();
-    // the walk has to have found what it is for, or it would pass on nothing
-    expect([...sources.keys()]).toEqual(
-      expect.arrayContaining([
-        'ARC',
-        'CIRCLE',
-        'CP437',
-        'DOTS',
-        'OUTCOME_SYMBOLS',
-        'PROMPT_SYMBOLS',
-        'spinner-frames STAR',
-        'spinner-frames TOGGLE',
-        "treeGlyphs('rounded', false)",
-      ])
-    );
-    expect(uncovered(sources)).toEqual([]);
-  });
+  // it imports every components subpath, which a loaded runner has taken 9 s over
+  it(
+    'should draw every character the components export without a box',
+    { timeout: 30_000 },
+    async () => {
+      const sources = await exported();
+      // the walk has to have found what it is for, or it would pass on nothing
+      expect([...sources.keys()]).toEqual(
+        expect.arrayContaining([
+          'ARC',
+          'CIRCLE',
+          'CP437',
+          'DOTS',
+          'OUTCOME_SYMBOLS',
+          'PROMPT_SYMBOLS',
+          'spinner-frames STAR',
+          'spinner-frames TOGGLE',
+          "treeGlyphs('rounded', false)",
+        ])
+      );
+      expect(uncovered(sources)).toEqual([]);
+    }
+  );
 
   it("should draw every character in the components' string literals without a box", () => {
     const sources = literals();

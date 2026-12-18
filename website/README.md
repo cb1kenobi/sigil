@@ -129,7 +129,10 @@ file rather than passing unseen -- kept rather than failed on, because `modal` i
 case on purpose. `test/component-captures.test.ts` fails when one has gone stale.
 The list of components is `src/lib/components.ts`, and
 `test/components.test.ts` fails on an export of `@ttylabs/sigil/components`
-that is neither a component there nor a helper with a reason.
+that is neither a component there nor a helper with a reason, and on a listed
+name that no `@ttylabs/sigil/components/<name>` subpath exports. A component's
+`describe*()`, `*View()` and `*State()` are listed on its entry and are on its
+subpath, not the barrel (SIG-1266).
 
 ## Metadata, sitemap and robots.txt
 

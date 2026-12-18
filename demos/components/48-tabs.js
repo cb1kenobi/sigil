@@ -18,7 +18,8 @@
  * keyboard and printed after each step.
  */
 import { createInlineCanvas } from '@ttylabs/sigil/canvas';
-import { describeTabs, keyHelp, Tabs } from '@ttylabs/sigil/components';
+import { keyHelp, Tabs } from '@ttylabs/sigil/components';
+import { describeTabs } from '@ttylabs/sigil/components/tabs';
 import { box, renderToString, text } from '@ttylabs/sigil/element';
 import { createInput, isAbort } from '@ttylabs/sigil/input';
 import { render } from '@ttylabs/sigil/renderer';

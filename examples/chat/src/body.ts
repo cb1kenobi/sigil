@@ -18,7 +18,8 @@
  */
 
 import type { Assistant } from './chat.ts';
-import { highlightCode, markdownView } from '@ttylabs/sigil/components';
+import { highlightCode } from '@ttylabs/sigil/components';
+import { markdownView } from '@ttylabs/sigil/components/markdown';
 import { box, type Element, text } from '@ttylabs/sigil/element';
 import { createEffect } from '@ttylabs/sigil/renderer';
 import { type State, untrack } from '@ttylabs/sigil/signals';

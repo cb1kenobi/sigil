@@ -30,3 +30,5 @@ Read-only: it changes nothing. Idempotent: running it again with the same input 
 | `--commands [dir]` | `string` | The app's command directory, when its entry does not say |
 | `--entry [file]` | `string` | The module declaring the app's schema, when the conventions find the wrong one |
 | `--tree` | `bool` | Print the command tree as it resolved |
+| `--format [name]` | `string` | Present the result in this format |
+| `--json` | `bool` | Present the result as JSON |
