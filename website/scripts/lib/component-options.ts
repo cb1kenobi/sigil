@@ -1,5 +1,5 @@
 import type { ComponentApi, OptionDoc } from '../../src/lib/component-data.ts';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { parseSync } from 'oxc-parser';
 
@@ -29,6 +29,9 @@ import { parseSync } from 'oxc-parser';
 
 /** The declarations, as built: the barrel, which re-exports every component's. */
 const DTS = join(import.meta.dirname, '../../../packages/sigil/dist/components.d.mts');
+
+/** The declarations of each component's own subpath, which hold what the barrel leaves off. */
+const SUBPATH_DTS = join(import.meta.dirname, '../../../packages/sigil/dist/components');
 
 /** The interfaces whose members every mounted component has, listed by name instead. */
 const SHARED = new Set(['MountOptions', 'StyledOptions']);
@@ -356,13 +359,23 @@ function membersOfBody(mod: Module, members: readonly Node[]): Map<string, Optio
 /**
  * The API of one exported component.
  *
- * @param exported - The function or the element, as `@ttylabs/sigil/components` exports it.
+ * @param exported - The function or the element, as `@ttylabs/sigil/components` exports it, or
+ * as the subpath of its component does where the barrel leaves it off (`codeView()`, a builder:
+ * SIG-1266).
  * @returns Its declaration and its options.
  */
 export function componentApi(exported: string): ComponentApi {
-  const found = exportedFrom(moduleAt(DTS), exported);
+  const found =
+    exportedFrom(moduleAt(DTS), exported) ??
+    readdirSync(SUBPATH_DTS)
+      .filter((file) => file.endsWith('.d.mts'))
+      .toSorted()
+      .map((file) => exportedFrom(moduleAt(join(SUBPATH_DTS, file)), exported))
+      .find((it) => it !== undefined);
   if (!found) {
-    throw new Error(`${exported} is not declared in dist/components.d.mts: is it built?`);
+    throw new Error(
+      `${exported} is not declared in dist/components.d.mts or any dist/components/*.d.mts: is it built?`
+    );
   }
   const { mod, node: decl } = found;
 

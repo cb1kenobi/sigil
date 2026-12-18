@@ -16,6 +16,7 @@
 //
 // `isAbort` is on `./components/keys` because copied menus and modals import it from there,
 // and is `./input`'s; the barrel is not a third place for it (SIG-1226).
+export { type CatalogTarget, type PaletteEntry } from './subpaths/catalog.js';
 export {
   type FuzzyMatch,
   fuzzyMatch,
@@ -36,6 +37,7 @@ export {
 export { commandPalette, type PaletteOptions, type PaletteResult } from './subpaths/palette.js';
 export {
   calendar,
+  type CalendarGridOptions,
   type CalendarOptions,
   type DateCheck,
   type DateField,
@@ -82,6 +84,7 @@ export {
   type OutlineEntry,
   type OutlineEnumerator,
   type OutlineItem,
+  type OutlineMarkerInfo,
   type OutlineOptions,
   type OutlineStyle,
 } from './subpaths/outline.js';
@@ -104,8 +107,10 @@ export {
   selectTree,
   type SelectTreeOptions,
   tree,
+  type TreeChildren,
   type TreeChoice,
   type TreeChoiceItem,
+  type TreeGuide,
   type TreeOptions,
   type TreeRoot,
 } from './subpaths/tree.js';
@@ -270,12 +275,13 @@ export {
 } from './subpaths/qrcode.js';
 export { image, type ImageFit, type ImageOptions, type ImageSource } from './subpaths/image.js';
 export { Treemap, type TreemapProps } from './subpaths/treemap.js';
+export { type LogRing } from './subpaths/console-capture.js';
 export {
   type DebugOverlayHandle,
   type DebugOverlayOptions,
   enableDebugOverlay,
 } from './subpaths/debug-overlay.js';
-export { editLine, type EditLineOptions } from './subpaths/editing.js';
+export { type Edit, editLine, type EditLineOptions } from './subpaths/editing.js';
 export {
   ASCII,
   CP437,
@@ -368,6 +374,7 @@ export {
   type MenuEntry,
   type MenuHandle,
   type MenuHost,
+  type MenuInitial,
   type MenuItem,
   type MenuMark,
   type MenuOptions,
@@ -461,6 +468,7 @@ export {
   type Column,
   table,
   type TableCell,
+  type TableCellView,
   type TableOptions,
   type TableRow,
 } from './subpaths/table.js';
@@ -501,6 +509,7 @@ export {
   diffStops,
   type DiffTree,
   type DiffTreeHunk,
+  type DiffViewContent,
   type HunkLinesOptions,
   hunkLinesPatch,
   hunkPatch,
@@ -536,6 +545,7 @@ export {
 } from './subpaths/markdown-parse.js';
 export { MarkdownViewer, type MarkdownViewerProps } from './subpaths/markdown-viewer.js';
 export { markdown, type MarkdownOptions } from './subpaths/markdown.js';
+export { type ControlCondition, type Written } from './subpaths/control.js';
 export { Button, type ButtonProps } from './subpaths/button.js';
 export { Checkbox, type CheckboxProps } from './subpaths/checkbox.js';
 export { type RadioOption, RadioSet, type RadioSetProps } from './subpaths/radio-set.js';

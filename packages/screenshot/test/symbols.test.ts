@@ -81,7 +81,9 @@ async function exported(): Promise<Map<string, Set<string>>> {
   const subpaths = Object.keys(manifest.exports).filter((key) => key.startsWith('./components/'));
   expect(subpaths.length, 'the subpaths this walks').toBeGreaterThan(50);
   for (const subpath of subpaths) {
-    const entry: Record<string, unknown> = await import(`@ttylabs/sigil/${subpath.slice(2)}`);
+    const entry: Record<string, unknown> = await import(
+      /* @vite-ignore */ `@ttylabs/sigil/${subpath.slice(2)}`
+    );
     for (const [name, value] of Object.entries(entry)) {
       if (typeof value !== 'function') {
         add(name, value);

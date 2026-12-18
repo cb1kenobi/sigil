@@ -3,7 +3,8 @@
  *
  * ## What counts as a component
  *
- * **A component is an export of `@ttylabs/sigil/components` that a program calls
+ * **A component is an export of `@ttylabs/sigil/components`, or of its own subpath
+ * when it is only a `*View()` builder (`codeView()`), that a program calls
  * to ask something or to draw something**: a prompt, a function that returns or
  * prints styled text, a live object that draws while work runs (a spinner, a
  * bar), or an element for a full-screen app. Its other forms -- the `View` that
@@ -13,7 +14,7 @@
  * which keeps to what an app calls (SIG-1266): `describe*()`, a `*View()` builder
  * and a `*State()` are `@ttylabs/sigil/components/<name>`'s.
  *
- * Everything else the barrel exports is a **helper**: a guard an app narrows with, a
+ * Everything else the barrel exports, and the plumbing it leaves to a subpath, is a **helper**: a guard an app narrows with, a
  * glyph set it passes in, a parser or encoder it calls on its own. The pieces a prompt
  * of your own is built from are on a subpath too and are listed here under the same
  * reason. Those are listed in `HELPERS` under the reason they are not components.

@@ -302,10 +302,11 @@ describe('the published surface', () => {
 
   describe('the components barrel keeps to what an app uses (SIG-1266)', () => {
     it("should document in the README's components section every name the barrel exports", () => {
-      // stricter than "every export is decided", which a copied component's import settles
-      // across subpaths: the plumbing a component shares is imported by copied components, is
-      // public on its own subpath, and is not what the barrel lists. A name joins the barrel by
-      // being written in `src/components/index.ts` and shown as code in the section about it
+      // a name nobody documented cannot join the barrel, which "every export is decided" lets
+      // through when a copied component imports it from a subpath. It is the floor and not the
+      // rule: the section also shows plumbing as code, so what keeps a documented helper off is
+      // that `src/components/index.ts` is an explicit list (`component-subpaths.test.ts` refuses
+      // an `export *`) and the patterns below
       const shown = documented.get('./components');
       const names = runtime.get('./components') ?? [];
 
@@ -317,13 +318,16 @@ describe('the published surface', () => {
       ).toEqual([]);
     });
 
-    it('should leave describe*() and the *View() builders on their own subpaths', () => {
-      // `describe*()` is for the help and accessibility layers and a `*View()` is the element
-      // a component's function wraps, so neither is what an app calls; each is on the subpath
-      // of its component (`@ttylabs/sigil/components/badge` has `badgeView()`)
+    it('should leave describe*(), the *View() builders and the *State() and *Reveal() helpers on their own subpaths', () => {
+      // `describe*()` is for the help and accessibility layers, a `*View()` is the element a
+      // component's function wraps, and `*State()` and `*Reveal()` are what a view is made of, so
+      // none is what an app calls; each is on the subpath of its component
+      // (`@ttylabs/sigil/components/badge` has `badgeView()`)
       const names = runtime.get('./components') ?? [];
 
-      expect(names.filter((name) => /^describe[A-Z]|^[a-z]\w*View$/.test(name))).toEqual([]);
+      expect(
+        names.filter((name) => /^describe[A-Z]|^[a-z]\w*(?:View|State|Reveal)$/.test(name))
+      ).toEqual([]);
     });
   });
 

@@ -4362,8 +4362,9 @@ the import to write:
 import { createSpinner } from '@ttylabs/sigil/components/spinner';
 ```
 
-`@ttylabs/sigil/components` still exports every component, and what an app calls
-to use one. The difference is what an import loads: the subpath loads the
+`@ttylabs/sigil/components` still exports every component an app calls, and what it
+passes them. A component that is only a `*View()` builder, `codeView()`, is on its
+subpath alone. The difference is what an import loads: the subpath loads the
 component and the stack it is drawn with, and the barrel loads every component.
 In an app run straight from `node_modules`, that was 195 KB over 30 modules and about 9 ms to import the
 spinner on its own, against 496 KB over 110 modules and about 22 ms for the

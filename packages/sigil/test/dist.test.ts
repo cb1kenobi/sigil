@@ -217,7 +217,7 @@ describe('what importing the package costs', () => {
     'menubarControl',
     'Dropdown',
     'markdownView',
-    'qrcode',
+    'encodeQr',
     'commandPalette',
     'noteView',
     'Panel',
