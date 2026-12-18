@@ -1454,10 +1454,12 @@ describe('the inlined packages', () => {
       writeFileSync(join(real, 'package.json'), JSON.stringify({ name: 'the-app' }));
       writeFileSync(join(dep, 'package.json'), JSON.stringify({ name: 'dep' }));
       writeFileSync(join(real, 'src', 'index.js'), '');
+      writeFileSync(join(real, 'src', 'util.js'), '');
       writeFileSync(join(dep, 'index.js'), '');
       const link = join(base, 'link');
       symlinkSync(real, link, 'junction');
-      return { link, modules: [join(real, 'src', 'index.js'), join(dep, 'index.js')], real };
+      const own = ['index.js', 'util.js'].map((name) => join(real, 'src', name));
+      return { link, modules: [...own, join(dep, 'index.js')], real };
     };
 
     it('should list the packages it inlined as it does through its real path', () => {
