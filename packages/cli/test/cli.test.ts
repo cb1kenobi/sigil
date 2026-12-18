@@ -734,6 +734,7 @@ describe('@ttylabs/cli', () => {
         'oclif',
         'ora',
         'picocolors',
+        'prompts',
         'react',
         'slice-ansi',
         'string-width',

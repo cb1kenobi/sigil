@@ -466,6 +466,77 @@ tarball are 1.24 MB of runtime code (`dist/` `.mjs`) and the rest is declaration
 app imports a subpath, not the tarball: `sigil-subpaths` has the static graph of each, from
 1.3 kB (`/suggest`) to 841 kB (`/components`).
 
+## The components suite
+
+`pnpm bench components` ([SIG-1281](https://linear.app/cb1kenobi/issue/SIG-1281)):
+sigil's spinner, progress bar, table and prompts against the packages an ordinary
+command-line program reaches for. This is the path that does not take over the
+screen, which is what the Ink suite is for.
+
+| Component | sigil                                      | Against                                              |
+| --------- | ------------------------------------------ | ---------------------------------------------------- |
+| Spinner   | `createSpinner()`                          | ora                                                  |
+| Progress  | `createProgress()`                         | cli-progress                                         |
+| Table     | `table()`                                  | cli-table3, and `console.table()` as a floor         |
+| Prompts   | `text`, `confirm`, `select`, `multiselect` | @inquirer/prompts, @clack/prompts, Enquirer, prompts |
+
+Eighteen scenarios, one result file each:
+
+- `import-spinner`, `import-progress`, `import-table`, `import-prompts` (spawned): start
+  node, import the component's entry, exit. An empty file is the floor in each.
+- `table-ascii`, `table-cjk`: 1,000 rows by 6 columns, rendered to a string.
+- `spinner-tty`, `spinner-pipe`, `progress-tty`, `progress-pipe`: a thousand updates, on
+  a stream that claims to be a terminal and on one that does not. The bytes and the
+  writes are in each competitor's `notes`: the result format has no field for them.
+- `prompt-<kind>-first-frame` and `prompt-<kind>-answer` for `text`, `confirm`,
+  `select` (200 choices, the 26th is taken) and `multiselect` (200 choices, three are
+  taken). The first is the call until the question is on screen; the second is the
+  first typed key until the value comes back.
+
+```sh
+pnpm bench components            # all eighteen, a few minutes
+pnpm bench components --quick    # to see that it works; not for quoting
+pnpm test                        # includes this suite's correctness tests
+```
+
+**A terminal is a fake one, and the same fake for every library.** `suites/components/
+fake-tty.mjs` is an output stream that claims to be a TTY, counts what it is written
+and keeps nothing during a timed run, plus an input stream a script types into. Every
+library was given it through the option its own documentation names (`stream`,
+`input`/`output`, `stdin`/`stdout`), and none needed a real pty. Colour is forced to
+truecolor while anything draws and put back afterwards, so a run from a terminal and
+a run from a pipe measure the same work.
+
+**What each side is allowed to differ in is reported, not removed.** sigil's
+documented rule for a log -- a spinner writes a line per change, a bar writes a line
+every ten percent -- is not what ora or cli-progress do, and the pipe scenarios exist to
+show it. The rest is in each result's `notes` and in [`AGENTS.md`](AGENTS.md).
+
+### What the suite has found so far
+
+Facts that do not depend on how loaded the machine was; the timings wait for the
+baseline run (SIG-1283) and are not quoted here.
+
+- **`table()` has no borders**, and no option for them, so a bordered table is
+  not-applicable for sigil. The like-for-like row is cli-table3 with its borders taken
+  off; its default borders are a second row in the same result.
+- **cli-progress cannot be made to paint on every update.** It records the value and
+  paints from a timer at ten frames a second, so a loop that never yields draws the
+  first frame and the last. sigil paints every update, so the two do different work by
+  design: 313 bytes in 13 writes against 1,833 in 126 for a thousand updates.
+- **Where there is no terminal they disagree on purpose.** For a thousand spinner updates
+  ora writes two lines (35 bytes) and sigil writes a thousand and two (8,926 bytes);
+  for the bar, cli-progress writes nothing unless `noTTYOutput` is on and sigil writes
+  eleven lines.
+- **On a terminal sigil's spinner writes a seventh of ora's bytes** for the same
+  thousand updates (6,247 bytes in 1,009 writes against 45,989 in 5,009), because its
+  canvas writes what changed and ora clears and redraws the line.
+- **Enquirer's Ctrl-C throws on node 26** (`ERR_USE_AFTER_CLOSE` from a `pause()` on a
+  readline interface it just closed), so no scenario cancels a prompt.
+
+The byte counts are for macOS with a Unicode locale; sigil draws ASCII spinner frames
+where `unicodeSupported()` says no.
+
 ## Files
 
 - [`AGENTS.md`](AGENTS.md): the decisions, and the measurements behind them.
