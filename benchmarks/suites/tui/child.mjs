@@ -98,6 +98,8 @@ async function main() {
   throw new Error(`Unknown scenario ${scenario}`);
 }
 
-process.stdout.write(`\n${MARK}${JSON.stringify(await main())}\n`);
-// Ink leaves handles behind a frame loop, and a benchmark's child has nothing left to say
-process.exit(0);
+const output = `\n${MARK}${JSON.stringify(await main())}\n`;
+// exit once the write has been flushed: a pipe takes a few tens of kilobytes at a time, and a
+// process that exits first leaves the rest of the line unwritten. Ink leaves handles behind a
+// frame loop, so the process ends itself and does not wait for them
+process.stdout.write(output, () => process.exit(0));

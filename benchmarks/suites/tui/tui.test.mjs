@@ -129,6 +129,20 @@ describe('the screens', () => {
   });
 });
 
+describe("a contender's process", () => {
+  it('should write all of a result that is larger than a pipe holds before it exits', async () => {
+    // a pipe takes tens of kilobytes at a time and a process that exits at once leaves the rest
+    // of the line behind, which a full run met and a quick one, with a tenth of the samples, did not
+    const result = await runChild('static', { name: 'sigil', framework: 'sigil' }, [
+      '--static-ms',
+      '1500',
+    ]);
+
+    expect(result.ms.length).toBeGreaterThan(5000);
+    expect(JSON.stringify(result).length).toBeGreaterThan(100_000);
+  });
+});
+
 describe('an Ink contender', () => {
   it.each(['production', 'development'])(
     'should load the %s build of React, which NODE_ENV picks when it loads',
