@@ -44,6 +44,21 @@ describe('the parse scenarios', () => {
     ]);
   });
 
+  it('should have Commander, cac, Clipanion and parseArgs refuse an undeclared option, and the rest accept it', async () => {
+    // the results' notes say so, and cac only does it because its commands carry an action
+    const refused = [];
+    for (const framework of frameworks) {
+      const spec = framework.scenarios.flags;
+      try {
+        await spec.parse(spec.build({ rejecting: true }), ['--alpha', '--nope']);
+      } catch {
+        refused.push(framework.name);
+      }
+    }
+
+    expect(refused).toStrictEqual(['commander', 'cac', 'clipanion', 'util.parseArgs']);
+  });
+
   it('should have an error with the unknown command in it from every framework that takes errors', async () => {
     const taking = frameworks.filter((framework) => framework.scenarios.errors);
     expect(taking.map((framework) => framework.name)).toStrictEqual([

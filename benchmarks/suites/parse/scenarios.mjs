@@ -22,8 +22,9 @@
  * - **The handler a command declares does nothing but capture.** Commander and
  *   citty tell a program what matched by calling its action, and sigil by
  *   calling `run()`; each is given a handler that returns what it was handed.
- *   Clipanion's `process()` and cac's `parse({ run: false })` return the match
- *   without running anything, and that is the entry that is timed.
+ *   cac validates and calls an action that does nothing; Clipanion's
+ *   `process()` returns the match without running anything, and yargs records
+ *   the match in the builder of the command that was reached.
  */
 
 /** @typedef {'flags' | 'typed' | 'subcommands' | 'inherited' | 'wide-tree' | 'variadic' | 'errors'} ScenarioName */

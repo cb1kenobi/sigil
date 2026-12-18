@@ -90,7 +90,8 @@ function run({ program, out }, argv) {
 
 export const scenarios = {
   flags: {
-    build() {
+    /** @param {{ rejecting?: boolean }} [options] - Throw instead of exiting, for the check on an undeclared option. */
+    build({ rejecting = false } = {}) {
       const out = { value: undefined };
       const program = new Command('app')
         .option('--alpha')
@@ -100,6 +101,9 @@ export const scenarios = {
         .option('--epsilon')
         .option('--host <host>')
         .option('--name <name>');
+      if (rejecting) {
+        program.exitOverride().configureOutput({ writeErr() {}, outputError() {} });
+      }
       record(program, out);
       return { program, out };
     },

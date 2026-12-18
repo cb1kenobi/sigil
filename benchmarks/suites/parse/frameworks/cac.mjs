@@ -8,7 +8,10 @@ import { wideBooleans, wideNames, wideValued } from '../scenarios.mjs';
  * missing argument) and calls the command's action, which here does nothing.
  * `{ run: false }` was tried first and skips that validation (the checks are in
  * cac's `runMatchedCommand()`), which would have timed cac doing less than the
- * frameworks that validate. cac's argv is `process.argv`'s shape, so the two
+ * frameworks that validate. The flags scenario is a default command, `cli.command('')`,
+ * so that it has an action to validate for; cac's README shows global options and
+ * bracketed default commands, and a default command makes cac tokenize twice,
+ * which is its real cost for one. cac's argv is `process.argv`'s shape, so the two
  * leading entries are the ones `process.argv` would hold; they are part of the
  * argument to the call and not something the benchmark prepares.
  *
