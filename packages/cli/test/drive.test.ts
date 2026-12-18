@@ -598,6 +598,27 @@ describe('a server that ends', () => {
     }
   );
 
+  it('should answer the pid of the program it started', { timeout: SLOW }, async () => {
+    // node-pty on Windows names the pid only once the program has started, and an
+    // answer built before then said 0, which an agent signalling it reads as its own group
+    const client = new McpClient();
+    await client.initialize();
+    const answer = await client.call('app_start', {
+      args: [fixture('hold.mjs')],
+      command: process.execPath,
+    });
+    expect(answer.isError, answer.content[0]?.text).toBeUndefined();
+    const id = sessionOf(answer);
+    const screen = await client.text('app_wait', { session: id, text: 'pids ', timeout_ms: BOOT });
+    const [, program] = /pids (\d+) /.exec(screen) ?? [];
+    expect(program, screen).toBeDefined();
+    expect(answer.structuredContent?.pid).toBe(Number(program));
+    expect(answer.content[0]?.text).toContain(`(pid ${program})`);
+    await client.call('app_stop', { force: true, session: id });
+    client.close();
+    await client.exited;
+  });
+
   // a stop that outlives the hangup, or skips it, hands the pty a SIGKILL -- which node-pty
   // refuses on Windows and @ttylabs/pty drops there, so this is asked on every platform
   for (const force of [true, false]) {
