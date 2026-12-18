@@ -77,9 +77,12 @@ export async function runOnce(contender, { rss = false, timeoutMs = 20_000 } = {
       env,
       rows: FIRST_FRAME.rows,
     });
+    // @ttylabs/pty hands over bytes, whichever backend reads the terminal (node-pty's
+    // strings are encoded before they arrive), so `length` is what the process wrote in
+    // bytes, as the frame scenarios count it with `Buffer.byteLength`
     pty.onData((data) => {
       bytes += data.length;
-      const text = typeof data === 'string' ? data : decoder.decode(data, { stream: true });
+      const text = decoder.decode(data, { stream: true });
       alternate ||= text.includes(ENTER_ALTERNATE);
       if (ms === undefined) {
         seen += text;

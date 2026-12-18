@@ -188,6 +188,18 @@ describe('the first frame', () => {
     expect(bytes).toBeGreaterThanOrEqual('Static render'.length);
   });
 
+  it('should count what a border writes in bytes, not in characters', async () => {
+    // `\u256d\u2500\u256e` is three characters and nine bytes: a count of characters would read
+    // every rounded border of the static tree as a third of what went down the pty
+    const script = fixture(
+      'process.stdout.write("\\u256d\\u2500\\u256e Static render\\r\\n"); setTimeout(() => {}, 30);'
+    );
+
+    const { bytes } = await runOnce({ name: 'border', script, env: {} });
+
+    expect(bytes).toBeGreaterThanOrEqual(Buffer.byteLength('\u256d\u2500\u256e Static render\r\n'));
+  });
+
   it('should run a contender the same whether or not the shell is in CI', async () => {
     // Ink draws only at the end when CI is set, so a first frame timed under it is a
     // different mode's; the fixture is the real one and the variable is the shell's
