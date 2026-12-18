@@ -35,8 +35,10 @@ import {
   addonPlugin,
   addonsBesidePlugin,
   ExternalizeAddons,
+  InstallHook,
   type Addon,
   type AddonExternal,
+  type BuiltHookPlan,
 } from './addons.ts';
 import { planExtensions } from './bundled-extensions.ts';
 import {
@@ -57,6 +59,7 @@ import { escapeChunks } from './escape-chunks.ts';
 import { EXTENSION_FILE, SHARED_EXTENSION_FILE } from './extension.ts';
 import { generateBin, generateExtension, specifier, type GenerateBinOptions } from './generate.ts';
 import { nameRestorer } from './keep-names.ts';
+import { carriedAddons, runtimeNeeds } from './native-packages.ts';
 import { MODULE_RE, parses, parseTree } from './parse-module.ts';
 import {
   createShaker,
@@ -305,6 +308,12 @@ export interface BundleOptions {
    * the same answer a package nobody listed gets. `BundleResult.addonExternals` says which.
    */
   readonly carryAddons?: readonly string[];
+  /**
+   * What the built app's loader hook is given (SIG-1261). `bundleApp()` makes it: the addons of
+   * `carryAddons` are known up front, and what the inlined packages declare only once a pass has
+   * seen the graph, so a caller leaves it out. Ignored with `addons`, whose binary has its own hook.
+   */
+  readonly hook?: BuiltHookPlan;
   /** The tree to bake into the generated entry. */
   readonly tree: ResolvedTree;
   /**
@@ -519,33 +528,46 @@ export interface BundleResult {
  * the second runs with those packages in `external` (SIG-1249). Nothing is written by the first,
  * so what a refused build leaves in the output directory is what it always left.
  *
+ * What the built app's loader hook is to be given is the same kind of fact, asked the same way
+ * (SIG-1261): which names the inlined packages declare and the bundle did not inline is read off the
+ * graph, so a pass that finds some stops and the next one has the hook in it. An app whose inlined
+ * packages declare nothing of the kind is bundled once, and has no hook.
+ *
  * @param options - The app, the tree, and where the output goes.
  * @returns What it wrote.
  */
 export async function bundleApp(options: BundleOptions): Promise<BundleResult> {
-  try {
-    return await bundleOnce(options);
-  } catch (error: unknown) {
-    if (!(error instanceof ExternalizeAddons)) {
-      throw error;
-    }
+  let next = options;
+  let externals: readonly AddonExternal[] | undefined;
 
-    const again = await bundleOnce({
-      ...options,
-      external: [...(options.external ?? []), ...error.found.map((one) => one.package)],
-    }).catch((second: unknown) => {
-      // leaving a package out that did not leave the addon out is a build the caller cannot be
-      // told to repeat, so it is said as what it is and never as the retry's own signal
-      if (second instanceof ExternalizeAddons) {
-        throw new CLIError(
-          `Cannot build: leaving ${second.found.map((one) => escapeValue(one.package)).join(', ')} as an import did not leave out the native addon ${second.found.flatMap((one) => one.addons.map((file) => escapeValue(file))).join(', ')}, so there is no package to import it from. List the package that loads it in "build.addons" in sigil.json to carry it, or run "sigil package", which carries the addon inside the binary.`
-        );
+  // at most three passes: one that learns what to leave out, one that learns what the app's loader
+  // hook is to be told, and the one that writes. Each question is asked of one pass only
+  for (;;) {
+    try {
+      const done = await bundleOnce(next);
+
+      return externals === undefined ? done : { ...done, addonExternals: externals };
+    } catch (error: unknown) {
+      if (error instanceof ExternalizeAddons) {
+        // leaving a package out that did not leave the addon out is a build the caller cannot be
+        // told to repeat, so it is said as what it is and never as the retry's own signal
+        if (externals !== undefined) {
+          throw new CLIError(
+            `Cannot build: leaving ${error.found.map((one) => escapeValue(one.package)).join(', ')} as an import did not leave out the native addon ${error.found.flatMap((one) => one.addons.map((file) => escapeValue(file))).join(', ')}, so there is no package to import it from. List the package that loads it in "build.addons" in sigil.json to carry it, or run "sigil package", which carries the addon inside the binary.`
+          );
+        }
+
+        externals = error.found;
+        next = {
+          ...next,
+          external: [...(next.external ?? []), ...error.found.map((one) => one.package)],
+        };
+      } else if (error instanceof InstallHook) {
+        next = { ...next, hook: error.plan };
+      } else {
+        throw error;
       }
-
-      throw second;
-    });
-
-    return { ...again, addonExternals: error.found };
+    }
   }
 }
 
@@ -565,6 +587,7 @@ async function bundleOnce(options: BundleOptions): Promise<BundleResult> {
     extension = false,
     external = [],
     form = 'esm',
+    hook: settled,
     out,
     outputs = [],
     safelist,
@@ -655,10 +678,34 @@ async function bundleOnce(options: BundleOptions): Promise<BundleResult> {
   const embedding = addonRuntime
     ? addonPlugin({ hook: addonHook, input, runtime: addonRuntime })
     : undefined;
+  // what a built app's loader hook is given: the addons of the packages that are listed, which the
+  // manifests say, and what the inlined packages declare, which is for a pass that has seen the
+  // graph to say (SIG-1261). The shared form of an extension imports its runtime from the host, which
+  // may not have the helper, so it has none
+  const carried =
+    addonRuntime || shared || settled !== undefined || !carryAddons.length
+      ? undefined
+      : carriedAddons(app.root, carryAddons);
   const beside = addonRuntime
     ? undefined
     : addonsBesidePlugin({
         carry: carryAddons,
+        discover:
+          settled !== undefined || shared
+            ? undefined
+            : (ids) =>
+                runtimeNeeds(
+                  inlinedDirectories(app.root, ids.filter((id) => isAbsolute(id)).map(landsAt)),
+                  external
+                ),
+        hook:
+          shared || addonRuntime
+            ? undefined
+            : (settled ??
+              (carried?.addons.length
+                ? { addons: carried.addons, listed: carried.matched, needs: {}, via: {} }
+                : undefined)),
+        input,
         // an error is thrown as itself, so the pass that catches it can read what it holds
         refuse(error) {
           refused = error.message;

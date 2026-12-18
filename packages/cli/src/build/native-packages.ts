@@ -26,14 +26,20 @@ import {
   addonName,
   binaryKind,
   manifestVersion,
+  targetLibc,
 } from './addons.ts';
-import type { Target } from './compile.ts';
+import { hostTarget, type Target } from './compile.ts';
 import { CLIError } from '@ttylabs/sigil';
 import { escapeControls } from '@ttylabs/sigil/error-handler';
-import { ADDON_REGISTRY_KEY, type AddonManifestEntry } from '@ttylabs/sigil/internal/addon';
+import {
+  ADDON_REGISTRY_KEY,
+  type AddonManifestEntry,
+  installedPackage as installedAt,
+} from '@ttylabs/sigil/internal/addon';
+import { byCodeUnit } from '@ttylabs/sigil/reference';
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
-import { basename, dirname, join, relative, sep } from 'node:path';
+import { readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { basename, join, relative, sep } from 'node:path';
 
 /** What a package says about where it runs. */
 export interface PlatformFields {
@@ -160,25 +166,6 @@ function readPackage(dir: string):
     };
   } catch {
     return undefined;
-  }
-}
-
-/**
- * Finds an installed package the way node does: in the `node_modules` of the directory it is asked
- * from and of each directory above it. pnpm's layout needs nothing more, since a package's own
- * dependencies are beside its real directory.
- */
-function installedAt(from: string, name: string): string | undefined {
-  for (let at = from; ; at = dirname(at)) {
-    const candidate = join(at, 'node_modules', ...name.split('/'));
-
-    if (existsSync(join(candidate, 'package.json'))) {
-      return candidate;
-    }
-
-    if (dirname(at) === at) {
-      return undefined;
-    }
   }
 }
 
@@ -398,7 +385,7 @@ function installAdvice(target: Target, libc: Libc | undefined): string {
  * Refuses a target that a package picks its addon for by platform, and has none installed for.
  *
  * A package that names a platform package for each platform in `optionalDependencies` -- napi-rs's
- * layout, and `@harperfast/rocksdb-js`'s -- loads the one for the machine it runs on. When **none
+ * layout, and that of a package that resolves its platform package by a name it builds at run time -- loads the one for the machine it runs on. When **none
  * that is installed is for the target** -- some are for other platforms, or none is installed at all,
  * as after an install that skipped the optional dependencies -- the binary would not carry an addon
  * for the platform it is built for and die the first time it is used there, with the build having
@@ -679,4 +666,145 @@ export function bunPrelude(embeds: readonly Embed[]): string {
   );
 
   return `${lines.join('\n')}\n`;
+}
+
+/**
+ * The addons of the packages `build.addons` lists, for `sigil build` to copy beside its output and
+ * its app's loader hook to answer with (SIG-1261).
+ *
+ * A listed name is a package the app depends on, and its **installed tree** is what is carried:
+ * the package and whatever it depends on, optional dependencies included, which is how a loader's
+ * platform package -- never imported, so never in the graph -- is reached. A name matches the
+ * package's own, or the directory the app installed it under, which differ for an alias. Only what
+ * is for the machine doing the build is carried (`addonsFor()`, held to the host's platform,
+ * architecture and C library), because `sigil build` is not tied to a target and its output runs
+ * where it was built.
+ *
+ * @param root - The app's root.
+ * @param listed - `build.addons`.
+ * @returns The files, and the listed names whose own tree carries at least one of them.
+ */
+export function carriedAddons(
+  root: string,
+  listed: readonly string[]
+): { readonly addons: PackageAddon[]; readonly matched: string[] } {
+  const wanted = new Set(listed);
+  const roots = new Map<string, string>();
+  const matched = new Set<string>();
+
+  for (const one of dependencyTree(root)) {
+    if (wanted.has(one.name)) {
+      roots.set(one.dir, one.name);
+    }
+  }
+
+  // by the name the app installed it under, which is not the package's own for an alias
+  for (const name of listed) {
+    const at = installedAt(root, name);
+    const read = at === undefined ? undefined : readPackage(at);
+
+    if (read !== undefined) {
+      roots.set(read.dir, name);
+    }
+  }
+
+  const tree = new Map<string, TreePackage>();
+  const trees = new Map<string, TreePackage[]>();
+  for (const [dir, name] of roots) {
+    const own = dependencyTree(dir, [dir]);
+    trees.set(name, [...(trees.get(name) ?? []), ...own]);
+    for (const one of own) {
+      tree.set(one.dir, one);
+    }
+  }
+
+  try {
+    const target = hostTarget();
+    const libc = targetLibc(target);
+
+    // a listed name is matched when its own tree carries something, which is what keeps a package
+    // that carries nothing warned about when another listed package carries a file
+    for (const [name, own] of trees) {
+      if (addonsFor(own, target, libc).length > 0) {
+        matched.add(name);
+      }
+    }
+
+    return { addons: addonsFor([...tree.values()], target, libc), matched: [...matched] };
+  } catch {
+    // a host this toolchain cannot name has no target to hold a file to: nothing is carried that
+    // the graph did not reach, which is what a build did before this
+    return { addons: [], matched: [] };
+  }
+}
+
+/**
+ * What a built app's inlined packages look for at run time that the bundle cannot be shown
+ * (SIG-1261): every name they declare in `dependencies` or `optionalDependencies` that the bundle
+ * did not inline.
+ *
+ * Read from the manifests of the packages the bundle took code from and nothing else -- not from
+ * the source, which a name built at run time is not in, and not from a `.node` file's presence. A
+ * name that **was** inlined is answered by the bundle and is left out, and so is one the app leaves
+ * as an import by `external`, which resolves from the output as it always did. Every other name is
+ * in, installed or not: a platform package that is not installed here is the one that is where the
+ * app is run on another machine.
+ *
+ * @param directories - The packages the bundle inlined, by directory (`inlinedDirectories()`).
+ * @param external - The names the build leaves as imports.
+ * @returns For each name the packages that declare it, and for each of those packages the packages
+ *   that declare it in turn, which is how it is found when the app does not depend on it directly.
+ */
+export function runtimeNeeds(
+  directories: readonly string[],
+  external: readonly string[] = []
+): {
+  readonly needs: Record<string, string[]>;
+  readonly via: Record<string, string[]>;
+} {
+  const packages = directories.flatMap((dir) => {
+    const read = readPackage(dir);
+    return read === undefined
+      ? []
+      : [{ declared: [...read.required, ...read.optionalNames], name: read.name }];
+  });
+  const inlined = new Set(packages.map((one) => one.name));
+  const left = (name: string): boolean =>
+    external.some((one) => name === one || name.startsWith(`${one}/`));
+  const needs = new Map<string, Set<string>>();
+  const declaring = new Map<string, Set<string>>();
+
+  for (const one of packages) {
+    for (const name of one.declared) {
+      if (!inlined.has(name) && !left(name)) {
+        needs.set(name, (needs.get(name) ?? new Set()).add(one.name));
+      }
+
+      declaring.set(name, (declaring.get(name) ?? new Set()).add(one.name));
+    }
+  }
+
+  // read back as plain objects, which a map's keys cannot be confused with a prototype's
+  const listed = (map: ReadonlyMap<string, ReadonlySet<string>>): Record<string, string[]> =>
+    Object.fromEntries(
+      [...map]
+        .sort(([one], [other]) => byCodeUnit(one, other))
+        .map(([name, set]) => [name, [...set].sort(byCodeUnit)])
+    );
+
+  // for each package a name is looked for through, who declares it, and then who declares those:
+  // the chain up to something the app depends on directly, which is where a package is found from
+  const through = new Map<string, ReadonlySet<string>>();
+  const queue = [...new Set([...needs.values()].flatMap((set) => [...set]))];
+
+  for (const name of queue) {
+    const above = declaring.get(name);
+
+    if (above !== undefined && !through.has(name)) {
+      through.set(name, above);
+      queue.push(...above);
+    }
+  }
+
+  return { needs: listed(needs), via: listed(through) };
 }

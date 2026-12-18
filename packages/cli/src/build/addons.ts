@@ -19,6 +19,8 @@
  * `sigil build` has the other answer to the same `.node` file (SIG-1249), at the end of this file:
  * there is no binary to carry it in, so the packages the app lists in `build.addons` have their
  * addons copied beside the output, and every other package that reaches one is left as an import.
+ * A package that finds its addon at run time reaches none, so the built app also installs the loader
+ * hook (SIG-1261), made by the same plugin.
  */
 
 import { isHostTarget, type Runtime, type Target } from './compile.ts';
@@ -29,7 +31,7 @@ import { ADDON_REQUIRE_PRELUDE } from '@ttylabs/sigil/internal/addon';
 import { createHash } from 'node:crypto';
 import { closeSync, openSync, readFileSync, readSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import type { Plugin } from 'rolldown';
+import type { Plugin, TransformPluginContext } from 'rolldown';
 
 /** The subpath of `@ttylabs/sigil` the generated modules import. */
 const HELPER = '@ttylabs/sigil/internal/addon';
@@ -481,6 +483,32 @@ export interface AddonPluginOptions {
 /** The module id of what installs the hook, which the entry imports first. */
 const HOOK_MODULE = 'sigil:addon-hook';
 
+/** What a plugin hook can ask of the bundler, which is all the helper needs. */
+interface Resolver {
+  resolve(id: string, importer: string): Promise<{ id: string } | null>;
+}
+
+/**
+ * The helper module, resolved from the entry's directory, which is where an app finds it.
+ *
+ * @param context - The plugin context.
+ * @param input - The module the bundle starts at.
+ * @returns Its id, or `undefined` when the app's `@ttylabs/sigil` has no `internal/addon`.
+ */
+async function helperFor(context: Resolver, input: string): Promise<string | undefined> {
+  return (await context.resolve(HELPER, input))?.id;
+}
+
+/**
+ * The module with an `import` of the hook put before everything else in it, after a hashbang,
+ * which is only a hashbang on the first line.
+ */
+function withHookImport(code: string): string {
+  const line = code.startsWith('#!') ? code.indexOf('\n') + 1 || code.length : 0;
+
+  return `${code.slice(0, line)}import ${JSON.stringify(HOOK_MODULE)};\n${code.slice(line)}`;
+}
+
 /**
  * What a module made for a package that imports `node-gyp-build` or `bindings` is called:
  * `sigil:loader/<which>/<its version>/<the importing package>`. The version is part of it because two
@@ -534,19 +562,16 @@ export function addonPlugin(options: AddonPluginOptions): {
   const served = new Set<string>();
 
   /** The helper, which the entry's directory is where an app resolves it from. */
-  const helperOf = async (
-    context: { resolve(id: string, importer: string): Promise<{ id: string } | null> },
-    id: string
-  ): Promise<string> => {
-    const helper = await context.resolve(HELPER, input);
+  const helperOf = async (context: Resolver, id: string): Promise<string> => {
+    const helper = await helperFor(context, input);
 
-    if (!helper) {
+    if (helper === undefined) {
       throw new CLIError(
         `Cannot embed the native addon ${escapeControls(id)}: the app's @ttylabs/sigil has no ${HELPER}, which a packaged binary loads it with. Install the @ttylabs/sigil version @ttylabs/cli was built with.`
       );
     }
 
-    return helper.id;
+    return helper;
   };
 
   const plugin: Plugin = {
@@ -598,11 +623,7 @@ export function addonPlugin(options: AddonPluginOptions): {
           return null;
         }
 
-        // after a hashbang, which is only a hashbang on the first line
-        const line = code.startsWith('#!') ? code.indexOf('\n') + 1 || code.length : 0;
-        const first = `import ${JSON.stringify(HOOK_MODULE)};\n`;
-
-        return { code: `${code.slice(0, line)}${first}${code.slice(line)}`, map: null };
+        return { code: withHookImport(code), map: null };
       },
     },
 
@@ -968,8 +989,55 @@ function manifestName(directory: string): string | undefined {
   }
 }
 
+/** One `.node` file the loader hook of a built app answers with. */
+export interface HookAddon {
+  /** The file, with its links followed. */
+  readonly file: string;
+  /** Whether it is what `require('<package>')` is. */
+  readonly main: boolean;
+  /** The package it is in. */
+  readonly package: string;
+  /** Where it is in the package, with `/` for a separator. */
+  readonly path: string;
+  readonly version: string;
+}
+
+/**
+ * What the loader hook of a built app is given (SIG-1261).
+ *
+ * Known in two halves: the addons are a fact about the manifests the app lists, known before the
+ * graph, and what the inlined packages declare is a fact about the graph, known when it is
+ * complete -- which is why `needs` can only be filled in by a pass that has seen one.
+ */
+export interface BuiltHookPlan {
+  /** The addons of the packages `build.addons` lists, copied beside the output. */
+  readonly addons: readonly HookAddon[];
+  /** The listed names whose installed tree carries an addon for the host, which is a name that is not unused. */
+  readonly listed: readonly string[];
+  /** The names the inlined packages declare and the bundle did not inline, and who declares each. */
+  readonly needs: Readonly<Record<string, readonly string[]>>;
+  /** For each package that declares one, the packages that declare it in turn. */
+  readonly via: Readonly<Record<string, readonly string[]>>;
+}
+
 /** What a build that carries addons needs to know. */
 export interface BesideOptions {
+  /**
+   * What the app's loader hook is to be given, when something is (SIG-1261): the module is made
+   * and the entry imports it. Left out when there is nothing to answer for -- the app then installs
+   * no hook and imports no part of one.
+   */
+  readonly hook?: BuiltHookPlan;
+  /**
+   * Asked once the graph is complete, to say what the inlined packages declare. Given only to a
+   * pass that does not have it yet (`hook` carries it otherwise): when it finds something, the pass
+   * stops with an `InstallHook` for `bundleApp()` to run again with it.
+   *
+   * @param modules - The id of every module in the graph.
+   */
+  readonly discover?: (modules: readonly string[]) => Pick<BuiltHookPlan, 'needs' | 'via'>;
+  /** The module the bundle starts at, which is where the helper is looked for from. */
+  readonly input: string;
   /**
    * The packages whose addons are carried: `build.addons`.
    *
@@ -1024,6 +1092,25 @@ export class ExternalizeAddons extends Error {
 }
 
 /**
+ * The refusal that makes a build run again with the loader hook installed (SIG-1261).
+ *
+ * What the inlined packages declare is only known once the graph is, and the module that makes the
+ * hook is part of the graph, so the first pass stops at the end of the build -- before anything is
+ * rendered or written -- and says what the second is to install. An app whose inlined packages
+ * declare nothing the bundle left out never sees it and is bundled once. Never reaches a user.
+ */
+export class InstallHook extends Error {
+  /** What the second pass installs. */
+  readonly plan: BuiltHookPlan;
+
+  constructor(plan: BuiltHookPlan) {
+    super('Installing a loader hook for what the inlined packages look for at run time');
+    this.name = 'InstallHook';
+    this.plan = plan;
+  }
+}
+
+/**
  * The plugin for `sigil build`: carry the addons of the packages the app lists, beside the output
  * (SIG-1249).
  *
@@ -1048,6 +1135,14 @@ export class ExternalizeAddons extends Error {
  * that is the one the app's own manifest has to name for a package manager to install: leaving the
  * loader out instead would leave an import that resolves from the package that is no longer there.
  *
+ * A package that finds its addon at run time -- by a name it builds from `process` -- reaches no
+ * `.node` file, and once inlined it looks from `dist/` and finds nothing (SIG-1261). So the entry
+ * also imports a module that installs `installBuildHook()` with what the build knows: the addons of
+ * the listed packages' installed trees, which this writes beside the output whether the graph
+ * reached them or not, and the names the inlined packages declare that the bundle did not inline.
+ * The second is only known once the graph is, which is why `discover` and `InstallHook` exist; an
+ * app that needs neither has no such module.
+ *
  * @param options - Which packages, which app, and where a refusal goes.
  * @returns The plugin, what it carried, and the listed packages that matched no addon.
  */
@@ -1056,9 +1151,13 @@ export function addonsBesidePlugin(options: BesideOptions): {
   readonly plugin: Plugin;
   readonly unused: () => readonly string[];
 } {
-  const { carry, refuse } = options;
+  const { carry, discover, hook, input, refuse } = options;
   const root = realpathOf(options.root);
   const loaded = new Map<string, Addon>();
+  /** What was written beside the output, by the name it was written under: once, whoever asked first. */
+  const emitted = new Map<string, string>();
+  /** What the hook answers with, which the graph did not reach and is not asked about. */
+  const carriedByTree = new Map<string, Addon>();
   const owners = new Map<string, string | undefined>();
   /** The package names the app's own code imports, by the module each resolved to. */
   const imported = new Map<string, Set<string>>();
@@ -1101,6 +1200,53 @@ export function addonsBesidePlugin(options: BesideOptions): {
     return directory === undefined ? undefined : manifestName(directory);
   };
 
+  /** Writes a file beside the output, or says where it already is. */
+  const emit = (
+    context: { emitFile(file: { fileName: string; source: Uint8Array; type: 'asset' }): string },
+    key: string,
+    bytes: Uint8Array
+  ): string => {
+    let reference = emitted.get(key);
+
+    if (reference === undefined) {
+      reference = context.emitFile({ fileName: key, source: bytes, type: 'asset' });
+      emitted.set(key, reference);
+    }
+
+    return reference;
+  };
+
+  /** What the build knows of a `.node` file, which is what its note and its checks read. */
+  const record = (
+    into: Map<string, Addon>,
+    file: string,
+    bytes: Uint8Array,
+    owner: Pick<Addon, 'package' | 'path' | 'version'>
+  ) => {
+    const hash = createHash('sha256').update(bytes).digest('hex');
+    const name = addonName(file);
+    const kind = binaryKind(bytes);
+    const key = addonKey(name, hash);
+
+    into.set(file, {
+      arches: kind.arches,
+      dependents: [],
+      file,
+      hash,
+      importers: [],
+      key,
+      libc: kind.libc,
+      name,
+      package: owner.package,
+      path: owner.path,
+      platform: kind.platform,
+      size: bytes.byteLength,
+      version: owner.version,
+    });
+
+    return { hash, key };
+  };
+
   const plugin: Plugin = {
     name: 'sigil:addons-beside',
 
@@ -1114,6 +1260,10 @@ export function addonsBesidePlugin(options: BesideOptions): {
     resolveId: {
       filter: { id: /^[@\w]/ },
       async handler(source: string, importer: string | undefined) {
+        if (source === HOOK_MODULE) {
+          return hook === undefined ? null : { id: HOOK_MODULE };
+        }
+
         if (
           importer === undefined ||
           !isAbsolute(importer) ||
@@ -1138,32 +1288,73 @@ export function addonsBesidePlugin(options: BesideOptions): {
       },
     },
 
-    load: {
-      filter: { id: /\.node$/ },
-      handler(id: string) {
-        const bytes = readFileSync(id);
-        const hash = createHash('sha256').update(bytes).digest('hex');
-        const name = addonName(id);
-        const kind = binaryKind(bytes);
-        const key = addonKey(name, hash);
+    /**
+     * The entry imports the hook module first, so it runs before any module that resolves
+     * something. Registered only for a build with a hook, so every other build does not cross into
+     * JavaScript for each module to be told nothing.
+     */
+    ...(hook === undefined
+      ? {}
+      : {
+          transform: {
+            filter: { id: { include: [/./] } },
+            handler(this: TransformPluginContext, code: string, id: string) {
+              return this.getModuleInfo(id)?.isEntry
+                ? { code: withHookImport(code), map: null }
+                : null;
+            },
+          },
+        }),
 
-        loaded.set(id, {
-          arches: kind.arches,
-          dependents: [],
-          file: id,
-          hash,
-          importers: [],
-          key,
-          libc: kind.libc,
-          name,
+    load: {
+      filter: { id: /(?:\.node|^sigil:addon-hook)$/ },
+      async handler(id: string) {
+        if (id === HOOK_MODULE) {
+          const helper = await helperFor(this, input);
+
+          if (hook === undefined) {
+            return null;
+          }
+
+          if (helper === undefined) {
+            throw new CLIError(
+              `Cannot install the loader hook the inlined packages need: the app's @ttylabs/sigil has no ${HELPER}, which installs it. Install the @ttylabs/sigil version @ttylabs/cli was built with.`
+            );
+          }
+
+          // every file of the packages that are listed, which is not the graph's to say: a
+          // platform package the loader names at run time is in none. Written once, under the
+          // name that is made of its bytes, whether the graph reached it too or not
+          const addons = hook.addons.map((one) => {
+            const bytes = readFileSync(one.file);
+            const { hash, key } = record(carriedByTree, one.file, bytes, one);
+
+            return `{ file: import.meta.ROLLUP_FILE_URL_${emit(this, key, bytes)}, hash: ${JSON.stringify(hash)}, main: ${one.main}, package: ${JSON.stringify(one.package)}, path: ${JSON.stringify(one.path)}, version: ${JSON.stringify(one.version)} }`;
+          });
+
+          return {
+            code: [
+              `import { installBuildHook } from ${JSON.stringify(helper)};`,
+              `installBuildHook({`,
+              `  addons: [${addons.join(', ')}],`,
+              // where the bundle is, which is where an installed package is looked for from
+              `  base: import.meta.url,`,
+              `  needs: ${JSON.stringify(hook.needs)},`,
+              `  via: ${JSON.stringify(hook.via)},`,
+              `});`,
+            ].join('\n'),
+            moduleType: 'js',
+          };
+        }
+
+        const bytes = readFileSync(id);
+        const { key } = record(loaded, id, bytes, {
           package: nameOf(packageDirOf(id)),
           path: relative(packageDirOf(id), id).split(sep).join('/'),
-          platform: kind.platform,
-          size: bytes.byteLength,
           version: versionOf(packageDirOf(id)),
         });
 
-        const reference = this.emitFile({ fileName: key, source: bytes, type: 'asset' });
+        const reference = emit(this, key, bytes);
 
         return {
           code: [
@@ -1287,7 +1478,11 @@ export function addonsBesidePlugin(options: BesideOptions): {
         }
       }
 
-      unused = carry.filter((name) => !used.has(name));
+      // a listed package whose own tree carries an addon is not unused for the graph never having
+      // reached it: the platform package a loader names at run time is in none. One that carries
+      // nothing is still warned about, whatever another listed package carries
+      const found = new Set(hook?.listed);
+      unused = carry.filter((name) => !used.has(name) && !found.has(name));
 
       if (external.size) {
         const error = new ExternalizeAddons(
@@ -1303,10 +1498,29 @@ export function addonsBesidePlugin(options: BesideOptions): {
         refuse(error);
         this.error(error.message);
       }
+
+      // what the inlined packages look for when they run, which is known now and not before: a
+      // pass that has not been told stops here, and the next has the hook in it
+      const needed = discover?.([...this.getModuleIds()]);
+
+      if (needed !== undefined && Object.keys(needed.needs).length) {
+        const error = new InstallHook({
+          addons: hook?.addons ?? [],
+          listed: hook?.listed ?? [],
+          ...needed,
+        });
+        refuse(error);
+        this.error(error.message);
+      }
     },
   };
 
-  return { addons: () => [...loaded.values()], plugin, unused: () => unused };
+  return {
+    // what the graph reached, and what the hook carries beside it: a file both name is one
+    addons: () => [...new Map([...carriedByTree, ...loaded]).values()],
+    plugin,
+    unused: () => unused,
+  };
 }
 
 /** A path with its links followed, or as it was where there is nothing to follow. */

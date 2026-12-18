@@ -9850,7 +9850,9 @@ about what a valid app is would be the worse half of the feature.
   it. For `sigil build` the same discovery would apply, but a hook has no binary
   to answer from -- it would copy the files beside `dist/` and redirect the
   paths, which is `build.addons` done by discovery. Not done, and
-  `build.addons` is not removed.
+  `build.addons` is not removed. SIG-1261 later gave a built app that hook, over
+  the files `build.addons` copies and over what an inlined package declares; the
+  discovery of which addons to carry is still the app's to say.
 
   Pinned by `packages/cli/test/native-packages.test.ts` (the fit, the walk, the
   per-target files, the refusal and its advice), `packages/cli/test/addon-hook.test.ts`
@@ -9933,8 +9935,9 @@ about what a valid app is would be the worse half of the feature.
   so the module that stands in for the `.node` file is Node's own
   `createRequire(import.meta.url)(fileURLToPath(<file>))`, which is what
   `require('./x.node')` was before it was bundled. Nothing is written to a
-  cache, `@ttylabs/sigil/internal/addon` is not reached and a built app needs no
-  export of it, and Bun loads it the same way (measured on `examples/xxhash`
+  cache, the module that stands in for a file the graph reached does not call
+  `@ttylabs/sigil/internal/addon` (a hook for a file the graph does not reach does,
+  which is SIG-1261's entry below), and Bun loads it the same way (measured on `examples/xxhash`
   built and run under both, from a directory with no `node_modules`). The file's
   location is `import.meta.ROLLUP_FILE_URL_<ref>`, rolldown's own, because a
   command is a chunk in `chunks/` and the entry is not and which one a module
@@ -10029,6 +10032,122 @@ about what a valid app is would be the worse half of the feature.
   case alone, an empty emitted file fails the copy and the run, and removing the
   missing-dependency warning, the unused-name warning, the overlap check and the
   refusal of the app's own addon each fail their one case.
+
+- **A built app installs the loader hook when an inlined package finds something
+  at run time that the bundle cannot show (SIG-1261).** `sigil build` inlines a
+  package that loads its addon by a name it builds at run time -- one that
+  does `createRequire(import.meta.url).resolve('<name>-<platform>-<arch><libc>')` -- and says nothing, because no `.node` file is in the graph for SIG-1249's
+  plugin to see. The package then runs from `dist/chunks/`, and under pnpm the
+  platform package is a sibling of that package's **real** directory in `.pnpm/`
+  and is nowhere the output is, so the first use failed, with the package's own
+  error that it could not find its binding. The answer is the hook SIG-1258 wrote for a
+  binary, installed in the built app, answering only what failed to resolve.
+  `hookResolution()` in `@ttylabs/sigil/internal/addon` is now the one place the
+  runtime's loader is patched (a patched `Module._resolveFilename()` on both runtimes, plus
+  `Module.registerHooks()` on Node for `import`), and `installAddonHook()` (a binary's)
+  and `installBuildHook()` (a built app's) each hand it what to answer with.
+  `findAddon()` is shared too, over any list that names a package and a path.
+
+  **Two places it answers from, in this order, and nothing is guessed.**
+  (1) **A package listed in `build.addons`.** `carriedAddons()`
+  (`native-packages.ts`) finds the listed package, by its own name or by the
+  directory the app installed it under, and takes its **installed tree** with
+  `dependencyTree()` and the host's own platform with `addonsFor()` -- so the
+  platform package the loader names and nothing imports is carried, which the
+  graph never reaches. Each `.node` goes to `addons/<name>-<hash16>.node`
+  through `addonKey()`, **once** whether the graph reached it too or not, and
+  the hook answers a request for it by `findAddon()` (a path by its suffix, a
+  package whose `main` is one by its name) with the copy -- nothing extracted to
+  a cache and nothing hashed on every start, for SIG-1249's reason: the file is the
+  app's own. A listed name whose own installed tree carries an addon for the host is not
+  "unused", whatever the graph reached from it; one that carries nothing still is,
+  whatever another listed name carries. (2) **Any other inlined package.** `runtimeNeeds()`
+  reads the manifests of the packages the bundle took code from and records each
+  name they declare in `dependencies` or `optionalDependencies` that the bundle
+  did not inline and the build does not leave as an import (`external`) -- the
+  names an inlined package can look for that nothing in the bundle answers. A
+  name that is not installed here is **in**: the platform package for another
+  machine is the one that is installed where the app is run. When that name fails
+  to resolve, the hook retries from the installed directory of the package that
+  declares it. That package is found by name from the directory the output is in,
+  as node does, and its **real** path is what the retry starts from, which under
+  pnpm is the store where the declared packages are siblings. One the app does not
+  depend on directly is found through whatever declares it (`via`, the chain up to
+  something the app does depend on). It needs the package installed where the app
+  runs, which an app that lists it in `dependencies` already has, and it is not
+  specific to addons: any inlined package that resolves its own dependency late is
+  answered. Not guessed from source and not from scanning for `.node` files.
+
+  **Zero cost for an app that needs neither.** The decision is a fact about the
+  graph, and the hook module is part of the graph, so it is asked the way
+  SIG-1249 asks which package to leave out: a pass that has not been told stops at
+  `buildEnd` -- before anything is rendered or written -- with an `InstallHook`
+  carrying the plan, and `bundleApp()` runs again with the hook in it. An app
+  whose inlined packages declare nothing the bundle left out, and that lists
+  nothing, is bundled once and has no hook module, no import of the helper and no
+  `registerHooks()` call -- asserted by looking for what the module writes, which
+  nothing else in a bundle spells. Passes are at most three (leave out, hook,
+  write), and `bundleApp()` is one loop: each question is asked of one pass only.
+  Measured on a copy of the user's `my-cli`: **0.29 s with the second pass and
+  0.28 s without**, five runs each, which is noise. The shared form of an
+  extension, which imports its runtime from the host, gets none.
+
+  **What measuring found, because each of these would have been the first design.**
+  The seam is a patched `Module._resolveFilename()` on **both** runtimes, plus
+  `registerHooks()` on Node for `import`. `registerHooks()` alone was the first
+  design and **CI measured it wrong on Node 22**: there `require.resolve()`
+  calls `Module._resolveFilename` directly and never reaches the hooks (only a
+  real `require()` does, and `require.resolve()` was routed through them in
+  24.16), and `createRequire(import.meta.url).resolve()` is exactly the lookup
+  such a package makes -- the three Node cases of `build-hook.test.ts` failed with
+  `Cannot find module 'resolver-<platform>'` on Node 22 and passed on 24 and 26.
+  The patch is the same function the Bun branch always used, so there is one.
+  Under Node a `require()` is also **not** re-rooted by
+  `next(specifier, { parentURL })`: the CommonJS loader resolves against the module
+  that called, whatever the context says (measured, 26.15), so `import` retries
+  through `next` and a `require` through `createRequire(from).resolve()`, which
+  re-enters both seams -- and a failure of that inner resolution is the answer,
+  never a reason to ask again (`retrying`, one flag for both). A patched
+  `_resolveFilename()` given a parent made for the declaring package's
+  `package.json` is re-rooted, which is how the patch retries. And **Bun run
+  without `--no-install` hides the whole bug**: with no `node_modules` on the way
+  up it fetches the platform package from the registry and answers the very lookup
+  under test, so a hook that was never installed still passed -- and wrote
+  the user's own `~/.bun/install/cache` on the first measurement, before the test
+  said so. Every Bun run in `build-hook.test.ts` is `bun --no-install`, with
+  `BUN_INSTALL_CACHE_DIR` and the XDG cache in a directory of the test's own.
+
+  **Not covered, and said so.** A lookup that goes through the file system rather
+  than the loader: a package's `readdirSync(build/Release)` beside
+  its own file, is relative to the moved file and no hook sees it (a loader that tries it
+  first and then resolves a package by name is still answered at that second step). **Under Bun
+  only a CommonJS lookup is answered, not a dynamic `import`**: Node's
+  `registerHooks()` is asked about both, and Bun asks the patched
+  `_resolveFilename()` for `require()` and `createRequire()` alone -- reproduced
+  with an inlined ES module package that imports a name built at run time, which
+  found its package under Node and failed under `bun --no-install`.
+  `Bun.plugin()`'s `onResolve` is not asked for a failed one, as recorded above,
+  so there is nothing to hook; the Node half is pinned by `build-hook.test.ts`
+  and the Bun half is a limit of Bun's, not a choice. A package installed under an
+  alias is found by the name its manifest gives, not the directory it is in. An
+  app's `@ttylabs/sigil` older than this one fails the build with rolldown's
+  `MISSING_EXPORT` for `installBuildHook`, as one older than SIG-1246 does for
+  `requireAddon`: `@ttylabs/cli` pins the version it was built with. Node 22 is
+  not installed here, so it was measured by CI's `node: [22, 24, 26]` matrix, which
+  is how the first design was found wrong; with `registerHooks()` switched off on
+  26 the three `require` cases still pass, which is what 22 sees, and only the
+  `import()` case fails.
+
+  Pinned by `test/build-hook.test.ts`: a real `sigil build` over an app laid out
+  as pnpm lays one out (the store, a link from the app for what it depends on and
+  one beside each package for what **it** does), a package that resolves
+  `resolver-${process.platform}-${process.arch}` at run time, and the one real
+  `.node` file `examples/xxhash` installs. For each of Node and Bun: an unlisted
+  package finds its platform package, one the app does not depend on directly finds
+  it through the package that does, and a listed one runs copied away from every
+  `node_modules`; and the zero-cost cases, with the positive control beside them.
+  Sabotaged: `installBuildHook()` that does nothing fails all six runs, three per
+  runtime, with `Cannot find package 'resolver-<platform>-<arch>'` -- the bug.
 
 - **A lone binary is not named after the machine it was built for.** One target
   is the ordinary case and `myapp` is what its users type; several at once is a

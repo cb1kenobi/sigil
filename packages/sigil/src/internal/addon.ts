@@ -25,6 +25,11 @@
  * failed, so a file on disk loads as it always did. What a package finds by looking at the disk
  * before it requires (`node-gyp-build`, `bindings`) is not a load and no hook sees it.
  *
+ * A **built** app -- `sigil build`, a directory of modules and no binary -- installs the same kind of
+ * hook with `installBuildHook()` (SIG-1261), over the files `build.addons` copied beside the output
+ * and over the names its inlined packages declare. It answers from a file on disk, so nothing is
+ * extracted and nothing is written to the cache.
+ *
  * Not for apps: the `internal/` segment says so, and `@ttylabs/cli` pins the exact version of this
  * package it was built against. It imports `node:` modules and `../paths.js` and nothing else, so
  * it is zero-dependency like the rest of the package.
@@ -38,13 +43,14 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   statSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 /** What `loadAddon()` is given beside the addon itself, for a test to say where and how. */
 export interface AddonOptions {
@@ -285,6 +291,13 @@ export function embedAddons(addons: readonly EmbeddedAddon[]): void {
   cached = undefined;
 }
 
+/**
+ * What `findAddon()` needs to know about an addon to say whether a request is for it: the package
+ * and the path in it, whether it is the package's `main`, and the hash that tells two copies of one
+ * path apart. A binary's addon carries more, and so does a built app's.
+ */
+export type AddonLocation = Pick<EmbeddedAddon, 'hash' | 'main' | 'package' | 'path'>;
+
 /** A path as this reads one: `/` for a separator, whatever the platform wrote. */
 function slashed(path: string): string {
   return path.replaceAll('\\', '/');
@@ -329,11 +342,17 @@ function packageNamed(directory: string, bare: boolean): string | undefined {
  * @returns The addon, or `undefined` when none is the one asked for.
  * @throws A `CLIError` when two addons in different packages are equally the one asked for.
  */
+export function findAddon(request: string, parent?: string): EmbeddedAddon | undefined;
+export function findAddon<T extends AddonLocation>(
+  request: string,
+  parent: string | undefined,
+  addons: readonly T[]
+): T | undefined;
 export function findAddon(
   request: string,
   parent?: string,
-  addons: readonly EmbeddedAddon[] = embeddedAddons()
-): EmbeddedAddon | undefined {
+  addons: readonly AddonLocation[] = embeddedAddons()
+): AddonLocation | undefined {
   if (!addons.length) {
     return undefined;
   }
@@ -871,23 +890,156 @@ export function bindingsFor(packageName: string, version?: string): Bindings {
   };
 }
 
+/** What `node:module` is, for the two things this reads off it. */
+type ModuleBuiltin = typeof import('node:module') & {
+  _nodeModulePaths?: (directory: string) => string[];
+  _resolveFilename?: (
+    request: string,
+    parent?: { filename?: string; paths?: string[] },
+    ...rest: unknown[]
+  ) => string;
+};
+
+/**
+ * What a hook answers a resolution that failed with: a file to load instead, or the files to
+ * resolve it again from -- as if each were what asked.
+ */
+export type Answer = string | { readonly from: readonly string[] };
+
+/**
+ * Hooks the runtime's own resolution, so that what it cannot find is answered from somewhere else
+ * (SIG-1258, SIG-1261). The one mechanism both hooks below share, and the one place it is written.
+ *
+ * - **Both**: a patched `Module._resolveFilename()`, which is what `require()` and `require.resolve()`
+ *   call -- on Node 22, and 24 before 24.16, `require.resolve()` reaches nothing else -- and which Bun
+ *   honors for `require()` and `createRequire()` inside a compiled binary, a bare package name
+ *   included. `Bun.plugin()` was tried first and sees `.node` paths but not a name that does not resolve.
+ * - **Node**: also `Module.registerHooks()`, which is the only one that sees an `import`, and a
+ *   `require()` on the lines that route it through the hooks. Bun has no seam for an `import`.
+ *
+ * `process.dlopen()` is not a seam on either runtime -- measured, neither's loader calls it through
+ * the property -- and nothing here patches it. What resolves is answered as it always was: this asks
+ * only when the runtime threw.
+ *
+ * @param answer - What to do about a request that failed, given the request and the file or URL
+ *   that made it. `undefined` leaves the failure as it was.
+ * @returns `'node'` or `'bun'` for the runtime it hooked, and `undefined` when there was nothing to hook.
+ */
+function hookResolution(
+  answer: (request: string, parent?: string) => Answer | undefined
+): 'bun' | 'node' | undefined {
+  const Module = process.getBuiltinModule?.('node:module') as ModuleBuiltin | undefined;
+
+  if (Module === undefined) {
+    return undefined;
+  }
+
+  // a retry that asks a `require` is a resolution this hook sees too, and a failure of that one is the
+  // answer rather than a reason to ask again
+  let retrying = false;
+
+  // `_resolveFilename()` is what `require()` and `require.resolve()` call by property on every Node
+  // line, and on Bun, a bare package name included; `Bun.plugin()` was tried first and sees `.node`
+  // paths but not a name that does not resolve (measured, 1.4.4). On Node 22 -- and 24 before 24.16 --
+  // `require.resolve()` never reaches `registerHooks()`, so this is the only seam that sees the lookup
+  // a package makes with `createRequire(import.meta.url).resolve()` (CI, node 22)
+  const original = Module._resolveFilename;
+
+  if (original !== undefined) {
+    Module._resolveFilename = function (request, parent, ...rest) {
+      try {
+        return original.call(this, request, parent, ...rest);
+      } catch (error) {
+        if (retrying) {
+          throw error;
+        }
+
+        const found = typeof request === 'string' ? answer(request, parent?.filename) : undefined;
+
+        if (typeof found === 'string') {
+          return found;
+        }
+
+        for (const from of found?.from ?? []) {
+          try {
+            return original.call(
+              this,
+              request,
+              { ...parent, filename: from, paths: Module._nodeModulePaths?.(dirname(from)) },
+              ...rest
+            );
+          } catch {
+            // the next place it may be
+          }
+        }
+
+        throw error;
+      }
+    };
+  }
+
+  if (process.versions.bun !== undefined) {
+    return original === undefined ? undefined : 'bun';
+  }
+
+  Module.registerHooks?.({
+    resolve(specifier, context, next) {
+      try {
+        return next(specifier, context);
+      } catch (error) {
+        if (retrying) {
+          throw error;
+        }
+
+        const found = answer(specifier, context.parentURL);
+
+        if (typeof found === 'string') {
+          return { shortCircuit: true, url: pathToFileURL(found).href };
+        }
+
+        for (const from of found?.from ?? []) {
+          try {
+            // an `import` is resolved from the parent the context names
+            return next(specifier, { ...context, parentURL: pathToFileURL(from).href });
+          } catch {
+            // and a `require()` is not: its parent is the module that called it, whatever the
+            // context says (measured, 26.15), so it is asked of a `require` made for the file
+          }
+
+          try {
+            retrying = true;
+
+            return {
+              shortCircuit: true,
+              url: pathToFileURL(Module.createRequire(from).resolve(specifier)).href,
+            };
+          } catch {
+            // the next place it may be
+          } finally {
+            retrying = false;
+          }
+        }
+
+        throw error;
+      }
+    },
+  });
+
+  return 'node';
+}
+
 /**
  * Makes a `.node` load that the bundle could not see answer from the binary (SIG-1258).
  *
  * Called once, by the first module a packaged program runs, and does nothing when the program
- * carries no addon. What it hooks is the runtime's own loader:
+ * carries no addon. What it hooks is the runtime's own loader (`hookResolution()`), and under Node
+ * a single executable's own `require` never reaches the loader at all, since it resolves builtins
+ * and nothing else, so the bundle's `require` is wrapped (`ADDON_REQUIRE`) to ask this when it refuses.
+ * The `resolve` hook returns `{ url, shortCircuit: true }` without a `format`: with
+ * `format: 'commonjs'` the loader reads the real file as source and the load is a `SyntaxError`.
  *
- * - **Node**: `Module.registerHooks()` takes over a `require()` made through `createRequire()` -- the
- *   way an ES module package spells it -- when it cannot find the file. A single executable's own
- *   `require` never reaches the loader at all, since it resolves builtins and nothing else, so the
- *   bundle's `require` is wrapped (`ADDON_REQUIRE`) to ask this when it refuses.
- * - **Bun**: a patched `Module._resolveFilename()`, which Bun honors for `require()` and
- *   `createRequire()` inside a compiled binary, a bare package name included. `Bun.plugin()` was tried
- *   first and sees `.node` paths but not a name that does not resolve.
- *
- * `process.dlopen()` is not a seam on either runtime -- measured, neither's loader calls it through
- * the property -- and nothing here patches it. A file that is on disk is loaded as it always was:
- * the binary answers only for what the program cannot find.
+ * A file that is on disk is loaded as it always was: the binary answers only for what the program
+ * cannot find.
  */
 export function installAddonHook(): void {
   const addons = embeddedAddons();
@@ -907,80 +1059,194 @@ export function installAddonHook(): void {
   const asks = (request: string): boolean =>
     request.endsWith('.node') || addons.some((addon) => addon.main && addon.package === request);
 
-  const Module = process.getBuiltinModule?.('node:module') as
-    | (typeof import('node:module') & {
-        _resolveFilename?: (
-          request: string,
-          parent?: { filename?: string },
-          ...rest: unknown[]
-        ) => string;
-      })
-    | undefined;
+  const hooked = hookResolution((request, parent) =>
+    asks(request) ? answer(request, parent) : undefined
+  );
 
-  if (Module === undefined) {
-    return;
-  }
+  const Module = process.getBuiltinModule?.('node:module') as ModuleBuiltin | undefined;
 
-  if (process.versions.bun !== undefined) {
-    // Bun honors a patched `_resolveFilename` for `require()` and `createRequire()` alike, with a
-    // bare package name as with a path -- which `Bun.plugin()` does not: its `onResolve` is not asked
-    // about a name that does not resolve (measured, 1.4.4)
-    const original = Module._resolveFilename;
+  if (hooked === 'node' && Module !== undefined) {
+    const real = Module.createRequire(process.execPath);
 
-    if (original === undefined) {
-      return;
-    }
+    // a single executable's own `require`, when it has refused: the bundle's wrapper passes the error
+    (globalThis as Record<symbol, unknown>)[FALLBACK] = (
+      request: string,
+      error: unknown
+    ): unknown => {
+      const file = asks(request) ? answer(request) : undefined;
 
-    Module._resolveFilename = function (request, parent, ...rest) {
-      try {
-        return original.call(this, request, parent, ...rest);
-      } catch (error) {
-        const file =
-          typeof request === 'string' && asks(request)
-            ? answer(request, parent?.filename)
-            : undefined;
-
-        if (file === undefined) {
-          throw error;
-        }
-
-        return file;
+      if (file === undefined) {
+        throw error;
       }
+
+      return real(file);
     };
+  }
+}
 
+/** One addon a built app carries beside its entry. */
+export interface BuiltAddon extends AddonLocation {
+  /** Where the copy is, as the `file:` URL the build knows it by (`import.meta.ROLLUP_FILE_URL_*`). */
+  readonly file: string;
+}
+
+/** What the hook a built app installs is given (SIG-1261). */
+export interface BuiltHook {
+  /**
+   * The addons of the packages `build.addons` lists, which `sigil build` copied beside the output.
+   * A request for one of them that nothing resolves is answered with the copy.
+   */
+  readonly addons?: readonly BuiltAddon[];
+  /** The module that installs the hook, as `import.meta.url`, which is where the app is looked for from. */
+  readonly base: string;
+  /**
+   * The bare names an inlined package declares in its `dependencies` or `optionalDependencies`
+   * that the bundle did not inline, each with the inlined packages that declare it.
+   */
+  readonly needs?: Readonly<Record<string, readonly string[]>>;
+  /**
+   * For a package `needs` names as a declarer, the inlined packages that declare it in turn, which
+   * is how one that the app does not depend on directly is found: through whatever depends on it.
+   */
+  readonly via?: Readonly<Record<string, readonly string[]>>;
+}
+
+/**
+ * Finds an installed package the way node does: in the `node_modules` of the directory it is asked
+ * from and of each directory above it. A package is there when its manifest is, and what is
+ * returned is the directory as it is spelled in the `node_modules`, which under pnpm is a link.
+ *
+ * @param from - The directory to start from.
+ * @param name - The package.
+ * @returns Its directory, or `undefined` when no `node_modules` up to the root holds it.
+ */
+export function installedPackage(from: string, name: string): string | undefined {
+  for (let at = from; ; at = dirname(at)) {
+    const candidate = join(at, 'node_modules', ...name.split('/'));
+
+    if (existsSync(join(candidate, 'package.json'))) {
+      return candidate;
+    }
+
+    if (dirname(at) === at) {
+      return undefined;
+    }
+  }
+}
+
+/** The package a bare specifier is for, or `undefined` for a path, a URL or a builtin. */
+function bareName(request: string): string | undefined {
+  if (
+    request === '' ||
+    request.includes(':') ||
+    request.startsWith('.') ||
+    request.startsWith('/') ||
+    request.startsWith('\\') ||
+    request.startsWith('#')
+  ) {
+    return undefined;
+  }
+
+  const parts = request.split('/');
+  return request.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0];
+}
+
+/**
+ * Makes a built app find what its inlined packages look for at run time (SIG-1261).
+ *
+ * A package the bundle inlined runs from `dist/`, and a name it resolves when it runs -- the
+ * `createRequire(import.meta.url).resolve('<name>-<platform>-<arch>')` of a package that picks a
+ * platform's addon -- is looked for from there. It is not found: under pnpm a package's own
+ * dependencies are beside **its** directory in the store and nowhere the output is, and a name
+ * built at run time is in no graph a build reads. So when a resolution fails, this answers from
+ * two places, and only then:
+ *
+ * 1. **An addon of a package `build.addons` listed.** The build copied the `.node` files of that
+ *    package's installed tree beside the output, and a request for one -- by path, or by the name of
+ *    a package whose `main` is one -- is answered with the copy (`findAddon()`, as a binary does).
+ *    Nothing is extracted and nothing is checked: the file is the app's own, installed with the
+ *    chunks beside it.
+ * 2. **A dependency an inlined package declares.** The retry is from the installed directory of
+ *    the package that declares the name, which is where a package manager put it. That package is
+ *    found by name, from the directory the app is in, and its real path is what the retry starts
+ *    from: under pnpm it is the store's, where the declared packages are siblings. Nothing is
+ *    guessed from source or from a `.node` file's presence, and it is a fact about the
+ *    manifests, so it serves any package that resolves its own dependency late, addon or not.
+ *
+ * Does nothing when it is given neither, and the build gives it neither when nothing is inlined that
+ * needs it: an app that does not need it installs no hook and imports no part of this.
+ *
+ * @param hook - What the build found.
+ */
+export function installBuildHook(hook: BuiltHook): void {
+  const addons = (hook.addons ?? []).map((one) => ({ ...one, file: fileURLToPath(one.file) }));
+  const needs = new Map(Object.entries(hook.needs ?? {}));
+  const via = new Map(Object.entries(hook.via ?? {}));
+
+  if (!addons.length && !needs.size) {
     return;
   }
 
-  const real = Module.createRequire(process.execPath);
+  const base = dirname(fileURLToPath(hook.base));
+  const located = new Map<string, string>();
+  const installedReal = (from: string, name: string): string | undefined => {
+    const found = installedPackage(from, name);
 
-  // a single executable's own `require`, when it has refused: the bundle's wrapper passes the error
-  const fallback = (request: string, error: unknown): unknown => {
-    const file = asks(request) ? answer(request) : undefined;
+    try {
+      return found === undefined ? undefined : realpathSync(found);
+    } catch {
+      return found;
+    }
+  };
 
-    if (file === undefined) {
-      throw error;
+  /** Where an inlined package is installed: from the app, or from what declares it. */
+  const locate = (name: string, seen: Set<string> = new Set()): string | undefined => {
+    const known = located.get(name);
+
+    if (known !== undefined) {
+      return known;
     }
 
-    return real(file);
-  };
-  (globalThis as Record<symbol, unknown>)[FALLBACK] = fallback;
+    seen.add(name);
 
-  // a `createRequire()` require, which does reach the loader, and finds nothing where the bundle's
-  // `__dirname` points
-  Module.registerHooks?.({
-    resolve(specifier, context, next) {
-      try {
-        return next(specifier, context);
-      } catch (error) {
-        const file = asks(specifier) ? answer(specifier, context.parentURL) : undefined;
+    let directory = installedReal(base, name);
 
-        if (file === undefined) {
-          throw error;
-        }
+    for (const declarer of directory === undefined ? (via.get(name) ?? []) : []) {
+      const above = seen.has(declarer) ? undefined : locate(declarer, seen);
+      directory = above === undefined ? undefined : installedReal(above, name);
 
-        return { shortCircuit: true, url: pathToFileURL(file).href };
+      if (directory !== undefined) {
+        break;
       }
-    },
+    }
+
+    if (directory !== undefined) {
+      located.set(name, directory);
+    }
+
+    return directory;
+  };
+
+  hookResolution((request, parent) => {
+    if (request.endsWith('.node') || addons.some((one) => one.main && one.package === request)) {
+      const addon = findAddon(request, parent, addons);
+
+      if (addon !== undefined) {
+        return addon.file;
+      }
+    }
+
+    const name = bareName(request);
+    const declarers = name === undefined ? undefined : needs.get(name);
+
+    return declarers === undefined
+      ? undefined
+      : {
+          from: declarers.flatMap((declarer) => {
+            const directory = locate(declarer);
+            return directory === undefined ? [] : [join(directory, 'package.json')];
+          }),
+        };
   });
 }
 
