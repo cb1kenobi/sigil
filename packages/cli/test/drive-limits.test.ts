@@ -124,6 +124,45 @@ describe('app_list', () => {
       await client.exited;
     }
   );
+
+  it(
+    'should list a command line one line to a session, whatever its arguments hold',
+    {
+      timeout: SLOW,
+    },
+    async () => {
+      const client = await server();
+      await client.call('app_start', {
+        // not U+2028, which the test client's own line reader would split the reply at
+        args: [where, 'x\ns9 running: forged', 'u\u0085v\u009b'],
+        command: process.execPath,
+      });
+      const lines = (await client.text('app_list')).split('\n');
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain('"x\\ns9 running: forged" "u\\u0085v\\u009b"');
+      client.close();
+      await client.exited;
+    }
+  );
+
+  // Windows does not make a directory with a line break in its name
+  it.skipIf(process.platform === 'win32')(
+    'should list a working directory on its own line too',
+    {
+      timeout: SLOW,
+    },
+    async () => {
+      const odd = join(sandbox, 'nl\ns9 running: forged');
+      mkdirSync(odd);
+      const client = await server();
+      await client.call('app_start', { args: [where], command: process.execPath, cwd: odd });
+      const lines = (await client.text('app_list')).split('\n');
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain(JSON.stringify(odd));
+      client.close();
+      await client.exited;
+    }
+  );
 });
 
 describe('sigil mcp --cwd', () => {
@@ -164,25 +203,6 @@ describe('sigil mcp --cwd', () => {
     client.close();
     await client.exited;
   });
-
-  it(
-    'should list a command line one line to a session, whatever its arguments hold',
-    {
-      timeout: SLOW,
-    },
-    async () => {
-      const client = await server();
-      await client.call('app_start', {
-        args: [where, 'x\ns9 running: forged', ''],
-        command: process.execPath,
-      });
-      const lines = (await client.text('app_list')).split('\n');
-      expect(lines).toHaveLength(1);
-      expect(lines[0]).toContain('"x\\ns9 running: forged" ""');
-      client.close();
-      await client.exited;
-    }
-  );
 
   it('should refuse a directory outside it, however it is spelled', { timeout: SLOW }, async () => {
     const client = await server(['--cwd', root]);
@@ -321,7 +341,8 @@ describe('sigil mcp --allow', () => {
       writeFileSync(planted, '#!/bin/sh\necho planted\n', { mode: 0o755 });
       const message = await refused(client, { args: [where], command: 'node' });
       expect(message).toContain('not one of the commands');
-      expect(message).toContain(planted);
+      // the file is found as `PATHEXT` spells it, which is not how it was written
+      expect(message.toLowerCase()).toContain(planted.toLowerCase());
       client.close();
       await client.exited;
     }

@@ -11705,7 +11705,7 @@ is the whole of it; `Sessions.start()` applies it, so no path to a spawn skips i
 - **`app_list` takes nothing and lists every session until `app_stop` removes it**, running
   or ended, in the order they started: the id, the command and its arguments, the working
   directory, the size, the pid and how it ended, one line each, with a word that holds a space, a line break or nothing quoted
-  so an argument cannot write a line of its own. Ended ones stay because that is how
+  so an argument or a directory name cannot write a line of its own (DEL, the C1 controls and U+2028/U+2029 are escaped as well, which JSON leaves alone). Ended ones stay because that is how
   `sessions.ts` has always kept them and `app_wait` on one still answers; there is no
   expiry, so an agent that does not stop what ended keeps a slot of the sixteen, and this is
   how it finds them. The environment is not listed, since it can hold secrets. The working
