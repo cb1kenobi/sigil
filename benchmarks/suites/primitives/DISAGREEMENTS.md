@@ -100,8 +100,8 @@ Compared by what a terminal would draw, at the width the row says.
 | a wide character at the edge (ellipsis, 6): `"abcde日本"` | `"abcde…"` | `"abcde…"` | same |
 | a ZWJ family at the edge (ellipsis, 6): `"abcd👨\u200d👩\u200d👧ef"` | `"abcd…"` | `"abcd…"` | same |
 | text that fits (ellipsis, 6): `"abcdef"` | `"abcdef"` | `"abcdef"` | same |
-| ellipsis-start where a color ends (ellipsis-start, 6): `"\u001b[31mabcdef\u001b[39mghijkl"` | `"\u001b[31mabcde…\u001b[39m"` | `"\u001b[31mabcde…\u001b[39m"` | same |
-| ellipsis-middle where a color ends (ellipsis-middle, 7): `"\u001b[31mabcdef\u001b[39mghijkl"` | `"\u001b[31mabcde…\u001b[39m"` | `"\u001b[31mabcde…\u001b[39m"` | same |
+| ellipsis-start where a color ends (ellipsis-start, 6): `"\u001b[31mabcdef\u001b[39mghijkl"` | `"\u001b[31m…\u001b[39mhijkl"` | `"…hijkl"` | **differs**: sigil / cli-truncate |
+| ellipsis-middle where a color ends (ellipsis-middle, 7): `"\u001b[31mabcdef\u001b[39mghijkl"` | `"\u001b[31mabc…\u001b[39mjkl"` | `"\u001b[31mabc\u001b[39m…jkl"` | **differs**: sigil / cli-truncate |
 
 | Input | sigil 0.0.1 | cli-truncate 6.2.0 | slice-ansi 10.0.1 | |
 | --- | --- | --- | --- | --- |

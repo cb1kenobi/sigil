@@ -249,6 +249,11 @@ result and no function to the harness.
   `packages/sigil/src/wrap/AGENTS.md` and the root `AGENTS.md`. Every invisible
   character in it is written as an escape (the emoji and CJK stay), because
   `sources.test.ts` refuses a literal ZWJ or variation selector in a tracked file.
+  That comparison is the generator against itself, so it cannot tell a table that
+  ran the wrong call. One did: rows that share their packages share a table, and
+  every row was run with the first row's adapters, so the start and middle truncate
+  rows ran at the end and said `same`. `should run each row with its own adapters`
+  works out each row's answers on its own and looks for them in the table.
 - **Every styler is forced to truecolor, with its own switch.** sigil
   `createAnsi({ level: 3 })`, chalk `new Chalk({ level: 3 })`, ansis `new Ansis(3)`,
   and `createColors(true)`, `kleur.enabled = true` and `createColors({ useColor: true })`

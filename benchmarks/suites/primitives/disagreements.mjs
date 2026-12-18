@@ -123,12 +123,14 @@ export function render() {
     out.push(`## ${title}`, '', `${how[0].toUpperCase()}${how.slice(1)}.`, '');
     for (const set of sets) {
       const own = rows.filter((row) => row.adapters.map((a) => a.name).join('|') === set);
-      const adapters = own[0].adapters;
-      const columns = adapters.map((adapter) => adapter.name);
-      out.push(`| Input | ${heading(adapters)} | |`);
+      // the columns are shared and the adapters are not: rows with the same packages can
+      // call them differently (truncate at the end, the start or the middle), so each row
+      // runs its own
+      const columns = own[0].adapters.map((adapter) => adapter.name);
+      out.push(`| Input | ${heading(own[0].adapters)} | |`);
       out.push(`| --- | ${columns.map(() => '---').join(' | ')} | --- |`);
       for (const row of own) {
-        const answers = adapters.map((adapter) => adapter.run(row.input));
+        const answers = row.adapters.map((adapter) => adapter.run(row.input));
         /** @type {Map<string, string[]>} */
         const byKey = new Map();
         answers.forEach((answer, i) => {

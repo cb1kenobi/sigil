@@ -1,7 +1,7 @@
 import { validateResult } from '../../lib/results.mjs';
 import { styling } from './adapters.mjs';
 import { inputs, log, logLines, makeLog } from './corpus.mjs';
-import { render } from './disagreements.mjs';
+import { render, show } from './disagreements.mjs';
 import { perCall, runScenarios } from './index.mjs';
 import { probes } from './probes.mjs';
 import { batchOf, footnote, groups, keyOf, scenarios, verify } from './scenarios.mjs';
@@ -221,6 +221,45 @@ describe('DISAGREEMENTS.md', () => {
     const committed = readFileSync(new URL('DISAGREEMENTS.md', import.meta.url), 'utf8');
 
     expect(committed).toBe(render());
+  });
+
+  it('should run each row with its own adapters, not the first of its table', () => {
+    // the start and middle truncate rows share their columns with the end rows, and
+    // were run in the end rows' mode and width: the table said `same` for both
+    const lines = render().split('\n');
+    // a label is unique within its operation only (`SGR` is a strip row and a width
+    // row), so a row is looked for after the heading of its own operation's section
+    const titles = {
+      style: 'Styling',
+      strip: 'Stripping',
+      width: 'Display width',
+      wrap: 'Wrapping',
+      truncate: 'Truncating',
+    };
+    /** @param {string} operation */
+    const section = (operation) => {
+      const title = /** @type {Record<string, string>} */ (titles)[operation];
+      const start = lines.findIndex((l) => l === `## ${title}`);
+      const end = lines.findIndex((l, i) => i > start && l.startsWith('## '));
+      expect(start, operation).toBeGreaterThan(-1);
+      return lines.slice(start, end === -1 ? undefined : end);
+    };
+
+    for (const row of probes) {
+      const label = `| ${row.label.replace(/^[a-z]+: /, '')}${row.args ? ` (${row.args})` : ''}: `;
+      const line = section(row.operation).find((l) => l.startsWith(label));
+      expect(line, row.label).toBeDefined();
+      for (const adapter of row.adapters) {
+        const answer = `\`${show(adapter.run(row.input)).replace(/\|/g, '\\|')}\``;
+        expect(line, `${row.label}: ${adapter.name}`).toContain(answer);
+      }
+    }
+    for (const label of [
+      'ellipsis-start where a color ends',
+      'ellipsis-middle where a color ends',
+    ]) {
+      expect(lines.find((l) => l.startsWith(`| ${label}`))).toContain('**differs**');
+    }
   });
 
   it('should hold no character a diff cannot show', () => {
