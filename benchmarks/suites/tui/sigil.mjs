@@ -270,18 +270,24 @@ export async function stressScreen(readings) {
 }
 
 /**
- * The frame as SIG-290's `measureFrames()` takes it, which the repository's own
- * budget uses: the reading is written outside the timer and the frame is inside.
+ * The stress frame through SIG-290's `measureFrames()`, with `timeWrites`: the machine's
+ * reading is taken outside the timer, as Ink's feed is, and the timer starts at the write of
+ * it, so the effects that write runs are inside it as React's reconcile is inside Ink's.
+ * `timeWrites: false` is the budget's own frame, the frame alone, and is what this
+ * scenario used to measure.
  *
+ * @param {{ frames?: number, warmup?: number, timeWrites?: boolean, workload?: Awaited<ReturnType<typeof createStressWorkload>> }} [opts] -
+ *   `workload` is the machine to measure, and is the stress one unless a test hands it another.
  * @returns {Promise<Samples>}
  */
-export async function measureStress({ frames, warmup } = {}) {
+export async function measureStress({ frames, warmup, timeWrites = true, workload } = {}) {
   const { measureFrames } = await load('examples/system-monitor/stress/measure.js');
   const data = await import('./stress-data.mjs');
-  const measured = await measureFrames(await createStressWorkload(), {
+  const measured = await measureFrames(workload ?? (await createStressWorkload()), {
     columns: data.W,
     frames: frames ?? data.FRAMES,
     rows: data.H,
+    timeWrites,
     warmup: warmup ?? data.WARMUP,
   });
   return {

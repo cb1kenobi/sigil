@@ -35,7 +35,7 @@ const NOTES = {
     ink: `renderToString() from ink, over React elements made in the timed call, at ${STATIC.columns} columns. React's synchronous renderer, Yoga's layout and Ink's output.`,
   },
   stress:
-    "Ink is handed chart strings that carry their own colour and sigil the uncoloured set (a text paints no escape sequence). That colour is about 2% of Ink's bytes and 3% of its time (measured with it made a parameter), so the two compare. The table is a DataTable in sigil, with a sort indicator, a pointer and a scrollbar, and hand-written rows in Ink. sigil's timer is `view.frame()` with the reading written before it, and Ink's runs from the state update to `onRender`, which includes React's scheduler hop.",
+    "Ink is handed chart strings that carry their own colour and sigil the uncoloured set (a text paints no escape sequence). That colour is about 2% of Ink's bytes and 3% of its time (measured with it made a parameter), so the two compare. The table is a DataTable in sigil, with a sort indicator, a pointer and a scrollbar, and hand-written rows in Ink. Both timers start at the write of the reading, which is taken outside them: sigil's is the signal writes, the effects they run and `view.frame()`, and Ink's is the state update to `onRender`, which includes React's scheduler hop.",
   update:
     'sigil holds a State per row and writes one; Ink holds the counters in one state and memoizes the rows, so one row is rendered again. Both draw the same screen. Both time the change and the frame it caused.',
   scroll:

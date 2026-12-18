@@ -802,11 +802,19 @@ order a reader meets it.
   schedules and `view.frame()`; Ink times from the state update to `onRender`, which
   it calls after writing. Both are the whole of what an update costs, and neither side's
   timer begins after the work started. The stress frame is `measureFrames()` from
-  `examples/system-monitor/stress/` as it was, imported and not copied: the reading is
-  written before the timer and the frame is inside it, and Ink's feed is outside the
-  timer likewise, so the machine's thousand objects are nobody's cost. What stays
-  uneven is that sigil's effects flush on a microtask outside its timer there and
-  React's reconcile is inside Ink's, which favours sigil by that much.
+  `examples/system-monitor/stress/`, imported and not copied, with its opt-in
+  `timeWrites`: the machine's reading is taken outside both timers (the feed is
+  nobody's cost), and the timer starts at the write of it, so sigil's signal writes, the
+  effects they run and the frame are inside, as Ink's state update, React's reconcile
+  and the frame are inside its. That was not so at first: `measureFrames()` is SIG-290's
+  budget instrument and times the frame alone, which left sigil's effects outside a timer
+  that had React's reconcile inside, in sigil's favour. The cost of it measured at
+  nothing the noise would not hide (2.3 to 2.5 ms either way), and it is what the
+  fairness rule says whatever it costs. The default is unchanged, so the budget's numbers
+  are, and the option needs a workload that splits `step()` into `produce()` and
+  `apply()`, which `createStress()` now does. `should time the effects a reading runs, and
+  not only the frame it causes` pins it with an effect that takes 5 ms, and fails if
+  `t0` is taken after the write.
 - **`incremental-update`: sigil holds a `State` per row, Ink memoizes the rows.** One
   counter changes in one row in view, at the 21st of 500, in a box that clips. React
   re-renders only the row whose props changed, the standard answer to a long list, and

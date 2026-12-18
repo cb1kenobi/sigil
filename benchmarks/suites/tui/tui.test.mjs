@@ -8,6 +8,8 @@ import { staticTree } from './sigil-static.mjs';
 import * as sigil from './sigil.mjs';
 import { CHART_ROWS, W } from './stress-data.mjs';
 import { sameLines, sameStress, verify, INK } from './verify.mjs';
+import { effect, State } from '@ttylabs/sigil/signals';
+import { ui } from '@ttylabs/sigil/template';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -216,6 +218,55 @@ describe('the first frame', () => {
     const script = fixture('process.stdout.write("boom\\r\\n"); process.exit(3);');
 
     await expect(runOnce({ name: 'fails', script, env: {} })).rejects.toThrow(/exited 3.*boom/s);
+  });
+});
+
+describe("the stress frame's timer", () => {
+  // a workload whose write runs an effect that takes 5 ms: the effect is part of what a
+  // reading costs, so a timer that starts after it has run does not see it
+  const slow = () => {
+    const n = new State(0);
+    let reading = 0;
+    return {
+      App: () => {
+        // an effect, which runs on a microtask after the write and not in the frame
+        effect(() => {
+          n.get();
+          const until = performance.now() + 5;
+          while (performance.now() < until) {
+            // the effect's work
+          }
+        });
+        return ui`<box><text>${() => String(n.get())}</text></box>`;
+      },
+      produce: () => ++reading,
+      apply: (/** @type {number} */ value) => n.set(value),
+      step() {
+        this.apply(this.produce());
+      },
+    };
+  };
+
+  it('should time the effects a reading runs, and not only the frame it causes', async () => {
+    const { ms } = await sigil.measureStress({
+      frames: 8,
+      warmup: 2,
+      workload: slow(),
+    });
+
+    expect(Math.min(...ms)).toBeGreaterThanOrEqual(4);
+  });
+
+  it('should leave the effects outside the timer when it is asked for the frame alone', async () => {
+    // the other direction, so that the test above is a test of the timer and not of the effect
+    const { ms } = await sigil.measureStress({
+      frames: 8,
+      warmup: 2,
+      timeWrites: false,
+      workload: slow(),
+    });
+
+    expect(Math.max(...ms)).toBeLessThan(4);
   });
 });
 
