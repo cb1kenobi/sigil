@@ -1418,6 +1418,58 @@ scripts it will not run are something a caller has to be told; they arrive as
     and 1.22.22 were run. `--use-yarnrc` was added during the 1.x line, and a Yarn 1 older than that
     would reject it as an unknown option and fail the second install loudly, where the asking this
     replaced would have gone on; no older one was tried.
+- **npm's second install bypasses npm's install-script policy, with `--dangerously-allow-all-scripts`
+  (SIG-1262).** `--ignore-scripts=false` was the whole opt-in until npm 12, and it is not any
+  more: npm 12 runs a dependency's `preinstall`, `install` or `postinstall` only for a package that
+  `allow-scripts` or the manifest's `allowScripts` names, and otherwise **blocks it with a warning
+  and exits 0** -- so `--allow-scripts` ran nothing and said so only at `warn`, which the install's
+  `--loglevel=error` hides. Measured with npm 10.9.11, 11.21.3 and 12.2.3 unpacked side by side
+  against a tarball whose `postinstall` writes a file, with the user's configuration emptied:
+  - **npm 12:** `--ignore-scripts=false` alone ran nothing. Adding `--dangerously-allow-all-scripts`
+    ran it, over a user's `.npmrc` that held `ignore-scripts=true`, an `allow-scripts` naming
+    something else, `strict-allow-scripts=true` and `dangerously-allow-all-scripts=false` all at
+    once. Without the flag the same file fails the install, `ESTRICTALLOWSCRIPTS`, which is the
+    user's own policy undoing the opt-in loudly instead of quietly. A manifest `allowScripts` of
+    `{ "left": false }` is bypassed too, which is what "every dependency's script" says.
+  - **npm 11.21.3:** has the same settings and does not enforce the policy by default (the script
+    ran under `--ignore-scripts=false`, with a warning), but `strict-allow-scripts=true` or
+    a user's `allow-scripts` list under it makes the install fail the same way, and the flag
+    beats them. **npm 10.9.11** reads the flag as one it has no use for, and says nothing at
+    `warn` either: the script ran with it and without it. So **no version is detected** -- the flag
+    goes to every npm, and what it costs an old one is nothing measured. Detecting a version would
+    be a `npm --version` spawn and a rule about which one, to withhold a flag that is harmless
+    where it is not needed.
+  - **Naming the packages instead was measured and refused.** `--allow-scripts=<names>` is an
+    error on a project install in 11.21 and 12 (`EALLOWSCRIPTS`: "Add the entries to the
+    `allowScripts` field in package.json, or to .npmrc"). The manifest `allowScripts` field was
+    written with `left` and with `left@1.2.3` and the user's strict `.npmrc` still failed the
+    install, and npm then warned that the user's own `allow-scripts` was _ignored_ because the
+    manifest declared its own -- so naming is a second policy to get right against a first the
+    user wrote, a name is matched against a dependency's resolved identity rather than its
+    self-reported one (a `file:`, a git or an aliased dependency has none to match), and the scan
+    can be cut short and miss a package. The opt-in is every dependency's script, the packages were
+    named to the user by `onScripts` before anything ran, and the flag says that in one word.
+  - **Only on the second install, and only for npm.** The first install keeps `--ignore-scripts`,
+    which npm 12 documents as overriding both `--dangerously-allow-all-scripts` and
+    `strict-allow-scripts` -- measured: a user's `dangerously-allow-all-scripts=true` ran nothing on
+    it, and `strict-allow-scripts=true` did not fail it. So an install made without `--allow-scripts`
+    still runs no script. pnpm 12.29 and bun 1.4.4 passed `the real package managers, with the scripts
+    opted into` on clean `main`, and neither has an equivalent that this needs; Yarn 1 was not on this
+    machine, so it was not run; it predates npm's policy and its flags are untouched.
+  - **What pins it.** `should name no package to npm 12, and allow every dependency's script over
+    the user's own allow-scripts` and `should pass npm's bypass to pnpm` / `bun` pin the arguments.
+    The real-npm case in `the real package managers, with the scripts opted into` writes
+    `allow-scripts` and `strict-allow-scripts` into npm's user configuration beside
+    `ignore-scripts=true`, and with the flag taken out it fails npm 12 (`npm ran the script when
+    asked: expected false to be true` on a user config without them, `ESTRICTALLOWSCRIPTS` with
+    them). CI's `Test on node 26 and ubuntu-latest` installs `npm@12.2.3` and fails if `npm --version`
+    is not 12 first: every job's own npm was **10.9.9** on node 22 and **11.21.3** on 24 and 26 (read from the
+    `setup-node` log of a green `main` run), which is why `main` was green with the test failing
+    on a machine whose node ships npm 12. One job rather than an axis of the matrix: the
+    cost is one `npm install -g` of a few seconds where a new axis is nine more jobs, and the
+    behavior is the same on every platform the test runs on (it is skipped on Windows). It runs only
+    where `runner.environment` is `github-hosted`, since a self-hosted machine's node is shared and
+    a global install would change it for the next job.
 - **The warning says how to turn it on:** `install scripts were not run, and ... Install it
   again with --allow-scripts to run it.` The flag's name and not the command's, since an app
   mounts `extensionsCommand()` under any name.
