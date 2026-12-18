@@ -1255,16 +1255,19 @@ scripts it will not run are something a caller has to be told; they arrive as
   `taskkill-argv` into the current test's `pids/`, with the leftover manager's pid, which is
   lower because it started earlier. Reproduced by making the signal-listener test throw after
   both installs had started and shortening their deadline to 250, 350 and 450 ms: the
-  `localized, exit 255` case failed with the same message and a lower pid in the argument,
-  at 250, 350 and 450 ms each time, and not at 150 ms, where the deadline fired before the other test got to its stop. Nothing in `installDependencies()` is wrong: it reads the platform when
-  it stops, which is the subject of those tests. The signal-listener test and the lock test, the
-  two that wait on a `release` file, write it in a `finally`. **Left alone:** the other tests
+  `localized, exit 255` case failed with the same message and a lower pid in the argument each
+  time, and not at 150 ms, where the deadline fired before the other test got to its stop.
+  Nothing in `installDependencies()` is wrong: it reads the platform when it stops, which is the
+  subject of those tests. The signal-listener test and the lock test, the
+  two that wait on a `release` file, write it in a `finally` and wait for the install to settle
+  there, so a failed assertion ends the installs before the test does. **Left alone:** the other tests
   that stop a stub with a deadline of their own, which end it within seconds and are awaited
   before they return. Pinned by `should read no record from a log that is empty or whose last
   line is not all written`, which fails with the same `SyntaxError` when the reader is put
-  back; 72 of 72 runs of the five tests, 12 copies at once, six rounds, passed before and after,
-  so the load proof shows no difference there and the probe above is the evidence for the
-  window.
+  back. Under load, 72 of 72 runs of the five tests (12 copies at once, six rounds) and 12 of 12
+  runs of the whole file (six copies at once, two rounds) passed both before and after, so the
+  load proof shows no difference and the probe and the injection above are the evidence.
+
 - **`--allow-scripts` is the opt-in, and it is two installs, because the names have to come
   first (SIG-1045).** The planner's rule is that before anything runs, one line names the
   packages whose scripts will. Nothing is known about a package until it has been fetched,

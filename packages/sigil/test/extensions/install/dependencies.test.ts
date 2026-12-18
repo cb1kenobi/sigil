@@ -2190,9 +2190,10 @@ try {
       // the same mount, changed while it runs, which is a wait of 45 s if the lock were held
       await uninstallExtension('ext', { dir });
     } finally {
-      // a failed assertion above must not leave the install waiting for a file nobody writes
-      // (SIG-1285)
+      // a failed assertion above must not leave the install waiting for a file nobody writes,
+      // and must not leave it running into the next test: it is waited for (SIG-1285)
       writeFileSync(release, 'go');
+      await slow.catch(() => undefined);
     }
 
     await slow;
@@ -2996,6 +2997,7 @@ describe('progress while the dependencies install', () => {
         // deadline, and one still running when a later test has made `process.platform` say
         // `win32` stops its manager with `taskkill` and writes where that test reads (SIG-1285)
         writeFileSync(join(box, 'release'), '');
+        await both.catch(() => undefined);
       }
 
       await both;
