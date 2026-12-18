@@ -199,12 +199,14 @@ describe('sigil mcp', () => {
         const { client, id } = await started(process.execPath, [fixture('echo.mjs')]);
         await client.text('app_wait', { session: id, text: 'ready', timeout_ms: BOOT });
         const stopped = await client.call('app_stop', { session: id });
-        // node's default for a hangup is to end, by that signal; Windows has no signals
-        if (process.platform !== 'win32') {
-          expect(stopped.structuredContent).toMatchObject({
-            exit: { code: null, signal: 'SIGHUP' },
-          });
-        }
+        // node's default for a hangup is to end, by that signal; Windows has no signals,
+        // and closing the console ends the program with STATUS_CONTROL_C_EXIT
+        expect(stopped.structuredContent).toMatchObject({
+          exit:
+            process.platform === 'win32'
+              ? { code: 0xc000013a, signal: null }
+              : { code: null, signal: 'SIGHUP' },
+        });
         // and the session is gone
         const again = await client.call('app_screen', { session: id });
         expect(again.isError).toBe(true);
@@ -320,8 +322,12 @@ describe('sigil mcp', () => {
  * What is asked is whether the process ids are alive, and so it is asked of the
  * kernel: a program and the child it holds, both named on the screen by the
  * fixture. Gone is `ESRCH` from `kill(pid, 0)`. Windows has no process groups to
- * kill and no signals to send the server, so only the way every client ends a
- * server there -- closing its stdin -- is held on that platform.
+ * kill and no signals to send the server: `child.kill('SIGTERM')` is `TerminateProcess`
+ * there, so no handler of the server's runs and the signal cases below cannot be
+ * written for it. What stands in for them is the two ways a server ends there that
+ * can be asserted -- closing its stdin, which is how every client ends one, and being
+ * terminated outright -- and what each leaves running is measured, on every
+ * platform, by `left()`.
  */
 describe('a server that ends', () => {
   /** Whether a process is there. */
@@ -373,7 +379,7 @@ describe('a server that ends', () => {
   }
 
   /** A server holding a program, and the two process ids that program printed. */
-  async function holding(mode: 'ignore' | 'mixed' | 'plain'): Promise<{
+  async function holding(mode: 'detached' | 'ignore' | 'mixed' | 'plain'): Promise<{
     client: McpClient;
     held: number;
     id: string;
@@ -446,6 +452,31 @@ describe('a server that ends', () => {
   );
 
   it(
+    'should leave a child that a program detached from its own group, as no platform reaches it',
+    { timeout: SLOW },
+    async () => {
+      // the limit of the promise, written down where it is measured: a group and a
+      // console are what the program's children share with it, and a child that left
+      // both is nobody's but its own
+      const { client, held, id, program } = await holding('detached');
+      const stopped = await client.call('app_stop', { session: id });
+      expect(stopped.isError, stopped.content[0]?.text).toBeUndefined();
+      expect(await gone(program), 'the program').toBe(true);
+      await new Promise((settle) => setTimeout(settle, 1500));
+      const survived = alive(held);
+      console.log(`MEASURED ${process.platform} detached child, stopped: alive ${survived}`);
+      try {
+        process.kill(held, 'SIGKILL');
+      } catch {
+        // gone
+      }
+      expect(survived).toBe(true);
+      client.close();
+      await client.exited;
+    }
+  );
+
+  it(
     'should kill a program that ignores the hangup when it is stopped, and what it started',
     { timeout: SLOW },
     async () => {
@@ -500,6 +531,7 @@ describe('a server that ends', () => {
     }
   );
 
+  // a signal reaches the server's handlers on POSIX only: see the comment above
   describe.skipIf(process.platform === 'win32')('by a signal', () => {
     it.each(['SIGTERM', 'SIGINT', 'SIGHUP'] as const)(
       'should kill what it started on %s',
