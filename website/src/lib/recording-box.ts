@@ -17,7 +17,7 @@
 export const LINE_HEIGHT = 1.1;
 
 /** About how wide a column is in the page, in pixels: what stops a small terminal being blown up to the page's width. */
-export const COLUMN_PX = 10.5;
+const COLUMN_PX = 10.5;
 
 /** A cell's width in ems, in the player's own face. */
 const CELL_EM = 0.6;

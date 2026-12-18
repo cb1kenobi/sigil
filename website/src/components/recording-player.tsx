@@ -72,11 +72,15 @@ export function RecordingPlayer({ columns, label, poster, rows, src }: Recording
           return;
         }
         const player = create(src, element, {
+          // the size the box was reserved for: until the recording has been fetched the player
+          // draws at 80 by 24, so a box that is dropped at once would jump to that shape and back
+          cols: columns,
           controls: 'auto',
           fit: 'width',
           idleTimeLimit: 3,
           poster: posterAt(poster),
           preload: true,
+          rows,
           // the site's own mono face, with the box drawing and the block elements
           // its own family carries, which is what a terminal block draws with
           terminalFontFamily: 'var(--font-mono)',
@@ -117,7 +121,7 @@ export function RecordingPlayer({ columns, label, poster, rows, src }: Recording
       observer.disconnect();
       dispose?.();
     };
-  }, [identity, poster, src]);
+  }, [columns, identity, poster, rows, src]);
 
   return (
     <>
