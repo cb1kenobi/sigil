@@ -591,7 +591,8 @@ export function embedsFor(
       main: false,
       package: one.package,
       path: one.path,
-      version: owner?.version ?? manifestVersion({}),
+      // what the module made for the file asks for, which an owner outside the tree has too
+      version: one.version,
     });
   }
 

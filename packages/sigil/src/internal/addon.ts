@@ -431,11 +431,7 @@ export function loadEmbedded(addon: EmbeddedAddon, options: AddonOptions = {}): 
  * an `Error` when it carries two that the call cannot tell apart.
  */
 export function requireAddon(packageName: string, path: string, version?: string): unknown {
-  const mine = embeddedAddons().filter(
-    (one) =>
-      one.package === packageName &&
-      (version === undefined || one.version === undefined || one.version === version)
-  );
+  const mine = carriedFor(packageName, version);
   const addon = mine.find((one) => one.path === path);
 
   if (addon === undefined) {
@@ -682,6 +678,25 @@ function assertOneCopy(
   }
 }
 
+/**
+ * What the binary carries of one version of a package: what `requireAddon()`, `gypBuild()` and
+ * `bindingsFor()` choose among.
+ *
+ * Two installed versions of a package are one name, so a module made for one asks by its version
+ * too. A module made before the version was passed, and an addon listed without one, match any.
+ *
+ * @param packageName - The package.
+ * @param version - Its version, as the module that asks was made with.
+ * @returns The addons.
+ */
+function carriedFor(packageName: string, version: string | undefined): EmbeddedAddon[] {
+  return embeddedAddons().filter(
+    (one) =>
+      one.package === packageName &&
+      (version === undefined || one.version === undefined || one.version === version)
+  );
+}
+
 /** What `gypBuild()` answers with: the `node-gyp-build` function, and its two ways of naming a file. */
 export interface GypBuild {
   (dir?: string): unknown;
@@ -714,11 +729,12 @@ function carriedBy(addons: readonly EmbeddedAddon[]): string {
  * `load.parseTags` and the other helpers node-gyp-build exports for its own tests are not here.
  *
  * @param packageName - The package that imported `node-gyp-build`.
+ * @param version - Its version, since two installed versions of it are one name.
  * @returns The function that package calls.
  */
-export function gypBuild(packageName: string): GypBuild {
+export function gypBuild(packageName: string, version?: string): GypBuild {
   const choose = (dir?: string): EmbeddedAddon => {
-    const mine = embeddedAddons().filter((one) => one.package === packageName);
+    const mine = carriedFor(packageName, version);
     const given = dir === undefined || dir === '' ? '.' : dir;
     const found = choosePrebuild(mine, given);
 
@@ -776,15 +792,16 @@ export type Bindings = (options?: BindingsOptions | string) => unknown;
  * `arch` options, which name places on disk or another machine.
  *
  * @param packageName - The package that imported `bindings`.
+ * @param version - Its version, since two installed versions of it are one name.
  * @returns The function that package calls.
  * @throws An error with `tries` listing the places looked, as the original, when none holds the file.
  */
-export function bindingsFor(packageName: string): Bindings {
+export function bindingsFor(packageName: string, version?: string): Bindings {
   return (options) => {
     const given = typeof options === 'string' ? { bindings: options } : (options ?? {});
     const name = given.bindings ?? 'bindings.node';
     const wanted = name.endsWith('.node') ? name : `${name}.node`;
-    const version = process.versions.node;
+    const node = process.versions.node;
     const { arch, platform } = process;
     const places = [
       'build',
@@ -795,13 +812,13 @@ export function bindingsFor(packageName: string): Bindings {
       'out/Release',
       'Release',
       'build/default',
-      `${process.env.NODE_BINDINGS_COMPILED_DIR || 'compiled'}/${version}/${platform}/${arch}`,
+      `${process.env.NODE_BINDINGS_COMPILED_DIR || 'compiled'}/${node}/${platform}/${arch}`,
       'addon-build/release/install-root',
       'addon-build/debug/install-root',
       'addon-build/default/install-root',
       `lib/binding/node-v${process.versions.modules}-${platform}-${arch}`,
     ];
-    const mine = embeddedAddons().filter((one) => one.package === packageName);
+    const mine = carriedFor(packageName, version);
     // where the file is among the places bindings tries, and how deep the module root would have
     // to be for that to be so. The root is not known in a bundle, so the shallowest is taken, as
     // the original would for a package whose own root is there: a file in a directory further

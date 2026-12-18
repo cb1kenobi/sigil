@@ -82,6 +82,11 @@ export interface Addon {
   readonly size: number;
   /** What it is stored as, which is `addonKey()` of its name and hash. */
   readonly key: string;
+  /**
+   * The version of that package, which is what the module made for the file asks for: a binary
+   * records it as this, whether or not the package is in the app's dependency tree.
+   */
+  readonly version: string;
 }
 
 /** The C library a Linux binary is linked against, or the one a target's runtime carries. */
@@ -478,7 +483,9 @@ const HOOK_MODULE = 'sigil:addon-hook';
 
 /**
  * What a module made for a package that imports `node-gyp-build` or `bindings` is called:
- * `sigil:loader/<which>/<the importing package>`.
+ * `sigil:loader/<which>/<its version>/<the importing package>`. The version is part of it because two
+ * installed versions of one package are one name, and each asks for its own addons; a version holds no
+ * `/` and a scoped name does, which is why the name is last.
  */
 const LOADER = 'sigil:loader/';
 
@@ -572,10 +579,11 @@ export function addonPlugin(options: AddonPluginOptions): {
           return null;
         }
 
-        const asker = nameOf(packageDirOf(importer));
+        const asking = packageDirOf(importer);
+        const asker = nameOf(asking);
 
         served.add(asker);
-        return { id: `${LOADER}${which}/${asker}` };
+        return { id: `${LOADER}${which}/${versionOf(asking)}/${asker}` };
       },
     },
 
@@ -602,13 +610,14 @@ export function addonPlugin(options: AddonPluginOptions): {
       filter: { id: /(?:\.node|^sigil:addon-hook|^sigil:loader\/.*)$/ },
       async handler(id: string) {
         if (id.startsWith(LOADER)) {
-          const [which = '', ...asker] = id.slice(LOADER.length).split('/');
+          const [which = '', version = '', ...asker] = id.slice(LOADER.length).split('/');
           const helper = await helperOf(this, id);
 
           return {
             code: [
               `import { ${LOADERS[which]} } from ${JSON.stringify(helper)};`,
-              `const loader = ${LOADERS[which]}(${JSON.stringify(asker.join('/'))});`,
+              // by version as well as name, as `requireAddon()` is asked below
+              `const loader = ${LOADERS[which]}(${JSON.stringify(asker.join('/'))}, ${JSON.stringify(version)});`,
               // `module.exports` is what a `require()` reads and `default` is what an `import` of a
               // CommonJS package gets, from a static import, a namespace or `import()`
               `export { loader as default, loader as 'module.exports' };`,
@@ -634,6 +643,7 @@ export function addonPlugin(options: AddonPluginOptions): {
         const owner = packageDirOf(id);
         const path = relative(owner, id).split(sep).join('/');
         const helper = await helperOf(this, id);
+        const version = versionOf(owner);
 
         loaded.set(id, {
           arches: kind.arches,
@@ -648,13 +658,14 @@ export function addonPlugin(options: AddonPluginOptions): {
           path,
           platform: kind.platform,
           size: bytes.byteLength,
+          version,
         });
 
         return {
           code: [
             `import { requireAddon } from ${JSON.stringify(helper)};`,
             // and the version, since two installed copies of one package are one name and one path
-            `const addon = requireAddon(${JSON.stringify(nameOf(owner))}, ${JSON.stringify(path)}, ${JSON.stringify(versionOf(owner))});`,
+            `const addon = requireAddon(${JSON.stringify(nameOf(owner))}, ${JSON.stringify(path)}, ${JSON.stringify(version)});`,
             `export { addon as 'module.exports' };`,
           ].join('\n'),
           moduleType: 'js',
@@ -1149,6 +1160,7 @@ export function addonsBesidePlugin(options: BesideOptions): {
           path: relative(packageDirOf(id), id).split(sep).join('/'),
           platform: kind.platform,
           size: bytes.byteLength,
+          version: versionOf(packageDirOf(id)),
         });
 
         const reference = this.emitFile({ fileName: key, source: bytes, type: 'asset' });

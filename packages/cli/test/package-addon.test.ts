@@ -29,6 +29,7 @@ import {
   openSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   statSync,
   symlinkSync,
   truncateSync,
@@ -279,6 +280,7 @@ function addon(
     path: basename(file),
     platform: kind.platform,
     size: bytes.byteLength,
+    version: '1.0.0',
   };
 }
 
@@ -1658,6 +1660,12 @@ export default {
  * `build/Release` under another name, `gyp-none` has an addon for a platform that is not this one,
  * and `bound` uses `bindings`. What each is told is its own: the two that load say which file they
  * loaded, and `gyp-none` is refused although the binary carries addons of other packages.
+ *
+ * `gyp-old` brings a second installed version of `gyp-a`, 0.9.0 beside the app's 1.0.0, which is
+ * one name in a bundle: each copy is answered by its version, rather than both refused at their first
+ * load as a copy nobody can tell apart. And the app imports an addon of its own, `native/own.node`:
+ * the app is not one of its dependency tree's packages, and the binary has to record that addon at the
+ * version the module made for it asks for, which is the app's `2.0.0`.
  */
 describe.each([
   { has: hasBuildSea, runtime: 'node' },
@@ -1719,6 +1727,26 @@ describe.each([
         'build/Release/compiled.node': bytes,
         'index.js': loads("load(require('node:path').join(__dirname))"),
       });
+      add(
+        'gyp-old',
+        { 'index.js': "module.exports = require('gyp-a');" },
+        { dependencies: { 'gyp-a': '0.9.0' } }
+      );
+      add(
+        'gyp-old/node_modules/gyp-a',
+        {
+          'build/Release/old.node': bytes,
+          'index.js': loads('load(__dirname)'),
+        },
+        { name: 'gyp-a', version: '0.9.0' }
+      );
+      mkdirSync(join(dir, 'native'), { recursive: true });
+      writeFileSync(join(dir, 'native', 'own.node'), bytes);
+      // required from CommonJS, as an app requires its addon: an ES module cannot import a `.node`
+      writeFileSync(
+        join(dir, 'src', 'own.cjs'),
+        "module.exports = require('../native/own.node');\n"
+      );
       add('gyp-none', {
         'index.js':
           "try { require('node-gyp-build')(__dirname); module.exports = 'LOADED'; } catch (error) { module.exports = String(error.message); }",
@@ -1757,10 +1785,12 @@ describe.each([
             'gyp-a': '1.0.0',
             'gyp-b': '1.0.0',
             'gyp-none': '1.0.0',
+            'gyp-old': '1.0.0',
             'node-gyp-build': '1.0.0',
           },
           name: 'buildable',
           type: 'module',
+          version: '2.0.0',
         })
       );
       writeFileSync(
@@ -1769,6 +1799,8 @@ describe.each([
 import b from 'gyp-b';
 import bound from 'bound';
 import none from 'gyp-none';
+import old from 'gyp-old';
+import own from './own.cjs';
 import * as esm from 'esm-loaders';
 
 export default {
@@ -1778,7 +1810,7 @@ export default {
   name: 'buildable',
   async run() {
     const esmResult = { bound: esm.bound, direct: esm.direct, dynamic: await esm.dynamic() };
-    process.stdout.write(JSON.stringify({ a, b, bound, esm: esmResult, none }) + '\\n');
+    process.stdout.write(JSON.stringify({ a, b, bound, esm: esmResult, none, old, own: Object.keys(own).length }) + '\\n');
   },
 };
 `
@@ -1793,6 +1825,8 @@ export default {
       bound: { file: string; keys: number };
       esm: { bound: number; direct: number; dynamic: number };
       none: string;
+      old: { file: string; keys: number };
+      own: number;
     };
     let cache = '';
 
@@ -1809,7 +1843,17 @@ export default {
       vi.stubEnv('TMPDIR', built.tmp);
       expect(process.env.BUN_INSTALL_CACHE_DIR?.startsWith(root)).toBe(true);
 
-      const { err } = await sigil('package', build(), '--out', out, '--runtime', runtime);
+      // by its real path: an app named through a symlink, as a temporary directory is on macOS, is
+      // also taken for a package the bundle took code from, which puts it in the tree, and its own
+      // addon has to be outside the tree to be the case this checks
+      const { err } = await sigil(
+        'package',
+        realpathSync(build()),
+        '--out',
+        out,
+        '--runtime',
+        runtime
+      );
 
       expect(err).not.toMatch(/^Error:|Cannot package/m);
       expect(err).not.toContain('looks for the file on disk first');
@@ -1841,6 +1885,22 @@ export default {
         expect(result.a.keys).toBeGreaterThan(0);
         // the one that fits, and not the other ABI beside it
         expect(basename(result.a.file)).toMatch(/^node\.napi-[0-9a-f]{16}\.node$/);
+      }
+    );
+
+    it.skipIf(!has || real === undefined)(
+      'should give each installed version of a package that imports node-gyp-build its own addon',
+      () => {
+        expect(result.old.keys).toBe(result.a.keys);
+        expect(basename(result.old.file)).toMatch(/^old-[0-9a-f]{16}\.node$/);
+        expect(basename(result.a.file)).toMatch(/^node\.napi-[0-9a-f]{16}\.node$/);
+      }
+    );
+
+    it.skipIf(!has || real === undefined)(
+      "should load the app's own addon, which is outside the dependency tree, at the app's version",
+      () => {
+        expect(result.own).toBe(result.a.keys);
       }
     );
 

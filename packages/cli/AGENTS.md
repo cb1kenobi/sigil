@@ -9748,7 +9748,10 @@ about what a valid app is would be the worse half of the feature.
   because two installed copies of one package are one name and one path, and
   without it one copy's JavaScript could load the other's binary; a call that
   still cannot tell two copies apart is refused, as `gypBuild()` refuses -- and carries no bytes
-  and nothing runtime-specific; the literal-`require()` rewrite of SIG-1246
+  and nothing runtime-specific. The plugin records that same version on the addon, and the binary's
+  list takes it from there rather than from the dependency tree: an addon the bundle reached outside
+  the tree, such as one in the app's own directory, has no package in the tree to read a version off,
+  and recording `0.0.0` for it made the binary carry the file and then refuse to load it; the literal-`require()` rewrite of SIG-1246
   **stays**, because rolldown still needs a module for each literal `.node`
   (`UNLOADABLE_DEPENDENCY` otherwise), but it asks the same registry. The hook is
   installed in **every** `sigil package` binary, by making the bundle's entry import it
@@ -9768,16 +9771,17 @@ about what a valid app is would be the worse half of the feature.
   plugin's `resolveId` answers an import of `node-gyp-build` or `bindings` --
   after resolving it, so a file of the app's called `bindings` is left alone, and
   checking that the package it found is that one -- with
-  `sigil:loader/<which>/<the importing package>`, a module whose body is
-  `gypBuild("<package>")` or `bindingsFor("<package>")` from
+  `sigil:loader/<which>/<its version>/<the importing package>`, a module whose body is
+  `gypBuild("<package>", "<version>")` or `bindingsFor("<package>", "<version>")` from
   `@ttylabs/sigil/internal/addon` and which exports the result as
   `module.exports`. **The key is who imported, which the build knows, and not
   where**: measured inside a packaged binary, every module's `__dirname` is the
   executable's directory under Node and `/$bunfs/root` under Bun, and every
   stack frame is the bundle, so neither the argument `node-gyp-build` is handed
   nor `bindings`' call stack says which package asked. One module per importing
-  package is what makes two packages that both use `node-gyp-build` each get their
-  own addon, and a package with nothing for this platform get the error rather
+  package, and per version of it, is what makes two packages that both use `node-gyp-build` each get their
+  own addon -- and two installed versions of one package each get theirs, as `requireAddon()` is asked
+  by version, rather than both being refused at their first load as copies nobody can tell apart -- and a package with nothing for this platform get the error rather
   than a neighbour's file. The cost of that key is that the `dir` argument is
   read only to tell two directories of prebuilds in one package apart (the
   one it ends with, else the shallowest), and **a miss in that one directory is a

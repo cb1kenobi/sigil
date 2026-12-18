@@ -527,12 +527,39 @@ describe('what a binary is told to carry', () => {
       path: 'c.node',
       platform: undefined,
       size: 1,
+      version: '1.0.0',
     };
 
     expect(embedsFor([], [reached], tree, darwin, undefined)).toEqual([]);
     expect(embedsFor([], [reached], tree, linux, 'glibc').map((one) => one.path)).toEqual([
       'c.node',
     ]);
+  });
+
+  it('should record a reached addon outside the tree at the version its module asks for', () => {
+    // the app's own `.node`, say: the app is not one of the tree's packages
+    const root = app({});
+    const own = join(root, 'native');
+    mkdirSync(own, { recursive: true });
+    writeFileSync(join(own, 'own.node'), 'own');
+    const reached = {
+      arches: [],
+      dependents: [],
+      file: join(own, 'own.node'),
+      hash: 'x',
+      importers: [],
+      key: 'k',
+      name: 'own',
+      package: 'the-app',
+      path: 'native/own.node',
+      platform: undefined,
+      size: 3,
+      version: '2.3.4',
+    };
+
+    expect(
+      embedsFor([], [reached], dependencyTree(root), darwin, undefined).map((one) => one.version)
+    ).toEqual(['2.3.4']);
   });
 
   it('should leave out an addon the bundle reached whose own header is for another platform', () => {
@@ -553,6 +580,7 @@ describe('what a binary is told to carry', () => {
       path,
       platform,
       size: 3,
+      version: '1.0.0',
     });
     const both = [
       reached('x.darwin-arm64.node', 'darwin', 'arm64'),

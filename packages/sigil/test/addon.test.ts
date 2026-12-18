@@ -582,6 +582,29 @@ describe('gypBuild and bindingsFor', () => {
     expect(chosen(gypBuild('p').path('.'))).toBe('node.napi');
   });
 
+  it('should answer each version of a package carried twice with its own files', () => {
+    cacheHere();
+    embedAddons([
+      real('p', 'build/Release/old.node', { version: '3.0.0' }),
+      real('p', `prebuilds/${here}/node.napi.node`, { version: '4.0.0' }),
+    ]);
+
+    // the module made for each importer names its version, so neither sees the other's
+    expect(chosen(gypBuild('p', '3.0.0').path('.'))).toBe('old');
+    expect(chosen(gypBuild('p', '4.0.0').path('.'))).toBe('node.napi');
+
+    embedAddons([
+      real('p', 'build/Release/p.node', { version: '1.0.0' }),
+      real('p', 'build/Release/p.node', { hash: 'f'.repeat(64), version: '2.0.0' }),
+    ]);
+    expect(() => bindingsFor('p')('p')).toThrow(
+      /Cannot tell which copy of p .*\(1\.0\.0, 2\.0\.0\)/
+    );
+    expect(chosen(bindingsFor('p', '1.0.0')({ bindings: 'p', path: true }) as string)).toBe('p');
+    // the other copy's bytes are not the ones it says, which writing it checks: it was the one read
+    expect(() => bindingsFor('p', '2.0.0')({ bindings: 'p', path: true })).toThrow();
+  });
+
   it('should read the longest directory the package named, and one with a trailing separator', () => {
     cacheHere();
     embedAddons([
