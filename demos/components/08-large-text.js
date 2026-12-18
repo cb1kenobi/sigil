@@ -1,4 +1,5 @@
-import { largeText, largeTextView, parseFlf, renderFiglet } from '@ttylabs/sigil/components';
+import { largeText, parseFlf, renderFiglet } from '@ttylabs/sigil/components';
+import { largeTextView } from '@ttylabs/sigil/components/large-text';
 import { box, renderToString } from '@ttylabs/sigil/element';
 /**
  * Large text: a FIGlet renderer and the .flf format.

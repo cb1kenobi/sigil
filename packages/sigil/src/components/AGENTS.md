@@ -1776,7 +1776,9 @@ patch, a pane, and three additions to the renderer that the pane needs.
 `@ttylabs/sigil/components/<name>` for every component, beside
 `@ttylabs/sigil/components`, whose exports did not change. Every subpath is a
 name an app can import and so can never quietly change, so what follows was
-decided once, for all of them. The runs and the sabotage passes are in
+decided once, for all of them. **The barrel is no longer the union of the subpaths
+that this section says it is**: SIG-1266 made it a list of what an app calls, under
+"The barrel is what an app uses" below, and the facades are what every name is on. The runs and the sabotage passes are in
 [docs/history/a-subpath-per-component.md](../../../../docs/history/a-subpath-per-component.md).
 
 - **Which modules: every one the barrel already exported from, which is every
@@ -2000,8 +2002,10 @@ decided once, for all of them. The runs and the sabotage passes are in
   registry entry is named after the same file, so `sigil add spinner` and
   `@ttylabs/sigil/components/spinner` name one thing.
 
-- **A subpath exports what the barrel exports from its module and nothing more,
-  which takes a facade.** The obvious build -- the module itself as the entry --
+- **A subpath exports what the barrel exported from its module and nothing more,
+  which takes a facade.** (Since SIG-1266 the facade is the whole list and the barrel
+  is the part of it an app calls, written out in `index.ts` rather than `export *`;
+  the figures and the TS2308 line below are as of SIG-330.) The obvious build -- the module itself as the entry --
   publishes every `export` in it, and a module exports what its siblings share:
   19 values beyond the barrel's 260, measured off the first build, among them
   `addDays()` for the date prompt, the path prompt's six segment helpers, and
@@ -2193,6 +2197,80 @@ decided once, for all of them. The runs and the sabotage passes are in
   which is what the suite imports. A type that **is** reachable stays and is
   documented even when its function is not: `DecryptFrame` and `DecryptFrameCell` are
   `DecryptState['frame']`, which an app that builds its own tree reads.
+
+### The barrel is what an app uses (SIG-1266)
+
+`@ttylabs/sigil/components` exported **339** runtime values on 2026-12-18, and it is
+**167** now. The count was the list autocomplete shows and the list an agent reads, and
+a large share of it was how a component is built rather than something an app calls:
+`promptHeadLine()`, `listRowInset()`, `refuseOwnedHooks()`, `tokenClasses()`, `cellOrder()`,
+`opaqueFill()`. They were exported so that a component `sigil add` copies could import
+them, which the one-definition rule requires -- and a copied component imports from a
+per-component subpath and **never** from the barrel (over the generated `registry/`,
+`@ttylabs/sigil/components/note` 29 times, `/owned-hooks` 21, `/prompt` 16, and none
+from `@ttylabs/sigil/components` itself). So the barrel could be trimmed without a
+copied component noticing, and every name stays public, documented and importable from
+the subpath that owns it. This is the direction SIG-1226 took for the eight theme names.
+
+- **What the barrel keeps.** Each component's element (`TextField`, `Badge`), the function
+  an app calls to use it (`select()`, `createSpinner()`, `table()`, `diff()`, `tree()`),
+  the options and props types of those, and the constants an app passes them (`DOTS`,
+  `ARC`, `CODE_LANGUAGES`, `ASCII`, `CP437`, `MASK_SLOTS`). Plus the few functions that
+  are an app's to call on their own and are documented as such: `fuzzyMatch()` and
+  `rankBy()`, `parsePatch()` and `hunkPatch()`, `parseFlf()`, `formatDuration()`,
+  `unicodeSupported()`, `editLine()`, `decodeKeys()`.
+- **What it does not.** What components share in their implementation (the prompt engine
+  and its `promptXxx()` pieces, the editing primitives, the layout and token helpers,
+  `overlay`, `mount`, `control`, `control-character`, `owned-hooks`, `catalog`,
+  `field-layout`, `color-level`, `border-label`); `describe*()`, which is for the help
+  and accessibility layers; every `*View()` builder, `*State()` and `*Reveal()`, the
+  pieces a view is made of; and a guard on plumbing (`holdsControl()`). The `*Control()`
+  functions stay -- `listControl()`, `scrollControl()`, `paneControl()` are what an app
+  holds to drive an element -- and so do `isCancel()` and `isBack()`, guards on a value an
+  app **receives** from a function that is on the barrel.
+- **`*View()` builders leave, with their `describe*()`.** The ticket asked, and the answer
+  is that `badgeView()` and `gaugeView()` are the element a component's function wraps:
+  an app that wants a tree and not a draw has `@ttylabs/sigil/components/badge` to say so.
+  `codeView()` is a builder in all but its name and went with them.
+- **An explicit list, not `export *`.** `src/components/index.ts` names every export, in
+  one block per facade in `subpaths/`. A module that grows an export no longer joins the
+  barrel by growing it, which is how it reached 339 one component at a time; the name is
+  written there on purpose or it is not on the barrel. The facades are unchanged, so every
+  name that left is exactly where it was on its subpath. `isAbort()` is unchanged: on
+  `./input` and `./components/keys`, and not on the barrel.
+- **The types follow their functions.** The options, props and return types of a kept name
+  stay; the types of a name that left go with it (`PromptLineForm`, `FieldLayout`,
+  `ProgressTracker`, `EntryCache`), which is also why eight `./components` entries came off
+  `ALLOWED_TYPES`: they are still allowed on the subpath that exports them.
+- **Pinned in `packages/cli/test/api-surface.test.ts`, and in two other places, and
+  what the pin does not say.** Every name the barrel exports is shown as code somewhere in
+  the README's `sigil/components` section, which a copied component's import of a name from a
+  subpath does not settle; and no name matches `describe[A-Z]` or `[a-z]\w*(View|State|Reveal)`.
+  That section also shows plumbing as code (it says what `decimalPlaces()` is), so the first
+  is a floor under "an app calls it" rather than the rule: a documented helper is kept off
+  by `index.ts` being an explicit list, which `test/component-subpaths.test.ts` holds by
+  refusing an `export *` and by holding each name to a facade that exports the very
+  binding. A new component's names go on the barrel by being written in `index.ts` and
+  documented; the rest is on its subpath.
+- **A type stays with a kept name that takes or returns it**, even where its own function
+  left: `Edit` (`editLine()`), `CatalogTarget` and `PaletteEntry` (`commandPalette()`),
+  `DiffViewContent`, `ControlCondition` and `Written` (the `disabled` and `value` of the
+  props), `MenuInitial`, `TreeGuide`, `TreeChildren`, `CalendarGridOptions`,
+  `TableCellView`, `LogRing` and `OutlineMarkerInfo`, so an app that annotates one
+  does not reach for the subpath. Review found them gone and they came back.
+- **`codeView()` is a component with nothing on the barrel**, since the only function it has
+  is a builder. Its page and its registry entry are unchanged and name its subpath, and the
+  website's `componentApi()` reads a subpath's declarations where the barrel has none.
+- **What had read the barrel as "every component export", and now reads the subpaths.**
+  `packages/screenshot/test/symbols.test.ts` walked every data export of the barrel for the
+  glyphs the components draw, and the constants it needs (`OUTCOME_SYMBOLS`,
+  `PROMPT_SYMBOLS`, `treeGlyphs()`) left, so it walks every `./components/<name>` subpath
+  -- the same coverage as before. The website's `test/components.test.ts`
+  holds the barrel to its components list as before and holds the list to the union of the
+  subpaths. `prompt-signal.test.ts` and `prompt-answer.test.ts` derive `PromptName` from
+  the barrel and ask the engine directly as well, so `Components` in `test/components/helpers.ts`
+  puts `runPrompt()` and `runLinePrompt()` back for them. Counted by importing the built
+  entry and taking `Object.keys`: 339 before, 167 after.
 
 ### The built-in components
 
@@ -11587,8 +11665,9 @@ nothing already written is moved, erased or coloured.
   - **The line engine is published with the rest of the prompt plumbing**
     (SIG-227), as `runLinePrompt()`, `promptAsLines()`, `promptLineQuestion()` and
     the `PromptLineForm` type, for `promptKeys()`'s reason: these six are modules
-    of their own, and `sigil add` rewrites `./prompt.js` to
-    `@ttylabs/sigil/components`, so an ejected `number()` has to find them there.
+    of their own, and `sigil add` rewrote `./prompt.js` to
+    `@ttylabs/sigil/components` -- it is the subpath now, and the barrel no longer
+    carries the engine (SIG-1266) -- so an ejected `number()` has to find them there.
     `registry.test.ts` fails on the first import that is not published, which is
     how this was found. `runLinePrompt()` is a signal-taking promise and so is in
     `PromptName`; it is exempted from both tables rather than given a row, because

@@ -27,9 +27,9 @@ import {
   DOTS,
   GROW,
   LINE,
-  mountLevel,
   unicodeSupported,
 } from '@ttylabs/sigil/components';
+import { mountLevel } from '@ttylabs/sigil/components/mount';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 

@@ -10149,6 +10149,60 @@ about what a valid app is would be the worse half of the feature.
   Sabotaged: `installBuildHook()` that does nothing fails all six runs, three per
   runtime, with `Cannot find package 'resolver-<platform>-<arch>'` -- the bug.
 
+- **How a package's native addon is handled has one guide, `packages/sigil/docs/native-addons.md`,
+  and a test that holds every message it quotes to the code that prints it (SIG-1264).** The
+  account used to be in this file's entries and the README's addon sections, and the website
+  showed `--external` and nothing else on the `sigil build` and `sigil package` pages. It lives in
+  `packages/sigil/docs/` and not in `packages/cli`, for three reasons that are all about where a
+  reader and a reader's tooling already are: that directory is the only one the website reads
+  guides from (`GUIDE_SLUGS`, the link check, "Edit on GitHub"), `@ttylabs/sigil` ships it and
+  every app has that package installed beside this one, and `@ttylabs/cli` ships `dist` and
+  `skills` only -- a skill links only to files its own tarball holds, so the `sigil-cli` skill
+  names it by its installed path, `node_modules/@ttylabs/sigil/docs/native-addons.md`, which
+  `skills.test.ts` checks against `@ttylabs/sigil`'s `files`, and this package's README links to
+  it by repository address, as `getting-started.md` is linked. Moving it here would have meant a
+  second guides directory in four readers to put a file where the skill could link to it.
+
+  **It is not replayed by `guides.test.ts`, and that is on purpose.** That test grows the app
+  `sigil new` writes and runs each `$` line; a guide whose subject is a package with a `.node` file
+  in it has no scaffold to grow. `test/native-addons-guide.test.ts` does the part that can be
+  done: every block under "What each message means" is **produced** -- the two notes `sigil build`
+  writes by building the real `@node-rs/xxhash` (the platform its machine has is rewritten to the
+  page's `darwin-arm64`), the refusals and warnings of `sigil package` by the functions that raise
+  them over packages the test writes -- and the page has to hold each, with `...` for what it
+  leaves out. The two notes quoted in full under `sigil build`, outside that section, are held to
+  the same builds (a review found them unheld). A block with no producer fails, and so does a
+  producer with no block. Four messages
+  are private to their command or asked of the machine (the stray-addon warning, no cache
+  directory, and the two messages of the `node-gyp-build` and `bindings` replacements), and are held to words the page and the source both say, which is weaker and is named
+  so in the test rather than counted as the same check. Every flag in a `sh` block is one
+  `build` or `package` declares, and every `sigil.json` block is read by `readSigilConfig()`.
+  Sabotaged by changing three messages in `_inspect.ts`, `native-packages.ts` and `addons.ts`: each
+  failed its own block, and the page's reading of the code is what failed, not a snapshot.
+
+  **The reference pages point at it from the command's own declaration**, since
+  `website/src/reference/*.md` are generated: `build` and `package` each have an `examples` entry
+  whose label carries `NATIVE_ADDONS_GUIDE` (`_inspect.ts`), the guide's page on the site,
+  because the same text is the `--help` screen, where only a full address is a link. It is the
+  site's address and not the file's in the repository because the help wraps at the terminal's
+  width: the repository's was 82 characters, and `COLUMNS=80 sigil package --help` split it
+  mid-word, so what was printed was no longer a link and a click opened a 404 (found by review).
+  `should print the guide address whole on an 80-column help screen` runs both help screens at
+  that width, and fails when the address is longer than a line. The website's `referenceLink()`
+  sends `SITE_URL/docs/...` to the route without leaving the site, and leaves every other
+  address alone.
+
+  **What measuring for the guide found, and the guide says rather than hides.** Listing a package
+  that finds its addon by `node-gyp-build` or `bindings` in `build.addons` carries its `.node` file
+  and does not make the package find it: `sigil build` has no replacement for either loader, so
+  `readdirSync(<chunk's directory>/prebuilds/...)` is `ENOENT` at run time (a stand-in `gypy`
+  package, built and run from a directory with no `node_modules`), and the build printed the
+  "Carried a native addon" note beside it. The guide says to leave such a package an `--external`.
+  Whether the build should warn about an inlined package that reads a directory is not decided
+  here. And the README said `--external` was needed for a package carrying a native binding, which
+  stopped being true when SIG-1249 made the build leave one as an import by itself; it says what is
+  true now.
+
 - **A lone binary is not named after the machine it was built for.** One target
   is the ordinary case and `myapp` is what its users type; several at once is a
   release, where every one would otherwise be written to the same path and the
@@ -11488,6 +11542,61 @@ a local `VERSION` or `LINUX` as well. A use of those two does not demand the imp
 listing spells `'9.9.9'` and never names them. A read seam written `afterRead?.()` is refused
 with it. A file that names none of the helpers is not required to import the fixture, and a
 digest field (`sha256:`) is not a name.
+
+### `sigil check` returns its report as data (SIG-1267)
+
+`check` is the command an agent runs most often after an edit, and it declared `readOnly` and
+`idempotent` but no `format`, so the file, the line and the code only came out as prose. It is
+`format: true` now, which is the one-line way sigil gives a command `--json` and `--format`
+(`docs/agent-friendly.md` tells every app author to do the same), and `run()` returns the report.
+Without a format selected it returns nothing and writes what it always wrote, byte for byte.
+
+- **The shape is `{ ok, diagnostics, types }`.** A record is `{ severity, code, message, file, line,
+  column }`, in the order the text report prints them. `ok` is `!isFatal(diagnostics)`, the same
+  function `build` stops on. `types` is `{ checked, skipped }`, which is the `Not type-checked: ...`
+  note the text form writes beside the verdict: without it an `ok: true` would not say that nothing
+  was type-checked. `checkReport()` in `src/commands/_inspect.ts` builds it, from the same
+  diagnostics and the same `relativeTo()` that `reportDiagnostics()` uses, so the two forms cannot
+  disagree about where a problem is.
+- **Every field is present on every record, `null` where it is not known.** `line` and `column` are
+  absent from a diagnostic about a directory, and a serializer refuses `undefined` anyway
+  (`lossyAs()`: a key that comes and goes is the silent loss it exists to stop). A consumer tests
+  `=== null` and never `in`.
+- **`code` is lifted from the front of the message and the message is left whole.** A `Diagnostic`
+  has no `code` field, and the two kinds that have one write it first: `[SIGIL_...]` for a coded
+  sigil error and `TS2322:` for the compiler (`typecheck.ts` keeps it in the message "because it is
+  what they will search for"). Adding a field to `Diagnostic` would touch every producer; reading a
+  prefix touches none, and a code that is not at the front -- `... cannot load: [SIGIL_X] ...`,
+  which `oneLine()` embeds in a sentence -- is `null` rather than guessed at. The message keeps its
+  code so the JSON and the text read alike. The guide's line is not in it, which is already so for a
+  diagnostic: `docs/errors.md` is found by the code.
+- **The exit code is the text form's, and it is set rather than thrown.** `1` when anything is
+  fatal, `0` otherwise. A thrown `CLIError` leaves through the serializer's error form on stderr
+  and takes the body with it, which is the one thing an agent asked for; so a fatal report is
+  returned and `process.exitCode = 1` is written beside it, the way `spawn.ts` writes a child's.
+  The cost is that `main()` resolves `{ ok: true, value: report }` for a run whose process will
+  exit 1, which is what a command writing `process.exitCode` itself has always done: a caller reads
+  `value.ok`. Sabotaged: without the line the error case fails.
+- **A selected format means the body is the report, once.** The summary line is already quiet (a
+  format implies `-q`), and the diagnostics are not drawn either, so stderr is empty and stdout is
+  one document. The other answer, prose on stderr beside the JSON, doubles every diagnostic in an
+  agent's context when it captures both streams, and the framework's own note is that drawing to
+  stderr "needs no branch" -- which is the case for a command that draws, not a reason for this one
+  to. This is the one place `run()` asks whether a format was selected, which the format
+  documentation allows: stdout belongs to the serializer once one was.
+- **`--tree` and a format are refused together.** Both write to stdout. Putting the tree in the body
+  would add a second shape to learn for something nothing has asked for; interleaving a table with
+  JSON is a document nobody can parse. It is refused before the app is read.
+- **What is not about a file is still an error, not a body.** A directory that is not an app, an
+  entry that is not there and a `--bin` the build would refuse (`assertBuildable()`) throw as they
+  always did, so with a format selected they are the framework's serialized error on stderr
+  (`{ "error": { "message": ... } }`) with exit 1, and stdout is empty. There is no app to report on
+  in the first two, and the third is a verdict about the pairing of two flags and not about a file:
+  squeezing it into a diagnostic would invent a `file` for it. Order is the text form's: a fatal
+  diagnostic ends the run before the `--bin` pairing is asked.
+- **Not done here:** `sigil build` and `sigil reference --check` have the same prose-only shape and
+  are follow-ups. `build`'s output is a report of work done and `reference --check` already has
+  `--json` meaning something else (the surface snapshot), so neither is the same one-line change.
 
 ### `sigil mcp`: an agent runs a full-screen app and reads its screen (SIG-1268)
 

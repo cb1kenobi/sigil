@@ -33,13 +33,9 @@
  * widths standing in for a resize.
  */
 import { createInlineCanvas } from '@ttylabs/sigil/canvas';
-import {
-  badgeView,
-  DataTable,
-  dataTableControl,
-  describeDataTable,
-  keyHelp,
-} from '@ttylabs/sigil/components';
+import { DataTable, dataTableControl, keyHelp } from '@ttylabs/sigil/components';
+import { badgeView } from '@ttylabs/sigil/components/badge';
+import { describeDataTable } from '@ttylabs/sigil/components/data-table';
 import { box, renderToString, text } from '@ttylabs/sigil/element';
 import { createInput, isAbort } from '@ttylabs/sigil/input';
 import { createEffect, render } from '@ttylabs/sigil/renderer';

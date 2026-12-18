@@ -925,7 +925,7 @@ dependency.
   to it is not asked". It is now, so the captured home screens lost their colour
   until the scenes built their terminals at `ansi.level` -- the level the process
   came to -- which is the same screens by the stated rule instead of by the
-  accident. `colorLevelOf` is exported from `@ttylabs/sigil/components` because
+  accident. `colorLevelOf` is exported from `@ttylabs/sigil/components/color-level` (it was on the barrel until SIG-1266 kept that to what an app calls) because
   `sigil add` copies components out and a sibling file would not travel; the
   website's component list files it under helpers.
 

@@ -17,7 +17,6 @@ import {
   path,
   pickDate,
   PromptError,
-  runPrompt,
   select,
   selectKey,
   selectRow,
@@ -26,12 +25,19 @@ import {
   text,
   toggle,
 } from '../../src/components/index.js';
-import type * as Components from '../../src/components/index.js';
 import { commandPalette } from '../../src/components/palette.js';
+import { runPrompt } from '../../src/components/prompt.js';
 import { box, text as textNode } from '../../src/element/index.js';
 import { createInput } from '../../src/input/index.js';
 import { parse } from '../../src/parser/parse.js';
-import { type PromptName, type ScreenHarness, screenSetup, settleOutput, tick } from './helpers.js';
+import {
+  type Components,
+  type PromptName,
+  type ScreenHarness,
+  screenSetup,
+  settleOutput,
+  tick,
+} from './helpers.js';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 
@@ -213,9 +219,9 @@ type TakesAccessible<P> = P extends object ? ('accessible' extends keyof P ? tru
  * same way `PromptName` reads which exports are prompts off the barrel.
  */
 type LineName = {
-  [K in PromptName]: [
-    TakesAccessible<NonNullable<Parameters<(typeof Components)[K]>[number]>>,
-  ] extends [never]
+  [K in PromptName]: [TakesAccessible<NonNullable<Parameters<Components[K]>[number]>>] extends [
+    never,
+  ]
     ? never
     : K;
 }[PromptName];

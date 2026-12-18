@@ -23,7 +23,8 @@ import {
   START_HINT,
   useShell,
 } from './shell.ts';
-import { Repl, ScrollBox, tableView } from '@ttylabs/sigil/components';
+import { Repl, ScrollBox } from '@ttylabs/sigil/components';
+import { tableView } from '@ttylabs/sigil/components/table';
 import type { Element } from '@ttylabs/sigil/element';
 import { For } from '@ttylabs/sigil/renderer';
 
