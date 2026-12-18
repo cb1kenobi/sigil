@@ -11610,7 +11610,7 @@ signal handling around `serveTools()`.
   Measured on macOS with `fixtures/drive/hold.mjs`, which holds a child of its own: a
   `SIGKILL`ed server ended a program that does not ignore the hangup and **left that
   program's own child running**, and left a program that ignores it. That is the limit of
-  "killed on exit" and is recorded rather than worked around, since nothing runs in a process
+  "killed on exit" and is recorded rather than worked around (on Linux CI the same child was gone, so the test does not assert either way), since nothing runs in a process
   that has been `SIGKILL`ed. The tests are in `test/drive.test.ts` under `a server that ends`;
   sabotaged by taking the group kill out (the `ignore` case and the three signals fail on the
   held child), the signal handlers out (the three signals fail), `kill()` out entirely

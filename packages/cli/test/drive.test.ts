@@ -76,7 +76,13 @@ describe('sigil mcp', () => {
   describe('examples/hello', () => {
     it('should count what Enter presses, as the screen says it', { timeout: SLOW }, async () => {
       expect(existsSync(hello), `${hello} is not built; run pnpm build`).toBe(true);
-      const { client, id } = await started(process.execPath, [hello], { cols: 60, rows: 16 });
+      const { client, id } = await started(process.execPath, [hello], {
+        cols: 60,
+        // the colours are the thing read below, and whether a program draws any is
+        // the environment's to say -- CI's says none
+        env: { COLORTERM: 'truecolor', FORCE_COLOR: '3', TERM: 'xterm-256color' },
+        rows: 16,
+      });
 
       // the first frame, and then the app has had its moment to take the keyboard
       const first = await client.text('app_wait', {
@@ -425,7 +431,13 @@ describe('a server that ends', () => {
         client.child.kill('SIGKILL');
         await client.exited;
         expect(await gone(program), 'the program').toBe(true);
-        process.kill(held, 'SIGKILL');
+        // whether that child outlives its program is the platform's (macOS leaves it,
+        // Linux's hangup reaches it), so it is ended here and not asserted on
+        try {
+          process.kill(held, 'SIGKILL');
+        } catch {
+          // already gone
+        }
         expect(await gone(held)).toBe(true);
       }
     );
