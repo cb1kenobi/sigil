@@ -12,7 +12,7 @@
  * a protocol and a pty.
  */
 
-import { resolveRoot } from '../drive/limits.ts';
+import { resolveAllow, resolveRoot } from '../drive/limits.ts';
 import { serveDriver } from '../drive/server.ts';
 import { command, type AnyCommand, CLIError } from '@ttylabs/sigil';
 import { readFileSync } from 'node:fs';
@@ -36,18 +36,15 @@ const mcp: AnyCommand = command({
     },
   },
   async run({ argv }) {
-    const allow = argv.allow as string[] | undefined;
-    if (allow?.some((entry) => entry === '')) {
-      throw new CLIError('--allow needs a command, and an empty one names none');
-    }
     const dir = argv.cwd as string | undefined;
+    const entries = argv.allow as string[] | undefined;
     let cwd: string | undefined;
-    if (dir !== undefined) {
-      try {
-        cwd = await resolveRoot(dir);
-      } catch (err) {
-        throw new CLIError(err instanceof Error ? err.message : String(err));
-      }
+    let allow: string[] | undefined;
+    try {
+      cwd = dir === undefined ? undefined : await resolveRoot(dir);
+      allow = entries === undefined ? undefined : resolveAllow(entries);
+    } catch (err) {
+      throw new CLIError(err instanceof Error ? err.message : String(err));
     }
     await serveDriver(toolchainVersion(), { allow, cwd });
   },

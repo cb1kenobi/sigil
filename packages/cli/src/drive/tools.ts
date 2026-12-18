@@ -172,6 +172,17 @@ async function settle(
 }
 
 /**
+ * A word of a command line as it is listed: quoted where it holds anything a line
+ * could not carry, so an argument with a line break in it cannot write a line of its own.
+ *
+ * @param word - A command or an argument.
+ * @returns It, or its JSON string.
+ */
+function shown(word: string): string {
+  return /^[\w@%+=:,./\\-]+$/.test(word) ? word : JSON.stringify(word);
+}
+
+/**
  * Turns a thrown error into the tool result the agent reads.
  *
  * @param err - What was thrown.
@@ -538,7 +549,7 @@ export function driveTools(sessions: Sessions): ProtocolTool[] {
               : info.exit.signal
                 ? `ended by ${info.exit.signal}`
                 : `exited with code ${info.exit.code}`;
-          const command = [info.command, ...info.args].join(' ');
+          const command = [info.command, ...info.args].map(shown).join(' ');
           return `${info.id} ${state}: ${command} (pid ${info.pid}), ${info.cols}x${info.rows}, in ${info.cwd}`;
         });
         return {

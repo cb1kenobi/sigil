@@ -43,9 +43,11 @@ export class McpClient {
   /**
    * @param args - What follows `sigil mcp`: its flags.
    * @param env - What to set in the server's environment, over the test's own.
+   * @param cwd - Where to start the server. The test's own by default.
    */
-  constructor(args: readonly string[] = [], env: Record<string, string> = {}) {
+  constructor(args: readonly string[] = [], env: Record<string, string> = {}, cwd?: string) {
     this.child = spawn(process.execPath, [entry, 'mcp', ...args], {
+      cwd,
       env: { ...process.env, NODE_NO_WARNINGS: '1', ...env },
       stdio: ['pipe', 'pipe', 'inherit'],
     });

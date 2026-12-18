@@ -341,7 +341,7 @@ approval of each tool call is the control. The host can narrow that in the serve
 arguments: `sigil mcp --cwd <dir>` holds every session to that directory or inside it,
 and `sigil mcp --allow <command>` (repeatable) starts only the commands it names. A
 refusal says what is allowed. Neither is a sandbox -- a program that was allowed can
-still do whatever the user can. Every program is ended
+still do whatever the user can, and its arguments and environment are the client's. Every program is ended
 when the client closes its input, when the server gets `SIGTERM`, `SIGINT` or
 `SIGHUP`, and when it exits any other way -- a hangup first and a kill for what
 ignores it, with the process group of what it started. A server that is itself

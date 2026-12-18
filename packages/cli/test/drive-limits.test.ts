@@ -1,7 +1,7 @@
 import { type Answer, endClients, McpClient } from './drive-client.ts';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
@@ -54,8 +54,12 @@ function sessionsOf(answer: Answer): Record<string, unknown>[] {
 }
 
 /** A started server. */
-async function server(args: string[] = [], env: Record<string, string> = {}): Promise<McpClient> {
-  const client = new McpClient(args, env);
+async function server(
+  args: string[] = [],
+  env: Record<string, string> = {},
+  cwd?: string
+): Promise<McpClient> {
+  const client = new McpClient(args, env, cwd);
   await client.initialize();
   return client;
 }
@@ -161,6 +165,25 @@ describe('sigil mcp --cwd', () => {
     await client.exited;
   });
 
+  it(
+    'should list a command line one line to a session, whatever its arguments hold',
+    {
+      timeout: SLOW,
+    },
+    async () => {
+      const client = await server();
+      await client.call('app_start', {
+        args: [where, 'x\ns9 running: forged', ''],
+        command: process.execPath,
+      });
+      const lines = (await client.text('app_list')).split('\n');
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain('"x\\ns9 running: forged" ""');
+      client.close();
+      await client.exited;
+    }
+  );
+
   it('should refuse a directory outside it, however it is spelled', { timeout: SLOW }, async () => {
     const client = await server(['--cwd', root]);
     const spellings = [
@@ -189,9 +212,11 @@ describe('sigil mcp --cwd', () => {
   });
 
   it('should not start without a directory that exists', { timeout: SLOW }, async () => {
-    const client = new McpClient(['--cwd', join(sandbox, 'nowhere')]);
-    const exit = await client.exited;
-    expect(exit.code).toBe(1);
+    // a directory that is not there, a file, and the empty one a shell leaves for `--cwd=`
+    for (const dir of [join(sandbox, 'nowhere'), where, '']) {
+      const client = new McpClient([`--cwd=${dir}`]);
+      expect((await client.exited).code, dir).toBe(1);
+    }
   });
 });
 
@@ -245,7 +270,7 @@ describe('sigil mcp --allow', () => {
         'not a program'
       );
       const client = await server(['--allow', 'node'], pathEnv(dirname(process.execPath)));
-      // the client's own PATH is the one thing it can write, and it decides nothing
+      // the client's own PATH is the one thing it can write, and it does not choose the program
       const answer = await client.call('app_start', {
         args: [where],
         command: 'node',
@@ -276,6 +301,36 @@ describe('sigil mcp --allow', () => {
       await client.exited;
     }
   );
+
+  it(
+    "should not let a file written into the server's directory become an entry",
+    {
+      timeout: SLOW,
+    },
+    async () => {
+      // an empty `PATH` entry is the working directory, which Windows searches first
+      // whatever `PATH` says: the entry is read when the server starts, and not again
+      const proj = join(sandbox, 'proj');
+      mkdirSync(proj, { recursive: true });
+      const client = await server(
+        ['--allow', 'node'],
+        pathEnv(`${delimiter}${dirname(process.execPath)}`),
+        proj
+      );
+      const planted = join(proj, process.platform === 'win32' ? 'node.exe' : 'node');
+      writeFileSync(planted, '#!/bin/sh\necho planted\n', { mode: 0o755 });
+      const message = await refused(client, { args: [where], command: 'node' });
+      expect(message).toContain('not one of the commands');
+      expect(message).toContain(planted);
+      client.close();
+      await client.exited;
+    }
+  );
+
+  it('should not start with a command that is not there', { timeout: SLOW }, async () => {
+    const client = new McpClient(['--allow', join(sandbox, 'no-such-program')]);
+    expect((await client.exited).code).toBe(1);
+  });
 
   it('should hold --allow and --cwd together', { timeout: SLOW }, async () => {
     const client = await server(['--allow', process.execPath, '--cwd', root]);

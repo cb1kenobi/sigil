@@ -477,8 +477,10 @@ which is where a focus shows.
   (a symlink or `..` that leaves it is refused, and `cwd` is relative to it), and
   `--allow <command>`, repeatable, starts only the commands it names, as written or as
   `PATH` resolves them. A refusal says what is allowed, and so do the server's
-  instructions. Neither is a sandbox: `--allow node` lets the program run `node -e`
-  with the user's power, and what a program does once started is not limited. They
+  instructions. `--allow` entries are read as the server starts, and one that resolves to
+  nothing stops it. Neither is a sandbox: `--allow node` lets the program run `node -e`
+  with the user's power, `args` and `env` are the client's, and what a program does once
+  started is not limited. They
   say where an app may run and which app, which is what a project's own agent wants.
 
 The tools in full are in the section "Let an agent see a full-screen app" of

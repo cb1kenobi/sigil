@@ -8,12 +8,12 @@
 
 import type { StartOptions } from './session.ts';
 import { whichSync } from '@ttylabs/sigil/which';
-import { realpath } from 'node:fs/promises';
+import { realpath, stat } from 'node:fs/promises';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 
 /** What a server was started with. */
 export interface Limits {
-  /** The commands that may be started, as the user wrote them. Unset is any. */
+  /** The commands that may be started, as the absolute paths `resolveAllow()` read them to. Unset is any. */
   readonly allow?: readonly string[];
   /** The directory a session's working directory must be, or be inside, as `realpath()` spells it. */
   readonly cwd?: string;
@@ -28,10 +28,41 @@ export interface Limits {
  */
 export async function resolveRoot(dir: string): Promise<string> {
   try {
-    return await realpath(resolve(dir));
+    // an empty one is the working directory to `resolve()`, which is not what was typed
+    if (dir !== '') {
+      const real = await realpath(resolve(dir));
+      if ((await stat(real)).isDirectory()) {
+        return real;
+      }
+    }
   } catch {
-    throw new Error(`--cwd ${JSON.stringify(dir)} is not a directory that exists`);
+    // said below
   }
+  throw new Error(`--cwd ${JSON.stringify(dir)} is not a directory that exists`);
+}
+
+/**
+ * Reads what `--allow` names, once, as the server starts: each entry resolved the
+ * way a shell would, against the server's own `PATH` and working directory.
+ *
+ * Once rather than at every start, because an entry that is looked up again means
+ * whatever file wins the lookup then -- and a `PATH` with an empty or a relative
+ * entry, or Windows, which searches the working directory first, would let a file
+ * written into the server's directory become `--allow node`.
+ *
+ * @param entries - What was typed.
+ * @returns The absolute paths, in the order given.
+ * @throws Where one is empty or resolves to nothing, which is a typo that would
+ *   otherwise refuse every start without saying why.
+ */
+export function resolveAllow(entries: readonly string[]): string[] {
+  return entries.map((entry) => {
+    const found = entry === '' ? undefined : whichSync(entry);
+    if (found === undefined) {
+      throw new Error(`--allow ${JSON.stringify(entry)} is not a program that can be found`);
+    }
+    return found;
+  });
 }
 
 /**
@@ -57,13 +88,15 @@ function canonical(path: string): string {
 /**
  * Which program an `--allow` list lets a command be.
  *
- * Both sides are resolved the way a shell would -- `which()` against the
- * server's own `PATH`, a path against `cwd` -- and compared as the paths that
- * came out, so `node` and `/usr/local/bin/node` are one entry where `PATH` says
- * they are, and a `PATH` the client put in `env` decides nothing. The path
- * compared is the path returned, and it is what is started.
+ * The command is resolved the way a shell would -- `whichSync()` against the
+ * server's own `PATH`, a path against `cwd` -- and compared with the entries,
+ * which were resolved the same way when the server started, so `node` and
+ * `/usr/local/bin/node` are one entry where `PATH` says they are. The path
+ * compared is the path returned, and it is what is started, so the `PATH` a
+ * client puts in `env` does not change which program that is (it is still the
+ * environment the program runs in).
  *
- * @param entries - What `--allow` was given.
+ * @param entries - What `resolveAllow()` read.
  * @param command - What the client asked to run.
  * @param cwd - Where it will run, which a relative path resolves against.
  * @returns The absolute path to start.
@@ -75,7 +108,7 @@ function allowed(entries: readonly string[], command: string, cwd: string): stri
     throw new Error(`Cannot find ${JSON.stringify(command)}, in ${cwd} or on the server's PATH`);
   }
   const want = canonical(found);
-  if (!entries.some((entry) => canonical(whichSync(entry) ?? '') === want)) {
+  if (!entries.some((entry) => canonical(entry) === want)) {
     throw new Error(
       `${JSON.stringify(command)} (${found}) is not one of the commands this server runs: ${entries.join(', ')}`
     );
@@ -100,7 +133,7 @@ export async function limit(limits: Limits, opts: StartOptions): Promise<StartOp
     try {
       real = await realpath(cwd);
     } catch {
-      throw new Error(`The working directory ${cwd} does not exist`);
+      throw new Error(`The working directory ${JSON.stringify(cwd)} does not exist`);
     }
     if (!inside(limits.cwd, real)) {
       throw new Error(
