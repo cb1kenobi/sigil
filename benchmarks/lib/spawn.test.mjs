@@ -246,6 +246,20 @@ describe('measureSpawn', () => {
     ).rejects.toThrow('hang did not exit within 300 ms');
   });
 
+  it('should not wait for a grandchild that holds the pipes after the timeout', async () => {
+    // `close` waits for the pipes; a grandchild that inherited them outlives the kill
+    const code = `require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 4000)'], { stdio: 'inherit' }); setTimeout(() => {}, 60000)`;
+    const start = performance.now();
+
+    await expect(
+      runOnce(
+        { name: 'holder', command: process.execPath, args: ['-e', code] },
+        { stdio: 'pipe', timeoutMs: 300 }
+      )
+    ).rejects.toThrow('holder did not exit within 300 ms');
+    expect(performance.now() - start).toBeLessThan(3000);
+  });
+
   it('should say what a memory run exited with when it was not what was expected', async () => {
     await expect(
       measureSpawn({

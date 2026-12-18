@@ -170,8 +170,8 @@ const measured = await measureSpawn({
 - Peak memory is read from **separate runs** that load `lib/rss-preload.mjs`, never
   from a timed one. It is the peak of the child process itself, and the preload only
   writes when its parent is the harness: a command that spawns grandchildren does
-  not have theirs counted, and a command that is not node, or is node behind a
-  launcher, has no `rss`.
+  not have theirs counted, and a command that is not node has no `rss`. A launcher
+  that is itself node reports its own peak and not its child's.
 - There is no shell. Run `process.execPath` with a script; a `NODE_OPTIONS` the
   command already has is kept. `env: { NODE_ENV: undefined }` takes a variable away.
 - A command that does not exit with `expectExit` (default 0) fails the run, with what

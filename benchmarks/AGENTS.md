@@ -151,7 +151,7 @@ ignored so that no command pays to fill a pipe, and takes memory from separate r
   logging `NODE_OPTIONS` and the memory file's variable on every run. What it
   measures is **the peak of that process**: a command that spawns grandchildren does
   not have theirs counted, and a command that is not node, or is node behind a
-  launcher, reports no `rss`. The preload writes only when its parent is the harness
+  launcher that is not, reports no `rss` (and a launcher that is itself node reports its own). The preload writes only when its parent is the harness
   (`SIGIL_BENCH_RSS_PARENT`): the environment is inherited, so without that a node
   the command started in turn wrote the same file, and the figure was a
   grandchild's under the launcher's name (review round 1). Both are said in the README.

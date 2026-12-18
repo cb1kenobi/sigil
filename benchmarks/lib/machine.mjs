@@ -30,7 +30,9 @@ import { fileURLToPath } from 'node:url';
  *   ran in, or `null` when it is not a git checkout or git is not installed.
  * @property {boolean} dirty - Whether the working tree differs from that commit. The
  *   runtime is measured from `dist/`, which is built from the working tree, so a result
- *   taken with `dirty: true` is not reproducible from the commit alone.
+ *   taken with `dirty: true` is not reproducible from the commit alone. `dist/` is
+ *   ignored by git, so `false` does not say it was built from this commit: a stale
+ *   build reads as clean. `false` is also what is reported when git cannot say.
  */
 
 /**
@@ -42,8 +44,16 @@ import { fileURLToPath } from 'node:url';
  */
 export function describeRevision() {
   const cwd = fileURLToPath(new URL('..', import.meta.url));
+  // `--no-optional-locks` so that asking never takes the index lock, and no `GIT_DIR` so
+  // that the answer is about this checkout whatever the environment says
+  const { GIT_DIR, GIT_WORK_TREE, ...env } = process.env;
   const git = (/** @type {string[]} */ ...args) =>
-    spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
+    spawnSync('git', ['--no-optional-locks', ...args], {
+      cwd,
+      env,
+      encoding: 'utf8',
+      windowsHide: true,
+    });
   const head = git('rev-parse', 'HEAD');
   if (head.status !== 0) {
     return { commit: null, dirty: false };

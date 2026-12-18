@@ -20,8 +20,11 @@
  *   runs first, per competitor, and is discarded. tinybench's own default is to
  *   run until the time budget **and** 64 iterations are both met, so a function
  *   slower than `timeMs / 64` would be given a longer window than a fast one;
- *   the minimum is set to one iteration here, so every contender gets the same
- *   time and a function slower than `timeMs` gets one sample per round. A suite
+ *   the minimum is set to one iteration here, so the budget is the time. It is the
+ *   sum of the sampled latencies, not the wall clock: the loop between two samples
+ *   is outside it, so a function of a few nanoseconds runs for longer than
+ *   `timeMs` of wall time and has millions of samples. A function slower than
+ *   `timeMs` gets one sample per round. A suite
  *   whose functions take milliseconds raises `timeMs` rather than relying on a
  *   count.
  * - **Checked first.** `verify()` runs before anything is timed, so a suite
@@ -101,8 +104,8 @@ export async function measureInProcess({
     ['timeMs', timeMs, 1],
     ['warmupMs', warmupMs, 0],
   ]) {
-    if (!Number.isFinite(value) || value < min) {
-      throw new RangeError(`${label} must be a number of at least ${min}`);
+    if (!Number.isInteger(value) || value < min) {
+      throw new RangeError(`${label} must be an integer of at least ${min}`);
     }
   }
   if (contenders.length < 2) {

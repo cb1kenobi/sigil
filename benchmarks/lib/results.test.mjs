@@ -139,6 +139,21 @@ describe('validateResult', () => {
     ]);
   });
 
+  it('should refuse a field it does not name at any depth', () => {
+    const result = sample();
+    result.machine.gpu = 'x';
+    result.machine.load.extra = 1;
+    result.revision.branch = 'main';
+    result.competitors[0].timing.p99 = 1;
+
+    expect(validateResult(result)).toStrictEqual([
+      'machine.gpu is not a field of machine',
+      'machine.load.extra is not a field of machine.load',
+      'revision.branch is not a field of revision',
+      'competitors[0].timing.p99 is not a field of competitors[0].timing',
+    ]);
+  });
+
   it('should say which checkout it measured, and refuse a result that does not', () => {
     const result = sample();
 

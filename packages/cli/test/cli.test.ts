@@ -595,10 +595,9 @@ describe('@ttylabs/cli', () => {
       // braces, classes, `?` and negation are things pnpm reads and this does not:
       // fail loudly on one rather than answer "no" about a glob it cannot read
       expect(glob, 'a workspace glob this test can read').not.toMatch(/[{}[\]?!()]/);
-      const tail = glob.endsWith('/**') ? '(?:/.*)?' : '';
-      const pattern = (tail ? glob.slice(0, -3) : glob)
-        .replace(/^\.\//, '')
-        .replace(/\/$/, '')
+      const bare = glob.replace(/^\.\//, '').replace(/\/$/, '');
+      const tail = bare.endsWith('/**') || bare === '**' ? '(?:/.*)?' : '';
+      const pattern = (bare.endsWith('/**') ? bare.slice(0, -3) : bare)
         .split(/(\*\*\/|\*\*|\*)/)
         .map((part) =>
           part === '**/'
@@ -651,6 +650,8 @@ describe('@ttylabs/cli', () => {
         '*/**',
         '**/benchmarks',
         'benchmarks/**',
+        './**',
+        'benchmarks/**/',
       ]) {
         expect(globMatches(glob, 'benchmarks'), glob).toBe(true);
       }

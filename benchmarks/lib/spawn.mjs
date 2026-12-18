@@ -18,7 +18,8 @@
  *   at exit. Those runs are never timed. It is the peak of **that process**:
  *   the preload writes only when its parent is the harness, so a command that
  *   spawns grandchildren does not have theirs counted, and a command that is
- *   not node, or is node behind a launcher, has no `rss`.
+ *   not node, or is node behind a launcher that is not, has no `rss`. A launcher
+ *   that is itself node reports its own peak.
  * - **No shell.** `command` and `args` are handed to the operating system as
  *   they are. A suite that wants node runs `process.execPath` with a script,
  *   which is also the only form that works the same on Windows, where a `.cmd`
@@ -121,6 +122,10 @@ export function runOnce(spec, { env, timeoutMs = 60_000, stdio = 'ignore' } = {}
     const timer = setTimeout(() => {
       timedOut = true;
       child.kill('SIGKILL');
+      // `close` waits for the pipes, and a grandchild that inherited them keeps them
+      // open after the child is dead
+      child.stdout?.destroy();
+      child.stderr?.destroy();
     }, timeoutMs);
     child.once('error', (err) => {
       clearTimeout(timer);

@@ -64,6 +64,22 @@ const RESULT_KEYS = [
   'competitors',
   'notes',
 ];
+const MACHINE_KEYS = ['os', 'release', 'arch', 'cpu', 'cores', 'memoryBytes', 'node', 'load'];
+
+/**
+ * @param {Record<string, unknown>} value
+ * @param {string[]} allowed
+ * @param {string} where
+ * @param {string[]} errors
+ */
+function checkKeys(value, allowed, where, errors) {
+  for (const key of Object.keys(value)) {
+    if (!allowed.includes(key)) {
+      errors.push(`${where}.${key} is not a field of ${where}`);
+    }
+  }
+}
+
 const COMPETITOR_KEYS = ['name', 'package', 'version', 'timing', 'rounds', 'rss', 'notes'];
 
 /** What `Date.prototype.toISOString()` writes. */
@@ -100,6 +116,7 @@ function checkSummary(value, where, errors) {
     errors.push(`${where} must be an object`);
     return;
   }
+  checkKeys(value, SUMMARY_KEYS, where, errors);
   const missing = SUMMARY_KEYS.filter((key) => !isNumber(value[key]));
   for (const key of missing) {
     errors.push(`${where}.${key} must be a finite number`);
@@ -179,6 +196,7 @@ export function validateResult(result) {
   if (!isObject(machine)) {
     errors.push('machine must be an object');
   } else {
+    checkKeys(machine, MACHINE_KEYS, 'machine', errors);
     for (const key of ['os', 'release', 'arch', 'cpu', 'node']) {
       checkString(machine[key], `machine.${key}`, errors);
     }
@@ -191,6 +209,7 @@ export function validateResult(result) {
     if (!isObject(load)) {
       errors.push('machine.load must be an object');
     } else {
+      checkKeys(load, ['before', 'after'], 'machine.load', errors);
       for (const key of ['before', 'after']) {
         const values = load[key];
         if (!Array.isArray(values) || values.length !== 3 || !values.every(isNumber)) {
@@ -204,6 +223,7 @@ export function validateResult(result) {
   if (!isObject(revision)) {
     errors.push('revision must be an object');
   } else {
+    checkKeys(revision, ['commit', 'dirty'], 'revision', errors);
     if (
       revision.commit !== null &&
       (typeof revision.commit !== 'string' || revision.commit === '')
