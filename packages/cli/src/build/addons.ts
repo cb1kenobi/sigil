@@ -1012,7 +1012,7 @@ export interface HookAddon {
 export interface BuiltHookPlan {
   /** The addons of the packages `build.addons` lists, copied beside the output. */
   readonly addons: readonly HookAddon[];
-  /** The listed names that some package was found for, which is a name that is not unused. */
+  /** The listed names whose installed tree carries an addon for the host, which is a name that is not unused. */
   readonly listed: readonly string[];
   /** The names the inlined packages declare and the bundle did not inline, and who declares each. */
   readonly needs: Readonly<Record<string, readonly string[]>>;

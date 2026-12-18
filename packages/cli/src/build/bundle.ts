@@ -539,7 +539,6 @@ export interface BundleResult {
 export async function bundleApp(options: BundleOptions): Promise<BundleResult> {
   let next = options;
   let externals: readonly AddonExternal[] | undefined;
-  let hooked = false;
 
   // at most three passes: one that learns what to leave out, one that learns what the app's loader
   // hook is to be told, and the one that writes. Each question is asked of one pass only
@@ -563,8 +562,7 @@ export async function bundleApp(options: BundleOptions): Promise<BundleResult> {
           ...next,
           external: [...(next.external ?? []), ...error.found.map((one) => one.package)],
         };
-      } else if (error instanceof InstallHook && !hooked) {
-        hooked = true;
+      } else if (error instanceof InstallHook) {
         next = { ...next, hook: error.plan };
       } else {
         throw error;
@@ -685,7 +683,7 @@ async function bundleOnce(options: BundleOptions): Promise<BundleResult> {
   // graph to say (SIG-1261). The shared form of an extension imports its runtime from the host, which
   // may not have the helper, so it has none
   const carried =
-    addonRuntime || shared || !carryAddons.length
+    addonRuntime || shared || settled !== undefined || !carryAddons.length
       ? undefined
       : carriedAddons(app.root, carryAddons);
   const beside = addonRuntime

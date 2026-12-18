@@ -910,11 +910,12 @@ export type Answer = string | { readonly from: readonly string[] };
  * Hooks the runtime's own resolution, so that what it cannot find is answered from somewhere else
  * (SIG-1258, SIG-1261). The one mechanism both hooks below share, and the one place it is written.
  *
- * - **Node**: `Module.registerHooks()` takes over a `require()` made through `createRequire()` -- the
- *   way an ES module package spells it -- and an `import`, when it cannot find the file.
- * - **Bun**: a patched `Module._resolveFilename()`, which Bun honors for `require()` and
- *   `createRequire()` inside a compiled binary, a bare package name included. `Bun.plugin()` was tried
- *   first and sees `.node` paths but not a name that does not resolve.
+ * - **Both**: a patched `Module._resolveFilename()`, which is what `require()` and `require.resolve()`
+ *   call -- on Node 22, and 24 before 24.16, `require.resolve()` reaches nothing else -- and which Bun
+ *   honors for `require()` and `createRequire()` inside a compiled binary, a bare package name
+ *   included. `Bun.plugin()` was tried first and sees `.node` paths but not a name that does not resolve.
+ * - **Node**: also `Module.registerHooks()`, which is the only one that sees an `import`, and a
+ *   `require()` on the lines that route it through the hooks. Bun has no seam for an `import`.
  *
  * `process.dlopen()` is not a seam on either runtime -- measured, neither's loader calls it through
  * the property -- and nothing here patches it. What resolves is answered as it always was: this asks
@@ -933,20 +934,26 @@ function hookResolution(
     return undefined;
   }
 
-  if (process.versions.bun !== undefined) {
-    // Bun honors a patched `_resolveFilename` for `require()` and `createRequire()` alike, with a
-    // bare package name as with a path -- which `Bun.plugin()` does not: its `onResolve` is not asked
-    // about a name that does not resolve (measured, 1.4.4)
-    const original = Module._resolveFilename;
+  // a retry that asks a `require` is a resolution this hook sees too, and a failure of that one is the
+  // answer rather than a reason to ask again
+  let retrying = false;
 
-    if (original === undefined) {
-      return undefined;
-    }
+  // `_resolveFilename()` is what `require()` and `require.resolve()` call by property on every Node
+  // line, and on Bun, a bare package name included; `Bun.plugin()` was tried first and sees `.node`
+  // paths but not a name that does not resolve (measured, 1.4.4). On Node 22 -- and 24 before 24.16 --
+  // `require.resolve()` never reaches `registerHooks()`, so this is the only seam that sees the lookup
+  // a package makes with `createRequire(import.meta.url).resolve()` (CI, node 22)
+  const original = Module._resolveFilename;
 
+  if (original !== undefined) {
     Module._resolveFilename = function (request, parent, ...rest) {
       try {
         return original.call(this, request, parent, ...rest);
       } catch (error) {
+        if (retrying) {
+          throw error;
+        }
+
         const found = typeof request === 'string' ? answer(request, parent?.filename) : undefined;
 
         if (typeof found === 'string') {
@@ -969,13 +976,11 @@ function hookResolution(
         throw error;
       }
     };
-
-    return 'bun';
   }
 
-  // a retry that asks a `require` is a resolution this hook sees too, and a failure of that one is the
-  // answer rather than a reason to ask again
-  let retrying = false;
+  if (process.versions.bun !== undefined) {
+    return original === undefined ? undefined : 'bun';
+  }
 
   Module.registerHooks?.({
     resolve(specifier, context, next) {

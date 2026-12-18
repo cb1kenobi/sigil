@@ -10059,8 +10059,9 @@ about what a valid app is would be the worse half of the feature.
   the hook answers a request for it by `findAddon()` (a path by its suffix, a
   package whose `main` is one by its name) with the copy -- nothing extracted to
   a cache and nothing hashed on every start, for SIG-1249's reason: the file is the
-  app's own. A listed name some package was found for is not "unused", whatever
-  the graph reached from it. (2) **Any other inlined package.** `runtimeNeeds()`
+  app's own. A listed name whose own installed tree carries an addon for the host is not
+  "unused", whatever the graph reached from it; one that carries nothing still is,
+  whatever another listed name carries. (2) **Any other inlined package.** `runtimeNeeds()`
   reads the manifests of the packages the bundle took code from and records each
   name they declare in `dependencies` or `optionalDependencies` that the bundle
   did not inline and the build does not leave as an import (`external`) -- the
@@ -10092,13 +10093,23 @@ about what a valid app is would be the worse half of the feature.
   extension, which imports its runtime from the host, gets none.
 
   **What measuring found, because each of these would have been the first design.**
-  Under Node a `require()` is **not** re-rooted by `next(specifier, { parentURL })`:
-  the CommonJS loader resolves against the module that called, whatever the
-  context says (measured, 26.15), so `import` retries through `next` and a
-  `require` retries through `createRequire(from).resolve()`, which re-enters the
-  hook -- and a failure of that inner resolution is the answer, never a reason to
-  ask again (`retrying`). Under Bun a patched `_resolveFilename()` given a parent
-  made for the declaring package's `package.json` is re-rooted. And **Bun run
+  The seam is a patched `Module._resolveFilename()` on **both** runtimes, plus
+  `registerHooks()` on Node for `import`. `registerHooks()` alone was the first
+  design and **CI measured it wrong on Node 22**: there `require.resolve()`
+  calls `Module._resolveFilename` directly and never reaches the hooks (only a
+  real `require()` does, and `require.resolve()` was routed through them in
+  24.16), and `createRequire(import.meta.url).resolve()` is exactly the lookup
+  rocksdb-js makes -- the three Node cases of `build-hook.test.ts` failed with
+  `Cannot find module 'resolver-<platform>'` on Node 22 and passed on 24 and 26.
+  The patch is the same function the Bun branch always used, so there is one.
+  Under Node a `require()` is also **not** re-rooted by
+  `next(specifier, { parentURL })`: the CommonJS loader resolves against the module
+  that called, whatever the context says (measured, 26.15), so `import` retries
+  through `next` and a `require` through `createRequire(from).resolve()`, which
+  re-enters both seams -- and a failure of that inner resolution is the answer,
+  never a reason to ask again (`retrying`, one flag for both). A patched
+  `_resolveFilename()` given a parent made for the declaring package's
+  `package.json` is re-rooted, which is how the patch retries. And **Bun run
   without `--no-install` hides the whole bug**: with no `node_modules` on the way
   up it fetches the platform package from the registry and answers the very lookup
   under test, so a hook that was never installed still passed -- and wrote
@@ -10110,20 +10121,22 @@ about what a valid app is would be the worse half of the feature.
   than the loader: rocksdb-js's first step, `readdirSync(build/Release)` beside
   its own file, is relative to the moved file and no hook sees it (it falls
   through to the named package, which is the step this answers). **Under Bun
-  only a `require()` is answered, not an `import()`**: Node's `registerHooks()` is
-  asked about both, and Bun asks the patched `_resolveFilename()` for
-  `require()` and `createRequire()` alone -- reproduced with an inlined ESM
-  package doing `await import(\`plat-${process.platform}\`)`, which found its
-  package under Node and failed under `bun --no-install`. `Bun.plugin()`'s
-  `onResolve`is not asked for a failed one, as recorded above, so there is
-  nothing to hook; the Node half is pinned by`build-hook.test.ts`and the Bun
-  half is a limit of Bun's, not a choice. A package
-  installed under an alias is found by the name its manifest gives, not the
-  directory it is in. An app's`@ttylabs/sigil`older than this one fails the
-  build with rolldown's`MISSING_EXPORT`for`installBuildHook`, as one older than
-  SIG-1246 does for `requireAddon`: `@ttylabs/cli`pins the version it was built
-  with. Node 22 is **not measured locally** -- no Node 22 is installed here and
-  downloading one was refused -- so whether`registerHooks()`sees a`createRequire().resolve()`there is for CI's`node: [22, 24, 26]` matrix.
+  only a CommonJS lookup is answered, not a dynamic `import`**: Node's
+  `registerHooks()` is asked about both, and Bun asks the patched
+  `_resolveFilename()` for `require()` and `createRequire()` alone -- reproduced
+  with an inlined ES module package that imports a name built at run time, which
+  found its package under Node and failed under `bun --no-install`.
+  `Bun.plugin()`'s `onResolve` is not asked for a failed one, as recorded above,
+  so there is nothing to hook; the Node half is pinned by `build-hook.test.ts`
+  and the Bun half is a limit of Bun's, not a choice. A package installed under an
+  alias is found by the name its manifest gives, not the directory it is in. An
+  app's `@ttylabs/sigil` older than this one fails the build with rolldown's
+  `MISSING_EXPORT` for `installBuildHook`, as one older than SIG-1246 does for
+  `requireAddon`: `@ttylabs/cli` pins the version it was built with. Node 22 is
+  not installed here, so it was measured by CI's `node: [22, 24, 26]` matrix, which
+  is how the first design was found wrong; with `registerHooks()` switched off on
+  26 the three `require` cases still pass, which is what 22 sees, and only the
+  `import()` case fails.
 
   Pinned by `test/build-hook.test.ts`: a real `sigil build` over an app laid out
   as pnpm lays one out (the store, a link from the app for what it depends on and
