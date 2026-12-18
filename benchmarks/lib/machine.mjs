@@ -46,7 +46,9 @@ export function describeRevision() {
   const cwd = fileURLToPath(new URL('..', import.meta.url));
   // `--no-optional-locks` so that asking never takes the index lock, and no `GIT_DIR` so
   // that the answer is about this checkout whatever the environment says
-  const { GIT_DIR, GIT_WORK_TREE, ...env } = process.env;
+  const env = { ...process.env };
+  delete env.GIT_DIR;
+  delete env.GIT_WORK_TREE;
   const git = (/** @type {string[]} */ ...args) =>
     spawnSync('git', ['--no-optional-locks', ...args], {
       cwd,
