@@ -281,13 +281,13 @@ export function driveTools(sessions: Sessions): ProtocolTool[] {
         return {
           content: [
             {
-              text: `Started ${session.id}: ${session.command} (pid ${session.pid}), ${emulator.cols}x${emulator.rows}. Use app_wait to see its screen.`,
+              text: `Started ${session.id}: ${session.command} (${session.pid === 0 ? 'pid not known' : `pid ${session.pid}`}), ${emulator.cols}x${emulator.rows}. Use app_wait to see its screen.`,
               type: 'text',
             },
           ],
           structuredContent: {
             cols: emulator.cols,
-            pid: session.pid,
+            pid: session.pid === 0 ? null : session.pid,
             rows: emulator.rows,
             session: session.id,
           },
