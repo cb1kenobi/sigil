@@ -705,10 +705,11 @@ work, so what differs has to be said.
   cli-progress, Enquirer and prompts are CommonJS and pay node's interop. An empty file
   is the floor of every group. A fixture checks that what it imports is a function, so a
   package that failed to load fails the run and is not the fastest.
-- **`benchmarks/pnpm-workspace.yaml` gained `minimumReleaseAgeExclude` entries for the
-  Inquirer packages.** pnpm wrote them itself when `pnpm add @inquirer/prompts@10.0.1`
-  met its release-age policy; they are kept because the version is the identity of a result
-  and an older Inquirer is not the current one.
+- **A competitor too new for pnpm's release-age policy is pinned to an older version, and no
+  exclusion is ever added.** `@inquirer/prompts` 10.0.1 (and the packages under it) was
+  published the day before and pnpm refused it, so it is pinned to 9.0.0, the newest
+  version that passes; `minimumReleaseAgeExclude` switches off a supply-chain safeguard
+  and stays out of `pnpm-workspace.yaml`. Move the pin when a newer version is old enough.
 - **Not covered, and why.** sigil's `tasks()`, `log`, `data-table` and the other
   components have no counterpart among these libraries. `dotenv`, `debug` and string
   utilities are the primitives suite's. Bytes written is in a note and not a field,

@@ -10,7 +10,7 @@
   },
   "dependencies": {
     "@clack/prompts": "1.9.0",
-    "@inquirer/prompts": "10.0.1",
+    "@inquirer/prompts": "9.0.0",
     "@oclif/core": "5.1.18",
     "@ttylabs/sigil": "link:../packages/sigil",
     "ansis": "4.6.0",
