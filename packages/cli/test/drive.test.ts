@@ -457,12 +457,7 @@ describe('a server that ends', () => {
    * does, so only a parent that is not libuv's says whether the console is what reaches
    * it: `cmd.exe` there, and `sh` elsewhere.
    */
-  async function shellHolding(): Promise<{
-    client: McpClient;
-    held: number;
-    id: string;
-    program: number;
-  }> {
+  async function shellHolding(): Promise<{ client: McpClient; held: number; id: string }> {
     const windows = process.platform === 'win32';
     const held = fixture('held.mjs');
     // a path with a space in it would need quoting that cmd.exe reads differently from the
@@ -480,15 +475,20 @@ describe('a server that ends', () => {
     const screen = await client.text('app_wait', { session: id, text: 'held ', timeout_ms: BOOT });
     const [, child] = /held (\d+)/.exec(screen) ?? [];
     expect(child, screen).toBeDefined();
-    const pid = Number(answer.structuredContent?.pid);
-    return { client, held: Number(child), id, program: pid };
+    // the shell's own pid is not asked for: it is what `app_start` answered, and on Windows
+    // node-pty learns it only once the child has started
+    console.log(
+      `MEASURED ${process.platform} a shell's pid at app_start: ${answer.structuredContent?.pid}`
+    );
+    expect(Number(child)).toBeGreaterThan(0);
+    return { client, held: Number(child), id };
   }
 
   it.each(['stopped', 'stdin closed'] as const)(
     'should kill what a program that is not node started, when %s',
     { timeout: SLOW },
     async (how) => {
-      const { client, held, id, program } = await shellHolding();
+      const { client, held, id } = await shellHolding();
       expect(alive(held)).toBe(true);
       if (how === 'stopped') {
         const stopped = await client.call('app_stop', { session: id });
@@ -496,10 +496,12 @@ describe('a server that ends', () => {
       } else {
         client.close();
       }
-      expect(await left(`a shell, ${how}`, program, held)).toStrictEqual({
-        held: false,
-        program: false,
-      });
+      const survived = !(await gone(held));
+      console.log(`MEASURED ${process.platform} a shell, ${how}: held alive ${survived}`);
+      if (survived) {
+        process.kill(held, 'SIGKILL');
+      }
+      expect(survived, 'what the program started').toBe(false);
       client.close();
       await client.exited;
     }
