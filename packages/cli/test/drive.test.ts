@@ -451,24 +451,83 @@ describe('a server that ends', () => {
     }
   );
 
+  /**
+   * A program that is not node, holding a child that ignores the hangup. The child of a
+   * node program on Windows is also in a job of libuv's, which ends it when its parent
+   * does, so only a parent that is not libuv's says whether the console is what reaches
+   * it: `cmd.exe` there, and `sh` elsewhere.
+   */
+  async function shellHolding(): Promise<{
+    client: McpClient;
+    held: number;
+    id: string;
+    program: number;
+  }> {
+    const windows = process.platform === 'win32';
+    const held = fixture('held.mjs');
+    // a path with a space in it would need quoting that cmd.exe reads differently from the
+    // C runtime, and a checkout is not named like one on any runner
+    const client = new McpClient();
+    await client.initialize();
+    const answer = await client.call('app_start', {
+      args: windows
+        ? ['/d', '/c', process.execPath, held, 'ignore', 'pid']
+        : ['-c', `"${process.execPath}" "${held}" ignore pid; true`],
+      command: windows ? 'cmd.exe' : 'sh',
+    });
+    expect(answer.isError, answer.content[0]?.text).toBeUndefined();
+    const id = sessionOf(answer);
+    const screen = await client.text('app_wait', { session: id, text: 'held ', timeout_ms: BOOT });
+    const [, child] = /held (\d+)/.exec(screen) ?? [];
+    expect(child, screen).toBeDefined();
+    const pid = Number(answer.structuredContent?.pid);
+    return { client, held: Number(child), id, program: pid };
+  }
+
+  it.each(['stopped', 'stdin closed'] as const)(
+    'should kill what a program that is not node started, when %s',
+    { timeout: SLOW },
+    async (how) => {
+      const { client, held, id, program } = await shellHolding();
+      expect(alive(held)).toBe(true);
+      if (how === 'stopped') {
+        const stopped = await client.call('app_stop', { session: id });
+        expect(stopped.isError, stopped.content[0]?.text).toBeUndefined();
+      } else {
+        client.close();
+      }
+      expect(await left(`a shell, ${how}`, program, held)).toStrictEqual({
+        held: false,
+        program: false,
+      });
+      client.close();
+      await client.exited;
+    }
+  );
+
   it(
     'should leave a child that a program detached from its own group, as no platform reaches it',
     { timeout: SLOW },
     async () => {
-      // the limit of the promise, written down where it is measured: a group and a
-      // console are what the program's children share with it, and a child that left
-      // both is nobody's but its own
+      // the limit of the promise, written down where it is measured: a child that
+      // detached is in no group, on no console and, on Windows, in none of libuv's jobs,
+      // and is nobody's but its own
       const { client, held, id, program } = await holding('detached');
-      const stopped = await client.call('app_stop', { session: id });
-      expect(stopped.isError, stopped.content[0]?.text).toBeUndefined();
-      expect(await gone(program), 'the program').toBe(true);
-      await new Promise((settle) => setTimeout(settle, 1500));
-      const survived = alive(held);
-      console.log(`MEASURED ${process.platform} detached child, stopped: alive ${survived}`);
+      let survived = false;
       try {
-        process.kill(held, 'SIGKILL');
-      } catch {
-        // gone
+        const stopped = await client.call('app_stop', { session: id });
+        expect(stopped.isError, stopped.content[0]?.text).toBeUndefined();
+        expect(await gone(program), 'the program').toBe(true);
+        await new Promise((settle) => setTimeout(settle, 1500));
+        survived = alive(held);
+        console.log(`MEASURED ${process.platform} detached child, stopped: alive ${survived}`);
+      } finally {
+        // nothing else reaches it, which is what is being asserted
+        try {
+          process.kill(held, 'SIGKILL');
+        } catch {
+          // gone
+        }
       }
       expect(survived).toBe(true);
       client.close();
