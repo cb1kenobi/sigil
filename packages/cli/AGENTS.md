@@ -11594,9 +11594,10 @@ Without a format selected it returns nothing and writes what it always wrote, by
   in the first two, and the third is a verdict about the pairing of two flags and not about a file:
   squeezing it into a diagnostic would invent a `file` for it. Order is the text form's: a fatal
   diagnostic ends the run before the `--bin` pairing is asked.
-- **Not done here:** `sigil reference --check` has the same prose-only shape and `--json` already
-  means something else there (the surface snapshot), so it is not the same one-line change.
-  `build` and `package` were the other follow-up, and are the next entry.
+- **Not done here, and decided against (SIG-1295):** `sigil reference --check` has the same
+  prose-only shape and `--json` already means something else there (the surface snapshot), so it is
+  not the same one-line change. It stays prose, for the reason in the entry at the end of this
+  section. `build` and `package` were the other follow-up, and are the next entry.
 
 #### `sigil build` and `sigil package` return theirs too (SIG-1286)
 
@@ -11665,3 +11666,32 @@ is one document and stderr is empty, the exit code is the text form's, and the c
 only note is the download line. Sabotaged: drawing the read's diagnostics under a format, dropping
 `process.exitCode`, dropping what a refused bundle returns, dropping `notes` and passing `checkReport()`
 no `more` each fail a test in `build-command.test.ts` or `package-command.test.ts`.
+
+#### `sigil reference --check` has no format, and does not get one (SIG-1295)
+
+`sigil reference --check` says what is stale as text on stderr, one diagnostic per file, and exits
+1; `check`, `build` and `package` return a report under a format. The ticket asked whether the
+fourth should too. **No, and nothing in `src/` changed.** `--json` there is the surface snapshot, so
+a format would be spelled `--format json` beside it -- two JSON flags on one command with two
+meanings -- or `--json` would be renamed, which breaks every CI step and doc that writes
+`sigil reference --json --out command-surface.json --check`. Either is more to learn, and the thing
+it buys is small:
+
+- **The text is already a list, not a paragraph.** Each stale file is its own diagnostic: its path
+  (the app's own, forward-slashed), one of three kinds -- `added`, out of date, `stale` -- and the
+  exact command that refreshes it, built from the whole invocation by `refreshed()`. That is what
+  a JSON `{ file, kind, command }` would say, and a reader needs no parser for it.
+- **A list of file names is not what an agent needs next.** `--check` is a comparison that writes
+  nothing, so the answer to "which commands or options changed" is the diff. An agent that sees it
+  fail runs the `refreshed()` command it was given, then `git diff`, which names the commands and
+  flags that moved and which a JSON list of paths cannot. For the snapshot that diff is already
+  structured: it is a JSON file, one flag to a line.
+- **The one case `git diff` cannot reach is a `stale` page,** a file the reference does not write.
+  `sigil reference` never removes one, so it is a delete by hand and the diagnostic says so; it is
+  also the case a list would name and the text already does.
+
+If an app ever needs a machine-readable verdict in CI, the exit code is the verdict and is the
+text form's already. Reopen this with a caller that cannot read a diagnostic, not before: it would
+be `--format json` with `--json` left as the snapshot, since renaming a flag in this ticket would
+break every app that wrote it down. Nothing was measured, which is the point -- there is no code
+whose behaviour changed to measure.
