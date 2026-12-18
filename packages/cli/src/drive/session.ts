@@ -98,6 +98,12 @@ export class Session {
    * Whether there is anything for quiet to be measured from: the program has drawn,
    * or a key was sent to it. A program that has not written a byte yet is not idle,
    * it is starting, and a wait that called it idle returned a blank screen.
+   *
+   * Drawn means a cell that is not blank, and not merely a change. ConPTY writes a
+   * preamble of its own before the program has written anything -- it clears the
+   * screen, homes the cursor and sets the title -- and the emulator reports that as
+   * a change, so on Windows a wait took it for the program and called a screen
+   * quiet that was still starting.
    */
   #started = false;
   #exitedAt = 0;
@@ -111,7 +117,8 @@ export class Session {
     this.emulator = emulator;
     this.#child = child;
     emulator.on('change', () => {
-      this.#started = true;
+      // asked only until it is true, so a program that redraws pays for it once
+      this.#started ||= emulator.text().some((line) => line.trim() !== '');
       this.lastChange = Date.now();
       this.#notify();
     });

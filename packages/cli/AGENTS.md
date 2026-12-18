@@ -11561,7 +11561,11 @@ signal handling around `serveTools()`.
   program that has not drawn yet used to answer a blank screen as "quiet". A key spec that
   was refused sent nothing and a resize is the emulator's change and not the program's, so
   neither counts as a start (the emulator reports both as `change`; `resize()` puts the flag
-  back). `text: ""` is refused, since every screen contains it. A program that
+  back). Nor does output that leaves every cell blank: ConPTY writes a clear, a cursor home
+  and a title before the program has written a byte, so on Windows the wait took that for the
+  program and answered a blank screen as quiet, which every Windows job failed on. A start is
+  a cell that is not blank, and `preamble.mjs` writes the preamble out so it is tested on
+  every platform. `text: ""` is refused, since every screen contains it. A program that
   animates never goes quiet, which the tool says, and a wait for text that is on the screen at
   its deadline answers `text` and not `timeout`, since the 50 ms settle below can never be
   met by a program that redraws every 20 ms. **A wait for text settles for 50 ms before it answers**,

@@ -229,6 +229,18 @@ describe('sigil mcp', () => {
       }
     );
 
+    it(
+      "should not take a terminal's own preamble for the program drawing",
+      { timeout: SLOW },
+      async () => {
+        const { client, id } = await started(process.execPath, [fixture('preamble.mjs')]);
+        const waited = await client.text('app_wait', { session: id, timeout_ms: BOOT });
+        expect(waited).toContain('drawn at last');
+        client.close();
+        await client.exited;
+      }
+    );
+
     it('should find text on a screen that never goes quiet', { timeout: SLOW }, async () => {
       const { client, id } = await started(process.execPath, [fixture('anim.mjs')]);
       // the first output, so that what is timed below is the wait for text and not node's start
