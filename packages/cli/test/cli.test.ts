@@ -1590,6 +1590,7 @@ describe('@ttylabs/cli', () => {
       globalCacheInputs: { hashOfInternalDependencies?: string };
       tasks: {
         command: string;
+        dependencies: string[];
         directory: string;
         inputs: Record<string, string>;
         resolvedTaskDefinition: { inputs: string[]; outputs: string[] };
@@ -2145,9 +2146,9 @@ describe('@ttylabs/cli', () => {
     /**
      * The `type-check` tasks that have a script: turbo lists a task for every
      * workspace member and gives the ones with no `type-check` script a command of
-     * `<NONEXISTENT>`, which hashes nothing and compiles nothing -- `website`,
-     * `demos` and `examples/system-monitor` today -- and those are the only ones
-     * left out. A script that is not a plain `tsc` is kept, so that the test below
+     * `<NONEXISTENT>`, which hashes nothing and compiles nothing -- `demos` and
+     * `examples/system-monitor` today (the website had none until SIG-1290) -- and
+     * those are the only ones left out. A script that is not a plain `tsc` is kept, so that the test below
      * can say it cannot list its files (SIG-1074) rather than not ask.
      */
     function typeChecked(): { taskId: string; directory: string; command: string }[] {
@@ -2190,6 +2191,31 @@ describe('@ttylabs/cli', () => {
         projects.push(/\s--?(?:p|project)(?:\s+|=)(\S+)/i.exec(part)?.[1] ?? 'tsconfig.json');
       }
       return projects.length > 0 ? { projects } : { projects, problem: 'it runs no tsc' };
+    }
+
+    /**
+     * What a task of the same package writes for `taskId` to compile, as
+     * patterns relative to the package: the `outputs` of every task it depends
+     * on in its own package (`website#typegen`, SIG-1290). Those files are
+     * generated and gitignored, so no `inputs` entry can name them -- what
+     * decides them is the producing task's own hash, which the task's hash
+     * includes through `dependsOn`. A `^build` dependency is another
+     * package's and is not read: its output is what `compiledBy()` already
+     * leaves out.
+     */
+    function generatedFor(taskId: string): string[] {
+      const own = taskId.slice(0, taskId.indexOf('#'));
+      return task(taskId, 'type-check')
+        .dependencies.filter((dependency) => dependency.startsWith(`${own}#`))
+        .flatMap((dependency) => task(dependency, 'type-check').resolvedTaskDefinition.outputs)
+        .filter((pattern) => !pattern.startsWith('!'));
+    }
+
+    /** `dir/**` is everything under `dir`, and any other pattern is one file. */
+    function isGenerated(file: string, patterns: string[]): boolean {
+      return patterns.some((pattern) =>
+        pattern.endsWith('/**') ? file.startsWith(pattern.slice(0, -2)) : file === pattern
+      );
     }
 
     it('should say so when a type-check command has no file list to ask for', () => {
@@ -2292,6 +2318,7 @@ describe('@ttylabs/cli', () => {
         const inputs = new Set(hashed(taskId, 'type-check'));
         const { projects: configs, problem } = tscProjects(command);
         expect(problem, `${taskId}: ${command}`).toBeUndefined();
+        const generated = generatedFor(taskId);
 
         for (const project of configs) {
           const compiled = compiledBy(directory, project);
@@ -2300,6 +2327,9 @@ describe('@ttylabs/cli', () => {
           // loop below for nothing
           expect(compiled.length, `${taskId}: ${project} compiles nothing`).toBeGreaterThan(0);
           for (const file of compiled) {
+            if (isGenerated(file, generated)) {
+              continue;
+            }
             expect(inputs, `${taskId} compiles ${file} and does not hash it`).toContain(file);
           }
         }

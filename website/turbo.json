@@ -24,6 +24,34 @@
         "package.json"
       ],
       "outputs": [".next/**", "!.next/cache/**", "public/_pagefind/**", "public/symbols.json"]
+    },
+    "typegen": {
+      "inputs": ["src/**", "next.config.ts", "tsconfig*.json", "package.json"],
+      "outputs": [".next/types/**", "next-env.d.ts"]
+    },
+    "type-check": {
+      "dependsOn": ["^build", "typegen"],
+      "inputs": [
+        "src/**",
+        "test/**",
+        "scripts/**",
+        "instrumentation-client.ts",
+        "next.config.ts",
+        "../packages/cli/src/scaffold/**",
+        "../packages/cli/test/installed-sigil.ts",
+        "../packages/cli/test/own-suite.ts",
+        "../packages/cli/test/guides.ts",
+        "../packages/cli/test/demos.ts",
+        "../packages/cli/test/spawned.ts",
+        "../packages/cli/test/recordings/cast.ts",
+        "../packages/sigil/test/growth.ts",
+        "scripts/**/*.d.mts",
+        "tsconfig*.json",
+        "tsdown.config.ts",
+        "vitest.config.ts",
+        "package.json"
+      ],
+      "outputs": []
     }
   }
 }

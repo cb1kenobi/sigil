@@ -61,7 +61,7 @@ export const CORPORA = [
   {
     id: 'toolchain',
     title: 'Toolchain, testing and extensions',
-    when: 'Testing, shipping and extending an app: the testing guide, telemetry, mounting and installing extensions, the `sigil` command reference, the config, paths, which, trash and update-check modules, and the API modules for testing, extensions and `sigil reference`.',
+    when: 'Testing, shipping and extending an app: the testing guide, telemetry, mounting and installing extensions, native addons under `sigil build` and `sigil package`, the `sigil` command reference, the config, paths, which, trash and update-check modules, and the API modules for testing, extensions and `sigil reference`.',
   },
 ] as const;
 
@@ -105,6 +105,7 @@ const GUIDES: Record<(typeof GUIDE_SLUGS)[number], CorpusId> = {
   telemetry: 'toolchain',
   extensions: 'toolchain',
   'installing-extensions': 'toolchain',
+  'native-addons': 'toolchain',
 };
 
 /** Where each component family goes. */
