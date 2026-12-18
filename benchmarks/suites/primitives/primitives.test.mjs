@@ -8,7 +8,7 @@ import { batchOf, footnote, groups, keyOf, scenarios, verify } from './scenarios
 import { draw } from './sgr-model.mjs';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 const sigil = JSON.parse(
@@ -129,7 +129,7 @@ describe('verify', () => {
   it('should footnote only a disagreement, naming who differs', () => {
     expect(footnote(byId('strip-nested'))).toBeUndefined();
     expect(footnote(byId('wrap-hyperlinks'))).toMatch(
-      /Not the same output: sigil \| wrap-ansi\. See "wrap: link across a break" in DISAGREEMENTS\.md\./
+      /Not the same output: sigil \| wrap-ansi\. See the row "link across a break" in DISAGREEMENTS\.md\./
     );
   });
 });
@@ -149,13 +149,13 @@ describe('the stylers', () => {
     // an environment that says NO_COLOR must not turn a styler off
     const { spawnSync } = await import('node:child_process');
     const here = fileURLToPath(new URL('adapters.mjs', import.meta.url));
-    const script = `import(${JSON.stringify(here)}).then(({ styling }) => {
+    const script = `import(${JSON.stringify(pathToFileURL(here).href)}).then(({ styling }) => {
       const out = Object.fromEntries(styling.basic.map((a) => [a.name, a.run('x')]));
       process.stdout.write(JSON.stringify(out));
     })`;
     const { stdout, status } = spawnSync(process.execPath, ['-e', script], {
       encoding: 'utf8',
-      env: { PATH: process.env.PATH, NO_COLOR: '1', TERM: 'dumb', FORCE_COLOR: '0' },
+      env: { ...process.env, NO_COLOR: '1', TERM: 'dumb', FORCE_COLOR: '0' },
       cwd: fileURLToPath(new URL('../..', import.meta.url)),
     });
 

@@ -352,6 +352,7 @@ export function footnote(scenario) {
   return (
     `Not the same output: ${groups(scenario)
       .map((names) => names.join(' + '))
-      .join(' | ')}. ` + `See "${scenario.probe}" in DISAGREEMENTS.md.`
+      .join(' | ')}. ` +
+    `See the row "${scenario.probe?.replace(/^[a-z]+: /, '')}" in DISAGREEMENTS.md.`
   );
 }
