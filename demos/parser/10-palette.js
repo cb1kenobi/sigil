@@ -26,7 +26,8 @@
  * offered and exits 0, which is what the guard below does.
  */
 import { main } from '@ttylabs/sigil';
-import { commandCatalog, commandPalette, PromptError } from '@ttylabs/sigil/components';
+import { commandPalette, PromptError } from '@ttylabs/sigil/components';
+import { commandCatalog } from '@ttylabs/sigil/components/catalog';
 
 const schema = {
   name: 'stack',

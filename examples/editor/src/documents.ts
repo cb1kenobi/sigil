@@ -9,10 +9,10 @@
 
 import {
   codeLanguage,
-  pastedBlock,
   type TextAreaCaret,
   type TextAreaSelection,
 } from '@ttylabs/sigil/components';
+import { pastedBlock } from '@ttylabs/sigil/components/editing';
 import { isInside } from '@ttylabs/sigil/paths';
 import { Computed, State } from '@ttylabs/sigil/signals';
 import { basename, extname, relative, sep } from 'node:path';
