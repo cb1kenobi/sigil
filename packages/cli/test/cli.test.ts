@@ -1945,8 +1945,8 @@ describe('@ttylabs/cli', () => {
      * The `type-check` tasks that have a script: turbo lists a task for every
      * workspace member and gives the ones with no `type-check` script a command of
      * `<NONEXISTENT>`, which hashes nothing and compiles nothing -- `demos` and
-     * `examples/system-monitor` today (the website had none until SIG-1290) -- and those are the only ones
-     * left out. A script that is not a plain `tsc` is kept, so that the test below
+     * `examples/system-monitor` today (the website had none until SIG-1290) -- and
+     * those are the only ones left out. A script that is not a plain `tsc` is kept, so that the test below
      * can say it cannot list its files (SIG-1074) rather than not ask.
      */
     function typeChecked(): { taskId: string; directory: string; command: string }[] {
