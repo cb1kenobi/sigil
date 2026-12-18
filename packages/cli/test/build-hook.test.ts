@@ -1,19 +1,11 @@
 import { carriedAddons, runtimeNeeds } from '../src/build/native-packages.ts';
 import { run } from '../src/index.js';
-import { linkedFixture } from './copy-fixture.ts';
+import { copyFixture, linkedFixture } from './copy-fixture.ts';
 import { exampleAddon } from './native-addon.ts';
 import { tempDir } from './temp.ts';
 import { whichSync } from '@ttylabs/sigil/which';
 import { spawnSync } from 'node:child_process';
-import {
-  cpSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -157,12 +149,21 @@ function pnpmApp(
   rmSync(join(root, 'src', 'commands'), { force: true, recursive: true });
   writeFileSync(
     join(root, 'src', 'index.ts'),
-    `import binding from '${options.entry}';
+    `import { createRequire } from 'node:module';
+import binding from '${options.entry}';
 export default {
   desc: 'asks what the platform package holds',
   name: 'buildable',
   run() {
-    process.stdout.write(\`\${typeof (binding as { xxh64?: unknown }).xxh64}\\n\`);
+    // and what a name that nothing installs comes to, which is the error it always was: the hook
+    // that retries it must not loop, and must not answer
+    let missing = 'resolved';
+    try {
+      createRequire(import.meta.url).resolve('resolver-for-nobody-x64');
+    } catch (error) {
+      missing = (error as { code?: string }).code ?? 'no code';
+    }
+    process.stdout.write(\`\${typeof (binding as { xxh64?: unknown }).xxh64} \${missing}\\n\`);
   },
 };
 `
@@ -309,7 +310,7 @@ describe.skipIf(addon === undefined)(
           const ran = runBuilt(runtime, join(out, 'buildable.mjs'), root);
 
           expect(ran.stderr).toBe('');
-          expect(ran.stdout).toBe('function\n');
+          expect(ran.stdout).toMatch(/^function MODULE_NOT_FOUND\n$/);
           expect(ran.status).toBe(0);
         });
 
@@ -318,19 +319,19 @@ describe.skipIf(addon === undefined)(
           const ran = runBuilt(runtime, join(out, 'buildable.mjs'), root);
 
           expect(ran.stderr).toBe('');
-          expect(ran.stdout).toBe('function\n');
+          expect(ran.stdout).toMatch(/^function MODULE_NOT_FOUND\n$/);
           expect(ran.status).toBe(0);
         });
 
         it('should run a listed package copied away from every node_modules, from the addon beside the entry', () => {
           const { out } = apps.listed;
           const away = tempDir('sigil-build-hook-away-');
-          cpSync(out, join(away, 'dist'), { recursive: true });
+          copyFixture(out, join(away, 'dist'));
 
           const ran = runBuilt(runtime, join(away, 'dist', 'buildable.mjs'), away);
 
           expect(ran.stderr).toBe('');
-          expect(ran.stdout).toBe('function\n');
+          expect(ran.stdout).toMatch(/^function MODULE_NOT_FOUND\n$/);
           expect(ran.status).toBe(0);
         });
       });
@@ -338,7 +339,7 @@ describe.skipIf(addon === undefined)(
 
     it('should fail where the inlined package is not installed, which is the one thing an unlisted package needs', () => {
       const away = tempDir('sigil-build-hook-bare-');
-      cpSync(apps.unlisted.out, join(away, 'dist'), { recursive: true });
+      copyFixture(apps.unlisted.out, join(away, 'dist'));
 
       const ran = runBuilt('node', join(away, 'dist', 'buildable.mjs'), away);
 
