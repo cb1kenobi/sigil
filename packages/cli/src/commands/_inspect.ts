@@ -682,7 +682,7 @@ export interface DiagnosticRecord {
   readonly file: string;
   /** One-based line, or `null`. */
   readonly line: number | null;
-  /** The message as the text report prints it, less the escaping. */
+  /** The message as the producer wrote it, a code in front of it and all. */
   readonly message: string;
   /** `error` stops a build and `warning` does not. */
   readonly severity: 'error' | 'warning';

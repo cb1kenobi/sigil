@@ -21,11 +21,11 @@
  * ## It returns data, and a format presents it
  *
  * `format: true` is what gives it `--json` and `--format`, and the report is
- * what `run()` returns, so there is one function for the two forms rather than
- * an `if (json)` around the printing: `checkReport()` is the data, and without a
- * format selected the same diagnostics are drawn on stderr exactly as they were.
- * With one selected stdout belongs to the serializer, so the report is not also
- * drawn -- the body is the report, once -- and the exit code is the text form's:
+ * what `run()` returns: `checkReport()` is the data, and the serializer is the
+ * framework's. Without a format selected the same diagnostics are drawn on
+ * stderr exactly as they were. With one selected stdout belongs to the
+ * serializer, so the report is not also drawn -- the body is the report, once --
+ * and the exit code is the text form's:
  * `1` when anything is fatal, which is set here and not thrown, because a
  * thrown error leaves through the serializer's error form and takes the body
  * with it.
@@ -46,8 +46,8 @@ import {
   appRuns,
   assertBuildable,
   checkConfig,
-  checkReport,
   checkExtensionKey,
+  checkReport,
   commandsFound,
   failure,
   inspect,
@@ -127,20 +127,19 @@ const check: AnyCommand = command({
       ],
     };
 
+    const bin = argv.bin === undefined ? undefined : resolve(found.app.root, String(argv.bin));
+
     if (format !== undefined) {
       const report = checkReport(found);
 
-      // what the text form does in the same order: a fatal diagnostic ends the run
-      // before the `--bin` pairing is asked about
-      if (!report.ok) {
+      if (report.ok) {
+        // after the verdict, as in the text form: a fatal diagnostic ends the run
+        // before the `--bin` pairing is asked about
+        assertBuildable(found, bin);
+      } else {
         process.exitCode = 1;
-        return report;
       }
 
-      assertBuildable(
-        found,
-        argv.bin === undefined ? undefined : resolve(found.app.root, String(argv.bin))
-      );
       return report;
     }
 
@@ -155,10 +154,7 @@ const check: AnyCommand = command({
     }
 
     // what `build --bin` refuses beside this app, through the one function that decides it
-    assertBuildable(
-      found,
-      argv.bin === undefined ? undefined : resolve(found.app.root, String(argv.bin))
-    );
+    assertBuildable(found, bin);
 
     writeSummary(
       [
