@@ -671,17 +671,15 @@ export async function treeSitterHighlighter(
     const { session } = from;
     const { entry } = session;
     // what the session holds has to agree with what the area says it held, or the
-    // edit is not an edit of it: say the whole value changed instead
-    let begin = first;
-    let gone = removed;
-    if (
+    // edit is not an edit of it: say the whole value changed instead. Which of the two
+    // ran is asked of the condition, not of `begin`, since an edit on line 0 begins
+    // there too and would otherwise keep only the lines it inserted
+    const whole =
       session.ids.length !== lines.length - inserted + removed ||
-      first + removed > session.ids.length
-    ) {
-      begin = 0;
-      gone = session.ids.length;
-    }
-    const count = begin === first ? inserted : lines.length;
+      first + removed > session.ids.length;
+    const begin = whole ? 0 : first;
+    const gone = whole ? session.ids.length : removed;
+    const count = whole ? lines.length : inserted;
 
     let at = 0;
     for (let row = 0; row < begin; row++) {

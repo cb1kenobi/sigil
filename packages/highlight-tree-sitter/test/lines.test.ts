@@ -606,6 +606,41 @@ describe('the lines of a highlighter', () => {
     (await whole).dispose();
   });
 
+  it('should read the whole value again when what it holds disagrees with an edit on the first line', async () => {
+    const highlight = await treeSitterHighlighter({ languages: ['typescript'] });
+    const before = ['let a = 1;', 'let b = 2;', 'let c = 3;', 'let d = 4;'];
+    const after = [
+      'let a = 10;',
+      'let b = 2;',
+      'let c = 3;',
+      'let d = 4;',
+      'let e = 5;',
+      'let f = 6;',
+    ];
+    const start = highlight.lines.start('ts');
+    highlight.lines.edited?.(start, 0, 1, before.length, before);
+    // the session holds four lines and the area six: an edit it missed, then one on line 0
+    highlight.lines.edited?.(start, 0, 1, 1, after);
+
+    const whole = await treeSitterHighlighter({ languages: ['typescript'] });
+    const reference = whole(after.join('\n'), 'ts');
+    let state = start;
+    let offset = 0;
+    const got: HighlightSpan[] = [];
+    for (const [row, text] of after.entries()) {
+      const done = highlight.lines.line(text, state);
+      expect(done.spans.length, `line ${row}`).toBeGreaterThan(0);
+      for (const span of done.spans) {
+        got.push({ end: span.end + offset, start: span.start + offset, token: span.token });
+      }
+      state = done.state;
+      offset += text.length + 1;
+    }
+    expect(got).toStrictEqual(reference);
+    highlight.dispose();
+    whole.dispose();
+  });
+
   it('should say two states differ only when the last edit is why', async () => {
     const highlight = await treeSitterHighlighter({ languages: ['typescript'] });
     const code = 'a;\nb;\nc;';
