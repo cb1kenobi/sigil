@@ -123,14 +123,28 @@ interface Run {
   registry: Record<string, string>;
 }
 
-/** Every time the stub was run, `--version` included. */
+/**
+ * Every time the stub was run, `--version` included, once it has finished writing its record.
+ *
+ * The stub appends one line per run, and a file that exists is not a file that holds the line:
+ * `appendFileSync()` creates it and then writes, and a reader in between sees it empty, where
+ * `.trim().split('\n')` gives `['']` and `JSON.parse('')` throws `Unexpected end of JSON input`
+ * (SIG-1285). A line is a record only once it ends in a newline, so the text after the last one
+ * is a write still under way and is left for the next look: the same rule `pidOf()` follows for
+ * a pid, which is read only when it is all digits.
+ */
 function everyRun(): Run[] {
-  return existsSync(log)
-    ? readFileSync(log, 'utf-8')
-        .trim()
-        .split('\n')
-        .map((line) => JSON.parse(line) as Run)
-    : [];
+  if (!existsSync(log)) {
+    return [];
+  }
+
+  const text = readFileSync(log, 'utf-8');
+
+  return text
+    .slice(0, text.lastIndexOf('\n') + 1)
+    .split('\n')
+    .filter((line) => line !== '')
+    .map((line) => JSON.parse(line) as Run);
 }
 
 /** What the stub was asked to install, one entry per run. */
@@ -2165,14 +2179,22 @@ try {
 
     const slow = installExtension(pack({ version: '1.1.0' }), { dir });
 
-    // the second install is inside its package manager once the stub has logged twice
-    expect(await waitFor(() => runs().length >= 2), 'both installs reached the manager').toBe(true);
+    try {
+      // the second install is inside its package manager once the stub has logged twice
+      expect(await waitFor(() => runs().length >= 2), 'both installs reached the manager').toBe(
+        true
+      );
 
-    expect(runs()).toHaveLength(2);
+      expect(runs()).toHaveLength(2);
 
-    // the same mount, changed while it runs, which is a wait of 45 s if the lock were held
-    await uninstallExtension('ext', { dir });
-    writeFileSync(release, 'go');
+      // the same mount, changed while it runs, which is a wait of 45 s if the lock were held
+      await uninstallExtension('ext', { dir });
+    } finally {
+      // a failed assertion above must not leave the install waiting for a file nobody writes
+      // (SIG-1285)
+      writeFileSync(release, 'go');
+    }
+
     await slow;
 
     expect(readRecords(dir).ext?.version).toBe('1.1.0');
@@ -2793,6 +2815,34 @@ describe('--allow-scripts over a user’s own ignore-scripts', () => {
   });
 });
 
+describe('the log a stub manager writes (SIG-1285)', () => {
+  // The stub's first act is to append its record, and `appendFileSync()` creates the file before it
+  // writes, so a reader polling `runs()` can find the log there and empty, or holding the front of
+  // a line. Two of the stub's runs at once made it a thing CI hit: `JSON.parse('')` threw
+  // `Unexpected end of JSON input` out of a `waitFor()` and failed the test it was waiting in.
+  it('should read no record from a log that is empty or whose last line is not all written', () => {
+    writeFileSync(log, '');
+
+    expect(runs()).toEqual([]);
+
+    // the front of a line: no newline yet, so nothing is a record
+    writeFileSync(log, '{"argv":["install"],"cw');
+
+    expect(runs()).toEqual([]);
+
+    // one whole record and the front of the next
+    writeFileSync(log, '{"argv":["install"]}\n{"argv":["inst');
+
+    expect(runs().map(({ argv }) => argv)).toEqual([['install']]);
+
+    writeFileSync(log, '{"argv":["install"]}\n{"argv":["--version"]}\n');
+
+    expect(everyRun().map(({ argv }) => argv)).toEqual([['install'], ['--version']]);
+    expect(runs().map(({ argv }) => argv)).toEqual([['install']]);
+    expect(versions()).toHaveLength(1);
+  });
+});
+
 describe('progress while the dependencies install', () => {
   it('should draw a spinner on a terminal, and put the cursor back when it is done', async () => {
     onPath(manager('npm'));
@@ -2933,15 +2983,21 @@ describe('progress while the dependencies install', () => {
         )
       );
 
-      // both are past their spawn once each manager has written its record
-      expect(await waitFor(() => runs().length >= 2), 'both installs reached the manager').toBe(
-        true
-      );
+      try {
+        // both are past their spawn once each manager has written its record
+        expect(await waitFor(() => runs().length >= 2), 'both installs reached the manager').toBe(
+          true
+        );
 
-      expect(runs()).toHaveLength(2);
-      expect(count()).toEqual(before.map((n) => n + 1));
+        expect(runs()).toHaveLength(2);
+        expect(count()).toEqual(before.map((n) => n + 1));
+      } finally {
+        // a failed assertion above must end both installs before the test does. Each has a 30 s
+        // deadline, and one still running when a later test has made `process.platform` say
+        // `win32` stops its manager with `taskkill` and writes where that test reads (SIG-1285)
+        writeFileSync(join(box, 'release'), '');
+      }
 
-      writeFileSync(join(box, 'release'), '');
       await both;
 
       expect(count()).toEqual(before);
