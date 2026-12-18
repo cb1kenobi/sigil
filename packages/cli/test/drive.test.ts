@@ -20,6 +20,9 @@ const fixture = (name: string): string => join(here, 'fixtures', 'drive', name);
 /** A test that starts a server, a program and a wait for each of them has a lot of node to start. */
 const SLOW = 60_000;
 
+/** The first screen of a program waits for node to start, which is slow on a loaded machine. */
+const BOOT = 30_000;
+
 afterEach(endClients);
 
 /**
@@ -76,7 +79,11 @@ describe('sigil mcp', () => {
       const { client, id } = await started(process.execPath, [hello], { cols: 60, rows: 16 });
 
       // the first frame, and then the app has had its moment to take the keyboard
-      const first = await client.text('app_wait', { session: id, text: 'hello, full screen' });
+      const first = await client.text('app_wait', {
+        session: id,
+        text: 'hello, full screen',
+        timeout_ms: BOOT,
+      });
       expect(first).toContain('0 presses');
       expect(first).toContain('╭');
       expect(first).toMatch(/-- 60x16 \| .*running \| waited \d+ ms: the text appeared/);
@@ -121,7 +128,11 @@ describe('sigil mcp', () => {
           cols: 40,
           rows: 10,
         });
-        const ready = await client.text('app_wait', { session: id, text: 'ready 40x10' });
+        const ready = await client.text('app_wait', {
+          session: id,
+          text: 'ready 40x10',
+          timeout_ms: BOOT,
+        });
         expect(ready).toContain('ready 40x10');
 
         // text is typed as a keyboard would, and a line break is Enter
@@ -167,7 +178,7 @@ describe('sigil mcp', () => {
 
     it('should give the program its exit code where it chose one', { timeout: SLOW }, async () => {
       const { client, id } = await started(process.execPath, [fixture('echo.mjs')]);
-      await client.text('app_wait', { session: id, text: 'ready' });
+      await client.text('app_wait', { session: id, text: 'ready', timeout_ms: BOOT });
       await client.text('app_type', { session: id, text: 'quit 3\n', settle_ms: 0 });
       const waited = await client.call('app_wait', { exit: true, session: id });
       expect(waited.structuredContent).toMatchObject({ exit: { code: 3 }, running: false });
@@ -180,7 +191,7 @@ describe('sigil mcp', () => {
       { timeout: SLOW },
       async () => {
         const { client, id } = await started(process.execPath, [fixture('echo.mjs')]);
-        await client.text('app_wait', { session: id, text: 'ready' });
+        await client.text('app_wait', { session: id, text: 'ready', timeout_ms: BOOT });
         const stopped = await client.call('app_stop', { session: id });
         // node's default for a hangup is to end, by that signal; Windows has no signals
         if (process.platform !== 'win32') {
@@ -204,7 +215,7 @@ describe('sigil mcp', () => {
       { timeout: SLOW },
       async () => {
         const { client, id } = await started(process.execPath, [fixture('slow.mjs')]);
-        const waited = await client.text('app_wait', { session: id });
+        const waited = await client.text('app_wait', { session: id, timeout_ms: BOOT });
         expect(waited).toContain('drawn at last');
         expect(waited).toContain('the screen went quiet');
         client.close();
@@ -214,6 +225,8 @@ describe('sigil mcp', () => {
 
     it('should find text on a screen that never goes quiet', { timeout: SLOW }, async () => {
       const { client, id } = await started(process.execPath, [fixture('anim.mjs')]);
+      // the first output, so that what is timed below is the wait for text and not node's start
+      await client.text('app_wait', { idle_ms: 1, session: id, timeout_ms: BOOT });
       const waited = await client.call('app_wait', {
         session: id,
         text: 'loaded ok',
@@ -226,13 +239,25 @@ describe('sigil mcp', () => {
     });
   });
 
+  describe('a wait before the program has drawn', () => {
+    it('should not take a refused key or a resize for a start', { timeout: SLOW }, async () => {
+      const { client, id } = await started(process.execPath, [fixture('slow.mjs')]);
+      expect((await client.call('app_keys', { keys: 'bogus+', session: id })).isError).toBe(true);
+      await client.text('app_resize', { cols: 60, rows: 20, session: id });
+      const waited = await client.text('app_wait', { session: id, timeout_ms: BOOT });
+      expect(waited).toContain('drawn at last');
+      client.close();
+      await client.exited;
+    });
+  });
+
   describe('a call that is wrong', () => {
     it(
       'should answer with an error the agent can act on, and go on serving',
       { timeout: SLOW },
       async () => {
         const { client, id } = await started(process.execPath, [fixture('echo.mjs')]);
-        await client.text('app_wait', { session: id, text: 'ready' });
+        await client.text('app_wait', { session: id, text: 'ready', timeout_ms: BOOT });
 
         const key = await client.call('app_keys', { keys: 'bogus+', session: id });
         expect(key.isError).toBe(true);
@@ -258,6 +283,9 @@ describe('sigil mcp', () => {
 
         const named = await client.call('app_start', { args: [1], command: process.execPath });
         expect(named.isError).toBe(true);
+
+        const empty = await client.call('app_wait', { session: id, text: '' });
+        expect(empty.isError).toBe(true);
 
         // and the session that was there is as it was
         expect(await client.text('app_screen', { session: id })).toContain('ready');
@@ -307,7 +335,11 @@ describe('a server that ends', () => {
     program: number;
   }> {
     const { client, id } = await started(process.execPath, [fixture('hold.mjs'), mode]);
-    const screen = await client.text('app_wait', { session: id, text: 'pids ' });
+    const screen = await client.text('app_wait', {
+      session: id,
+      text: 'pids ',
+      timeout_ms: BOOT,
+    });
     const [, program, held] = /pids (\d+) (\d+)/.exec(screen) ?? [];
     expect(program, screen).toBeDefined();
     expect(alive(Number(program))).toBe(true);
@@ -398,15 +430,34 @@ describe('a server that ends', () => {
       }
     );
 
+    it('should start nothing once it has been told to end', { timeout: SLOW }, async () => {
+      // the signal's sender and the client are two actors: a call in transit when
+      // Ctrl-C is pressed must not leave a program that ignores the hangup behind
+      const { client, program } = await holding('ignore');
+      client.child.kill('SIGTERM');
+      await new Promise((settle) => setTimeout(settle, 100));
+      const late = await client.call('app_start', {
+        args: [fixture('hold.mjs'), 'ignore'],
+        command: process.execPath,
+      });
+      expect(late.isError).toBe(true);
+      expect(late.content[0]?.text).toContain('ending');
+      await client.exited;
+      expect(await gone(program), 'the program').toBe(true);
+    });
+
     it('should take a second signal as an order to go now', { timeout: SLOW }, async () => {
       // a program that ignores the hangup holds the server for its grace; asking
       // again is how a person says they cannot wait
       const { client, held, program } = await holding('ignore');
       client.child.kill('SIGTERM');
       await new Promise((settle) => setTimeout(settle, 100));
+      const asked = Date.now();
       client.child.kill('SIGTERM');
       const exit = await client.exited;
       expect(exit.code).toBe(143);
+      // the grace is 1.5 s from the first signal, and waiting it out is what is refused
+      expect(Date.now() - asked).toBeLessThan(1000);
       expect(await gone(program), 'the program').toBe(true);
       expect(await gone(held), 'what the program started').toBe(true);
     });

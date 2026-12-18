@@ -168,9 +168,11 @@ export class Session {
    * @throws {KeySpecError} Where the spec is not a key.
    */
   press(spec: string): void {
+    // read first: a spec that is refused sent nothing, and is not a key pressed
+    const patterns = parseKeys(spec);
     this.#started = true;
     this.lastChange = Date.now();
-    for (const pattern of parseKeys(spec)) {
+    for (const pattern of patterns) {
       this.#child.write(encodeKey({ ...pattern, sequence: '' }, this.emulator.modes));
     }
   }
@@ -199,7 +201,10 @@ export class Session {
    * @param rows - The height in cells.
    */
   resize(cols: number, rows: number): void {
+    // the emulator reports a resize as a change, which is not the program drawing
+    const started = this.#started;
     this.emulator.resize(cols, rows);
+    this.#started = started;
     this.#child.resize(cols, rows);
   }
 

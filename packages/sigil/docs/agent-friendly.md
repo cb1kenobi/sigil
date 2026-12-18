@@ -285,15 +285,15 @@ fresh process, which is right for a command and cannot work for a screen: the ap
 has to keep running between "press down" and "what is on screen now". Here a
 session does.
 
-| Tool         | What it does                                                                                |
-| ------------ | ------------------------------------------------------------------------------------------- |
-| `app_start`  | Runs `command` with `args`, in `cwd`, at `cols` by `rows`; answers a session id             |
-| `app_keys`   | Presses keys and answers the screen once the output has gone quiet                          |
-| `app_type`   | Types text, a line break being Enter, and answers the screen the same way                   |
-| `app_screen` | Reads the screen now: the rows, the cursor, the title and whether the program still runs    |
-| `app_wait`   | Waits for `text` to be on the screen, for `idle_ms` of quiet, or for the program to end     |
-| `app_resize` | Gives the terminal a new size, which the program hears as `SIGWINCH`                        |
-| `app_stop`   | Hangs the program up (and kills it if it ignores that), answers how it ended and its screen |
+| Tool         | What it does                                                                                      |
+| ------------ | ------------------------------------------------------------------------------------------------- |
+| `app_start`  | Runs `command` with `args`, in `cwd`, at `cols` by `rows`; answers a session id                   |
+| `app_keys`   | Presses keys and answers the screen once the output has gone quiet                                |
+| `app_type`   | Types text, a line break being Enter, and answers the screen the same way                         |
+| `app_screen` | Reads the screen now: the rows, the cursor, the title and whether the program still runs          |
+| `app_wait`   | Waits for `text` to be on the screen, for `idle_ms` of quiet, or for the program to end           |
+| `app_resize` | Gives the terminal a new size, which the program hears as `SIGWINCH`, and answers with the screen |
+| `app_stop`   | Hangs the program up (and kills it if it ignores that), answers how it ended and its screen       |
 
 A session of the `hello` example, as an agent sees it:
 

@@ -18,7 +18,7 @@ const child = spawn(
   process.execPath,
   [
     join(dirname(fileURLToPath(import.meta.url)), 'held.mjs'),
-    process.argv[2] === 'mixed' ? 'ignore' : process.argv[2],
+    ...(process.argv[2] === 'mixed' ? ['ignore'] : process.argv.slice(2, 3)),
   ],
   {
     stdio: ['ignore', 'pipe', 'ignore'],

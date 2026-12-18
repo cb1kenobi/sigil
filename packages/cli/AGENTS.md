@@ -11539,8 +11539,9 @@ signal handling around `serveTools()`.
   parses for a binding is what `app_keys` takes, and each key is encoded with the emulator's
   own `modes`, so a program in application cursor mode or the Kitty keyboard protocol gets
   what it asked for -- the function `TerminalView` uses. The pattern is given an empty
-  `sequence`, which `encodeKey()` reads only for `enter` and `backspace`, where an empty
-  one is Return and DEL: the keys a person types. A bad spec is an `isError` result carrying
+  `sequence`, which `encodeKey()` reads for `enter` and `backspace`, where an empty one is
+  Return and DEL (the keys a person types), and as the fallback for a key it has no name for;
+  about sixty specs `parseKeys()` accepts were probed and none encoded to nothing. A bad spec is an `isError` result carrying
   `KeySpecError`'s message, which lists the names.
 - **The screen is plain cells first.** The rows as drawn with trailing blanks cut, the blank
   rows below the last drawn one dropped (the cursor's row kept), and one footer line: size,
@@ -11557,7 +11558,10 @@ signal handling around `serveTools()`.
   not `isError`: the agent asked for a condition and the answer is that it did not hold, with
   the screen. With nothing to wait for it waits 300 ms of quiet, counted only once the program
   has written something or a key has been pressed: a bare wait straight after `app_start` on a
-  program that has not drawn yet used to answer a blank screen as "quiet". A program that
+  program that has not drawn yet used to answer a blank screen as "quiet". A key spec that
+  was refused sent nothing and a resize is the emulator's change and not the program's, so
+  neither counts as a start (the emulator reports both as `change`; `resize()` puts the flag
+  back). `text: ""` is refused, since every screen contains it. A program that
   animates never goes quiet, which the tool says, and a wait for text that is on the screen at
   its deadline answers `text` and not `timeout`, since the 50 ms settle below can never be
   met by a program that redraws every 20 ms. **A wait for text settles for 50 ms before it answers**,
@@ -11584,7 +11588,11 @@ signal handling around `serveTools()`.
 - **Every program is ended when the server is, in four layers.** Stdin closing ends
   `serveTools()`, whose `finally` calls `closeAll()`: a hangup to each, a kill for what is
   still there 1.5 s later. `SIGTERM`, `SIGINT` and `SIGHUP` do the same and exit 128 plus the
-  signal's number. The `exit` event kills what is left, synchronously, for a crash or a
+  signal's number, and once one has begun a **start is refused** (`Sessions.#closing`, checked
+  again after the program has started, which is then killed): the signal's sender and the
+  client are two actors, and a call in transit at Ctrl-C used to land a session that
+  `closeAll()` had taken its list without, which a program that ignores the hangup then
+  outlived the server as. The `exit` event kills what is left, synchronously, for a crash or a
   `process.exit()`. And a server killed outright runs nothing, so what stands is the terminal
   closing under the program, which the kernel hangs up. `Session.kill()` is a `SIGKILL` to the
   process group (`-pid`: the child leads its session and so its group) and then to the child.
@@ -11614,6 +11622,12 @@ signal handling around `serveTools()`.
   passed with the sweep taken out for exactly that reason.
 - **A `SIGKILL`ed server is tested for the program and promised for no more.** The test
   kills the held child itself after asserting the program is gone.
+- **A cancelled `app_start` is stopped.** The reply to a cancelled call is dropped, so a
+  session it landed would hold a slot and run a program nobody was told the id of; the tool
+  stops it when it finds the signal aborted. Not covered by a test: the window is the length
+  of one `spawn`. The `#sweep()` in `Session.kill()` is not covered either -- it is reached
+  only by `killNow()` on a program that has ended and left a child, which is a crash after
+  `stop()` would have swept it -- and is kept as the same rule at the other exit.
 - **The fixtures end themselves.** `hold.mjs` and `held.mjs` exit after two minutes, so a
   test that fails to kill them leaves nothing running on a developer's machine -- the
   sabotage runs above left ten.

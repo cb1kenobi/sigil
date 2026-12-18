@@ -125,7 +125,7 @@ export function footer(emulator: Emulator, exit: Exit | undefined, history = 0):
  * lists nothing.
  *
  * @param emulator - The screen.
- * @returns One line per run: `row 3 col 1-58: bg=ansi:4 fg=ansi:7`.
+ * @returns One line per run: `row 3 col 1-58: fg=ansi:7 bg=ansi:4`.
  */
 export function styleRuns(emulator: Emulator): string[] {
   const runs: string[] = [];

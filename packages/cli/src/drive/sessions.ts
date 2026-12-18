@@ -13,6 +13,7 @@ export class Sessions {
   readonly #all = new Map<string, Session>();
   /** Slots taken by a start that has not finished, so a burst of starts cannot pass the limit. */
   #starting = 0;
+  #closing = false;
   #count = 0;
 
   /** How many sessions there are. */
@@ -28,6 +29,9 @@ export class Sessions {
    * @throws Where there are already `MAX_SESSIONS`, or the program cannot start.
    */
   async start(opts: StartOptions): Promise<Session> {
+    if (this.#closing) {
+      throw new Error('The server is ending, and starts nothing more');
+    }
     if (this.#all.size + this.#starting >= MAX_SESSIONS) {
       throw new Error(
         `There are already ${MAX_SESSIONS} sessions running; stop one with app_stop first (${[...this.#all.keys()].join(', ')})`
@@ -36,6 +40,11 @@ export class Sessions {
     this.#starting++;
     try {
       const session = await Session.start(`s${++this.#count}`, opts);
+      if (this.#closing) {
+        // `closeAll()` has taken its list and will forget what is not on it
+        session.kill();
+        throw new Error('The server is ending, and starts nothing more');
+      }
       this.#all.set(session.id, session);
       return session;
     } finally {
@@ -75,6 +84,7 @@ export class Sessions {
 
   /** Ends every program, hanging each up and killing what has not gone. */
   async closeAll(): Promise<void> {
+    this.#closing = true;
     await Promise.allSettled([...this.#all.values()].map((session) => session.stop()));
     this.#all.clear();
   }

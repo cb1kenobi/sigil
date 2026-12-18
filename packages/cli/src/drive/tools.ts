@@ -246,7 +246,7 @@ export function driveTools(sessions: Sessions): ProtocolTool[] {
         type: 'object',
       },
       name: 'app_start',
-      run: async (args) => {
+      run: async (args, signal) => {
         const argv = args.args ?? [];
         if (!Array.isArray(argv) || argv.some((arg) => typeof arg !== 'string')) {
           throw new TypeError('Expected args to be an array of strings');
@@ -272,6 +272,11 @@ export function driveTools(sessions: Sessions): ProtocolTool[] {
           env: env as Record<string, string> | undefined,
           rows: sizeOf(args.rows, 24, 'rows'),
         });
+        if (signal.aborted) {
+          // the client cancelled and will not be told the id: nothing is left to find it
+          await sessions.stop(session.id, true);
+          throw new Error('The call was cancelled');
+        }
         const { emulator } = session;
         return {
           content: [
@@ -413,6 +418,9 @@ export function driveTools(sessions: Sessions): ProtocolTool[] {
         const wanted = args.text;
         if (wanted !== undefined && typeof wanted !== 'string') {
           throw new TypeError('Expected text to be a string');
+        }
+        if (wanted === '') {
+          throw new TypeError('Expected text to be something to wait for, not an empty string');
         }
         let idleMs = whole(args, 'idle_ms', 1, MAX_TIMEOUT_MS);
         if (idleMs === undefined && wanted === undefined && args.exit !== true) {

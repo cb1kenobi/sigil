@@ -451,8 +451,8 @@ claude mcp add sigil -- npx sigil mcp
 The tools are `app_start` (a `command`, `args`, `cwd`, `env`, `cols`, `rows`; answers
 a session id), `app_keys` (`keys` in the spelling a key binding is written in: `down enter ctrl+c`),
 `app_type` (`text`), `app_screen`, `app_wait` (`text`, `idle_ms` or `exit`, and a
-`timeout_ms`), `app_resize` and `app_stop`. `app_keys` and `app_type` answer with the
-screen once the output has gone quiet; `format: "styled"` on any of the
+`timeout_ms`), `app_resize` and `app_stop`. `app_keys`, `app_type` and `app_resize` answer
+with the screen once the output has gone quiet; `format: "styled"` on any of the
 screen-returning ones adds the runs of cells that are bold, coloured or highlighted,
 which is where a focus shows.
 
