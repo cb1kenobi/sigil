@@ -337,6 +337,19 @@ the seam could carry an edit, and the entries below say what was done when it co
     changes. None of the shipped queries has a pattern that long, and
     `should ask both queries about the paragraph typed in, and not about the document`
     is what fails without the limit.
+  - **The injections query is asked of whole lines, after the limit.** The limit above
+    makes the window a paragraph in a long document with no heading, and the first
+    version asked the injections query about the edit's own offsets: a paragraph split at
+    the end of its second line leaves the paragraph before the break ending exactly where
+    the edit starts, which is outside a range that begins there, so the match was missed
+    and the first line kept the spans of a paragraph that no longer ran over it. Found
+    by review, on the function path and the `lines` path alike, in documents over 4,096
+    characters and with no heading -- and every document in the first fuzz was under it.
+    The window is moved out to whole lines before the query is asked, and again after,
+    so the range begins inside the shortened node. Pinned by `should paint the line
+    above a paragraph split at the end of a line, in a long document with no heading`,
+    its text-area twin, and a fuzz of breaks and marks at line boundaries in a document
+    of 5 KB: sabotaged by snapping after the loop instead of before it, each fails.
   - **A change only the root holds is read as the ranges say.** A comment opened over ten
     lines is one changed range across ten top-level statements, whose smallest holder is
     the root, and the first version of `reach()` read the root -- the file. It is read
@@ -363,7 +376,8 @@ the seam could carry an edit, and the entries below say what was done when it co
   and compared the spans after each with a fresh whole read: no difference. It is not in
   the suite because it is a copy of the area's loop, which is a second definition of the
   stopping rule, and every document in it is under 4,096 characters, so the limit on
-  the parent is outside what it can see. Sabotaged by hand, each failing what it should:
+  the parent is outside what it can see -- which is how the injections bug above got past
+  it. The committed Markdown fuzz is over that length for the same reason. Sabotaged by hand, each failing what it should:
   the parse not given the last tree (`should hand the parser the last tree`, alone); the
   stamp always `0`, so nothing below an edit is read again (eight: six frame comparisons,
   the comment test and the fence test); the line above the edit not returned (five); the
@@ -407,6 +421,16 @@ the seam could carry an edit, and the entries below say what was done when it co
   not measured past a few thousand. A keystroke that changes a grammar's idea of everything
   below it -- an opening backtick -- reads every line below it, as the lexers do. And the
   limit on the parent above is a limit.
+- **A value the app writes is read whole, which costs more than the function did.** A
+  write is a new `start()` and a new session with no tree, so `edited()` parses and reads
+  the whole value, where the function diffed it against the last text and read the
+  change. Measured on the 59 KB inputs, a write of one character in the middle, median
+  of 30: TypeScript 10.4 ms in the highlighter against 0.36 for the function, Markdown
+  13.4 against 0.51. About 4 of those 10 ms are the parse, so handing the last tree to the
+  next session would save a third at most -- the rest is the area re-lexing every row and
+  a session with no spans for the rows outside a window -- and is not done. A keystroke is
+  the case this is for, and a write is rare and one frame. A highlighter without `lines`
+  reads a write as the function does.
 - **A compiled grammar is shared and never freed, and a failed load frees what it built.**
   `web-tree-sitter` 0.27.3 has no `Language.delete()`, and each `Language.load()` of the
   eight built-in grammars costs about 6 MB: round one measured 60 create, one call,

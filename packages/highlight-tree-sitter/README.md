@@ -183,6 +183,11 @@ parent, only if it is not the whole tree and is at most 4,096 characters long. A
 that looks further than that -- a key colored by a value a page away -- is not seen
 until something near it changes.
 
+A value the app writes to a text area, rather than one typed, is read whole through
+`lines`: about 10 milliseconds for 59 KB of TypeScript and 13 for Markdown, against
+under one for the function, which reads the difference. A typed edit is the case it is
+for.
+
 One tree is kept **per language**, so a highlighter shared by two documents of one
 language reparses a little more than one kept for each; it is still correct. A
 highlighter per document is cheap, because compiled grammars are shared (below).

@@ -482,9 +482,27 @@ export async function treeSitterHighlighter(
       fromRow = Math.min(fromRow, near.startPosition.row);
       toRow = Math.max(toRow, near.endPosition.row);
     }
+    // after the node that holds them is found, which is the smallest that holds the
+    // edit and not the smallest that holds every line it touched
+    if (least !== undefined) {
+      from = Math.min(from, least.from);
+      to = Math.max(to, least.to);
+      fromRow = Math.min(fromRow, least.fromRow);
+      toRow = Math.max(toRow, least.toRow);
+    }
+    // whole lines, so a window never starts or ends inside a line's own pattern
+    const whole = (): void => {
+      from = from === 0 ? 0 : code.lastIndexOf('\n', from - 1) + 1;
+      const newline = code.indexOf('\n', to);
+      to = newline < 0 ? code.length : newline;
+    };
+    whole();
     // an injection is read as a whole from its content, and what language it is read
     // as is said by a node beside it -- a fence's `json` and its body -- so what an
-    // injection's match holds is read again if any of it is
+    // injection's match holds is read again if any of it is. Asked of the window as
+    // whole lines: a paragraph split at the end of a line leaves the one before it
+    // ending where the edit starts, and a node that ends at the start of a range is
+    // not in it, so the shortened paragraph was missed from the edit's own offset
     if (entry.injections !== undefined) {
       for (let pass = 0, grew = true; grew && pass < 4; pass++) {
         grew = false;
@@ -499,20 +517,9 @@ export async function treeSitterHighlighter(
             }
           }
         }
+        whole();
       }
     }
-    // after the node that holds them is found, which is the smallest that holds the
-    // edit and not the smallest that holds every line it touched
-    if (least !== undefined) {
-      from = Math.min(from, least.from);
-      to = Math.max(to, least.to);
-      fromRow = Math.min(fromRow, least.fromRow);
-      toRow = Math.max(toRow, least.toRow);
-    }
-    // whole lines, so a window never starts or ends inside a line's own pattern
-    from = from === 0 ? 0 : code.lastIndexOf('\n', from - 1) + 1;
-    const newline = code.indexOf('\n', to);
-    to = newline < 0 ? code.length : newline;
     return { from, fromRow, to, toRow };
   }
 
@@ -645,6 +652,7 @@ export async function treeSitterHighlighter(
 
   /** The sessions made, weakly, so that `dispose()` can free the trees they hold. */
   const sessions = new Set<WeakRef<LineSession>>();
+  let pruneAt = 64;
 
   /**
    * What the area says an edit did, applied to the document: the tree is edited and
@@ -755,6 +763,11 @@ export async function treeSitterHighlighter(
         a.id === b.id &&
         (a.stamp === b.stamp || (a.stamp !== a.session.serial && b.stamp !== b.session.serial))),
     line: (_text: string, state: LineState) => {
+      // a state this highlighter did not make: the area was handed `undefined` by a
+      // `start()` that answered after `dispose()`
+      if (!(state instanceof LineState)) {
+        return { spans: [], state };
+      }
       const { session } = state;
       const row = session.rowOf(state);
       const held = session.window;
@@ -777,6 +790,16 @@ export async function treeSitterHighlighter(
         return undefined;
       }
       const session = new LineSession(entry);
+      // dead references are let go once the set has doubled, so a highlighter kept for
+      // the life of a process and asked for a state on every write does not grow without end
+      if (sessions.size >= pruneAt) {
+        for (const ref of sessions) {
+          if (ref.deref() === undefined) {
+            sessions.delete(ref);
+          }
+        }
+        pruneAt = Math.max(64, sessions.size * 2);
+      }
       sessions.add(new WeakRef(session));
       return new LineState(session, 0, 0, 0);
     },

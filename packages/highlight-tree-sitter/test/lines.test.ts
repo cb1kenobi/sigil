@@ -479,6 +479,56 @@ describe('a Markdown value read a line at a time', () => {
     highlight.dispose();
   });
 
+  /**
+   * A paragraph of three lines with a strong span over the break, among well over 4,096
+   * characters of short paragraphs and no heading: nothing but the paragraph itself is
+   * near enough to be the window, so an edit at the end of a line has to be asked of
+   * the line it is on.
+   */
+  function middleParagraph(): string {
+    const filler = (n: number): string =>
+      Array.from({ length: n }, (_, i) => `Filler ${i} goes on.`).join('\n\n');
+    return `${filler(150)}\n\nSome **bold text that\nruns over more than\none line** break.\n\n${filler(150)}\n`;
+  }
+
+  it('should paint the line above a paragraph split at the end of a line, in a long document with no heading', async () => {
+    const text = middleParagraph();
+    expect(text.length).toBeGreaterThan(4096);
+    const edited = text.replace('runs over more than\n', 'runs over more than\n\n');
+    const a = await treeSitterHighlighter({ languages: ['markdown'] });
+    const b = await treeSitterHighlighter({ languages: ['markdown'] });
+    a(text, 'md');
+    const got = a(edited, 'md');
+    const want = b(edited, 'md');
+    expect(got).toStrictEqual(want);
+    a.dispose();
+    b.dispose();
+  });
+
+  it('should paint every line of a paragraph the area split, in a long document with no heading', async () => {
+    const highlight = await treeSitterHighlighter({ languages: ['markdown'] });
+    const text = new State(middleParagraph());
+    const lined = mount({ caret: { col: 0, line: 302 }, highlight, lang: 'md', value: text });
+    // a break at the start of the third line, which is the end of the second: the paragraph is two paragraphs
+    await lined.term.press(KEYS.enter);
+    flush();
+    expect(text.get()).toContain('runs over more than\n\none line');
+    const fresh = await treeSitterHighlighter({ languages: ['markdown'] });
+    const reference = mount(
+      { caret: { col: 0, line: 303 }, highlight: whole(fresh), lang: 'md', value: text.get() },
+      false
+    );
+    lined.area.onFocusChange?.(lined.area, false);
+    flush();
+    expect(lined.frame().map((row) => row.trimEnd())).toEqual(
+      reference.frame().map((row) => row.trimEnd())
+    );
+    lined.input.stop();
+    reference.input.stop();
+    highlight.dispose();
+    fresh.dispose();
+  });
+
   it('should still read a fence whose opening line changed, since the language is its own', async () => {
     const highlight = await treeSitterHighlighter({ languages: ['markdown', 'json'] });
     const text = new State('# T\n\n```json\n{ "k": 1 }\n```\n\nafter\n');
@@ -587,5 +637,20 @@ describe('the lines of a highlighter', () => {
 
     expect(highlight.lines.start('ts')).toBeUndefined();
     expect(highlight.lines.edited?.(start, 0, 1, 1, [code])).toBeUndefined();
+  });
+
+  it('should answer a line it was not made for with no spans, so an area written to after dispose still reads', async () => {
+    const highlight = await treeSitterHighlighter({ languages: ['json'] });
+    const text = new State('{"a": 1}');
+    const { area, frame, input } = mount({ highlight, lang: 'json', value: text });
+    highlight.dispose();
+
+    // the area asks `start()` again for a whole write, and is told there is nothing
+    text.set('{"b": 2}');
+    flush();
+    expect(() => frame()).not.toThrow();
+    expect(highlight.lines.line('x', undefined as never).spans).toStrictEqual([]);
+    expect(area).toBeDefined();
+    input.stop();
   });
 });

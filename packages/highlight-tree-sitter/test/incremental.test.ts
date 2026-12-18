@@ -133,6 +133,45 @@ describe('incremental highlighting', () => {
     incremental.dispose();
   }, 60_000);
 
+  it('should say what a whole read says of a long Markdown document with no heading, after a break or a mark at a line boundary', async () => {
+    // Over 4,096 characters in one section, so no node but a paragraph is near enough to
+    // be the window, and paragraphs of three lines with a strong span over their breaks
+    const parts = Array.from(
+      { length: 60 },
+      (_, i) =>
+        `Paragraph ${i} has **strong text\nthat runs over\nthree lines** and *an emphasis* too.`
+    );
+    let text = parts.join('\n\n');
+    expect(text.length).toBeGreaterThan(4096);
+    const incremental = await treeSitterHighlighter({ languages: ['markdown'] });
+    const next = random(4097);
+    incremental(text, 'md');
+    for (let i = 0; i < 80; i++) {
+      const rows = text.split('\n');
+      const row = Math.floor(next() * rows.length);
+      const start = rows.slice(0, row).reduce((sum, line) => sum + line.length + 1, 0);
+      const end = start + (rows[row] as string).length;
+      const pick = next();
+      if (pick < 0.3) {
+        text = text.slice(0, end) + '\n' + text.slice(end);
+      } else if (pick < 0.55) {
+        text = text.slice(0, start) + '\n' + text.slice(start);
+      } else if (pick < 0.75) {
+        text = text.slice(0, end) + '**' + text.slice(end);
+      } else if (pick < 0.9 && end < text.length) {
+        // a break taken out, which joins two lines
+        text = text.slice(0, end) + text.slice(end + 1);
+      } else {
+        text = text.slice(0, start) + '*' + text.slice(start);
+      }
+      const fresh = await treeSitterHighlighter({ languages: ['markdown'] });
+      const whole = fresh(text, 'md');
+      fresh.dispose();
+      expect(incremental(text, 'md'), `after ${i + 1} edits`).toStrictEqual(whole);
+    }
+    incremental.dispose();
+  }, 60_000);
+
   it('should ask both queries about the paragraph typed in, and not about the document', async () => {
     const highlight = await treeSitterHighlighter({ languages: ['markdown', 'json'] });
     const paragraphs = Array.from(
