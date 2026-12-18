@@ -204,17 +204,14 @@ export default async function DemoPage({ params }: PageProps<'/examples/[folder]
                   This one needs a terminal: it reads keys or the mouse. The recording is the real
                   demo, driven by a script and played back; the screens in it are the ones it drew.
                 </p>
-                {/* the player draws a few dozen pixels taller than the box it reserves, so what follows is held clear of it */}
-                <div className="pb-12">
-                  <RecordingPlayer
-                    columns={session.columns}
-                    label={`A recording of ${path}`}
-                    poster={session.poster}
-                    rows={session.rows}
-                    src={sessionHref(demo)}
-                  />
-                </div>
-                <p className="text-[15px] leading-[1.6] text-fg-body">
+                <RecordingPlayer
+                  columns={session.columns}
+                  label={`A recording of ${path}`}
+                  poster={session.poster}
+                  rows={session.rows}
+                  src={sessionHref(demo)}
+                />
+                <p className="mt-6 text-[15px] leading-[1.6] text-fg-body">
                   Without a terminal it says so and stops:
                 </p>
               </>
