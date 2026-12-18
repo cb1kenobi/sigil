@@ -26,7 +26,9 @@ const PARTIAL: ReadonlySet<string> = new Set(['packages/sigil/src/components/AGE
 
 /**
  * Tracked `AGENTS.md` files that are not a subsystem's decisions. `next dev`
- * writes the website's, and it says how to read the Next.js docs.
+ * writes the website's managed block, which says how to read the Next.js docs;
+ * the section below it is the website's type-check decision (SIG-1290), kept
+ * there because the website is no subsystem's directory.
  */
 const NOT_DECISIONS: ReadonlySet<string> = new Set(['AGENTS.md', 'website/AGENTS.md']);
 
