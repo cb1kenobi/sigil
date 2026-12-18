@@ -10,7 +10,7 @@
  */
 
 import { ERASE, tokenForCapture, type CaptureToken } from './captures.js';
-import { editBetween, splice } from './edit.js';
+import { cutLines, editBetween, shiftEdit, splice } from './edit.js';
 import {
   assertBuiltIn,
   BUILT_IN_LANGUAGES,
@@ -21,11 +21,11 @@ import {
   INLINE,
   type Resolved,
 } from './grammars.js';
-import type { Highlighter, HighlightSpan } from '@ttylabs/sigil/components';
+import type { Highlighter, HighlightSpan, LineLexer } from '@ttylabs/sigil/components';
 import { type CodeLanguage, codeLanguage } from '@ttylabs/sigil/components/highlight';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { Language, type Node, Parser, Query, type Tree } from 'web-tree-sitter';
+import { type Edit, Language, type Node, Parser, Query, type Tree } from 'web-tree-sitter';
 
 /** What to load, and what to add. */
 export interface TreeSitterOptions {
@@ -67,6 +67,12 @@ export interface TreeSitterHighlighter extends Highlighter {
   dispose(): void;
   /** The names of the languages it reads, which are what a `lang` may be. */
   readonly languages: readonly string[];
+  /**
+   * The same answer a line at a time, with the edit handed to the parser, which is what
+   * `TextArea()` reads: see {@link LineLexer.edited}. `start()` answers `undefined` for
+   * a language it has no grammar for, and the area then asks the function.
+   */
+  readonly lines: LineLexer;
 }
 
 /** A grammar the highlighter holds: parsed, compiled, and what it read last. */
@@ -162,6 +168,17 @@ function paint(loaded: Loaded, root: Node, tokens: Tokens, into: Uint16Array, fr
   }
 }
 
+/**
+ * The longest node, in characters, that a window grows to take in for a pattern that
+ * looks at its sibling or its parent. See `reach()`.
+ */
+const NEAR_LIMIT = 4096;
+
+/** Whether a node is short enough to be read again whole beside an edit in it. */
+function short(node: Node): boolean {
+  return node.endIndex - node.startIndex <= NEAR_LIMIT;
+}
+
 /** The spans of a painted run of text: each stretch of one token, in order. */
 function spansOf(painted: Uint16Array, tokens: Tokens): HighlightSpan[] {
   const spans: HighlightSpan[] = [];
@@ -199,8 +216,15 @@ function spansOf(painted: Uint16Array, tokens: Tokens): HighlightSpan[] {
  * **It parses incrementally.** The tree of the last value a language was asked
  * about is kept, and the next value is parsed as an edit of it, so a keystroke in a
  * text area costs the part of the tree it changed and not the length of the file, and
- * the queries are run again over the lines the edit reached and no further. A language
- * that injects others (Markdown) is read whole every time, which is the exception.
+ * the queries are run again over the lines the edit reached and no further -- for
+ * Markdown too, where what is injected is read again only for the paragraphs and fences
+ * the edit reached.
+ *
+ * **It carries `lines`, which a `TextArea()` reads.** The area hands it the edit it
+ * made and not only the value, so nothing is worked out from two values: the edit
+ * goes straight to the parser, and the area asks for the lines the edit reached and
+ * as many after them as their spans changed. A language it has no grammar for is
+ * asked the function, as it always was.
  *
  * @param options - Which languages to load, and what to add.
  * @returns A `Highlighter` that reads them.
@@ -292,15 +316,26 @@ export async function treeSitterHighlighter(
   let previousInjected = new Map<string, Uint16Array>();
   let injected = new Map<string, Uint16Array>();
 
-  /** What the injections query says is another language, parsed as that and painted over. */
+  /**
+   * What the injections query says is another language, parsed as that and painted over.
+   *
+   * `painted` is the stretch of `text` from `from`, and only the injections that touch
+   * it are asked for, so a window of a document reads the paragraphs and fences in it
+   * and not all of them.
+   */
   function inject(
     entry: Loaded,
     root: Node,
     text: string,
     depth: number,
-    painted: Uint16Array
+    painted: Uint16Array,
+    from = 0
   ): void {
-    for (const match of (entry.injections as Query).matches(root)) {
+    const to = from + painted.length;
+    for (const match of (entry.injections as Query).matches(root, {
+      endIndex: to,
+      startIndex: from,
+    })) {
       let language: string | null | undefined = match.setProperties?.['injection.language'];
       // the query's own word for a language, as against what a document's text says it is
       let fromQuery = language !== undefined && language !== null;
@@ -342,55 +377,162 @@ export async function treeSitterHighlighter(
         }
         injected.set(key, inner);
         // an injected language draws over the block it sits in, and only where it
-        // said something -- a gap in it is the block's own color showing through
-        for (let at = 0; at < inner.length; at++) {
+        // said something -- a gap in it is the block's own color showing through --
+        // and only the part of the block that is in the window
+        const last = Math.min(inner.length, to - node.startIndex);
+        for (let at = Math.max(0, from - node.startIndex); at < last; at++) {
           const id = inner[at] as number;
           if (id !== NONE) {
-            painted[node.startIndex + at] = id;
+            painted[node.startIndex + at - from] = id;
           }
         }
       }
     }
   }
 
+  /** How many injected stretches are remembered between whole reads, which a window adds to. */
+  const INJECTED_KEPT = 512;
+
   /**
-   * The spans of a text whose tree was edited from the last one, re-read only where
-   * the edit reached.
+   * What `[from, to)` of a text is, painted: the captures of the highlights query over
+   * it, then what the injections query says is another language.
+   *
+   * @param whole - Whether this is the whole text, which is when what an earlier read
+   * injected and this one did not is let go.
+   */
+  function readWindow(
+    entry: Loaded,
+    root: Node,
+    code: string,
+    from: number,
+    to: number,
+    whole: boolean
+  ): Uint16Array {
+    const painted = new Uint16Array(to - from);
+    paint(entry, root, tokens, painted, from);
+    if (entry.injections !== undefined) {
+      inject(entry, root, code, 0, painted, from);
+      // a read of the whole text keeps what it used and lets go of the rest; a window
+      // only adds, up to a limit, so that the next window finds what this one read
+      if (whole || injected.size > INJECTED_KEPT) {
+        previousInjected = injected;
+        injected = new Map();
+      }
+    }
+    return painted;
+  }
+
+  /** What an edit reached, as offsets into the new text and the rows they are on. */
+  interface Reach {
+    from: number;
+    fromRow: number;
+    to: number;
+    toRow: number;
+  }
+
+  /**
+   * Where an edit's reach is, in the new text.
    *
    * The reach is the edit itself and every range `getChangedRanges()` says changed
    * shape, taken up to the node that holds them and that node's parent, short of the
    * root -- which is what a pattern that looks at a sibling or at its own parent needs
    * to see again -- and out to whole lines. Everything outside it is what it was.
+   * `least` is a stretch the reach is at least as large as, for a caller that has to
+   * answer for lines the edit only touched.
    */
+  function reach(
+    entry: Loaded,
+    previous: Tree,
+    tree: Tree,
+    code: string,
+    edit: Edit,
+    least?: Reach
+  ): Reach {
+    let from = edit.startIndex;
+    let to = edit.newEndIndex;
+    let fromRow = edit.startPosition.row;
+    let toRow = edit.newEndPosition.row;
+    for (const range of previous.getChangedRanges(tree)) {
+      from = Math.min(from, range.startIndex);
+      to = Math.max(to, range.endIndex);
+      fromRow = Math.min(fromRow, range.startPosition.row);
+      toRow = Math.max(toRow, range.endPosition.row);
+    }
+    const root = tree.rootNode;
+    const holder = root.descendantForIndex(from, to);
+    // the parent is what a pattern that looks at a sibling needs, unless it is the
+    // whole tree or a long stretch of it: one statement of a file is not a reason to
+    // read the file, and one paragraph of a document is not a reason to read the
+    // section round it, which is every paragraph there is when it has no heading. The
+    // same goes for a change that spans several statements, which only the root holds:
+    // it is read as the ranges say, which is what lets a comment opened over ten
+    // lines cost ten lines
+    const parent = holder?.parent;
+    let near: Node | null | undefined = holder;
+    if (parent === null) {
+      near = undefined;
+    } else if (parent?.parent && short(parent)) {
+      near = parent;
+    } else if (holder !== null && !short(holder)) {
+      near = undefined;
+    }
+    if (near !== null && near !== undefined) {
+      from = Math.min(from, near.startIndex);
+      to = Math.max(to, near.endIndex);
+      fromRow = Math.min(fromRow, near.startPosition.row);
+      toRow = Math.max(toRow, near.endPosition.row);
+    }
+    // after the node that holds them is found, which is the smallest that holds the
+    // edit and not the smallest that holds every line it touched
+    if (least !== undefined) {
+      from = Math.min(from, least.from);
+      to = Math.max(to, least.to);
+      fromRow = Math.min(fromRow, least.fromRow);
+      toRow = Math.max(toRow, least.toRow);
+    }
+    // whole lines, so a window never starts or ends inside a line's own pattern
+    const whole = (): void => {
+      from = from === 0 ? 0 : code.lastIndexOf('\n', from - 1) + 1;
+      const newline = code.indexOf('\n', to);
+      to = newline < 0 ? code.length : newline;
+    };
+    whole();
+    // an injection is read as a whole from its content, and what language it is read
+    // as is said by a node beside it -- a fence's `json` and its body -- so what an
+    // injection's match holds is read again if any of it is. Asked of the window as
+    // whole lines: a paragraph split at the end of a line leaves the one before it
+    // ending where the edit starts, and a node that ends at the start of a range is
+    // not in it, so the shortened paragraph was missed from the edit's own offset
+    if (entry.injections !== undefined) {
+      for (let pass = 0, grew = true; grew && pass < 4; pass++) {
+        grew = false;
+        for (const match of entry.injections.matches(root, { endIndex: to, startIndex: from })) {
+          for (const { node } of match.captures) {
+            if (node.startIndex < from || node.endIndex > to) {
+              from = Math.min(from, node.startIndex);
+              to = Math.max(to, node.endIndex);
+              fromRow = Math.min(fromRow, node.startPosition.row);
+              toRow = Math.max(toRow, node.endPosition.row);
+              grew = true;
+            }
+          }
+        }
+        whole();
+      }
+    }
+    return { from, fromRow, to, toRow };
+  }
+
+  /** The spans of a text whose tree was edited from the last one, re-read only where the edit reached. */
   function reread(
     entry: Loaded,
     previous: Tree,
     tree: Tree,
     code: string,
-    edit: ReturnType<typeof editBetween>
+    edit: Edit
   ): readonly HighlightSpan[] {
-    let from = edit.startIndex;
-    let to = edit.newEndIndex;
-    for (const range of previous.getChangedRanges(tree)) {
-      from = Math.min(from, range.startIndex);
-      to = Math.max(to, range.endIndex);
-    }
-    const holder = tree.rootNode.descendantForIndex(from, to);
-    // the parent is what a pattern that looks at a sibling needs, unless it is the
-    // whole tree: one statement of a file is not a reason to read the file
-    const parent = holder?.parent;
-    const reach = parent?.parent ? parent : holder;
-    if (reach !== null && reach !== undefined) {
-      from = Math.min(from, reach.startIndex);
-      to = Math.max(to, reach.endIndex);
-    }
-    // whole lines, so a window never starts or ends inside a line's own pattern
-    from = from === 0 ? 0 : code.lastIndexOf('\n', from - 1) + 1;
-    const newline = code.indexOf('\n', to);
-    to = newline < 0 ? code.length : newline;
-
-    const painted = new Uint16Array(to - from);
-    paint(entry, tree.rootNode, tokens, painted, from);
+    const { from, to } = reach(entry, previous, tree, code, edit);
+    const painted = readWindow(entry, tree.rootNode, code, from, to, false);
     const middle = spansOf(painted, tokens).map((span) => ({
       end: span.end + from,
       start: span.start + from,
@@ -419,7 +561,7 @@ export async function treeSitterHighlighter(
     }
 
     // the edit that turns the last text into this one, applied to the last tree
-    let edit: ReturnType<typeof editBetween> | undefined;
+    let edit: Edit | undefined;
     if (session !== undefined) {
       edit = editBetween(session.text, code);
       session.tree.edit(edit);
@@ -434,22 +576,10 @@ export async function treeSitterHighlighter(
     }
 
     let spans: readonly HighlightSpan[];
-    if (
-      session !== undefined &&
-      edit !== undefined &&
-      entry.spans !== undefined &&
-      entry.injections === undefined
-    ) {
+    if (session !== undefined && edit !== undefined && entry.spans !== undefined) {
       spans = reread(entry, session.tree, tree, code, edit);
     } else {
-      const painted = new Uint16Array(code.length);
-      paint(entry, tree.rootNode, tokens, painted);
-      if (entry.injections !== undefined) {
-        inject(entry, tree.rootNode, code, 0, painted);
-        previousInjected = injected;
-        injected = new Map();
-      }
-      spans = spansOf(painted, tokens);
+      spans = spansOf(readWindow(entry, tree.rootNode, code, 0, code.length, true), tokens);
     }
     session?.tree.delete();
     entry.session = { text: code, tree };
@@ -457,9 +587,229 @@ export async function treeSitterHighlighter(
     return spans;
   };
 
+  // ---- a line at a time --------------------------------------------------------
+
+  /**
+   * One document a text area keeps, as the line lexer reads it: the text, its tree,
+   * and what the last edit made of each line it reached.
+   */
+  class LineSession {
+    readonly entry: Loaded;
+    /** One number per line of the value, which is how a state names its line when lines come and go. */
+    ids: number[] = [0];
+    next = 1;
+    /** Counts the edits, so a state can say it was made by the latest. */
+    serial = 0;
+    text = '';
+    tree: Tree | undefined;
+    /** What the last edit re-read: each line's spans from `fromRow` on, the line's own offsets. */
+    window: { fromRow: number; rows: HighlightSpan[][] } | undefined;
+
+    constructor(entry: Loaded) {
+      this.entry = entry;
+    }
+
+    /** The line a state names, or `-1` for one that is no longer there. */
+    rowOf(state: LineState): number {
+      if (this.ids[state.hint] === state.id) {
+        return state.hint;
+      }
+      const row = this.ids.indexOf(state.id);
+      state.hint = row;
+      return row;
+    }
+
+    free(): void {
+      this.tree?.delete();
+      this.tree = undefined;
+      this.window = undefined;
+    }
+  }
+
+  /**
+   * What a line starts in: the document, which line of it, and whether the last edit is
+   * why it is not what it was.
+   *
+   * `stamp` is the session's `serial` for a line the last edit made different without
+   * moving it -- the lines it re-read below the ones it changed -- and `0` for the
+   * rest. `equal()` reads two stamps as the same unless one of them is the latest, so
+   * a line the area has not lexed since an earlier edit is the same as a clean one.
+   */
+  class LineState {
+    readonly id: number;
+    readonly session: LineSession;
+    readonly stamp: number;
+    /** Where the line was last found, which is a guess a lookup checks. */
+    hint: number;
+
+    constructor(session: LineSession, id: number, stamp: number, hint: number) {
+      this.session = session;
+      this.id = id;
+      this.stamp = stamp;
+      this.hint = hint;
+    }
+  }
+
+  /** The sessions made, weakly, so that `dispose()` can free the trees they hold. */
+  const sessions = new Set<WeakRef<LineSession>>();
+  let pruneAt = 64;
+
+  /**
+   * What the area says an edit did, applied to the document: the tree is edited and
+   * parsed again, and the lines it reached are read, once, here.
+   */
+  function edited(
+    from: unknown,
+    first: number,
+    removed: number,
+    inserted: number,
+    lines: readonly string[]
+  ): number | undefined {
+    if (disposed || !(from instanceof LineState)) {
+      return undefined;
+    }
+    const { session } = from;
+    const { entry } = session;
+    // what the session holds has to agree with what the area says it held, or the
+    // edit is not an edit of it: say the whole value changed instead. Which of the two
+    // ran is asked of the condition, not of `begin`, since an edit on line 0 begins
+    // there too and would otherwise keep only the lines it inserted
+    const whole =
+      session.ids.length !== lines.length - inserted + removed ||
+      first + removed > session.ids.length;
+    const begin = whole ? 0 : first;
+    const gone = whole ? session.ids.length : removed;
+    const count = whole ? lines.length : inserted;
+
+    let at = 0;
+    for (let row = 0; row < begin; row++) {
+      at += (lines[row] as string).length + 1;
+    }
+    const before = session.text;
+    let oldEnd = at;
+    for (let row = 0; row < gone; row++) {
+      const newline = before.indexOf('\n', oldEnd);
+      oldEnd = newline < 0 ? before.length : newline;
+      if (row < gone - 1) {
+        oldEnd++;
+      }
+    }
+    const chunk = lines.slice(begin, begin + count).join('\n');
+    const code = before.slice(0, at) + chunk + before.slice(oldEnd);
+
+    session.ids = session.ids.slice(0, begin + 1).concat(
+      Array.from({ length: count - 1 }, () => session.next++),
+      session.ids.slice(begin + gone)
+    );
+    session.serial++;
+
+    const previous = session.tree;
+    let edit: Edit | undefined;
+    if (previous !== undefined) {
+      edit = shiftEdit(editBetween(before.slice(at, oldEnd), chunk), at, begin);
+      previous.edit(edit);
+    }
+    entry.parser.reset();
+    const tree = entry.parser.parse(code, previous ?? null);
+    session.text = code;
+    if (tree === null) {
+      previous?.delete();
+      session.tree = undefined;
+      session.window = undefined;
+      return undefined;
+    }
+
+    // the lines the edit put there are read whatever else it reached, since the area asks for each
+    const least: Reach = {
+      from: at,
+      fromRow: begin,
+      to: at + chunk.length,
+      toRow: begin + count - 1,
+    };
+    let window: Reach;
+    if (previous !== undefined && edit !== undefined) {
+      window = reach(entry, previous, tree, code, edit, least);
+    } else {
+      window = { from: 0, fromRow: 0, to: code.length, toRow: lines.length - 1 };
+    }
+    // one past the last line's end is its break, which stands for the line break
+    const end = Math.min(code.length, window.to + 1);
+    const painted = readWindow(
+      entry,
+      tree.rootNode,
+      code,
+      window.from,
+      end,
+      window.from === 0 && window.to === code.length
+    );
+    session.window = {
+      fromRow: window.fromRow,
+      rows: cutLines(code, window.from, window.toRow - window.fromRow + 1, (a, b) =>
+        spansOf(painted.subarray(a - window.from, b - window.from), tokens)
+      ),
+    };
+    previous?.delete();
+    session.tree = tree;
+    return window.fromRow < first ? window.fromRow : undefined;
+  }
+
+  const lines: LineLexer = {
+    edited,
+    equal: (a: LineState, b: LineState) =>
+      a === b ||
+      (a.session === b.session &&
+        a.id === b.id &&
+        (a.stamp === b.stamp || (a.stamp !== a.session.serial && b.stamp !== b.session.serial))),
+    line: (_text: string, state: LineState) => {
+      // a state this highlighter did not make: the area was handed `undefined` by a
+      // `start()` that answered after `dispose()`
+      if (!(state instanceof LineState)) {
+        return { spans: [], state };
+      }
+      const { session } = state;
+      const row = session.rowOf(state);
+      const held = session.window;
+      const spans = held?.rows[row - held.fromRow] ?? [];
+      const after = row + 1;
+      const last = held === undefined ? -1 : held.fromRow + held.rows.length - 1;
+      return {
+        spans,
+        state: new LineState(
+          session,
+          session.ids[after] ?? -1,
+          after <= last ? session.serial : 0,
+          after
+        ),
+      };
+    },
+    start: (lang?: string): LineState | undefined => {
+      const entry = disposed ? undefined : find(lang);
+      if (entry === undefined) {
+        return undefined;
+      }
+      const session = new LineSession(entry);
+      // dead references are let go once the set has doubled, so a highlighter kept for
+      // the life of a process and asked for a state on every write does not grow without end
+      if (sessions.size >= pruneAt) {
+        for (const ref of sessions) {
+          if (ref.deref() === undefined) {
+            sessions.delete(ref);
+          }
+        }
+        pruneAt = Math.max(64, sessions.size * 2);
+      }
+      sessions.add(new WeakRef(session));
+      return new LineState(session, 0, 0, 0);
+    },
+  };
+
   return Object.assign(highlight, {
     dispose(): void {
       disposed = true;
+      for (const ref of sessions) {
+        ref.deref()?.free();
+      }
+      sessions.clear();
       for (const entry of loaded.values()) {
         release(entry);
       }
@@ -469,6 +819,7 @@ export async function treeSitterHighlighter(
       names.clear();
     },
     languages: [...names.keys()].toSorted(),
+    lines,
   });
 }
 

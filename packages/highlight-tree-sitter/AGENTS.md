@@ -192,12 +192,13 @@ because a JSON key is not what a `string.special` is.
   the table to `TOKEN_ROLE`. Sabotaged by deleting the `comment` row and by pointing
   `keyword` at a name no theme has: each fails, naming the capture.
 
-### Incremental highlighting, and the line lexer this does not implement (SIG-380)
+### Incremental highlighting, and the line lexer that hands it the edit (SIG-380)
 
-**The tree is incremental and so are the spans, and `Highlighter.lines` is left for a
-ticket that changes the seam.** The ticket asked for tree-sitter's incremental parse
-as the answer to the text area's per-keystroke cost, and SIG-382's `LineLexer` was the
-way it expected to be reached.
+**The tree is incremental and so are the spans, and since SIG-1257 the text area hands the
+parser its own edit through `Highlighter.lines`.** The first ticket asked for
+tree-sitter's incremental parse as the answer to the text area's per-keystroke cost, and
+SIG-382's `LineLexer` was the way it expected to be reached; it was not reachable until
+the seam could carry an edit, and the entries below say what was done when it could.
 
 - **What a keystroke costs, measured on `packages/sigil/src/components/text-area.ts`
   (62 KB, 1,667 lines) under a load average of about 30, so as ratios rather than
@@ -225,17 +226,10 @@ way it expected to be reached.
   for a pattern that looks at a sibling or at its own parent -- `(pair key: ... value:
   (arrow_function))` colors a key by what its value is -- and "short of the root" is
   because one statement of a file is not a reason to read the file. A grammar with an
-  injections query (Markdown) re-reads whole, since an injection is not local; its parse
-  is still incremental, and what an injection was read as is kept from the last call by
-  its text, so a keystroke parses one paragraph again and not all of them.
-  **That is not enough to call it incremental, and it was missed in round one of
-  review.** Measured on a loaded machine, a keystroke in 59 KB of Markdown is about 7 ms
-  (the parse 1.3, the whole-tree `captures()` 2.7 and the injections `matches()` 2.5), where
-  `highlightCode()` is about 1 ms; under a load average of 20 the same keystroke was 18 ms
-  at 59 KB and 114 ms at 728 KB, so read every figure as a ratio and the cost as growing
-  with the value. The cost left is the two whole-tree queries, and a windowed
-  Markdown needs the injections matched per window, which is a design of its own:
-  left, and said in the README.
+  injections query (Markdown) used to re-read whole, on the reasoning that an injection is
+  not local, and does not since SIG-1257 -- see "Markdown is windowed" below. What an
+  injection was read as is kept by its text, so a keystroke parses one paragraph again
+  and not all of them.
 - **"What a whole read says" holds when the edited tree is the fresh tree, and tree-sitter
   does not promise that.** Found in review by fuzzing 12,000 chained edits: three
   mismatches, two bash and one TSX, all in text with error nodes (an unterminated
@@ -269,23 +263,174 @@ way it expected to be reached.
   500-line value.
 - **A leading edit still reads everything, about 6 ms.** Typing a space before the first
   character of a file moves every row-0 position and the changed ranges cover the file.
-  It is rare and not wrong, and it is the whole-read cost, so left.
-- **`Highlighter.lines`, the `LineLexer` SIG-382 wrote down how this would fit, is not
-  implemented, because the seam cannot express it without a core change, and the brief
-  for this ticket was not to change core.** SIG-382's own note named the gap: `line()` is
-  handed one row of text and a state, never an edit, so a highlighter keeping a tree has
-  to work out what changed from the rows it is shown. Worked through, that is worse than
-  it reads. A state of `{ session, row }` has a different `row` for every line after an
-  inserted or deleted one, so `equal()` is false from the edit to the end of the value and
-  the area re-lexes all of it -- and each of those rows differs from the session's row at
-  that index, so each reads as an edit of its own and re-parses. The recovery is clumsy
-  where the seam is clear, and a `line()` that mutates a session is a contract
-  bent in the place a text area assumes it is not. The additive extension SIG-382
-  proposed -- an optional `edited?(state, first, removed, inserted)` the area calls before
-  re-lexing -- is what would make it right, and is a small change to `LineLexer` and
-  `TextArea`. **It is a follow-up ticket**, and nothing here has to change when it lands:
-  `lines` would sit beside the function this exports, which is already incremental for the
-  seams that ask for a whole value, and is what a text area uses today.
+  It is rare and not wrong, and it is the whole-read cost, so left. (A `lines` read is
+  the same: every row is in the window, and the area lexes every row the window names.)
+- **`lines` is implemented, on an `edited()` the seam gained for it (SIG-1257).** The
+  version of this entry written for SIG-380 recorded that `lines` could not be built
+  without a core change -- `line()` is handed one row and a state and never an edit, so a
+  highlighter keeping a tree had to recover the edit from the rows it was shown -- and
+  that the additive extension SIG-382 proposed was the follow-up. It is that ticket.
+  `LineLexer` has an optional `edited(state, first, removed, inserted, lines)`, which
+  `TextArea()` calls once per edit before it re-lexes and once for a whole value it has
+  just been given (as the replacement of the start state's one empty line); a lexer
+  without it is read exactly as before. The decisions about the hook itself are under
+  "A line lexer that is told the edit" in `packages/sigil/src/components/AGENTS.md`.
+  What this package does with it:
+  - **The edit goes to `Tree.edit()` as the area made it, narrowed to what changed in the
+    rows it replaced.** `edited()` holds the document as a string, finds the rows by
+    counting, and runs `editBetween()` over the replaced rows only -- two or three lines,
+    not the value -- shifted into the value's own offsets and rows by `shiftEdit()`.
+    Nothing is recovered from two whole values, which is what the function still does for
+    every seam but a text area.
+  - **A state names a line, not a row, because rows move.** `LineState` is `{ session, id,
+    stamp }`, and the session keeps one number per line that the edit splices exactly as
+    the area splices the states it keeps. The first version of this note was right that
+    `{ session, row }` fails: after an inserted or deleted line every kept state after
+    it has the wrong row, so every one differs and everything below is re-lexed. A line
+    asks the session where it is (`rowOf()`, checked against a hint and then searched), so
+    the states the area kept from before an edit are still correct after it.
+  - **`equal()` is how the area learns which lines below the edit are not what they
+    were.** `edited()` parses, reads the window (below) once and keeps each row's spans.
+    `line()` is a lookup in what was read, and answers a state for the next row with
+    `stamp` set to the session's `serial` while that row is inside the window and `0` after
+    it. Two states are equal when they name the same line and neither is stamped by the
+    latest edit, or both are stamped alike: a stamp from an earlier edit is read as a
+    clean one, so the lines an earlier edit marked do not read as changed again. The
+    area stops at the first line past the edit whose state is equal, which is the first
+    one outside the window -- the stopping rule the SIG-382 note says tree-sitter's own
+    `changed_ranges()` computes. `peeks` is absent, since a query sees the whole tree.
+  - **`edited()` may name a line above the edit to lex from**, and answers the window's
+    first row when that is above `first`: a key colored by its value two lines down is a
+    line the area has no other way to know it must lex. It is the hook's one return value.
+  - **The rows the area replaced are always in the window**, whether or not the narrowed
+    edit reached them: a paste that replaces three lines with three lines of which one
+    differs is an edit of one line, and the area still asks for all three
+    (`should answer for every line the area replaced, though the edit changed only one of
+    them`).
+  - **A session per `start()`, and an abandoned one is freed by the finalizer.** A text area
+    asks for a start state to probe the language and again whenever it reads a whole
+    value, so `start()` makes a session with no tree until the first `edited()`; the trees
+    are `web-tree-sitter`'s own finalizer's to free if the area is dropped, and
+    `dispose()` frees the ones still alive eagerly. A session is its own tree, unlike the
+    function's one tree per language, so two text areas of one language do not edit one
+    document into the other.
+- **Markdown is windowed, and the window is the same one for every grammar.** The
+  injections query is asked about the window only (`matches()` takes a range), the
+  injected stretches are read as before -- each a string of its own, kept by its text --
+  and only the part of an injected block that is in the window is painted. Three rules
+  of `reach()` came out of making it so, each found by a test that failed:
+  - **A match is read again whole if any of it is.** A fence's language is a node beside its
+    body, so a keystroke in `json` of a ```json fence is a change to the language of
+    every line below it, and the window was the info string alone and left the body the
+    color of the old language. `reach()` runs the injections query over the window and takes
+    in every capture of every match it finds, to a fixed point. It costs a keystroke in a
+    fenced block the whole block (it is parsed whole in any case), and pins
+    `should still read a fence whose opening line changed, since the language is its own`.
+  - **The parent is read unless it is the root or longer than 4,096 characters.** A document
+    with no heading is one `section` holding every paragraph, so a change that spans one
+    paragraph widened to the parent was the document: the parent is there for a pattern
+    that looks at a sibling, and a pattern's reach is not a paragraph's section. The same
+    limit holds a long function body or a long object to the statement or pair that
+    changed. It is a limit on **sibling context** and nothing else, and a known one: a key
+    whose color depends on a value more than 4,096 characters away, in a parent of that
+    length, is read as the changed ranges say and is stale until something near it
+    changes. None of the shipped queries has a pattern that long, and
+    `should ask both queries about the paragraph typed in, and not about the document`
+    is what fails without the limit.
+  - **The injections query is asked of whole lines, after the limit.** The limit above
+    makes the window a paragraph in a long document with no heading, and the first
+    version asked the injections query about the edit's own offsets: a paragraph split at
+    the end of its second line leaves the paragraph before the break ending exactly where
+    the edit starts, which is outside a range that begins there, so the match was missed
+    and the first line kept the spans of a paragraph that no longer ran over it. Found
+    by review, on the function path and the `lines` path alike, in documents over 4,096
+    characters and with no heading -- and every document in the first fuzz was under it.
+    The window is moved out to whole lines before the query is asked, and again after,
+    so the range begins inside the shortened node. Pinned by `should paint the line
+    above a paragraph split at the end of a line, in a long document with no heading`,
+    its text-area twin, and a fuzz of breaks and marks at line boundaries in a document
+    of 5 KB: sabotaged by snapping after the loop instead of before it, each fails.
+  - **A change only the root holds is read as the ranges say.** A comment opened over ten
+    lines is one changed range across ten top-level statements, whose smallest holder is
+    the root, and the first version of `reach()` read the root -- the file. It is read
+    as the ranges say, for the reason the parent is not read when it is the root:
+    one statement of a file is not a reason to read the file. `should read on as far as an edit
+    changed what the lines below say, and stop there` fails with the whole file read
+    again (200 lines for the comment taken out, against 11).
+    The function path gets the same, since the two share `reach()` and `readWindow()`: a
+    Markdown value is no longer the exception it was, and
+    `should say what a whole read says of a long Markdown document, after every edit` is
+    its randomized comparison.
+- **What pins `lines`, and what was sabotaged.** `test/lines.test.ts` drives a real
+  `TextArea()` with real keys. `should draw what a whole read draws after any run of
+  edits` runs 120 seeded steps in each of seven languages -- keys that open and close
+  strings, comments, fences and braces, and a paste -- and after each compares the frame
+  with a fresh area over the same value, each token kind drawn in a color of its own so a
+  `constant` for a `number` is a different picture. The count tests spy on what the
+  parser and the queries are asked: the last tree reaches `parse()`, `captures()` is asked
+  about under 200 characters of 500 lines, the lines read after a keystroke, an Enter, a
+  join and a paste are at most a handful, and the whole-value function is never asked.
+  A model of the area's re-lex loop, outside the suite, made about 84,000 random edits --
+  an insertion, a deletion, a join, a split and a paste -- over the seven languages and
+  two larger documents (a 120-line TypeScript value and a 40-paragraph Markdown one),
+  and compared the spans after each with a fresh whole read: no difference. It is not in
+  the suite because it is a copy of the area's loop, which is a second definition of the
+  stopping rule, and every document in it is under 4,096 characters, so the limit on
+  the parent is outside what it can see -- which is how the injections bug above got past
+  it. The committed Markdown fuzz is over that length for the same reason. Sabotaged by hand, each failing what it should:
+  the parse not given the last tree (`should hand the parser the last tree`, alone); the
+  stamp always `0`, so nothing below an edit is read again (eight: six frame comparisons,
+  the comment test and the fence test); the line above the edit not returned (five); the
+  injection widening off (the fence test, alone); the root read whole (three count
+  tests); no length limit on the parent (the Markdown query test, alone); the replaced
+  rows not forced into the window (`should answer for every line the area replaced`,
+  alone, which is why that test exists -- the suite passed without it); and the lines'
+  numbers not spliced (fifteen). In core, the area not calling `edited()` at all fails
+  twenty, and the area ignoring the line it returns fails six.
+- **What a keystroke costs, measured with a real `TextArea()`, before and after.** The
+  inputs are the first 59 KB, to a whole line, of `packages/sigil/src/components/text-area.ts`
+  (60,376 characters, 1,578 lines) and of `packages/sigil/README.md` as Markdown (60,364
+  characters, 1,216 lines); SIG-380's own inputs were not recorded to the byte, and these
+  are the same size and kind. Each figure is the median of 60 keystrokes -- a character
+  typed and then taken out again, in the middle line -- after ten that were not counted,
+  from a throwaway script that wraps the highlighter in a timer: the time **inside the
+  highlighter** and the whole keystroke through the area (input, edit, highlighter, a
+  frame). Node 26.15 on one machine under a load average of 3 to 16; the figures moved
+  about 10% over the load and the ratios did not.
+
+  | what a keystroke does          | TypeScript, in the highlighter / whole | Markdown, in the highlighter / whole |
+  | ------------------------------ | -------------------------------------- | ------------------------------------ |
+  | the function, before (SIG-380) | 0.33 ms / 1.3 ms                       | **4.0 ms / 5.1 ms**                  |
+  | the function, after (SIG-1257) | 0.33 ms / 1.3 ms                       | 0.40 ms / 1.5 ms                     |
+  | `lines`, after (SIG-1257)      | **0.23 ms / 1.1 ms**                   | **0.31 ms / 1.3 ms**                 |
+  | `highlightCode()` as `lines`   | 0.00 ms / 0.9 ms                       | 0.00 ms / 0.9 ms                     |
+
+  So the text area now pays the highlighter about a quarter of a millisecond a keystroke
+  in either language, against 4 ms for Markdown before. `highlightCode()`, whose lexer
+  reads one line, is 0.2 to 0.35 ms of the keystroke cheaper still, which is the cost of
+  an incremental parse and one query over the window. Reading a 59 KB value for the
+  first time is the same either way (about 22 ms of the highlighter for the TypeScript
+  and 52 for the Markdown, mostly the first parse in a process and the grammar's
+  warm-up). The TypeScript figure for the function did not move and was never the
+  problem: its keystroke was already 0.3 ms. What `lines` buys there is 0.1 ms, and for
+  Markdown the 0.1 ms between it and the function now.
+
+- **What it does not do.** A document of a few hundred thousand lines pays for what is
+  counted: `edited()` sums the lengths of the rows above the edit and splices a list of one
+  number per line, which is linear in the lines above the edit and was
+  not measured past a few thousand. A keystroke that changes a grammar's idea of everything
+  below it -- an opening backtick -- reads every line below it, as the lexers do. And the
+  limit on the parent above is a limit.
+- **A value the app writes is read whole, which costs more than the function did.** A
+  write is a new `start()` and a new session with no tree, so `edited()` parses and reads
+  the whole value, where the function diffed it against the last text and read the
+  change. Measured on the 59 KB inputs, a write of one character in the middle, median
+  of 30: TypeScript 10.4 ms in the highlighter against 0.36 for the function, Markdown
+  13.4 against 0.51. About 4 of those 10 ms are the parse, so handing the last tree to the
+  next session would save a third at most -- the rest is the area re-lexing every row and
+  a session with no spans for the rows outside a window -- and is not done. A keystroke is
+  the case this is for, and a write is rare and one frame. A highlighter without `lines`
+  reads a write as the function does.
 - **A compiled grammar is shared and never freed, and a failed load frees what it built.**
   `web-tree-sitter` 0.27.3 has no `Language.delete()`, and each `Language.load()` of the
   eight built-in grammars costs about 6 MB: round one measured 60 create, one call,

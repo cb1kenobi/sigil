@@ -148,10 +148,21 @@ and it is drawn as the string around it, so `f` in the `${f(x)}` of a template l
 
 Tree-sitter parses an edit and not the file, and so does this. The tree of the last
 value a language was asked about is kept, and the next value is parsed as an edit of
-it -- the edit being recovered from the two values, since a seam hands a highlighter a
+it -- the edit being recovered from the two values, since most seams hand a highlighter a
 value and never an edit. Then only the lines the edit reached are queried again:
 the edit, every range tree-sitter says changed shape, the node that holds them and
 its parent, out to whole lines. Everything outside it is the answer it was, shifted.
+
+**A text area hands it the edit itself.** The highlighter carries `lines`, which
+`TextArea()` reads a line at a time in place of the function, and which is told which
+lines an edit replaced and put there before it asks about any of them. The edit goes
+straight to the parser and the area asks for the lines the edit reached, and for as
+many after them as their spans changed -- a `/*` that closes ten lines down is eleven
+lines, however long the file. Nothing to configure: pass the highlighter as the area's
+`highlight`, and a language it has no grammar for is asked the function, as before.
+On 59 KB of TypeScript or of Markdown a keystroke costs the text area about a quarter of
+a millisecond in the highlighter (0.23 and 0.31 ms measured), where Markdown cost 4 ms
+before; the figures and how they were taken are in `AGENTS.md`.
 
 On a 1,700-line TypeScript file a keystroke in the middle costs about half a
 millisecond against about six for reading it all again, and what is said is what a whole
@@ -162,11 +173,20 @@ thousand random edits of broken code, in bash and TSX) the two trees differ and 
 the spans, until the next edit puts them back. A highlighter cannot tell, and parsing
 afresh on every keystroke of a file that does not parse would give up the speed.
 
-**Markdown is the exception.** Its injections are not local, so it is queried whole on
-every call. What it saves is reading again the paragraphs and fences whose text did not
-change (they are remembered from the last call), so a keystroke costs a few
-milliseconds at 59 KB, about 7 on a loaded machine, against about one for
-`highlightCode()`. A Markdown value of a few hundred kilobytes is not for this.
+**Markdown is read the same way.** The paragraphs and fenced blocks the edit reached are
+read again -- a fence whole, since its language is a node beside its body -- and the
+rest are what they were. A keystroke in 59 KB of Markdown costs about 0.3 to 0.4
+milliseconds in the highlighter, where it cost about 4.
+
+A node is read again beside an edit in it, for a pattern that looks at its sibling or its
+parent, only if it is not the whole tree and is at most 4,096 characters long. A pattern
+that looks further than that -- a key colored by a value a page away -- is not seen
+until something near it changes.
+
+A value the app writes to a text area, rather than one typed, is read whole through
+`lines`: about 10 milliseconds for 59 KB of TypeScript and 13 for Markdown, against
+under one for the function, which reads the difference. A typed edit is the case it is
+for.
 
 One tree is kept **per language**, so a highlighter shared by two documents of one
 language reparses a little more than one kept for each; it is still correct. A
