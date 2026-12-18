@@ -1,0 +1,186 @@
+# `benchmarks` — deliberate decisions
+
+These are the decisions about this directory. Claude Code loads this file when it
+works with files here; other agents should read it before changing anything in
+this area. The root [`AGENTS.md`](../AGENTS.md) holds the rules that apply
+everywhere and still applies in full. How to use the directory is in
+[`README.md`](README.md); this file is why it is shaped the way it is.
+
+## Deliberate decisions — do not "fix" these
+
+### A benchmarks directory that is a pnpm root of its own (SIG-1276)
+
+SIG-1275 is the epic: sigil measured against the Node.js packages it replaces.
+Commander, Ink, React and the rest have to be installed somewhere, and the
+constraint is that the repository's own manifest never names them -- not a
+devDependency, and not by way of the workspace either.
+
+- **`benchmarks/` has its own `package.json`, `pnpm-workspace.yaml` (with an empty
+  `packages` list), `pnpm-lock.yaml` and `.npmrc`, and the root
+  `pnpm-workspace.yaml` does not glob it.** pnpm looks upwards for a workspace file
+  and stops at the first one, so the empty list is what makes this a root and not a
+  directory the repository's workspace would claim. Proved with a real
+  `pnpm install` inside it: `git status` shows only `benchmarks/`, the root lockfile
+  does not move, and `pnpm install --frozen-lockfile` at the root afterwards installs
+  nothing here. `benchmarks/node_modules` is ignored by the root `.gitignore`'s
+  unanchored `node_modules`, which is what oxlint, oxfmt and `git ls-files` (so
+  `sources.test.ts`) honour: a file with `debugger;` and bad formatting planted in
+  it was reported by neither tool. Turbo lists 23 packages and none of them is this one, the
+  root vitest's `projects` globs never reach it, and `scripts/temp-leaks.mjs` reads
+  `packages/` only. **Dependabot is deliberately not told about it.** The versions
+  here are the identity of a result -- a report that says "commander 14.0.0" has to
+  stay true -- so they move when someone decides to re-run the suite, not on a
+  schedule.
+- **It is not copied out the way `docs/ink-opentui/` is.** That directory is
+  installed by copy with `npm ci` so that no `node_modules` ever appears in the
+  tree, for reasons recorded in
+  [`docs/history/a-full-screen-performance-budget.md`](../docs/history/a-full-screen-performance-budget.md).
+  An in-place install was tried first, as the ticket asked, and nothing above
+  failed, so the copy-out is not needed. SIG-1280 owns moving the Ink half in.
+- **`@ttylabs/sigil` is `link:../packages/sigil`.** A benchmark imports the built
+  package by name through its `exports` map, as an app does, so `pnpm build` at
+  the root has to come first and the README says so. `link:` and not `workspace:`
+  because this is not a workspace. `@ttylabs/cli` joins the same way when a suite
+  needs the toolchain (SIG-1278), and not before. `permissions` in the workspace
+  file answers pnpm's "skills awaiting approval" prompt for the link with no, since
+  a benchmark directory has no agent to teach.
+- **Guards live in `packages/cli/test/cli.test.ts`, under `the benchmarks
+  directory`,** beside `pinned dependencies`, which now reads
+  `benchmarks/package.json` too (a `link:../packages/` is the one spec it lets
+  through, and only there). They read files and run no install, since an install
+  would write the lockfile they assert about. They fail if the root workspace globs
+  `benchmarks` in, if the root lockfile has an importer for it, if the root manifest
+  names anything the benchmarks install (`vitest` excepted, which must be the same
+  version in both) or any of a listed set of competitors.
+- **The benchmarks' own tests are not in the root `pnpm test`,** because they need
+  an install the root install does not do. They run from here with `pnpm test`,
+  after `pnpm build` at the root. The cost is that CI does not run them: a workflow
+  would have to install this directory first, and workflows are not part of
+  SIG-1276. The harness tests are the ones worth putting there first -- the spawn
+  harness is the code a Windows runner would find a bug in.
+
+### The runner is tinybench driven by hand, and not `vitest bench`
+
+The epic proposed `vitest bench` and said to measure first. Measured on the smoke
+scenario, `util.parseArgs` and sigil's `main()` on one three-flag argv, the same
+file under vitest 5.1.2's `bench` and under tinybench 6.2.4 (the version vitest
+itself pins) in plain node, eight pairs back to back, operations per second, on a
+shared machine (`uptime` load 1-minute average beside each pair, descending as other
+builders finished):
+
+| load  | parseArgs vitest | parseArgs tinybench | sigil vitest | sigil tinybench |
+| ----- | ---------------: | ------------------: | -----------: | --------------: |
+| 13.03 |          349,476 |             446,164 |        8,004 |           9,823 |
+| 12.39 |          362,748 |             453,599 |       11,048 |          11,635 |
+| 11.56 |          309,358 |             442,767 |        7,670 |           9,784 |
+| 10.54 |          374,357 |             520,455 |        8,324 |          15,508 |
+| 9.76  |          438,127 |             444,286 |       10,925 |          10,950 |
+| 9.25  |          435,580 |             463,773 |       12,243 |          10,996 |
+| 8.22  |          398,523 |             413,052 |       11,073 |          11,326 |
+| 7.64  |          333,583 |             385,693 |        7,611 |           9,851 |
+
+vitest read `parseArgs` lower in eight of eight pairs and sigil in seven of eight;
+the median ratio is 0.83 and 0.88. Noise between pairs is large at that load, but
+the direction is not noise. The cause is the module runner: it rewrites every
+`import` into a property read on a module object, so a hot call to an imported
+function is a lookup first, and the scenario file is transformed. Marking
+`packages/sigil/dist` external moved nothing consistently (`server.deps.external`,
+two of five pairs better, three worse), because the scenario file and its
+`node:util` import are still transformed.
+
+- **So the numbers come from `lib/bench.mjs`, which drives tinybench itself,** and
+  vitest runs the correctness tests and nothing timed. tinybench is pinned beside
+  vitest in `devDependencies`. A second reason is vitest 5's own `bench`: it is a
+  test-context API (`test('x', async ({ bench }) => ...)`) with no per-run result
+  file, so the result shape below would have been assembled out of a reporter
+  anyway.
+- **Each call is timed by itself** and the figures are a distribution. The timer's
+  own cost (a p50 of 0.04 microseconds on the machine above, measured on an empty
+  function) is in every sample of every competitor, which is about 1.5 per cent of
+  `parseArgs` and nothing on anything slower. A suite whose functions are faster
+  than a microsecond has to batch calls itself and say so in its result `notes`.
+- **mitata was not measured.** tinybench was enough to answer the question and is
+  already in the tree through vitest. A suite that finds tinybench's per-call timer
+  too coarse can bring it up.
+
+### Interleaved, checked first, and noise reported
+
+The fairness rules are SIG-1275's and are in the README; these are how the harness
+holds them.
+
+- **Rounds interleave and the order rotates.** A round runs every competitor, so a
+  machine that slows down halfway slows all of them; the first position changes
+  each round, so no one competitor is always the one that runs after a pause.
+  Warmup is discarded.
+- **`verify()` runs before anything is timed.** `measureInProcess()` takes it, and a
+  suite's correctness test calls the same function, so the check the benchmark makes
+  and the check the test makes cannot mean different things. The spawn harness has
+  no `verify` because what a spawned command prints is the suite's to check, but
+  a command that exits with a code it did not expect fails the run, since a command
+  that dies at once is the fastest one.
+- **The load average is recorded before and after,** and each competitor carries
+  its per-round medians next to the pooled figures, so a result that drifted shows
+  it. `os.loadavg()` is a five-second sample and answers zeros on Windows; a run
+  shorter than that reads the same load twice, which is true and not a bug.
+- **Benchmarks are not a CI gate.** SIG-1275's rule. Regressions stay guarded by the
+  ceilings in the suite.
+
+### The spawn harness reads memory from runs that are not timed
+
+`lib/spawn.mjs` times commands from just before `spawn()` to `close`, with stdio
+ignored so that no command pays to fill a pipe, and takes memory from separate runs.
+
+- **Memory comes from the child, at its own exit,** through `--import` of
+  `lib/rss-preload.mjs`, which writes `process.resourceUsage().maxRSS` (the kernel's
+  `ru_maxrss`, a high-water mark, so memory the process freed again still counts) to
+  a file. The alternatives were `/usr/bin/time -l`, which differs on macOS and Linux
+  and is absent on Windows, and sampling `ps` from outside, which misses a peak
+  between two samples. Verified on macOS that the value is in KiB as libuv reports
+  it, against `process.memoryUsage().rss` (249.7 MiB against 249.7 MiB after a
+  200 MiB allocation).
+- **A timed run never has the preload,** which a test pins from inside the child by
+  logging `NODE_OPTIONS` and the memory file's variable on every run. What it
+  measures is **the peak of that process**: a command that spawns grandchildren does
+  not have theirs counted, and a command that is not node cannot be asked and reports
+  no `rss`. Both are said in the README.
+- **No shell.** `command` and `args` go to the operating system as written. A suite
+  runs `process.execPath` with a script, which is the only form that is the same on
+  Windows, where a `.cmd` shim needs `cmd.exe` and that is a different program to
+  time.
+- **A command's `NODE_OPTIONS` is kept** and the preload is appended on memory runs.
+  Setting `env: { NODE_ENV: undefined }` takes a variable away, which is how a suite
+  clears `NODE_ENV` for React's development build.
+
+### One result shape, and its validator is the specification
+
+`lib/results.mjs`. The ticket allowed a JSON Schema or a typed validator; it is the
+validator, because a schema needs a validator library to be enforced and a second
+spelling of the same shape is how the two come to disagree. `writeResult()` and
+`createResult()` refuse what `validateResult()` refuses, so a suite that drifts fails
+where it is written. Later suites add scenarios and competitors, never fields; a
+change to a field's meaning moves `SCHEMA_VERSION`.
+
+- **A competitor's version is never typed.** A suite passes `package: 'commander'`
+  and `createResult()` reads the installed `package.json` (`lib/versions.mjs`, which
+  walks up from where the package's entry resolves, because most packages do not
+  export `./package.json`). A `node:` builtin is the node that ran it.
+- **The file is `<suite>-<scenario>-<yyyymmddThhmmssZ>.json` in `results/`,** which is
+  ignored: a result is a claim about one machine on one day. The stamp has no colon,
+  which Windows refuses in a name. `SIGIL_BENCH_RESULTS` or `--out` moves it, which is
+  also how a test writes into a temp directory.
+- **At least two competitors, unique names, and `rss` only on a spawn result.** A
+  benchmark compares, and a result with one side is a measurement of something else.
+
+### The smoke scenario calls `main()`, because `parse()` is not exported
+
+The ticket names sigil's `parse()`. It is not in `@ttylabs/sigil`'s `exports`: the
+entry an app calls is `main()`, and a benchmark that imports `src/` is not
+measuring what ships. So the scenario times `main({ argv, schema })`, which also
+builds the schema, dispatches a command and resolves with a result, where
+`util.parseArgs` only parses. That is sigil doing **more** work, and the result's
+`notes` for that competitor says so, which is what the fairness rules ask. Both
+sides read every value as a string, `parseArgs`'s `string` and sigil's default
+data type, so neither is asked to coerce what the other leaves alone, and
+`normalize()` absorbs the one difference (sigil reports a flag that was not given
+as `false`). `completion`, `schema` and `updates` are off in the schema because no
+benchmark is about the commands and the check `main()` would otherwise add.
