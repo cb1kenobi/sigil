@@ -10170,9 +10170,11 @@ about what a valid app is would be the worse half of the feature.
   writes by building the real `@node-rs/xxhash` (the platform its machine has is rewritten to the
   page's `darwin-arm64`), the refusals and warnings of `sigil package` by the functions that raise
   them over packages the test writes -- and the page has to hold each, with `...` for what it
-  leaves out. A block with no producer fails, and so does a producer with no block. Two messages
+  leaves out. The two notes quoted in full under `sigil build`, outside that section, are held to
+  the same builds (a review found them unheld). A block with no producer fails, and so does a
+  producer with no block. Four messages
   are private to their command or asked of the machine (the stray-addon warning, no cache
-  directory), and are held to words the page and the source both say, which is weaker and is named
+  directory, and the two messages of the `node-gyp-build` and `bindings` replacements), and are held to words the page and the source both say, which is weaker and is named
   so in the test rather than counted as the same check. Every flag in a `sh` block is one
   `build` or `package` declares, and every `sigil.json` block is read by `readSigilConfig()`.
   Sabotaged by changing three messages in `_inspect.ts`, `native-packages.ts` and `addons.ts`: each
@@ -10180,10 +10182,15 @@ about what a valid app is would be the worse half of the feature.
 
   **The reference pages point at it from the command's own declaration**, since
   `website/src/reference/*.md` are generated: `build` and `package` each have an `examples` entry
-  whose label carries `NATIVE_ADDONS_GUIDE` (`_inspect.ts`), a repository address on `main`,
-  because the same text is the `--help` screen, where only a full address is a link. The website's
-  `referenceLink()` sends that address to `/docs/native-addons` through `guideLink()`, as a guide's
-  own links to its siblings are sent, and leaves every other address alone.
+  whose label carries `NATIVE_ADDONS_GUIDE` (`_inspect.ts`), the guide's page on the site,
+  because the same text is the `--help` screen, where only a full address is a link. It is the
+  site's address and not the file's in the repository because the help wraps at the terminal's
+  width: the repository's was 82 characters, and `COLUMNS=80 sigil package --help` split it
+  mid-word, so what was printed was no longer a link and a click opened a 404 (found by review).
+  `should print the guide address whole on an 80-column help screen` runs both help screens at
+  that width, and fails when the address is longer than a line. The website's `referenceLink()`
+  sends `SITE_URL/docs/...` to the route without leaving the site, and leaves every other
+  address alone.
 
   **What measuring for the guide found, and the guide says rather than hides.** Listing a package
   that finds its addon by `node-gyp-build` or `bindings` in `build.addons` carries its `.node` file

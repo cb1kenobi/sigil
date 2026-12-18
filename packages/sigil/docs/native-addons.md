@@ -4,13 +4,15 @@ A native addon is a compiled file with a `.node` extension. A package ships one 
 needs speed or a system library, and loads it with `require()`. A bundler cannot read a
 `.node` file, so an app that depends on a package with an addon needs more than
 `sigil build`'s defaults. This guide says what `sigil build` and `sigil package` each do
-about it, how to choose between them, and what every note, warning and error they print
-means.
+about it, how to choose between them, and what each note, warning and error they print
+means. The few that are the same sentence in other words, on a platform or at a step this page
+cannot name, are not listed.
 
 The messages on this page are the ones the toolchain prints, and so are its flags:
-`packages/cli/test/native-addons-guide.test.ts` produces each message, builds a real
-`@node-rs/xxhash` app for the two notes `sigil build` writes, and fails when the page and the
-code come apart.
+`packages/cli/test/native-addons-guide.test.ts` produces each message it can, builds a real
+`@node-rs/xxhash` app for the two notes `sigil build` writes, holds the four it cannot
+produce to words the page and the source both say, and fails when the page and the code come
+apart.
 
 ## Which do I use
 
@@ -60,6 +62,11 @@ that machine. To carry the addon in the build instead, list "@node-rs/xxhash" in
 "build.addons" in sigil.json; the copy is this machine's own, so the build then
 runs on darwin-arm64 only.
 ```
+
+If there is no package to leave out, because the addon is loaded by your own code, by a
+package you import by a path or through an alias, or from outside the app's root, the build
+is refused instead, and says what to do: list the package that loads it in `build.addons`,
+or run `sigil package`. [The message is below.](#sigil-build-the-addon-is-loaded-by-the-apps-own-code)
 
 The package left out is the one your own code imports, which is the one your `package.json`
 already names. Put it in `dependencies`, and a package manager on each machine installs
@@ -111,8 +118,9 @@ addon by listing a directory, since no copy beside the build can answer that.
 
 ### What a built app does at run time
 
-An app that carries addons, or that inlines a package which looks something up by a name it
-builds at run time, installs a small hook on the module loader before anything else runs
+An app that carries addons, or that inlines a package which declares a dependency the bundle
+did not inline (a package that finds its platform package by a name it builds at run time is one
+of them), installs a small hook on the module loader before anything else runs
 (Node's, or Bun's when it runs the app). It answers a lookup that **failed**, and nothing else:
 
 - A package you listed in `build.addons` finds its addon in `addons/`, including a platform
@@ -301,6 +309,23 @@ left as an import, not both
 
 Keep one. `sigil check` says the same.
 
+### `sigil build`: the addon is loaded by the app's own code
+
+```text
+Cannot build: the native addon vendor/thing/native.node is loaded by the app's own code, by a
+package the app imports by a path or through an alias, or from outside the app's root, so
+there is no package name to leave as an import for it.
+  List "thing" in "build.addons" in sigil.json to carry the addon, or run "sigil package", which
+carries the addon inside the binary.
+```
+
+The default answer is to leave a package as an import, and there is no package here: the
+`.node` file is one your own source loads, or a package you imported as `../vendor/thing`,
+or a file outside the app's root. Do what the message says. Listing the package it names
+in `build.addons` carries the addon, and `sigil package` carries it in the binary. A package
+that finds its addon by listing a directory is not helped by the first, as the
+[limits](#limits) say.
+
 ### `sigil package`: the target's platform package is not installed
 
 ```text
@@ -338,6 +363,17 @@ library. The bundle has keytar.node (linux-x64-musl).
 Install the package's build for the C library the message names, or package on a machine
 that has it.
 
+### `sigil package`: there is no musl target
+
+```text
+"linux-x64-musl" is not a target. Targets are <platform>-<arch>: ...
+  There is no musl target: a Linux target other than the host carries the glibc Bun runtime, and
+a musl binary is what packaging on a musl machine makes.
+```
+
+`--target` takes `<platform>-<arch>` and nothing about the C library. [Linux and the C
+library](#linux-and-the-c-library) says which one a binary gets.
+
 ### `sigil package`: a package may be absent
 
 ```text
@@ -357,8 +393,8 @@ linux-x64 (glibc): the bundle has fsevents.node (darwin-arm64). It cannot load o
 target, so on it what imports the package must cope with its absence.
 ```
 
-The same case seen from the addon: the one package that imports `fsevents` lists it as its
-only optional dependency, so it may be missing, and it is a warning and not a refusal.
+The same case seen from the addon: every package that imports `fsevents` lists it in
+`optionalDependencies`, so it may be missing, and it is a warning and not a refusal.
 
 ### `sigil package`: a package holds an addon and none is for the target
 
@@ -377,9 +413,10 @@ machine of the target's kind.
 ```text
 @acme/native holds a native addon file the bundle does not reach -- prebuilds/linux-x64/n.node.
 The binary carries it, and a require() of its path is answered from the binary. But the bundle
-holds a loader that looks for the file on disk first (prebuild-install, ...), and a binary has
-no directory to find it in, so if that is how the package loads it the load fails and
-whatever fallback the package has is what runs.
+holds a loader that looks for the file on disk first (node-gyp-build-optional-packages,
+prebuild-install, @mapbox/node-pre-gyp), and a binary has no directory to find it in, so if
+that is how the package loads it the load fails and whatever fallback the package has is what
+runs.
 ```
 
 Only the three loaders in the message are affected. Check what the package does when its
@@ -396,7 +433,7 @@ Cannot package an app with external packages: "@node-rs/xxhash".
 Take the package out of `--external` and `build.external`. A package that loads an addon
 does not need one for `sigil package`.
 
-### The binary: it cannot write the addon
+### The binary: there is no cache directory
 
 ```text
 Cannot load the native addon xxhash: there is no cache directory to write it to. Set
@@ -406,6 +443,17 @@ XDG_CACHE_HOME to a directory that can be written to.
 A machine with no cache directory gets this and not a temporary directory, because a fresh
 temporary directory on every run is a cost the user did not choose, and a shared one is a
 place another user can plant a file. Set `XDG_CACHE_HOME`.
+
+### The binary: it could not write the addon
+
+```text
+Cannot load the native addon x: it could not be written to ... (...). Set XDG_CACHE_HOME to a
+directory that can be written to.
+```
+
+The cache directory exists as a name but the binary cannot create it or write there: it is a
+file, the disk is full, or the user may not write to it. The message names the directory and
+the error. Point `XDG_CACHE_HOME` at a directory that can be written to.
 
 ### The binary: the copy inside it is damaged
 
@@ -427,6 +475,30 @@ which is for another platform
 A platform switch that tries every platform's file in turn gets this for each platform it
 does not carry, and moves on. It is a failure when nothing in the chain succeeds, which
 means the binary has no addon for the machine it runs on.
+
+### The binary: no native build was found
+
+```text
+No native build was found for platform=darwin arch=arm64 runtime=node abi=137 uv=1 libc=glibc node=26.15.1
+    in: @scope/pkg, which carries ...
+    loaded from: ...
+```
+
+What `node-gyp-build` throws when nothing fits, thrown by the module the binary gives a
+package in its place, with the package and what the binary carries added. The binary has no
+addon for the machine it runs on: it was packaged for another target, or the package did not
+ship one for it. Package again on, or for, a machine of this kind.
+
+### The binary: the bindings file was not found
+
+```text
+Could not locate the bindings file. Tried:
+ → @scope/pkg/...
+  This program carries: ...
+```
+
+The same, for a package that loads its addon with `bindings`. It lists each place the
+replacement looked inside the packages whose addons the binary carries.
 
 ## A complete example
 

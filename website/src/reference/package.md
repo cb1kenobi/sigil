@@ -37,7 +37,7 @@ sigil package [options] [dir]
 
 ## Examples
 
-Package for another platform; a package with a native addon needs that platform's addon installed first (https://github.com/cb1kenobi/sigil/blob/main/packages/sigil/docs/native-addons.md)
+Package for another platform; a package with a native addon needs that platform's addon installed first (https://ttylabs.dev/docs/native-addons)
 
 ```
 sigil package --runtime bun --target linux-x64

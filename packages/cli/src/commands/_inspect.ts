@@ -64,6 +64,7 @@ import {
 } from '../build/index.ts';
 import { CONFIG_FILES, readSigilConfig, type SigilConfig } from '../config.ts';
 import { reportLevel, writeDiagnostics, writeNote, writeSummary } from '../report.ts';
+import { SITE_URL } from '../scaffold/agents.ts';
 import { word } from '../shell.ts';
 import { CLIError } from '@ttylabs/sigil';
 import { table } from '@ttylabs/sigil/components/table';
@@ -1161,12 +1162,13 @@ export const DEFAULT_BUILD_OUT = 'dist';
  * Where the guide to native addons is, for the `sigil build` and `sigil package` help to point at
  * (SIG-1264).
  *
- * A repository address on `main`, as a guide's own links out of its package are written, and the one the
- * website's generated reference sends to the guide's page (`referenceLink()` in
- * `website/src/lib/reference.ts`). `native-addons-guide.test.ts` holds it to the file.
+ * The guide's page on the site, and not its file in the repository: the help text wraps at the
+ * terminal's width, and the repository's address, 82 characters, was split mid-word at 80
+ * columns, which is no longer a link. This one is 38. The website's generated reference sends it
+ * to the page without leaving the site (`referenceLink()` in `website/src/lib/reference.ts`).
+ * `native-addons-guide.test.ts` holds it to the guide's file and to an 80-column help screen.
  */
-export const NATIVE_ADDONS_GUIDE =
-  'https://github.com/cb1kenobi/sigil/blob/main/packages/sigil/docs/native-addons.md';
+export const NATIVE_ADDONS_GUIDE: string = `${SITE_URL}/docs/native-addons`;
 
 /**
  * The directory `sigil.json` sends a build to, the default included, resolved.

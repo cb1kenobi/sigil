@@ -36,7 +36,7 @@ sigil build [options] [dir]
 
 ## Examples
 
-Leave a package that loads a native addon as an import; the guide covers carrying it in the build instead (https://github.com/cb1kenobi/sigil/blob/main/packages/sigil/docs/native-addons.md)
+Leave a package that loads a native addon as an import; the guide covers carrying it in the build instead (https://ttylabs.dev/docs/native-addons)
 
 ```
 sigil build --external @node-rs/xxhash

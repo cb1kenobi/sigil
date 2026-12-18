@@ -10,13 +10,16 @@ import build from '../src/commands/build.ts';
 import pkg from '../src/commands/package.ts';
 import { readSigilConfig } from '../src/config.ts';
 import { run } from '../src/index.js';
+import { SITE_URL } from '../src/scaffold/agents.ts';
 import { linkedFixture } from './copy-fixture.ts';
 import { blocks } from './guides.ts';
 import { tempDir } from './temp.ts';
 import { extractAddon, requireAddon } from '@ttylabs/sigil/internal/addon';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -422,6 +425,43 @@ const PRODUCERS: Readonly<Record<string, () => Promise<string> | string>> = {
 
   'The binary: it was not packaged with the addon': () =>
     thrown(() => requireAddon('@scope/pkg', 'x.node', '1.0.0')),
+
+  'The binary: it could not write the addon': () => {
+    const dir = tempDir('sigil-addons-guide-unwritable-');
+    const bytes = new Uint8Array([1, 2, 3]);
+    const hash = createHash('sha256').update(bytes).digest('hex');
+
+    // a directory that is under a file cannot be made, on any platform
+    writeFileSync(join(dir, 'file'), 'x');
+
+    return thrown(() =>
+      extractAddon('x', hash, bytes.byteLength, () => bytes, { dir: join(dir, 'file', 'cache') })
+    );
+  },
+
+  '`sigil package`: there is no musl target': () => thrown(() => parseTarget('linux-x64-musl')),
+
+  "`sigil build`: the addon is loaded by the app's own code": async () => {
+    const root = linkedFixture(buildable, 'sigil-addons-guide-own-');
+    const dir = join(root, 'vendor', 'thing');
+
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'package.json'), '{"name":"thing"}');
+    writeFileSync(join(dir, 'native.node'), 'not really an addon, and never loaded\n'.repeat(4));
+    writeFileSync(join(dir, 'index.cjs'), "module.exports = require('./native.node');");
+    writeFileSync(
+      join(root, 'src', 'index.ts'),
+      `import thing from '../vendor/thing/index.cjs';
+export default { baseDir: import.meta.dirname, commands: './commands', desc: typeof thing, name: 'buildable' };
+`
+    );
+
+    const err = await sigil('build', root);
+
+    expect(process.exitCode, err).toBeTruthy();
+    // the page shows the path from the app's root, as a reader's own would be
+    return err.replace(/\S*[\\/]vendor[\\/]thing[\\/]native\.node/, 'vendor/thing/native.node');
+  },
 };
 
 /**
@@ -439,7 +479,15 @@ const ANCHORED: Readonly<
     ],
     source: join(here, '..', 'src', 'commands', 'package.ts'),
   },
-  'The binary: it cannot write the addon': {
+  'The binary: no native build was found': {
+    anchors: ['No native build was found for', 'which carries'],
+    source: join(repo, 'packages', 'sigil', 'src', 'internal', 'addon.ts'),
+  },
+  'The binary: the bindings file was not found': {
+    anchors: ['Could not locate the bindings file. Tried:', 'This program carries:'],
+    source: join(repo, 'packages', 'sigil', 'src', 'internal', 'addon.ts'),
+  },
+  'The binary: there is no cache directory': {
     anchors: [
       'there is no cache directory to write it to. Set XDG_CACHE_HOME to a directory that can be written to.',
     ],
@@ -470,6 +518,17 @@ describe('the native addons guide', () => {
       }
     }
   }, 240_000);
+
+  it('should hold the two notes quoted in full under `sigil build` to what a build prints', async () => {
+    const section = guide.split(/^## `sigil build`$/m)[1]?.split(/^## /m)[0] ?? '';
+    const fences = [...section.matchAll(/^```text\n([\s\S]*?)^```$/gm)].map((one) => one[1]!);
+
+    expect(fences).toHaveLength(2);
+    expect(missing(fences[0]!, await PRODUCERS['A package is left as an import']!())).toBe(
+      undefined
+    );
+    expect(missing(fences[1]!, await PRODUCERS['A native addon was carried']!())).toBe(undefined);
+  }, 120_000);
 
   it('should have a block for every message that is produced or anchored here', () => {
     expect([...quoted.keys()].toSorted()).toEqual(
@@ -540,9 +599,8 @@ describe('the native addons guide', () => {
   });
 
   it('should be the page the commands, the README and the skill point at', () => {
-    expect(NATIVE_ADDONS_GUIDE).toBe(
-      'https://github.com/cb1kenobi/sigil/blob/main/packages/sigil/docs/native-addons.md'
-    );
+    expect(NATIVE_ADDONS_GUIDE).toBe(`${SITE_URL}/docs/native-addons`);
+    expect(basename(GUIDE, '.md')).toBe('native-addons');
 
     for (const command of [build, pkg]) {
       const examples = [command.examples].flat();
@@ -561,5 +619,27 @@ describe('the native addons guide', () => {
     expect(
       readFileSync(join(repo, 'packages', 'cli', 'skills', 'sigil-cli', 'SKILL.md'), 'utf-8')
     ).toContain('node_modules/@ttylabs/sigil/docs/native-addons.md');
+  });
+
+  it('should print the guide address whole on an 80-column help screen', () => {
+    for (const command of ['build', 'package']) {
+      const help = spawnSync(
+        process.execPath,
+        [join(here, '..', 'src', 'sigil.ts'), command, '--help'],
+        {
+          encoding: 'utf-8',
+          env: { ...process.env, COLUMNS: '80', FORCE_COLOR: '0' },
+          timeout: 60_000,
+        }
+      );
+      const lines = help.stdout.split('\n');
+
+      // a line the help wrapped would hold half of the address, so it is whole only on one line
+      expect(
+        lines.some((line) => line.includes(NATIVE_ADDONS_GUIDE)),
+        `${command}: ${help.stdout}`
+      ).toBe(true);
+      expect(Math.max(...lines.map((line) => line.length))).toBeLessThanOrEqual(80);
+    }
   });
 });
