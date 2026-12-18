@@ -457,7 +457,7 @@ export function driveTools(sessions: Sessions): ProtocolTool[] {
       name: 'app_resize',
       run: async (args, signal) => {
         const session = sessions.get(args.session);
-        session.resize(sizeOf(args.cols, 0, 'cols'), sizeOf(args.rows, 0, 'rows'));
+        session.resize(sizeOf(args.cols, undefined, 'cols'), sizeOf(args.rows, undefined, 'rows'));
         await settle(session, args, signal);
         return screenResult(session, args);
       },

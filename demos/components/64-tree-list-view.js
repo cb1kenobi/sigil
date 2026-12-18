@@ -34,13 +34,8 @@
  * step.
  */
 import { createInlineCanvas } from '@ttylabs/sigil/canvas';
-import {
-  describeTreeListView,
-  directoryRoot,
-  keyHelp,
-  treeListControl,
-  TreeListView,
-} from '@ttylabs/sigil/components';
+import { directoryRoot, keyHelp, treeListControl, TreeListView } from '@ttylabs/sigil/components';
+import { describeTreeListView } from '@ttylabs/sigil/components/tree-list-view';
 import { box, renderToString, text } from '@ttylabs/sigil/element';
 import { createInput, isAbort } from '@ttylabs/sigil/input';
 import { render } from '@ttylabs/sigil/renderer';

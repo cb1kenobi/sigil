@@ -3438,13 +3438,15 @@ everything that assumes one.
   its own: private, ESM, the workspace's `@ttylabs/sigil`, `src/index.ts`
   exporting the schema, one `bin` named for the example, a `dev` script that
   runs it from source, and `package:node` and `package:bun` scripts.
-- **It has no `build` script, and that is deliberate.** `sigil build` cannot
-  make this app: the addon is a `.node` file and `sigil build` writes a
-  directory of modules with nowhere to put one (`UNLOADABLE_DEPENDENCY`, with
-  a hint that says `sigil package`). The scripts that run the example are
-  `package:node` and `package:bun`. Having no `build` is also what keeps it out
-  of the two `--filter` lists in the root manifest, which name exactly the
-  packages and examples that have one, so nothing in the root changed to add it.
+- **It has no `build` script, and that is deliberate.** Its subject is the binary, so
+  the scripts that run it are `package:node` and `package:bun`. `sigil build` can make this app
+  now (SIG-1249): left alone it leaves `@node-rs/xxhash` as an import and says so, and with
+  `"build": { "addons": ["@node-rs/xxhash"] }` it carries the addon beside the entry -- which is
+  how `build-addons.test.ts` and the native addons guide run it. The first version of this entry
+  said `sigil build` could not (`UNLOADABLE_DEPENDENCY`), which stopped being true there. Having
+  no `build` is also what keeps it out of the two `--filter` lists in the root manifest, which
+  name exactly the packages and examples that have one, so nothing in the root changed to add
+  it.
 - **Its dependency is pinned exactly** (`@node-rs/xxhash` `1.7.8`), like every
   dependency in the workspace, and for a stronger reason than most: it is the
   addon installed on the machine that packages the app that ships in the

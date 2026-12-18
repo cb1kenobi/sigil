@@ -14,13 +14,8 @@
  * missing -- but the timer still runs out, because the action it counts down to
  * still has to happen.
  */
-import {
-  createSpinner,
-  formatDuration,
-  mountLive,
-  stopwatch,
-  timer,
-} from '@ttylabs/sigil/components';
+import { createSpinner, formatDuration, stopwatch, timer } from '@ttylabs/sigil/components';
+import { mountLive } from '@ttylabs/sigil/components/mount';
 import { box, text } from '@ttylabs/sigil/element';
 import { effect } from '@ttylabs/sigil/signals';
 

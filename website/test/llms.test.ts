@@ -1,7 +1,24 @@
 import { COMPONENTS, componentHref } from '../src/lib/components.ts';
+import {
+  CORPORA,
+  CORPUS_CAP,
+  MODULE_OVERRIDES,
+  approximateTokens,
+  corpusForSegment,
+  corpusOf,
+  corpusSegment,
+} from '../src/lib/corpora.ts';
 import { docsPage, docsPages, docsSections } from '../src/lib/docs-pages.ts';
 import { docsSidebar } from '../src/lib/docs-sidebar.ts';
-import { corpusUrl, llmsFullTxt, llmsTxt, markdownFor } from '../src/lib/llms.ts';
+import {
+  corpusAddress,
+  corpusPages,
+  corpusTxt,
+  corpusUrl,
+  llmsFullTxt,
+  llmsTxt,
+  markdownFor,
+} from '../src/lib/llms.ts';
 import { headingsOf, parseMarkdown, rewriteLinks } from '../src/lib/markdown-doc.ts';
 import { REPO_BRANCH, REPO_URL, SITE_URL } from '../src/lib/site.ts';
 import { sitemapEntries } from '../src/lib/sitemap.ts';
@@ -31,6 +48,10 @@ const pages = docsPages();
 const files = new Map(pages.map((page) => [page.href, markdownFor(page.href)!]));
 const index = llmsTxt();
 const full = llmsFullTxt();
+const inCorpus = new Map(CORPORA.map((corpus) => [corpus.id, corpusPages(corpus.id, pages)]));
+const corpora = new Map(
+  CORPORA.map((corpus) => [corpus.id, corpusTxt(corpus.id, inCorpus.get(corpus.id))])
+);
 
 /** The docs pages the site builds, by the sitemap's list of them. */
 const built = sitemapEntries()
@@ -70,7 +91,11 @@ function outsideCode(markdown: string): string {
 function lands(url: string): boolean {
   const { pathname, hash } = new URL(url);
   if (!pathname.endsWith('.md')) {
-    return ['/llms.txt', '/llms-full.txt'].includes(pathname) || built.includes(pathname);
+    return (
+      ['/llms.txt', '/llms-full.txt'].includes(pathname) ||
+      CORPORA.some((corpus) => pathname === `/llms-full/${corpusSegment(corpus.id)}`) ||
+      built.includes(pathname)
+    );
   }
   const page = docsPage(pathname.slice(0, -'.md'.length));
   if (!page) {
@@ -146,6 +171,9 @@ describe('each .md', () => {
     }
     assert.doesNotMatch(outsideCode(index), chrome);
     assert.doesNotMatch(outsideCode(full), chrome);
+    for (const [id, text] of corpora) {
+      assert.doesNotMatch(outsideCode(text), chrome, id);
+    }
   });
 
   it('should hold no colour codes', () => {
@@ -264,6 +292,13 @@ describe('llms.txt', () => {
     }
   });
 
+  it('should link every corpus, and the list of them', () => {
+    assert.ok(index.includes(`(${SITE_URL}/llms-full.txt)`));
+    for (const corpus of CORPORA) {
+      assert.ok(index.includes(`(${corpusAddress(corpus.id)})`), corpus.id);
+    }
+  });
+
   it('should link every docs page by its .md', () => {
     for (const page of pages) {
       assert.ok(index.includes(`(${SITE_URL}${page.href}.md)`), page.href);
@@ -271,20 +306,143 @@ describe('llms.txt', () => {
   });
 });
 
-describe('llms-full.txt', () => {
-  it('should hold every page, in the order the sidebar has them', () => {
-    let from = 0;
+describe('the corpora', () => {
+  it('should hold every page in exactly one corpus', () => {
+    // asked of the files and not of `corpusOf()`, so a page the table placed
+    // and the file left out, or put twice, is what fails
     for (const page of pages) {
-      const at = full.indexOf(`<!-- sigil v${VERSION} · ${SITE_URL}${page.href} -->`, from);
-      assert.ok(at >= from, `${page.href} is missing or out of order`);
-      from = at;
+      const marker = `<!-- sigil v${VERSION} · ${SITE_URL}${page.href} -->`;
+      const holders = [...corpora].filter(([, text]) => text.includes(marker)).map(([id]) => id);
+      assert.deepEqual(holders, [corpusOf(page)], page.href);
+      for (const [id, text] of corpora) {
+        assert.equal(
+          text.split(marker).length - 1,
+          holders.includes(id) ? 1 : 0,
+          `${id}: ${page.href}`
+        );
+      }
     }
   });
 
-  it('should be one fetch’s worth', () => {
-    // titaniumsdk.com's cap was 1,000,000, and the extensions guides took the
-    // corpus up to it (SIG-1038). Crossing this one is when the file needs splitting.
-    assert.ok(Buffer.byteLength(full, 'utf8') < 1_200_000);
+  it('should add up to the pages the sidebar reaches, and no corpus be empty', () => {
+    const count = CORPORA.reduce((sum, corpus) => sum + inCorpus.get(corpus.id)!.length, 0);
+    assert.equal(count, pages.length);
+    for (const corpus of CORPORA) {
+      assert.ok(inCorpus.get(corpus.id)!.length > 0, `${corpus.id} holds no page`);
+    }
+  });
+
+  it('should hold a corpus’s pages in the order the sidebar has them', () => {
+    for (const corpus of CORPORA) {
+      const text = corpora.get(corpus.id)!;
+      let from = 0;
+      for (const page of inCorpus.get(corpus.id)!) {
+        const at = text.indexOf(`<!-- sigil v${VERSION} · ${SITE_URL}${page.href} -->`, from);
+        assert.ok(at >= from, `${corpus.id}: ${page.href} is missing or out of order`);
+        from = at;
+      }
+    }
+  });
+
+  it('should read the testing, extensions and reference APIs with their guides', () => {
+    const corpusOfHref = (href: string) => corpusOf(pages.find((page) => page.href === href)!);
+    assert.equal(corpusOfHref('/docs/modules/testing'), corpusOfHref('/docs/testing'));
+    assert.equal(corpusOfHref('/docs/modules/extensions'), corpusOfHref('/docs/extensions'));
+    assert.equal(corpusOfHref('/docs/modules/reference'), corpusOfHref('/reference'));
+    for (const slug of Object.keys(MODULE_OVERRIDES)) {
+      assert.ok(
+        pages.some((page) => page.href === `/docs/modules/${slug}`),
+        slug
+      );
+    }
+  });
+
+  it('should be served by a route that names the same segments', () => {
+    // `lands()` is built from the same list as the addresses, so it cannot see a
+    // route that moved or stopped naming `.txt`, and every link would be a 404
+    const route = readFileSync(
+      join(process.cwd(), 'src', 'app', 'llms-full', '[corpus]', 'route.ts'),
+      'utf-8'
+    );
+    assert.match(route, /corpusSegment\(corpus\.id\)/u);
+    assert.match(route, /corpusForSegment\(corpus\)/u);
+    assert.match(route, /dynamicParams = false/u);
+  });
+
+  it('should keep each corpus one fetch’s worth', () => {
+    // SIG-1269: the whole docs were 1,146,221 bytes, about 290k tokens, and the
+    // cap on that one file had been raised once (SIG-1038) and was 54 kB away. A corpus over this
+    // is moved to another by a line in `corpora.ts`, and not trimmed.
+    for (const [id, text] of corpora) {
+      assert.ok(Buffer.byteLength(text, 'utf8') < CORPUS_CAP, id);
+    }
+  });
+
+  it('should keep the cap under 100k tokens, at the measured 3.95 bytes a token', () => {
+    assert.ok(CORPUS_CAP / 3.95 < 100_000);
+  });
+
+  it('should have the version, the area and the way to the other corpora at the top of each', () => {
+    for (const corpus of CORPORA) {
+      const top = corpora.get(corpus.id)!.split('\n').slice(0, 6).join('\n');
+      assert.ok(top.startsWith(`# sigil: ${corpus.title.toLowerCase()}`), corpus.id);
+      assert.ok(top.includes(`v${VERSION}`), corpus.id);
+      assert.ok(top.includes(`${SITE_URL}/llms-full.txt`), corpus.id);
+    }
+  });
+
+  it('should list each corpus once, under an address that names it', () => {
+    assert.equal(new Set(CORPORA.map((corpus) => corpus.id)).size, CORPORA.length);
+    for (const corpus of CORPORA) {
+      assert.equal(corpusAddress(corpus.id), `${SITE_URL}/llms-full/${corpus.id}.txt`);
+      assert.equal(corpusForSegment(corpusSegment(corpus.id)), corpus.id);
+    }
+  });
+
+  it('should refuse a segment that is not a corpus', () => {
+    for (const segment of [
+      '',
+      'cli',
+      'nope.txt',
+      'cli.txt.txt',
+      '../cli.txt',
+      'CLI.txt',
+      'cli.md',
+    ]) {
+      assert.equal(corpusForSegment(segment), undefined, segment);
+    }
+  });
+});
+
+describe('llms-full.txt', () => {
+  // the address every earlier link and agent instruction points at
+  it('should still answer, and list every corpus with what it is for and how large it is', () => {
+    assert.ok(full.startsWith('# sigil: the docs as full text, by area\n'));
+    assert.ok(full.includes(`v${VERSION}`));
+    for (const corpus of CORPORA) {
+      const line = full.split('\n').find((it) => it.includes(`(${corpusAddress(corpus.id)})`));
+      assert.ok(line, `${corpus.id} is not listed`);
+      assert.ok(line.includes(corpus.when), corpus.id);
+      const bytes = Buffer.byteLength(corpora.get(corpus.id)!, 'utf8');
+      assert.ok(
+        line.includes(
+          `About ${approximateTokens(bytes) / 1000}k tokens, ${inCorpus.get(corpus.id)!.length} pages.`
+        ),
+        line
+      );
+    }
+  });
+
+  it('should be an index and not the pages', () => {
+    // the whole docs did not fit anything an agent could read, which is why it is not them
+    assert.ok(Buffer.byteLength(full, 'utf8') < 10_000);
+    assert.doesNotMatch(full, /<!-- sigil v/u);
+  });
+
+  it('should link only to files that land', () => {
+    for (const url of linksOf(full)) {
+      assert.ok(url.startsWith(SITE_URL) ? lands(url) : url.startsWith('https://'), url);
+    }
   });
 });
 

@@ -297,6 +297,11 @@ describe('sigil mcp', () => {
         expect(size.isError).toBe(true);
         expect(size.content[0]?.text).toContain('cols');
 
+        // a client need not enforce `required`, and a missing size is not a size of 0
+        const unsized = await client.call('app_resize', { rows: 5, session: id });
+        expect(unsized.isError).toBe(true);
+        expect(unsized.content[0]?.text).toContain('Expected cols to be a whole number');
+
         const session = await client.call('app_screen', { session: 's99' });
         expect(session.isError).toBe(true);
         expect(session.content[0]?.text).toContain(`the sessions are: ${id}`);
@@ -592,6 +597,26 @@ describe('a server that ends', () => {
       expect(await gone(held)).toBe(true);
     }
   );
+
+  // a stop that outlives the hangup, or skips it, hands the pty a SIGKILL -- which node-pty
+  // refuses on Windows and @ttylabs/pty drops there, so this is asked on every platform
+  for (const force of [true, false]) {
+    it(
+      `should end a program that ignores the hangup when it is stopped${force ? ' with force' : ''}`,
+      { timeout: SLOW },
+      async () => {
+        const { client, id, program } = await holding('ignore');
+        const stopped = await client.call('app_stop', { force, session: id });
+        expect(stopped.isError, stopped.content[0]?.text).toBeUndefined();
+        expect(await gone(program), 'the program').toBe(true);
+        // and the server is still there to answer
+        const listed = await client.call('app_screen', { session: id });
+        expect(listed.isError).toBe(true);
+        client.close();
+        expect(await client.exited).toStrictEqual({ code: 0, signal: null });
+      }
+    );
+  }
 
   // a signal reaches the server's handlers on POSIX only: see the comment above
   describe.skipIf(process.platform === 'win32')('by a signal', () => {

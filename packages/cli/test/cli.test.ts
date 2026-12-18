@@ -437,6 +437,9 @@ describe('@ttylabs/cli', () => {
       'packages/pty/package.json',
       'packages/screenshot/package.json',
       'website/package.json',
+      // its own pnpm root rather than a workspace member (see `the benchmarks directory`
+      // below), and held to the same rule: a competitor's version is a result's identity
+      'benchmarks/package.json',
       ...examples,
     ].map((path) => ({
       json: JSON.parse(readFileSync(resolve(root, '../..', path), 'utf-8')) as Record<
@@ -450,7 +453,7 @@ describe('@ttylabs/cli', () => {
       // a path that stopped resolving would pass this suite by checking
       // nothing, which is the failure mode a list of paths has
       expect(examples.length).toBeGreaterThan(0);
-      expect(manifests).toHaveLength(11 + examples.length);
+      expect(manifests).toHaveLength(12 + examples.length);
       for (const { json, path } of manifests) {
         expect(json.name, `${path} has no name`).toBeDefined();
       }
@@ -465,6 +468,12 @@ describe('@ttylabs/cli', () => {
             // a workspace link is not a version range; it resolves to the
             // package in this repo whatever anybody publishes
             if (spec.startsWith('workspace:')) {
+              continue;
+            }
+            // the benchmarks reach the built runtime by a link, because they are
+            // not a workspace member and so have no `workspace:` to say it with.
+            // Only to a package in this repository, and only from there
+            if (path === 'benchmarks/package.json' && spec.startsWith('link:../packages/')) {
               continue;
             }
             // an npm alias is a name and an exact version, which is what pins the
@@ -535,6 +544,199 @@ describe('@ttylabs/cli', () => {
     it('should tell pnpm to keep writing exact versions', () => {
       const npmrc = readFileSync(resolve(root, '../../.npmrc'), 'utf-8');
       expect(npmrc).toMatch(/^save-exact=true$/m);
+    });
+  });
+
+  /**
+   * `benchmarks/` is a pnpm root of its own, and the point of that is that the
+   * repository's own manifest never names what a benchmark compares against.
+   *
+   * Ink, React, Commander and the rest are the competitors; sigil's claim is that
+   * it replaces them, and a root `package.json` that listed them would be a
+   * repository that depends on what it says it replaces. So the stronger form
+   * than "not a devDependency" is asserted: the root manifest names none of them,
+   * the workspace file does not glob `benchmarks` in, and the lockfile has no
+   * importer for it, so a plain `pnpm install` at the root does not install this
+   * directory. What it does not say is that no competitor is in the root lockfile:
+   * the website brings React and a toolchain dependency brings picocolors, for
+   * their own reasons, and the lockfile is not asked about packages. Read from the
+   * files rather than by running an install, which would write to the lockfile
+   * this is asserting about.
+   *
+   * These tests need no install in `benchmarks/`. The benchmarks' own tests do,
+   * and are run from there: see `benchmarks/README.md`.
+   */
+  describe('the benchmarks directory', () => {
+    const repo = resolve(root, '../..');
+    const benchmarks = (file: string) => resolve(repo, 'benchmarks', file);
+    const manifest = JSON.parse(readFileSync(benchmarks('package.json'), 'utf-8')) as {
+      private?: boolean;
+      type?: string;
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+    };
+    const rootManifest = JSON.parse(readFileSync(resolve(repo, 'package.json'), 'utf-8')) as {
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+    };
+
+    /** The globs under `packages:` in a pnpm-workspace.yaml, read line by line. */
+    function workspaceGlobs(text: string): string[] {
+      const lines = text.replace(/\r\n/g, '\n').split('\n');
+      const start = lines.findIndex((line) => /^packages:\s*(\[\s*\])?\s*$/.test(line));
+      expect(start, 'a packages: list').toBeGreaterThanOrEqual(0);
+      const globs: string[] = [];
+      for (const line of lines.slice(start + 1)) {
+        // a blank line or a comment inside the list is still inside it; the list
+        // ends at the next key, which starts in the first column
+        if (/^\s*(#.*)?$/.test(line)) {
+          continue;
+        }
+        const item = /^\s+-\s+['"]?([^'"#]+?)['"]?\s*(#.*)?$/.exec(line);
+        if (!item) {
+          break;
+        }
+        globs.push(item[1]!);
+      }
+      return globs;
+    }
+
+    /** Whether a workspace glob would take `dir` in: `*` is one segment, `**` is any. */
+    function globMatches(glob: string, dir: string): boolean {
+      // braces, classes, `?` and negation are things pnpm reads and this does not:
+      // fail loudly on one rather than answer "no" about a glob it cannot read
+      expect(glob, 'a workspace glob this test can read').not.toMatch(/[{}[\]?!()]/);
+      const bare = glob.replace(/^\.\//, '').replace(/\/$/, '');
+      const tail = bare.endsWith('/**') || bare === '**' ? '(?:/.*)?' : '';
+      const pattern = (bare.endsWith('/**') ? bare.slice(0, -3) : bare)
+        .split(/(\*\*\/|\*\*|\*)/)
+        .map((part) =>
+          part === '**/'
+            ? '(?:.*/)?'
+            : part === '**'
+              ? '.*'
+              : part === '*'
+                ? '[^/]*'
+                : escapeRegExp(part)
+        )
+        .join('');
+      return new RegExp(`^${pattern}${tail}$`).test(dir);
+    }
+
+    it('should be a private ES module package that is a pnpm root of its own', () => {
+      expect(manifest.private).toBe(true);
+      expect(manifest.type).toBe('module');
+      // an empty list is what stops pnpm walking up to the repository's workspace file
+      expect(workspaceGlobs(readFileSync(benchmarks('pnpm-workspace.yaml'), 'utf-8'))).toEqual([]);
+      expect(existsSync(benchmarks('pnpm-lock.yaml'))).toBe(true);
+      // the `.npmrc` at the root is not read from here, and `save-exact` is
+      // what keeps a `pnpm add` from writing a caret
+      expect(readFileSync(benchmarks('.npmrc'), 'utf-8')).toMatch(/^save-exact=true$/m);
+    });
+
+    it('should not be a member of the root workspace', () => {
+      const globs = workspaceGlobs(readFileSync(resolve(repo, 'pnpm-workspace.yaml'), 'utf-8'));
+
+      // a glob that matched nothing would pass this by checking nothing
+      expect(globs).toContain('packages/*');
+      for (const glob of globs) {
+        expect(globMatches(glob, 'benchmarks'), `${glob} takes benchmarks in`).toBe(false);
+      }
+      // and the lockfile it would otherwise have written has no importer for it
+      const lock = readFileSync(resolve(repo, 'pnpm-lock.yaml'), 'utf-8');
+      expect(lock).not.toMatch(/^ {2}benchmarks:/m);
+      expect(lock).not.toContain('@ttylabs/benchmarks');
+    });
+
+    it('should know every glob shape that would take it in', () => {
+      // the matcher above is only worth trusting if it refuses what it should
+      for (const glob of [
+        'benchmarks',
+        'benchmarks/',
+        './benchmarks',
+        '*',
+        '**',
+        'bench*',
+        '**/*',
+        '*/**',
+        '**/benchmarks',
+        'benchmarks/**',
+        './**',
+        'benchmarks/**/',
+      ]) {
+        expect(globMatches(glob, 'benchmarks'), glob).toBe(true);
+      }
+      for (const glob of ['packages/*', 'demos', 'examples/*', 'benchmarks/*', 'website']) {
+        expect(globMatches(glob, 'benchmarks'), glob).toBe(false);
+      }
+    });
+
+    it('should read a packages list with a comment or a blank line in it, and refuse a glob it cannot read', () => {
+      expect(workspaceGlobs("packages:\n  - 'a'\n\n  # why\n  - 'benchmarks'\nother: 1\n")).toEqual(
+        ['a', 'benchmarks']
+      );
+      for (const glob of ['{benchmarks,demos}', 'benchmark?', '[b]enchmarks', '!benchmarks']) {
+        expect(() => globMatches(glob, 'benchmarks'), glob).toThrow();
+      }
+    });
+
+    it('should leave the root manifest naming nothing a benchmark installs', () => {
+      const own = new Set([
+        ...Object.keys(manifest.dependencies ?? {}),
+        ...Object.keys(manifest.devDependencies ?? {}),
+      ]);
+      // the runner is the one thing both may name, and they must agree on it: a
+      // benchmark of sigil run on a different vitest than the suite is a second
+      // toolchain to keep in step
+      const shared = ['vitest'];
+      const rootNames = [
+        ...Object.keys(rootManifest.dependencies ?? {}),
+        ...Object.keys(rootManifest.devDependencies ?? {}),
+      ];
+
+      expect(own.size).toBeGreaterThan(0);
+      expect(rootNames.filter((name) => own.has(name) && !shared.includes(name))).toEqual([]);
+      for (const name of shared) {
+        expect(manifest.devDependencies?.[name], name).toBe(rootManifest.devDependencies?.[name]);
+      }
+    });
+
+    it('should leave the root manifest naming none of the packages sigil is compared with', () => {
+      // a list rather than only the check above, which reads what the benchmarks
+      // name today: a competitor added to the root first would pass that one
+      const competitors = [
+        '@clack/prompts',
+        '@oclif/core',
+        '@opentui/core',
+        'cac',
+        'chalk',
+        'citty',
+        'cli-progress',
+        'cli-table3',
+        'clipanion',
+        'commander',
+        'enquirer',
+        'ink',
+        'inquirer',
+        'ora',
+        'picocolors',
+        'react',
+        'string-width',
+        'wrap-ansi',
+        'yargs',
+      ];
+      const rootNames = [
+        ...Object.keys(rootManifest.dependencies ?? {}),
+        ...Object.keys(rootManifest.devDependencies ?? {}),
+      ];
+
+      expect(rootNames.length).toBeGreaterThan(0);
+      expect(rootNames.filter((name) => competitors.includes(name))).toEqual([]);
+    });
+
+    it('should reach the built runtime by a link, as an app would', () => {
+      // through `exports`, into `dist/`: the thing the benchmarks exist to measure
+      expect(manifest.dependencies?.['@ttylabs/sigil']).toBe('link:../packages/sigil');
     });
   });
 
