@@ -2,6 +2,7 @@ import {
   type BuiltChunk,
   bundleApp,
   chunkLoads,
+  inlinedDirectories,
   inlinedPackages,
   rawJsxIn,
   undo,
@@ -21,8 +22,10 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -1435,6 +1438,51 @@ describe('the inlined packages', () => {
     for (const name of ['plain', 'nonsense', 'scalar']) {
       expect(by[name]).toStrictEqual({ bytes: 1, name });
     }
+  });
+
+  describe('an app reached through a link', () => {
+    // SIG-1260. A module id is a real path and a root is whatever the caller spelled, so an app
+    // named through a link -- `/var` for `/private/var` on macOS, where the temporary directory
+    // is -- was none of its own modules, and its own manifest was a package the bundle inlined.
+    // The link is made here rather than taken from the temporary directory, so this fails on every
+    // platform; a junction, which Windows makes without a privilege
+    const reached = (): { link: string; modules: string[]; real: string } => {
+      const base = realpathSync(tempDir('sigil-inlined-link-'));
+      const real = join(base, 'app');
+      const dep = join(real, 'node_modules', 'dep');
+      mkdirSync(join(real, 'src'), { recursive: true });
+      mkdirSync(dep, { recursive: true });
+      writeFileSync(join(real, 'package.json'), JSON.stringify({ name: 'the-app' }));
+      writeFileSync(join(dep, 'package.json'), JSON.stringify({ name: 'dep' }));
+      writeFileSync(join(real, 'src', 'index.js'), '');
+      writeFileSync(join(dep, 'index.js'), '');
+      const link = join(base, 'link');
+      symlinkSync(real, link, 'junction');
+      return { link, modules: [join(real, 'src', 'index.js'), join(dep, 'index.js')], real };
+    };
+
+    it('should list the packages it inlined as it does through its real path', () => {
+      const { link, modules, real } = reached();
+
+      expect(inlinedDirectories(link, modules)).toStrictEqual(inlinedDirectories(real, modules));
+      expect(inlinedDirectories(link, modules)).toStrictEqual([join(real, 'node_modules', 'dep')]);
+    });
+
+    it('should report the packages it inlined as it does through its real path', () => {
+      const { link, modules, real } = reached();
+      const output = [
+        {
+          modules: Object.fromEntries(modules.map((id) => [id, { renderedLength: 3 }])),
+          type: 'chunk',
+        },
+      ];
+      const entry = join(link, 'src', 'index.js');
+
+      expect(inlinedPackages(link, entry, output)).toStrictEqual(
+        inlinedPackages(real, join(real, 'src', 'index.js'), output)
+      );
+      expect(inlinedPackages(link, entry, output)).toStrictEqual([{ bytes: 3, name: 'dep' }]);
+    });
   });
 });
 

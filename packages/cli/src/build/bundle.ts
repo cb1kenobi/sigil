@@ -1626,8 +1626,11 @@ export function inlinedPackages(
   const bytes = new Map<string, number>();
   const declared = new Map<string, readonly Runtime[]>();
   const owners = new Map<string, Owner | undefined>();
-  const app = resolve(root);
-  const inputs = new Set([entry].flat().map((file) => resolve(file)));
+  // the root as the file system names it, because a module id is under its real path and an app
+  // reached through a link -- `/var` on macOS, which is where the temporary directory is -- is
+  // otherwise none of its own modules (SIG-1260)
+  const app = landsAt(root);
+  const inputs = new Set([entry].flat().map((file) => landsAt(file)));
 
   for (const chunk of output) {
     if (chunk.type !== 'chunk') {
@@ -1648,7 +1651,7 @@ export function inlinedPackages(
       // the app's own `package.json` then happily names. The comparison has
       // to be between two spellings made the same way, which is the rule
       // `scanClassEvidence()` keeps for its exclusions
-      const file = resolve(id);
+      const file = landsAt(id);
 
       // the entry is the build's own, and the generated one is the reason
       // this is asked at all: it is written inside `node_modules/.sigil`, so
@@ -1692,11 +1695,13 @@ export function inlinedPackages(
  */
 export function inlinedDirectories(root: string, modules: readonly string[]): string[] {
   const owners = new Map<string, Owner | undefined>();
-  const app = resolve(root);
+  // the real path, which is what `modules` holds: asked of the root as it was spelled, an app
+  // reached through a link is none of its own modules and its own manifest is a package (SIG-1260)
+  const app = landsAt(root);
   const directories = new Set<string>();
 
   for (const id of modules) {
-    const file = resolve(id);
+    const file = landsAt(id);
 
     if (isAppsOwn(file, app)) {
       continue;
@@ -1705,7 +1710,7 @@ export function inlinedDirectories(root: string, modules: readonly string[]): st
     // the generated entry sits under `node_modules/.sigil`, so it is not the app's own and the
     // manifest above it is -- the app, which is not a package it inlined
     const owner = packageOf(dirname(file), owners);
-    if (owner !== undefined && resolve(owner.directory) !== app) {
+    if (owner !== undefined && landsAt(owner.directory) !== app) {
       directories.add(owner.directory);
     }
   }
@@ -1736,8 +1741,8 @@ export function inlinedDirectories(root: string, modules: readonly string[]): st
  * paths, so it is worth asserting directly rather than through a bundler and a
  * real `node_modules` tree.
  *
- * @param file - The module, resolved.
- * @param app - The app root, resolved.
+ * @param file - The module, as the file system names it (`landsAt()`).
+ * @param app - The app root, as the file system names it.
  * @returns Whether it is the app's own.
  */
 export function isAppsOwn(file: string, app: string): boolean {
