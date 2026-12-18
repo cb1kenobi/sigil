@@ -66,6 +66,11 @@ function cell(value) {
 /**
  * What the packages in each table are, by name and installed version.
  *
+ * A Node built-in is named without a version: the file is committed and compared
+ * byte for byte, and the version of whatever Node ran the generator would make it
+ * differ on every other Node with no answer having moved. An answer that does move
+ * between Node versions still fails the comparison, in its own row.
+ *
  * @param {import('./adapters.mjs').Adapter[]} adapters
  * @returns {string}
  */
@@ -73,7 +78,7 @@ function heading(adapters) {
   return adapters
     .map((adapter) => {
       const version = adapter.package.startsWith('node:')
-        ? `node ${process.version}`
+        ? '(node)'
         : installedPackage(adapter.package).version;
       return `${adapter.name} ${version}`;
     })
@@ -112,7 +117,8 @@ export function render() {
     'root `AGENTS.md`.',
     '',
     'Every styler is forced to truecolor. A string is shown quoted, with every control or',
-    'invisible character written as `\\uXXXX`. Versions are the installed ones.',
+    'invisible character written as `\\uXXXX`. Versions are the installed ones,',
+    'and a Node built-in is whichever Node ran the generator.',
     '',
   ];
   for (const [operation, title, how] of OPERATIONS) {

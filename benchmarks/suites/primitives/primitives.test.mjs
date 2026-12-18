@@ -223,6 +223,13 @@ describe('DISAGREEMENTS.md', () => {
     expect(committed).toBe(render());
   });
 
+  it('should not name the Node that ran the generator', () => {
+    // it did, in the stripVTControlCharacters column, so the comparison above failed
+    // on every Node but the one the file was written with, though no answer moved
+    expect(render()).not.toContain(process.version);
+    expect(render()).not.toMatch(/node v\d/);
+  });
+
   it('should run each row with its own adapters, not the first of its table', () => {
     // the start and middle truncate rows share their columns with the end rows, and
     // were run in the end rows' mode and width: the table said `same` for both

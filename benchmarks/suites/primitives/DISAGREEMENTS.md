@@ -11,7 +11,8 @@ not which side is right: the decisions behind sigil's answers are in
 root `AGENTS.md`.
 
 Every styler is forced to truecolor. A string is shown quoted, with every control or
-invisible character written as `\uXXXX`. Versions are the installed ones.
+invisible character written as `\uXXXX`. Versions are the installed ones,
+and a Node built-in is whichever Node ran the generator.
 
 ## Styling
 
@@ -29,7 +30,7 @@ What each writes for the same text, compared by what a terminal would draw.
 
 The text left, compared exactly.
 
-| Input | sigil 0.0.1 | strip-ansi 7.2.0 | util.stripVTControlCharacters node v26.15.1 | |
+| Input | sigil 0.0.1 | strip-ansi 7.2.0 | util.stripVTControlCharacters (node) | |
 | --- | --- | --- | --- | --- |
 | SGR: `"a\u001b[1;31mb\u001b[0mc"` | `"abc"` | `"abc"` | `"abc"` | same |
 | truecolor with a color space: `"a\u001b[38;2;;255;0;0mb\u001b[39mc"` | `"abc"` | `"abc"` | `"abc"` | same |
