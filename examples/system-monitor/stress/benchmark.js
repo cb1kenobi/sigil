@@ -4,6 +4,7 @@
  *
  *   pnpm build && node examples/system-monitor/stress/benchmark.js
  *   pnpm build && node examples/system-monitor/stress/benchmark.js --seconds 10 --frames 600
+ *   pnpm build && node examples/system-monitor/stress/benchmark.js --warmup 0
  *
  * Run by hand and committed for the reason `benchmark-paint-cull.mjs` is: a
  * number in a pull request is a claim the next reader has to trust, and a script
@@ -18,7 +19,10 @@
  * off, which is the charts' (SIG-379, SIG-818). `monitor` is the example as it is,
  * which draws with the same components (SIG-383). Each is measured twice:
  * frame after frame as fast as they go, which is the frame's own cost, and paced by
- * the renderer at 30 and at 60 frames a second with a reading every frame.
+ * the renderer at 30 and at 60 frames a second with a reading every frame, after
+ * `--warmup` seconds (8) of the same, so that the charts' history is full when the
+ * count starts (SIG-1256): `--warmup 0` is the paced figure the earlier entries took,
+ * which includes the fill.
  *
  *   node examples/system-monitor/stress/benchmark.js --only charts
  *
@@ -37,10 +41,12 @@ const { values } = parseArgs({
     frames: { default: '300', type: 'string' },
     only: { type: 'string' },
     seconds: { default: '5', type: 'string' },
+    warmup: { default: '8', type: 'string' },
   },
 });
 const FRAMES = Number(values.frames);
 const SECONDS = Number(values.seconds);
+const WARMUP = Number(values.warmup);
 
 const WORKLOADS = /** @type {const} */ ([
   ['stress', createStress],
@@ -84,7 +90,9 @@ console.log(
   `node ${process.version}, ${process.platform} ${process.arch}, ${cpus()[0]?.model ?? 'unknown cpu'}, ` +
     `${cpus().length} cores, ${size(totalmem())}`
 );
-console.log(`200x60, 1,000 processes, 16 cores; ${FRAMES} frames after 30 to warm up\n`);
+console.log(
+  `200x60, 1,000 processes, 16 cores; ${FRAMES} frames after 30 to warm up, paced runs ${SECONDS}s after ${WARMUP}s\n`
+);
 
 for (const [name, make] of WORKLOADS) {
   if (values.only && values.only !== name) {
@@ -122,7 +130,7 @@ for (const [name, make] of WORKLOADS) {
   );
 
   for (const fps of [30, 60]) {
-    const paced = await measurePaced(make(), { fps, seconds: SECONDS });
+    const paced = await measurePaced(make(), { fps, seconds: SECONDS, warmup: WARMUP });
     console.log(
       `  at ${fps}      ${(paced.painted / paced.seconds).toFixed(1)} frames a second painted ` +
         `of ${(paced.fed / paced.seconds).toFixed(1)} readings, frame p50 ` +

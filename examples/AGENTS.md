@@ -521,20 +521,61 @@ the `ui` tag run by plain `node`.
   the whole reading is in the frame. An interleaved run of six, on a quieter
   machine, was 2.51 to 2.71 ms against 2.55 to 2.72. The first runs of the day on
   a load of 39 were 5.0 against 4.6 ms and are not used. Not level, and not part of
-  the ticket's definition of done: **allocation is 9% higher** (6.5 to 7.1 MiB), and
-  **the bytes written when a reading arrives every frame are higher** -- paced at
-  30 a second, 131 to 132 KiB/s against 93 (one run of four for the stand-ins,
-  which painted 25.7 frames a second, was 72), and at 60, 300 to 308 against 248 to
-  267, both trees over one `dist/` and interleaved. The size of the gap is not stable: a first set
-  of runs, over a `dist/` from before SIG-1253, read 93 to 114 against 62 to 64 at 30, and a reviewer's
-  three on a load of 40 read 135 against 105 to 108, because what a paced run writes
-  depends on how many of the readings a frame carries when a frame is late. The
-  direction is the same in all three: the components write more, by anything from 3% to
-  84%. A `DataTable` alone writes 3.3 KiB a frame on the stress workload (95 KiB/s at
-  30), which is where the extra is, and the monitor reads once a second, so
-  what a person's terminal receives is one frame a second of the same 6 KiB either
-  way. It is recorded rather than fixed here, because it is the table's and not the
-  example's.
+  the ticket's definition of done: **allocation is 9% higher** (6.5 to 7.1 MiB) and the
+  tree has 298 more elements. The third was the bytes written when a reading arrives
+  every frame: paced at 30 a second the components wrote 131 to 141 KiB/s against 93 to
+  110, and at 60, 300 to 317 against 248 to 287, and it was recorded as the table's.
+
+  **It was not the table's, and it was not what the components write either: it was the
+  charts filling (SIG-1256).** Frame after frame the two write the same, 6.0 and 5.9
+  KiB with 2,419 and 2,391 cells painted, and that is a pair of readings taken with every
+  chart's history full. A paced run starts with it empty, and the stand-ins drew a
+  history from the left, so they wrote one column a reading until it filled while the
+  components draw it from the right edge, newest last -- so every reading shifts the whole
+  row, which is the difference recorded below as the port's. Read off a screen model of
+  the frames, per row of the screen and over the first hundred and fifty readings, the
+  table's rows (from row 20 down) changed 22 to 44 cells a frame in both trees, and the
+  charts' rows (1 to 16) 2 to 37 for the stand-ins and 29 to 101 for the components. After
+  nine seconds of readings the history is full, a chart that is full shifts as much in either,
+  and two pairs of runs wrote 6,154 and 6,152 bytes a frame, then 6,259 and 6,205, with 1,464
+  to 1,526 cells changed above row 20 against 1,473 to 1,504, and 895 to 944 from row 20
+  down against 894 to 910. The monitor keeps 120 readings, which is four
+  seconds at 30 a second and two at 60, and the stress workload's charts keep 200, which is
+  nearly seven: so four of the five seconds of a run at 30 were the monitor's fill and two of the
+  five at 60. `benchmark.js` takes `--warmup` for that, 8
+  seconds by default, and `--warmup 0` is the figure the entries before this one took.
+
+  Re-measured with it, as of SIG-1256, on node 26.15.1 on an Apple M5 Pro, the load
+  average 3.7 to 30 from other agents (three of the ten runs were taken at the top of that, and
+  are the ones that dropped frames), `stress/benchmark.js --only monitor`, five runs of each
+  with the stand-ins checked out beside it, interleaved, over one `dist/`:
+
+  | the monitor, 200 by 60             | stand-ins        | components       |
+  | ---------------------------------- | ---------------- | ---------------- |
+  | paced at 30, KiB/s written         | 162 to 178       | 170 to 176       |
+  | paced at 60, KiB/s written         | 300 to 356       | 300 to 353       |
+  | paced at 30, no warm-up            | 102 to 110       | 132 to 141       |
+  | paced at 60, no warm-up            | 284 to 287       | 316 to 317       |
+  | frame, p50 (five runs, no warm-up) | 2.58 to 2.76 ms  | 2.55 to 2.81 ms  |
+  | frame, p99 (the same five)         | 3.71 to 4.55 ms  | 3.37 to 5.78 ms  |
+  | bytes a frame                      | 6.0 KiB, 6.3 max | 5.9 KiB, 6.3 max |
+  | allocated a frame                  | 6.5 MiB          | 7.1 MiB          |
+  | tree                               | 251 elements     | 549 elements     |
+
+  The low figures in the warmed rows (300.4, 300.0 and 332.1) are the runs that painted 49
+  to 55 frames a second of 54 to 59 readings, which is a late frame carrying two readings
+  and not a different screen; the rest are 352 to 356 and 349 to 353. The un-warmed rows are not noise:
+  the same 110.2 KiB/s came out of three of five runs, because the machine is seeded
+  and the fill is what it is. The frame rows are the five runs taken before the warm-up
+  was added, on a load of 3.6 to 9, and one of the components' was 4.10 ms at the p50 and
+  15.21 at the p99 with nothing changed; the five after it ran from a load of 4 to 30 and
+  read 2.50 to 4.66 ms against 2.56 to 5.00 at the p50, which is the machine. A
+  `DataTable` alone, `--only table`, three runs on a load of 4 to 7: 3.2 KiB a frame
+  (3.5 at most), 95.5 to 96.9 KiB/s at 30 and 186.9 to 187.6 at 60, 656 elements, 5.6
+  MiB allocated a frame, a p50 of 1.67 to 1.72 ms. Where those bytes go, and why they
+  are the floor, is under "A live table writes the cells that changed" in
+  `packages/sigil/src/components`. The monitor reads once a second, so what a person's
+  terminal receives is one frame a second of the same 6 KiB either way.
 
   **The `tree` line no longer says what the frame did.** It read 92 changed and 112
   restyled for the stand-ins, which rewrote an element a row. It reads 0 to 3 changed
