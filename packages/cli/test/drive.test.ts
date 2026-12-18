@@ -345,6 +345,33 @@ describe('a server that ends', () => {
     return false;
   }
 
+  /**
+   * What is still running of a program and the child it held, once what ended them
+   * has had its turn. What is left is killed, so a failing run leaves nothing on the machine,
+   * and the answer is printed whichever way the assertion goes: it is a measurement.
+   */
+  async function left(
+    label: string,
+    program: number,
+    held: number
+  ): Promise<{ held: boolean; program: boolean }> {
+    const result = { held: !(await gone(held)), program: !(await gone(program)) };
+    console.log(`MEASURED ${process.platform} ${label}: ${JSON.stringify(result)}`);
+    for (const [pid, there] of [
+      [program, result.program],
+      [held, result.held],
+    ] as const) {
+      if (there) {
+        try {
+          process.kill(pid, 'SIGKILL');
+        } catch {
+          // gone since
+        }
+      }
+    }
+    return result;
+  }
+
   /** A server holding a program, and the two process ids that program printed. */
   async function holding(mode: 'ignore' | 'mixed' | 'plain'): Promise<{
     client: McpClient;
@@ -381,22 +408,24 @@ describe('a server that ends', () => {
       const { client, held, program } = await holding('mixed');
       client.close();
       await client.exited;
-      expect(await gone(program), 'the program').toBe(true);
-      if (process.platform !== 'win32') {
-        expect(await gone(held), 'what the program started').toBe(true);
-      }
+      expect(await left('mixed, stdin closed', program, held)).toStrictEqual({
+        held: false,
+        program: false,
+      });
     }
   );
 
-  it.skipIf(process.platform === 'win32')(
+  it(
     'should kill what a stopped program started, as it does when it ends the server',
     { timeout: SLOW },
     async () => {
       const { client, held, id, program } = await holding('mixed');
       const stopped = await client.call('app_stop', { session: id });
       expect(stopped.isError, stopped.content[0]?.text).toBeUndefined();
-      expect(await gone(program), 'the program').toBe(true);
-      expect(await gone(held), 'what the program started').toBe(true);
+      expect(await left('mixed, stopped', program, held)).toStrictEqual({
+        held: false,
+        program: false,
+      });
       client.close();
       await client.exited;
     }
@@ -409,11 +438,65 @@ describe('a server that ends', () => {
       const { client, held, program } = await holding('ignore');
       client.close();
       await client.exited;
+      expect(await left('ignore, stdin closed', program, held)).toStrictEqual({
+        held: false,
+        program: false,
+      });
+    }
+  );
+
+  it(
+    'should kill a program that ignores the hangup when it is stopped, and what it started',
+    { timeout: SLOW },
+    async () => {
+      const { client, held, id, program } = await holding('ignore');
+      const stopped = await client.call('app_stop', { session: id });
+      expect(stopped.isError, stopped.content[0]?.text).toBeUndefined();
+      expect(await left('ignore, stopped', program, held)).toStrictEqual({
+        held: false,
+        program: false,
+      });
+      client.close();
+      await client.exited;
+    }
+  );
+
+  it(
+    'should end a program that is stopped on a plain hangup, and what it started',
+    { timeout: SLOW },
+    async () => {
+      const { client, held, id, program } = await holding('plain');
+      const stopped = await client.call('app_stop', { session: id });
+      expect(stopped.isError, stopped.content[0]?.text).toBeUndefined();
+      expect(await left('plain, stopped', program, held)).toStrictEqual({
+        held: false,
+        program: false,
+      });
+      client.close();
+      await client.exited;
+    }
+  );
+
+  it(
+    'should end a program that takes the hangup when it is killed outright',
+    { timeout: SLOW },
+    async () => {
+      // nothing in the server runs at SIGKILL, so what ends the program is the
+      // terminal closing under it: the kernel hangs the session up. What the
+      // program started is not promised -- the contract in packages/cli/AGENTS.md
+      const { client, held, program } = await holding('plain');
+      client.child.kill('SIGKILL');
+      await client.exited;
       expect(await gone(program), 'the program').toBe(true);
-      // a process group is POSIX's, and Windows ends what is on a console with it
-      if (process.platform !== 'win32') {
-        expect(await gone(held), 'what the program started').toBe(true);
+      // whether that child outlives its program is the platform's (macOS leaves it,
+      // Linux's hangup reaches it), so it is ended here and not asserted on
+      console.log(`MEASURED ${process.platform} killed outright: held alive ${alive(held)}`);
+      try {
+        process.kill(held, 'SIGKILL');
+      } catch {
+        // already gone
       }
+      expect(await gone(held)).toBe(true);
     }
   );
 
@@ -429,28 +512,6 @@ describe('a server that ends', () => {
         expect(exit.code).toBeGreaterThan(128);
         expect(await gone(program), 'the program').toBe(true);
         expect(await gone(held), 'what the program started').toBe(true);
-      }
-    );
-
-    it(
-      'should end a program that takes the hangup when it is killed outright',
-      { timeout: SLOW },
-      async () => {
-        // nothing in the server runs at SIGKILL, so what ends the program is the
-        // terminal closing under it: the kernel hangs the session up. What the
-        // program started is not promised -- the contract in packages/cli/AGENTS.md
-        const { client, held, program } = await holding('plain');
-        client.child.kill('SIGKILL');
-        await client.exited;
-        expect(await gone(program), 'the program').toBe(true);
-        // whether that child outlives its program is the platform's (macOS leaves it,
-        // Linux's hangup reaches it), so it is ended here and not asserted on
-        try {
-          process.kill(held, 'SIGKILL');
-        } catch {
-          // already gone
-        }
-        expect(await gone(held)).toBe(true);
       }
     );
 
