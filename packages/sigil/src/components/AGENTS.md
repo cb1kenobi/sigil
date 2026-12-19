@@ -19568,8 +19568,10 @@ Enter.
   asserts the window is open (the screen still names `a` and not `x`) rather than
   assuming it; the sibling test that moves on the root a key finds had the same
   assumption, in the way that does not fail -- a frame that landed made it pass
-  without testing the window -- and has the same hold and assertion. The rest of
-  the file forces a frame after every change it asserts on.
+  without testing the window -- and has the same hold and assertion. No other test
+  in the file has an outcome that depends on whether a frame landed: each forces a
+  frame after a change it asserts on, or presses a key that reads `current` and the
+  root as they are now.
 - **Enter is `onActivate(key)`, and going back out is not the map's.** In the
   example Enter maps a directory and Backspace maps the one above, and both are a
   new `root`, which is the app's ("zooming" under "Not done" above). Enter has
