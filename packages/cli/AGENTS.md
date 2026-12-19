@@ -11555,8 +11555,12 @@ runner has no cache worth protecting. The rule that no test, probe or reviewer w
 written down; this was the suite breaking it.
 
 - **Every test file gets a cache of its own, set in `test/setup.ts` before the file loads.**
-  `process.env.XDG_CACHE_HOME = tempDir('sigil-xdg-cache-')`, unconditionally -- a developer who has the
-  variable set has it pointing at the real cache -- and removed with the rest of the file's directories.
+  `process.env.XDG_CACHE_HOME` is a fresh path under `os.tmpdir()`, unconditionally -- a developer who has
+  the variable set has it pointing at the real cache -- and `setup.ts` removes it in its own `afterAll`.
+  It is a path and not a `tempDir()`: that makes the directory at once, and vitest runs no hook of a file
+  whose tests are all skipped, so each of the files skipped where Bun is missing left an empty
+  `sigil-xdg-cache-*` behind, which `pnpm test:leaks` reported and CI failed on. Whatever writes there
+  makes it, and a file that runs nothing never does.
   It is the setup file and not each spawn because the spawns are the thing that was forgotten: nearly
   every test here passes `...process.env` to its child, and fixing call sites one by one would leave the
   next one to be written without it. A test that wants a cache of its own still stubs the variable

@@ -1,6 +1,9 @@
 import { unsafeCache } from './cache-guard.js';
-import { REMOVAL_TIMEOUT, removeTempDirs, tempDir } from './temp.js';
+import { REMOVAL_TIMEOUT, removeTempDirs } from './temp.js';
+import { randomBytes } from 'node:crypto';
+import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterAll, afterEach, beforeEach } from 'vitest';
 
 // a setup file runs before every test file, so this hook is registered on each
@@ -17,11 +20,19 @@ afterAll(removeTempDirs, REMOVAL_TIMEOUT);
 // machine did not have was fetched into it. Set unconditionally, because a developer who has the
 // variable set has it pointing at the real cache. A test that wants a cache of its own still
 // stubs it, and `vi.unstubAllEnvs()` hands this one back.
-process.env.XDG_CACHE_HOME = tempDir('sigil-xdg-cache-');
-
+//
+// A path and not a directory: `tempDir()` would make it now, and vitest runs no hook of a file whose
+// tests are all skipped, so the three files skipped where Bun is missing each left one behind
+// (`pnpm test:leaks`, which is what failed CI on this change). Whatever writes there makes the
+// directory, and the `afterAll` below removes it if it exists.
+//
 // read once, here: `package-addon.test.ts` points `TMPDIR` at a directory of its own for a while, and
 // a guard asking `tmpdir()` on every test would then measure against that one
 const TMP = tmpdir();
+const CACHE = join(TMP, `sigil-xdg-cache-${randomBytes(6).toString('hex')}`);
+
+process.env.XDG_CACHE_HOME = CACHE;
+afterAll(() => rm(CACHE, { force: true, maxRetries: 5, recursive: true }), REMOVAL_TIMEOUT);
 
 // and a test that takes it away, or leaves it pointing somewhere real, fails the next test in the
 // file rather than letting that one write there. It is checked before each test and not after
