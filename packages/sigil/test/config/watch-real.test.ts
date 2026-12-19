@@ -166,10 +166,10 @@ function canaryOn(dir: string): Canary {
  * events" in `packages/sigil/src/config/AGENTS.md`.
  *
  * So a wait that runs out is told apart by asking the second watcher: if it saw
- * an event after the write and the config watcher still published nothing, the
- * watcher is dead and the test fails; if it saw nothing either, the config
- * watcher cannot have, because it is the same `fs.watch` on the same directory,
- * and the test is skipped for saying nothing, with a reason that holds the words
+ * an event **about the write** and the config watcher still published nothing, the
+ * watcher is dead and the test fails; if it saw nothing about it either, the config
+ * watcher almost certainly was not told, because it is the same `fs.watch` on the
+ * same directory (SIG-1307 records what "about the write" costs), and the test is skipped for saying nothing, with a reason that holds the words
  * `scripts/platform-skips.mjs` counts it by. A skip is only ever the second
  * case, so a dead watcher on a healthy platform still fails -- which is the
  * claim these tests exist for.
@@ -524,6 +524,25 @@ describe('what the second watcher counts as the platform having delivered', () =
     expect(isAboutTheWrite(expected, 'config.json')).toBe(false);
     expect(isAboutTheWrite(expected, 'config.json.zzz.tmp')).toBe(false);
     expect(isAboutTheWrite(expected, 'unrelated.txt')).toBe(false);
+  });
+
+  it('should write down the temp name of every write, and forget them at the next mark', () => {
+    // the wiring that makes a dead watcher fail: a canary that is never told which
+    // temp file to expect hears nothing, and every wait that runs out would skip
+    const path = join(root, 'config.json');
+    atomically(path, '{}');
+    const canary = canaries.get(root);
+    expect(canary?.expected.size).toBe(1);
+    const [name] = [...(canary?.expected ?? [])];
+    expect(name?.startsWith(`${basename(path)}.`)).toBe(true);
+    expect(name?.endsWith('.tmp')).toBe(true);
+
+    // a re-apply adds a name and keeps the one before it, since an event for any of
+    // them is about the write the re-applying helper is waiting on
+    atomically(path, '{}', false);
+    expect(canary?.expected.size).toBe(2);
+    atomically(path, '{}');
+    expect(canary?.expected.size).toBe(1);
   });
 
   it('should count the temp file the write made, and an event that names nothing', () => {

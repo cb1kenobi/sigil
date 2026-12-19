@@ -2310,8 +2310,11 @@ its 5 event-driven tests with a plain `Timed out`, in three runs, and skipped th
   rename's destination and never its source, which would skip where a dead watcher
   should fail. Measured on this Mac it does not: 100 of 100 trials, five at a time, each re-applying the
   write with a fresh temp name as `changed()` does, were told about at least one
-  of the temp names; inotify reports a created and a moved-from name and Windows an
-  added and a renamed one. **Revisit it if a platform is found to report only the
+  of the temp names; inotify and Windows are expected to name the temp file too (a create and a
+  moved-from name; an added and a renamed one) but **were not measured**, and nothing
+  would report a platform that names only the destination: the config watcher reads
+  no filename, so it publishes and every test passes, and only a dead watcher there
+  would skip rather than fail. **Revisit it if a platform is found to report only the
   destination.**
 - **The mark forgets what came before.** `mark()` empties the expected names and the
   count together when a write starts, so a late event for the previous write's temp

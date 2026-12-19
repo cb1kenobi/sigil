@@ -89,9 +89,7 @@ let changes = [];
 // the same AGENTS.md
 let delivered = 0;
 const platform = watch(root, { persistent: false }, (_type, filename) => {
-  if (filename === null || filename === undefined || filename.length === 0) {
-    delivered++;
-  } else if (expected.has(filename.toString())) {
+  if (!filename || expected.has(filename.toString())) {
     delivered++;
   }
 });
@@ -141,10 +139,10 @@ const stopAll = config.watch((moved) => {
  *
  * What is thrown is a watcher that was **told** and said nothing. A step whose
  * write the platform never reported -- the second `fs.watch` above saw no event
- * within the wait -- is printed as such and carries on, since the config watcher is
- * the same `fs.watch` on the same directory and cannot have been told either.
- * With a live platform and a dead watcher the second one still sees the event and
- * the step still throws, which is the check this demo is.
+ * about it within the wait -- is printed as such and carries on, since the config
+ * watcher is the same `fs.watch` on the same directory and almost certainly was not
+ * told either. With a live platform and a dead watcher the second one still sees the
+ * event and the step still throws, which is the check this demo is.
  *
  * A step with no file in it, `apply()` of a layer that has none, expects `'now'`:
  * it publishes synchronously and no platform is involved, so nothing excuses it
