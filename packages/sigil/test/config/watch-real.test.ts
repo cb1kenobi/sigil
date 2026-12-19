@@ -113,7 +113,7 @@ function canaryOn(dir: string): Canary {
  * jobs on it: a bare `fs.watch` beside the config watcher saw the same write
  * hundreds of milliseconds late, often seconds late, and about one write in ten
  * not at all for longer than any wait here -- with the config watcher publishing
- * exactly 50 ms (the debounce) after each event the platform did deliver, and
+ * about 50 ms (the debounce) after each event the platform did deliver, and
  * never without one. That is a fact about the event source rather than about
  * this module, and it is "A config watcher on a machine that is not delivering
  * events" in `packages/sigil/src/config/AGENTS.md`.
@@ -128,23 +128,35 @@ function canaryOn(dir: string): Canary {
  */
 class Stalled extends Error {}
 
-/** Why a wait ran out, as an error of the right kind. */
-function ranOut(what: string): Error {
+/**
+ * Why a wait ran out, as an error of the right kind.
+ *
+ * Where the platform did report something, the watcher gets one more debounce
+ * to publish it first: an event that lands in the last few milliseconds of a
+ * wait has not had its 50 ms yet, and calling that a dead watcher would be the
+ * one false failure this check has left.
+ */
+async function ranOut(what: string, ok: () => boolean): Promise<Error | undefined> {
   const all = [...canaries.values()];
-  if (byEvents && all.length > 0 && all.every((it) => it.events === it.mark)) {
+  if (!byEvents || all.length === 0) {
+    return new Error(`Timed out waiting for ${what}`);
+  }
+  if (all.every((it) => it.events === it.mark)) {
     return new Stalled(
       `The platform delivered no event within ${WAIT} ms of the write, so there was nothing for the watcher to publish (waiting for ${what})`
     );
   }
-  return new Error(`Timed out waiting for ${what}`);
+  await new Promise((r) => setTimeout(r, 250));
+  return ok() ? undefined : new Error(`Timed out waiting for ${what}`);
 }
 
 /**
  * A test that is skipped, rather than failed, when the platform stalled.
  *
- * The timeout is the three waits a test may make, and not the default: a stall
- * that is waited out three times is longer than `testTimeout`, which would fail
- * the test for the stall after all.
+ * The timeout is longer than the default, which is 10 s: the test that waits
+ * most makes a four-second `changed()`, then two more waits, so a stall waited
+ * out each time is twelve seconds and would fail the test for the stall after
+ * all.
  */
 function scenario(name: string, body: () => Promise<void>, events = true): void {
   it(name, { timeout: 4 * WAIT + 5000 }, async (ctx) => {
@@ -174,13 +186,18 @@ async function until(what: string, ok: () => boolean): Promise<void> {
     }
     await new Promise((r) => setTimeout(r, 10));
   }
-  throw ranOut(what);
+  const failure = await ranOut(what, ok);
+  if (failure) {
+    throw failure;
+  }
 }
 
 /** Replaces a file the way `writeAtomic()` does: a temp file and a rename. */
-function atomically(path: string, text: string): void {
+function atomically(path: string, text: string, mark = true): void {
   const canary = canaryOn(dirname(path));
-  canary.mark = canary.events;
+  if (mark) {
+    canary.mark = canary.events;
+  }
   const temp = `${path}.${Math.random().toString(36).slice(2)}.tmp`;
   writeFileSync(temp, text);
   renameSync(temp, path);
@@ -202,8 +219,14 @@ function atomically(path: string, text: string): void {
  * rather than about this code is written down under `fsSource()`'s own header.
  */
 async function changed(path: string, text: string, ok: () => boolean): Promise<void> {
+  // marked once, before the first write, so that an event from **any** of the
+  // twenty counts: a mark that moved with each re-apply would say "nothing since
+  // the last one", about the last 200 ms and not the four seconds the message
+  // claims
+  const canary = canaryOn(dirname(path));
+  canary.mark = canary.events;
   for (let tries = 0; tries < 20; tries++) {
-    atomically(path, text);
+    atomically(path, text, false);
     for (let waited = 0; waited < 200; waited += 10) {
       if (ok()) {
         return;
@@ -211,7 +234,10 @@ async function changed(path: string, text: string, ok: () => boolean): Promise<v
       await new Promise((r) => setTimeout(r, 10));
     }
   }
-  throw ranOut(`${text} to be applied to ${path}`);
+  const failure = await ranOut(`${text} to be applied to ${path}`, ok);
+  if (failure) {
+    throw failure;
+  }
 }
 
 describe('a real watch over a real atomic write', () => {
@@ -400,9 +426,12 @@ describe('a real watch over a real atomic write', () => {
 
     const seen: ConfigChange[] = [];
     const stop = config.watch((changes) => seen.push(...changes));
-    await changed(path, '{"a":2}', () => seen.length === 1);
+    try {
+      await changed(path, '{"a":2}', () => seen.length === 1);
+    } finally {
+      stop();
+    }
 
-    stop();
     atomically(path, '{"a":3}');
     // sequenced: a fresh watch sees the *next* write, so by the time that
     // arrives the stopped one has certainly had its chance at this one

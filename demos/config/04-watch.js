@@ -8,7 +8,7 @@ import { createConfig, json, object } from '@ttylabs/sigil/config';
  *
  * Needs no terminal: every line is `console.log`, so this is the same output
  * piped as it is on a screen. It writes its own files and awaits real events,
- * which is why it takes a couple of seconds rather than being instant.
+ * which is why it takes a few seconds rather than being instant.
  */
 import { mkdtempSync, renameSync, rmSync, watch, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -69,11 +69,20 @@ const platform = watch(root, { persistent: false }, () => {
 });
 
 /**
- * How long a step waits for the watcher, in milliseconds. It is the figure
- * `watch-real.test.ts` waits too (`WAIT` there): one number in two places, since a
- * demo cannot import from a package's `test/`.
+ * How long a step that expects a change waits for the watcher, in milliseconds.
+ * It is the figure `watch-real.test.ts` waits too (`WAIT` there): one number in two
+ * places, since a demo cannot import from a package's `test/`.
  */
 const WAIT = 4000;
+
+/**
+ * How long a step that expects silence waits. It is not the change figure: a wait
+ * for what must **not** happen is a fixed one, and what gives it a meaning is the
+ * next step's own change arriving. Kept short so that a run on a machine that
+ * delivers nothing -- every change step waiting out `WAIT` -- stays under the
+ * thirty seconds `demos.test.ts` allows a demo.
+ */
+const SETTLE = 2000;
 
 // the path form, which is what "reload when config changes" almost always means
 const stopPort = config.watch('server.port', ({ previous, value }) => {
@@ -109,9 +118,13 @@ const stopAll = config.watch((moved) => {
  * With a live platform and a dead watcher the second one still sees the event and
  * the step still throws, which is the check this demo is.
  *
+ * A step with no file in it, `apply()` of a layer that has none, expects `'now'`:
+ * it publishes synchronously and no platform is involved, so nothing excuses it
+ * and it throws on the spot.
+ *
  * @param {string} title - What the step is doing.
  * @param {() => unknown} change - The change to make.
- * @param {'change' | 'silence'} expect - What should happen.
+ * @param {'change' | 'silence' | 'now'} expect - What should happen.
  */
 async function step(title, change, expect) {
   console.log(`\n${title}`);
@@ -119,21 +132,28 @@ async function step(title, change, expect) {
   const told = delivered;
   await change();
 
-  for (let waited = 0; waited < WAIT && changes.length === 0; waited += 10) {
+  // by the clock rather than by counting ticks, which run long on a busy machine
+  const until = Date.now() + (expect === 'change' ? WAIT : expect === 'silence' ? SETTLE : 0);
+  while (Date.now() < until && changes.length === 0) {
     await new Promise((r) => setTimeout(r, 10));
   }
 
+  if (changes.length === 0 && delivered !== told && expect === 'change') {
+    // the platform reported something at the very end of the wait, so the watcher
+    // is owed its debounce before it is called dead
+    await new Promise((r) => setTimeout(r, 250));
+  }
+
   if (changes.length === 0) {
-    if (expect === 'change') {
-      if (delivered === told) {
-        console.log(
-          '  (the platform delivered no event for this, so there was nothing to publish)'
-        );
-        return;
-      }
-      throw new Error(`nothing was published for: ${title}`);
+    if (expect === 'silence') {
+      console.log('  (nothing was published)');
+      return;
     }
-    console.log('  (nothing was published)');
+    if (expect === 'change' && delivered === told) {
+      console.log('  (the platform delivered no event for this, so there was nothing to publish)');
+      return;
+    }
+    throw new Error(`nothing was published for: ${title}`);
   }
 }
 
@@ -210,7 +230,7 @@ await step(
 await step(
   'the runtime layer is re-applied, which has no file at all:',
   () => config.apply('runtime', { server: { port: 1234 } }),
-  'change'
+  'now'
 );
 
 stopPort();
