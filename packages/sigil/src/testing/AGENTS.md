@@ -2576,12 +2576,25 @@ written below about what grows is a list of places to look, not a measurement.
     ("The suite removes every directory it makes"), and what a run that was killed before
     its cleanup leaves behind. SIG-1254's orphaned `node` is the kind of job that does it.
 - **The cleanup to schedule, from a `launchd` job as the runner user and not from a job.**
-  A job's limit is 45 minutes (`timeout-minutes`), so a file in `$TMPDIR` or in a
-  runner's `_work/_temp` that has not changed for a day is not in use by any job, and
-  that is the whole of what makes the deletion safe.
-  - Daily: delete what is older than a day at the top level of `$TMPDIR` and of each
-    `_work/_temp`: `find "$TMPDIR" -mindepth 1 -maxdepth 1 -user "$USER" -mtime +1 -exec
-    rm -rf {} +`, run first with `-print` in place of `-exec` and read.
+  A job's limit is 45 minutes (`timeout-minutes`), so a folder **a job made** in which
+  nothing has changed for a day is not in use by any job. Both halves of that matter, and
+  the first version of this entry had neither:
+  - **Only what a job makes.** `$TMPDIR` is the temp folder of every process the runner
+    user runs -- the runner listener, `launchd` agents, `com.apple.*` items -- and the job
+    limit says nothing about those, so the cleanup takes a runner's `_work/_temp`, which only
+    jobs write, and in `$TMPDIR` only the names the suite makes: `sigil*`, which 656 of the
+    665 temporary-folder prefixes in the tree started with when this was written.
+  - **By the newest file inside, not the folder's own time.** A folder's mtime moves when
+    an entry is added or removed directly in it, not when a file deeper down is written,
+    so a top-level folder something is still writing into can look a day old.
+  - Daily, run first with `echo` in front of `rm` and read:
+    `find "$TMPDIR" -mindepth 1 -maxdepth 1 -user "$USER" -name 'sigil*' | while IFS= read -r d;
+    do [ -z "$(find "$d" -mmin -1440 -print -quit)" ] && rm -rf "$d"; done`, and the same over
+    each `_work/_temp` without `-name`. `-mmin -1440` is "changed in the last 24 hours",
+    said in minutes because `-mtime` rounds to whole days (`-mtime +1` is 48 hours, not one
+    day). Checked against BSD `find` on a scratch folder: a `sigil-` folder whose own time
+    was nine days old but held a file written that minute was kept, and a folder with another
+    name was not considered.
   - Weekly: `_diag` logs older than a week, and `pnpm store prune` while no job is
     running, since a prune that removes a package an install is reading fails that install.
     The runner supports a job-completed hook (`ACTIONS_RUNNER_HOOK_JOB_COMPLETED` in the
