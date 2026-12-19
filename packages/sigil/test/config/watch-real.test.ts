@@ -180,7 +180,11 @@ function scenario(name: string, body: () => Promise<void>, events = true): void 
  * `WAIT`.
  */
 async function until(what: string, ok: () => boolean): Promise<void> {
-  for (let waited = 0; waited < WAIT; waited += 10) {
+  // read from the clock: on a loaded machine a 10 ms tick runs long, so counting
+  // ticks waits far past `WAIT` and a stall reaches the test timeout instead of
+  // `ranOut()`
+  const end = Date.now() + WAIT;
+  while (Date.now() < end) {
     if (ok()) {
       return;
     }
@@ -220,14 +224,18 @@ function atomically(path: string, text: string, mark = true): void {
  */
 async function changed(path: string, text: string, ok: () => boolean): Promise<void> {
   // marked once, before the first write, so that an event from **any** of the
-  // twenty counts: a mark that moved with each re-apply would say "nothing since
+  // writes counts: a mark that moved with each re-apply would say "nothing since
   // the last one", about the last 200 ms and not the four seconds the message
   // claims
   const canary = canaryOn(dirname(path));
   canary.mark = canary.events;
-  for (let tries = 0; tries < 20; tries++) {
+  // one deadline for every re-apply, read from the clock for the reason `until()`
+  // gives, with the change written again every 200 ms of it
+  const end = Date.now() + WAIT;
+  while (Date.now() < end) {
     atomically(path, text, false);
-    for (let waited = 0; waited < 200; waited += 10) {
+    const next = Math.min(end, Date.now() + 200);
+    while (Date.now() < next) {
       if (ok()) {
         return;
       }
