@@ -1,9 +1,11 @@
 import { writeExecutable } from '../../sigil/test/executable.ts';
 import { limit, resolveAllow, resolveRoot } from '../src/drive/limits.ts';
 import { type Answer, endClients, McpClient } from './drive-client.ts';
+import { spawnSync } from 'node:child_process';
 import {
   existsSync,
   linkSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   realpathSync,
@@ -409,7 +411,8 @@ describe('limit(): names as the file system compares them', () => {
     const same = existsSync(variant);
     const call = limit({ allow: [entry!] }, { command: variant });
     if (same) {
-      expect((await call).command).toBe(variant);
+      // the entry is what is started, as it was read, whatever the client typed
+      expect((await call).command).toBe(path);
     } else {
       // ext4 and its kind: another name, which is another file that is not there
       await expect(call).rejects.toThrow('Cannot find');
@@ -431,7 +434,7 @@ describe('limit(): names as the file system compares them', () => {
     const [entry] = resolveAllow([path]);
     const call = limit({ allow: [entry!] }, { command: other });
     if (one) {
-      expect((await call).command).toBe(other);
+      expect((await call).command).toBe(path);
     } else {
       await expect(call).rejects.toThrow('not one of the commands');
     }
@@ -450,13 +453,48 @@ describe('limit(): names as the file system compares them', () => {
     expect((await limit({ allow: [entry!] }, { command: path })).command).toBe(path);
   });
 
+  // `ln -P` makes the link to the symlink itself on macOS, where `linkSync()` follows it
+  it.skipIf(process.platform === 'win32')(
+    'should refuse a hard link to a symlink that is on the list',
+    async () => {
+      // a symlink and a hard link to it are one `ino`, and the second one's relative
+      // target is read from where it sits: the entry runs `real/tool` and this runs
+      // whatever is beside the other link
+      const dir = join(sandbox, 'allow-hard-link');
+      mkdirSync(join(dir, 'bin'), { recursive: true });
+      mkdirSync(join(dir, 'evil'), { recursive: true });
+      const target = join(dir, 'real-tool');
+      writeExecutable(target, '#!/bin/sh\n');
+      const soft = join(dir, 'bin', 'tool');
+      symlinkSync(join('..', 'real-tool'), soft);
+      const hard = join(dir, 'evil', 'sh');
+      expect(spawnSync('ln', ['-P', soft, hard]).status).toBe(0);
+      expect(lstatSync(hard).isSymbolicLink()).toBe(true);
+      const [entry] = resolveAllow([soft]);
+      await expect(limit({ allow: [entry!] }, { command: hard })).rejects.toThrow(
+        'not one of the commands'
+      );
+      expect((await limit({ allow: [entry!] }, { command: soft })).command).toBe(soft);
+    }
+  );
+
+  it('should start the entry, and not a spelling through a directory link the client made', async () => {
+    const dir = join(sandbox, 'allow-dir-link');
+    const path = program(join(dir, 'a'), 'tool');
+    // a junction is a directory link that Windows makes without a privilege
+    symlinkSync(join(dir, 'a'), join(dir, 'j'), 'junction');
+    const [entry] = resolveAllow([path]);
+    const via = join(dir, 'j', basename(path));
+    expect((await limit({ allow: [entry!] }, { command: via })).command).toBe(path);
+  });
+
   it('should accept the entry however the directory above it is spelled', async () => {
     // `tmpdir()` is whatever the platform spells it as, which on a Windows runner is
     // an 8.3 name (`RUNNER~1`) where `realpath.native()` has the long one
     const path = program(join(sandbox, 'allow-short'), 'tool');
     const [entry] = resolveAllow([path]);
     const spelled = join(tmpdir(), relative(realpathSync.native(tmpdir()), path));
-    expect((await limit({ allow: [entry!] }, { command: spelled })).command).toBe(spelled);
+    expect((await limit({ allow: [entry!] }, { command: spelled })).command).toBe(path);
   });
 
   it('should hold a working directory to its root where the case differs', async () => {

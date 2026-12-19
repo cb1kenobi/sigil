@@ -9,7 +9,7 @@
 import type { StartOptions } from './session.ts';
 import { whichSync } from '@ttylabs/sigil/which';
 import { lstatSync, realpathSync, statSync } from 'node:fs';
-import { resolve, sep } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 
 /** What a server was started with. */
 export interface Limits {
@@ -98,24 +98,25 @@ function inside(root: string, path: string): boolean {
 }
 
 /**
- * What names a file for `--allow`: the file as the disk spells it, or, for a link,
- * which `onDisk()` would see through, the link's own identity.
+ * What names a file for `--allow`: the file as the disk spells it.
  *
  * A link is another name and is refused, and so is a hard link, which is the same
- * file under a name of its own (busybox acts on the name it is run by). So a
- * file's identity (`dev` and `ino`) is not what is compared for a file: it
- * calls every hard link the same. It is used for a link, whose own name `onDisk()`
- * would see through and which has no other way to be told from its spelling.
+ * file under a name of its own (busybox acts on the name it is run by). So the
+ * file's identity (`dev` and `ino`) is not what is compared: it calls every hard
+ * link the same, a hard link **to a symlink** included -- which shares the
+ * symlink's `ino`, and can sit beside a different target. A symbolic link is named
+ * by where it is, because `onDisk()` would see through it: the directory it is in
+ * as the disk spells it, and its own name as it was written. That is a case rule
+ * not asked, and the price is that a link spelled in another case than the entry
+ * is refused.
  *
  * @param path - A path.
  * @returns A key, or `undefined` where the path cannot be read.
  */
 function nameOf(path: string): string | undefined {
   try {
-    const info = lstatSync(path, { bigint: true });
-    if (info.isSymbolicLink()) {
-      // a file system that has no identity to give says 0 for it, and 0 is every file's
-      return info.ino === 0n ? undefined : `link:${info.dev}:${info.ino}`;
+    if (lstatSync(path).isSymbolicLink()) {
+      return `link:${join(onDisk(dirname(path)), basename(path))}`;
     }
     return `file:${onDisk(path)}`;
   } catch {
@@ -145,15 +146,17 @@ function same(entry: string, found: string): boolean {
  * server's own `PATH`, a path against `cwd` -- and compared with the entries,
  * which were resolved the same way when the server started, so `node` and
  * `/usr/local/bin/node` are one entry where `PATH` says they are, and two
- * spellings of one name are one entry as the file system reads them. The path
- * compared is the path returned, and it is what is started, so the `PATH` a
- * client puts in `env` does not change which program that is (it is still the
- * environment the program runs in).
+ * spellings of one name are one entry as the file system reads them. What is
+ * returned, and started, is the **entry** that matched and not the client's
+ * spelling of it: a spelling can go through a directory link the client made, and
+ * a link changed between the check and the spawn would start another file. The
+ * `PATH` a client puts in `env` does not change which program that is either (it
+ * is still the environment the program runs in).
  *
  * @param entries - What `resolveAllow()` read.
  * @param command - What the client asked to run.
  * @param cwd - Where it will run, which a relative path resolves against.
- * @returns The absolute path to start.
+ * @returns The entry to start.
  * @throws Where the command is not there, or is not on the list.
  */
 function allowed(entries: readonly string[], command: string, cwd: string): string {
@@ -161,12 +164,13 @@ function allowed(entries: readonly string[], command: string, cwd: string): stri
   if (found === undefined) {
     throw new Error(`Cannot find ${JSON.stringify(command)}, in ${cwd} or on the server's PATH`);
   }
-  if (!entries.some((entry) => same(entry, found))) {
+  const entry = entries.find((one) => same(one, found));
+  if (entry === undefined) {
     throw new Error(
       `${JSON.stringify(command)} (${found}) is not one of the commands this server runs: ${entries.join(', ')}`
     );
   }
-  return found;
+  return entry;
 }
 
 /**
