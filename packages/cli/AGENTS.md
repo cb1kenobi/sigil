@@ -11778,7 +11778,7 @@ same `structuredContent`. The code is `src/drive/screenshot.ts`.
 - **A format and not a tool.** The tool list stays at seven, the description grows by one
   sentence, and an agent already knows where the screen comes from. `app_keys`, `app_type`,
   `app_wait` and `app_resize` keep `text` and `styled` and refuse `png` (their schema does not
-  list it, and one passed anyway is refused after the call has acted, as any bad `format` always was on them): an image after every key is a cost nobody asked for, and the way to see the result
+  list it, and one passed anyway is refused before the call sends anything, as every argument of theirs is): an image after every key is a cost nobody asked for, and the way to see the result
   of one is `app_screen` after it.
 - **The adapter is a view, and it lives here.** `EmulatorGrid` is a `CellGrid` over an emulator
   because a `Line`'s `fg`, `bg` and `attrs` already are the canvas's colour numbering and
