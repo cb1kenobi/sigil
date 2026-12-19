@@ -54,8 +54,8 @@
  * what a test said about itself" in packages/sigil/src/testing/AGENTS.md): one row per note, with its
  * run, job (OS, node, runner, as above, and the attempt in `--json`) and test, newest run first.
  * It honours `--os`, `--node`, `--file` and `--test`, and its summary line counts the
- * jobs those leave, the same set as the rows. It is not `--platform-silent` and is refused
- * with it, and `--top` and `--sort` mean nothing to it.
+ * jobs the first two leave, the same set as the rows. It is not `--platform-silent` and is
+ * refused with it, and `--top`, `--sort` and `--files` mean nothing to it.
  *
  * Options
  *
@@ -384,11 +384,22 @@ function collectNotes(artifacts, runners, filter) {
   rows.sort(
     (a, b) =>
       Number(b.run) - Number(a.run) ||
+      b.run.localeCompare(a.run) ||
       a.os.localeCompare(b.os) ||
       b.node - a.node ||
       b.attempt - a.attempt
   );
   return { rows, jobs };
+}
+
+/**
+ * Text for a terminal: whitespace folded to one space, and every other control character
+ * written as `\xNN`, because a note is a test's own words and may quote a child's output.
+ */
+function printable(text) {
+  return text
+    .replace(/\s+/g, ' ')
+    .replace(/\p{Cc}/gu, (char) => `\\x${char.charCodeAt(0).toString(16).padStart(2, '0')}`);
 }
 
 /** The text of `collectNotes()`'s rows: the note is last and unpadded, with its whitespace folded. */
@@ -399,8 +410,8 @@ function notesTable(rows, width) {
     row.os,
     row.node,
     row.runner,
-    shorten(`${row.file} > ${row.test}`, width),
-    row.note.replace(/\s+/g, ' '),
+    shorten(printable(`${row.file} > ${row.test}`), width),
+    printable(row.note),
   ]);
   const sizes = head.map((text, column) =>
     body.reduce((widest, line) => Math.max(widest, line[column].length), text.length)

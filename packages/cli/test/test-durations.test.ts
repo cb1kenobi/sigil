@@ -991,3 +991,91 @@ describe('the script that lists the notes', () => {
     expect(result.stderr).toContain('--notes and --platform-silent');
   });
 });
+
+/**
+ * What `--notes` does with a file that names no runner (one from before SIG-1310), a re-run of a
+ * job, and a note with a control character in it. Offline, so `gh` is never asked: the run's
+ * jobs are in the `.jobs.json` `gh api` would have kept.
+ */
+describe('the script that lists the notes of older files', () => {
+  let dir: string;
+  const ESC = String.fromCharCode(0x1b);
+
+  function put(run: string, name: string, notes: string[]): void {
+    const where = join(dir, run, name);
+    mkdirSync(where, { recursive: true });
+    writeFileSync(
+      join(where, 'test-durations.json'),
+      JSON.stringify({
+        ...artifactOf('darwin', '22.19.0', []),
+        notes: true,
+        modules: [
+          {
+            project: '@ttylabs/sigil',
+            file: 'test/a.test.ts',
+            ms: 1,
+            tests: [['a very long name of a test', 's', 0, 0, notes]],
+          },
+        ],
+      })
+    );
+  }
+
+  function readNotes(...args: string[]): string {
+    const result = spawnSync(
+      process.execPath,
+      [reader, '--offline', '--dir', dir, '--notes', ...args],
+      { encoding: 'utf-8' }
+    );
+    expect(result.stderr).toBe('');
+    expect(result.status).toBe(0);
+    return result.stdout;
+  }
+
+  beforeAll(() => {
+    dir = tempDir('sigil-test-durations-notes-old-');
+    // a re-run is its own job and on another runner, and an older file is named by its jobs file
+    mkdirSync(join(dir, '6002'), { recursive: true });
+    writeFileSync(
+      join(dir, '6002', '.jobs.json'),
+      JSON.stringify(
+        [1, 2].map((attempt) => ({
+          name: 'Test on node 22 and macos-latest',
+          attempt,
+          runner: `yojimbo-${attempt}`,
+          hosted: false,
+        }))
+      )
+    );
+    put('6002', 'test-durations-node22-macOS-a1', ['first attempt']);
+    put('6002', 'test-durations-node22-macOS-a2', [`${ESC}[31mred${ESC}[0m\tand\n  tabbed`]);
+    // no jobs file for this run: no runner to name
+    put('6001', 'test-durations-node22-macOS-a1', ['nowhere']);
+  });
+
+  it('should name the runner from the run jobs file, and say ? where there is none', () => {
+    const rows = (
+      JSON.parse(readNotes('--json')) as { run: string; attempt: number; runner: string }[]
+    ).map((row) => [row.run, row.attempt, row.runner]);
+    // a re-run comes before the attempt it re-ran
+    expect(rows).toEqual([
+      ['6002', 2, 'yojimbo-2'],
+      ['6002', 1, 'yojimbo-1'],
+      ['6001', 1, '?'],
+    ]);
+  });
+
+  it('should write a control character to the table as an escape and keep the line whole', () => {
+    const body = readNotes().trim().split('\n').slice(2);
+    expect(body).toHaveLength(3);
+    expect(body[0]).toMatch(/\\x1b\[31mred\\x1b\[0m and tabbed$/);
+    expect(readNotes()).not.toContain(ESC);
+    // JSON has its own escape for it
+    expect((JSON.parse(readNotes('--json')) as { note: string }[])[0]!.note).toContain(ESC);
+  });
+
+  it('should cut the test column to --width', () => {
+    expect(readNotes('--width', '12').split('\n')[2]).toContain('…');
+    expect(readNotes('--width', '12')).not.toContain('a very long name of a test');
+  });
+});

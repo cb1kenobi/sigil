@@ -1900,6 +1900,8 @@ was excused is counted" in `packages/sigil/src/config/AGENTS.md`.
   runs, one row each: run, OS, node, runner, the test (`file > name`) and the note with its
   whitespace folded to one line, newest run first. Decisions, each over what
   `--platform-silent` already does so that the two read alike:
+  - **A control character in a note is printed as `\xNN`**, since a note is a test's words and
+    may quote a child's output; `--json` escapes it as JSON does.
   - **Every note, not only the platform-silent ones.** A note is what the reporter keeps it as,
     a non-empty string; the reader filters nothing by phrase, which is the point of it, and
     `--test` or `--file` is how a reader narrows to one test. A job that left none has no
@@ -1910,15 +1912,16 @@ was excused is counted" in `packages/sigil/src/config/AGENTS.md`.
     the jobs under `--notes` exactly when it would be under `--platform-silent`.
   - **`--os` and `--node` as the other modes; `--file` and `--test` as the durations
     table**, matched case-insensitively against `project file` and the test's name.
-    `--top` and `--sort` mean nothing here and are ignored, `--width` shortens the test column
+    `--top`, `--sort` and `--files` mean nothing here and are not used (`--sort` is still checked), `--width` shortens the test column
     and `--json` prints the rows with the file, state and attempt as well.
   - **The summary line counts the filtered set.** `--os` and `--node` decide which jobs are
     in, and the line says that many jobs and as many notes as there are rows -- it is the
     count of the table under it. `--platform-silent`'s own line had said `artifacts.length`
     for its jobs, which is every file read whatever the filter said; it is the sum of the
-    rows now, and a test pins both. `--file` and `--test` narrow the notes and not the jobs.
+    rows now, and a test pins both. The durations table's own line still says every file read
+    (`artifacts.length`) and is left alone, since it is about cases. `--file` and `--test` narrow the notes and not the jobs.
   - **Newest run first is a sort and not the order the runs were named in**: an id grows
-    with time, so `--notes` sorts on it and then on OS, node (newest first) and attempt, and
+    with time, so `--notes` sorts on it and then on OS, node and attempt (node and attempt newest first, so a re-run precedes the first attempt), and
     keeps a job's own notes in the order its file has them. A run named by hand in any
     order comes out the same.
   - **It is a table of its own and is refused with `--platform-silent`.** Two tables in one
