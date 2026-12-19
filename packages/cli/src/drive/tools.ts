@@ -78,6 +78,25 @@ function text(args: Record<string, unknown>, name: string): string {
 }
 
 /**
+ * An argument that, when there, must be a boolean. A client need not enforce the
+ * schema, and reading `"true"` as false does the opposite of what was asked
+ * without saying so: `paste` types the text key by key, so every line break is
+ * an Enter, and `force` hangs up a program the agent meant to kill.
+ *
+ * @param args - The call's arguments.
+ * @param name - Which one.
+ * @returns It, or `false` where it is not there.
+ * @throws Where it is there and not a boolean.
+ */
+function flag(args: Record<string, unknown>, name: string): boolean {
+  const value = args[name] ?? false;
+  if (typeof value !== 'boolean') {
+    throw new TypeError(`Expected ${name} to be true or false`);
+  }
+  return value;
+}
+
+/**
  * An argument that, when there, must be a whole number in a range.
  *
  * @param args - The call's arguments.
@@ -103,25 +122,54 @@ function whole(
   return value;
 }
 
+/** How a call asked for the screen it gets back. */
+interface ScreenOptions {
+  format: 'styled' | 'text';
+  scrollback: number | undefined;
+}
+
+/**
+ * Reads `format` and `scrollback` off a call. A tool that sends something to
+ * the program reads them **before** it sends: a bad value refused after the
+ * keys went through reads to the agent as nothing having happened, and the
+ * retry presses them twice.
+ *
+ * @param args - The call's arguments.
+ * @returns The options `screenResult()` takes.
+ */
+function screenOptions(args: Record<string, unknown>): ScreenOptions {
+  const format = args.format ?? 'text';
+  if (format !== 'text' && format !== 'styled') {
+    throw new TypeError('Expected format to be "text" or "styled"');
+  }
+  return { format, scrollback: whole(args, 'scrollback', 0, 100_000) };
+}
+
+/**
+ * Reads `settle_ms` off a call, before anything is sent, for the reason
+ * `screenOptions()` gives.
+ *
+ * @param args - The call's arguments.
+ * @returns How long the output has to be quiet, in milliseconds.
+ */
+function settleMs(args: Record<string, unknown>): number {
+  return whole(args, 'settle_ms', 0, SETTLE_CAP_MS) ?? DEFAULT_SETTLE_MS;
+}
+
 /**
  * The screen as a tool result: the text, and the facts about it in
  * `structuredContent` -- without the lines, which would be said twice.
  *
  * @param session - The session.
- * @param args - The call's arguments, for `format` and `scrollback`.
+ * @param options - What `screenOptions()` read off the call.
  * @param waited - What a wait came to, to say beside the cursor.
  * @returns The result.
  */
 function screenResult(
   session: Session,
-  args: Record<string, unknown>,
+  { format, scrollback }: ScreenOptions,
   waited?: { reason: WaitReason; waitedMs: number }
 ): ToolResult {
-  const format = args.format ?? 'text';
-  if (format !== 'text' && format !== 'styled') {
-    throw new TypeError('Expected format to be "text" or "styled"');
-  }
-  const scrollback = whole(args, 'scrollback', 0, 100_000);
   const { emulator, exit } = session;
   let body = screenText(emulator, exit, { scrollback });
   if (waited !== undefined) {
@@ -154,18 +202,13 @@ function screenResult(
 
 /**
  * Lets what was just sent land: waits for the output to go quiet, for as long
- * as `settle_ms` says and no longer than the cap.
+ * as `settle_ms` said and no longer than the cap.
  *
  * @param session - The session.
- * @param args - The call's arguments.
+ * @param idleMs - What `settleMs()` read off the call.
  * @param signal - Ends the wait early.
  */
-async function settle(
-  session: Session,
-  args: Record<string, unknown>,
-  signal: AbortSignal
-): Promise<void> {
-  const idleMs = whole(args, 'settle_ms', 0, SETTLE_CAP_MS) ?? DEFAULT_SETTLE_MS;
+async function settle(session: Session, idleMs: number, signal: AbortSignal): Promise<void> {
   if (idleMs > 0) {
     await session.wait({ idleMs, signal, timeoutMs: SETTLE_CAP_MS });
   }
@@ -338,9 +381,12 @@ export function driveTools(sessions: Sessions): ProtocolTool[] {
       name: 'app_keys',
       run: async (args, signal) => {
         const session = sessions.get(args.session);
-        session.press(text(args, 'keys'));
-        await settle(session, args, signal);
-        return screenResult(session, args);
+        const keys = text(args, 'keys');
+        const options = screenOptions(args);
+        const idleMs = settleMs(args);
+        session.press(keys);
+        await settle(session, idleMs, signal);
+        return screenResult(session, options);
       },
       title: 'Press keys',
     }),
@@ -365,9 +411,13 @@ export function driveTools(sessions: Sessions): ProtocolTool[] {
       name: 'app_type',
       run: async (args, signal) => {
         const session = sessions.get(args.session);
-        session.type(text(args, 'text'), args.paste === true);
-        await settle(session, args, signal);
-        return screenResult(session, args);
+        const typed = text(args, 'text');
+        const paste = flag(args, 'paste');
+        const options = screenOptions(args);
+        const idleMs = settleMs(args);
+        session.type(typed, paste);
+        await settle(session, idleMs, signal);
+        return screenResult(session, options);
       },
       title: 'Type text',
     }),
@@ -388,7 +438,7 @@ export function driveTools(sessions: Sessions): ProtocolTool[] {
         type: 'object',
       },
       name: 'app_screen',
-      run: async (args) => screenResult(sessions.get(args.session), args),
+      run: async (args) => screenResult(sessions.get(args.session), screenOptions(args)),
       title: 'Read the screen',
     }),
 
@@ -442,8 +492,10 @@ export function driveTools(sessions: Sessions): ProtocolTool[] {
         if (wanted === '') {
           throw new TypeError('Expected text to be something to wait for, not an empty string');
         }
+        const options = screenOptions(args);
+        const exit = flag(args, 'exit');
         let idleMs = whole(args, 'idle_ms', 1, MAX_TIMEOUT_MS);
-        if (idleMs === undefined && wanted === undefined && args.exit !== true) {
+        if (idleMs === undefined && wanted === undefined && !exit) {
           idleMs = DEFAULT_IDLE_MS;
         }
         const waited = await session.wait({
@@ -452,7 +504,7 @@ export function driveTools(sessions: Sessions): ProtocolTool[] {
           text: wanted,
           timeoutMs: whole(args, 'timeout_ms', 1, MAX_TIMEOUT_MS) ?? DEFAULT_TIMEOUT_MS,
         });
-        return screenResult(session, args, waited);
+        return screenResult(session, options, waited);
       },
       title: 'Wait for the screen',
     }),
@@ -477,9 +529,13 @@ export function driveTools(sessions: Sessions): ProtocolTool[] {
       name: 'app_resize',
       run: async (args, signal) => {
         const session = sessions.get(args.session);
-        session.resize(sizeOf(args.cols, undefined, 'cols'), sizeOf(args.rows, undefined, 'rows'));
-        await settle(session, args, signal);
-        return screenResult(session, args);
+        const cols = sizeOf(args.cols, undefined, 'cols');
+        const rows = sizeOf(args.rows, undefined, 'rows');
+        const options = screenOptions(args);
+        const idleMs = settleMs(args);
+        session.resize(cols, rows);
+        await settle(session, idleMs, signal);
+        return screenResult(session, options);
       },
       title: 'Resize',
     }),
@@ -504,9 +560,11 @@ export function driveTools(sessions: Sessions): ProtocolTool[] {
         // read before the hangup: a full-screen program leaves the alternate
         // screen as it ends, so what it was showing is gone from the emulator
         // by the time it has exited
-        const before = screenResult(session, { scrollback: args.scrollback });
-        const { exit } = await sessions.stop(args.session, args.force === true);
-        const after = screenResult(session, { scrollback: args.scrollback });
+        const options = screenOptions({ scrollback: args.scrollback });
+        const force = flag(args, 'force');
+        const before = screenResult(session, options);
+        const { exit } = await sessions.stop(args.session, force);
+        const after = screenResult(session, options);
         const body = (result: ToolResult): string => {
           const first = result.content[0];
           return first?.type === 'text' ? first.text : '';
