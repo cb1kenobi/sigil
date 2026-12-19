@@ -318,6 +318,39 @@ describe('sigil mcp', () => {
         await client.exited;
       }
     );
+
+    it(
+      'should send nothing to the program when a call is refused, so a retry does not send it twice',
+      { timeout: SLOW },
+      async () => {
+        const { client, id } = await started(process.execPath, [fixture('echo.mjs')]);
+        await client.text('app_wait', { session: id, text: 'ready', timeout_ms: BOOT });
+
+        // a client need not enforce the schema, and each of these is refused only
+        // once what it was to send has been checked along with everything else
+        const refused = await Promise.all([
+          client.call('app_keys', { format: 'Styled', keys: 'k', session: id }),
+          client.call('app_keys', { keys: 'e', session: id, settle_ms: 999_999 }),
+          client.call('app_type', { scrollback: -1, session: id, text: 't' }),
+          client.call('app_type', { format: 'html', session: id, text: 'u' }),
+          // read as false, this would type the text key by key, its line break an Enter
+          client.call('app_type', { paste: 'true', session: id, text: 'p\n' }),
+          client.call('app_wait', { exit: 'true', session: id }),
+          client.call('app_stop', { force: 1, session: id }),
+          client.call('app_resize', { cols: 50, rows: 12, session: id, settle_ms: -1 }),
+        ]);
+        for (const answer of refused) {
+          expect(answer.isError).toBe(true);
+        }
+
+        await client.text('app_type', { session: id, text: 'done\n' });
+        const screen = await client.text('app_wait', { session: id, text: 'got:' });
+        expect(screen).toContain('got:done');
+        expect(screen).not.toContain('size 50x12');
+        client.close();
+        await client.exited;
+      }
+    );
   });
 });
 
