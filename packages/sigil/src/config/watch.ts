@@ -98,8 +98,8 @@ const MIN_INTERVAL = 10;
  * `AGENTS.md`. The re-read is what makes that a delay instead of a loss, so it
  * has to land **after** the new stream is up: the file it reads then holds
  * whatever the old one dropped. A hundred is ten times what a restart took on the
- * macOS runner at a load of four to seven per CPU (about 10 ms, 0 of 120 lost; see
- * `AGENTS.md`) and `debounce` adds its own wait on top, so the read happens a
+ * macOS runner at a load of four to seven per CPU (about 10 ms or less in all but
+ * one of 240 trials, and 0 of 120 lost by the real watcher; see `AGENTS.md`) and `debounce` adds its own wait on top, so the read happens a
  * debounce after this -- or at this, where an event's read was already waiting
  * and this one yielded to it; never before.
  *
