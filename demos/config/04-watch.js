@@ -10,7 +10,7 @@ import { createConfig, json, object } from '@ttylabs/sigil/config';
  * piped as it is on a screen. It writes its own files and awaits real events,
  * which is why it takes a couple of seconds rather than being instant.
  */
-import { mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, renameSync, rmSync, watch, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -56,6 +56,25 @@ function atomically(path, text) {
 /** What the whole-view handler last reported, so a step can say nothing moved. */
 let changes = [];
 
+// a second `fs.watch` on the same directory, counting what the platform delivered.
+// It is the control for one question a missing publish cannot answer alone: on a
+// machine that is not delivering events -- measured on a loaded macOS runner, where
+// a bare `fs.watch` saw a write seconds late or not at all -- the config watcher
+// publishes nothing because it was told nothing, which is no evidence about the
+// watcher. See "A config watcher on a machine that is not delivering events" in
+// packages/sigil/src/config/AGENTS.md
+let delivered = 0;
+const platform = watch(root, { persistent: false }, () => {
+  delivered++;
+});
+
+/**
+ * How long a step waits for the watcher, in milliseconds. It is the figure
+ * `watch-real.test.ts` waits too (`WAIT` there): one number in two places, since a
+ * demo cannot import from a package's `test/`.
+ */
+const WAIT = 4000;
+
 // the path form, which is what "reload when config changes" almost always means
 const stopPort = config.watch('server.port', ({ previous, value }) => {
   console.log(`  [server.port] ${previous} -> ${value}`);
@@ -83,6 +102,13 @@ const stopAll = config.watch((moved) => {
  * survived it is the next step's own change arriving -- which is the same
  * sequencing the tests use for a negative, since the steps run in order.
  *
+ * What is thrown is a watcher that was **told** and said nothing. A step whose
+ * write the platform never reported -- the second `fs.watch` above saw no event
+ * within the wait -- is printed as such and carries on, since the config watcher is
+ * the same `fs.watch` on the same directory and cannot have been told either.
+ * With a live platform and a dead watcher the second one still sees the event and
+ * the step still throws, which is the check this demo is.
+ *
  * @param {string} title - What the step is doing.
  * @param {() => unknown} change - The change to make.
  * @param {'change' | 'silence'} expect - What should happen.
@@ -90,14 +116,21 @@ const stopAll = config.watch((moved) => {
 async function step(title, change, expect) {
   console.log(`\n${title}`);
   changes = [];
+  const told = delivered;
   await change();
 
-  for (let waited = 0; waited < 2000 && changes.length === 0; waited += 10) {
+  for (let waited = 0; waited < WAIT && changes.length === 0; waited += 10) {
     await new Promise((r) => setTimeout(r, 10));
   }
 
   if (changes.length === 0) {
     if (expect === 'change') {
+      if (delivered === told) {
+        console.log(
+          '  (the platform delivered no event for this, so there was nothing to publish)'
+        );
+        return;
+      }
       throw new Error(`nothing was published for: ${title}`);
     }
     console.log('  (nothing was published)');
@@ -182,6 +215,7 @@ await step(
 
 stopPort();
 stopAll();
+platform.close();
 
 console.log('\nstopped. The file can change now and nothing is told:');
 atomically(user, '{ "editor": { "theme": "light" } }');
