@@ -9,7 +9,7 @@
 import type { StartOptions } from './session.ts';
 import { whichSync } from '@ttylabs/sigil/which';
 import { lstatSync, realpathSync, statSync } from 'node:fs';
-import { dirname, resolve, sep } from 'node:path';
+import { resolve, sep } from 'node:path';
 
 /** What a server was started with. */
 export interface Limits {
