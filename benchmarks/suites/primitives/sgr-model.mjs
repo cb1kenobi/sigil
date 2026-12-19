@@ -119,13 +119,18 @@ export function draw(text) {
   let at = 0;
   while (at < text.length) {
     if (text[at] === ESC && text[at + 1] === '[') {
-      const end = /^[\d;:]*[\x40-\x7e]/.exec(text.slice(at + 2));
+      // ECMA-48's shape: parameter bytes, then intermediate bytes, then a final
+      // byte. The parameter bytes include the private markers `<=>?`, so a cursor
+      // hide (`?25l`) is one sequence and not text
+      const end = /^[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]/.exec(text.slice(at + 2));
       if (end === null) {
         at += 2;
         continue;
       }
       const body = end[0];
-      if (body.endsWith('m')) {
+      // only plain parameters before an `m` make an SGR: `>4;2m` is xterm's
+      // modifyOtherKeys, which ends in the same byte and draws nothing
+      if (/^[\d;:]*m$/.test(body)) {
         applySgr(state, body.slice(0, -1));
       }
       at += 2 + body.length;

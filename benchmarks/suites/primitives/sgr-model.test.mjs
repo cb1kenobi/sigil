@@ -62,6 +62,15 @@ describe('the SGR model', () => {
     expect(visible(`a${ESC}[2Kb`)).toBe('ab');
   });
 
+  it('should draw nothing for a private-mode sequence, and not read one as a style', () => {
+    // `?` is a parameter byte, so a cursor hide is a sequence whole; `>4;2m` ends
+    // in `m` and is not an SGR
+    expect(visible(`a${ESC}[?25lb${ESC}[?25h`)).toBe('ab');
+    expect(visible(`a${ESC}[>4;2mb`)).toBe('ab');
+    expect(appearance(`a${ESC}[>4;2mb`)).toBe(appearance('ab'));
+    expect(visible(`a${ESC}[1 qb`)).toBe('ab');
+  });
+
   it('should see the newline as inside a style, which is what bleeding is', () => {
     const open = `${ESC}[31ma\nb${ESC}[39m`;
     const closed = `${ESC}[31ma${ESC}[39m\n${ESC}[31mb${ESC}[39m`;
