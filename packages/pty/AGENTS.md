@@ -203,13 +203,15 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   `holdSlave()`, and its own behavior on macOS under a blocked host was not asked about.
 
 - **On macOS the hold is taken after the output has been read, because a hold taken late
-  throws it away (SIG-1309).** `drive-limits.test.ts` in `packages/cli` failed once on the
-  macOS runner, on Node 24: `app_wait` on a program that prints one line, `where.mjs`, and
+  throws it away (SIG-1309).** `drive-limits.test.ts` in `packages/cli` (on the SIG-1288 branch,
+  not yet on `main`) failed once on the macOS runner, on Node 24: `app_wait` on a program that prints one line, `where.mjs`, and
   ends answered `cursor row 0 col 0 | exited with code 0 | waited 205 ms: the program ended`
   over a screen with nothing on it. The emulator is not where it was lost:
   `spawnInEmulator()` detaches at the exit, and node-pty reports that only once the terminal
-  has closed. The hold is, and the failing run's own number fits it: **205 ms is node-pty's
-  200 ms timer**, which is how it reports an exit when the terminal never closes by itself.
+  has closed. The cause is the hold, or the discard it exists for, and the failing run's own number is
+  consistent with both: **205 ms is about node-pty's 200 ms timer**, which is how it reports an
+  exit when the terminal never closes by itself, and that is what a flushed terminal does.
+  Which of the two it was cannot be told from the log; see what the drain does not reach.
 
   `holdSlave()` opens the slave by name after `spawn()` returns, and the child is running
   from inside `spawn()`. Opened after the child has ended, that open **flushes what the
@@ -221,13 +223,13 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   node-pty directly, the host blocked synchronously between the spawn and the open and then
   reading as usual:
 
-  | child                                 | block before the open                     | output delivered |
-  | ------------------------------------- | ----------------------------------------- | ---------------- |
-  | `/bin/echo hi`                        | 0 ms                                      | 8 of 8           |
-  | `/bin/echo hi`                        | 3 ms, 6 ms                                | 7 of 8, 5 of 8   |
-  | `/bin/echo hi`                        | 10 ms, 15 ms, 20 ms, 30 ms, 50 ms, 100 ms | 0 of 8 each      |
-  | `node where.mjs` (about 30 ms to end) | 20 ms                                     | 1 of 1           |
-  | `node where.mjs`                      | 40 ms, 60 ms, 100 ms, and up to 2 s       | 0 of 1 each      |
+  | child                                 | block before the open                     | runs delivered |
+  | ------------------------------------- | ----------------------------------------- | -------------- |
+  | `/bin/echo hi`                        | 0 ms                                      | 8 of 8         |
+  | `/bin/echo hi`                        | 3 ms, 6 ms                                | 7 of 8, 5 of 8 |
+  | `/bin/echo hi`                        | 10 ms, 15 ms, 20 ms, 30 ms, 50 ms, 100 ms | 0 of 8 each    |
+  | `node where.mjs` (about 30 ms to end) | 20 ms                                     | 1 of 1         |
+  | `node where.mjs`                      | 40 ms, 60 ms, 100 ms, and up to 2 s       | 0 of 1 each    |
 
   The same child with **no** hold and a block of 100, 300 and 500 ms was read whole, and lost
   at 650 and 800 ms, which is SIG-1243's discard; so it is the open, and not the child's end,
@@ -250,16 +252,20 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
 
   What closes it is reading before opening. `drainMaster()` reads the master's descriptor
   (node-pty's `fd`, untyped like `ptsName`, and non-blocking: an empty read is `EAGAIN`,
-  measured) synchronously until it would wait or is hung up, and `spawnNode()` hands what it
-  got to `deliver` on the next tick, which is after the caller has the child and before the
-  event loop can read anything, so a listener added in the same turn sees it first and in
-  order. The same blocks as in the table, with the drain, delivered 8 of 8 at 10, 50 and 200
-  ms; and the stress above lost **2 of 240** against 8 of 240. It is macOS only, with
+  measured) synchronously until it would wait or is hung up, and `spawnNode()` holds what it
+  got and hands it to `deliver` in front of the first thing the event loop reports, a chunk
+  or the exit. That is when output was always first delivered, so a listener added at any
+  point before the loop turns sees all of it in order; a `nextTick` was tried and narrowed
+  that to a listener added in the same turn, which an `await` before `onData()` misses. The same blocks as in the table, with the drain, delivered 8 of 8 at 10, 50 and 200
+  ms; and the stress above lost **2 of 240** (3 of 240 on a rerun after the review) against 8 of 240. `exited` is still late on that path, by about 210 ms after the hold, because the open has already kept the terminal from closing and node-pty gives up on it by its timer; the output is complete when it arrives. It is macOS only, with
   `discardsUnreadOutput()`: Linux keeps what was written until it is read, and its
   descriptor was not measured to be non-blocking, so a read there could wait for ever.
 
-  **What it does not close is written down rather than hidden: a child that writes after the
-  read and ends before the open still loses that part.** The window is two adjacent calls,
+  **What it does not close is written down rather than hidden.** A host away for about 600 ms
+  after the child ended loses the output before there is a hold to take, which is SIG-1243's
+  discard, and a read finds nothing: with the host blocked between the spawn and the open,
+  `/bin/echo` was recovered at 500, 560 and 590 ms and not at 610 ms and up. And a child
+  that writes after the read and ends before the open still loses that part. The window is two adjacent calls,
   so it takes a host that is descheduled in exactly there and a child quick enough to end
   while it is, which is the 2 of 240 above and not a thing the unloaded runs ever showed. The
   hold cannot be taken any earlier, because node-pty gives no terminal until it has started

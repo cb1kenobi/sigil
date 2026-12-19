@@ -274,20 +274,24 @@ describe('spawn() under Node', () => {
           chunks.push(data);
         },
         (pid) => {
-          // where the child cannot be asked, half a second is far longer than a node takes to
-          // start and end, and on a machine too busy for that the test passes having
-          // asked nothing, which is the one way it can be quiet and wrong
+          // where the child cannot be asked, a quarter of a second is far longer than a node
+          // takes to start and end, and on a machine too busy for that the test passes having
+          // asked nothing, which is the one way it can be quiet and wrong. Not longer: macOS
+          // throws unread output away about 600 ms after the child ends, before any hold
+          // could exist, and a block that reached it would fail for that instead
           const pause = new Int32Array(new SharedArrayBuffer(4));
           const start = Date.now();
           while (
             process.platform === 'linux'
               ? !ended(pid) && Date.now() < start + 10_000
-              : Date.now() < start + 500
+              : Date.now() < start + 250
           ) {
             Atomics.wait(pause, 0, 0, 5);
           }
         }
       );
+      // nothing is handed over before the event loop reports something, as ever
+      expect(chunks).toHaveLength(0);
       let atExit = '';
       const exit = await backend.exited.then((e) => {
         atExit = Buffer.concat(chunks).toString();

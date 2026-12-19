@@ -223,7 +223,7 @@ export function nodeExit(exit: { exitCode: number; signal?: number }): PtyExit {
  *
  * @param launch - What to run, and where and at what size.
  * @param deliver - Called with everything the child writes.
- * @param afterSpawn - Called with the child's pid once it has been started and before this has done
+ * @param afterSpawn - Called with the child's pid (which Windows learns later, so 0 there) once it has been started and before this has done
  * anything about its terminal. It is a seam for a test, which blocks in it as a host the
  * scheduler took away at the one moment that matters would have been blocked.
  */
@@ -261,19 +261,20 @@ export function spawnNode(
   }
   afterSpawn?.(child.pid);
   // read before the terminal is held, for what a late hold would throw away: see
-  // `drainMaster()`. It is delivered on the next tick, which is after the caller has been
-  // handed the child and before the event loop can read anything, so a listener added in
-  // the same turn sees it first and in order
-  const early = discardsUnreadOutput(process.platform) ? drainMaster(child) : [];
-  if (early.length > 0) {
-    process.nextTick(() => {
-      for (const chunk of early) {
-        deliver(chunk);
-      }
-    });
-  }
+  // `drainMaster()`. It is delivered with the first thing the event loop reports, a chunk
+  // or the exit, and in front of it: that is when output was always first delivered, so a
+  // listener added at any point before the loop turns still sees all of it, in order
+  let early = discardsUnreadOutput(process.platform) ? drainMaster(child) : [];
+  const flushEarly = (): void => {
+    const chunks = early;
+    early = [];
+    for (const chunk of chunks) {
+      deliver(chunk);
+    }
+  };
   // opened before anything is read, which is before the hangup of a child that has already
-  // ended can be seen: the kernel asks whether the terminal is hung up when it is polled
+  // ended can be seen on Linux: the kernel asks whether the terminal is hung up when it is
+  // polled
   const release =
     endsReadAtHangup(process.versions.uv, process.platform) ||
     discardsUnreadOutput(process.platform)
@@ -281,12 +282,14 @@ export function spawnNode(
       : undefined;
   const encoder = new TextEncoder();
   child.onData((data) => {
+    flushEarly();
     deliver(typeof data === 'string' ? encoder.encode(data) : data);
   });
   const exited = new Promise<PtyExit>((resolve) => {
     // node-pty reports the exit once the terminal's output has been read to its end,
     // so nothing the child wrote is still on its way
     child.onExit((exit) => {
+      flushEarly();
       release?.();
       resolve(nodeExit(exit));
       if (windows) {
