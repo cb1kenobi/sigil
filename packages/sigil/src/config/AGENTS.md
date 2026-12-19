@@ -2267,9 +2267,61 @@ that suspicion, and **it is real, on macOS, and it is a loss and not a delay.**
   outside anything sigil can see: there is no module-level registry of watchers,
   deliberately, and a poll to catch it is what `poll: true` is. An app that
   cannot accept a few-in-a-thousand lost edit while it churns its own watchers
-  passes `poll: true`. And `REARM_SETTLE` is a measured guess about the CF
-  thread's restart time: 0 of 300 at load 7 to 37, and a restart slower than it
-  and the debounce together reopens the loss with nothing to say so.
+  passes `poll: true`. And `REARM_SETTLE` is a measurement of the CF
+  thread's restart time, taken on Chris's Mac and on the macOS CI runner (the next
+  entry): a restart slower than it and the debounce together reopens the loss
+  with nothing to say so, and nothing here can say so (the entry after that).
+
+- **`REARM_SETTLE` holds on the macOS runner, at a load of four to seven per CPU
+  (SIG-1318).** One throwaway CI run (run 50530475817 on PR #1281, the probe a
+  test file in the ordinary suite and reverted in the next commit, no workflow
+  edit; `darwin` only, and a probe that logged and could not fail) on the
+  self-hosted runner `yojimbo`, 10 CPUs, where the load average the probe saw was
+  **41.6 to 51.4 at its start and 54 to 76 at its end** -- the other jobs of the
+  suite and the other pull requests' were running beside it, which is the load a
+  config test meets there. Two of the three macOS jobs ran before the queue was
+  abandoned: node 26.15.0 (job 155918352497, `yojimbo`) and node 22.24.0 (job
+  155918352513, `yojimbo-2`); the third, node 24, sat queued behind other pull
+  requests' jobs for about fifty minutes, and node 22 and 26 carry the same libuv.
+  Each job, per mode, 60 trials: watcher A on directory X, watcher B added on
+  (or closed on) directory Y, then a unique file written into X every 2 ms for
+  350 ms starting at the call, and the writes A never heard counted after 200 ms
+  more. **The last write lost after the call was 9 ms later at the worst, on an
+  add (node 26; 4 ms on node 22), and none was ever lost after a close**: p50 0,
+  p90 1 ms. So the stream is deaf for a **restart of about ten milliseconds**
+  where the setting is a hundred. One figure reads otherwise and is not the
+  restart: the first write heard _after_ the last lost one -- an upper bound,
+  since it is only wherever the probe happened to write next -- was at most 16 ms
+  in every run but one, and **120 ms** at the maximum of node 26's add run (p90
+  5 ms). The lost-write bound of that same run is 9 ms, so what the 120 says is that
+  the probe made no write in the 111 ms between: its own `setTimeout(2)` loop,
+  starved by the load, rather than a stream that was down. The logged figures are
+  quantiles and not trials, so that is an inference from the two numbers and not a
+  trial read back. The measurement is **bracketed by write times** in any case, so
+  a restart shorter than the gap between two writes is seen as the gap: it says
+  "no more than the load's own scheduling gap", and not "exactly ten". The real
+  watcher, as the 300-trial loop above does it (two layers, an atomic replace
+  the moment `watch()` returned): **0 lost of 120**, event latency p50 57 ms and
+  p99 153 ms -- the re-read's 100 ms plus the 50 ms debounce, which is the point
+  of it. So `REARM_SETTLE` stays **100**: ten times the restart and 0 of 120 under
+  a load the local measurement never reached. The probe is not kept: it took
+  about 140 s and is a claim about the platform, which the suite does not make.
+
+- **A restart that outlasts the settle cannot be detected, and is left to be
+  undetected (SIG-1318).** The loss is an event that **never arrives**, so there
+  is nothing to notice: what the source holds is a timer firing at
+  `REARM_SETTLE` and a re-read that compared equal, which is exactly what
+  "nothing happened" looks like too. The only observation that could tell them
+  apart is another read later, and a read after a read is a poll under another
+  name -- the thing this source is the alternative to and `poll: true` is for.
+  The one cheap signal there is, that a re-read **found** a change no event had
+  announced, is a repaired loss and not a lost one, and it is ambiguous besides:
+  a file edited between `createConfig()` and `watch()` looks the same. So no
+  detector and no log line, and the limit is the one the entry above states: a
+  restart slower than the settle is silent. A retry loop is refused for the same
+  reason it is everywhere here. If the runner ever shows a lost edit after a
+  watcher was added, `REARM_SETTLE` is the number to question, and the probe is
+  rewritten from the description above.
 
 - **Linux and Windows lose nothing, as the source says they would.** One
   throwaway CI run (run 50526091747 on PR #1277, since reverted; a probe script
