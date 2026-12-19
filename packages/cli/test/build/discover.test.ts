@@ -3096,6 +3096,7 @@ export default {
         'add',
         'build',
         'check',
+        'mcp',
         'new',
         'package',
         'reference',

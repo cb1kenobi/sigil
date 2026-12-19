@@ -59,7 +59,13 @@ describe("the toolchain's own config file", () => {
   it('should read exactly what the toolchain reads from it', () => {
     const config = readSigilConfig(root);
 
-    expect(config.build?.external).to.deep.equal(['@ttylabs/sigil', 'oxc-parser', 'rolldown']);
+    expect(config.build?.external).to.deep.equal([
+      '@ttylabs/mcp',
+      '@ttylabs/pty',
+      '@ttylabs/sigil',
+      'oxc-parser',
+      'rolldown',
+    ]);
     expect(config.build?.sourcemap).to.equal(false);
   });
 
@@ -89,12 +95,14 @@ describe("the toolchain's own config file", () => {
     const read = readSigilConfig(root);
     expect(read.build?.sourcemap).to.equal(true);
     expect(read.build?.external).to.deep.equal([
+      '@ttylabs/mcp',
+      '@ttylabs/pty',
       '@ttylabs/sigil',
       'oxc-parser',
       'rolldown',
       'typescript',
     ]);
-    // and the comment that explains why those three are external is still
+    // and the comment that explains why those are external is still
     // above them
     expect(readFileSync(path, 'utf8')).to.contain('nothing inlines one of those');
   });
