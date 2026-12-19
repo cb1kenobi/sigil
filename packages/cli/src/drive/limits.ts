@@ -8,14 +8,14 @@
 
 import type { StartOptions } from './session.ts';
 import { whichSync } from '@ttylabs/sigil/which';
-import { realpath, stat } from 'node:fs/promises';
-import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { lstatSync, realpathSync, statSync } from 'node:fs';
+import { dirname, resolve, sep } from 'node:path';
 
 /** What a server was started with. */
 export interface Limits {
   /** The commands that may be started, as the absolute paths `resolveAllow()` read them to. Unset is any. */
   readonly allow?: readonly string[];
-  /** The directory a session's working directory must be, or be inside, as `realpath()` spells it. */
+  /** The directory a session's working directory must be, or be inside, as the disk spells it. */
   readonly cwd?: string;
 }
 
@@ -23,15 +23,16 @@ export interface Limits {
  * Reads the directory `--cwd` names, once, as the server starts.
  *
  * @param dir - What was typed, relative to where the server was started.
- * @returns The directory, resolved through every symlink.
+ * @returns The directory, resolved through every symlink and spelled as the disk
+ *   spells it.
  * @throws Where it is not there.
  */
 export async function resolveRoot(dir: string): Promise<string> {
   try {
     // an empty one is the working directory to `resolve()`, which is not what was typed
     if (dir !== '') {
-      const real = await realpath(resolve(dir));
-      if ((await stat(real)).isDirectory()) {
+      const real = onDisk(resolve(dir));
+      if (statSync(real).isDirectory()) {
         return real;
       }
     }
@@ -66,23 +67,75 @@ export function resolveAllow(entries: readonly string[]): string[] {
 }
 
 /**
- * Whether a path is a directory or inside one. Both are real paths, so there is
- * no symlink or `..` left for the answer to be wrong about.
+ * A path as the disk spells it: every link resolved, every 8.3 name made long and
+ * every name in the case it is stored in, which is the one thing that makes two
+ * spellings of one file the same string. `realpath.native()` is the call that does
+ * it -- `realpath()` is node's own walk and hands back each name as it was typed.
+ * No case rule is written here, which is the point: NTFS and APFS each have theirs,
+ * and neither is `toLowerCase()`.
+ *
+ * @param path - A path that exists.
+ * @returns The real path.
+ * @throws Where it is not there.
+ */
+function onDisk(path: string): string {
+  return realpathSync.native(path);
+}
+
+/**
+ * Whether a path is a directory or inside one. Both are `onDisk()` paths, so
+ * there is no link or `..` left and the spelling of one name is one string, and
+ * a prefix that stops at a separator is the whole of the question: `..foo` and
+ * `rootbeer` are not inside `root`, and a case rule is not asked.
  *
  * @param root - The directory.
  * @param path - The path.
  * @returns Whether it is inside.
  */
 function inside(root: string, path: string): boolean {
-  const rel = relative(root, path);
-  // `..foo` is a name; `..` and `../x` are the parent. Another Windows drive has
-  // no relative path at all and `relative()` answers with the absolute one
-  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+  // the root of a drive already ends with one
+  return path === root || path.startsWith(root.endsWith(sep) ? root : `${root}${sep}`);
 }
 
-/** A path as it is compared: Windows reads two spellings of one name as one. */
-function canonical(path: string): string {
-  return process.platform === 'win32' ? path.toLowerCase() : path;
+/**
+ * What names a file for `--allow`: the file as the disk spells it, or, for a link,
+ * which `onDisk()` would see through, the link's own identity.
+ *
+ * A link is another name and is refused, and so is a hard link, which is the same
+ * file under a name of its own (busybox acts on the name it is run by). So a
+ * file's identity (`dev` and `ino`) is not what is compared for a file: it
+ * calls every hard link the same. It is used for a link, whose own name `onDisk()`
+ * would see through and which has no other way to be told from its spelling.
+ *
+ * @param path - A path.
+ * @returns A key, or `undefined` where the path cannot be read.
+ */
+function nameOf(path: string): string | undefined {
+  try {
+    const info = lstatSync(path, { bigint: true });
+    if (info.isSymbolicLink()) {
+      // a file system that has no identity to give says 0 for it, and 0 is every file's
+      return info.ino === 0n ? undefined : `link:${info.dev}:${info.ino}`;
+    }
+    return `file:${onDisk(path)}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Whether two paths are one program for `--allow`.
+ *
+ * @param entry - An entry, as `resolveAllow()` read it.
+ * @param found - What the command resolved to.
+ * @returns Whether they are.
+ */
+function same(entry: string, found: string): boolean {
+  if (entry === found) {
+    return true;
+  }
+  const name = nameOf(entry);
+  return name !== undefined && name === nameOf(found);
 }
 
 /**
@@ -91,7 +144,8 @@ function canonical(path: string): string {
  * The command is resolved the way a shell would -- `whichSync()` against the
  * server's own `PATH`, a path against `cwd` -- and compared with the entries,
  * which were resolved the same way when the server started, so `node` and
- * `/usr/local/bin/node` are one entry where `PATH` says they are. The path
+ * `/usr/local/bin/node` are one entry where `PATH` says they are, and two
+ * spellings of one name are one entry as the file system reads them. The path
  * compared is the path returned, and it is what is started, so the `PATH` a
  * client puts in `env` does not change which program that is (it is still the
  * environment the program runs in).
@@ -107,8 +161,7 @@ function allowed(entries: readonly string[], command: string, cwd: string): stri
   if (found === undefined) {
     throw new Error(`Cannot find ${JSON.stringify(command)}, in ${cwd} or on the server's PATH`);
   }
-  const want = canonical(found);
-  if (!entries.some((entry) => canonical(entry) === want)) {
+  if (!entries.some((entry) => same(entry, found))) {
     throw new Error(
       `${JSON.stringify(command)} (${found}) is not one of the commands this server runs: ${entries.join(', ')}`
     );
@@ -131,7 +184,7 @@ export async function limit(limits: Limits, opts: StartOptions): Promise<StartOp
   if (limits.cwd !== undefined) {
     let real: string;
     try {
-      real = await realpath(cwd);
+      real = onDisk(cwd);
     } catch {
       throw new Error(`The working directory ${JSON.stringify(cwd)} does not exist`);
     }

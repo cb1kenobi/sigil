@@ -1,8 +1,18 @@
 import { writeExecutable } from '../../sigil/test/executable.ts';
+import { limit, resolveAllow, resolveRoot } from '../src/drive/limits.ts';
 import { type Answer, endClients, McpClient } from './drive-client.ts';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, delimiter, dirname, join } from 'node:path';
+import { basename, delimiter, dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
@@ -361,5 +371,120 @@ describe('sigil mcp --allow', () => {
     expect(answer.isError, answer.content[0]?.text).toBeUndefined();
     client.close();
     await client.exited;
+  });
+});
+
+/**
+ * What the file system says about two spellings (SIG-1293).
+ *
+ * `limit()` is called directly: nothing here starts a program, so the files are
+ * ones that are only ever found. The file system is the oracle for whether two
+ * spellings are one file -- NTFS and APFS fold case, ext4 does not -- and each test
+ * asks it rather than the platform, so the same test asserts an acceptance where
+ * the spellings are one name and a refusal where they are two.
+ */
+describe('limit(): names as the file system compares them', () => {
+  /** A program that is only ever looked up, in a directory of its own. */
+  function program(dir: string, name: string): string {
+    mkdirSync(dir, { recursive: true });
+    const path = join(dir, process.platform === 'win32' ? `${name}.cmd` : name);
+    writeExecutable(path, process.platform === 'win32' ? '@echo off\r\n' : '#!/bin/sh\n');
+    return path;
+  }
+
+  /** The same name, in other case: `Ünï` is `ÜNÏ`, which is not ASCII's case rule. */
+  function recased(path: string): string {
+    return path.replace(/[^\\/]+$/, (name) => name.toUpperCase());
+  }
+
+  it('should accept a non-ASCII command spelled in another case where the file system says it is one name', async () => {
+    const path = program(join(sandbox, 'allow-case'), '\u00dcn\u00ef-tool');
+    const [entry] = resolveAllow([path]);
+    const variant = recased(path);
+    expect(variant).not.toBe(path);
+    const same = existsSync(variant);
+    const call = limit({ allow: [entry!] }, { command: variant });
+    if (same) {
+      expect((await call).command).toBe(variant);
+    } else {
+      // ext4 and its kind: another name, which is another file that is not there
+      await expect(call).rejects.toThrow('Cannot find');
+    }
+  });
+
+  it('should refuse a different file whose name only lowercases to the same', async () => {
+    // U+212A is the Kelvin sign, which `toLowerCase()` makes a `k` and NTFS keeps apart
+    const dir = join(sandbox, 'allow-kelvin');
+    const path = program(dir, 'tool-k');
+    const other = join(dir, basename(path).replace('k', '\u212A'));
+    let one = false;
+    try {
+      writeExecutable(other, process.platform === 'win32' ? '@echo off\r\n' : '#!/bin/sh\n');
+    } catch {
+      one = true;
+    }
+    one ||= realpathSync.native(other) === path;
+    const [entry] = resolveAllow([path]);
+    const call = limit({ allow: [entry!] }, { command: other });
+    if (one) {
+      expect((await call).command).toBe(other);
+    } else {
+      await expect(call).rejects.toThrow('not one of the commands');
+    }
+  });
+
+  it('should refuse a hard link to a program that is on the list', async () => {
+    // the same file under a name of its own, which a program that acts on the name it
+    // was run by can tell: a link is another name on every platform
+    const path = program(join(sandbox, 'allow-hard'), 'tool');
+    const hard = join(dirname(path), basename(path).replace('tool', 'hard'));
+    linkSync(path, hard);
+    const [entry] = resolveAllow([path]);
+    await expect(limit({ allow: [entry!] }, { command: hard })).rejects.toThrow(
+      'not one of the commands'
+    );
+    expect((await limit({ allow: [entry!] }, { command: path })).command).toBe(path);
+  });
+
+  it('should accept the entry however the directory above it is spelled', async () => {
+    // `tmpdir()` is whatever the platform spells it as, which on a Windows runner is
+    // an 8.3 name (`RUNNER~1`) where `realpath.native()` has the long one
+    const path = program(join(sandbox, 'allow-short'), 'tool');
+    const [entry] = resolveAllow([path]);
+    const spelled = join(tmpdir(), relative(realpathSync.native(tmpdir()), path));
+    expect((await limit({ allow: [entry!] }, { command: spelled })).command).toBe(spelled);
+  });
+
+  it('should hold a working directory to its root where the case differs', async () => {
+    const dir = join(sandbox, '\u00c7af\u00e9-root');
+    mkdirSync(join(dir, 'in'), { recursive: true });
+    const variant = recased(dir);
+    const same = existsSync(variant);
+    if (same) {
+      // read as the disk spells it, so both spellings of the root are one string
+      expect(await resolveRoot(variant)).toBe(dir);
+      const held = await limit({ cwd: dir }, { command: 'x', cwd: join(variant, 'in') });
+      expect(held.cwd).toBe(join(dir, 'in'));
+    } else {
+      await expect(resolveRoot(variant)).rejects.toThrow('is not a directory that exists');
+    }
+  });
+
+  it("should refuse a sibling directory whose name only lowercases to the root's", async () => {
+    const root = join(sandbox, 'dir-k');
+    mkdirSync(root);
+    const other = join(sandbox, 'dir-\u212A');
+    let one = false;
+    try {
+      mkdirSync(other);
+    } catch {
+      one = true;
+    }
+    const call = limit({ cwd: realpathSync.native(root) }, { command: 'x', cwd: other });
+    if (one) {
+      expect((await call).cwd).toBe(realpathSync.native(root));
+    } else {
+      await expect(call).rejects.toThrow('outside');
+    }
   });
 });
