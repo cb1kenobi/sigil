@@ -137,6 +137,11 @@ class Stalled extends Error {}
  * one false failure this check has left.
  */
 async function ranOut(what: string, ok: () => boolean): Promise<Error | undefined> {
+  // the last sleep of a wait can run past its deadline with the publish landing
+  // inside it, so the condition is asked once more before anything is reported
+  if (ok()) {
+    return undefined;
+  }
   const all = [...canaries.values()];
   if (!byEvents || all.length === 0) {
     return new Error(`Timed out waiting for ${what}`);
