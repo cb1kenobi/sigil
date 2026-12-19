@@ -7,8 +7,17 @@
     // `@ttylabs` packages are `sigil mcp`'s and are imports for different
     // reasons: `@ttylabs/pty` cannot be inlined under Node, which is what its
     // manifest says, and `@ttylabs/mcp` is the protocol layer an app's own
-    // `mcpCommand()` shares, so there is one copy of it to install.
-    "external": ["@ttylabs/mcp", "@ttylabs/pty", "@ttylabs/sigil", "oxc-parser", "rolldown"],
+    // `mcpCommand()` shares, so there is one copy of it to install. `@ttylabs/screenshot`
+    // reads its fonts from a directory beside its `dist/` at run time, which an inlined
+    // copy would lose, and `sigil mcp` loads it on the first PNG (SIG-1287).
+    "external": [
+      "@ttylabs/mcp",
+      "@ttylabs/pty",
+      "@ttylabs/screenshot",
+      "@ttylabs/sigil",
+      "oxc-parser",
+      "rolldown"
+    ],
 
     // 203 kB of maps against 38 kB of code, published with the package.
     "sourcemap": false

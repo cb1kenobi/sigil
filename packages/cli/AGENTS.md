@@ -11763,10 +11763,7 @@ signal handling around `serveTools()`.
 - **The fixtures end themselves.** `hold.mjs` and `held.mjs` exit after two minutes, so a
   test that fails to kill them leaves nothing running on a developer's machine -- the
   sabotage runs above left ten.
-- **Not done.** A PNG screenshot: `@ttylabs/screenshot` takes a `CellGrid`, which an adapter
-  over the emulator's `Line`s would be, but it is a dependency of about two megabytes of fonts
-  for every install of the toolchain, and it is not the text's problem; the image content type
-  is already in `ToolContent`. Progress and elicitation (SIG-722) -- nothing a session does is
+- **Not done.** Progress and elicitation (SIG-722) -- nothing a session does is
   a question. Windows was measured afterwards (SIG-1289, below).
   A `sigil mcp --cwd` or an allow-list of commands: the ticket's proposal was whatever the
   client names, documented as having exactly that power. SIG-1288 added both, as flags that
@@ -11851,6 +11848,50 @@ is the whole of it; `Sessions.start()` applies it, so no path to a spawn skips i
   path could compare equal; it needs write access beside the allowed program, which is
   already past what the flag promises. The message "There are already 16 sessions running"
   counts ended ones, as `MAX_SESSIONS` always has.
+
+#### `app_screen` takes `format: "png"`, drawn by `@ttylabs/screenshot` (SIG-1287)
+
+An agent that has to judge layout, colour or alignment is better served by an image
+than by runs of cells. `app_screen` answers one with `format: "png"`: an image content
+part (`image/png`, base64) and the one status line of the text form, with no rows, and the
+same `structuredContent`. The code is `src/drive/screenshot.ts`.
+
+- **A format and not a tool.** The tool list stays at seven, the description grows by one
+  sentence, and an agent already knows where the screen comes from. `app_keys`, `app_type`,
+  `app_wait` and `app_resize` keep `text` and `styled` and refuse `png` (their schema does not
+  list it, and one passed anyway is refused before the call sends anything, as every argument of theirs is): an image after every key is a cost nobody asked for, and the way to see the result
+  of one is `app_screen` after it.
+- **The adapter is a view, and it lives here.** `EmulatorGrid` is a `CellGrid` over an emulator
+  because a `Line`'s `fg`, `bg` and `attrs` already are the canvas's colour numbering and
+  `ATTR` bits, so `cellStyle()` builds a `Style` from them and a link from the emulator's table;
+  `styleAt()` is `0` because the screenshot asks `cellStyle()` first. It is not in
+  `@ttylabs/screenshot`: nothing else there takes an emulator, so it has one user and one
+  home, and the package would take on a `@ttylabs/sigil/vt` import for it. When a second user
+  wants it, that is where it moves.
+- **A dependency, loaded on the first PNG.** `@ttylabs/screenshot` is in `dependencies` (pinned
+  `workspace:*` like the others) and in `sigil.json`'s `external`, for the reason `@ttylabs/pty`
+  is a dependency: `npx sigil mcp` has to work, and an optional peer is a second install step an
+  agent cannot see the reason for. It costs about two megabytes of fonts in every install of the
+  toolchain, which the ticket weighed and which is the price of the one tool that needs them.
+  External rather than inlined because it reads its fonts from a directory beside its `dist/`,
+  which an inlined copy would lose. It is `import()`ed inside `screenPng()`, so `initialize`,
+  `tools/list` and every text call never read it.
+- **The terminal's own size, the package's defaults.** No size, font or colour knobs: the image is
+  `cols` by `rows` cells at the default font size, in the dark default colours with `env: {}` so the
+  server's environment decides nothing and the same screen is the same picture everywhere. The
+  cursor is not drawn, which is the screenshot package's rule. The screen is refused above 20,000
+  cells (`MAX_SCREENSHOT_CELLS`, 200 by 100 and about 1,700 pixels a side; the cap is the
+  tool's and not the package's, which allows far more): a 1000 by 1000 session would be a
+  picture of 8,000 by 18,000 pixels, more than a client shows. A PNG at the cap took about 85 ms
+  to draw. `scrollback` other than 0 with `png` is an error, since the image is the screen alone.
+- **Tested** in `test/drive-screenshot.test.ts`: the emulator is fed bytes and the PNG is decoded
+  with `@ttylabs/sigil/png`, for its size (a whole number of pixels per cell, and twice as wide
+  for twice the columns), its blank-versus-drawn pixels, a palette background and a 24-bit one,
+  the size cap, the adapter's wide cells and link, and one end to end over the protocol.
+  Sabotaged by drawing every cell in the default style (the colour test fails), every cell as a
+  space (the drawn, wide-cell and end to end tests fail), the cap out (the cap test fails), the
+  attributes left out of `cellStyle()` (the inverse and adapter tests fail) and the scrollback check
+  out (the end to end test fails). Inverse is the one that matters: many apps show a focus with it.
 
 #### What a Windows session leaves running, measured (SIG-1289)
 
