@@ -302,9 +302,14 @@ export function spawnNode(
   }
   afterSpawn?.(child.pid);
   // read before the terminal is held, for what a late hold would throw away: see
-  // `drainMaster()`. It is delivered with the first thing the event loop reports, a chunk
-  // or the exit, and in front of it: that is when output was always first delivered, so a
-  // listener added at any point before the loop turns still sees all of it, in order
+  // `drainMaster()`. It is delivered in front of the first thing the event loop reports, a
+  // chunk or the exit, or at the end of the loop's first turn if that comes sooner: never
+  // before the loop turns, which is when output was always first delivered, so a listener
+  // added at any point before then still sees all of it, in order. The turn is the half that
+  // is easy to leave out. A child that writes once and then waits -- a prompt, `ready` and
+  // nothing more until it is spoken to -- has nothing more for node-pty to report, so the
+  // output the drain took was held for an event that never came and the screen stayed
+  // empty: `drive.test.ts` waited 30 s on a macOS runner for a line the child had written
   let early = discardsUnreadOutput(process.platform) ? drainMaster(child) : [];
   const flushEarly = (): void => {
     const chunks = early;
@@ -313,6 +318,9 @@ export function spawnNode(
       deliver(chunk);
     }
   };
+  if (early.length > 0) {
+    setImmediate(flushEarly);
+  }
   // opened before anything is read, which is before the hangup of a child that has already
   // ended can be seen on Linux: the kernel asks whether the terminal is hung up when it is
   // polled

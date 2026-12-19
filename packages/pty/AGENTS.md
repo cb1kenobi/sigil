@@ -254,9 +254,18 @@ backends, and `src/emulator.ts` is `spawnInEmulator()`.
   (node-pty's `fd`, untyped like `ptsName`, and non-blocking: an empty read is `EAGAIN`,
   measured) synchronously until it would wait or is hung up, and `spawnNode()` holds what it
   got and hands it to `deliver` in front of the first thing the event loop reports, a chunk
-  or the exit. That is when output was always first delivered, so a listener added at any
-  point before the loop turns sees all of it in order; a `nextTick` was tried and narrowed
-  that to a listener added in the same turn, which an `await` before `onData()` misses. The same blocks as in the table, with the drain, delivered 8 of 8 at 10, 50 and 200
+  or the exit, or at the end of the loop's first turn (`setImmediate`) if that comes first.
+  Never before the loop turns, which is when output was always first delivered, so a listener
+  added at any point before then sees all of it in order; a `nextTick` was tried and narrowed
+  that to a listener added in the same turn, which an `await` before `onData()` misses. The
+  turn is not optional, and the first version of this went without it: a child that writes
+  once and then waits to be spoken to gives node-pty nothing more to report, so what the
+  drain took was held for an event that never came. `drive.test.ts`'s `should take a second
+  signal as an order to go now` waited 30 s on a macOS runner (node 26) for the `pids` line
+  its program had printed, with the screen empty and the program running. `should hand over
+  what a child wrote before the host held its terminal, though it then waits (SIG-1309)`
+  blocks the host in `afterSpawn` until the child says it has written and then asserts the
+  line arrives; without the `setImmediate` it fails, every run. The same blocks as in the table, with the drain, delivered 8 of 8 at 10, 50 and 200
   ms; and the stress above lost **2 of 240** (3 of 240 on a rerun after the review) against 8 of 240. `exited` is still late on that path, by about 210 ms after the hold, because the open has already kept the terminal from closing and node-pty gives up on it by its timer; the output is complete when it arrives. It is macOS only, with
   `discardsUnreadOutput()`: Linux keeps what was written until it is read, and its
   descriptor was not measured to be non-blocking, so a read there could wait for ever.

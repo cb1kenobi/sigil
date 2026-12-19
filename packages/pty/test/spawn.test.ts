@@ -3,7 +3,7 @@ import { discardsUnreadOutput, endsReadAtHangup, nodeExit, spawnNode } from '../
 import { events, fixture, knownPid, read } from './helpers.js';
 import { strip } from '@ttylabs/sigil/ansi';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -300,6 +300,78 @@ describe('spawn() under Node', () => {
 
       expect(exit).toStrictEqual({ code: 3, signal: null });
       expect(atExit).toBe('xxxxxxxxxxEND');
+    }
+  );
+
+  it.skipIf(windows)(
+    'should hand over what a child wrote before the host held its terminal, though it then waits (SIG-1309)',
+    async () => {
+      // the drain above takes what the child had written, and it was delivered only in
+      // front of the next thing node-pty reported. A child that writes one line and then
+      // waits to be spoken to has nothing more to report, so the line was held for good:
+      // `drive.test.ts` waited 30 s on a macOS runner for the `pids` its program had
+      // printed. The host is blocked until the child says it has written, which is the
+      // late host every time rather than on a busy machine
+      const dir = mkdtempSync(join(tmpdir(), 'sigil-pty-'));
+      const marker = join(dir, 'written');
+      try {
+        const env: Record<string, string> = {};
+        for (const [key, value] of Object.entries(process.env)) {
+          if (value !== undefined) {
+            env[key] = value;
+          }
+        }
+        const script = [
+          "process.stdout.write('ready\\n', () => {",
+          `  require('node:fs').writeFileSync(${JSON.stringify(marker)}, '');`,
+          '});',
+          'setInterval(() => {}, 1000);',
+        ].join('\n');
+        const chunks: Uint8Array[] = [];
+        let wake: (() => void) | undefined;
+        const backend = spawnNode(
+          {
+            args: ['-e', script],
+            cols: 80,
+            command: process.execPath,
+            cwd: undefined,
+            env,
+            rows: 24,
+            verbatim: false,
+          },
+          (data) => {
+            chunks.push(data);
+            wake?.();
+          },
+          () => {
+            const pause = new Int32Array(new SharedArrayBuffer(4));
+            const start = Date.now();
+            while (!existsSync(marker) && Date.now() < start + 10_000) {
+              Atomics.wait(pause, 0, 0, 5);
+            }
+          }
+        );
+        try {
+          expect(existsSync(marker), 'the child wrote its line while the host was away').toBe(true);
+          const text = (): string => Buffer.concat(chunks).toString();
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, 5000);
+            wake = () => {
+              if (text().includes('ready')) {
+                clearTimeout(timer);
+                resolve();
+              }
+            };
+            wake();
+          });
+          expect(text()).toContain('ready');
+        } finally {
+          backend.kill('SIGKILL');
+          await backend.exited;
+        }
+      } finally {
+        rmSync(dir, { force: true, recursive: true });
+      }
     }
   );
 
