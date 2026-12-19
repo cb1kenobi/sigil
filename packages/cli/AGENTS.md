@@ -11566,20 +11566,48 @@ written down; this was the suite breaking it.
   next one to be written without it. A test that wants a cache of its own still stubs the variable
   (`package-command.test.ts`, `package-addon.test.ts`), and `vi.unstubAllEnvs()` hands back this one,
   not the developer's.
-- **A guard fails the test after one that takes it away.** `beforeEach` in `setup.ts` asks `unsafeCache()`
-  (`test/cache-guard.ts`) about `process.env` and throws, naming the remedy, when `XDG_CACHE_HOME` is
-  unset, relative, or not inside `os.tmpdir()`. This is the guard the ticket asked for, moved to where it
-  reaches most: there is no shared spawn helper to put it in -- the tests spawn through `spawn`,
-  `spawnSync`, `execFile` and a handful of local `run()`s -- and the one thing they all share is the
-  environment they spread. It is checked before each test, so the last test of a file is not covered, and a lexical check:
-  a `realpath` of the temporary directory is reported as outside it. What it does **not** do is look
-  at a child's environment. Those were read: most spread `process.env`; `package-addon` and
-  `update-check` spread it and set the variable themselves; `addon-hook` and `build-hook` build theirs
-  from nothing and set it; the rest run no `package` or point `HOME` into a box
-  (`completion-install-tty`). A new spawn that builds its environment from nothing and runs
-  `sigil package` has to set the variable itself, and `unsafeCache()` is the check to write beside it.
-  `cache-isolation.test.ts` pins both halves: a child given `process.env` unchanged resolves its cache
-  inside the temporary directory, and `unsafeCache()` refuses unset, empty, relative and outside.
+- **A spawn that could resolve a runtime is refused at the spawn (SIG-1301).** `setup.ts` wraps
+  `node:child_process` with `guardSpawns()` (`test/cache-guard.ts`): `spawn`, `spawnSync`, `execFile`,
+  `execFileSync` and `fork` ask `unsafeCache()` about the environment the child is **given** -- `options.env`,
+  or this process's own when there is none, which is what a child inherits -- and throw before it exists,
+  naming `XDG_CACHE_HOME`. SIG-1298's guard checked the test's environment once per test, which left two
+  gaps open: a child whose environment was built from nothing (`env: { PATH }`), and a test that stubs the
+  variable somewhere real, spawns, and puts it back, which no check made between tests can see. Both
+  are one gap -- the wrong moment, on the wrong environment -- and the spawn is the place that sees both.
+  What is checked is a call whose program is `process.execPath`, or is named `node` or `bun` (with an
+  `.exe`, `.cmd` or `.bat`), and every `fork`, because those are what run the toolchain's `package` and
+  `build`, the only things that read `<cache>/sigil/runtimes`. A built app has its runtime inside it,
+  and `git`, `tar`, `sh`, `codesign` and `npm` do not know what a runtime is, so refusing them would be
+  noise that gets the check switched off. Read from what the tests and `src/` spawn today: node by
+  `process.execPath` nearly everywhere and `bun` by name in a few, and the rest are neither. Not
+  checked: a call with `shell` set, whose program is a line of shell and not a file, and `exec` and
+  `execSync`, which always go through one -- `pnpm exec sigil package` is a hole nothing here spawns.
+  The first time the check ran it refused one thing in the whole suite: `pinnedEnvironment()` builds a
+  demo's environment from nothing, and a demo has no use for a cache, so `XDG_CACHE_HOME` joined its
+  `KEPT` list.
+  It is `vi.mock('node:child_process')` in the setup file and not a spawn helper, because a mock in a
+  setup file reaches every test file **and** the toolchain's `src/` that a test imports (measured: both
+  saw the wrapper), so no call site opts in and the sixty files that spawn are not edited. What it does
+  not reach is code vite does not process: `dist/` and `node_modules` import the real module, so a
+  spawn made by `@ttylabs/sigil/testing`'s helpers is not seen. Those start the app under test, which
+  resolves no runtime. `execFile` is wrapped on its `util.promisify.custom` too, since that is a function
+  of its own that calls the original and would be a way past. The wrapper hands back the same module as
+  `default`, so a default import is guarded.
+- **`beforeEach` in `setup.ts` is kept, for what a spawn cannot see.** It asks `unsafeCache()` about
+  `process.env` and throws when `XDG_CACHE_HOME` is unset, relative or outside `os.tmpdir()`. Code in this
+  process that reads the variable itself -- an in-process `sigil package` -- never spawns, so the spawn check
+  does not apply to it, and a test that left the variable somewhere real is still caught before the next one
+  runs. That is a narrower job than it had: it is no longer what stops a child, and the last test of a
+  file is still not covered by it. The temporary directory is read once, as `TEMP`, when
+  `cache-guard.ts` loads, because `package-addon.test.ts` points `TMPDIR` at a directory of its own for a
+  while. Both are lexical: a `realpath` of the temporary directory is reported as outside it.
+  `cache-isolation.test.ts` pins the two things the ticket names against the real module -- an
+  environment of `{ PATH }` and a cache stubbed somewhere real and put back are each refused, and the
+  child never ran, proved by a marker file it would have written -- and `guardSpawns()` itself over a
+  `child_process` that records calls: where the options sit in each signature, `promisify`, `fork`, the
+  names, `shell` and `default`. Sabotaged by taking `guardSpawns()` out of the mock (the three tests
+  against the real module fail), by reading `process.env` instead of `options.env` (five fail) and by
+  dropping the `promisify.custom` wrapper (one fails).
 - **The prompt test fetches nothing, and that took one seeded file.** An empty temporary cache made the
   picker's first row the newest release the registries listed -- Bun 1.5.0 that day -- so the test downloaded
   138 MB from the network into the cache it was now given, on every run, and what it built depended on

@@ -57,6 +57,10 @@ export function scripts(dir: string): string[] {
  * whether CI said `FORCE_COLOR` -- and what is left over is `TERM`, which is the one a terminal
  * that draws Unicode has, and which is also what makes Windows answer yes to
  * `unicodeSupported()` where a bare environment would draw every border in ASCII.
+ *
+ * `XDG_CACHE_HOME` is kept for a reason that is not the machine's either (SIG-1301): the test suite
+ * refuses to start a node whose environment does not name its own runtime cache, a demo has no use
+ * for one, and the cheapest way to say so is to hand it the one `test/setup.ts` made.
  */
 const KEPT = new Set([
   'COMSPEC',
@@ -67,6 +71,7 @@ const KEPT = new Set([
   'TMP',
   'TMPDIR',
   'WINDIR',
+  'XDG_CACHE_HOME',
 ]);
 
 /**

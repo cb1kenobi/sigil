@@ -1,10 +1,9 @@
-import { unsafeCache } from './cache-guard.js';
+import { TEMP, unsafeCache } from './cache-guard.js';
 import { REMOVAL_TIMEOUT, removeTempDirs } from './temp.js';
 import { randomBytes } from 'node:crypto';
 import { rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, afterEach, beforeEach } from 'vitest';
+import { afterAll, afterEach, beforeEach, vi } from 'vitest';
 
 // a setup file runs before every test file, so this hook is registered on each
 // of them and removes what that file made once it has finished, with a budget
@@ -25,21 +24,28 @@ afterAll(removeTempDirs, REMOVAL_TIMEOUT);
 // tests are all skipped, so the three files skipped where Bun is missing each left one behind
 // (`pnpm test:leaks`, which is what failed CI on this change). Whatever writes there makes the
 // directory, and the `afterAll` below removes it if it exists.
-//
-// read once, here: `package-addon.test.ts` points `TMPDIR` at a directory of its own for a while, and
-// a guard asking `tmpdir()` on every test would then measure against that one
-const TMP = tmpdir();
-const CACHE = join(TMP, `sigil-xdg-cache-${randomBytes(6).toString('hex')}`);
+const CACHE = join(TEMP, `sigil-xdg-cache-${randomBytes(6).toString('hex')}`);
 
 process.env.XDG_CACHE_HOME = CACHE;
 afterAll(() => rm(CACHE, { force: true, maxRetries: 5, recursive: true }), REMOVAL_TIMEOUT);
 
-// and a test that takes it away, or leaves it pointing somewhere real, fails the next test in the
-// file rather than letting that one write there. It is checked before each test and not after
-// the one that did it, so the last test of a file is not covered: `vi.unstubAllEnvs()` hands back
-// the value above, which is what a test that stubs and restores leaves behind
+// A program that can resolve a runtime is refused its environment at the spawn when that does not
+// put the cache inside the temporary directory (SIG-1301). This is the check that sees what the
+// variable above cannot: a child given an environment built from nothing, and a test that stubs
+// `XDG_CACHE_HOME` somewhere real, spawns and puts it back. `vi.mock()` in a setup file applies to
+// every test file and to the toolchain's own `src/` that a test imports, which a wrapper around
+// each call site would not; code in `node_modules` or `dist/` imports the real module.
+vi.mock('node:child_process', async (importOriginal) => {
+  const { guardSpawns } = await import('./cache-guard.js');
+  return guardSpawns(await importOriginal<typeof import('node:child_process')>());
+});
+
+// What a spawn cannot see: code in this process that reads `XDG_CACHE_HOME` itself, which is every
+// in-process `sigil package`, and which a test that left it somewhere real would send there. It is
+// checked before each test and not after the one that did it, so the last test of a file is not
+// covered, and `vi.unstubAllEnvs()` hands back the value above
 beforeEach(() => {
-  const why = unsafeCache(process.env, TMP);
+  const why = unsafeCache(process.env, TEMP);
 
   if (why) {
     throw new Error(
